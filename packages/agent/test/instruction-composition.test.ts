@@ -213,10 +213,11 @@ describe("instruction composition", () => {
       context: { enabled: true, name: "Acme", section: "**Trusted** guidance." },
     })).toBe([
       "<policy>",
+      "",
       "Use Acme.",
       "",
-      "",
       "**Trusted** guidance.",
+      "",
       "</policy>",
     ].join("\n"))
 

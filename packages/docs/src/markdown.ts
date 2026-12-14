@@ -1,10 +1,11 @@
 import { renderHtmlFromDocument } from "@comark/html"
-import { createMarkdownParser, parseFrontmatter } from "comark/parse"
+import { createMarkdownParser } from "comark/parse"
+import { parseFrontmatter } from "comark/plugins/frontmatter"
 import { textContent } from "comark/utils"
 import alert from "comark/plugins/alert"
 import attributes from "comark/plugins/attributes"
 import components from "comark/plugins/components"
-import shiki from "comark/plugins/shiki"
+import shiki from "@comark/plugin-shiki"
 import taskList from "comark/plugins/task-list"
 import toc from "comark/plugins/toc"
 import comarkUiHtml from "comark-ui/html"
@@ -113,12 +114,12 @@ async function renderHtmlBlocks(nodes: ComarkNode[]): Promise<void> {
           ranges.push([start, end])
         })
         for (const [start, end] of ranges.reverse()) html = html.slice(0, start) + html.slice(end)
-        node[1].html = html
+        node[1].rendered = html
         return html
       },
     },
   })
-  if (assets) nodes.push(["comark-html", { html: assets, inline: true }])
+  if (assets) nodes.push(["comark-html", { rendered: assets, inline: true }])
 }
 
 /**

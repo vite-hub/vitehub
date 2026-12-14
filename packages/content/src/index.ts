@@ -2,7 +2,7 @@ import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { warnDiagnostic } from "./diagnostic-log.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
-import { buildArtifact, contentHub } from "comark-content"
+import { buildArtifact } from "comark-content"
 import comarkUi from "comark-ui/html"
 import json from "comark-content/plugins/json"
 import yaml from "comark-content/plugins/yaml"
@@ -10,7 +10,6 @@ import yaml from "comark-content/plugins/yaml"
 import type {
   Cache,
   CacheArtifactOptions,
-  ContentHub,
   ContentFile,
   ComarkContent,
   ContentOptions,
@@ -18,6 +17,8 @@ import type {
   Source as ComarkContentSource,
 } from "comark-content"
 import type { ContentListFile, ContentRegistry, RegistryData, SourceData } from "comark-content"
+import { contentHub } from "./content-hub.ts"
+import type { ContentHub } from "./content-hub.ts"
 import { checkContentDocuments, contentCheckResult, parseContentFiles } from "./check.ts"
 import { checkContentCollections } from "./check-collections.ts"
 import type { ContentCheckFinding, ContentCheckInput, ContentCheckOptions, ContentCheckResult } from "./check.ts"

@@ -7,6 +7,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { H3, redirect } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
+import sqliteFullTextSearch from "comark-content/plugins/sqlite-full-text-search"
 
 import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
@@ -18,6 +19,7 @@ import { shouldBypassCache } from "@vite-hub/internal/runtime/cache-bypass"
 
 import { contentDraftTag } from "../src/client.ts"
 import { documents } from "../src/collections.ts"
+import { sqlite } from "../src/sqlite.ts"
 import { contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContent, defineContentHandler, defineContentPreviewPlugin } from "../src/index.ts"
 
 const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
@@ -499,6 +501,7 @@ describe("content preview", { timeout: 30_000 }, () => {
     const workspace = await historyWorkspace()
     const content = defineContent({
       workspace,
+      plugins: [sqliteFullTextSearch({ database: sqlite() })],
       collections: {
         posts: documents({ path: "posts/**/*.md", fields: { title: z.string() } }),
         pages: documents({ path: "pages/**/*.md", fields: { title: z.string() } }),

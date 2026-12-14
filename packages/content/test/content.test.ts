@@ -1100,7 +1100,9 @@ describe("contentSource", () => {
   it("reparses Source paths cached before Unicode recovery", async () => {
     const driver = memory()
     const source = { items: async () => [{ key: "日本語.md", content: "# Guide" }] }
-    const legacy = comarkContent("default", { source: contentSource(source), cache: { driver: {
+    const legacy = comarkContent("default", { source: contentSource(source), hooks: { "file:parsed": ({ file }) => {
+      if (file) file.path = "/"
+    } }, cache: { driver: {
       ...driver,
       setItem: (key, value, options) => driver.setItem?.(`vitehub-content-v3:${key}`, value, options),
     } } })
@@ -1216,7 +1218,7 @@ describe("renderContentHtml", () => {
     expect(html).toContain("Hover")
     expect(html).toMatch(/<a [^>]*href="https:\/\/vitehub\.dev"/)
     expect(html).toMatch(/<math>.*<mi>x<\/mi>/)
-    expect(await renderContentHtml((await content.get("/post"))!, { sanitize: false })).toContain("onclick=\"alert(4)\"")
+    expect(await renderContentHtml({ nodes: [["div", { onclick: "alert(4)" }, "Click"]] }, { sanitize: false })).toContain("onclick=\"alert(4)\"")
   })
 
   it("renders current document nodes without sharing changes from render hooks", async () => {

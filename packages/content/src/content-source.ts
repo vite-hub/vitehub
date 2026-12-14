@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 
+import { parseFrontmatter } from "comark/plugins/frontmatter"
 import { comarkContent, memory } from "comark-content"
 import type { CacheDriver, ContentGetOptions, ContentOptions, ContentPlugin, JsonSchema, ParsedSource, Source as ComarkContentSource } from "comark-content"
 import { useSource } from "@vite-hub/source"
@@ -99,7 +100,7 @@ export interface ContentSourceReader {
   items(): Promise<ContentSourceItem[] | SourceResult<ContentSourceItem[]>>
 }
 
-export const parsedContentCacheVersion = 4
+export const parsedContentCacheVersion = 5
 
 function versionedContentCache(driver: CacheDriver): CacheDriver {
   const prefix = `vitehub-content-v${parsedContentCacheVersion}:`
@@ -439,7 +440,9 @@ const markdownFrontmatter: ContentPlugin = {
     context.addParser = (extensions, parse) => addParser(extensions, extensions.some(extension => markdownExtensions.has(extension))
       ? ctx => parse({ ...ctx, async read() {
           const text = await ctx.read()
-          return typeof text === "string" ? withComarkFrontmatter(text) : text
+          if (typeof text !== "string") return text
+          parseFrontmatter(text)
+          return withComarkFrontmatter(text)
         } })
       : parse)
   },
