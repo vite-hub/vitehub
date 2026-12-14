@@ -69,7 +69,7 @@ describe("Console invocation views on the server", () => {
             configuration: {
               agent: { name: "support", version: "1.0.0" },
               capabilities: [{ id: "workspace-shell" }],
-              driver: { kind: "provider", provider: "t3" },
+              driver: { kind: "provider", provider: "codex" },
               instructions: ["Work through the repository carefully."],
               runtime: { name: "node" },
               tools: [{ name: "exec" }],

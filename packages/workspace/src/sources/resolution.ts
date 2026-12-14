@@ -3,7 +3,7 @@ import { createWorkspaceTools } from "../ai.ts"
 import { workspaceError } from "../core/errors.ts"
 import { workspaceOperationUnsupported } from "../core/capabilities.ts"
 import { normalizeWorkspacePath, readStoredFile } from "../core/path.ts"
-import { resolveWorkspaceWriteToolOperations } from "../core/use.ts"
+import { mergeEntries, resolveWorkspaceWriteToolOperations } from "../core/use.ts"
 import { createWorkspaceHistory, createWorkspaceHistoryReader, forwardWorkspaceHistoryFiles, forwardWorkspaceHistoryMerge } from "../core/history.ts"
 import { createWorkspaceWritePolicy } from "../core/rules.ts"
 import { appendCondition, appendWorkspaceFile, copyWorkspacePath, type AppendWriteOptions } from "../fs-ops.ts"
@@ -1084,13 +1084,6 @@ function filterScopedEntries(scope: WorkspaceSelectedScope | undefined, entries:
 
 function filterScopedHits(scope: WorkspaceSelectedScope | undefined, hits: WorkspaceSearchHit[]): WorkspaceSearchHit[] {
   return hits.filter(hit => selectedScopeCanRead(scope, hit.path))
-}
-
-function mergeEntries(base: WorkspaceEntry[], source: WorkspaceEntry[]): WorkspaceEntry[] {
-  const entries = new Map<string, WorkspaceEntry>()
-  for (const entry of base) entries.set(entry.path, entry)
-  for (const entry of source) entries.set(entry.path, entry)
-  return [...entries.values()].sort((left, right) => left.path.localeCompare(right.path))
 }
 
 function mergeHits(base: WorkspaceSearchHit[], source: WorkspaceSearchHit[]): WorkspaceSearchHit[] {

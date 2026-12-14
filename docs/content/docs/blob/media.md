@@ -435,6 +435,8 @@ When a call fails midway:
 
 Eventually consistent providers can briefly list a file before its record. ETags, not records, are the truth for the bytes.
 
+Deduplication asks the store for fresh reads. If the store cannot provide them, a repeat upload can still store another copy until the repaired hash entry is visible. This can happen on Netlify Blobs when the runtime has a cached edge endpoint but no uncached edge endpoint.
+
 ## Inspect media
 
 ```bash [Terminal]
