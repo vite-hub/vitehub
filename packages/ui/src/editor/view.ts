@@ -4,7 +4,7 @@
  */
 import { EditorContent, type Editor } from "@tiptap/vue-3";
 import { typesetCss } from "comark-ui";
-import { defineComponent, h, type HTMLAttributes, type PropType } from "vue";
+import { defineComponent, Fragment, h, type HTMLAttributes, type PropType } from "vue";
 import { EditorDragHandle, EditorSuggestionMenu, EditorToolbar } from "../ui-sdk/editor.ts";
 
 type ToolbarOptions = Omit<InstanceType<typeof EditorToolbar>["$props"], "editor" | "layout"> & HTMLAttributes;
@@ -23,7 +23,7 @@ export const EditorView = defineComponent({
     return () => {
       const editor = props.editor;
       const content = h(EditorContent, { ...attrs, editor });
-      return [
+      return h(Fragment, { key: editor.instanceId }, [
         props.typeset
           ? h("div", { class: "vh-markdown-editor-content vh-typeset", "data-slot": "markdown-editor-content" }, [
               h("style", { "data-comark-typeset": "" }, typesetCss),
@@ -33,7 +33,7 @@ export const EditorView = defineComponent({
         h(EditorToolbar, { ...props.toolbar, editor, layout: "bubble" }, slots),
         h(EditorSuggestionMenu, { ...props.menu, editor }),
         slots.handle ? slots.handle({ editor }) : h(EditorDragHandle, { editor }),
-      ];
+      ]);
     };
   },
 });

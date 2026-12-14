@@ -254,6 +254,27 @@ for (const [set, config] of Object.entries(sets)) {
       await page.evaluate(() => document.querySelector("main").removeAttribute("style"))
     })
 
+    test("switching editors moves the content and controls off the previous document", async () => {
+      const next = page.getByRole("button", { name: "Switch document" })
+      await next.click()
+      await editor("switch").getByText("First document").waitFor()
+      const first = await editor("switch").evaluateHandle(element => element.editor)
+      const count = await first.evaluate(editor => editor.state.plugins.length)
+      await next.click()
+      await editor("switch").getByText("Second document").waitFor()
+      assert.equal(await editor("switch").count(), 1)
+      assert.ok(await first.evaluate(editor => editor.state.plugins.length) < count)
+      assert.equal(await editor("switch").evaluate(element => element.editor.state.plugins.length), count)
+      await caretAtEnd("switch", "Second document")
+      await page.keyboard.press("Enter")
+      await page.keyboard.type("/heading 2")
+      await menu().waitFor()
+      await page.keyboard.press("Enter")
+      await page.keyboard.type("New")
+      assert.equal(await editor("switch").locator("h2").textContent(), "New")
+      assert.equal(await first.evaluate(editor => editor.getText()), "First document")
+    })
+
     test("throws nothing and never reloads", () => {
       assert.deepEqual(errors, [])
       assert.equal(navigations, 1)
