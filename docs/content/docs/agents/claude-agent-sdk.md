@@ -14,7 +14,7 @@ Install `@anthropic-ai/claude-agent-sdk`, set `driver: claudeCodeDriver()` in an
 
 The [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) is Anthropic's library to run Claude Code in your own app, with the same tools, agent loop, permissions, and sessions. It was called the Claude Code SDK (see the [migration guide](https://code.claude.com/docs/en/agent-sdk/migration-guide)).
 
-The SDK runs the Claude Code binary as a local process. A ViteHub Agent with `claudeCodeDriver()` is the server around it: it starts the process, gives it a folder and credentials, connects users, and records the run. ViteHub runs the SDK through T3 Code's provider runtime and turns its text, tool calls, approvals, usage, and errors into Invocation events.
+The SDK runs the Claude Code binary as a local process. A ViteHub Agent with `claudeCodeDriver()` is the server around it: it starts the process, gives it a folder and credentials, connects users, and records the run. ViteHub uses [ai-harnesses](https://github.com/onmax/ai-harnesses) to talk to the binary over its streaming JSON protocol and turns its text, tool calls, approvals, usage, and errors into Invocation events.
 
 ## Set up the Claude Agent SDK
 

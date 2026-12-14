@@ -473,18 +473,18 @@ describe("release package artifacts", () => {
   })
 
   it.each([
-    ["dependencies", "https://pkg.pr.new/vite-hub/t3code/@t3tools/provider-runtime@abc"],
+    ["dependencies", "https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@abc"],
     ["dependencies", "http://example.com/pkg.tgz"],
-    ["optionalDependencies", "git+https://github.com/vite-hub/t3code.git"],
-    ["peerDependencies", "github:vite-hub/t3code"],
-    ["dependencies", "file:../provider-runtime"],
+    ["optionalDependencies", "git+https://github.com/onmax/ai-harnesses.git"],
+    ["peerDependencies", "github:onmax/ai-harnesses"],
+    ["dependencies", "file:../ai-harnesses"],
   ])("rejects a packed %s specifier %s", async (section, specifier) => {
     const root = await temporaryDirectory("vitehub-release-url-dependency-")
-    const content = JSON.stringify({ [section]: { "@t3tools/provider-runtime": specifier }, name: "@vite-hub/agent", version: "1.2.3" })
+    const content = JSON.stringify({ [section]: { "ai-harnesses": specifier }, name: "@vite-hub/agent", version: "1.2.3" })
     const { manifestPath } = await writeArtifact(root, [{ files: [{ content, path: "package/package.json" }], name: "@vite-hub/agent" }])
 
     await expect(verifyReleaseArtifacts({ manifestPath, sourceSha }))
-      .rejects.toThrow(`Packed ${section} specifier for @vite-hub/agent -> @t3tools/provider-runtime is ${specifier}`)
+      .rejects.toThrow(`Packed ${section} specifier for @vite-hub/agent -> ai-harnesses is ${specifier}`)
   })
 
   it.each(["0.1.0-beta.14", "4.45.0", "=1.2.3", "= 1.2.3"])("rejects an exact packed peer %s", async (specifier) => {

@@ -1,3 +1,4 @@
+import { fixtureSession, type OpenFixtureOptions } from "./fixtures/harness-session.ts"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { adapterDefinition } from "./adapter-definition.ts"
 
@@ -25,32 +26,12 @@ const agentSettings = vi.hoisted(() => [] as Record<string, unknown>[])
 const agentGenerate = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<{ finishReason: string, text: string, usage?: unknown, warnings?: unknown }>>(async () => ({ finishReason: "stop", text: "ok" })))
 const providerStarts = vi.hoisted(() => [] as Record<string, unknown>[])
 
-vi.mock("@t3tools/provider-runtime", () => ({
-  createSqliteProviderRuntimeSessionStore: vi.fn(),
-  createProviderRuntime: vi.fn(async () => {
-    let releaseTurn!: () => void
-    const turnStarted = new Promise<void>(resolve => releaseTurn = resolve)
-    let threadId = ""
-    return {
-      attachmentsDirectory: "/tmp",
-      close: vi.fn(async () => undefined),
-      events: {
-        async *[Symbol.asyncIterator]() {
-          await turnStarted
-          yield { payload: { state: "completed" }, threadId, turnId: "turn-1", type: "turn.completed" }
-        },
-      },
-      sendTurn: vi.fn(async () => {
-        releaseTurn()
-        return { threadId, turnId: "turn-1" }
-      }),
-      startSession: vi.fn(async (options: Record<string, unknown>) => {
-        providerStarts.push(options)
-        threadId = options.threadId as string
-        return { threadId }
-      }),
-      stopSession: vi.fn(async () => undefined),
-    }
+vi.mock("ai-harnesses", () => ({
+  getHarness: () => ({
+    async open(options: OpenFixtureOptions) {
+      providerStarts.push(options)
+      return fixtureSession(options)
+    },
   }),
 }))
 
@@ -729,16 +710,15 @@ describe("agent eval", () => {
     })
 
     it("passes reasoningEffort to Codex launch args", async () => {
-      const { createProviderRuntime } = await import("@t3tools/provider-runtime")
       const { codexDriver, defineAgent } = await import("../src/index.ts")
-      vi.mocked(createProviderRuntime).mockClear()
+      providerStarts.length = 0
 
       await runVariants(defineAgent({ driver: codexDriver({ model: "gpt-5" }) }), [
         { name: "baseline" },
         { name: "xhigh", reasoningEffort: "xhigh" },
       ])
 
-      const launchArgs = vi.mocked(createProviderRuntime).mock.calls.map(([options]) => JSON.stringify(options))
+      const launchArgs = providerStarts.map(options => JSON.stringify(options.settings))
       expect(launchArgs).toHaveLength(2)
       expect(launchArgs[0]).not.toContain("model_reasoning_effort")
       expect(launchArgs[1]).toContain("model_reasoning_effort")

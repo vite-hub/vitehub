@@ -76,7 +76,7 @@ export default defineAgent({
     }),
     instructions: `
 Own the repair and verification in this invocation. Call the tools named
-mcp__t3_code__pushRepair and mcp__t3_code__readCheckLogs directly.
+mcp__vitehub_invocation__pushRepair and mcp__vitehub_invocation__readCheckLogs directly.
 
 Report the commands and results you observed, for example "Review: P2 cleanup race".
 `,

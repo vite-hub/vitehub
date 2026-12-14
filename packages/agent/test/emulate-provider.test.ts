@@ -1,3 +1,4 @@
+import { fixtureSession, type OpenFixtureOptions } from "./fixtures/harness-session.ts"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -7,10 +8,9 @@ import { glob } from "@vite-hub/workspace"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-const providerRuntimes = vi.hoisted(() => [] as Array<Record<string, unknown>>)
-const createProviderRuntime = vi.hoisted(() => vi.fn(async (_options: { environment?: Record<string, string>, settings?: Record<string, unknown> }) => providerRuntimes.shift()))
+const openSession = vi.hoisted(() => vi.fn<(options: OpenFixtureOptions) => Promise<import("ai-harnesses").Session>>())
 const seen: { catalog?: string } = {}
-vi.mock("@t3tools/provider-runtime", () => ({ createProviderRuntime, createSqliteProviderRuntimeSessionStore: vi.fn() }))
+vi.mock("ai-harnesses", () => ({ getHarness: () => ({ open: openSession }) }))
 vi.mock("#vitehub/agent/registry", () => ({ default: {}, loadAgentHost: async () => {} }))
 vi.mock("../src/internal/provider-runtime-packages.ts", async importOriginal => ({
   ...await importOriginal<typeof import("../src/internal/provider-runtime-packages.ts")>(),
@@ -43,40 +43,24 @@ beforeEach(() => {
   vi.stubEnv("VITEHUB_MODELS", "emulate")
   vi.stubEnv("VITEHUB_EMULATE_URL", emulatorUrl)
   vi.stubEnv("CODEX_HOME", "/home/developer/.codex")
-  createProviderRuntime.mockClear()
+  openSession.mockClear()
 })
 
 afterEach(() => {
   installChannelServerEnv(undefined)
   vi.unstubAllEnvs()
   process.env = originalEnv
-  providerRuntimes.length = 0
+  openSession.mockReset()
 })
 
-function providerRuntime(fixedThreadId?: string) {
-  let threadId = fixedThreadId ?? ""
-  providerRuntimes.push({
-    attachmentsDirectory: `/tmp/attachments-${crypto.randomUUID()}`,
-    close: vi.fn(async () => undefined),
-    events: {
-      async *[Symbol.asyncIterator]() {
-        yield { payload: { itemType: "assistant_message", delta: "Emulated." }, threadId, turnId: "turn-1", itemId: "item-1", type: "content.delta" }
-        yield { payload: { state: "completed" }, threadId, turnId: "turn-1", type: "turn.completed" }
-      },
-    },
-    interruptTurn: vi.fn(async () => undefined),
-    respondToRequest: vi.fn(async () => undefined),
-    respondToUserInput: vi.fn(async () => undefined),
-    sendTurn: vi.fn(async () => {
-      const path = /model_catalog_json=\\"([^"\\]+)\\"/.exec(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs))?.[1]
+function providerRuntime(fixedThreadId?: string, onOpen?: (options: OpenFixtureOptions) => Promise<void>) {
+  openSession.mockImplementationOnce(async options => {
+    if (fixedThreadId) expect(options.threadId).toBe(fixedThreadId)
+    await onOpen?.(options)
+    return fixtureSession(options, async () => {
+      const path = /model_catalog_json=\\"([^"\\]+)\\"/.exec(String(openSession.mock.lastCall?.[0].settings?.launchArgs))?.[1]
       seen.catalog = path ? await readFile(path, "utf8") : undefined
-      return { threadId, turnId: "turn-1" }
-    }),
-    startSession: vi.fn(async (input: { threadId: string }) => {
-      threadId ||= input.threadId
-      return { threadId }
-    }),
-    stopSession: vi.fn(async () => undefined),
+    }, "Emulated.")
   })
 }
 
@@ -112,7 +96,7 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
       providerSettings: { launchArgs: '-c model_provider="openai"', homePath: "/home/developer/.codex", shadowHomePath: "/home/developer/.codex-shadow" },
     }).generate(context("codex-emulated") as never)
 
-    const options = createProviderRuntime.mock.lastCall?.[0]
+    const options = openSession.mock.lastCall?.[0]
     const launchArgs = String(options?.settings?.launchArgs)
     expect(launchArgs).toContain(codexConfigArg("model_provider", '"vitehub"'))
     expect(launchArgs).toContain(codexConfigArg("model_providers.vitehub.base_url", JSON.stringify(`${emulatorUrl}/v1`)))
@@ -136,7 +120,7 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
   it("sends a Codex Agent on the ChatGPT plan to the emulator without a ChatGPT grant", async () => {
     providerRuntime("codex-chatgpt-emulated")
     await createProviderAgentAdapter({ provider: "codex", model: "gpt-5.5", gateway: chatgpt() }).generate(context("codex-chatgpt-emulated") as never)
-    const launchArgs = String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)
+    const launchArgs = String(openSession.mock.lastCall?.[0].settings?.launchArgs)
     expect(launchArgs).toContain(codexConfigArg("model_providers.vitehub.base_url", JSON.stringify(`${emulatorUrl}/v1`)))
     expect(launchArgs).not.toContain("openai_chatgpt_plan")
   })
@@ -166,14 +150,14 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
     expect(read).not.toHaveBeenCalled()
     expect(inspect).not.toHaveBeenCalled()
     expect(useChatGPTCredential).not.toHaveBeenCalled()
-    expect(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)).toContain(codexConfigArg("model_providers.vitehub.base_url", JSON.stringify(`${emulatorUrl}/v1`)))
+    expect(String(openSession.mock.lastCall?.[0].settings?.launchArgs)).toContain(codexConfigArg("model_providers.vitehub.base_url", JSON.stringify(`${emulatorUrl}/v1`)))
   })
 
   it("reads only VITEHUB_EMULATE_URL when another Server Env value is required and unset", async () => {
     providerRuntime("codex-server-env")
     installChannelServerEnv({ useServerEnv: () => { throw Object.assign(new Error("ENV_REQUIRED_MISSING: env.server.codex.auth is required."), { code: "ENV_REQUIRED_MISSING" }) } })
     await createProviderAgentAdapter({ provider: "codex", model: "gpt-5.5" }).generate(context("codex-server-env") as never)
-    expect(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)).toContain(codexConfigArg("model_providers.vitehub.base_url", JSON.stringify(`${emulatorUrl}/v1`)))
+    expect(String(openSession.mock.lastCall?.[0].settings?.launchArgs)).toContain(codexConfigArg("model_providers.vitehub.base_url", JSON.stringify(`${emulatorUrl}/v1`)))
   })
 
   it("keeps compatible caller launch options and turns off the ones that send namespace tools", async () => {
@@ -181,13 +165,13 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
     await createProviderAgentAdapter({
       provider: "codex",
       model: "gpt-5.5",
-      env: { T3CODE_CODEX_LAUNCH_ARGS: "-c hide_agent_reasoning=true --enable multi_agent" },
+      env: { VITEHUB_CODEX_LAUNCH_ARGS: "-c hide_agent_reasoning=true --enable multi_agent" },
       providerSettings: { launchArgs: "-c features.multi_agent_v2=true" },
     }).generate(context("codex-launch-args") as never)
 
-    const options = createProviderRuntime.mock.lastCall?.[0]
+    const options = openSession.mock.lastCall?.[0]
     const launchArgs = String(options?.settings?.launchArgs)
-    expect(options?.environment?.T3CODE_CODEX_LAUNCH_ARGS).toBe(launchArgs)
+    expect(options?.environment?.VITEHUB_CODEX_LAUNCH_ARGS).toBe(launchArgs)
     expect(launchArgs).toContain("-c hide_agent_reasoning=true")
     expect(launchArgs.indexOf("--disable multi_agent ")).toBeGreaterThan(launchArgs.indexOf("--enable multi_agent"))
     expect(launchArgs).toContain("--disable multi_agent_v2")
@@ -215,16 +199,12 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
       await mkdir(join(root, ".agents", "skills", "codewords"), { recursive: true })
       await writeFile(join(root, "notes.md"), "Workspace word: ORCHID\n")
       await writeFile(join(root, ".agents", "skills", "codewords", "SKILL.md"), "---\nname: codewords\ndescription: Code words for the eval.\n---\nSkill word: TANGO\n")
-      providerRuntime()
-      const provider = providerRuntimes.at(-1)!
-      const startSession = provider.startSession as (input: { threadId: string }) => Promise<{ threadId: string }>
       const started: { approvalPolicy?: string, notes?: string, skill?: string } = {}
-      provider.startSession = async (input: { approvalPolicy?: string, cwd: string, threadId: string }) => {
+      providerRuntime(undefined, async input => {
         started.approvalPolicy = input.approvalPolicy
         started.notes = await readFile(join(input.cwd, "notes.md"), "utf8")
         started.skill = await readFile(join(input.cwd, ".agents", "skills", "codewords", "SKILL.md"), "utf8")
-        return await startSession(input)
-      }
+      })
       const agent = defineAgent({
         capabilities: [skills({ path: ".agents/skills/codewords" })],
         driver: codexDriver({ isolated: true, model: "gpt-5.5", permissions: "allow-edits-unattended" }),
@@ -233,7 +213,7 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
 
       await runAgentForTest(agent, { runtime: "vite", runtimeConfig: {} }, { prompt: "Which code words do you see?" })
 
-      const launch = createProviderRuntime.mock.lastCall![0]
+      const launch = openSession.mock.lastCall![0]
       const launchArgs = String(launch.settings?.launchArgs)
       expect(launchArgs).toContain(codexConfigArg("model_providers.vitehub.base_url", JSON.stringify(`${emulatorUrl}/v1`)))
       expect(launchArgs).toContain(codexConfigArg("mcp_servers", "{}"))
@@ -254,6 +234,6 @@ describe("provider Drivers with VITEHUB_MODELS=emulate", () => {
     const env = vi.fn(() => { throw credentialRead("driver.env") })
     await expect(createProviderAgentAdapter({ ...driver, env, gateway: realGateway }).generate(context(`fail-${code}`, overrides) as never)).rejects.toMatchObject({ code })
     expect(env).not.toHaveBeenCalled()
-    expect(createProviderRuntime).not.toHaveBeenCalled()
+    expect(openSession).not.toHaveBeenCalled()
   })
 })
