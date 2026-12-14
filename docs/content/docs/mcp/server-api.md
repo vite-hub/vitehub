@@ -70,7 +70,7 @@ export default defineMcpTool({
 })
 ```
 
-The server checks the result with the schema and sends the value that the schema outputs, so a transform changes both `structuredContent` and the JSON text. A value that does not match is a server bug. The server logs it, the Agent reads `<name> failed on the server.`, and `onToolCall` gets the error. A result with `isError: true` is not checked.
+The server checks the result with the schema and sends the value that the schema outputs as `structuredContent`. It also uses that value as JSON text unless the handler supplies its own content blocks. A value that does not match is a server bug. The server logs it, the Agent reads `<name> failed on the server.`, and `onToolCall` gets the error. A result with `isError: true` is not checked.
 
 ## Report an error
 
@@ -270,7 +270,7 @@ export default defineMcpHooks({
 | `onToolCall` | Runs after each tool call with `name`, `input`, `caller`, `event`, `meta`, `durationMs`, `result`, and `error`. |
 | `onRequest` | Runs once for each request that the server answered, with `method`, `params`, `caller`, `event`, `durationMs`, and `result` or `error`. See [Count requests](#count-requests). |
 
-`resolveCaller` runs once per request, when the first handler runs, so `initialize` and `tools/list` read no app data. A thrown error with a 4xx `status` refuses the call with its message. ViteHub writes `.vitehub/types/mcp.d.ts`, so `caller` in the handlers has the type that `resolveCaller` returns.
+`resolveCaller` runs at most once per request, before the first handler or `resolveTools` runs. `initialize` does not run it, and `tools/list` runs it only when `resolveTools` is set. A thrown error with a 4xx `status` refuses the request with its message. ViteHub writes `.vitehub/types/mcp.d.ts`, so `caller` in the handlers has the type that `resolveCaller` returns.
 
 ### Change the tools for each request
 
@@ -293,7 +293,7 @@ export default defineMcpHooks({
 })
 ```
 
-`tools/list`, scopes, `securitySchemes`, and `access: 'public'` use the returned definitions. A `tools/call` for a name that the result leaves out answers as for an unknown tool, and the call checks its arguments with the replaced `input`. The `MCP_R0001` check of `access` runs on the files of `server/mcp/tools/` when the server starts.
+`tools/list`, scopes, `securitySchemes`, and `access: 'public'` use the returned definitions. A separate public route only lists and calls returned definitions with `access: 'public'`. A `tools/call` for a name that the result leaves out answers as for an unknown tool, and the call checks its arguments with the replaced `input`. The `MCP_R0001` check of `access` runs on the files of `server/mcp/tools/` when the server starts.
 
 A thrown error with a 4xx `status` refuses the request with its message as JSON-RPC `-32602`. Other errors are logged and the request answers `-32603`.
 

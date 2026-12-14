@@ -17,6 +17,9 @@ it("preserves resource inference but rejects the removed public key", () => {
 it("types the handler result from the output schema", () => {
   defineMcpTool({ description: "Sum.", output: z.object({ sum: z.number() }), handler: () => ({ sum: 1 }) })
   defineMcpTool({ description: "Sum.", output: z.object({ sum: z.number() }), handler: () => ({ content: [], structuredContent: { sum: 1 } }) })
+  defineMcpTool({ description: "Sum.", output: z.object({ sum: z.number() }), handler: () => ({ content: [], isError: true as const }) })
+  // @ts-expect-error A successful MCP result needs structured content when it has an output schema.
+  defineMcpTool({ description: "Sum.", output: z.object({ sum: z.number() }), handler: () => ({ content: [] }) })
   // @ts-expect-error The result does not match the output schema.
   defineMcpTool({ description: "Sum.", output: z.object({ sum: z.number() }), handler: () => ({ sum: "one" }) })
 })
