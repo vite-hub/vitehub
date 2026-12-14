@@ -5051,7 +5051,9 @@
       ],
       "dataAttributes": [
         "data-dismissed",
-        "data-expanded"
+        "data-expanded",
+        "data-motion-panel",
+        "data-open"
       ],
       "types": [
         "PrimitiveRailProps",
