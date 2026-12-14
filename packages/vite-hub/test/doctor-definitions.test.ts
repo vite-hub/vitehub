@@ -58,6 +58,16 @@ describe("vitehub/known-definition-names", () => {
     })).toEqual([])
   })
 
+  it("finds Schedules started by code alongside cron Definitions", async () => {
+    const files = {
+      "server/schedules/daily.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ cron: "0 8 * * *", run() {} })\n',
+      "server/schedules/reminder.ts": 'import { defineSchedule } from "vite-hub/schedule"\nexport default defineSchedule({ run() {} })\n',
+      "server/api/remind.post.ts": 'import { useSchedule } from "vite-hub/schedule"\nexport default () => useSchedule("reminder").start({ at: new Date() })\n',
+    }
+    expect(await projectCodes(knownDefinitionNames, files)).toEqual([])
+    expect(await projectCodes(definitionLocation, files)).toEqual([])
+  })
+
   it("accepts the Workflow name of an Agent defined in the same file", async () => {
     expect(await projectCodes(knownDefinitionNames, {
       ...definitions,

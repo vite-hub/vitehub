@@ -151,6 +151,7 @@ export interface ScheduleDiscoveryOptions {
   scanDirs?: string[]
   serverDirs?: string[]
   serverRootDir?: string
+  timers?: boolean
 }
 
 type DiscoverScheduleDefinitionsOptions =
@@ -260,5 +261,6 @@ export function discoverScheduleDefinitions(options: DiscoverScheduleDefinitions
 
 /** Discovers the Schedule Definitions without `cron`. Only `useSchedule(name).start()` runs them. */
 export function discoverStartableScheduleDefinitions(options: DiscoverScheduleDefinitionsOptions): DiscoveredScheduleDefinition[] {
+  if ("timers" in options && options.timers === false) return []
   return discoverAllScheduleDefinitions(options).filter(definition => definition.startable)
 }
