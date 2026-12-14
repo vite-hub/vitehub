@@ -1,6 +1,6 @@
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
 import type { FormSource, FormSubmitError } from "@vite-hub/forms"
-import type { McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
+import type { McpContentBlock, McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
 import type { H3Event } from "h3"
 
 export type { McpContentBlock, McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
@@ -82,14 +82,30 @@ export interface McpToolHandlerContext extends McpToolContext {
   elicit: <TSchema extends StandardSchemaV1>(form: FormSource<TSchema>, options: { message: string }) => Promise<McpElicitResult<TSchema>>
 }
 
+/**
+ * What a handler of a tool with `output` returns: a value of the input type of `output`, or a `{ content }` result whose
+ * `structuredContent` has that type. A result with `isError: true` needs no `structuredContent`.
+ */
+export type McpToolReturn<TOutput extends McpToolInput | undefined>
+  = TOutput extends McpToolInput
+    ? StandardSchemaV1.InferInput<TOutput> | { content: McpContentBlock[], structuredContent?: StandardSchemaV1.InferInput<TOutput>, isError?: boolean, _meta?: McpMeta }
+    : unknown
+
 /** One tool of the app MCP server, the default export of a file in `server/mcp/tools/`. The file name is the tool name. */
-export interface McpToolDefinition<TInput extends McpToolInput | undefined = McpToolInput | undefined> {
+export interface McpToolDefinition<TInput extends McpToolInput | undefined = McpToolInput | undefined, TOutput extends McpToolInput | undefined = McpToolInput | undefined> {
   /** A short name for people, such as "List drops". */
   title?: string
   /** What the tool does and when an Agent calls it. Agents read it to pick the tool. */
   description: string
   /** The arguments. The server checks them before the handler runs and lists their JSON Schema in `tools/list`. */
   input?: TInput
+  /**
+   * The shape of the result. `tools/list` shows its JSON Schema as `outputSchema`. The server checks the object that the
+   * handler returns, or the `structuredContent` of a `{ content }` result, and sends the value that the schema outputs as
+   * `structuredContent`, with the same JSON as the text. A value that does not match is a server bug: the server logs it
+   * and the Agent reads that the tool failed. A result with `isError: true` is not checked.
+   */
+  output?: TOutput
   annotations?: McpToolAnnotations
   /**
    * What `tools/list` shows in the `_meta` of the tool. With MCP Apps, `{ ui: { resourceUri: "ui://…" } }` names the
@@ -112,12 +128,13 @@ export interface McpToolDefinition<TInput extends McpToolInput | undefined = Mcp
   /**
    * Runs the call. A string becomes one text block. Another value becomes JSON text, and an object is also the
    * `structuredContent`. An object with a `content` array of blocks, such as `{ content: [{ type: "image", ... }] }`, is
-   * sent as the MCP tool result, with its `structuredContent`, `isError`, and `_meta`.
+   * sent as the MCP tool result, with its `structuredContent`, `isError`, and `_meta`. With `output`, the return type
+   * follows the schema.
    */
   handler: (
     input: TInput extends McpToolInput ? StandardSchemaV1.InferOutput<TInput> : Record<string, never>,
     context: McpToolHandlerContext,
-  ) => unknown
+  ) => McpToolReturn<TOutput> | Promise<McpToolReturn<TOutput>>
 }
 
 /**
@@ -138,7 +155,7 @@ export interface McpToolDefinition<TInput extends McpToolInput | undefined = Mcp
  * A thrown error with a 4xx `status`, such as H3's `HTTPError`, is a tool error with its message, so the Agent can fix
  * the call. Other errors are logged and the Agent reads only that the tool failed.
  */
-export function defineMcpTool<TInput extends McpToolInput | undefined = undefined>(definition: McpToolDefinition<TInput>): McpToolDefinition<TInput> {
+export function defineMcpTool<TInput extends McpToolInput | undefined = undefined, TOutput extends McpToolInput | undefined = undefined>(definition: McpToolDefinition<TInput, TOutput>): McpToolDefinition<TInput, TOutput> {
   return definition
 }
 
@@ -160,6 +177,18 @@ export interface McpToolCall<TCaller = McpCaller> {
   error?: unknown
 }
 
+/** What `resolveTools` of `server/mcp.ts` gets. */
+export interface McpResolveToolsContext<TCaller = McpToolCaller | undefined> {
+  /** The H3 event of the MCP request. */
+  event: H3Event
+  /** What `resolveCaller` returns, else the signed-in caller. */
+  caller: TCaller
+  /** The method of the request. */
+  method: "tools/list" | "tools/call"
+  /** The tools of the server by name, from the files in `server/mcp/tools/`. */
+  tools: Record<string, McpToolDefinition>
+}
+
 /** The default export of `server/mcp.ts`: functions that the app MCP server calls for each request. */
 export interface McpHooks<TCaller = McpToolCaller | undefined> {
   /**
@@ -175,6 +204,15 @@ export interface McpHooks<TCaller = McpToolCaller | undefined> {
    * its message.
    */
   resolveCaller?(context: { event: H3Event, caller: McpToolCaller | undefined }): TCaller | Promise<TCaller>
+  /**
+   * Gives the tools of one request, such as to hide a tool from a person or to change an input schema for an account.
+   * It runs once for a `tools/list` or a `tools/call`, after the token check and after `resolveCaller`, and not for
+   * `initialize`, prompts, or resources. Return the tools of the request by name: leave one out to hide it, return a
+   * changed definition to replace it, or add one. `tools/list`, scopes, and `access` use the result, and a call to a name
+   * that it leaves out gets the answer for an unknown tool. Throw an error with a 4xx `status` to refuse the request with
+   * its message. Other errors are logged and fail the request.
+   */
+  resolveTools?(context: McpResolveToolsContext<TCaller>): Record<string, McpToolDefinition> | Promise<Record<string, McpToolDefinition>>
   /** Runs after each tool call whose arguments passed the input schema, such as to log the call. Its errors are logged. */
   onToolCall?(call: McpToolCall<TCaller>): void | Promise<void>
 }
