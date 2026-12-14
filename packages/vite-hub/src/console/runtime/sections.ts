@@ -326,13 +326,15 @@ export interface ConsoleSectionRoute {
  */
 export function describeConsoleSectionRoutes(section: { id: ConsoleSectionId, pages?: readonly { id: string, index?: boolean }[], view: { kind: string } }): ConsoleSectionRoute[] {
   const name = consoleSectionRouteName(section.id)
-  if (section.view.kind !== "document-editor") return [{ name, path: `/${section.id}` }]
+  const path = `/${section.id}`
+  const documents = section.view.kind === "document-editor"
+  if (!documents && section.view.kind !== "console-app") return [{ name, path }]
   return [
     ...(section.pages ?? []).map((page): ConsoleSectionRoute => {
       const route = { name: consoleSectionPageRouteName(section.id, page.id), path: `/${section.id}/${consoleSectionPageSegment}/${page.id}` }
       return page.index ? { ...route, redirect: `/${section.id}` } : { ...route, page: page.id }
     }),
-    { name, path: `/${section.id}/:collection?/:document(.*)*` },
+    { name, path: documents ? `${path}/:collection?/:document(.*)*` : path },
   ]
 }
 

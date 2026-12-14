@@ -12,6 +12,7 @@ function copyFields(fields: readonly ConsoleDefinitionField[]): ConsoleDefinitio
 }
 
 function copyContent(content: ConsoleSectionContent): ConsoleSectionContent {
+  if (content.kind === "console-app") return { kind: "console-app" }
   if (content.kind === "operation-view") return { kind: "operation-view" }
   if (content.kind === "auth-management") return { kind: "auth-management" };
   if (content.kind === "webhooks") return { kind: "webhooks" }

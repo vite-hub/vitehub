@@ -214,6 +214,11 @@ export interface BlobDriverStream {
   body: ReadableStream
 }
 
+export interface BlobDriverReadOptions {
+  /** Bypass stale reads when the provider supports it. */
+  fresh?: boolean
+}
+
 export interface BlobDriverAdapter<TOptions> {
   /** What the driver can do. Without it, ViteHub infers flags from methods, but `nativeRange` defaults to `false`. */
   readonly capabilities?: BlobCapabilities
@@ -229,8 +234,8 @@ export interface BlobDriverAdapter<TOptions> {
   copy?(from: string, to: string): Promise<BlobObject | null>
   createMultipartUpload?(pathname: string, options: BlobMultipartOptions): Promise<BlobDriverMultipartUpload>
   delete(pathnames: string | string[]): Promise<void>
-  get(pathname: string): Promise<Blob | null>
-  getArrayBuffer(pathname: string): Promise<ArrayBuffer | null>
+  get(pathname: string, options?: BlobDriverReadOptions): Promise<Blob | null>
+  getArrayBuffer(pathname: string, options?: BlobDriverReadOptions): Promise<ArrayBuffer | null>
   /** Read with a byte limit without buffering the whole source before checking it. */
   getBounded?(pathname: string, maxBytes: number): Promise<Blob | null>
   /**
@@ -238,7 +243,7 @@ export interface BlobDriverAdapter<TOptions> {
    * driver has it. With `etag` (an `etag` the driver returned), returns `false` once the object has changed.
    */
   getStream?(pathname: string, options?: BlobDriverStreamOptions): Promise<BlobDriverStream | false | null>
-  head(pathname: string): Promise<BlobObject | null>
+  head(pathname: string, options?: BlobDriverReadOptions): Promise<BlobObject | null>
   list(options?: BlobListOptions): Promise<BlobListResult>
   put(pathname: string, body: BlobPutBody, options?: BlobPutOptions): Promise<BlobObject>
   /**

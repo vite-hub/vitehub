@@ -108,6 +108,7 @@ export interface ConsoleOperationView {
 
 export type ConsoleSectionView =
   | ConsoleOperationView
+  | { kind: "console-app", notice: string }
   | { kind: "auth-management"; notice: string }
   | { kind: "webhooks", notice: string, personalOnly?: boolean, personalReadOnly?: boolean }
   | { kind: "definition-catalog", notice: string }
@@ -186,7 +187,7 @@ function parseConsoleDocumentComponents(value: unknown): ConsoleDocumentComponen
 }
 
 /** A view that the Console renders for a section page. It mirrors `ViteHubConsoleSectionPageView`. */
-export type ConsoleSectionPageView = { kind: "document-dashboard" } | { kind: "document-settings" } | { kind: "media-library" }
+export type ConsoleSectionPageView = { kind: "console-app" } | { kind: "document-dashboard" } | { kind: "document-settings" } | { kind: "media-library" }
 
 /**
  * A page next to the main view of a section. It mirrors `ViteHubConsoleSectionPage` after the host dropped the pages
@@ -214,6 +215,7 @@ export interface ConsoleContributedSection {
 }
 
 export type ConsoleSectionContent =
+  | { kind: "console-app" }
   | { kind: "operation-view" }
   | { kind: "auth-management" }
   | { kind: "webhooks" }
@@ -356,6 +358,7 @@ function parseConsoleSectionView(value: unknown, section: string): ConsoleSectio
     }
   }
   if (
+    view.kind === "console-app" ||
     view.kind === "auth-management" ||
     view.kind === "definition-catalog" ||
     view.kind === "document-editor" ||
@@ -372,16 +375,17 @@ function parseConsoleSectionView(value: unknown, section: string): ConsoleSectio
   return { columns, kind: "record-table", notice: view.notice }
 }
 
-const pageViewKinds: ReadonlySet<unknown> = new Set<ConsoleSectionPageView["kind"]>(["document-dashboard", "document-settings", "media-library"])
+const pageViewKinds: ReadonlySet<unknown> = new Set<ConsoleSectionPageView["kind"]>(["console-app", "document-dashboard", "document-settings", "media-library"])
 const pageIdPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 
-function parseConsoleSectionPages(value: unknown): ConsoleSectionPage[] {
+function parseConsoleSectionPages(value: unknown, kind: ConsoleSectionView["kind"]): ConsoleSectionPage[] {
   if (!Array.isArray(value)) return []
   const pages: ConsoleSectionPage[] = []
   for (const entry of value) {
     const page = record(entry)
     const view = record(page?.view)
     if (!page || !text(page.id) || !pageIdPattern.test(page.id) || !text(page.label) || !text(page.icon) || !pageViewKinds.has(view?.kind)) continue
+    if ((kind === "console-app") !== (view?.kind === "console-app")) continue
     if (pages.some(candidate => candidate.id === page.id)) continue
     // SAFETY: `pageViewKinds` holds exactly the page view kinds.
     const parsed: ConsoleSectionPage = { icon: page.icon, id: page.id, label: page.label, view: { kind: view!.kind as ConsoleSectionPageView["kind"] } }
@@ -399,7 +403,7 @@ export function parseConsoleContributedSection(value: unknown): ConsoleContribut
   const view = parseConsoleSectionView(section.view, section.id)
   if (!view || !text(section.label) || !text(section.icon) || !text(section.description)) return undefined
   const parsed: ConsoleContributedSection = { description: section.description, icon: section.icon, id: section.id, label: section.label, view }
-  const pages = parseConsoleSectionPages(section.pages)
+  const pages = parseConsoleSectionPages(section.pages, view.kind)
   if (pages.length) parsed.pages = pages
   return parsed
 }
@@ -522,6 +526,7 @@ export function parseConsoleSectionContent(value: unknown, section: string): Con
     const setup = parseConsoleDocumentSetup(source.setup)
     return setup ? { collections: parseConsoleDocumentCollections(source.collections), kind: "document-editor", setup } : { collections: parseConsoleDocumentCollections(source.collections), kind: "document-editor" }
   }
+  if (source.kind === "console-app") return { kind: "console-app" }
   if (source.kind === "operation-view") return { kind: "operation-view" }
   if (source.kind === "record-table") {
     return Array.isArray(source.records) ? { kind: "record-table", records: parseConsoleRecords(source.records) } : undefined

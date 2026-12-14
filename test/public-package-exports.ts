@@ -104,6 +104,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["vite-hub/auth/mcp", { "@better-auth/oauth-provider": "both" }],
   ["vite-hub/console", { "@vite-hub/agent": "declaration" }],
   ["vite-hub/console/server", { "@libsql/client": "both", "@vite-hub/agent": "both", "drizzle-orm": "both" }],
+  ["vite-hub/console/vue", { "vue": "runtime" }],
   ["vite-hub/content/collections", { "@vite-hub/workspace": "runtime" }],
   ["vite-hub/daemon/database", { "drizzle-orm": "both" }],
   ["vite-hub/doctor", { "vite-doctor": "both" }],

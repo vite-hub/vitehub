@@ -206,6 +206,8 @@ export default defineConfig({
           "console-lazy-views.ts",
           "console-wrap.ts",
           "console-app.vue",
+          "console-app-page.vue",
+          "console-viewer-trust.vue",
           "console-polling.ts",
           "console-new-chat.ts",
           "console-agent-list.ts",

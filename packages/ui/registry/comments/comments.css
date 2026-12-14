@@ -1241,7 +1241,6 @@
       flex: 1;
       min-height: 2rem;
       min-width: 0;
-      order: 1;
       padding: 0.25rem;
       width: auto;
     }
@@ -1252,10 +1251,6 @@
 
     & [data-slot="prompt-input-spacer"] {
       display: none;
-    }
-
-    & [data-slot="prompt-input-toolbar"] > button:last-child {
-      order: 2;
     }
 
     /* The buttons are as tall as one line of the field, 2rem, whatever size the button component draws. So the
@@ -1362,7 +1357,6 @@
 
     & [data-slot="prompt-input-textarea"] {
       flex-basis: 100%;
-      order: 0;
       padding-block-end: 0;
       padding-inline: 0.5rem;
     }
