@@ -5,7 +5,7 @@ import { standardJsonSchema } from "@vite-hub/internal/standard-schema"
 
 import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
 
-import type { McpContentBlock, McpPrompt, McpPromptArgument, McpPromptResult, McpResource, McpResourceContents, McpSecurityScheme, McpServerInfo, McpTool, McpToolCallContext, McpToolResult, McpToolsResolver } from "@vite-hub/internal/runtime/mcp-server"
+import type { McpContentBlock, McpObservedRequest, McpPrompt, McpPromptArgument, McpPromptResult, McpResource, McpResourceContents, McpSecurityScheme, McpServerInfo, McpTool, McpToolCallContext, McpToolResult, McpToolsResolver } from "@vite-hub/internal/runtime/mcp-server"
 import type { H3Event } from "h3"
 import type { McpHooks, McpPromptDefinition, McpResourceDefinition, McpResourceValue, McpServerInfoOptions, McpToolCaller, McpToolContext, McpToolDefinition, McpToolHandlerContext, McpToolInput } from "./index.ts"
 import { isRecord } from "@vite-hub/internal/object"
@@ -157,7 +157,7 @@ async function runTool(name: string, definition: McpToolDefinition, input: unkno
   let caller: unknown
   let started = performance.now()
   try {
-    const context: McpToolHandlerContext = { ...await scope.context(), elicit: elicitFor(name, call, scope.elicitationUnsupportedHost) }
+    const context: McpToolHandlerContext = { ...await scope.context(), ...(call.meta ? { meta: call.meta } : {}), elicit: elicitFor(name, call, scope.elicitationUnsupportedHost) }
     caller = context.caller
     started = performance.now()
     // SAFETY: The schema of the definition accepted the input, so it has the type that the handler declares.
@@ -201,6 +201,7 @@ function toMcpTool(listed: Omit<McpTool, "handler">, definition: McpToolDefiniti
             input,
             caller: call.caller,
             event: scope.event,
+            ...(toolCall.meta ? { meta: toolCall.meta } : {}),
             durationMs: call.durationMs,
             result: call.result,
             ...(call.error ? { error: call.error.value } : {}),
@@ -446,12 +447,17 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
     }
     const signedIn = caller
     let context: Promise<McpToolContext> | undefined
+    let resolved: { caller: McpToolContext["caller"] } | undefined
     const scope: McpRequestScope = {
       event,
       hooks,
       elicitationUnsupportedHost: options.elicitationUnsupportedHost,
-      // SAFETY: `McpCaller` is the type that `resolveCaller` returns, or the signed-in caller without it.
-      context: () => context ??= (async () => ({ event, caller: (hooks?.resolveCaller ? await hooks.resolveCaller({ caller, event }) : caller) as McpToolContext["caller"] }))(),
+      context: () => context ??= (async () => {
+        // SAFETY: `McpCaller` is the type that `resolveCaller` returns, or the signed-in caller without it.
+        const resolvedCaller = (hooks?.resolveCaller ? await hooks.resolveCaller({ caller, event }) : caller) as McpToolContext["caller"]
+        resolved = { caller: resolvedCaller }
+        return { event, caller: resolvedCaller }
+      })(),
       ...(optional && !inProcess ? { refuse: (tool: string, definition: McpToolDefinition) => refusal(request, options.route, signedIn, tool, definition) } : {}),
     }
     const visible = <T extends { definition: { access?: "public" } }>(entries: T[]) => anonymous || publicOnly ? entries.filter(entry => entry.definition.access === "public") : entries
@@ -468,8 +474,10 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
           }
         }
       : servedTools(tools)
+    const onRequest = hooks?.onRequest?.bind(hooks)
     return serveMcp(request, {
       instructions,
+      ...(onRequest ? { observe: (observed: McpObservedRequest) => onRequest({ ...observed, event, caller: hooks?.resolveCaller ? resolved?.caller : caller }) } : {}),
       serverInfo: resolveServerInfo(serverInfo, request),
       tools: requestTools,
       ...(caller ? { principal: JSON.stringify([caller.user.id, caller.clientId]) } : {}),

@@ -39,10 +39,11 @@ The server checks the arguments with `input` before the handler runs. Invalid ar
 
 ## Write the handler
 
-The handler gets the checked input and `{ event, caller, elicit }`:
+The handler gets the checked input and `{ event, caller, meta, elicit }`:
 
 - `event` is the H3 event of the MCP request. `event.req` is the web `Request`.
 - `caller` is the signed-in caller when `mcpOAuth()` protects the server, else `undefined`. It has the Auth `user`, the approved `scopes`, the OAuth `clientId`, and the `clientName`, such as `Claude Code`. The server reads the user again for each request, so a deleted or banned person has no access.
+- `meta` is the `_meta` of the `tools/call` request, such as a progress token or the id of a conversation, or `undefined` when the client sent no object. It is data of the client: do not trust it.
 - `elicit` asks the person for values in the middle of the call. See [Ask the person for values](#ask-the-person-for-values).
 
 The return value becomes the tool result:
@@ -266,7 +267,8 @@ export default defineMcpHooks({
 | `verifyToken` | Accepts a bearer token that is not an access token of `mcpOAuth()`, such as an API key. It gets `{ event, token }` and returns the caller, with `user`, `scopes`, `clientId`, and `clientName`, or `undefined` to answer `401`. See [Accept API keys](#accept-api-keys). |
 | `resolveCaller` | Maps the caller to the app's own identity. It gets `{ event, caller }`, where `caller` is the signed-in caller of `mcpOAuth()`, else `undefined`. Its return value is `caller` in every tool, prompt, and resource handler. |
 | `resolveTools` | Gives the tools of one request. It gets `{ event, caller, method, tools }` and returns the tools by name. See [Change the tools for each request](#change-the-tools-for-each-request). |
-| `onToolCall` | Runs after each tool call with `name`, `input`, `caller`, `event`, `durationMs`, `result`, and `error`. |
+| `onToolCall` | Runs after each tool call with `name`, `input`, `caller`, `event`, `meta`, `durationMs`, `result`, and `error`. |
+| `onRequest` | Runs once for each request that the server answered, with `method`, `params`, `caller`, `event`, `durationMs`, and `result` or `error`. See [Count requests](#count-requests). |
 
 `resolveCaller` runs at most once per request, before the first handler or `resolveTools` runs. `initialize` does not run it, and `tools/list` runs it only when `resolveTools` is set. A thrown error with a 4xx `status` refuses the request with its message. ViteHub writes `.vitehub/types/mcp.d.ts`, so `caller` in the handlers has the type that `resolveCaller` returns.
 
@@ -296,6 +298,29 @@ export default defineMcpHooks({
 A thrown error with a 4xx `status` refuses the request with its message as JSON-RPC `-32602`. Other errors are logged and the request answers `-32603`.
 
 `onToolCall` runs for each call whose arguments passed `input`, before the server sends the answer. `durationMs` is the time of the handler. `result` is what the Agent reads, with `isError: true` for a failed call. `error` is what the handler or `resolveCaller` threw, and is absent when nothing threw. An error that `onToolCall` throws is logged, and the result does not change.
+
+### Count requests
+
+`onRequest` runs once for each JSON-RPC request that the server answered: `initialize`, `ping`, `tools/list`, `tools/call`, prompts, resources, unknown methods, and the requests of `appMcp()`. A call to an unknown tool, a call that lacks a scope, and a call with invalid arguments are requests too. It does not run for notifications, for the answers of the client to an elicitation, for a body that is not a JSON-RPC request, or for a request that failed authentication.
+
+```ts [server/mcp.ts]
+import { defineMcpHooks } from 'vite-hub/mcp'
+
+export default defineMcpHooks({
+  onRequest({ method, params, caller, durationMs, result, error }) {
+    const failed = Boolean(error) || result?.isError === true
+    console.info('mcp request', { method, tool: params.name, user: caller?.user.id, durationMs, failed })
+  },
+})
+```
+
+- `result` is the JSON-RPC result that the server sends, not a copy. Do not change it. `error` has the `code` and `message` of the JSON-RPC error. A request has one of them.
+- A tool that fails has a `result` with `isError: true`. Invalid arguments are such a result on protocol `2025-11-25`, and an `error` with code `-32602` on older revisions.
+- `caller` is the signed-in caller. With `resolveCaller`, it is the caller that the request already resolved: `undefined` for a request that did not need it, such as `initialize`, and when `resolveCaller` threw. `onRequest` never calls `resolveCaller` or `resolveTools`.
+- `durationMs` runs from the start of the request to the answer. For a tool that asks the person, it includes the wait, and `onRequest` runs when the final message is ready.
+- `params` is what the client sent. Do not trust it.
+
+Use `onRequest` to count requests. `onToolCall` is the typed view of one tool call whose arguments passed `input`, with the error that the handler threw. An error that `onRequest` throws is logged, and the answer does not change.
 
 ## Accept API keys
 

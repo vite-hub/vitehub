@@ -148,6 +148,9 @@ describe("Auth tables", () => {
   it.each(Object.keys(pluginFactories) as AuthSchemaPlugin[])("match Better Auth's tables and columns for %s()", (plugin) => {
     const core = betterAuthTables(plugin.startsWith("organization.") ? { plugins: [organization()] } : {})
     const expected = betterAuthTables({ plugins: [pluginFactories[plugin]()] })
+    if (plugin === "organization.dynamicAccessControl") {
+      expected.organizationRole!.unique = [["organizationId", "role"]]
+    }
     if (plugin === "apiKey") {
       const apikey = expected.apikey!
       apikey.fields = {
@@ -168,6 +171,17 @@ describe("Auth tables", () => {
     const schema = authPluginSchemas[plugin]
     expect(normalized(schema?.tables ?? {})).toEqual(normalized(tables))
     expect(JSON.parse(JSON.stringify(schema.fields ?? {}))).toEqual(JSON.parse(JSON.stringify(fields)))
+  })
+
+  it("makes dynamic role names unique within each organization in both dialects", () => {
+    const options = { plugins: ["organization.dynamicAccessControl"] } as const
+    const sqlite = getSqliteTableConfig(createAuthSqliteSchema(options).organizationRole)
+    const postgres = getPostgresTableConfig(createAuthPostgresSchema(options).organizationRole)
+    for (const table of [sqlite, postgres]) {
+      expect(table.indexes.filter(index => index.config.unique).map(index => index.config.columns)).toMatchObject([
+        [{ name: "organization_id" }, { name: "role" }],
+      ])
+    }
   })
 
   it("builds the plugin tables and additional columns for both dialects", () => {
