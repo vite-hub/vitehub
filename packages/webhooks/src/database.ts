@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gt, gte, inArray, lt, lte, ne, not, or, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, not, or, sql } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 import { webhooksErrors } from "./errors.ts"
@@ -435,6 +435,9 @@ export function createDrizzleWebhookStore(database: WebhooksDatabase | (() => We
   }
 }
 
+/** The `agent` of a member endpoint that is a user subscription. Generic member lookups never pick it. */
+export const subscriptionAgent = "subscription"
+
 /** One member endpoint, as code, the CLI, and the Console read it. It never holds the URL or the secret. */
 export interface MemberEndpoint {
   id: string
@@ -467,6 +470,10 @@ export interface StoredMemberEndpoint extends Omit<MemberEndpoint, "address"> {
 }
 
 export interface ListMemberEndpointsOptions {
+  /** Only the endpoints of this owner. */
+  owner?: string
+  /** Only the endpoints of this agent. */
+  agent?: string
   limit?: number
   after?: { createdAt: number, id: string }
 }
@@ -475,7 +482,11 @@ export interface ListMemberEndpointsOptions {
 export interface WebhookEndpointStore {
   /** Stores the endpoint of its owner. It replaces the owner's endpoint with the same address when one exists. */
   put: (endpoint: StoredMemberEndpoint) => Promise<void>
-  /** The endpoint of an owner with `address`, else the owner's newest one. */
+  /** Stores a new endpoint only while the owner has fewer than `limit` of its `agent`. Returns whether it stored it. */
+  insertWithin: (endpoint: StoredMemberEndpoint, limit: number) => Promise<boolean>
+  /** Replaces the sealed text of an enabled endpoint only while it still holds `expectedSealed`. Returns the row it wrote. */
+  replace: (id: string, expectedSealed: string, change: Pick<StoredMemberEndpoint, "name" | "host" | "sealed" | "updatedAt">) => Promise<StoredMemberEndpoint | undefined>
+  /** The endpoint of an owner with `address`, else the owner's newest one. A user subscription never matches. */
   get: (owner: string, address?: string) => Promise<StoredMemberEndpoint | undefined>
   /** The endpoint with this id. */
   find: (id: string) => Promise<StoredMemberEndpoint | undefined>
@@ -524,9 +535,21 @@ export function createDrizzleWebhookEndpointStore(database: WebhooksDatabase | (
         },
       })
     }),
+    insertWithin: (endpoint, limit) => guarded("store a member endpoint", async () => {
+      const e = endpoint
+      const rows = await db().all(sql`INSERT INTO vitehub_webhook_endpoints (id, owner, owner_name, owner_email, name, address, kind, agent, host, sealed, disabled_at, disabled_by, created_at, updated_at)
+        SELECT ${e.id}, ${e.owner}, ${e.ownerName}, ${e.ownerEmail}, ${e.name}, ${e.address}, ${e.kind}, ${e.agent}, ${e.host}, ${e.sealed}, ${e.disabledAt}, ${e.disabledBy}, ${e.createdAt}, ${e.updatedAt}
+        WHERE (SELECT count(*) FROM vitehub_webhook_endpoints WHERE owner = ${e.owner} AND agent IS ${e.agent}) < ${limit}
+        RETURNING id`)
+      return rows.length > 0
+    }),
+    replace: (id, expectedSealed, change) => guarded("update a member endpoint", async () => {
+      const [row] = await db().update(t).set(change).where(and(eq(t.id, id), eq(t.sealed, expectedSealed), isNull(t.disabledAt))).returning()
+      return row
+    }),
     get: (owner, address) => guarded("read a member endpoint", async () => {
       const normalized = address?.trim()
-      const [row] = await db().select().from(t).where(eq(t.owner, owner))
+      const [row] = await db().select().from(t).where(and(eq(t.owner, owner), or(isNull(t.agent), ne(t.agent, subscriptionAgent))))
         .orderBy(...normalized === undefined ? [] : [desc(sql`${t.address} = ${normalized}`)], desc(t.createdAt), desc(t.id))
         .limit(1)
       return row
@@ -542,7 +565,8 @@ export function createDrizzleWebhookEndpointStore(database: WebhooksDatabase | (
     removeAll: owner => guarded("remove the member endpoints of an owner", async () => await db().delete(t).where(eq(t.owner, owner)).returning()),
     list: (options = {}) => guarded("list the member endpoints", async () => {
       const { after } = options
-      const where = after && or(gt(t.createdAt, after.createdAt), and(eq(t.createdAt, after.createdAt), gt(t.id, after.id)))
+      const afterRow = after && or(gt(t.createdAt, after.createdAt), and(eq(t.createdAt, after.createdAt), gt(t.id, after.id)))
+      const where = and(afterRow, options.owner === undefined ? undefined : eq(t.owner, options.owner), options.agent === undefined ? undefined : eq(t.agent, options.agent))
       return await db().select().from(t).where(where).orderBy(asc(t.createdAt), asc(t.id)).limit(Math.min(Math.max(options.limit ?? 500, 1), 500))
     }),
     disable: (id, now, by) => guarded("disable a member endpoint", async () => {

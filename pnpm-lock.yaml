@@ -3086,6 +3086,9 @@ importers:
       '@valibot/to-json-schema':
         specifier: catalog:runtime
         version: 1.8.1(valibot@1.6.0(typescript@6.0.3))
+      '@vite-hub/runtime':
+        specifier: workspace:*
+        version: link:../runtime
       birpc:
         specifier: catalog:runtime
         version: 4.2.0
@@ -3594,6 +3597,9 @@ importers:
       '@vite-hub/forms':
         specifier: workspace:*
         version: link:../forms
+      '@vite-hub/runtime':
+        specifier: workspace:*
+        version: link:../runtime
       h3:
         specifier: catalog:unjs
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)

@@ -2,6 +2,7 @@ import { readElicitation, toElicitation } from "@vite-hub/forms"
 import { mcpArgumentsInvalid, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { standardJsonSchema } from "@vite-hub/internal/standard-schema"
+import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -90,6 +91,10 @@ function toolError(text: string): McpToolResult {
 
 const elicitationCodes = new Set(["MCP_ELICITATION_CLIENT_UNSUPPORTED", "MCP_ELICITATION_HOST_UNSUPPORTED"])
 
+function mcpToolErrorMessage(error: unknown): string | undefined {
+  if (isNativeError(error) && error.name === "McpToolError") return error.message
+}
+
 function isClientError(error: unknown): error is Error {
   if (!(error instanceof Error)) return false
   const status = Number(Reflect.get(error, "status"))
@@ -101,7 +106,7 @@ function failure(name: string, error: unknown): McpToolResult {
     const fix = Reflect.get(error, "fix")
     return toolError(`${error.name}: ${error.message}${typeof fix === "string" ? ` ${fix}` : ""}`)
   }
-  if (isClientError(error)) return toolError(error.message)
+  if (mcpToolErrorMessage(error) === undefined && isClientError(error)) return toolError(error.message)
   console.error(`[vitehub] MCP tool ${name} failed:`, error)
   return toolError(`${name} failed on the server.`)
 }
@@ -156,17 +161,22 @@ function elicitFor(name: string, call: McpToolCallContext, unsupportedHost: stri
 async function runTool(name: string, definition: McpToolDefinition, input: unknown, scope: McpRequestScope, call: McpToolCallContext): Promise<{ caller?: unknown, durationMs: number, error?: { value: unknown }, result: McpToolResult }> {
   let caller: unknown
   let started = performance.now()
+  let inHandler = false
   try {
     const context: McpToolHandlerContext = { ...await scope.context(), ...(call.meta ? { meta: call.meta } : {}), elicit: elicitFor(name, call, scope.elicitationUnsupportedHost) }
     caller = context.caller
     started = performance.now()
+    inHandler = true
     // SAFETY: The schema of the definition accepted the input, so it has the type that the handler declares.
     const returned = await (definition.handler as (value: unknown, context: McpToolHandlerContext) => unknown)(input, context)
+    inHandler = false
     const result = definition.output ? await checkedToolResult(name, definition.output, returned) : toMcpToolResult(returned)
     return { caller, durationMs: performance.now() - started, result }
   }
   catch (error) {
-    return { caller, durationMs: performance.now() - started, error: { value: error }, result: failure(name, error) }
+    const message = inHandler ? mcpToolErrorMessage(error) : undefined
+    const result = message === undefined ? failure(name, error) : toolError(message)
+    return { caller, durationMs: performance.now() - started, error: { value: error }, result }
   }
 }
 
