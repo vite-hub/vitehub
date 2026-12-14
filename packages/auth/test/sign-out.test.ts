@@ -13,6 +13,7 @@ vi.mock("#vitehub/auth/definition", async () => {
   const { genericOAuth } = await import("better-auth/plugins")
   return {
     default: defineFixedAuth({
+      access: { policy: { allow: () => true, recheck: "1h" } },
       emailAndPassword: { enabled: true },
       plugins: [genericOAuth({ config: [{
         providerId: "company", clientId: "company-client", clientSecret: "company-secret",
@@ -46,6 +47,14 @@ function cleared(response: Response): string[] {
   return response.headers.getSetCookie().filter(cookie => /Max-Age=0/i.test(cookie)).map(cookie => cookie.split("=", 1)[0]!)
 }
 
+function linkProviderAccount() {
+  stored.db.account!.push({
+    id: "company-account", accountId: "ada-company", providerId: "company",
+    userId: stored.db.user![0]!.id, idToken: "provider-id-token",
+    createdAt: new Date(), updatedAt: new Date(),
+  })
+}
+
 describe("signOut()", () => {
   it("ends the session of a GET /logout request and redirects with the cleared cookies", async () => {
     const cookie = await signUp()
@@ -77,11 +86,7 @@ describe("signOut()", () => {
 
   it.each(["/login", undefined])("visits provider logout with callback %s and clears the local session", async (redirectTo) => {
     const cookie = await signUp()
-    stored.db.account!.push({
-      id: "company-account", accountId: "ada-company", providerId: "company",
-      userId: stored.db.user![0]!.id, idToken: "provider-id-token",
-      createdAt: new Date(), updatedAt: new Date(),
-    })
+    linkProviderAccount()
     const response = await signOut(new Request(`${origin}/logout`, { headers: { cookie } }), { redirectTo })
     expect(response.status).toBe(303)
     const location = new URL(response.headers.get("location")!)
@@ -90,6 +95,19 @@ describe("signOut()", () => {
     expect(location.searchParams.get("id_token_hint")).toBe("provider-id-token")
     expect(cleared(response)).toEqual(expect.arrayContaining(["better-auth.session_token", "vitehub_session"]))
     expect(response.headers.get("cache-control")).toBe("no-store")
+    expect(stored.db.session).toHaveLength(0)
+  })
+
+  it("does not visit provider logout for an expired session within policy recheck", async () => {
+    const cookie = await signUp()
+    linkProviderAccount()
+    stored.db.session![0]!.expiresAt = new Date(Date.now() - 1_000)
+
+    const response = await signOut(new Request(`${origin}/logout`, { headers: { cookie } }), { redirectTo: "/login" })
+
+    expect(response.status).toBe(303)
+    expect(response.headers.get("location")).toBe("/login")
+    expect(cleared(response)).toContain("better-auth.session_token")
     expect(stored.db.session).toHaveLength(0)
   })
 

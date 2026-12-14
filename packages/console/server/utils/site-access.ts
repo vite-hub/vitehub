@@ -10,6 +10,7 @@ import {
   isSiteIntent,
   isSitePath,
   isSiteStateHash,
+  limitSiteComments,
   readSiteAccessPolicy,
   readSiteTokenTarget,
   readSiteVisitPreview,
@@ -77,8 +78,9 @@ function field(body: unknown, name: string): unknown {
   return body instanceof Object ? Reflect.get(body, name) : undefined
 }
 
-async function sitePolicy(caller: ConsoleTeamCaller, projectId: string, write: boolean, surface?: ConsoleCallOptions["surface"]): Promise<SiteAccessPolicy | Response> {
-  const result = await callProjectOperation(caller, projectId, siteAccessOperation, {}, surface ? { surface } : undefined)
+async function sitePolicy(caller: ConsoleTeamCaller, projectId: string, action: "visit" | "manage" | "list", surface?: ConsoleCallOptions["surface"]): Promise<SiteAccessPolicy | Response> {
+  const visitor = action === "visit" ? { ...caller, projectSections: null } : caller
+  const result = await callProjectOperation(visitor, projectId, siteAccessOperation, {}, surface ? { surface } : undefined)
   if (!result) return projectNotFound()
   if (!result.ok) {
     const status = result.status === 429 ? 429 : result.status >= 500 ? 502 : 403
@@ -86,12 +88,11 @@ async function sitePolicy(caller: ConsoleTeamCaller, projectId: string, write: b
   }
   const policy = readSiteAccessPolicy(result.value)
   if (!policy) return consoleProblem(502, "CONSOLE_SITE_POLICY_INVALID", `The app answered ${siteAccessOperation} without { "write": boolean, "roles": [...] }.`)
-  if (write && !policy.write) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "The app gives you read-only Site access.")
-  return policy
-}
-
-function memberSitePolicy(caller: ConsoleTeamCaller, projectId: string, surface?: ConsoleCallOptions["surface"]) {
-  return sitePolicy({ ...caller, projectSections: null }, projectId, true, surface)
+  if (action !== "list" && !policy.write) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "The app gives you read-only Site access.")
+  const comments = sectionModeIn(caller.projectSections?.[projectId], "comments")
+  if (comments === "write") return policy
+  if (action === "visit" && !policy.signedRoles) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "Update vite-hub in this app before opening it with limited Comments access.")
+  return { ...policy, roles: limitSiteComments(policy.roles, comments) }
 }
 
 async function signedLocation(input: Parameters<typeof siteTokenLocation>[0]): Promise<string | Response> {
@@ -104,11 +105,11 @@ async function signedLocation(input: Parameters<typeof siteTokenLocation>[0]): P
   }
 }
 
-async function memberPolicy(project: { id: string, teamId: string }, userId: string, purpose: "visit" | "guest") {
+async function memberPolicy(project: { id: string, teamId: string }, userId: string, purpose: "visit" | "manage") {
   const person = await siteMember(useDatabase("default").db, project, userId)
   const caller = person ? await consoleTeamCaller(consoleCallerUser({ id: userId, name: person.name }), project.teamId) : undefined
   if (!person || !caller || caller instanceof Response) return undefined
-  const policy = await (purpose === "visit" ? memberSitePolicy(caller, project.id) : sitePolicy(caller, project.id, true))
+  const policy = await sitePolicy(caller, project.id, purpose)
   return policy instanceof Response ? undefined : { person, policy, caller }
 }
 
@@ -127,7 +128,7 @@ async function memberCommentsAgent(caller: ConsoleTeamCaller, project: { id: str
 }
 
 async function guestRoles(project: { id: string, teamId: string }, inviter: string, roles: readonly string[]): Promise<string[]> {
-  const policy = (await memberPolicy(project, inviter, "guest"))?.policy
+  const policy = (await memberPolicy(project, inviter, "manage"))?.policy
   const allowed = new Set(policy?.roles.filter(role => !role.membersOnly).map(role => role.id))
   return roles.filter(role => allowed.has(role))
 }
@@ -357,9 +358,7 @@ export async function consoleSiteRoute(request: Request, caller: ConsoleTeamCall
   if (route === "POST open") return openSiteIntent(request, caller, project)
   const policy: SiteAccessPolicy | Response = hosted
     ? { write: true, roles: hostedCommentGuestRoles }
-    : route === "POST token"
-      ? await memberSitePolicy(caller, project.id, operationSurface)
-      : await sitePolicy(caller, project.id, route !== "GET ", operationSurface)
+    : await sitePolicy(caller, project.id, route === "POST token" ? "visit" : route === "GET " ? "list" : "manage", operationSurface)
   if (policy instanceof Response) return policy
   const db = useDatabase("default").db
   const store = createConsoleSiteStore(db, project.id, hosted ? "comments" : "site")

@@ -75,7 +75,7 @@ export const viteHubPageSessionPath = "/_vitehub/page/tools"
  * The URL of the loader script, below the app base. Its version query changes when the loader changes, so caches keep
  * it 5 minutes.
  */
-export const viteHubPageToolsLoader = "/_vitehub/page/assets/loader.js?v=30"
+export const viteHubPageToolsLoader = "/_vitehub/page/assets/loader.js?v=31"
 
 /**
  * The orange of a notice: the dot that marks a state of the page that the person must not miss, such as a draft view.
@@ -207,6 +207,8 @@ export interface ViteHubPageToolInfo {
  * them out. The route sends it only to a signed-in visitor who gets at least one tool.
  */
 export interface ViteHubPageAccount {
+  /** An explanation of a missing tool for this signed-in person. */
+  notice?: string
   /** The display name, such as `Ada Lovelace`. */
   name: string
   email?: string
@@ -254,6 +256,8 @@ export function readViteHubPageAccount(value: unknown): ViteHubPageAccount | und
   const signOut = text(Reflect.get(value, "signOut"))
   if (!name || !signOut?.startsWith("/") || signOut.startsWith("//") || signOut.includes("\\")) return undefined
   const account: ViteHubPageAccount = { name, signOut }
+  const notice = text(Reflect.get(value, "notice"))
+  if (notice) account.notice = notice
   const email = text(Reflect.get(value, "email"))
   if (email) account.email = email
   const image = text(Reflect.get(value, "image"))

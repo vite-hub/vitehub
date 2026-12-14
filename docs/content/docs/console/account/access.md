@@ -39,9 +39,9 @@ A destructive operation refuses the call until `confirm` is `true`. The CLI sets
 
 ## Members and these grants
 
-Guest grants and page roles are separate from the [section limits](/docs/console/account/members#section-limits) of a team member. A limit on a member changes what the member does in the Console, not what a guest or the member can do on the site itself.
+The [Comments section limit](/docs/console/account/members#section-limits) applies in the Console, through MCP, and on the site. Set it in **Members**. A member can read with `comments:read` and use the actions the app allows with `comments`.
 
-A member with section limits on an app needs the `comments` section to open its Comments in the Console, and `comments:read` only reads them.
+Members can use the toolbar without permission to manage Site access. To invite guests to a linked app, they need `site` access and can give only the roles they have. Only owners and admins can invite Hosted Comments guests.
 
 The **Mine** filter of Comments shows the threads that you started. It is a filter, not a permission: `comments.list` checks each thread for the person who asks, with or without it, and a thread that you only replied to is not in **Mine**.
 

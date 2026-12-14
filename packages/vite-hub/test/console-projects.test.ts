@@ -208,6 +208,12 @@ describe("project.get probe", () => {
     expect((await checkConsoleAccountProject("p-1")).comments).toEqual(comments)
   })
 
+  it("uses the Site access operation, not the Comments section, to detect support for signed visits", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, value: { answer: { sections: ["comments", "site"], operations: ["site.access"] }, linked: true, status: 200 } })))
+    const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
+    expect(await checkConsoleAccountProject("p-1")).toMatchObject({ siteAccess: true })
+  })
+
   it("reads the open comments of a project, and drops a count that is not a whole number", async () => {
     const counted = await probeConsoleProject(target, { fetch: json(200, { ok: true, value: { ...projectGet.value, comments: { open: 4 } } }) })
     expect(counted).toMatchObject({ kind: "ready", info: { comments: { open: 4 } } })

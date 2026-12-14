@@ -7,7 +7,7 @@ import { userAgentDevice } from "@vite-hub/internal/runtime/user-agent"
 import { isSiteTokenKind, readSiteTokenTarget, signSiteToken, siteTokenUrl } from "@vite-hub/internal/site-token"
 
 import { isPasskeyEmail } from "./accounts.ts"
-import { memberReaches } from "./member-apps.ts"
+import { consoleMemberApps, memberReaches } from "./member-apps.ts"
 import { consoleProjects } from "./projects.ts"
 
 import type { ConsoleSigningKey } from "@vite-hub/internal/console-signature"
@@ -157,17 +157,23 @@ async function isTeamMember(db: ConsoleDatabase, project: Pick<ConsoleProject, "
   return Boolean(row)
 }
 
-async function personOf(db: ConsoleDatabase, userId: string): Promise<ConsoleSitePerson | undefined> {
-  const [row] = await db.select({ email: authUser.email, image: authUser.image, name: authUser.name }).from(authUser).where(eq(authUser.id, userId)).limit(1)
+export async function siteMemberAccess(db: ConsoleDatabase, project: Pick<ConsoleProject, "id" | "teamId">, userId: string) {
+  const [row] = await db.select({
+    email: authUser.email, image: authUser.image, name: authUser.name,
+    role: member.role, sections: consoleMemberApps.projectSections,
+  }).from(member)
+    .innerJoin(authUser, eq(authUser.id, member.userId))
+    .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
+    .where(and(eq(member.organizationId, project.teamId), eq(member.userId, userId), memberReaches(project.id))).limit(1)
   if (!row) return undefined
   const email = isPasskeyEmail(row.email) ? undefined : row.email
-  return { id: userId, name: row.name || email || "Member", ...(email ? { email } : {}), ...(row.image ? { image: row.image } : {}) }
+  const person = { id: userId, name: row.name || email || "Member", ...(email ? { email } : {}), ...(row.image ? { image: row.image } : {}) }
+  return { person, role: row.role, sections: row.sections }
 }
 
 /** The person of a member of the project's team, or `undefined` when they are no member or may not reach the project. */
 export async function siteMember(db: ConsoleDatabase, project: Pick<ConsoleProject, "id" | "teamId">, userId: string): Promise<ConsoleSitePerson | undefined> {
-  if (!await isTeamMember(db, project, userId)) return undefined
-  return await personOf(db, userId)
+  return (await siteMemberAccess(db, project, userId))?.person
 }
 
 /**

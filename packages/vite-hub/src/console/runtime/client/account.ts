@@ -7,6 +7,8 @@ import { passkeyClient } from "@better-auth/passkey/client"
 import { createAuthClient } from "better-auth/client"
 import { organizationClient } from "better-auth/client/plugins"
 
+import { siteAccessOperation } from "@vite-hub/internal/site-token"
+
 import { consoleDiagnostic, consoleStatusDiagnosticCode } from "../diagnostics.ts"
 import { consoleProjectBuildOf, consoleProjectCommentsOf, consoleProjectFailure, consoleProjectNeedsKey } from "./project-link.ts"
 import { accessInput, memberAccessOf } from "./member-access.ts"
@@ -406,6 +408,8 @@ export interface ConsoleAccountCheck {
   comments?: { open?: number }
   /** The Console sections that the app gives the caller, from its `project.get` answer. */
   sections?: string[]
+  /** The linked app can sign in visitors through the Console. */
+  siteAccess?: boolean
   /** The Console stores Env values independently of the app's Server Env section. */
   consoleEnvValues?: boolean
 }
@@ -420,7 +424,9 @@ export async function checkConsoleAccountProject(id: string, team: string | unde
     const sections: unknown = Reflect.get(answer, "sections")
     const comments = consoleProjectCommentsOf(Reflect.get(answer, "comments")) ?? (Array.isArray(sections) && sections.includes("comments") ? {} : undefined)
     const ids = Array.isArray(sections) ? sections.filter((section): section is string => typeof section === "string") : undefined
-    return { status: "connected", code: result.status, ...(String(name) === name && name.trim() ? { name: name.trim() } : {}), ...(build ? { build } : {}), ...(comments ? { comments } : {}), ...(ids ? { sections: ids } : {}), ...(result.consoleEnvValues === true ? { consoleEnvValues: true } : {}) }
+    const operations: unknown = Reflect.get(answer, "operations")
+    const siteAccess = Array.isArray(operations) && operations.includes(siteAccessOperation)
+    return { status: "connected", code: result.status, ...(String(name) === name && name.trim() ? { name: name.trim() } : {}), ...(build ? { build } : {}), ...(comments ? { comments } : {}), ...(ids ? { sections: ids } : {}), ...(siteAccess ? { siteAccess } : {}), ...(result.consoleEnvValues === true ? { consoleEnvValues: true } : {}) }
   }
   const fields = consoleErrorFields(result.answer)
   const probe = consoleProjectFailure(result.status, fields)

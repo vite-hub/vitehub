@@ -7,6 +7,8 @@ import { Status } from "@vite-hub/ui";
 
 import { useViewerTrust } from "../client/plugin-view";
 import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationLink, operationStatus, operationSwitchCall, operationTime, operationValue } from "../client/operation-view";
+import { commentsPageVisitUrl } from "../client/comment-on-site";
+import { consoleSiteAccessProject } from "../client/site-access";
 import { isConsoleSectionReadOnly } from "../client/read-only";
 import { requestConsoleOperation } from "../client/request";
 import { useConsoleToast } from "../client/toast";
@@ -161,6 +163,11 @@ const threadPages = computed(() => detail.value?.kind === "comment-thread"
   ? items.value.flatMap(item => operationValue(item, "subject.kind") === "page" ? [String(operationValue(item, "subject.id"))] : [])
   : []);
 
+function itemLink(item: unknown): string | undefined {
+  const href = operationLink(item, view.value);
+  return href && detail.value?.kind === "comment-thread" ? commentsPageVisitUrl(href, consoleSiteAccessProject()) : href;
+}
+
 function refreshItems(): void {
   detailPanel.value?.refresh();
   void load();
@@ -303,7 +310,7 @@ onBeforeUnmount(() => controller?.abort());
                   </td>
                   <td v-if="view.link" class="px-2 py-1 text-right align-top">
                     <!-- Above the row button, so the link still opens the page. One icon keeps the row on one line. -->
-                    <ConsoleTooltip v-if="operationLink(item, view)" :text="view.link.label ?? 'Open'">
+                    <ConsoleTooltip v-if="itemLink(item)" :text="view.link.label ?? 'Open'">
                       <a
                         data-slot="button"
                         class="relative"
@@ -311,7 +318,7 @@ onBeforeUnmount(() => controller?.abort());
                         data-variant="ghost"
                         data-size="sm"
                         data-square
-                        :href="operationLink(item, view)"
+                        :href="itemLink(item)"
                         target="_blank"
                         rel="noreferrer"
                       >

@@ -77,35 +77,45 @@ function cachedAuth<TAuth>(definition: AuthDefinition): TAuth {
 
 const maxRequestProviders = 16
 
-/** The instance for these resolved options. Requests with an equal key share it; others get their own. */
+/**
+ * The instance for these resolved options. Requests with an equal key share it once its context has resolved. Until
+ * then only the request that started it gets it, because a Worker settles a promise only in the request that created
+ * it.
+ */
 export function requestProvider(
   definition: AuthDefinition,
   resolved: { readonly providerKey: string | undefined, readonly providerOptions: AuthBetterAuthRuntimeOptions },
+  request: Pick<Request, "url">,
 ): ViteHubAuth {
   const key = resolved.providerKey
   if (key === undefined) return createAuthenticationProvider(resolved.providerOptions)
   const state = getAuthRuntimeState()
   state.providers ??= new WeakMap()
   let providers = state.providers.get(definition)
-  if (!providers) state.providers.set(definition, providers = new Map())
-  const cached = providers.get(key)
+  if (!providers) state.providers.set(definition, providers = { ready: new Map(), pending: new WeakMap() })
+  const { ready, pending } = providers
+  const cached = ready.get(key)
   if (cached) {
-    providers.delete(key)
-    providers.set(key, cached)
+    ready.delete(key)
+    ready.set(key, cached)
     return cached
   }
+  let starting = pending.get(request)
+  if (!starting) pending.set(request, starting = new Map())
+  const started = starting.get(key)
+  if (started) return started
+
   const auth = createAuthenticationProvider<ViteHubAuth>(resolved.providerOptions)
-  providers.set(key, auth)
-  if (providers.size > maxRequestProviders) providers.delete(providers.keys().next().value!)
-  const owner = providers
-  void (async () => {
-    try {
-      await auth.$context
-    }
-    catch {
-      if (owner.get(key) === auth) owner.delete(key)
-    }
-  })()
+  starting.set(key, auth)
+  const owner = starting
+  void Promise.resolve(auth.$context).then(() => {
+    owner.delete(key)
+    if (ready.has(key)) return
+    ready.set(key, auth)
+    if (ready.size > maxRequestProviders) ready.delete(ready.keys().next().value!)
+  }, () => {
+    owner.delete(key)
+  })
   return auth
 }
 
@@ -119,7 +129,10 @@ export function authForRequest(
   definition: AuthDefinition = resolveDefaultDefinition(),
 ): RegisteredAuth {
   if (!hasRequestRuntimeOptions(definition) && !hasConfiguredPublicUrl() && (!isDevelopmentServer() || getBaseURL())) {
-    return getAuthForDefinition(definition) as RegisteredAuth
+    return requestProvider(definition, {
+      providerKey: "static",
+      get providerOptions() { return createBetterAuthOptions(definition) },
+    }, request) as RegisteredAuth
   }
-  return requestProvider(definition, resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })) as RegisteredAuth
+  return requestProvider(definition, resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) }), request) as RegisteredAuth
 }

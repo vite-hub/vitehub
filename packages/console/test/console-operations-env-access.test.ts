@@ -73,7 +73,7 @@ async function setup() {
   const request = new Request(`${origin}/api/operations`)
   const as = (id: string, name: string) => (operation: string, input: Record<string, unknown> = {}, surface: "cli" | "console" | "mcp" = "mcp") =>
     runConsoleOperation(operation, { id: app.id, ...input }, { identity: { team: "t-ada", user: consoleCallerUser({ email: `${name.toLowerCase()}@example.com`, id, name }) }, request, surface })
-  return { ada: as("u-ada", "Ada"), bob: as("u-bob", "Bob") }
+  return { projectId: app.id, ada: as("u-ada", "Ada"), bob: as("u-bob", "Bob") }
 }
 
 describe("app env operations", () => {
@@ -109,6 +109,15 @@ describe("app env operations", () => {
 })
 
 describe("access operations", () => {
+  it("limits the guest roles a member can give through MCP after update_member", async () => {
+    const { ada, bob, projectId } = await setup()
+    const projectSections = { [projectId]: ["comments:read", "site"] }
+    await ada("members.update", { id: "m2", projectIds: [projectId], projectSections })
+    await expect(bob("access.site-list")).resolves.toMatchObject({ grants: [{ id: "console" }, { id: "comments-read" }] })
+    await expect(bob("access.site-invite", { name: "Guest", grants: ["comments-write"] })).rejects.toMatchObject({ code: "CONSOLE_SITE_INVITE_INVALID" })
+    await expect(bob("access.site-invite", { name: "Guest", grants: ["comments-read"] })).resolves.toMatchObject({ invite: { grants: ["comments-read"] } })
+  })
+
   it.each(["cli", "mcp"] as const)("keeps the app's %s denial separate from Console access", async (surface) => {
     stubApp(surface)
     const { ada } = await setup()

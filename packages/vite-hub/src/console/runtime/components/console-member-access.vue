@@ -127,7 +127,7 @@ for (const app of listed.value) {
 
     <p class="flex gap-2 text-xs text-pretty text-muted">
       <Icon name="i-lucide-info" class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-      <span>You see the sections available to you. Each app can give a member less access. Update vite-hub before limiting sections. Older apps block members with section limits. Manage on-page commenting in Site access.</span>
+      <span>You see the sections available to you. Each app can give a member less access. The Comments setting also applies on the site. Site access controls guest invites. Older apps block members with section limits. Update vite-hub first.</span>
     </p>
   </div>
 </template>
