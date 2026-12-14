@@ -47,8 +47,8 @@ it("builds Vue pages as a Console group and standalone pages without a plugin", 
   expect(JSON.stringify(catalog.sectionOverrides)).not.toContain("orders.list")
 })
 
-it("prefers index.vue and updates the catalog after a page is removed", async () => {
-  const root = await app("shop/activity", "shop/index", "shop/.draft")
+it("prefers index.vue, skips nested components and updates the catalog after a page is removed", async () => {
+  const root = await app("shop/activity", "shop/index", "shop/.draft", "shop/parts/row")
   const { sections } = await buildConsoleApps(root, [])
   expect(sections[0]?.pages).toMatchObject([{ id: "activity" }, { id: "index", label: "Overview", index: true }])
   await rm(join(root, "console/shop/index.vue"))

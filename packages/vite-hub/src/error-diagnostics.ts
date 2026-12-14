@@ -276,7 +276,7 @@ export const viteHubErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     VITE_HUB_CONSOLE_APP_INVALID: {
       why: ({ file, reason }: { file: string, reason: string }) => `Invalid Console app at ${file}. ${reason}`,
-      fix: "Give each app a unique lowercase name, such as console/orders.vue or console/orders/index.vue.",
+      fix: "Give each app a unique lowercase name, such as console/orders.vue or console/orders/index.vue. Put shared components in a deeper folder, such as console/orders/parts/, or outside console/.",
     },
     VITE_HUB_CONSOLE_ATTACHMENT_CLEANUP_QUARANTINED: {
       why: "Attachment cleanup ownership is quarantined",

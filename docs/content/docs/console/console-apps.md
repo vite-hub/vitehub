@@ -61,7 +61,7 @@ Add `console/shop/stock.vue` to put **Stock** next to **Orders**. The folder nam
 - A single file such as `console/customers.vue` appears under **Apps**. Its section ID is `customers`.
 - Start names with a lowercase letter. Use lowercase letters, digits and hyphens. Choose a section ID that no built-in section, route or plugin uses.
 
-ViteHub builds each page separately. Import Vue helpers explicitly and use `<style scoped>` for page styles. Put shared components outside the page folder. Keep each page's JavaScript and CSS together under 1 MiB.
+ViteHub builds each page separately. Import Vue helpers explicitly and use `<style scoped>` for page styles. Each `.vue` file in `console/` or in one of its folders becomes a page. Put shared components one folder deeper, such as `console/shop/parts/order-row.vue`, or outside `console/`. Keep each page's JavaScript and CSS together under 1 MiB.
 
 ## Allow changes
 
