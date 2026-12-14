@@ -56,7 +56,7 @@ The return value becomes the tool result:
 
 ## Type the result
 
-Set `output` to tell clients the shape of `structuredContent`. The handler returns an object, or a `{ content }` result with `structuredContent`, and TypeScript checks it against the schema.
+Set `output` to tell clients the shape of `structuredContent`. The handler returns an object, or a `{ content }` result with `structuredContent`, and TypeScript checks it against the schema. A `content` field alone is part of the object that the schema checks.
 
 ```ts [server/mcp/tools/add.ts]
 import { defineMcpTool } from 'vite-hub/mcp'

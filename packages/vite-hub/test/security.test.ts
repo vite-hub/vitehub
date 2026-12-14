@@ -6,6 +6,7 @@ import { renderRequestPolicyNitroPlugin } from "../src/request-policy-vite.ts"
 import { addSecurityHeadersToHeadersFile, addSecurityHeadersToVercelConfig, parseByteSize, resolveSecurityHeaders, resolveSecurityPolicy } from "../src/security-vite.ts"
 
 const defaults = resolveSecurityHeaders(true)
+const built = [...defaults, ["Built-With", "ViteHub"]]
 
 function streamed(text: string, chunk = 4): ReadableStream<Uint8Array> {
   const bytes = new TextEncoder().encode(text)
@@ -35,12 +36,18 @@ describe("security.headers", () => {
   })
 
   it("sends the defaults in built output only, until the app sets headers", () => {
-    expect(resolveSecurityPolicy(undefined)).toEqual({ headers: defaults, devHeaders: [] })
-    expect(resolveSecurityPolicy({ maxBodySize: 1024 })).toEqual({ headers: defaults, devHeaders: [], maxBodySize: 1024 })
-    expect(resolveSecurityPolicy({ headers: true })).toEqual({ headers: defaults, devHeaders: defaults.slice(1) })
+    expect(resolveSecurityPolicy(undefined)).toEqual({ headers: built, devHeaders: [] })
+    expect(resolveSecurityPolicy({ maxBodySize: 1024 })).toEqual({ headers: built, devHeaders: [], maxBodySize: 1024 })
+    expect(resolveSecurityPolicy({ headers: true })).toEqual({ headers: built, devHeaders: defaults.slice(1) })
     expect(resolveSecurityPolicy({ headers: { "X-Robots-Tag": "noindex" } })?.devHeaders.map(([name]) => name)).toEqual(["X-Content-Type-Options", "Referrer-Policy", "X-Robots-Tag"])
-    expect(resolveSecurityPolicy({ headers: false })).toBeUndefined()
-    expect(resolveSecurityPolicy({ headers: false, maxBodySize: 1024 })).toEqual({ headers: [], devHeaders: [], maxBodySize: 1024 })
+    expect(resolveSecurityPolicy({ headers: false })?.headers).toEqual([["Built-With", "ViteHub"]])
+    expect(resolveSecurityPolicy({ headers: false }, false)).toBeUndefined()
+    expect(resolveSecurityPolicy({ headers: false, maxBodySize: 1024 }, false)).toEqual({ headers: [], devHeaders: [], maxBodySize: 1024 })
+  })
+
+  it("respects an explicit Built-With value or removal with any letter case", () => {
+    expect(resolveSecurityPolicy({ headers: { "built-with": "Example" } })?.headers).toEqual([...defaults, ["built-with", "Example"]])
+    expect(resolveSecurityPolicy({ headers: { "Built-WITH": false } })?.headers).toEqual(defaults)
   })
 
   it("refuses a header that a response cannot hold", () => {
@@ -178,7 +185,7 @@ describe("generated output", () => {
 
   it("installs nothing in development with only the default headers", () => {
     const code = renderRequestPolicyNitroPlugin({ trustProxy: false, sameOriginWrites: false }, resolveSecurityPolicy(undefined))
-    expect(code).toContain(`  if (!import.meta.dev) installSecurity(nitroApp, { headers: ${JSON.stringify(defaults)} })`)
+    expect(code).toContain(`  if (!import.meta.dev) installSecurity(nitroApp, { headers: ${JSON.stringify(built)} })`)
   })
 
   it("adds a base rule to _headers without the headers that the file already sets", () => {

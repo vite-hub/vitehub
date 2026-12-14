@@ -27,3 +27,8 @@ export function filterPluginOptions(
     return [option]
   })
 }
+
+export function pluginOptionHasName(option: PluginOption, name: string): boolean {
+  if (Array.isArray(option)) return option.some(candidate => pluginOptionHasName(candidate, name))
+  return Boolean(option && Reflect.get(Object(option), "name") === name)
+}

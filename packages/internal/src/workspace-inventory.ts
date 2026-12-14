@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
+import * as v from "valibot"
 
 export interface WorkspacePackageInfo {
   dir: string
@@ -13,8 +14,14 @@ interface PackageManifest {
   private?: boolean
 }
 
+const packageManifestSchema = v.object({
+  name: v.optional(v.string()),
+  private: v.optional(v.boolean()),
+})
+
 function readPackageManifest(path: string): PackageManifest {
-  return JSON.parse(readFileSync(path, "utf8")) as PackageManifest
+  const raw: unknown = JSON.parse(readFileSync(path, "utf8"))
+  return v.parse(packageManifestSchema, raw)
 }
 
 function isViteHubPackageName(name: string | undefined): name is string {

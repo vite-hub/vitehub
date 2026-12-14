@@ -149,16 +149,24 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     return oidcToken ? { oidcToken } : {}
   }
 
-  async function openRead(pathname: string, maxBytes?: number) {
+  async function openRead(pathname: string, maxBytes?: number, fresh?: boolean) {
     const abortSignal = downloadTimeoutMs > 0 ? AbortSignal.timeout(downloadTimeoutMs) : undefined
     try {
       const credentials = await auth()
       const metadata = await head(pathname, { ...credentials, abortSignal })
       if (maxBytes !== undefined) checkBlobReadSize(pathname, maxBytes, metadata.size)
-      const result = await get(metadata.url, {
+      const access = resolveBlobAccess(metadata.url, options.access)
+      let url = metadata.url
+      if (fresh && access === "public") {
+        const uncached = new URL(url)
+        uncached.searchParams.set("vitehubCacheBust", crypto.randomUUID())
+        url = uncached.href
+      }
+      const result = await get(url, {
         ...credentials,
         abortSignal,
-        access: resolveBlobAccess(metadata.url, options.access),
+        access,
+        ...(fresh ? { useCache: false, headers: { "cache-control": "no-cache, no-store" } } : {}),
       })
       return result
     }
@@ -168,8 +176,8 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     }
   }
 
-  async function read(pathname: string) {
-    const result = await openRead(pathname)
+  async function read(pathname: string, fresh?: boolean) {
+    const result = await openRead(pathname, undefined, fresh)
     return result ? new Response(result.stream, { headers: result.blob.contentType ? { "content-type": result.blob.contentType } : undefined }) : null
   }
 
@@ -273,11 +281,11 @@ export function createBundledVercelBlobDriver(options: ResolvedVercelBlobStoreCo
     async delete(pathnames) {
       await del(pathnames, await auth())
     },
-    async get(pathname) {
-      return await (await read(pathname))?.blob() || null
+    async get(pathname, readOptions) {
+      return await (await read(pathname, readOptions?.fresh))?.blob() || null
     },
-    async getArrayBuffer(pathname) {
-      return await (await read(pathname))?.arrayBuffer() || null
+    async getArrayBuffer(pathname, readOptions) {
+      return await (await read(pathname, readOptions?.fresh))?.arrayBuffer() || null
     },
     async getBounded(pathname, maxBytes) {
       const result = await openRead(pathname, maxBytes)

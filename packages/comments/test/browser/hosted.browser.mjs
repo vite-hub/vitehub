@@ -274,17 +274,13 @@ test("hosted Comments sign in through a new tab and comment through the Console 
     assert.doesNotMatch(storage, new RegExp(token))
   })
 
-  await t.test("the mobile panel shows filters and bulk actions with the repository after sign-in", async () => {
+  await t.test("the mobile panel shows filters and bulk actions after sign-in", async () => {
     const viewport = page.viewportSize()
     await page.setViewportSize({ width: 375, height: 720 })
     try {
       await page.locator("vitehub-account button.who").click()
       await page.locator("vitehub-account").getByRole("menuitem", { name: "All comments" }).click()
       const panel = page.locator('[data-slot="comment-panel"]')
-      const open = panel.getByRole("link", { name: "Open in T3 Code" })
-      await open.waitFor()
-      assert.equal(new URL(await open.getAttribute("href")).searchParams.get("repo"), "acme/site")
-      await open.click({ trial: true })
       await panel.getByRole("button", { name: "Copy prompt" }).click({ trial: true })
       await panel.getByRole("radio", { name: /Open/ }).click({ trial: true })
       await panel.getByRole("radio", { name: /Resolved/ }).click({ trial: true })

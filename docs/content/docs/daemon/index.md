@@ -45,7 +45,7 @@ icon: i-lucide-activity
 
 - [Run a stream reader](/docs/daemon/get-started)
 - [Read the server API](/docs/daemon/server-api)
-- [Tidepool](https://github.com/vite-hub/tidepool) reads Bluesky’s firehose on Cloudflare, Vercel, and Docker.
+- [vitehub.fyi](https://github.com/vite-hub/vitehub-fyi) reads Bluesky’s firehose on Cloudflare, Vercel, and Docker.
 
 ::agent-only
 Use Daemon for work that must stay on and has no end, such as a stream reader or a socket client. Use Schedule for clock triggers and Queue for jobs that finish.

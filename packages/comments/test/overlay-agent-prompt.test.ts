@@ -4,13 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
 import { installViteHubSiteVisitor } from "@vite-hub/internal/runtime/page-tools"
 
-import { commentsAgentPrompt, commentsPagePrompt, commentsT3CodeLink, t3CodeLinkLimit } from "../src/agent-prompt.ts"
+import { commentsAgentPrompt, commentsPagePrompt } from "../src/client.ts"
 import { defineCommentSubject } from "../src/operations-core/define.ts"
 import { commentsOperations } from "../src/operations-core/operations.ts"
 import { actionButton, commentsButton, openList, pageTools, serveComments, startOverlay } from "./overlay-harness.ts"
 
 import type { ViteHubSiteVisitor } from "@vite-hub/internal/runtime/page-tools"
-import type { CommentsAgentPromptInput } from "../src/agent-prompt.ts"
 
 vi.mock("@vite-hub/realtime/client", () => ({
   connectRealtimeRoom: vi.fn(() => ({ states: () => new Map(), people: () => [], onUpdate: vi.fn(), onChange: vi.fn(), onNotice: vi.fn(), notify: vi.fn(), setLocal: vi.fn(), destroy: vi.fn() })),
@@ -36,13 +35,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function site(visitor: ViteHubSiteVisitor, openThreads: number, { resolvedThreads = 0, build }: { resolvedThreads?: number, build?: { repository: string } } = {}) {
+async function site(visitor: ViteHubSiteVisitor, openThreads: number, { resolvedThreads = 0 } = {}) {
   installViteHubSiteVisitor(async () => visitor)
   const subject = { kind: "drop", id: "42" }
   const server = await serveComments({
     subjects: [defineCommentSubject({ kind: "drop", scope: id => `drop:${id}` })],
     page: ({ url }) => url.pathname === "/pricing" ? subject : undefined,
-  }, build ? { build } : {})
+  })
   const ids: string[] = []
   for (let index = 0; index < openThreads + resolvedThreads; index++) {
     const author = { id: "grace", name: "Grace" }
@@ -86,35 +85,25 @@ async function openedThread(tools: Awaited<ReturnType<typeof site>>) {
   return panel.querySelector<HTMLElement>('[data-slot="comment-thread-actions"]')!
 }
 
-const promptOf = (href: string) => new URL(href).searchParams.get("prompt")
-
-describe("Open in T3 Code and Copy on a thread", () => {
-  it("gives a Console member the thread's text and the ViteHub MCP steps, both ways", async () => {
+describe("Copy prompt on a thread", () => {
+  it("offers only the prompt and copies the thread's text and the member's MCP steps", async () => {
     const writeText = clipboard()
-    const tools = await site(member, 1, { build: { repository: "acme/pricing" } })
+    const tools = await site(member, 1)
     const actions = await openedThread(tools)
-    const open = actions.querySelector<HTMLAnchorElement>('a[data-action="open-in-t3-code"]')!
-    expect(open.textContent).toContain("Open in T3 Code")
-    expect(open.target).toBe("_blank")
-    expect(open.rel).toBe("noopener noreferrer")
-    const link = new URL(open.href)
-    expect(link.origin + link.pathname).toBe("https://app.t3.codes/new")
-    expect(link.searchParams.get("repo")).toBe("acme/pricing")
+    expect(actions.textContent).toBe("Copy prompt")
+    expect(actions.querySelector("a")).toBeNull()
     actions.querySelector<HTMLButtonElement>('button[data-action="copy-prompt"]')!.click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
     const prompt = writeText.mock.calls[0]![0]
-    expect(promptOf(open.href)).toBe(prompt)
     expect(prompt).toContain(`Fix this comment on ${location.origin}/pricing`)
     expect(prompt).toContain("\"Fix 0\" — Grace, on main > h1")
     for (const value of [tools.ids[0]!, project.url, project.teamId, "comments.get", "comments.resolve"]) expect(prompt).toContain(value)
   })
 
-  it("gives a guest the thread without the ViteHub MCP steps, and no repo when the app has none", async () => {
+  it("gives a guest the thread without the ViteHub MCP steps", async () => {
     const writeText = clipboard()
     const tools = await site(guest, 1)
     const actions = await openedThread(tools)
-    const open = actions.querySelector<HTMLAnchorElement>('a[data-action="open-in-t3-code"]')!
-    expect(new URL(open.href).searchParams.has("repo")).toBe(false)
     actions.querySelector<HTMLButtonElement>('button[data-action="copy-prompt"]')!.click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
     const prompt = writeText.mock.calls[0]![0]
@@ -125,14 +114,13 @@ describe("Open in T3 Code and Copy on a thread", () => {
 })
 
 describe("Copy prompt in the panel header", () => {
-  it("copies the pill's prompt, and opens T3 Code with the open threads, without the resolved thread with a later reply", async () => {
+  it("copies the same open threads as the pill and skips a resolved thread with a later reply", async () => {
     const writeText = clipboard()
     const tools = await site(member, 2, { resolvedThreads: 1 })
     const panel = await listed(tools)
     const actions = panel.querySelector('[data-slot="comment-panel-actions"]')!
     await vi.waitFor(() => expect(actions.querySelector('button[data-action="copy-page-prompt"]')?.textContent).toBe("Copy prompt"))
-    expect([...actions.children].map(child => child.getAttribute("data-action"))).toEqual(["copy-page-prompt", "open-in-t3-code"])
-    const open = actions.querySelector<HTMLAnchorElement>('a[data-action="open-in-t3-code"]')!
+    expect([...actions.children].map(child => child.getAttribute("data-action"))).toEqual(["copy-page-prompt"])
     actions.querySelector<HTMLButtonElement>('button[data-action="copy-page-prompt"]')!.click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
     actionButton(tools.bar, "prompt")!.click()
@@ -143,11 +131,9 @@ describe("Copy prompt in the panel header", () => {
     for (const value of [firstOpen, secondOpen, "comments.resolve"]) expect(prompt).toContain(value)
     expect(prompt).not.toContain(resolved)
     await vi.waitFor(() => expect(actions.querySelector('button[data-action="copy-page-prompt"]')?.textContent).toBe("Copied"))
-    const linked = promptOf(open.href)
-    expect(linked).toContain(`Fix these 2 comments on ${location.origin}/pricing`)
-    for (const value of [firstOpen, secondOpen, project.url, project.teamId, "comments.get", "comments.resolve"]) expect(linked).toContain(value)
-    expect(linked).not.toContain(resolved)
-    expect(linked).not.toContain("Still needs work")
+    expect(prompt).toContain("Fix 0")
+    expect(prompt).toContain("Fix 1")
+    expect(prompt).not.toContain("Still needs work")
   })
 
   it("is not there while the page has no open threads", async () => {
@@ -163,7 +149,6 @@ describe("Copy prompt in the panel header", () => {
     await listed(tools)
     const actions = () => tools.panel()?.querySelector('[data-slot="comment-panel-actions"]')
     await vi.waitFor(() => expect(actions()?.querySelector('[data-action="copy-page-prompt"]')).toBeTruthy())
-    expect(actions()?.querySelector('[data-action="open-in-t3-code"]')).toBeTruthy()
     const pillPrompt = () => actionButton(tools.bar, "prompt")
     await vi.waitFor(() => expect(pillPrompt()).not.toBeNull())
     const previous = pillPrompt()!
@@ -190,22 +175,8 @@ describe("Copy prompt in the panel header", () => {
       endSession()
     }
     await vi.waitFor(() => expect(tools.panel()?.querySelector('[data-slot="comment-panel-empty"]')).toBeTruthy())
-    expect(actions()?.querySelector('[data-action="copy-page-prompt"], [data-action="open-in-t3-code"]')).toBeFalsy()
+    expect(actions()?.querySelector('[data-action="copy-page-prompt"]')).toBeFalsy()
     expect(pillPrompt()).toBeNull()
-  })
-
-  it("offers Copy prompt instead of an oversized T3 Code link", async () => {
-    const writeText = clipboard()
-    const url = `${project.url}/${"x".repeat(t3CodeLinkLimit)}`
-    const tools = await site({ ...member, commentsAgent: { project: { ...project, url }, resolve: true } }, 3)
-    const panel = await listed(tools)
-    const actions = panel.querySelector('[data-slot="comment-panel-actions"]')!
-    expect(actions.querySelector('[data-action="open-in-t3-code"]')).toBeNull()
-    expect(actions.textContent).toContain("Copy the prompt instead.")
-    actions.querySelector<HTMLButtonElement>('[data-action="copy-page-prompt"]')!.click()
-    await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
-    const prompt = writeText.mock.calls[0]![0]
-    for (const value of [...tools.ids, "comments.resolve"]) expect(prompt).toContain(value)
   })
 })
 
@@ -220,13 +191,12 @@ describe("Copy prompt in the pill", () => {
     await vi.waitFor(() => expect(pagePrompt(bar)?.textContent).toBe("Copy prompt"))
     pagePrompt(bar)!.click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
-    const lines = writeText.mock.calls[0]![0].split("\n")
-    expect(lines).toEqual([
-      "I left 2 comments on http://localhost:3000/pricing",
-      expect.stringContaining(`open app "Acme Docs" (app.example.com) through the ViteHub MCP (${mcp})`),
-      "Fix each comment, then resolve it with run_operation, the app id, operation \"comments.resolve\", and input { threadId, reply }. Say what you changed in the reply.",
-    ])
-    const [, operation, json] = /operation "([^"]+)", and input \{ threadId \} for each ID in (\[.*\])\.$/.exec(lines[1]!)!
+    const prompt = writeText.mock.calls[0]![0]
+    expect(prompt).toContain("http://localhost:3000/pricing")
+    expect(prompt).toContain("\"Acme Docs\"")
+    expect(prompt).toContain(mcp)
+    expect(prompt).toContain("comments.resolve")
+    const [, operation, json] = /operation "([^"]+)", and input \{ threadId \} for each ID in (\[.*\])\./.exec(prompt)!
     const selected: string[] = JSON.parse(json!)
     expect(selected.toSorted()).toEqual(ids.slice(0, 2).toSorted())
     const registry = createOperationRegistry([{ operations: commentsOperations }])
@@ -276,10 +246,10 @@ describe("commentsAgentPrompt()", () => {
       "\"The title wraps on a phone.\" — Max, on main > h1 (version 4)",
       "Reply: \"Also on a tablet.\" — Ada",
       "Files: https://app.example.com/_vitehub/comments/files/f_1",
-      expect.stringContaining(`In the ViteHub MCP (${mcp})`),
+      expect.stringContaining(`the ViteHub MCP (${mcp})`),
       expect.stringContaining("comments.resolve"),
     ])
-    for (const value of [project.url, project.id, project.teamId, "comments.get", "thread thread-1"]) expect(prompt).toContain(value)
+    for (const value of [project.url, project.id, project.teamId, "comments.get", "thread-1"]) expect(prompt).toContain(value)
   })
 
   it("asks for a report without resolve access, and has no MCP lines without a Console account", () => {
@@ -302,83 +272,20 @@ describe("commentsAgentPrompt()", () => {
 describe("commentsPagePrompt()", () => {
   const threads = [{ id: "thread-1", anchor, messages: [{ author: "Max", body: "The title wraps." }] }]
 
-  it("names the app by its host when the Console has no name for it, and asks for a report without resolve access", () => {
-    const prompt = commentsPagePrompt({ url: "https://app.example.com/portal/pricing?tab=pro", threads, agent: { mcp, project, resolve: false } })
-    expect(prompt.split("\n")).toEqual([
-      "I left a comment on https://app.example.com/portal/pricing?tab=pro",
-      `In the ViteHub Console, open app app.example.com through the ViteHub MCP (${mcp}): find it with list_apps (id: app-1, team team-1; if it is missing, ask me to switch team), then call read_operation with the app id, operation "comments.get", and input { threadId } for each ID in ["thread-1"].`,
-      "Fix each comment and tell me what you changed.",
-    ])
+  it("keeps long messages, replies and text selections usable without an MCP connection", () => {
+    const body = "The title wraps. ".repeat(600)
+    const exact = "字".repeat(900)
+    const prompt = commentsPagePrompt({
+      url: "https://app.example.com/portal/pricing?tab=pro",
+      threads: [{ id: "thread-1", anchor: { kind: "text", selector: "main", exact, prefix: "", suffix: "" }, messages: [{ author: "Max", body }, { author: "Lin", body: "On mobile too." }] }],
+      agent: { mcp, project, resolve: false },
+    })
+    for (const value of [body, exact, "On mobile too.", project.url, "comments.get"]) expect(prompt).toContain(value)
+    expect(prompt).not.toMatch(/comments\.resolve|run_operation/)
   })
 
   it("is commentsAgentPrompt() without a Console account", () => {
     const input = { url: "https://app.example.com/pricing", threads }
     expect(commentsPagePrompt(input)).toBe(commentsAgentPrompt(input))
-  })
-})
-
-describe("commentsT3CodeLink()", () => {
-  const input = (body: string, count = 1): CommentsAgentPromptInput => ({
-    url: "https://app.example.com/pricing",
-    threads: Array.from({ length: count }, (_, index) => ({ id: `thread-${index}`, anchor, messages: [{ author: "Max", body }] })),
-    agent: { mcp, project, resolve: true },
-  })
-
-  it("opens a new T3 Code thread with the prompt, in the repository when it is a GitHub owner/name", () => {
-    const link = new URL(commentsT3CodeLink(input("Fix it"), "acme/site.web")!)
-    expect(link.origin + link.pathname).toBe("https://app.t3.codes/new")
-    expect(link.searchParams.get("prompt")).toBe(commentsAgentPrompt(input("Fix it")))
-    expect(link.searchParams.get("repo")).toBe("acme/site.web")
-    for (const repository of [undefined, "", "acme", "acme/..", "-acme/site", "acme/site/extra"]) expect(new URL(commentsT3CodeLink(input("Fix it"), repository)!).searchParams.has("repo")).toBe(false)
-  })
-
-  it(`keeps a long prompt under ${t3CodeLinkLimit} characters, with its steps and shorter messages`, () => {
-    const body = "The title wraps on a phone. ".repeat(600)
-    const href = commentsT3CodeLink(input(body), "acme/site")!
-    expect(href.length).toBeLessThanOrEqual(t3CodeLinkLimit)
-    const prompt = promptOf(href)!
-    expect(prompt).toContain("Fix this comment on https://app.example.com/pricing")
-    expect(prompt).toContain("…")
-    expect(prompt).toContain("comments.resolve")
-  })
-
-  it("keeps the anchor excerpt and MCP steps for a long text selection", () => {
-    const data = input("Fix it")
-    const [thread] = data.threads
-    const exact = "字".repeat(900)
-    const href = commentsT3CodeLink({ ...data, threads: [{ ...thread!, anchor: { kind: "text", selector: "main", exact, prefix: "", suffix: "" } }] })!
-    expect(href.length).toBeLessThanOrEqual(t3CodeLinkLimit)
-    const prompt = promptOf(href)!
-    expect(prompt).toContain('on the text "字')
-    expect(prompt).not.toContain(exact)
-    expect(prompt).toContain("comments.get")
-    expect(prompt).toContain("comments.resolve")
-  })
-
-  it(`keeps every ID and MCP step of a batch of 60 with replies in ${t3CodeLinkLimit} characters`, () => {
-    const data = input("Fix it", 60)
-    const threads = data.threads.map(thread => ({ ...thread, messages: [...thread.messages, { author: "Lin", body: "On mobile too." }] }))
-    const href = commentsT3CodeLink({ ...data, threads }, "acme/site")!
-    expect(href.length).toBeLessThanOrEqual(t3CodeLinkLimit)
-    const prompt = promptOf(href)!
-    expect(prompt).toContain("call read_operation with the app id")
-    expect(prompt).toContain("operation \"comments.resolve\"")
-    expect(prompt).toContain(JSON.stringify(threads.map(thread => thread.id)))
-  })
-
-  it("makes no link when the thread IDs or the page URL do not fit", () => {
-    const threads = input("Fix it", 100).threads.map((thread, index) => ({ ...thread, id: `thread-${index}-${"x".repeat(120)}` }))
-    expect(commentsT3CodeLink({ ...input("", 0), threads })).toBeUndefined()
-    expect(commentsT3CodeLink({ ...input("Fix it"), url: `https://app.example.com/${"x".repeat(t3CodeLinkLimit)}` })).toBeUndefined()
-  })
-
-  it("gives a guest a short title per thread and still asks for a report", () => {
-    const { threads, url } = input("A long comment. ".repeat(50), 100)
-    const href = commentsT3CodeLink({ url, threads })!
-    expect(href.length).toBeLessThanOrEqual(t3CodeLinkLimit)
-    const prompt = promptOf(href)!
-    expect(prompt).not.toMatch(/MCP|comments\.(get|list|resolve)/)
-    expect(prompt.endsWith("When you are done, tell me what you changed.")).toBe(true)
-    for (const thread of threads) expect(prompt).toContain(`${thread.id}:`)
   })
 })

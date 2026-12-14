@@ -58,6 +58,14 @@ The Console endpoint takes only [signed requests](/docs/console/signed-requests)
 
 Set `vitehub({ sameOriginWrites: true })` when browsers call your API with cookies. It refuses writes with cookies from other origins, sibling subdomains included, before any route runs. Behind a proxy that ends TLS, also set `trustProxy: true`, or `VITEHUB_TRUST_PROXY=1` on the server. See [Run behind a reverse proxy](/docs/hosts/node-self-hosted#run-behind-a-reverse-proxy).
 
+### Choose whether to name ViteHub
+
+By default, production builds add `Built-With: ViteHub` to responses and static files. This header gives the name only. It adds no version, sends no request, and leaves `X-Powered-By` and an existing `Built-With` value alone. The dev server omits it.
+
+On Cloudflare, Netlify, and Vercel, if a host header rule sets `Built-With` for any path, ViteHub leaves it out of the default static-file rule. Static files outside that path do not get the default header.
+
+To remove the default header, set `poweredBy: false` in `vitehub()` or in the `vitehub` options of `nuxt.config.ts`, then rebuild. You can keep all the security headers.
+
 ### Add security headers and a body limit
 
 Built output sends three safe response headers by default, on every host. Set `security` to change them, add headers such as `X-Frame-Options`, or refuse large request bodies.
@@ -105,7 +113,7 @@ export default defineConfig({
   | `Referrer-Policy` | `strict-origin-when-cross-origin` |
 
 - An object keeps this set and changes one header: a string replaces a value or adds a header, and `false` removes a header. Add `'X-Frame-Options': 'SAMEORIGIN'` to stop other sites from framing your pages, `'Permissions-Policy': 'camera=(), microphone=()'` to turn off browser features, or `'Strict-Transport-Security': 'max-age=31536000; includeSubDomains'` when every subdomain serves HTTPS. When you set `headers`, `vite dev` also sends them, without `Strict-Transport-Security`.
-- `headers: false` sends no headers.
+- `headers: false` turns off the security headers. It leaves `poweredBy` unchanged.
 - A route that sets one of these headers keeps its own value.
 - Static files get the same headers. On Cloudflare and Netlify, ViteHub adds a rule to `_headers`; on Vercel, it adds a route for static files to the Build Output config. A header that `_headers` or `routeRules` already sets for any path is left out of that rule, because the host would join the two values.
 - `maxBodySize` takes bytes or a size such as `'500kb'` or `'1mb'` (1kb is 1024 bytes). A larger body gets `413` with `data.code` set to `VITE_HUB_REQUEST_BODY_TOO_LARGE`. The limit applies to every route, so raise it when the app takes file uploads. Default: no limit.

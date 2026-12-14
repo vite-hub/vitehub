@@ -27,8 +27,8 @@ export interface ConsoleAccountProject {
   /** The variable of the app that keeps `publicKey`, such as `VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC`. */
   keyVariable: string | null
   /**
-   * The sections that an owner or admin gave the member in this project, such as `["kv", "mcp-client:read"]`. Not set:
-   * the sections that the app gives. Sections of the Console, such as the MCP client, follow this list too.
+   * The sections that an owner or admin gave the member in this project, such as `["kv", "logs:read"]`. Not set:
+   * the sections that the app gives.
    */
   memberSections?: string[]
 }
@@ -359,7 +359,7 @@ export async function revokeConsoleApiKey(id: string): Promise<void> {
   await consoleOperation("keys.revoke", { id, confirm: true }).catch(ignoreMissing)
 }
 
-/** An MCP client, such as T3 Code, that the signed-in person connected to the ViteHub MCP, as `GET /api/mcp-connections` lists it. */
+/** An MCP client that the signed-in person connected to the ViteHub MCP, as `GET /api/mcp-connections` lists it. */
 export interface ConsoleMcpConnection {
   clientId: string
   name: string | null

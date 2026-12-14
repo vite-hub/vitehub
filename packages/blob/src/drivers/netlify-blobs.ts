@@ -2,7 +2,7 @@ import { getDeployStore, getStore } from "@vite-hub/netlify-blobs-runtime"
 import { toArray } from "@vite-hub/internal/arrays"
 import { isPlainObject } from "@vite-hub/internal/object"
 
-import type { BlobDriverAdapter, BlobObject, BlobPutBody, BlobPutOptions, NetlifyBlobsStoreConfig } from "../types.ts"
+import type { BlobDriverAdapter, BlobDriverReadOptions, BlobObject, BlobPutBody, BlobPutOptions, NetlifyBlobsStoreConfig } from "../types.ts"
 import { netlifyBlobsCapabilities } from "../capabilities.ts"
 import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { readBlobBytes } from "../internal/bounded-read.ts"
@@ -362,6 +362,9 @@ async function normalizeBody(body: BlobPutBody) {
 
 export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapter<NetlifyBlobsStoreConfig> {
   const connection = resolveNetlifyConnection(options)
+  const { edgeURL, uncachedEdgeURL } = connection.context
+  const canReadStrongly = !edgeURL || Boolean(uncachedEdgeURL)
+  const readConsistency = (readOptions?: BlobDriverReadOptions) => readOptions?.fresh && canReadStrongly ? "strong" : options.consistency
   const responseTypes = new WeakMap<ReadableStream, string>()
   const store = createStore(options, connection, async (input, init) => {
     const response = await globalThis.fetch(input, init)
@@ -401,15 +404,15 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
     async delete(pathnames) {
       await Promise.all(toArray(pathnames).map(pathname => store.delete(pathname)))
     },
-    async get(pathname) {
-      const result = await store.getWithMetadata(pathname, { consistency: options.consistency, type: "blob" })
+    async get(pathname, readOptions) {
+      const result = await store.getWithMetadata(pathname, { consistency: readConsistency(readOptions), type: "blob" })
       if (!result) return null
       const metadata = result.metadata as StoredMetadata
       const contentType = isFilesSdkEnvelope(metadata) ? metadata.__contentType : undefined
       return new Blob([result.data], { type: contentType ?? result.data.type })
     },
-    async getArrayBuffer(pathname) {
-      const result = await store.getWithMetadata(pathname, { consistency: options.consistency, type: "arrayBuffer" })
+    async getArrayBuffer(pathname, readOptions) {
+      const result = await store.getWithMetadata(pathname, { consistency: readConsistency(readOptions), type: "arrayBuffer" })
       return result?.data || null
     },
     async getBounded(pathname, maxBytes) {
@@ -419,8 +422,8 @@ export function createDriver(options: NetlifyBlobsStoreConfig): BlobDriverAdapte
       const bytes = await readBlobBytes(pathname, maxBytes, result.data, size)
       return new Blob([bytes], { type: contentType ?? responseTypes.get(result.data) ?? "" })
     },
-    async head(pathname) {
-      const result = await store.getMetadata(pathname, { consistency: options.consistency })
+    async head(pathname, readOptions) {
+      const result = await store.getMetadata(pathname, { consistency: readConsistency(readOptions) })
       return result ? toBlobObject(pathname, result.etag, result.metadata as StoredMetadata) : null
     },
     async list(listOptions = {}) {
