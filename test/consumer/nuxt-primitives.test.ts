@@ -14,7 +14,6 @@ import { ops } from "./nuxt-primitives/ops.ts"
 import { ConfigSource, modes, probeOneNitroWorker, withNitroReadiness, type Mode, type PrimitiveRow, type ProbeContext, type Target } from "./nuxt-primitives/row.ts"
 import { storage } from "./nuxt-primitives/storage.ts"
 import {
-  availablePort,
   consumerNuxt,
   installApp,
   packWorkspacePackages,
@@ -22,6 +21,7 @@ import {
   run,
   stopProcessGroup,
   viteHubPrimitiveIds,
+  withReservedPort,
   workspaceConfig,
 } from "./packed-app.ts"
 
@@ -221,24 +221,26 @@ describe("Nuxt primitives", () => {
     it.each(modes)(`answers each primitive route in %s`, async (mode) => {
       const target: Target = mode.startsWith("cloudflare") ? "cloudflare" : "node"
       const active = rows.filter(row => !row.exempt?.[mode])
-      const port = await availablePort()
-      const origin = `http://127.0.0.1:${port}`
-      await configure(target, origin, active)
-      if (mode.endsWith("-build")) {
-        await rm(join(appDir, ".output"), { force: true, recursive: true })
-        await exec("nuxt", ["build"])
-      }
-      for (const row of active) {
-        await row.prepare?.({
-          appDir,
-          mode,
-          origin,
-          vitehub: args => exec("vitehub", args),
-          wrangler: args => exec("wrangler", [...args, "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state"]),
-        })
-      }
+      const port = await withReservedPort(async (port) => {
+        const origin = `http://127.0.0.1:${port}`
+        await configure(target, origin, active)
+        if (mode.endsWith("-build")) {
+          await rm(join(appDir, ".output"), { force: true, recursive: true })
+          await exec("nuxt", ["build"])
+        }
+        for (const row of active) {
+          await row.prepare?.({
+            appDir,
+            mode,
+            origin,
+            vitehub: args => exec("vitehub", args),
+            wrangler: args => exec("wrangler", [...args, "--config", ".output/server/wrangler.json", "--persist-to", ".wrangler/state"]),
+          })
+        }
+        return port
+      })
       const failures: string[] = []
-      await serve(mode, port, async () => {
+      await serve(mode, port, async (origin) => {
         const request: ProbeContext["fetch"] = (path, init) => fetch(`${origin}${path}`, { ...init, signal: AbortSignal.timeout(60_000) })
         const probeFetch = withNitroReadiness(mode, request)
         for (const row of active) {

@@ -23,6 +23,8 @@ export type * from "./components/drop-field.ts";
 export * from "./components/filter-search.ts";
 export { HoldToDelete } from "./components/hold-to-delete.ts";
 export type * from "./components/hold-to-delete.ts";
+export { InlineEdit, useInlineEdit } from "./components/inline-edit.ts";
+export type * from "./components/inline-edit.ts";
 export * from "./components/marker.ts";
 export * from "./components/message.ts";
 export { MotionList } from "./components/motion-list.ts";

@@ -93,6 +93,7 @@ export const componentNames = [
   "Progress",
   "DropField",
   "HoldToDelete",
+  "InlineEdit",
   ...partFamilies.attachment,
   ...partFamilies["avatar-stack"],
   ...partFamilies.bubble,
