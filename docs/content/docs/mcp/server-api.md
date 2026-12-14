@@ -28,6 +28,7 @@ export default defineMcpTool({
 | `description` | What the tool does and when an Agent calls it. Agents read it to pick the tool. Required. |
 | `title` | A short name for people, such as "List drops". |
 | `input` | The arguments: a Standard Schema that also gives its JSON Schema, such as a Zod 4 object or a Valibot schema in `toStandardJsonSchema()`. `tools/list` shows its JSON Schema. |
+| `output` | The shape of the result: a Standard Schema with a Standard JSON Schema, like `input`. `tools/list` shows its JSON Schema as `outputSchema`. See [Type the result](#type-the-result). |
 | `annotations` | The MCP tool annotations that clients read before a call: `readOnlyHint`, `destructiveHint`, `idempotentHint`, and `openWorldHint`. |
 | `_meta` | Metadata that `tools/list` shows for the client, not the model, such as `{ ui: { resourceUri } }`. See [Show a UI in the chat](#show-a-ui-in-the-chat). |
 | `access` | Set `'public'` to let anyone call the tool without sign-in, with `mcp.auth: 'optional'` or on `mcp.publicRoute`. Without one of them, the server fails with `MCP_R0001`. See [Public tools](/docs/mcp/configure#let-anyone-call-some-tools). |
@@ -51,6 +52,24 @@ The return value becomes the tool result:
 | A string | One text block. |
 | `{ content: [...] }` | The MCP content blocks as they are, such as an image, with `structuredContent`, `isError`, and `_meta` when you set them. |
 | Another value | JSON text. An object is also the `structuredContent`. |
+
+## Type the result
+
+Set `output` to tell clients the shape of `structuredContent`. The handler returns an object, or a `{ content }` result with `structuredContent`, and TypeScript checks it against the schema. A `content` field alone is part of the object that the schema checks.
+
+```ts [server/mcp/tools/add.ts]
+import { defineMcpTool } from 'vite-hub/mcp'
+import { z } from 'zod'
+
+export default defineMcpTool({
+  description: 'Add two numbers.',
+  input: z.object({ a: z.number(), b: z.number() }),
+  output: z.object({ sum: z.number() }),
+  handler: ({ a, b }) => ({ sum: a + b }),
+})
+```
+
+The server checks the result with the schema and sends the value that the schema outputs as `structuredContent`. It also uses that value as JSON text unless the handler supplies its own content blocks. A value that does not match is a server bug. The server logs it, the Agent reads `<name> failed on the server.`, and `onToolCall` gets the error. A result with `isError: true` is not checked.
 
 ## Report an error
 
@@ -232,6 +251,10 @@ export default defineMcpHooks({
     if (!member) throw new HTTPError({ message: 'Join a team first.', status: 403 })
     return member
   },
+  resolveTools({ caller, tools }) {
+    const { admin, ...open } = tools
+    return caller?.teamId === 'core' ? tools : open
+  },
   onToolCall({ name, caller, durationMs, result }) {
     console.info('mcp tool', { name, team: caller?.teamId, durationMs, failed: result.isError })
   },
@@ -242,9 +265,35 @@ export default defineMcpHooks({
 | --- | --- |
 | `verifyToken` | Accepts a bearer token that is not an access token of `mcpOAuth()`, such as an API key. It gets `{ event, token }` and returns the caller, with `user`, `scopes`, `clientId`, and `clientName`, or `undefined` to answer `401`. See [Accept API keys](#accept-api-keys). |
 | `resolveCaller` | Maps the caller to the app's own identity. It gets `{ event, caller }`, where `caller` is the signed-in caller of `mcpOAuth()`, else `undefined`. Its return value is `caller` in every tool, prompt, and resource handler. |
+| `resolveTools` | Gives the tools of one request. It gets `{ event, caller, method, tools }` and returns the tools by name. See [Change the tools for each request](#change-the-tools-for-each-request). |
 | `onToolCall` | Runs after each tool call with `name`, `input`, `caller`, `event`, `durationMs`, `result`, and `error`. |
 
-`resolveCaller` runs once per request, when the first handler runs, so `initialize` and `tools/list` read no app data. A thrown error with a 4xx `status` refuses the call with its message. ViteHub writes `.vitehub/types/mcp.d.ts`, so `caller` in the handlers has the type that `resolveCaller` returns.
+`resolveCaller` runs at most once per request, before the first handler or `resolveTools` runs. `initialize` does not run it, and `tools/list` runs it only when `resolveTools` is set. A thrown error with a 4xx `status` refuses the request with its message. ViteHub writes `.vitehub/types/mcp.d.ts`, so `caller` in the handlers has the type that `resolveCaller` returns.
+
+### Change the tools for each request
+
+`resolveTools` runs for `tools/list` and `tools/call`, once per request, after the token check and `resolveCaller`. `initialize`, prompts, and resources do not run it. `tools` holds the definitions of the server by name, and `method` is `'tools/list'` or `'tools/call'`. Its result is the tool set of the request: leave a tool out to hide it, return a changed definition to replace it, or add a tool.
+
+```ts [server/mcp.ts]
+import { defineMcpHooks } from 'vite-hub/mcp'
+import { z } from 'zod'
+
+declare function findGroups(userId: string): Promise<{ name: string }[]>
+
+export default defineMcpHooks({
+  async resolveCaller({ caller }) {
+    return caller && { groups: await findGroups(caller.user.id) }
+  },
+  resolveTools({ caller, tools }) {
+    const names = (caller?.groups ?? []).map(group => group.name)
+    return { ...tools, search: { ...tools.search, input: z.object({ group: z.enum(names) }) } }
+  },
+})
+```
+
+`tools/list`, scopes, `securitySchemes`, and `access: 'public'` use the returned definitions. A separate public route only lists and calls returned definitions with `access: 'public'`. A `tools/call` for a name that the result leaves out answers as for an unknown tool, and the call checks its arguments with the replaced `input`. The `MCP_R0001` check of `access` runs on the files of `server/mcp/tools/` when the server starts.
+
+A thrown error with a 4xx `status` refuses the request with its message as JSON-RPC `-32602`. Other errors are logged and the request answers `-32603`.
 
 `onToolCall` runs for each call whose arguments passed `input`, before the server sends the answer. `durationMs` is the time of the handler. `result` is what the Agent reads, with `isError: true` for a failed call. `error` is what the handler or `resolveCaller` threw, and is absent when nothing threw. An error that `onToolCall` throws is logged, and the result does not change.
 

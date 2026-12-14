@@ -90,6 +90,8 @@ export interface McpTool {
   annotations?: McpToolAnnotations
   /** The JSON Schema of the arguments, an object schema. */
   inputSchema: object
+  /** The JSON Schema of `structuredContent`, an object schema. `tools/list` shows it as `outputSchema`. */
+  outputSchema?: object
   /**
    * Checks the arguments before the handler runs and returns the problems, or nothing when they are valid. Since
    * 2025-11-25 a problem is a tool error, which the Agent reads. Older clients get JSON-RPC `-32602`. A tool without it
@@ -216,11 +218,17 @@ export function mcpMethodRpcCode(error: unknown): number | undefined {
   return typeof code === "string" && Object.hasOwn(mcpMethodRpcCodes, code) ? mcpMethodRpcCodes[code] : undefined
 }
 
+/**
+ * Gives the tools of one request when it is a `tools/list` or a `tools/call`. `initialize`, prompts, and resources do not
+ * run it. Throw an error with an `INTERNAL_MCP_*` code to answer with its JSON-RPC error.
+ */
+export type McpToolsResolver = (method: "tools/list" | "tools/call") => Promise<readonly McpTool[]>
+
 /** What one request may see: the server identity and the tools, prompts, and resources of the caller. */
 export interface McpServer {
   serverInfo: McpServerInfo
   instructions: string
-  tools: readonly McpTool[]
+  tools: readonly McpTool[] | McpToolsResolver
   /** With prompts, `initialize` advertises the `prompts` capability. */
   prompts?: readonly McpPrompt[]
   /** With resources, `initialize` advertises the `resources` capability. */
@@ -396,15 +404,19 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
   return entries as Record<string, string>
 }
 
+function failedReply(id: JsonRpcId, error: unknown): Response {
+  const rpcCode = mcpMethodRpcCode(error)
+  if (rpcCode !== undefined && error instanceof Error) return rpcError(id, rpcCode, error.message, 200, Reflect.get(error, "data"))
+  console.error("[vitehub] MCP request failed:", error)
+  return rpcError(id, -32603, "The request failed on the server.")
+}
+
 async function answer(id: JsonRpcId, run: () => Promise<unknown>, acceptEncoding: string | null): Promise<Response> {
   try {
     return await reply(id, await run(), acceptEncoding)
   }
   catch (error) {
-    const rpcCode = mcpMethodRpcCode(error)
-    if (rpcCode !== undefined && error instanceof Error) return rpcError(id, rpcCode, error.message, 200, Reflect.get(error, "data"))
-    console.error("[vitehub] MCP request failed:", error)
-    return rpcError(id, -32603, "The request failed on the server.")
+    return failedReply(id, error)
   }
 }
 
@@ -596,7 +608,7 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   }
   const origin = request.headers.get("origin")
   if (origin && origin !== applicationRequestOrigin(request)) return rpcError(null, -32600, `This origin may not call ${server.serverInfo.title}.`, 403)
-  const readLimit = Math.max(maximumBodyBytes, ...server.tools.map(tool => tool.maxRequestBytes ?? 0))
+  const readLimit = Math.max(maximumBodyBytes, ...(typeof server.tools === "function" ? [] : server.tools).map(tool => tool.maxRequestBytes ?? 0))
   const tooLarge = (limit: number) => rpcError(null, -32600, `The request is larger than ${limit} bytes.`, 413)
   let message: Record<string, unknown> | undefined
   let bytes = 0
@@ -631,11 +643,21 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     }
     return new Response(null, { headers, status: 202 })
   }
-  const called = method === "tools/call" ? server.tools.find(candidate => candidate.name === params.name) : undefined
+  let tools: readonly McpTool[] = []
+  if (typeof server.tools !== "function") tools = server.tools
+  else if (method === "tools/list" || method === "tools/call") {
+    try {
+      tools = await server.tools(method)
+    }
+    catch (error) {
+      return failedReply(id, error)
+    }
+  }
+  const called = method === "tools/call" ? tools.find(candidate => candidate.name === params.name) : undefined
   const limit = called?.maxRequestBytes ?? maximumBodyBytes
   if (bytes > limit) return tooLarge(limit)
-  const names = new Set(server.tools.map(tool => tool.name))
-  if (names.size !== server.tools.length) return rpcError(id, -32603, "Two tools of this server have the same name.", 500)
+  const names = new Set(tools.map(tool => tool.name))
+  if (names.size !== tools.length) return rpcError(id, -32603, "Two tools of this server have the same name.", 500)
   const prompts = server.prompts ?? []
   const resources = server.resources ?? []
   const acceptEncoding = request.headers.get("accept-encoding")
@@ -717,11 +739,12 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
       return await reply(id, {}, acceptEncoding)
     case "tools/list":
       return await reply(id, {
-        tools: server.tools.filter(tool => !missingScopes(server, tool).length).map(tool => ({
+        tools: tools.filter(tool => !missingScopes(server, tool).length).map(tool => ({
           name: tool.name,
           ...(tool.title ? { title: tool.title } : {}),
           description: tool.description,
           inputSchema: tool.inputSchema,
+          ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
           ...(tool.annotations ? { annotations: tool.annotations } : {}),
           ...(tool._meta ? { _meta: tool._meta } : {}),
           ...(tool.securitySchemes ? { securitySchemes: tool.securitySchemes } : {}),
