@@ -75,6 +75,7 @@ describe("discovery of Definitions without cron", () => {
     const reminders = { name: "reminders", vitehub: { schedules: [{ name: "reminder", definition: { module: reminder } }] } }
     const contributions = await collectWorkflowContributions([hubSchedule(), reminders], { root: rootDir, projectRoot: rootDir })
     expect(contributions.map(item => item.name)).toEqual(["vitehub/schedule-timers"])
+    expect(await collectWorkflowContributions([hubSchedule({ timers: false }), reminders], { root: rootDir, projectRoot: rootDir })).toEqual([])
 
     for (const driver of ["cloudflare", "openworkflow"] as const) {
       const generatedDir = join(rootDir, ".vitehub", driver)

@@ -137,7 +137,9 @@ await reminders.cancel(standUp!.id);
 
 The build writes the discovered names to `.vitehub/schedule.d.ts`. `useSchedule()` takes a `ScheduleName`, so a typo fails typecheck. A `string` that code reads at runtime still type-checks.
 
-The methods return `[error, data]` and do not throw. `list()` returns a page, `{ items, cursor }`. `useSchedule(name).capabilities` tells what the driver of the host can do, and `vitehub inspect capabilities schedule` prints the same data. Started Schedules run on Workflow. When a Definition has no `cron`, the build adds the internal Workflow `vitehub/schedule-timers`, and each started Schedule is one Workflow instance. A one-time Schedule sleeps until `at`. A cron Schedule runs the occurrences of a 6-hour window, then starts the instance of the next window. Install `@vite-hub/workflow` and enable `workflow` in `vitehub()`, or the build fails with `SCHEDULE_WORKFLOW_MISSING`. What works depends on the Workflow driver of the host:
+The methods return `[error, data]` and do not throw. `list()` returns a page, `{ items, cursor }`. `useSchedule(name).capabilities` tells what the driver of the host can do, and `vitehub inspect capabilities schedule` prints the same data. Started Schedules run on Workflow. When a Definition has no `cron`, the build adds the internal Workflow `vitehub/schedule-timers`, and each started Schedule is one Workflow instance. A one-time Schedule sleeps until `at`. A cron Schedule runs the occurrences of a 6-hour window, then starts the instance of the next window. Install `@vite-hub/workflow` and enable `workflow` in `vitehub()`, or the build fails with `SCHEDULE_WORKFLOW_MISSING`. If the same app ships to a host without Workflow, set `schedule: { timers: false }` for that build. ViteHub keeps the cron jobs and skips Definitions without a cron. Only call `start()` on hosts with timers.
+
+What works depends on the Workflow driver of the host:
 
 | Host | `start`, `get`, `cancel` | `list` | `details` |
 | --- | --- | --- | --- |

@@ -98,6 +98,8 @@ export interface ScheduleOptions {
   projectRoot?: string
   retention?: Duration
   runtime?: ScheduleProcessRuntimeOptions
+  /** Set to false on hosts that only run cron Definitions and have no timer Workflow. */
+  timers?: boolean
 }
 
 export interface ScheduleNitroConfigOptions extends ScheduleOptions {
@@ -907,6 +909,7 @@ export async function createScheduleNitroConfig(options: ScheduleNitroConfigOpti
   })
   const startableDefinitions = discoverStartableScheduleDefinitions({
     contributions,
+    timers: options.timers,
     rootDir: roots.viteRoot,
     serverDirs: options.serverDirs,
     serverRootDir: roots.projectRoot,
@@ -1053,7 +1056,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
   }
 
   async function writeRegistryTypes(roots: ReturnType<typeof resolveSchedulePluginRoots>, definitions: DiscoveredScheduleDefinition[]) {
-    const startable = discoverStartableScheduleDefinitions({ contributions, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot })
+    const startable = discoverStartableScheduleDefinitions({ contributions, timers: options.timers, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot })
     await writeScheduleTypes(roots.projectRoot, definitions, startable, internalOptions.importBase)
   }
 
@@ -1062,6 +1065,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
     enforce: "pre",
     vitehub: {
       workflows: async context => scheduleTimerWorkflowContributions({
+        timers: options.timers,
         contributions: await collectScheduleContributions(context.plugins, context),
         rootDir: context.root,
         ...(context.serverDirs ? { serverDirs: [...context.serverDirs] } : {}),
@@ -1073,7 +1077,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
       serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
       const roots = resolveSchedulePluginRoots(config.root || process.cwd(), options)
       contributions = await collectPluginScheduleContributions(config.plugins, roots)
-      if (command === "build") assertScheduleWorkflowPlugin(config.plugins, discoverStartableScheduleDefinitions({ contributions, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot }))
+      if (command === "build") assertScheduleWorkflowPlugin(config.plugins, discoverStartableScheduleDefinitions({ contributions, timers: options.timers, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot }))
       const definitions = discoverScheduleDefinitions({
         contributions,
         rootDir: roots.viteRoot,
@@ -1328,7 +1332,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
         label: "Schedules",
         list: () => {
           const roots = resolveSchedulePluginRoots(viteRoot ?? process.cwd(), options)
-          return inspectScheduleDefinitions({ cron: options.cron, plugins: resolved?.plugins, projectRoot: roots.projectRoot, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot })
+          return inspectScheduleDefinitions({ cron: options.cron, timers: options.timers, plugins: resolved?.plugins, projectRoot: roots.projectRoot, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot })
         },
       }],
       resources: async () => {

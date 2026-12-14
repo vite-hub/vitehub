@@ -22,6 +22,7 @@ export interface ScheduleInspectionOptions {
   rootDir: string
   serverDirs?: string[]
   serverRootDir: string
+  timers?: boolean
 }
 
 function inspectTimeZone(timeZone: string | null | undefined): string {
@@ -86,6 +87,7 @@ export async function inspectScheduleDefinitions(options: ScheduleInspectionOpti
   })
   const discovery = {
     contributions,
+    timers: options.timers,
     rootDir: options.rootDir,
     serverDirs: options.serverDirs,
     serverRootDir: options.serverRootDir,
