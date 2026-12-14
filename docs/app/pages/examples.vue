@@ -54,7 +54,7 @@ const publishedNames = (kind: "project" | "template") => publishedOf(kind)
     </ul>
 
     <details class="mt-8 rounded-lg border border-default">
-      <summary class="min-h-11 cursor-pointer rounded-lg px-4 py-3 text-sm font-medium text-highlighted hover:bg-elevated focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+      <summary class="min-h-11 cursor-pointer rounded-lg px-4 py-3 text-sm font-medium text-highlighted hover:bg-elevated">
         Compare examples
       </summary>
       <div class="space-y-6 border-t border-default px-4 py-5">
