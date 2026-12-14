@@ -70,6 +70,7 @@
   "dependencies": {
     "@standard-schema/spec": "catalog:runtime",
     "@vite-hub/forms": "workspace:*",
+    "@vite-hub/runtime": "workspace:*",
     "h3": "catalog:unjs",
     "is-mcp-ok": "catalog:runtime",
     "nostics": "catalog:runtime",
