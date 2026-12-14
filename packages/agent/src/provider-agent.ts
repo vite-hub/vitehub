@@ -203,12 +203,12 @@ const imageExtensions: Record<string, string> = {
   "image/webp": ".webp",
 }
 
-const providerRuntimeMode = {
+const providerRuntimeMode: Record<AgentProviderPermissions, "approval-required" | "auto-accept-edits" | "full-access"> = {
   "allow-all": "full-access",
   "allow-edits": "auto-accept-edits",
   "allow-edits-unattended": "auto-accept-edits",
   ask: "approval-required",
-} as const satisfies Record<AgentProviderPermissions, string>
+}
 
 const providerHostEnvironmentKeys = [
   "APPDATA",
@@ -1289,7 +1289,7 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       ...(!home ? inheritedHomeEnvironment(options.provider) : {}),
       ...overrides,
     })
-    if (options.provider === "antigravity" && gateway?.home && options.launch === undefined) preserveAntigravityInstallPath(environment)
+    if (options.provider === "antigravity" && options.launch === undefined) preserveAntigravityInstallPath(environment)
     const launchSecretEnvironmentKeys = providerSecretEnvironmentKeys(overrides, [])
     const credentialSecrets = await codexCredentialSecrets(home?.homePath)
     const launchArgs = [options.providerSettings?.launchArgs, gateway?.launchArgs, ...(home ? ['-c "cli_auth_credentials_store=\\"file\\""'] : [])].filter(Boolean).join(" ")
@@ -2978,7 +2978,7 @@ async function startProviderDriver<
       ? { PATH: `${[capabilityEnvironment?.PATH, ...toolchainPath].filter(Boolean).join(delimiter)}${delimiter}${providerEnvironmentOverrides?.PATH || process.env.PATH || ""}` }
       : {}),
   })
-  if (options.provider === "antigravity" && gateway?.home && options.launch === undefined) preserveAntigravityInstallPath(state.providerRuntimeEnvironment)
+  if (options.provider === "antigravity" && options.launch === undefined) preserveAntigravityInstallPath(state.providerRuntimeEnvironment)
   if (emulatedCodexHome) state.providerRuntimeEnvironment.CODEX_HOME = emulatedCodexHome
   const providerAgentTools = withAgentToolExecutionBudget(context.tools ?? {}, context.executionBudget)
   const toolNames = Object.keys(providerAgentTools)
