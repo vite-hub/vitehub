@@ -103,14 +103,16 @@ const contentFileMetaSchema = openJsonObject({
   type: v.string(),
 })
 
+const anyParsedContentData = v.custom<ContentFile["data"]>(() => true)
+
 const contentListFileSchema = v.object({
-  data: jsonRecord(v.unknown()),
+  data: anyParsedContentData,
   meta: contentFileMetaSchema,
   path: v.string(),
 })
 
 const contentFileSchema: v.GenericSchema<unknown, ContentFile> = v.object({
-  data: jsonRecord(v.unknown()),
+  data: anyParsedContentData,
   meta: contentFileMetaSchema,
   nodes: v.array(v.custom<ContentFile["nodes"][number]>(() => true)),
   path: v.string(),
