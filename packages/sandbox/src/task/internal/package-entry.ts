@@ -9,7 +9,7 @@ import {
   hasNonLiteralDynamicImport,
   rewriteRuntimeRelativeModuleSpecifiers,
 } from './shared/discovered-definition/ast'
-import { isWorkspacePackage, parsePnpmWorkspacePackages } from '../project'
+import { isWorkspacePackage, parsePackageManifest, parsePnpmWorkspacePackages } from '../project'
 import type { SandboxTaskProject } from '../project'
 import type ts from 'typescript'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
@@ -59,12 +59,7 @@ const packageRuntimeManifestSchema = v.object({
 })
 
 function parseRuntimeManifest(project: SandboxTaskProject, path: string): PackageRuntimeManifest {
-  try {
-    const raw: unknown = JSON.parse(projectFileSource(project, path))
-    return v.parse(packageRuntimeManifestSchema, raw)
-  } catch (error) {
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0016({ message: `[vitehub] Sandbox package manifest is invalid JSON: ${path}`, cause: error })
-  }
+  return parsePackageManifest(packageRuntimeManifestSchema, projectFileSource(project, path), path, options => sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0016(options))
 }
 
 function selectedPackageManifest(project: SandboxTaskProject) {

@@ -120,14 +120,33 @@ const packageManifestSchema = v.object({
   vitehub: v.optional(v.unknown()),
 })
 
-function parseManifest(source: string, path: string): PackageManifest {
+const dependencyFields = new Set(['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'])
+
+export function parsePackageManifest<TSchema extends v.GenericSchema>(
+  schema: TSchema,
+  source: string,
+  path: string,
+  fail: (options: { message: string, cause: unknown }) => Error,
+): v.InferOutput<TSchema> {
+  let raw: unknown
   try {
-    const raw: unknown = JSON.parse(source)
-    return v.parse(packageManifestSchema, raw)
+    raw = JSON.parse(source)
   }
   catch (error) {
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0056({ message: `[vitehub] Sandbox package manifest is invalid JSON: ${path}`, cause: error })
+    throw fail({ message: `[vitehub] Sandbox package manifest is invalid JSON: ${path}`, cause: error })
   }
+  const result = v.safeParse(schema, raw)
+  if (result.success)
+    return result.output
+  const field = result.issues[0].path?.[0]?.key
+  const problem = typeof field !== 'string'
+    ? 'must be a JSON object'
+    : dependencyFields.has(field) ? `"${field}" must be an object of version strings` : `"${field}" must be a string`
+  throw fail({ message: `[vitehub] Sandbox package manifest ${problem}: ${path}`, cause: new v.ValiError(result.issues) })
+}
+
+function parseManifest(source: string, path: string): PackageManifest {
+  return parsePackageManifest(packageManifestSchema, source, path, options => sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0056(options))
 }
 
 function parseSandboxTaskProjectOptions(manifest: PackageManifest, path: string): SandboxTaskProjectOptions | undefined {

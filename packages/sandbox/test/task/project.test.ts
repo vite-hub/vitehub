@@ -127,6 +127,16 @@ describe("resolveSandboxTaskProject", () => {
     expect(project.files).toHaveProperty("run.sandbox-task.ts")
   })
 
+  it("names the manifest field that is not an object of version strings", async () => {
+    const root = await createRoot()
+    const entry = join(root, "index.ts")
+    await writeFile(join(root, "package.json"), JSON.stringify({ dependencies: [], type: "module" }))
+    await writeFile(entry, "export default null\n")
+
+    await expect(resolveSandboxTaskProject(entry, root))
+      .rejects.toThrow(`Sandbox package manifest "dependencies" must be an object of version strings: ${join(root, "package.json")}`)
+  })
+
   it("rejects pnpm patches outside a package install root", async () => {
     const root = await createRoot()
     const sandbox = join(root, "sandbox")
