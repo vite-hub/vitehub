@@ -74,9 +74,17 @@ if [ "$1" = --version ]; then
   echo "agy 1.5.0"
   exit 0
 fi
-[ "$2" = "--gemini-dir" ] && [ "$(cat "$3/config/skills/review/SKILL.md")" = "Review changes." ] || exit 2
+[ "$1" = acp ] && [ "$2" = "--gemini-dir" ] || exit 2
 [ "$GEMINI_API_KEY" = "${apiKey}" ] || exit 3
 [ "$GOOGLE_GEMINI_BASE_URL" = "${expectedURL}" ] || exit 4
+if [ ! -e "$3/config/skills" ]; then
+  read -r request
+  id=$(printf '%s' "$request" | grep -o '"id":[0-9]*' | cut -d: -f2)
+  printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' "$id"
+  cat >/dev/null
+  exit 0
+fi
+[ "$(cat "$3/config/skills/review/SKILL.md")" = "Review changes." ] || exit 2
 echo "agy rejected $GEMINI_API_KEY $GOOGLE_GEMINI_BASE_URL" >&2
 exit 5
 `, { mode: 0o700 })

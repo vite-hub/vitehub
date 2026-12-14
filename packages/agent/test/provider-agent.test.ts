@@ -27,15 +27,10 @@ import { createAgentEnvIdentity } from "../src/internal/env-identity.ts"
 
 const exitAfterMinute = "setTimeout(()=>process.exit(),60000);"
 
-const providerRuntimes = vi.hoisted(() => [] as Array<Record<string, unknown>>)
+const providerRuntimes = vi.hoisted(() => [] as Array<ReturnType<typeof runtime>>)
 const durableProviderSessionCursors = vi.hoisted(() => new Map<string, Map<string, unknown>>())
-interface MockProviderSessionStore {
-  delete: (threadId: string) => Promise<void>
-  get: (threadId: string) => Promise<unknown | undefined>
-  set: (threadId: string, resumeCursor: unknown) => Promise<void>
-}
-const createProviderRuntime = vi.hoisted(() => vi.fn(async (_options: { cwd?: string, environment?: Record<string, string>, sessionStore?: MockProviderSessionStore, settings?: Record<string, unknown> }) => providerRuntimes.shift()))
-const createSqliteProviderRuntimeSessionStore = vi.hoisted(() => vi.fn(async (path: string) => {
+const connectHarness = vi.hoisted(() => vi.fn(async (_options: { provider: string, cwd: string, environment: Record<string, string | undefined>, settings: Record<string, unknown> }) => providerRuntimes.shift()))
+const openProviderSessionDatabase = vi.hoisted(() => vi.fn(async (path: string) => {
   let cursors = durableProviderSessionCursors.get(path)
   if (!cursors) {
     cursors = new Map()
@@ -47,6 +42,11 @@ const createSqliteProviderRuntimeSessionStore = vi.hoisted(() => vi.fn(async (pa
       cursors.delete(threadId)
     }),
     get: vi.fn(async (threadId: string) => cursors.get(threadId)),
+    take: vi.fn(async (key: string) => {
+      const cursor = cursors.get(key)
+      cursors.delete(key)
+      return cursor
+    }),
     path,
     set: vi.fn(async (threadId: string, resumeCursor: unknown) => {
       cursors.set(threadId, resumeCursor)
@@ -54,14 +54,8 @@ const createSqliteProviderRuntimeSessionStore = vi.hoisted(() => vi.fn(async (pa
   }
 }))
 
-function lastProviderSessionStore(): MockProviderSessionStore {
-  const store = createProviderRuntime.mock.lastCall?.[0].sessionStore
-  if (!store) throw new Error("Expected the provider runtime to receive a session store.")
-  return store
-}
-
 async function lastDurableProviderSessionStore() {
-  const result = createSqliteProviderRuntimeSessionStore.mock.results.at(-1)
+  const result = openProviderSessionDatabase.mock.results.at(-1)
   if (!result) throw new Error("Expected a durable provider session store.")
   return await result.value
 }
@@ -70,15 +64,32 @@ const resolveInstalledProviderExecutable = vi.hoisted(() => vi.fn<(provider: "cl
   ? "/app/node_modules/@openai/codex/bin/codex.js"
   : "/app/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude"))
 
-vi.mock("@t3tools/provider-runtime", () => ({ createProviderRuntime, createSqliteProviderRuntimeSessionStore }))
-vi.mock("../src/internal/provider-runtime-packages.ts", () => ({ resolveInstalledProviderExecutable }))
-const providerLaunchRetry = vi.hoisted(() => ({ delaysMs: [] as number[] }))
-vi.mock("../src/internal/provider-launch-retry.ts", async importOriginal => ({
-  ...await importOriginal<typeof import("../src/internal/provider-launch-retry.ts")>(),
-  get providerLaunchRetryDelaysMs() { return providerLaunchRetry.delaysMs },
+vi.mock("../src/internal/provider-session-database.ts", () => ({ openProviderSessionDatabase }))
+vi.mock("ai-harnesses", () => ({
+  getHarness: (provider: string) => ({
+    async open(options: Parameters<ReturnType<typeof driverHarness>["open"]>[0]) {
+      const session = await connectHarness({ provider, ...options })
+      if (!session) throw new Error("Missing test session")
+      options.onConnect(session)
+      options.signal?.throwIfAborted()
+      const mcp = await options.mcp?.()
+      options.signal?.throwIfAborted()
+      await session.open({ ...options, mcp })
+      return session
+    },
+  }),
 }))
+vi.mock("../src/internal/provider-runtime-packages.ts", () => ({ resolveInstalledProviderExecutable }))
+import * as launchRetry from "../src/internal/provider-launch-retry.ts"
+
+const providerLaunchRetry = { delaysMs: [] as number[] }
+beforeEach(() => {
+  vi.spyOn(launchRetry, "providerLaunchRetryDelaysMs", "get").mockImplementation(() => providerLaunchRetry.delaysMs)
+})
 
 import { appendLatestFinalText } from "../src/agent-output.ts"
+import { driverHarness } from "../src/internal/driver-harness.ts"
+import { isProviderHarness, providerHarnessProfiles } from "../src/internal/provider-profiles.ts"
 import { createProviderAgentAdapter, inspectAgentProvider, localWorkspaceHost } from "../src/provider-agent.ts"
 import { anthropic, chatgpt, cliproxy, defineAiGateway, google, vercel } from "@vite-hub/gateways"
 import * as chatgptGateway from "../src/internal/chatgpt-gateway.ts"
@@ -103,12 +114,20 @@ import { codexDocsAnswer } from "./fixtures/codex-docs-answer.ts"
 import { applyAgentToolPolicies, withAgentToolStepReporting, withJsonCompatibleToolOutputs } from "../src/tool-runtime.ts"
 
 function launchedCodexDeveloperInstructions(): string | undefined {
-  const [, value] = /-c "developer_instructions=((?:[^"\\]|\\.)*)"/.exec(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)) ?? []
+  const [, value] = /-c "developer_instructions=((?:[^"\\]|\\.)*)"/.exec(String(connectHarness.mock.lastCall?.[0].settings?.launchArgs)) ?? []
   return value === undefined ? undefined : JSON.parse(value.replace(/\\(["\\$`])/g, "$1"))
 }
 
-function event(type: string, threadId: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}) {
-  return { payload, threadId, type, ...extra }
+function usageSnapshot(raw: Record<string, unknown>, identity: Record<string, unknown> = {}, scope = "response") {
+  return {
+    type: "usage", scope, responseId: identity.itemId, raw,
+    tokens: {
+      ...raw,
+      inputTokens: raw.inputTokens ?? raw.lastInputTokens,
+      outputTokens: raw.outputTokens ?? raw.lastOutputTokens,
+      usedTokens: raw.usedTokens ?? raw.lastUsedTokens,
+    },
+  }
 }
 
 function runtime(threadId: string, events: unknown[], options: {
@@ -118,37 +137,53 @@ function runtime(threadId: string, events: unknown[], options: {
   beforeEvent?: (index: number) => Promise<void>
   resumeCursor?: unknown
   turnResumeCursor?: unknown
+  terminalCursor?: string
 } = {}) {
   let mcp: { authorizationHeader: string, endpoint: string } | undefined
-  const value = {
-    attachmentsDirectory: `/tmp/attachments-${crypto.randomUUID()}`,
-    close: vi.fn(async () => undefined),
+  let signal: AbortSignal | undefined
+  const turn = {
+    id: "turn-1",
     events: {
       async *[Symbol.asyncIterator]() {
         for (const [index, event] of events.entries()) {
           await options.beforeEvent?.(index)
+          if (isRuntimeRecord(event) && event.type === "terminal" && options.terminalCursor) value.cursor = options.terminalCursor
           yield event
         }
         await options.afterEvents?.()
       },
     },
-    interruptTurn: vi.fn(async () => undefined),
-    respondToRequest: vi.fn(async () => undefined),
-    respondToUserInput: vi.fn(async () => undefined),
-    sendTurn: vi.fn(async () => {
-      await options.onSendTurn?.(mcp)
-      return { resumeCursor: options.turnResumeCursor, threadId, turnId: "turn-1" }
+    interrupt: vi.fn(async () => undefined),
+    respond: vi.fn(async () => undefined),
+    steer: vi.fn(async (): Promise<"accepted" | "unsupported"> => "accepted"),
+  }
+  const value = {
+    ...turn,
+    id: threadId,
+    capabilities: { steer: true },
+    cursor: options.resumeCursor,
+    resumed: false,
+    attachmentsDirectory: `/tmp/attachments-${crypto.randomUUID()}`,
+    close: vi.fn(async () => {
+      if (signal?.aborted) value.stopSession(threadId)
     }),
-    startSession: vi.fn(async (input: { mcp?: typeof mcp, skillRoots?: readonly string[] }) => {
+    start: vi.fn(async () => {
+      await options.onSendTurn?.(mcp)
+      if (options.turnResumeCursor !== undefined) value.cursor = options.turnResumeCursor
+      return turn
+    }),
+    open: vi.fn(async (input: { mcp?: typeof mcp, skillRoots?: readonly string[], cursor?: unknown, signal?: AbortSignal }) => {
       mcp = input.mcp
       await options.onStartSession?.(input)
+      signal = input.signal
+      value.cursor ??= input.cursor
+      value.resumed = input.cursor !== undefined && input.cursor === value.cursor
       if (mcp?.endpoint === "http://127.0.0.1/vitehub-chatgpt-configuration") {
         const configuration = JSON.parse(mcp.authorizationHeader).mcp
         mcp = configuration ? { endpoint: configuration.url, authorizationHeader: configuration.http_headers.Authorization } : undefined
       }
-      return { resumeCursor: options.resumeCursor, threadId }
     }),
-    stopSession: vi.fn(async () => undefined),
+    stopSession: vi.fn((_threadId: string) => undefined),
   }
   providerRuntimes.push(value)
   return value
@@ -186,9 +221,69 @@ async function collect(value: unknown) {
 }
 
 describe("Provider Agent Driver", () => {
+  it.each(Object.keys(providerHarnessProfiles).filter(isProviderHarness))("forwards the %s launch configuration to its own harness", async (provider) => {
+    const threadId = "thread-harness-resolution"
+    const instance = runtime(threadId, [])
+    const { home, runtimeKind } = providerHarnessProfiles[provider]
+    const path = runtimeKind === "acp" ? "commandPath" : "binaryPath"
+    const settings = { [path]: "/app/runner", homePath: "/app/home", launchArgs: '--label "my session"' }
+    const session = await driverHarness(provider).open({
+      cwd: process.cwd(), environment: { PATH: "/app/bin" }, settings, threadId,
+      runtimeMode: "approval-required", onConnect: vi.fn(),
+    })
+    expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({
+      provider, command: "/app/runner", args: ["--label", "my session"], settings,
+      environment: { PATH: "/app/bin", ...(home ? { [home.env]: "/app/home" } : {}) },
+    }))
+    await session.close()
+    expect(instance.close).toHaveBeenCalledOnce()
+  })
+
+  it("reports an event stream failure on the first read", async () => {
+    const threadId = "thread-harness-disconnect"
+    const error = new Error("Provider disconnected")
+    runtime(threadId, [], {
+      async afterEvents() { throw error },
+      onStartSession: () => new Promise(resolve => setImmediate(resolve)),
+    })
+    const session = await driverHarness("codex").open({
+      cwd: process.cwd(), environment: {}, settings: {}, threadId,
+      runtimeMode: "approval-required", onConnect: vi.fn(),
+    })
+    const turn = await session.start({ text: "hello" })
+    await expect(collect(turn.events)).rejects.toBe(error)
+    await session.close()
+  })
+
+  it("keeps response identity, commentary and the terminal cursor on one harness turn", async () => {
+    const threadId = "thread-harness-events"
+    const active = { turnId: "turn-1", itemId: "answer" }
+    const tokens = { inputTokens: 7, cachedInputTokens: 3, outputTokens: 2, reasoningOutputTokens: 1, totalProcessedTokens: 19 }
+    runtime(threadId, [
+      { type: "data", kind: "item.started", id: "answer", value: { itemType: "assistant_message", data: { phase: "commentary" } } },
+      { type: "text", id: "assistant_text:answer:0", text: "Checking", phase: "commentary", messageId: "answer" },
+      usageSnapshot(tokens, active),
+      { type: "terminal", outcome: "completed" },
+    ], { resumeCursor: "previous", terminalCursor: "next" })
+    const session = await driverHarness("codex").open({
+      cwd: process.cwd(), environment: {}, settings: {}, threadId, cursor: "previous",
+      runtimeMode: "approval-required", onConnect: vi.fn(),
+    })
+    expect(session.resumed).toBe(true)
+    const turn = await session.start({ text: "hello" })
+    expect(await collect(turn.events)).toMatchObject([
+      { type: "data", kind: "item.started" },
+      { type: "text", phase: "commentary", text: "Checking" },
+      { type: "usage", scope: "response", responseId: "answer", tokens },
+      { type: "terminal", outcome: "completed" },
+    ])
+    expect(session.cursor).toBe("next")
+    await session.close()
+  })
+
   it.each([undefined, 30_000])("forwards parent Workspace metadata without mounting it (timeout: %s)", async (timeout) => {
     const threadId = "title-parent-metadata"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const workspace = { fs: {}, startSession: vi.fn(), tools: {} }
     const env = vi.fn((metadata: AgentProviderCredentialContext) => {
       expect(metadata.workspace).toBe(workspace)
@@ -223,7 +318,7 @@ describe("Provider Agent Driver", () => {
 
   it("resolves object-form Codex credentials with the invocation context", async () => {
     const threadId = "thread-object-credentials"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const resolve = vi.fn((_context: unknown) => JSON.stringify({ OPENAI_API_KEY: "private" }))
 
     await createProviderAgentAdapter({
@@ -237,7 +332,7 @@ describe("Provider Agent Driver", () => {
 
   it("passes only host process essentials and explicitly selected environment values", async () => {
     const threadId = "thread-environment"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     vi.stubEnv("VITEHUB_UNRELATED_SECRET", "do-not-expose")
     vi.stubEnv("CLIPROXY_BASE_URL", "http://127.0.0.1:8317/v1")
     vi.stubEnv("CLIPROXY_API_KEY", "proxy-test-key")
@@ -245,12 +340,12 @@ describe("Provider Agent Driver", () => {
 
     await adapter.generate(context(threadId) as never)
 
-    expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
+    expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({
       environment: expect.objectContaining({ PROVIDER_SELECTED: "selected" }),
       settings: { binaryPath: "/app/node_modules/@openai/codex/bin/codex.js" },
     }))
-    expect(createProviderRuntime).toHaveBeenCalled()
-    const lastRuntimeCall = createProviderRuntime.mock.lastCall
+    expect(connectHarness).toHaveBeenCalled()
+    const lastRuntimeCall = connectHarness.mock.lastCall
     expect(lastRuntimeCall).toBeDefined()
     expect(lastRuntimeCall?.[0].environment).not.toHaveProperty("VITEHUB_UNRELATED_SECRET")
     expect(lastRuntimeCall?.[0].environment).not.toHaveProperty("CLIPROXY_BASE_URL")
@@ -259,7 +354,7 @@ describe("Provider Agent Driver", () => {
   })
 
   it("reports token expiry before starting a ChatGPT provider", async () => {
-    const runtimeCalls = createProviderRuntime.mock.calls.length
+    const runtimeCalls = connectHarness.mock.calls.length
     const gateway = vi.spyOn(chatgptGateway, "resolveChatGPTGateway").mockResolvedValue(chatgptGateway.chatgptCodexGateway({
       accessToken: "expired-test-token", api: "https://api.openai.com/v1", expiresAt: Date.now() - 1,
       clientInfo: { name: "App", title: "App", version: "1" },
@@ -270,7 +365,7 @@ describe("Provider Agent Driver", () => {
         message: "The ChatGPT access token expired during this Invocation.",
         fix: expect.stringContaining("new Invocation"),
       })
-      expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls)
+      expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls)
     }
     finally {
       gateway.mockRestore()
@@ -309,9 +404,9 @@ describe("Provider Agent Driver", () => {
     }))
     resolveInstalledProviderExecutable.mockReturnValueOnce(executable)
     const threadId = "thread-chatgpt-startup"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() {
-        const options = createProviderRuntime.mock.lastCall?.[0]
+        const options = connectHarness.mock.lastCall?.[0]
         const launched = spawnSync(String(options?.settings?.binaryPath), [], { env: options?.environment, encoding: "utf8" })
         expect(launched.status, launched.stderr).toBe(0)
       },
@@ -323,7 +418,7 @@ describe("Provider Agent Driver", () => {
       }).generate(context(threadId) as never)
       await expect(readFile(gitMarker, "utf8")).rejects.toThrow()
       await expect(access(marker)).rejects.toThrow()
-      const options = createProviderRuntime.mock.lastCall?.[0]
+      const options = connectHarness.mock.lastCall?.[0]
       const environment = JSON.parse(await readFile(output, "utf8"))
       expect(environment).toMatchObject({ VITEHUB_CHATGPT_ACCESS_TOKEN: "", VITEHUB_BROWSER_ACTIVE: "0", VITEHUB_MCP_BEARER_TOKEN: "" })
       expect(environment.VITEHUB_CHATGPT_ACCESS_TOKEN).not.toBe("startup-test-token")
@@ -355,9 +450,9 @@ describe("Provider Agent Driver", () => {
     }))
     resolveInstalledProviderExecutable.mockReturnValueOnce(executable)
     const threadId = "thread-chatgpt-proc"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() {
-        const options = createProviderRuntime.mock.lastCall?.[0]
+        const options = connectHarness.mock.lastCall?.[0]
         const launched = spawn(String(options?.settings?.binaryPath), [], { env: options?.environment, stdio: "ignore" })
         try {
           let pids: { pid: number, launcher: number } | undefined
@@ -379,8 +474,8 @@ describe("Provider Agent Driver", () => {
       await createProviderAgentAdapter({ provider: "codex", gateway: chatgpt() }).generate(context(threadId) as never)
       expect(inspectedEnvironment).toContain("VITEHUB_CHATGPT_ACCESS_TOKEN=")
       expect(inspectedEnvironment).not.toContain(token)
-      expect(createProviderRuntime.mock.lastCall?.[0].environment?.VITEHUB_CHATGPT_ACCESS_TOKEN).toBe("")
-      expect(JSON.stringify(createProviderRuntime.mock.lastCall?.[0])).not.toContain(token)
+      expect(connectHarness.mock.lastCall?.[0].environment?.VITEHUB_CHATGPT_ACCESS_TOKEN).toBe("")
+      expect(JSON.stringify(connectHarness.mock.lastCall?.[0])).not.toContain(token)
     }
     finally {
       gateway.mockRestore()
@@ -406,9 +501,9 @@ describe("Provider Agent Driver", () => {
     let url = ""
     let key = ""
     const threadId = `thread-chatgpt-transport-${fail}`
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession(input) {
-        const options = createProviderRuntime.mock.lastCall?.[0]
+        const options = connectHarness.mock.lastCall?.[0]
         url = /base_url=\\"([^"\\]+)\\"/.exec(String(options?.settings?.launchArgs))?.[1] ?? ""
         key = JSON.parse(input.mcp!.authorizationHeader).key
         expect(key).not.toBe(token)
@@ -452,9 +547,9 @@ describe("Provider Agent Driver", () => {
     }))
     resolveInstalledProviderExecutable.mockReturnValueOnce(executable)
     const threadId = `thread-chatgpt-pipe-${tools}`
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession(input) {
-        const options = createProviderRuntime.mock.lastCall?.[0]
+        const options = connectHarness.mock.lastCall?.[0]
         const url = /base_url=\\"([^"\\]+)\\"/.exec(String(options?.settings?.launchArgs))?.[1]
         const configuration = JSON.parse(input.mcp!.authorizationHeader)
         expect(options?.environment?.VITEHUB_CHATGPT_ACCESS_TOKEN).toBe("")
@@ -482,7 +577,7 @@ describe("Provider Agent Driver", () => {
         launched.stderr.on("data", chunk => { stderr += chunk })
         launched.stdin.end([
           { id: 1, method: "initialize", params: { clientInfo: {} } },
-          { id: 2, method: "thread/start", params: { config: { mcp_servers: { "t3-code": { url: input.mcp!.endpoint, http_headers: { Authorization: input.mcp!.authorizationHeader } } } } } },
+          { id: 2, method: "thread/start", params: { config: { mcp_servers: { "vitehub-chatgpt": { url: input.mcp!.endpoint, http_headers: { Authorization: input.mcp!.authorizationHeader } } } } } },
         ].map(message => JSON.stringify(message)).join("\n") + "\n")
         expect(await once(launched, "close")).toEqual([0, null])
         const result = JSON.parse(stdout).result
@@ -498,7 +593,7 @@ describe("Provider Agent Driver", () => {
       await createProviderAgentAdapter({ provider: "codex", gateway: chatgpt(), permissions: "allow-edits-unattended" }).generate(context(threadId, tools ? {
         tools: { "release:check": { execute: async () => "ok", inputSchema: z.object({}) } },
       } : {}) as never)
-      expect(provider.startSession).toHaveBeenCalledOnce()
+      expect(provider.open).toHaveBeenCalledOnce()
       expect(received).toEqual([`Bearer ${token}`])
     }
     finally {
@@ -514,7 +609,7 @@ describe("Provider Agent Driver", () => {
       clientInfo: { name: "App", title: "App", version: "1" },
     }))
     const threadId = "thread-chatgpt-browser"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const runContext = context(threadId)
     provideBrowserRuntimeEnvironment(runContext.context as never, {
       PATH: "/managed/bin", LD_LIBRARY_PATH: "/managed/lib", FONTCONFIG_PATH: "/managed/fonts",
@@ -525,7 +620,7 @@ describe("Provider Agent Driver", () => {
         provider: "codex", gateway: chatgpt(),
         env: { PATH: "/caller/bin", LD_LIBRARY_PATH: "/caller/lib", FONTCONFIG_PATH: "/caller/fonts" },
       }).generate(runContext as never)
-      const options = createProviderRuntime.mock.lastCall?.[0]
+      const options = connectHarness.mock.lastCall?.[0]
       for (const [key, value] of Object.entries({
         LD_LIBRARY_PATH: "/managed/lib", FONTCONFIG_PATH: "/managed/fonts",
         PATH: `/managed/bin${process.platform === "win32" ? ";" : ":"}/caller/bin`,
@@ -542,7 +637,7 @@ describe("Provider Agent Driver", () => {
 
   it("adds the Agent forge access environment to the Driver environment", async () => {
     const threadId = "thread-github-environment"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const access = vi.fn(async () => ({ token: "installation-token" }))
     const base = context(threadId)
     base.context.set("pullRequest", {
@@ -555,7 +650,7 @@ describe("Provider Agent Driver", () => {
     }).generate({ ...base, runtime: { ...base.runtime, [forgeAccessKey]: access } } as never)
 
     expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "acme/portal" }))
-    expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({
+    expect(connectHarness.mock.lastCall?.[0].environment).toMatchObject({
       GH_TOKEN: "override-token",
       GITHUB_TOKEN: "installation-token",
       GIT_CONFIG_COUNT: "2",
@@ -565,7 +660,7 @@ describe("Provider Agent Driver", () => {
 
   it("gives the Driver the forge access commit identity before its own environment", async () => {
     const threadId = "thread-github-identity"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const access = vi.fn(async () => ({ token: "installation-token", identity: { login: "bot[bot]", email: "1+bot[bot]@users.noreply.github.com" } }))
     const base = context(threadId)
     base.context.set("pullRequest", {
@@ -577,7 +672,7 @@ describe("Provider Agent Driver", () => {
       provider: "codex",
     }).generate({ ...base, runtime: { ...base.runtime, [forgeAccessKey]: access } } as never)
 
-    expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({
+    expect(connectHarness.mock.lastCall?.[0].environment).toMatchObject({
       GIT_AUTHOR_NAME: "bot[bot]",
       GIT_AUTHOR_EMAIL: "user@example.com",
       GIT_COMMITTER_NAME: "bot[bot]",
@@ -587,7 +682,7 @@ describe("Provider Agent Driver", () => {
 
   it("scopes the Agent forge access environment to the pull request when the managed checkout is disabled", async () => {
     const threadId = "thread-github-environment-no-checkout"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const access = vi.fn(async (_context: unknown, scope: { repository: string }) => ({ token: scope.repository === "contributor/portal" ? "fork-token" : "installation-token" }))
     const base = context(threadId)
     base.context.set("pullRequest", {
@@ -602,7 +697,7 @@ describe("Provider Agent Driver", () => {
 
     expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "acme/portal" }))
     expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "contributor/portal" }))
-    expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({
+    expect(connectHarness.mock.lastCall?.[0].environment).toMatchObject({
       GH_TOKEN: "installation-token",
       GIT_CONFIG_KEY_2: "http.https://github.com/contributor/portal.git.extraheader",
     })
@@ -610,7 +705,7 @@ describe("Provider Agent Driver", () => {
 
   it("scopes the Agent forge access environment to the pull request from the Babysitter input context", async () => {
     const threadId = "thread-babysitter-github-environment"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const access = vi.fn(async (_context: unknown, scope: { repository: string }) => ({ token: scope.repository === "contributor/portal" ? "fork-token" : "installation-token" }))
     const base = context(threadId)
     base.context.set("preparedCheckout", "/caller/prepared-checkout")
@@ -625,7 +720,7 @@ describe("Provider Agent Driver", () => {
 
     expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "acme/portal" }))
     expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "contributor/portal" }))
-    expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({
+    expect(connectHarness.mock.lastCall?.[0].environment).toMatchObject({
       GH_TOKEN: "installation-token",
       GIT_CONFIG_KEY_2: "http.https://github.com/contributor/portal.git.extraheader",
     })
@@ -633,7 +728,7 @@ describe("Provider Agent Driver", () => {
 
   it("adds fork credentials while preserving base API access in the Driver environment", async () => {
     const threadId = "thread-github-fork-environment"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const access = vi.fn(async (_context: unknown, scope: { repository: string }) => ({ token: scope.repository === "contributor/portal" ? "fork-token" : "installation-token" }))
     const base = context(threadId)
     base.context.set("pullRequest", {
@@ -648,7 +743,7 @@ describe("Provider Agent Driver", () => {
 
     expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "acme/portal" }))
     expect(access).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ repository: "contributor/portal" }))
-    expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({
+    expect(connectHarness.mock.lastCall?.[0].environment).toMatchObject({
       GH_TOKEN: "installation-token",
       GIT_CONFIG_COUNT: "4",
       GIT_CONFIG_KEY_0: "http.https://github.com/acme/portal.git.extraheader",
@@ -660,7 +755,7 @@ describe("Provider Agent Driver", () => {
 
   it("keeps managed browser lifecycle values consistent while preserving caller search paths", async () => {
     const browserThread = "thread-browser-environment"
-    runtime(browserThread, [event("turn.completed", browserThread, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(browserThread, [{ type: "terminal", outcome: "completed" }])
     const browserContext = context(browserThread)
     provideBrowserRuntimeEnvironment(browserContext.context as never, {
       AGENT_BROWSER_EXECUTABLE_PATH: "/managed/chrome",
@@ -673,7 +768,7 @@ describe("Provider Agent Driver", () => {
       env: { AGENT_BROWSER_SOCKET_DIR: "/caller/sockets", AGENT_BROWSER_SESSION: "caller-session", PATH: "/caller/bin", LD_LIBRARY_PATH: "/caller/lib" },
       provider: "codex",
     }).generate(browserContext as never)
-    expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({
+    expect(connectHarness.mock.lastCall?.[0].environment).toMatchObject({
       AGENT_BROWSER_EXECUTABLE_PATH: "/managed/chrome",
       AGENT_BROWSER_SOCKET_DIR: "/managed/sockets",
       AGENT_BROWSER_SESSION: "managed-session",
@@ -681,13 +776,13 @@ describe("Provider Agent Driver", () => {
       LD_LIBRARY_PATH: `/managed/lib${process.platform === "win32" ? ";" : ":"}/caller/lib`,
     })
 
-    expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs).toContain('allow_login_shell=false')
+    expect(connectHarness.mock.lastCall?.[0].settings?.launchArgs).toContain('allow_login_shell=false')
 
     const cleanThread = "thread-without-browser-environment"
-    runtime(cleanThread, [event("turn.completed", cleanThread, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(cleanThread, [{ type: "terminal", outcome: "completed" }])
     await createProviderAgentAdapter({ provider: "codex" }).generate(context(cleanThread) as never)
-    expect(createProviderRuntime.mock.lastCall?.[0].environment).not.toHaveProperty("AGENT_BROWSER_EXECUTABLE_PATH")
-    expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs || "").not.toContain("allow_login_shell")
+    expect(connectHarness.mock.lastCall?.[0].environment).not.toHaveProperty("AGENT_BROWSER_EXECUTABLE_PATH")
+    expect(connectHarness.mock.lastCall?.[0].settings?.launchArgs || "").not.toContain("allow_login_shell")
   })
 
   it.each([
@@ -695,14 +790,14 @@ describe("Provider Agent Driver", () => {
     ["driver.env PATH", { env: { PATH: "/app/node_modules/.bin:/usr/bin:/bin" } }],
   ] as const)("runs Codex without a login shell with %s", async (_name, options) => {
     const threadId = "thread-codex-login-shell"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     await createProviderAgentAdapter({ provider: "codex", ...options }).generate(context(threadId) as never)
-    expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs).toContain('-c "allow_login_shell=false"')
+    expect(connectHarness.mock.lastCall?.[0].settings?.launchArgs).toContain('-c "allow_login_shell=false"')
   })
 
   it.each([false, true])("keeps the primary browser environment out of auxiliary providers with launcher %s", async (customLaunch) => {
     const threadId = "thread-browser-auxiliary"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const runContext = context(threadId)
     const environment = { PATH: "/managed/bin", AGENT_BROWSER_SESSION: "primary-session" }
     provideBrowserRuntimeEnvironment(runContext.context as never, environment)
@@ -713,16 +808,16 @@ describe("Provider Agent Driver", () => {
       ...(customLaunch ? { launch } : {}),
     }).generate(markAuxiliaryMessageChannelInstructionContext(runContext) as never)
 
-    expect(createProviderRuntime.mock.lastCall?.[0].environment).not.toHaveProperty("AGENT_BROWSER_SESSION")
-    expect(createProviderRuntime.mock.lastCall?.[0].environment?.PATH).not.toContain("/managed/bin")
-    if (customLaunch) expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs).toContain("allow_login_shell=false")
-    else expect(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs || "").not.toContain("allow_login_shell")
+    expect(connectHarness.mock.lastCall?.[0].environment).not.toHaveProperty("AGENT_BROWSER_SESSION")
+    expect(connectHarness.mock.lastCall?.[0].environment?.PATH).not.toContain("/managed/bin")
+    if (customLaunch) expect(connectHarness.mock.lastCall?.[0].settings?.launchArgs).toContain("allow_login_shell=false")
+    else expect(connectHarness.mock.lastCall?.[0].settings?.launchArgs || "").not.toContain("allow_login_shell")
     expect(launch).toHaveBeenCalledTimes(customLaunch ? 1 : 0)
   })
 
   it.each([false, true])("scopes external browser availability to one invocation with launcher %s", async (customLaunch) => {
     const threadId = "thread-external-browser"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const runContext = context(threadId)
     provideBrowserRuntimeEnvironment(runContext.context as never, { VITEHUB_BROWSER_ACTIVE: "1" })
     const launch = vi.fn(() => ({ command: "ssh", args: ["host"] }))
@@ -732,12 +827,12 @@ describe("Provider Agent Driver", () => {
       ...(customLaunch ? { launch } : {}),
     })
     await adapter.generate(runContext as never)
-    expect(createProviderRuntime.mock.lastCall?.[0].environment).toHaveProperty("VITEHUB_BROWSER_ACTIVE", "1")
+    expect(connectHarness.mock.lastCall?.[0].environment).toHaveProperty("VITEHUB_BROWSER_ACTIVE", "1")
     expect(launch).toHaveBeenCalledTimes(customLaunch ? 1 : 0)
 
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     await adapter.generate(context(threadId) as never)
-    expect(createProviderRuntime.mock.lastCall?.[0].environment).toHaveProperty("VITEHUB_BROWSER_ACTIVE", "0")
+    expect(connectHarness.mock.lastCall?.[0].environment).toHaveProperty("VITEHUB_BROWSER_ACTIVE", "0")
   })
 
   it("rejects managed browser environment with a custom or remote launcher", async () => {
@@ -752,20 +847,20 @@ describe("Provider Agent Driver", () => {
 
   it.each(["codex", "claude-code"] as const)("does not forward ambient proxy variables to %s", async (provider) => {
     const threadId = "thread-filter-proxy"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     vi.stubEnv("CLIPROXY_BASE_URL", "http://127.0.0.1:8317/v1")
     vi.stubEnv("CLIPROXY_API_KEY", "proxy-test-key")
     vi.stubEnv("OPENAI_API_KEY", "openai-test-key")
     vi.stubEnv("ANTHROPIC_BASE_URL", "http://127.0.0.1:8317")
     await createProviderAgentAdapter({ provider }).generate(context(threadId) as never)
-    const environment = createProviderRuntime.mock.lastCall?.[0].environment
+    const environment = connectHarness.mock.lastCall?.[0].environment
     for (const name of ["CLIPROXY_API_KEY", "CLIPROXY_BASE_URL", "OPENAI_API_KEY", "ANTHROPIC_BASE_URL"]) expect(environment).not.toHaveProperty(name)
     vi.unstubAllEnvs()
   })
 
   it("routes Codex through driver.gateway with secrets in the environment", async () => {
     const threadId = "thread-codex-gateway"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     await createProviderAgentAdapter({
       env: { PROVIDER_SELECTED: "selected" },
       gateway: cliproxy({ url: "https://proxy.example", apiKey: "proxy-key", headers: { "CF-Access-Client-Id": "client-id" } }),
@@ -773,7 +868,7 @@ describe("Provider Agent Driver", () => {
       providerSettings: { launchArgs: '-c "model_provider=\\"other\\""' },
     }).generate(context(threadId) as never)
 
-    const options = createProviderRuntime.mock.lastCall?.[0]
+    const options = connectHarness.mock.lastCall?.[0]
     expect(options?.environment).toMatchObject({ PROVIDER_SELECTED: "selected", VITEHUB_GATEWAY_API_KEY: "proxy-key", VITEHUB_GATEWAY_HEADER_0: "client-id" })
     const launchArgs = String(options?.settings?.launchArgs)
     expect(launchArgs.indexOf('model_provider=\\"vitehub\\"')).toBeGreaterThan(launchArgs.indexOf('model_provider=\\"other\\"'))
@@ -783,7 +878,7 @@ describe("Provider Agent Driver", () => {
 
   it.each(["codex", "claude-code"] as const)("resolves %s gateway secrets with invocation purpose", async (provider) => {
     const threadId = "thread-gateway-purpose"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const apiKey = vi.fn((context: AiGatewayContext) => Reflect.get(context, "purpose") === "invocation" ? "proxy-key" : undefined)
     const header = vi.fn((context: AiGatewayContext) => Reflect.get(context, "purpose") === "invocation" ? "client-id" : undefined)
     await createProviderAgentAdapter({
@@ -793,7 +888,7 @@ describe("Provider Agent Driver", () => {
 
     expect(apiKey).toHaveBeenCalledWith(expect.objectContaining({ purpose: "invocation" }))
     expect(header).toHaveBeenCalledWith(expect.objectContaining({ purpose: "invocation" }))
-    expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject(provider === "codex"
+    expect(connectHarness.mock.lastCall?.[0].environment).toMatchObject(provider === "codex"
       ? { VITEHUB_GATEWAY_API_KEY: "proxy-key", VITEHUB_GATEWAY_HEADER_0: "client-id" }
       : { ANTHROPIC_AUTH_TOKEN: "proxy-key", ANTHROPIC_CUSTOM_HEADERS: "X-Client: client-id" })
   })
@@ -801,11 +896,11 @@ describe("Provider Agent Driver", () => {
   it.each(["codex", "claude-code"] as const)("preserves gateway transport in every %s usage record", async (provider) => {
     const threadId = "thread-gateway-usage"
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { totalProcessedTokens: 10 } }),
-      event("thread.token-usage.updated", threadId, { usage: { totalProcessedTokens: 12 } }, { itemId: "response-1" }),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 2, outputTokens: 1, totalProcessedTokens: 15 } }, { itemId: "response-2" }),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 2, outputTokens: 1, cachedInputTokens: 1, totalProcessedTokens: 15 } }, { itemId: "response-2" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot({ totalProcessedTokens: 10 }),
+      usageSnapshot({ totalProcessedTokens: 12 }, { itemId: "response-1" }),
+      usageSnapshot({ inputTokens: 2, outputTokens: 1, totalProcessedTokens: 15 }, { itemId: "response-2" }),
+      usageSnapshot({ inputTokens: 2, outputTokens: 1, cachedInputTokens: 1, totalProcessedTokens: 15 }, { itemId: "response-2" }),
+      { type: "terminal", outcome: "completed" },
     ])
     const events = await collect(await createProviderAgentAdapter({
       gateway: cliproxy({ url: "https://proxy.example", apiKey: "proxy-key" }),
@@ -829,21 +924,21 @@ describe("Provider Agent Driver", () => {
     afterEach(() => {
       providerRuntimes.length = 0
     })
-    const limited = (threadId: string) => event("turn.completed", threadId, { errorMessage: "Claude usage limit reached. Try again at 2099-01-01T00:00:00Z", state: "failed" }, { turnId: "turn-1" })
-    const answered = (threadId: string) => [
-      event("content.delta", threadId, { delta: "ready", streamKind: "assistant_text" }, { itemId: "message-1", turnId: "turn-1" }),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 2, outputTokens: 1, totalProcessedTokens: 3 } }, { itemId: "response-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+    const limited = () => ({ type: "terminal", outcome: "failed", reason: "Claude usage limit reached. Try again at 2099-01-01T00:00:00Z" })
+    const answered = () => [
+      { type: "text", id: "assistant_text:message-1:0", text: "ready", phase: "final", messageId: "message-1" },
+      usageSnapshot({ inputTokens: 2, outputTokens: 1, totalProcessedTokens: 3 }, { itemId: "response-1" }, "turn"),
+      { type: "terminal", outcome: "completed" },
     ]
     const keys = (...values: (string | undefined)[]) => values.map(value => () => value)
-    const launchedKey = (index: number) => createProviderRuntime.mock.calls[index]?.[0].environment?.ANTHROPIC_API_KEY
+    const launchedKey = (index: number) => connectHarness.mock.calls[index]?.[0].environment?.ANTHROPIC_API_KEY
 
     it("uses one key per Invocation in round-robin order and labels its usage", async () => {
-      createProviderRuntime.mockClear()
+      connectHarness.mockClear()
       const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", undefined, "key-c") }), provider: "claude-code" })
       const labels = []
       for (const threadId of ["pool-rotate-1", "pool-rotate-2", "pool-rotate-3"]) {
-        runtime(threadId, answered(threadId))
+        runtime(threadId, answered())
         const events = await collect(await adapter.stream!(context(threadId) as never)) as StreamEvent[]
         labels.push(events.find(item => item.type === "usage")?.usageRecord?.credentialSource)
       }
@@ -856,26 +951,26 @@ describe("Provider Agent Driver", () => {
     })
 
     it("runs the Invocation once more on the next key when the first key has no quota and nothing happened yet", async () => {
-      createProviderRuntime.mockClear()
+      connectHarness.mockClear()
       const gateway = anthropic({ apiKey: keys("key-a", "key-b") })
       const adapter = createProviderAgentAdapter({ gateway, provider: "claude-code" })
-      runtime("pool-failover", [limited("pool-failover")])
-      runtime("pool-failover", answered("pool-failover"))
+      runtime("pool-failover", [limited()])
+      runtime("pool-failover", answered())
       const events = await collect(await adapter.stream!(context("pool-failover") as never)) as StreamEvent[]
       expect([0, 1].map(launchedKey)).toEqual(["key-a", "key-b"])
       expect(events.find(item => item.type === "usage")?.usageRecord?.credentialSource).toEqual({ label: "anthropic#2", source: "explicit" })
       expect(events.some(item => item.type === "text-delta")).toBe(true)
 
-      runtime("pool-after-failover", answered("pool-after-failover"))
+      runtime("pool-after-failover", answered())
       await collect(await adapter.stream!(context("pool-after-failover") as never))
       expect(launchedKey(2)).toBe("key-b")
     })
 
     it("skips all copies of the rejected credential", async () => {
-      createProviderRuntime.mockClear()
+      connectHarness.mockClear()
       const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-a", "key-b") }), provider: "claude-code" })
-      runtime("pool-duplicate", [limited("pool-duplicate")])
-      runtime("pool-duplicate", answered("pool-duplicate"))
+      runtime("pool-duplicate", [limited()])
+      runtime("pool-duplicate", answered())
       await collect(await adapter.stream!(context("pool-duplicate") as never))
       expect([0, 1].map(launchedKey)).toEqual(["key-a", "key-b"])
     })
@@ -885,63 +980,63 @@ describe("Provider Agent Driver", () => {
       ["provider process closed on port 401", false],
       ["provider process crashed", false],
     ])("retries an OpenCode session exit only for credential failures: %s", async (reason, retries) => {
-      createProviderRuntime.mockClear()
+      connectHarness.mockClear()
       const gateway = cliproxy({ apiKey: ["key-a", "key-b"], url: "https://proxy.example" })
       const adapter = createProviderAgentAdapter({ gateway, model: "test-model", permissions: "allow-all", provider: "opencode" })
       const threadId = "pool-opencode-exit"
-      runtime(threadId, [event("session.exited", threadId, { exitKind: "error", reason, recoverable: false })])
+      runtime(threadId, [{ type: "exit", failed: true, reason, recoverable: false, value: {} }])
       if (retries) {
-        runtime(threadId, answered(threadId))
+        runtime(threadId, answered())
         await collect(await adapter.stream!(context(threadId) as never))
       }
       else {
         await expect(collect(await adapter.stream!(context(threadId) as never))).rejects.toThrow(reason)
       }
-      expect(createProviderRuntime.mock.calls.map(([options]) => options.environment?.VITEHUB_GATEWAY_API_KEY)).toEqual(retries ? ["key-a", "key-b"] : ["key-a"])
+      expect(connectHarness.mock.calls.map(([options]) => options.environment?.VITEHUB_GATEWAY_API_KEY)).toEqual(retries ? ["key-a", "key-b"] : ["key-a"])
     })
 
     it("does not run again after text was produced", async () => {
-      createProviderRuntime.mockClear()
+      connectHarness.mockClear()
       const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b") }), provider: "claude-code" })
-      runtime("pool-output", [event("content.delta", "pool-output", { delta: "partial", streamKind: "assistant_text" }, { itemId: "message-1", turnId: "turn-1" }), limited("pool-output")])
-      runtime("pool-output", answered("pool-output"))
+      runtime("pool-output", [{ type: "text", id: "assistant_text:message-1:0", text: "partial", phase: "final", messageId: "message-1" }, limited()])
+      runtime("pool-output", answered())
       await expect(collect(await adapter.stream!(context("pool-output") as never))).rejects.toThrow("usage limit")
-      expect(createProviderRuntime).toHaveBeenCalledTimes(1)
+      expect(connectHarness).toHaveBeenCalledTimes(1)
     })
 
     it("does not run again after a tool call", async () => {
-      createProviderRuntime.mockClear()
+      connectHarness.mockClear()
       const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b") }), provider: "claude-code" })
       runtime("pool-tool", [
-        event("item.started", "pool-tool", { itemType: "command_execution", title: "Ran", detail: "ls" }, { itemId: "tool-1", turnId: "turn-1" }),
-        event("item.completed", "pool-tool", { itemType: "command_execution", title: "Ran", detail: "ls" }, { itemId: "tool-1", turnId: "turn-1" }),
-        limited("pool-tool"),
+        { type: "tool-start", id: "tool-1", name: "Ran", output: "ls" },
+        { type: "tool-end", id: "tool-1", name: "Ran", output: "ls" },
+        limited(),
       ])
-      runtime("pool-tool", answered("pool-tool"))
+      runtime("pool-tool", answered())
       await expect(collect(await adapter.stream!(context("pool-tool") as never))).rejects.toThrow("usage limit")
-      expect(createProviderRuntime).toHaveBeenCalledTimes(1)
+      expect(connectHarness).toHaveBeenCalledTimes(1)
     })
 
     it("runs again only once", async () => {
-      createProviderRuntime.mockClear()
+      connectHarness.mockClear()
       const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b", "key-c") }), provider: "claude-code" })
-      runtime("pool-twice", [limited("pool-twice")])
-      runtime("pool-twice", [limited("pool-twice")])
+      runtime("pool-twice", [limited()])
+      runtime("pool-twice", [limited()])
       await expect(collect(await adapter.stream!(context("pool-twice") as never))).rejects.toThrow("usage limit")
-      expect(createProviderRuntime).toHaveBeenCalledTimes(2)
+      expect(connectHarness).toHaveBeenCalledTimes(2)
 
-      runtime("pool-twice-next", answered("pool-twice-next"))
-      runtime("pool-twice-later", answered("pool-twice-later"))
+      runtime("pool-twice-next", answered())
+      runtime("pool-twice-later", answered())
       await collect(await adapter.stream!(context("pool-twice-next") as never))
       await collect(await adapter.stream!(context("pool-twice-later") as never))
       expect([0, 1, 2, 3].map(launchedKey)).toEqual(["key-a", "key-b", "key-c", "key-c"])
     })
 
     it("does not run again when no other key can serve", async () => {
-      createProviderRuntime.mockClear()
+      connectHarness.mockClear()
       const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", undefined) }), provider: "claude-code" })
-      runtime("pool-single", [limited("pool-single")])
-      runtime("pool-single", answered("pool-single"))
+      runtime("pool-single", [limited()])
+      runtime("pool-single", answered())
       const events: StreamEvent[] = []
       const output = async () => {
         for await (const item of await adapter.stream!(context("pool-single") as never) as AsyncIterable<StreamEvent>) events.push(item)
@@ -950,24 +1045,24 @@ describe("Provider Agent Driver", () => {
       expect(events.filter(item => item.type === "error")).toEqual([
         expect.objectContaining({ error: expect.stringContaining("usage limit") }),
       ])
-      expect(createProviderRuntime).toHaveBeenCalledTimes(1)
+      expect(connectHarness).toHaveBeenCalledTimes(1)
     })
 
     it("keeps a rested key out of the rotation until its reset time", async () => {
-      createProviderRuntime.mockClear()
+      connectHarness.mockClear()
       const adapter = createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b") }), provider: "claude-code" })
-      runtime("pool-rest-1", [limited("pool-rest-1")])
-      runtime("pool-rest-1", answered("pool-rest-1"))
+      runtime("pool-rest-1", [limited()])
+      runtime("pool-rest-1", answered())
       await collect(await adapter.stream!(context("pool-rest-1") as never))
       for (const threadId of ["pool-rest-2", "pool-rest-3"]) {
-        runtime(threadId, answered(threadId))
+        runtime(threadId, answered())
         await collect(await adapter.stream!(context(threadId) as never))
       }
       expect([0, 1, 2, 3].map(launchedKey)).toEqual(["key-a", "key-b", "key-b", "key-b"])
     })
 
     it("still rejects driver.env variables that the gateway owns", async () => {
-      runtime("pool-env", answered("pool-env"))
+      runtime("pool-env", answered())
       await expect(createProviderAgentAdapter({ gateway: anthropic({ apiKey: keys("key-a", "key-b") }), provider: "claude-code", env: { ANTHROPIC_API_KEY: "other" } }).generate(context("pool-env") as never)).rejects.toMatchObject({ code: "AGENT_R0979" })
       providerRuntimes.length = 0
     })
@@ -975,7 +1070,7 @@ describe("Provider Agent Driver", () => {
 
   it("does not prepare Codex credentials that a gateway replaces", async () => {
     const threadId = "thread-gateway-credentials"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const credentials = vi.fn(() => "{}")
     await createProviderAgentAdapter({
       credentialProfile: "replaced",
@@ -985,22 +1080,22 @@ describe("Provider Agent Driver", () => {
     }).generate(context(threadId) as never)
 
     expect(credentials).not.toHaveBeenCalled()
-    const options = createProviderRuntime.mock.lastCall?.[0]
+    const options = connectHarness.mock.lastCall?.[0]
     expect(options?.settings).not.toHaveProperty("homePath")
     expect(String(options?.settings?.launchArgs)).not.toContain("cli_auth_credentials_store")
   })
 
   it("routes Claude Code through driver.gateway", async () => {
     const threadId = "thread-claude-gateway"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     await createProviderAgentAdapter({ gateway: vercel({ apiKey: "vercel-key" }), provider: "claude-code" }).generate(context(threadId) as never)
 
-    expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({
+    expect(connectHarness.mock.lastCall?.[0].environment).toMatchObject({
       ANTHROPIC_API_KEY: "",
       ANTHROPIC_AUTH_TOKEN: "vercel-key",
       ANTHROPIC_BASE_URL: "https://ai-gateway.vercel.sh/claude-code",
     })
-    expect(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs || "")).not.toContain("model_provider")
+    expect(String(connectHarness.mock.lastCall?.[0].settings?.launchArgs || "")).not.toContain("model_provider")
   })
 
   it.each(["ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS"])("rejects resolved driver.env.%s that the gateway owns", async (variable) => {
@@ -1042,9 +1137,9 @@ describe("Provider Agent Driver", () => {
         command: process.execPath,
       }
     })
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() {
-        const options = createProviderRuntime.mock.lastCall?.[0]
+        const options = connectHarness.mock.lastCall?.[0]
         const binaryPath = options?.settings?.binaryPath
         launcherPath = binaryPath as string | undefined
         if (!launcherPath) throw new Error("Expected generated provider launcher.")
@@ -1067,7 +1162,7 @@ describe("Provider Agent Driver", () => {
 
   it("declares late framework environment required by provider tools", async () => {
     const threadId = "thread-required-launch-environment"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const launch = vi.fn(({ command }: { command: string, requiredEnvironment: readonly string[] }) => ({ command }))
     const invocation = context(threadId, { tools: { lookup: { execute: vi.fn(), inputSchema: {} } } })
 
@@ -1084,7 +1179,7 @@ describe("Provider Agent Driver", () => {
     const shortSecret = "x7z"
     runtime(threadId, [], {
       async onStartSession() {
-        const options = createProviderRuntime.mock.lastCall?.[0]
+        const options = connectHarness.mock.lastCall?.[0]
         const binaryPath = String(options?.settings?.binaryPath)
         const launched = spawnSync(binaryPath, [], {
           encoding: "utf8",
@@ -1139,7 +1234,7 @@ describe("Provider Agent Driver", () => {
     const leakedSuffix = databaseUrl.slice(-8)
     runtime(threadId, [], {
       async onStartSession() {
-        const options = createProviderRuntime.mock.lastCall?.[0]
+        const options = connectHarness.mock.lastCall?.[0]
         const binaryPath = String(options?.settings?.binaryPath)
         const launched = spawnSync(binaryPath, [], { encoding: "utf8", env: options?.environment })
         expect(launched.status).toBe(5)
@@ -1186,7 +1281,7 @@ describe("Provider Agent Driver", () => {
     const threadId = "thread-zero-exit-launch-diagnostic"
     runtime(threadId, [], {
       async onStartSession() {
-        const options = createProviderRuntime.mock.lastCall?.[0]
+        const options = connectHarness.mock.lastCall?.[0]
         const launched = spawnSync(String(options?.settings?.binaryPath), [], { encoding: "utf8", env: options?.environment })
         expect(launched.status).toBe(0)
         throw new Error("Codex App Server process exited before the handshake")
@@ -1224,7 +1319,7 @@ describe("Provider Agent Driver", () => {
     const sessionLog = vi.fn(() => logPath)
     const failedLaunch = {
       async onStartSession() {
-        const options = createProviderRuntime.mock.lastCall?.[0]
+        const options = connectHarness.mock.lastCall?.[0]
         spawnSync(String(options?.settings?.binaryPath), [], { encoding: "utf8", env: options?.environment })
         throw new Error("Codex App Server process exited with code 1")
       },
@@ -1232,11 +1327,11 @@ describe("Provider Agent Driver", () => {
     runtime(threadId, [], failedLaunch)
     runtime(threadId, [], failedLaunch)
     runtime(threadId, [
-      event("content.delta", threadId, { delta: "ready", streamKind: "assistant_text" }, { itemId: "message-1", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "text", id: "assistant_text:message-1:0", text: "ready", phase: "final", messageId: "message-1" },
+      { type: "terminal", outcome: "completed" },
     ])
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
-    const launches = createProviderRuntime.mock.calls.length
+    const launches = connectHarness.mock.calls.length
     providerLaunchRetry.delaysMs = [1, 1]
     try {
       const adapter = createProviderAgentAdapter({
@@ -1253,8 +1348,8 @@ describe("Provider Agent Driver", () => {
       expect(result).toMatchObject({ text: "ready", sessionLog: logPath })
       expect(sessionLog).toHaveBeenCalledOnce()
       expect((await readFile(logPath, "utf8")).match(/"type":"meta"/g)).toHaveLength(1)
-      expect(createProviderRuntime.mock.calls.length - launches).toBe(3)
-      expect(createProviderRuntime.mock.calls.slice(launches).map(([options]) => options.environment?.VITEHUB_GATEWAY_API_KEY)).toEqual(["key-a", "key-a", "key-a"])
+      expect(connectHarness.mock.calls.length - launches).toBe(3)
+      expect(connectHarness.mock.calls.slice(launches).map(([options]) => options.environment?.VITEHUB_GATEWAY_API_KEY)).toEqual(["key-a", "key-a", "key-a"])
       expect(warn).toHaveBeenCalledTimes(2)
       expect(warn.mock.calls[0]?.[1]).toBe("failed to initialize sqlite state runtime")
     }
@@ -1270,7 +1365,7 @@ describe("Provider Agent Driver", () => {
     const stderrBytes = 256 * 1024
     runtime(threadId, [], {
       async onStartSession() {
-        const options = createProviderRuntime.mock.lastCall?.[0]
+        const options = connectHarness.mock.lastCall?.[0]
         const launched = spawnSync(String(options?.settings?.binaryPath), [], { encoding: "utf8", env: options?.environment })
         expect(launched.status).toBe(9)
         expect(Buffer.byteLength(launched.stderr)).toBe(stderrBytes)
@@ -1310,9 +1405,9 @@ describe("Provider Agent Driver", () => {
     const descendant = `const{writeFileSync}=require("node:fs");process.on("SIGTERM",()=>{});${exitAfterMinute}setInterval(()=>writeFileSync(process.argv[1],String(Date.now())),20)`
     const wrapper = `const{spawn}=require("node:child_process");const{writeFileSync}=require("node:fs");writeFileSync(process.env.WRAPPER_PID_PATH,String(process.pid));spawn(process.execPath,["-e",${JSON.stringify(descendant)},process.env.HEARTBEAT_PATH],{stdio:"ignore"});process.on("SIGTERM",()=>process.exit(0));${exitAfterMinute}setInterval(()=>{},1000)`
     let wrapperPid: number | undefined
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() {
-        const options = createProviderRuntime.mock.lastCall?.[0]
+        const options = connectHarness.mock.lastCall?.[0]
         const binaryPath = options?.settings?.binaryPath
         expect(binaryPath).toEqual(expect.any(String))
         const launched = spawn(String(binaryPath), [], { env: options?.environment, stdio: "ignore" })
@@ -1351,9 +1446,9 @@ describe("Provider Agent Driver", () => {
   it.skipIf(process.platform !== "linux")("stops tool processes that left the provider process group when the pass ends", async () => {
     const threadId = "thread-pass-setsid-leftover"
     let leftover: number | undefined
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn() {
-        const environment = createProviderRuntime.mock.lastCall?.[0].environment
+        const environment = connectHarness.mock.lastCall?.[0].environment
         const tool = spawn("sh", ["-c", "setsid sh -c 'echo $$; exec sleep 600 >/dev/null' &"], { env: environment, stdio: ["ignore", "pipe", "ignore"] })
         let output = ""
         for await (const chunk of tool.stdout) output += chunk
@@ -1378,7 +1473,7 @@ describe("Provider Agent Driver", () => {
 
   it.each([false, true])("captures provider files before cleanup (callback failure: %s)", async (fail) => {
     const threadId = `thread-exit-evidence-${fail}`
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     let root = ""
     let evidence: string | undefined
     const onExit = vi.fn(async ({ cwd, abortSignal }: { cwd: string, abortSignal: AbortSignal }) => {
@@ -1408,7 +1503,7 @@ describe("Provider Agent Driver", () => {
 
   it.each([false, true])("skips auxiliary exit evidence with a launch resolver: %s", async (resolver) => {
     const threadId = `thread-auxiliary-exit-${resolver}`
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const onExit = vi.fn()
     const launch = { command: process.execPath, onExit }
     const adapter = createProviderAgentAdapter({ launch: resolver ? () => launch : launch, provider: "codex" })
@@ -1420,7 +1515,7 @@ describe("Provider Agent Driver", () => {
     vi.useFakeTimers()
     try {
       const threadId = "thread-exit-slow-shutdown"
-      const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       let closing!: () => void
       const closeStarted = new Promise<void>(resolve => closing = resolve)
       provider.close.mockImplementationOnce(async () => {
@@ -1452,7 +1547,7 @@ describe("Provider Agent Driver", () => {
     vi.useFakeTimers()
     try {
       const threadId = "thread-exit-timeout"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       let root = ""
       let exitSignal: AbortSignal | undefined
       let started!: () => void
@@ -1480,7 +1575,7 @@ describe("Provider Agent Driver", () => {
   it("captures exit evidence after a failed provider turn", async () => {
     const threadId = "thread-exit-failed-turn"
     const provider = runtime(threadId, [])
-    provider.sendTurn.mockRejectedValueOnce(new Error("provider failed"))
+    provider.start.mockRejectedValueOnce(new Error("provider failed"))
     const onExit = vi.fn(async ({ cwd }: { cwd: string }) => {
       expect(provider.close).toHaveBeenCalledOnce()
       await access(cwd)
@@ -1491,20 +1586,20 @@ describe("Provider Agent Driver", () => {
 
   it("resolves object-form provider environments", async () => {
     const threadId = "thread-object-environment"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const resolve = vi.fn(() => ({ PROVIDER_SELECTED: "object" }))
 
     await createProviderAgentAdapter({ env: { resolve }, provider: "codex" }).generate(context(threadId) as never)
 
     expect(resolve).toHaveBeenCalledOnce()
-    expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
+    expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({
       environment: expect.objectContaining({ PROVIDER_SELECTED: "object" }),
     }))
   })
 
   it("removes a provider launcher when runtime cleanup fails", async () => {
     const threadId = "thread-launch-cleanup-failure"
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     provider.close.mockRejectedValueOnce(new Error("close failed"))
 
     await expect(createProviderAgentAdapter({
@@ -1514,7 +1609,7 @@ describe("Provider Agent Driver", () => {
       context(threadId) as never,
     )).rejects.toThrow("cleanup failed")
 
-    const launcherPath = createProviderRuntime.mock.lastCall?.[0].settings?.binaryPath
+    const launcherPath = connectHarness.mock.lastCall?.[0].settings?.binaryPath
     expect(launcherPath).toEqual(expect.any(String))
     await expect(access(String(launcherPath))).rejects.toMatchObject({ code: "ENOENT" })
   })
@@ -1534,13 +1629,13 @@ describe("Provider Agent Driver", () => {
       context("thread-dynamic-codex-home") as never,
     )).rejects.toThrow("resolved driver.env.CODEX_HOME")
     await expect(createProviderAgentAdapter({
-      env: () => ({ T3CODE_CODEX_LAUNCH_ARGS: "--conflict" }),
+      env: () => ({ VITEHUB_CODEX_LAUNCH_ARGS: "--conflict" }),
       model: "gpt-5.6-sol",
       provider: "codex",
       reasoningEffort: "high",
     }).generate(
       context("thread-dynamic-launch-args") as never,
-    )).rejects.toThrow("resolved driver.env.T3CODE_CODEX_LAUNCH_ARGS")
+    )).rejects.toThrow("resolved driver.env.VITEHUB_CODEX_LAUNCH_ARGS")
     await expect(createProviderAgentAdapter({
       launch: () => ({ args: [1], command: "wrapper" } as never),
       provider: "codex",
@@ -1558,12 +1653,12 @@ describe("Provider Agent Driver", () => {
 
   it("preserves ambient CODEX_HOME for unprovisioned Codex runs", async () => {
     const threadId = "thread-ambient-codex-home"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     vi.stubEnv("CODEX_HOME", "/var/lib/ambient-codex")
     try {
       await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
 
-      expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
+      expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({
         environment: expect.objectContaining({ CODEX_HOME: "/var/lib/ambient-codex" }),
       }))
     }
@@ -1577,7 +1672,7 @@ describe("Provider Agent Driver", () => {
     try {
       await expect(createProviderAgentAdapter({ provider: "codex", isolated: true }).generate(context("windows-isolation") as never))
         .rejects.toMatchObject({ code: "AGENT_CODEX_ISOLATION_WINDOWS" })
-      expect(createProviderRuntime).not.toHaveBeenCalled()
+      expect(connectHarness).not.toHaveBeenCalled()
     }
     finally {
       platform.mockRestore()
@@ -1591,15 +1686,15 @@ describe("Provider Agent Driver", () => {
     ]
 
     async function launchIsolated(threadId: string, options: Partial<Parameters<typeof createProviderAgentAdapter>[0]> = {}, overrides: Record<string, unknown> = {}) {
-      const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       let homeMode: number | undefined
-      createProviderRuntime.mockImplementationOnce(async (launch) => {
+      connectHarness.mockImplementationOnce(async (launch) => {
         const codexHome = launch.environment?.CODEX_HOME
         if (codexHome) homeMode = (await stat(codexHome)).mode & 0o777
         return providerRuntimes.shift()
       })
       await createProviderAgentAdapter({ provider: "codex", isolated: true, ...options }).generate(context(threadId, overrides) as never)
-      const launch = createProviderRuntime.mock.lastCall![0]
+      const launch = connectHarness.mock.lastCall![0]
       return { environment: launch.environment!, settings: launch.settings!, homeMode, provider }
     }
 
@@ -1623,15 +1718,15 @@ describe("Provider Agent Driver", () => {
     it.each(['--enable "plugins"', "--enable=apps"])("rejects conflicting feature arguments: %s", async (launchArgs) => {
       await expect(createProviderAgentAdapter({ provider: "codex", isolated: true, providerSettings: { launchArgs } }).generate(context("conflicting-feature") as never))
         .rejects.toMatchObject({ code: "AGENT_CODEX_ISOLATION_LAUNCH_ARGS" })
-      expect(createProviderRuntime).not.toHaveBeenCalled()
+      expect(connectHarness).not.toHaveBeenCalled()
     })
 
     it("keeps the host Home and features without isolated", async () => {
       vi.stubEnv("CODEX_HOME", "/var/lib/ambient-codex")
       const threadId = "thread-not-isolated-codex-home"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
-      const launch = createProviderRuntime.mock.lastCall![0]
+      const launch = connectHarness.mock.lastCall![0]
 
       expect(launch.environment).toMatchObject({ CODEX_HOME: "/var/lib/ambient-codex", HOME: process.env.HOME })
       expect(launch.settings?.homePath).toBeUndefined()
@@ -1682,7 +1777,7 @@ describe("Provider Agent Driver", () => {
         const { provider, settings } = await launchIsolated("thread-isolated-codex-mcp", { permissions: "allow-edits-unattended" }, { tools: resolved.tools })
 
         expect(String(settings.launchArgs)).toContain('mcp_servers.vitehub-invocation.tools={"mcp_docs_search"={approval_mode="approve"}}')
-        expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ approvalPolicy: "never", runtimeMode: "auto-accept-edits" }))
+        expect(provider.open).toHaveBeenCalledWith(expect.objectContaining({ approvalPolicy: "never", runtimeMode: "auto-accept-edits" }))
       }
       finally {
         await resolved.close()
@@ -1693,7 +1788,7 @@ describe("Provider Agent Driver", () => {
   it("keeps named credential profiles under the ViteHub data root", async () => {
     const threadId = "thread-profile-ignores-ambient-codex-home"
     const profile = `provider-profile-${crypto.randomUUID()}`
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     vi.stubEnv("CODEX_HOME", join(tmpdir(), `ambient-codex-${crypto.randomUUID()}`))
     try {
       await createProviderAgentAdapter({
@@ -1702,7 +1797,7 @@ describe("Provider Agent Driver", () => {
         provider: "codex",
       }).generate(context(threadId) as never)
 
-      expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
+      expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({
         settings: expect.objectContaining({
           homePath: resolve(process.cwd(), ".vitehub", "data", "codex", profile),
         }),
@@ -1715,7 +1810,7 @@ describe("Provider Agent Driver", () => {
 
   it("preserves explicit provider runtime settings until ViteHub owns them", async () => {
     const threadId = "thread-provider-settings"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
     await createProviderAgentAdapter({
       provider: "codex",
@@ -1726,7 +1821,7 @@ describe("Provider Agent Driver", () => {
       },
     }).generate(context(threadId) as never)
 
-    expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
+    expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({
       settings: {
         binaryPath: "/opt/codex/bin/codex",
         homePath: "/var/lib/codex",
@@ -1735,18 +1830,16 @@ describe("Provider Agent Driver", () => {
     }))
   })
 
-  it.each(["codex", "claude-code"] as const)("passes a durable session store to the %s runtime", async (provider) => {
+  it.each(["codex", "claude-code"] as const)("keeps the durable session store private to the %s Driver", async (provider) => {
     const threadId = `thread-session-store-${provider}`
     const path = `.vitehub/${threadId}.sqlite`
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
     await createProviderAgentAdapter({ provider, sessionStorePath: path }).generate(context(threadId) as never)
 
-    expect(createSqliteProviderRuntimeSessionStore).toHaveBeenLastCalledWith(resolve(path))
-    expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
-      sessionStore: expect.objectContaining({ get: expect.any(Function), set: expect.any(Function) }),
-    }))
-    expect(createProviderRuntime.mock.lastCall?.[0].settings).not.toHaveProperty("sessionStorePath")
+    expect(openProviderSessionDatabase).toHaveBeenLastCalledWith(resolve(path))
+    expect(connectHarness.mock.lastCall?.[0]).not.toHaveProperty("sessionStore")
+    expect(connectHarness.mock.lastCall?.[0].settings).not.toHaveProperty("sessionStorePath")
   })
 
   it("partitions durable cursors by the ViteHub session identity", async () => {
@@ -1757,30 +1850,28 @@ describe("Provider Agent Driver", () => {
       value.context.set("chat.sessionId", `${threadId}:chat-session:${sessionId}`)
       return value
     }
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       turnResumeCursor: "session-a-cursor",
     })
     await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(sessionContext("a") as never)
-    const sessionAStore = createProviderRuntime.mock.lastCall?.[0].sessionStore
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const store = await lastDurableProviderSessionStore()
+    const firstKey = store.set.mock.calls[0]![0]
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(sessionContext("b") as never)
-    const sessionBStore = createProviderRuntime.mock.lastCall?.[0].sessionStore
-
-    expect(sessionAStore).toBeDefined()
-    expect(sessionBStore).toBeDefined()
-    if (!sessionAStore || !sessionBStore) throw new Error("Expected partitioned provider session stores.")
-    expect(await sessionAStore.get(threadId)).toBe("session-a-cursor")
-    expect(await sessionBStore.get(threadId)).toBeUndefined()
+    const secondKey = store.take.mock.calls.at(-1)![0]
+    expect(firstKey).not.toBe(secondKey)
+    expect(await store.get(firstKey)).toMatchObject({ value: "session-a-cursor" })
+    expect(await store.get(secondKey)).toBeUndefined()
   })
 
   it("restores a durable cursor without replaying previous messages after an adapter restart", async () => {
     const threadId = `thread-durable-restart-${crypto.randomUUID()}`
     const path = `.vitehub/${threadId}.sqlite`
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-      turnResumeCursor: "durable-cursor",
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
+      terminalCursor: "durable-cursor",
     })
     await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context(threadId) as never)
-    const resumed = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const resumed = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
     await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context(threadId, {
       messages: [
@@ -1791,16 +1882,16 @@ describe("Provider Agent Driver", () => {
       prompt: "continue",
     }) as never)
 
-    expect(resumed.startSession).toHaveBeenCalledWith(expect.objectContaining({ resumeCursor: "durable-cursor" }))
-    expect(resumed.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: "continue" }))
+    expect(resumed.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "durable-cursor" }))
+    expect(resumed.start).toHaveBeenCalledWith(expect.objectContaining({ text: "continue" }))
   })
 
   it("consumes a durable cursor before starting each resumed invocation", async () => {
     const threadId = `thread-durable-consume-${crypto.randomUUID()}`
     const path = `.vitehub/${threadId}.sqlite`
     const persistedThreadId = JSON.stringify(["unknown", "user", "invoker", threadId])
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-      turnResumeCursor: "durable-cursor",
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
+      terminalCursor: "durable-cursor",
     })
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
     await adapter.generate(context(threadId) as never)
@@ -1814,12 +1905,12 @@ describe("Provider Agent Driver", () => {
 
     let releaseStart!: () => void
     const startBlocked = new Promise<void>(resolve => releaseStart = resolve)
-    const resumed = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    const resumed = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       onStartSession: () => startBlocked,
     })
     const result = adapter.generate(context(threadId) as never)
 
-    await vi.waitFor(() => expect(resumed.startSession).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(resumed.open).toHaveBeenCalledOnce())
     expect(await durableStore.get(persistedThreadId)).toBeUndefined()
     releaseStart()
     await result
@@ -1835,32 +1926,32 @@ describe("Provider Agent Driver", () => {
   it("starts a new session when another provider started the durable one", async () => {
     const threadId = `thread-durable-switch-${crypto.randomUUID()}`
     const path = `.vitehub/${threadId}.sqlite`
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-      turnResumeCursor: "durable-cursor",
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
+      terminalCursor: "durable-cursor",
     })
     await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context(threadId) as never)
-    const switched = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const switched = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
     await createProviderAgentAdapter({ provider: "claude-code", sessionStorePath: path }).generate(context(threadId) as never)
 
-    expect(switched.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
+    expect(switched.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
   })
 
   it("keeps an aborted durable cursor consumption behind the session lock", async () => {
     const threadId = `thread-durable-consume-abort-${crypto.randomUUID()}`
     const path = `.vitehub/${threadId}.sqlite`
     const persistedThreadId = JSON.stringify(["unknown", "user", "invoker", threadId])
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-      turnResumeCursor: "durable-cursor",
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
+      terminalCursor: "durable-cursor",
     })
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
     await adapter.generate(context(threadId) as never)
     const durableStore = await lastDurableProviderSessionStore()
     const storedCursor = await durableStore.get(persistedThreadId)
-    const initialGetCalls = durableStore.get.mock.calls.length
+    const initialGetCalls = durableStore.take.mock.calls.length
     let releaseConsume!: () => void
     const consumeBlocked = new Promise<void>(resolve => releaseConsume = resolve)
-    durableStore.get.mockImplementationOnce(async () => {
+    durableStore.take.mockImplementationOnce(async () => {
       await consumeBlocked
       return storedCursor
     })
@@ -1869,16 +1960,16 @@ describe("Provider Agent Driver", () => {
     const cancelled = adapter.generate(context(threadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
-    await vi.waitFor(() => expect(durableStore.get).toHaveBeenCalledTimes(initialGetCalls + 1))
+    await vi.waitFor(() => expect(durableStore.take).toHaveBeenCalledTimes(initialGetCalls + 1))
     controller.abort("cancelled")
     await expect(cancelled).rejects.toBe("cancelled")
 
-    const recovered = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    const recovered = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       turnResumeCursor: "recovered-cursor",
     })
     const recovery = adapter.generate(context(threadId) as never)
     await new Promise(resolve => setTimeout(resolve, 50))
-    expect(recovered.startSession).not.toHaveBeenCalled()
+    expect(recovered.open).not.toHaveBeenCalled()
 
     releaseConsume()
     await recovery
@@ -1891,36 +1982,37 @@ describe("Provider Agent Driver", () => {
   })
 
   it("does not persist sessions that ViteHub cannot safely resume", async () => {
+    const initial = openProviderSessionDatabase.mock.calls.length
     const ephemeralThreadId = `thread-ephemeral-store-${crypto.randomUUID()}`
-    runtime(ephemeralThreadId, [event("turn.completed", ephemeralThreadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(ephemeralThreadId, [{ type: "terminal", outcome: "completed" }])
     await createProviderAgentAdapter({
       credentials: () => "{}",
       provider: "codex",
       sessionStorePath: `.vitehub/${ephemeralThreadId}.sqlite`,
     }).generate(context(ephemeralThreadId) as never)
-    expect(createProviderRuntime.mock.lastCall?.[0]).not.toHaveProperty("sessionStore")
+    expect(connectHarness.mock.lastCall?.[0]).not.toHaveProperty("sessionStore")
 
     const auxiliaryThreadId = `thread-auxiliary-store-${crypto.randomUUID()}`
-    runtime(auxiliaryThreadId, [event("turn.completed", auxiliaryThreadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(auxiliaryThreadId, [{ type: "terminal", outcome: "completed" }])
     await createProviderAgentAdapter({
       provider: "claude-code",
       sessionStorePath: `.vitehub/${auxiliaryThreadId}.sqlite`,
     }).generate(markAuxiliaryMessageChannelInstructionContext(context(auxiliaryThreadId)) as never)
-    expect(createProviderRuntime.mock.lastCall?.[0]).not.toHaveProperty("sessionStore")
+    expect(openProviderSessionDatabase).toHaveBeenCalledTimes(initial)
   })
 
   it("reuses one session store concurrently for equivalent paths", async () => {
     const path = `.vitehub/provider-session-${crypto.randomUUID()}.sqlite`
-    const calls = createSqliteProviderRuntimeSessionStore.mock.calls.length
+    const calls = openProviderSessionDatabase.mock.calls.length
     let started!: () => void
     let overlap!: () => void
     const firstStarted = new Promise<void>(resolve => { started = resolve })
     const secondStarted = new Promise<void>(resolve => { overlap = resolve })
     const runtimes = [
-      runtime("thread-session-first", [event("turn.completed", "thread-session-first", { state: "completed" }, { turnId: "turn-1" })], {
+      runtime("thread-session-first", [{ type: "terminal", outcome: "completed" }], {
         onStartSession: async () => { started() }, beforeEvent: () => secondStarted,
       }),
-      runtime("thread-session-second", [event("turn.completed", "thread-session-second", { state: "completed" }, { turnId: "turn-1" })], {
+      runtime("thread-session-second", [{ type: "terminal", outcome: "completed" }], {
         onStartSession: async () => { overlap() },
       }),
     ]
@@ -1931,25 +2023,25 @@ describe("Provider Agent Driver", () => {
       createProviderAgentAdapter({ provider: "codex", sessionStorePath: resolve(path) }).generate(context("thread-session-second") as never),
     ])
 
-    expect(createSqliteProviderRuntimeSessionStore).toHaveBeenCalledTimes(calls + 1)
+    expect(openProviderSessionDatabase).toHaveBeenCalledTimes(calls + 1)
     expect(runtimes.every(value => value.close.mock.calls.length === 1)).toBe(true)
   })
 
   it("shares pending session store creation for equivalent paths", async () => {
     const path = `.vitehub/provider-session-${crypto.randomUUID()}.sqlite`
-    const calls = createSqliteProviderRuntimeSessionStore.mock.calls.length
-    const createStore = createSqliteProviderRuntimeSessionStore.getMockImplementation()!
+    const calls = openProviderSessionDatabase.mock.calls.length
+    const createStore = openProviderSessionDatabase.getMockImplementation()!
     let notifyOpening!: () => void
     const opening = new Promise<void>(resolve => { notifyOpening = resolve })
     let releaseStore!: () => void
     const pendingStore = new Promise<void>(resolve => { releaseStore = resolve })
-    createSqliteProviderRuntimeSessionStore.mockImplementationOnce(async (path) => {
+    openProviderSessionDatabase.mockImplementationOnce(async (path) => {
       notifyOpening()
       await pendingStore
       return await createStore(path)
     })
     const runtimes = ["first", "second"].map(suffix => runtime(`thread-session-${suffix}`, [
-      event("turn.completed", `thread-session-${suffix}`, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "terminal", outcome: "completed" },
     ]))
 
     const first = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context("thread-session-first") as never)
@@ -1958,43 +2050,44 @@ describe("Provider Agent Driver", () => {
       provider: "codex",
       sessionStorePath: resolve(path),
     }).generate(context("thread-session-second") as never)
-    await vi.waitFor(() => expect(createSqliteProviderRuntimeSessionStore).toHaveBeenCalledTimes(calls + 1))
+    await vi.waitFor(() => expect(openProviderSessionDatabase).toHaveBeenCalledTimes(calls + 1))
     releaseStore()
     await Promise.all([first, second])
 
-    expect(createSqliteProviderRuntimeSessionStore).toHaveBeenCalledTimes(calls + 1)
+    expect(openProviderSessionDatabase).toHaveBeenCalledTimes(calls + 1)
     expect(runtimes.every(value => value.close.mock.calls.length === 1)).toBe(true)
   })
 
   it("retries session store creation after a failure", async () => {
     const path = `.vitehub/provider-session-${crypto.randomUUID()}.sqlite`
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
-    createSqliteProviderRuntimeSessionStore.mockRejectedValueOnce(new Error("session store unavailable"))
+    openProviderSessionDatabase.mockRejectedValueOnce(new Error("session store unavailable"))
 
     await expect(adapter.generate(context("thread-session-failed") as never)).rejects.toThrow("session store unavailable")
-    runtime("thread-session-retried", [event("turn.completed", "thread-session-retried", { state: "completed" }, { turnId: "turn-1" })])
+    runtime("thread-session-retried", [{ type: "terminal", outcome: "completed" }])
     await adapter.generate(context("thread-session-retried") as never)
 
-    expect(createSqliteProviderRuntimeSessionStore.mock.calls.filter(([value]) => value === resolve(path))).toHaveLength(2)
+    expect(openProviderSessionDatabase.mock.calls.filter(([value]) => value === resolve(path))).toHaveLength(2)
   })
 
   it("cancels while a session store is opening", async () => {
     const path = `.vitehub/provider-session-${crypto.randomUUID()}.sqlite`
     const controller = new AbortController()
-    let resolveStore!: (value: Awaited<ReturnType<typeof createSqliteProviderRuntimeSessionStore>>) => void
-    createSqliteProviderRuntimeSessionStore.mockImplementationOnce(() => new Promise(resolve => resolveStore = resolve))
-    const calls = createSqliteProviderRuntimeSessionStore.mock.calls.length
+    let resolveStore!: (value: Awaited<ReturnType<typeof openProviderSessionDatabase>>) => void
+    openProviderSessionDatabase.mockImplementationOnce(() => new Promise(resolve => resolveStore = resolve))
+    const calls = openProviderSessionDatabase.mock.calls.length
     const result = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context("thread-session-cancelled", {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
 
-    await vi.waitFor(() => expect(createSqliteProviderRuntimeSessionStore).toHaveBeenCalledTimes(calls + 1))
+    await vi.waitFor(() => expect(openProviderSessionDatabase).toHaveBeenCalledTimes(calls + 1))
     controller.abort(new DOMException("cancelled", "AbortError"))
     await expect(result).rejects.toMatchObject({ name: "AbortError" })
     resolveStore({
       close: vi.fn(),
       delete: vi.fn(async () => undefined),
       get: vi.fn(async () => undefined),
+      take: vi.fn(async () => undefined),
       path: resolve(path),
       set: vi.fn(async () => undefined),
     })
@@ -2009,7 +2102,7 @@ describe("Provider Agent Driver", () => {
 
   it("appends ViteHub reasoning flags to explicit Codex launch arguments", async () => {
     const threadId = "thread-provider-reasoning-settings"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
     await createProviderAgentAdapter({
       model: "gpt-5.6-sol",
@@ -2018,7 +2111,7 @@ describe("Provider Agent Driver", () => {
       reasoningEffort: "high",
     }).generate(context(threadId) as never)
 
-    expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
+    expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({
       settings: expect.objectContaining({
         launchArgs: '--enable responses_websockets_v2 -c "model_reasoning_effort=\\"high\\""',
       }),
@@ -2027,27 +2120,27 @@ describe("Provider Agent Driver", () => {
 
   it.each([false, true])("preserves auxiliary Codex environment and settings arguments (managed credentials: %s)", async (managed) => {
     const threadId = "thread-auxiliary-launch-arguments"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const environmentArgs = '--sandbox read-only -c model_reasoning_effort="low"'
     const settingsArgs = '--enable responses_websockets_v2 -c model_reasoning_effort="high"'
     await createProviderAgentAdapter({
       ...(managed ? { credentials: JSON.stringify({ OPENAI_API_KEY: "private" }) } : {}),
-      env: { T3CODE_CODEX_LAUNCH_ARGS: environmentArgs },
+      env: { VITEHUB_CODEX_LAUNCH_ARGS: environmentArgs },
       provider: "codex",
       providerSettings: { launchArgs: settingsArgs },
     }).generate(markAuxiliaryMessageChannelInstructionContext(context(threadId)) as never)
-    const runtimeOptions = createProviderRuntime.mock.lastCall![0]
+    const runtimeOptions = connectHarness.mock.lastCall![0]
     const expected = [settingsArgs, environmentArgs,
       ...(managed ? ['-c "cli_auth_credentials_store=\\"file\\""'] : []),
     ].join(" ")
-    expect(runtimeOptions.environment?.T3CODE_CODEX_LAUNCH_ARGS).toBe(expected)
+    expect(runtimeOptions.environment?.VITEHUB_CODEX_LAUNCH_ARGS).toBe(expected)
     expect(runtimeOptions.settings?.launchArgs).toBe(expected)
     if (managed) expect(runtimeOptions.settings?.homePath).toEqual(expect.any(String))
   })
 
   it("forces file credential storage after explicit Codex launch arguments", async () => {
     const threadId = "thread-provider-credential-settings"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
     await createProviderAgentAdapter({
       credentials: JSON.stringify({ OPENAI_API_KEY: "private" }),
@@ -2055,7 +2148,7 @@ describe("Provider Agent Driver", () => {
       providerSettings: { launchArgs: '-c "cli_auth_credentials_store=\\"keyring\\""' },
     }).generate(context(threadId) as never)
 
-    expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
+    expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({
       settings: expect.objectContaining({
         launchArgs: '-c "cli_auth_credentials_store=\\"keyring\\"" -c "cli_auth_credentials_store=\\"file\\""',
       }),
@@ -2074,21 +2167,21 @@ describe("Provider Agent Driver", () => {
       reasoningSummary: "detailed",
     })
     for (const threadId of ["thread-credentials-first", "thread-credentials-preserved", "thread-credentials-rotated"]) {
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       await adapter.generate(context(threadId) as never)
       if (threadId === "thread-credentials-first") {
-        const homePath = (createProviderRuntime.mock.lastCall![0].settings as { homePath: string }).homePath
+        const homePath = (connectHarness.mock.lastCall![0].settings as { homePath: string }).homePath
         await writeFile(`${homePath}/auth.json`, '{"refreshed":true}\n', { mode: 0o600 })
         await writeFile(`${homePath}/config.toml`, 'model = "gpt-5.6"\ncli_auth_credentials_store = "keyring"\n\n[projects."/workspace"]\ntrust_level = "trusted"\n', { mode: 0o600 })
       }
       if (threadId === "thread-credentials-preserved") {
-        const homePath = (createProviderRuntime.mock.lastCall![0].settings as { homePath: string }).homePath
+        const homePath = (connectHarness.mock.lastCall![0].settings as { homePath: string }).homePath
         await expect(readFile(`${homePath}/auth.json`, "utf8")).resolves.toBe('{"refreshed":true}\n')
         source = JSON.stringify({ OPENAI_API_KEY: "rotated" })
       }
     }
 
-    const calls = createProviderRuntime.mock.calls.slice(-3)
+    const calls = connectHarness.mock.calls.slice(-3)
     const homes = calls.map(call => (call[0].settings as { homePath: string }).homePath)
     expect(new Set(homes).size).toBe(1)
     expect(credentials).toHaveBeenCalledTimes(3)
@@ -2114,12 +2207,12 @@ describe("Provider Agent Driver", () => {
     const credentials = JSON.stringify({ OPENAI_API_KEY: "original" })
     const adapter = createProviderAgentAdapter({ credentialProfile: profile, credentials, provider: "codex" })
 
-    runtime("thread-interrupted-rotation-first", [event("turn.completed", "thread-interrupted-rotation-first", { state: "completed" }, { turnId: "turn-1" })])
+    runtime("thread-interrupted-rotation-first", [{ type: "terminal", outcome: "completed" }])
     await adapter.generate(context("thread-interrupted-rotation-first") as never)
     await rm(join(homePath, ".vitehub-seed.sha256"))
     await writeFile(join(homePath, "auth.json"), '{"OPENAI_API_KEY":"partial-rotation"}\n', { mode: 0o600 })
 
-    runtime("thread-interrupted-rotation-repair", [event("turn.completed", "thread-interrupted-rotation-repair", { state: "completed" }, { turnId: "turn-1" })])
+    runtime("thread-interrupted-rotation-repair", [{ type: "terminal", outcome: "completed" }])
     await adapter.generate(context("thread-interrupted-rotation-repair") as never)
 
     await expect(readFile(join(homePath, "auth.json"), "utf8")).resolves.toBe(`${credentials}\n`)
@@ -2133,11 +2226,11 @@ describe("Provider Agent Driver", () => {
     const adapter = createProviderAgentAdapter({ credentialProfile: profile, credentials, provider: "codex" })
 
     try {
-      runtime("thread-malformed-auth-first", [event("turn.completed", "thread-malformed-auth-first", { state: "completed" }, { turnId: "turn-1" })])
+      runtime("thread-malformed-auth-first", [{ type: "terminal", outcome: "completed" }])
       await adapter.generate(context("thread-malformed-auth-first") as never)
       await writeFile(join(homePath, "auth.json"), "{", { mode: 0o600 })
 
-      runtime("thread-malformed-auth-repair", [event("turn.completed", "thread-malformed-auth-repair", { state: "completed" }, { turnId: "turn-1" })])
+      runtime("thread-malformed-auth-repair", [{ type: "terminal", outcome: "completed" }])
       await adapter.generate(context("thread-malformed-auth-repair") as never)
 
       await expect(readFile(join(homePath, "auth.json"), "utf8")).resolves.toBe(`${credentials}\n`)
@@ -2154,11 +2247,11 @@ describe("Provider Agent Driver", () => {
     const adapter = createProviderAgentAdapter({ credentialProfile: profile, credentials, provider: "codex" })
 
     try {
-      runtime("thread-oversized-auth-first", [event("turn.completed", "thread-oversized-auth-first", { state: "completed" }, { turnId: "turn-1" })])
+      runtime("thread-oversized-auth-first", [{ type: "terminal", outcome: "completed" }])
       await adapter.generate(context("thread-oversized-auth-first") as never)
       await writeFile(join(homePath, "auth.json"), "a".repeat(1_048_577), { mode: 0o600 })
 
-      runtime("thread-oversized-auth-repair", [event("turn.completed", "thread-oversized-auth-repair", { state: "completed" }, { turnId: "turn-1" })])
+      runtime("thread-oversized-auth-repair", [{ type: "terminal", outcome: "completed" }])
       await adapter.generate(context("thread-oversized-auth-repair") as never)
 
       await expect(readFile(join(homePath, "auth.json"), "utf8")).resolves.toBe(`${credentials}\n`)
@@ -2181,13 +2274,13 @@ describe("Provider Agent Driver", () => {
     })
 
     try {
-      runtime("thread-abandoned-write-first", [event("turn.completed", "thread-abandoned-write-first", { state: "completed" }, { turnId: "turn-1" })])
+      runtime("thread-abandoned-write-first", [{ type: "terminal", outcome: "completed" }])
       await adapter.generate(context("thread-abandoned-write-first") as never)
       await writeFile(abandonedAuth, '{"OPENAI_API_KEY":"old"}\n', { mode: 0o600 })
       await writeFile(abandonedConfig, 'cli_auth_credentials_store = "keyring"\n', { mode: 0o600 })
       await writeFile(unrelatedFile, "preserve\n", { mode: 0o600 })
 
-      runtime("thread-abandoned-write-reopen", [event("turn.completed", "thread-abandoned-write-reopen", { state: "completed" }, { turnId: "turn-1" })])
+      runtime("thread-abandoned-write-reopen", [{ type: "terminal", outcome: "completed" }])
       await adapter.generate(context("thread-abandoned-write-reopen") as never)
 
       await expect(access(abandonedAuth)).rejects.toThrow()
@@ -2214,7 +2307,7 @@ trust_level = "trusted"
     await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
     try {
       const threadId = "thread-multiline-profile-config"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       await createProviderAgentAdapter({
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
@@ -2240,7 +2333,7 @@ cli_auth_credentials_store = "keyring"
     await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
     try {
       const threadId = "thread-multiline-array-profile-config"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       await createProviderAgentAdapter({
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
@@ -2267,7 +2360,7 @@ cli_auth_credentials_store = "keyring"
     await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
     try {
       const threadId = "thread-table-array-profile-config"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       await createProviderAgentAdapter({
         credentialProfile: profile,
         credentials: JSON.stringify({ OPENAI_API_KEY: "profile" }),
@@ -2293,7 +2386,7 @@ cli_auth_credentials_store = "keyring"
     await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
     try {
       const threadId = "thread-table-quoted-array-profile-config"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       await createProviderAgentAdapter({
         credentialProfile: profile,
         credentials: JSON.stringify({ OPENAI_API_KEY: "profile" }),
@@ -2318,7 +2411,7 @@ cli_auth_credentials_store = "keyring"
     await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
     try {
       const threadId = "thread-commented-multiline-profile-config"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       await createProviderAgentAdapter({
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
@@ -2340,7 +2433,7 @@ cli_auth_credentials_store = "keyring"
     await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
     try {
       const threadId = "thread-escaped-profile-config"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       await createProviderAgentAdapter({
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
@@ -2362,7 +2455,7 @@ cli_auth_credentials_store = "keyring"
     await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
     try {
       const threadId = "thread-long-escaped-profile-config"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       await createProviderAgentAdapter({
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
@@ -2384,7 +2477,7 @@ cli_auth_credentials_store = "keyring"
     await writeFile(join(homePath, "config.toml"), config, { mode: 0o600 })
     try {
       const threadId = "thread-multiline-value-profile-config"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       await createProviderAgentAdapter({
         credentialProfile: profile,
         credentials: () => JSON.stringify({ OPENAI_API_KEY: "profile" }),
@@ -2498,23 +2591,23 @@ cli_auth_credentials_store = "keyring"
     const primaryBlocked = new Promise<void>(resolve => releasePrimary = resolve)
     let primaryStarted!: () => void
     const primaryRunning = new Promise<void>(resolve => primaryStarted = resolve)
-    const runtimeCalls = createProviderRuntime.mock.calls.length
-    runtime(invocations[0][1], [event("turn.completed", invocations[0][1], { state: "completed" }, { turnId: "turn-1" })], {
+    const runtimeCalls = connectHarness.mock.calls.length
+    runtime(invocations[0][1], [{ type: "terminal", outcome: "completed" }], {
       beforeEvent: async () => {
         primaryStarted()
         await primaryBlocked
       },
     })
-    runtime(invocations[1][1], [event("turn.completed", invocations[1][1], { state: "completed" }, { turnId: "turn-1" })])
+    runtime(invocations[1][1], [{ type: "terminal", outcome: "completed" }])
     const primaryInvocation = primary.generate(context(invocations[0][1]) as never)
     await primaryRunning
     const auxiliaryInvocation = auxiliary.generate(context(invocations[1][1]) as never)
     await new Promise(resolve => setTimeout(resolve, 10))
-    expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 1)
+    expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls + 1)
     releasePrimary()
     await Promise.all([primaryInvocation, auxiliaryInvocation])
 
-    const calls = createProviderRuntime.mock.calls.slice(-2)
+    const calls = connectHarness.mock.calls.slice(-2)
     const settings = calls.map(call => call[0].settings as { homePath: string, launchArgs: string })
     expect(new Set(settings.map(value => value.homePath)).size).toBe(1)
     expect(settings.map(value => value.launchArgs)).toEqual(expect.arrayContaining([
@@ -2533,14 +2626,14 @@ cli_auth_credentials_store = "keyring"
     const primaryBlocked = new Promise<void>(resolve => releasePrimary = resolve)
     let primaryStarted!: () => void
     const primaryRunning = new Promise<void>(resolve => primaryStarted = resolve)
-    const runtimeCalls = createProviderRuntime.mock.calls.length
-    runtime("thread-profile-parent", [event("turn.completed", "thread-profile-parent", { state: "completed" }, { turnId: "turn-1" })], {
+    const runtimeCalls = connectHarness.mock.calls.length
+    runtime("thread-profile-parent", [{ type: "terminal", outcome: "completed" }], {
       beforeEvent: async () => {
         primaryStarted()
         await primaryBlocked
       },
     })
-    runtime("thread-profile-parent", [event("turn.completed", "thread-profile-parent", { state: "completed" }, { turnId: "turn-1" })])
+    runtime("thread-profile-parent", [{ type: "terminal", outcome: "completed" }])
 
     const primaryContext = context("thread-profile-parent")
     const primaryInvocation = primary.generate(primaryContext as never)
@@ -2548,11 +2641,11 @@ cli_auth_credentials_store = "keyring"
     const auxiliaryContext = markAuxiliaryMessageChannelInstructionContext(context("thread-profile-parent"))
     auxiliaryContext.context = primaryContext.context
     const auxiliaryInvocation = auxiliary.generate(auxiliaryContext as never)
-    await vi.waitFor(() => expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 2))
+    await vi.waitFor(() => expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls + 2))
     releasePrimary()
     await Promise.all([primaryInvocation, auxiliaryInvocation])
 
-    const calls = createProviderRuntime.mock.calls.slice(-2)
+    const calls = connectHarness.mock.calls.slice(-2)
     const settings = calls.map(call => call[0].settings as { homePath: string })
     expect(new Set(settings.map(value => value.homePath)).size).toBe(2)
     await rm(settings[0].homePath, { force: true, recursive: true })
@@ -2569,14 +2662,14 @@ cli_auth_credentials_store = "keyring"
     let primaryStarted!: () => void
     const primaryRunning = new Promise<void>(resolve => primaryStarted = resolve)
     const threadId = "thread-profile-non-conflicting-auxiliary"
-    const runtimeCalls = createProviderRuntime.mock.calls.length
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    const runtimeCalls = connectHarness.mock.calls.length
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       beforeEvent: async () => {
         primaryStarted()
         await primaryBlocked
       },
     })
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
     const primaryContext = context(threadId)
     const primaryInvocation = primary.generate(primaryContext as never)
@@ -2584,11 +2677,11 @@ cli_auth_credentials_store = "keyring"
     const auxiliaryContext = markAuxiliaryMessageChannelInstructionContext(context(threadId))
     auxiliaryContext.context = primaryContext.context
     const auxiliaryInvocation = auxiliary.generate(auxiliaryContext as never)
-    await vi.waitFor(() => expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 2))
+    await vi.waitFor(() => expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls + 2))
     releasePrimary()
     await Promise.all([primaryInvocation, auxiliaryInvocation])
 
-    const settings = createProviderRuntime.mock.calls.at(-1)?.[0].settings as { homePath: string }
+    const settings = connectHarness.mock.calls.at(-1)?.[0].settings as { homePath: string }
     expect(settings.homePath).toBe(`${process.cwd()}/.vitehub/data/codex/${auxiliaryProfile}`)
     await rm(`${process.cwd()}/.vitehub/data/codex/${primaryProfile}`, { force: true, recursive: true })
     await rm(settings.homePath, { force: true, recursive: true })
@@ -2597,7 +2690,7 @@ cli_auth_credentials_store = "keyring"
   it.each(["codex", "claude-code"] as const)("isolates an auxiliary ambient %s run from its parent's provider session", async (provider) => {
     const threadId = `thread-ambient-auxiliary-${provider}`
     const adapter = createProviderAgentAdapter({ provider })
-    const seeded = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    const seeded = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       turnResumeCursor: "seed-cursor",
     })
     await adapter.generate(context(threadId) as never)
@@ -2606,14 +2699,14 @@ cli_auth_credentials_store = "keyring"
     const primaryBlocked = new Promise<void>(resolve => releasePrimary = resolve)
     let primaryStarted!: () => void
     const primaryRunning = new Promise<void>(resolve => primaryStarted = resolve)
-    const primary = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    const primary = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       beforeEvent: async () => {
         primaryStarted()
         await primaryBlocked
       },
       turnResumeCursor: "primary-cursor",
     })
-    const auxiliary = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    const auxiliary = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       turnResumeCursor: "auxiliary-cursor",
     })
 
@@ -2623,17 +2716,17 @@ cli_auth_credentials_store = "keyring"
     const auxiliaryContext = markAuxiliaryMessageChannelInstructionContext(context(threadId))
     auxiliaryContext.context = primaryContext.context
     const auxiliaryInvocation = adapter.generate(auxiliaryContext as never)
-    await vi.waitFor(() => expect(auxiliary.startSession).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(auxiliary.open).toHaveBeenCalledOnce())
     releasePrimary()
     await Promise.all([primaryInvocation, auxiliaryInvocation])
 
-    const resumed = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const resumed = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     await adapter.generate(context(threadId) as never)
 
-    expect(seeded.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
-    expect(primary.startSession).toHaveBeenCalledWith(expect.objectContaining({ resumeCursor: "seed-cursor" }))
-    expect(auxiliary.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
-    expect(resumed.startSession).toHaveBeenCalledWith(expect.objectContaining({ resumeCursor: "primary-cursor" }))
+    expect(seeded.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
+    expect(primary.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "seed-cursor" }))
+    expect(auxiliary.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
+    expect(resumed.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "primary-cursor" }))
   })
 
   it("does not retain a named profile lock while credentials are resolving", async () => {
@@ -2655,11 +2748,11 @@ cli_auth_credentials_store = "keyring"
     await expect(first).rejects.toMatchObject({ name: "AbortError" })
 
     const nextThreadId = "thread-profile-after-pending-resolver"
-    runtime(nextThreadId, [event("turn.completed", nextThreadId, { state: "completed" }, { turnId: "turn-1" })])
-    const runtimeCalls = createProviderRuntime.mock.calls.length
+    runtime(nextThreadId, [{ type: "terminal", outcome: "completed" }])
+    const runtimeCalls = connectHarness.mock.calls.length
     const next = adapter.generate(context(nextThreadId) as never)
     try {
-      await vi.waitFor(() => expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 1))
+      await vi.waitFor(() => expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls + 1))
       await expect(next).resolves.toBeDefined()
       expect(credentials).toHaveBeenCalledTimes(2)
     }
@@ -2680,8 +2773,8 @@ cli_auth_credentials_store = "keyring"
     const adapter = createProviderAgentAdapter({ credentialProfile: profile, credentials, provider: "codex" })
     const firstThreadId = "thread-profile-ordered-resolver-first"
     const secondThreadId = "thread-profile-ordered-resolver-second"
-    runtime(firstThreadId, [event("turn.completed", firstThreadId, { state: "completed" }, { turnId: "turn-1" })])
-    runtime(secondThreadId, [event("turn.completed", secondThreadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(firstThreadId, [{ type: "terminal", outcome: "completed" }])
+    runtime(secondThreadId, [{ type: "terminal", outcome: "completed" }])
 
     const first = adapter.generate(context(firstThreadId) as never)
     await vi.waitFor(() => expect(credentials).toHaveBeenCalledOnce())
@@ -2698,9 +2791,9 @@ cli_auth_credentials_store = "keyring"
   it("removes an invocation-private Codex credential Home after runtime cleanup", async () => {
     const threadId = "thread-private-credentials"
     let homePath: string | undefined
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       beforeEvent: async () => {
-        homePath = (createProviderRuntime.mock.lastCall![0].settings as { homePath: string }).homePath
+        homePath = (connectHarness.mock.lastCall![0].settings as { homePath: string }).homePath
         await expect(readFile(`${homePath}/auth.json`, "utf8")).resolves.toBe('{"OPENAI_API_KEY":"private"}\n')
       },
     })
@@ -2718,9 +2811,9 @@ cli_auth_credentials_store = "keyring"
   it("removes an invocation-private Codex credential Home after a failed turn", async () => {
     const threadId = "thread-private-credentials-failed"
     let homePath: string | undefined
-    runtime(threadId, [event("turn.completed", threadId, { errorMessage: "provider failed", state: "failed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "failed", reason: "provider failed" }], {
       beforeEvent: async () => {
-        homePath = (createProviderRuntime.mock.lastCall![0].settings as { homePath: string }).homePath
+        homePath = (connectHarness.mock.lastCall![0].settings as { homePath: string }).homePath
       },
     })
 
@@ -2738,9 +2831,9 @@ cli_auth_credentials_store = "keyring"
     const controller = new AbortController()
     const deferredCleanup: Promise<unknown>[] = []
     let homePath: string | undefined
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       beforeEvent: async () => {
-        homePath = (createProviderRuntime.mock.lastCall![0].settings as { homePath: string }).homePath
+        homePath = (connectHarness.mock.lastCall![0].settings as { homePath: string }).homePath
         controller.abort(new DOMException("cancelled", "AbortError"))
       },
     })
@@ -2761,10 +2854,10 @@ cli_auth_credentials_store = "keyring"
 
   it("gives a local invocation a private TMPDIR and removes it after the turn", async () => {
     const threadId = "thread-private-tmpdir"
-    let environment: Record<string, string> | undefined
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    let environment: Record<string, string | undefined> | undefined
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       onStartSession: async () => {
-        environment = createProviderRuntime.mock.lastCall?.[0].environment
+        environment = connectHarness.mock.lastCall?.[0].environment
         await mkdir(join(environment!.TMPDIR!, "node-compile-cache"), { recursive: true })
         await writeFile(join(environment!.TMPDIR!, "node-compile-cache", "entry"), "cache")
       },
@@ -2781,9 +2874,9 @@ cli_auth_credentials_store = "keyring"
   it("removes the private TMPDIR after a failed turn", async () => {
     const threadId = "thread-private-tmpdir-failed"
     let temporary: string | undefined
-    runtime(threadId, [event("turn.completed", threadId, { errorMessage: "provider failed", state: "failed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "failed", reason: "provider failed" }], {
       beforeEvent: async () => {
-        temporary = createProviderRuntime.mock.lastCall?.[0].environment?.TMPDIR
+        temporary = connectHarness.mock.lastCall?.[0].environment?.TMPDIR
       },
     })
 
@@ -2798,9 +2891,9 @@ cli_auth_credentials_store = "keyring"
     const controller = new AbortController()
     const deferredCleanup: Promise<unknown>[] = []
     let temporary: string | undefined
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       beforeEvent: async () => {
-        temporary = createProviderRuntime.mock.lastCall?.[0].environment?.TMPDIR
+        temporary = connectHarness.mock.lastCall?.[0].environment?.TMPDIR
         controller.abort(new DOMException("cancelled", "AbortError"))
       },
     })
@@ -2820,11 +2913,11 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-configured-tmpdir"
     const configured = await mkdtemp(join(tmpdir(), "vitehub-configured-tmpdir-test-"))
     try {
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
       await createProviderAgentAdapter({ env: { TMPDIR: configured }, provider: "codex" }).generate(context(threadId) as never)
 
-      expect(createProviderRuntime.mock.lastCall?.[0].environment?.TMPDIR).toBe(configured)
+      expect(connectHarness.mock.lastCall?.[0].environment?.TMPDIR).toBe(configured)
       await expect(access(configured)).resolves.toBeUndefined()
     }
     finally {
@@ -2845,7 +2938,7 @@ cli_auth_credentials_store = "keyring"
     const unknown = await mkdtemp(join(tmpdir(), "vitehub-provider-tmp-"))
     try {
       const threadId = "thread-scavenge-private-tmpdir"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
       await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId) as never)
 
@@ -2870,7 +2963,7 @@ cli_auth_credentials_store = "keyring"
     await mkdir(join(staleRoot, "home"), { mode: 0o700 })
     await writeFile(join(staleRoot, "home", "auth.json"), "secret", { mode: 0o600 })
     const threadId = "thread-scavenge-private-credentials"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
     await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
@@ -2889,7 +2982,7 @@ cli_auth_credentials_store = "keyring"
     await mkdir(join(staleRoot, "home"), { mode: 0o700 })
     await writeFile(join(staleRoot, "home", "auth.json"), "secret", { mode: 0o600 })
     const threadId = "thread-scavenge-before-ambient-codex"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
     await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
 
@@ -2935,7 +3028,7 @@ cli_auth_credentials_store = "keyring"
     await writeFile(join(staleRoot, "home", "auth.json"), "secret", { mode: 0o600 })
     try {
       const threadId = "thread-scavenge-reused-private-credentials-pid"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
       await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
@@ -2967,7 +3060,7 @@ cli_auth_credentials_store = "keyring"
     process.env.LC_ALL = "fr_FR.UTF-8"
     try {
       const threadId = "thread-live-private-credentials-different-locale"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
       await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
@@ -2993,7 +3086,7 @@ cli_auth_credentials_store = "keyring"
     await mkdir(join(liveRoot, "home"), { mode: 0o700 })
     try {
       const threadId = "thread-live-private-credentials-foreign-pid-namespace"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
       await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
@@ -3015,7 +3108,7 @@ cli_auth_credentials_store = "keyring"
     await symlink(ownerTarget, join(staleRoot, ".vitehub-owner.json"))
     try {
       const threadId = "thread-linked-private-credential-owner"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
       await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
@@ -3038,7 +3131,7 @@ cli_auth_credentials_store = "keyring"
     const getuid = vi.spyOn(process, "getuid").mockReturnValue(process.getuid() + 1)
     try {
       const threadId = "thread-foreign-private-credentials"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       await createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" }).generate(context(threadId) as never)
 
       await expect(access(staleRoot)).resolves.toBeUndefined()
@@ -3052,7 +3145,7 @@ cli_auth_credentials_store = "keyring"
   it("fails closed before creating a named Codex Home for invalid credentials", async () => {
     const credentialProfile = `provider-invalid-${crypto.randomUUID()}`
     const homePath = `${process.cwd()}/.vitehub/data/codex/${credentialProfile}`
-    const calls = createProviderRuntime.mock.calls.length
+    const calls = connectHarness.mock.calls.length
 
     await expect(createProviderAgentAdapter({
       credentialProfile,
@@ -3060,18 +3153,18 @@ cli_auth_credentials_store = "keyring"
       provider: "codex",
     }).generate(context("thread-invalid-credentials") as never)).rejects.toThrow("must be valid JSON")
 
-    expect(createProviderRuntime).toHaveBeenCalledTimes(calls)
+    expect(connectHarness).toHaveBeenCalledTimes(calls)
     await expect(access(homePath)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it("keeps the host Codex executable fallback when the package is absent", async () => {
     const threadId = "thread-host-codex"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     resolveInstalledProviderExecutable.mockReturnValueOnce(undefined)
 
     await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
 
-    expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.not.objectContaining({ settings: expect.anything() }))
+    expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({ command: undefined, settings: {} }))
   })
 
   it.each([
@@ -3079,7 +3172,7 @@ cli_auth_credentials_store = "keyring"
     ["claude-code", "claude"],
   ] as const)("wraps the host %s executable fallback when the package is absent", async (provider, command) => {
     const threadId = `thread-host-${provider}-launch`
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     resolveInstalledProviderExecutable.mockReturnValueOnce(undefined)
     const launch = vi.fn(({ command: resolvedCommand }: { command: string }) => {
       expect(resolvedCommand).toBe(command)
@@ -3089,16 +3182,16 @@ cli_auth_credentials_store = "keyring"
     await createProviderAgentAdapter({ launch, provider }).generate(context(threadId) as never)
 
     expect(launch).toHaveBeenCalledOnce()
-    expect(createProviderRuntime.mock.lastCall?.[0].settings?.binaryPath).toEqual(expect.any(String))
+    expect(connectHarness.mock.lastCall?.[0].settings?.binaryPath).toEqual(expect.any(String))
   })
 
   it("uses the installed Claude SDK executable", async () => {
     const threadId = "thread-project-claude"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
     await createProviderAgentAdapter({ provider: "claude-code" }).generate(context(threadId) as never)
 
-    expect(createProviderRuntime).toHaveBeenLastCalledWith(expect.objectContaining({
+    expect(connectHarness).toHaveBeenLastCalledWith(expect.objectContaining({
       settings: { binaryPath: "/app/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude" },
     }))
   })
@@ -3106,7 +3199,7 @@ cli_auth_credentials_store = "keyring"
   it("does not request another provider event after the turn completes", async () => {
     const threadId = "thread-terminal-event"
     let requestedAfterTerminal = false
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       afterEvents: async () => {
         requestedAfterTerminal = true
       },
@@ -3130,15 +3223,15 @@ cli_auth_credentials_store = "keyring"
     ["Claude Code allow all", "claude-code", "allow-all", "full-access"],
   ] as const)("maps %s to its provider runtime mode", async (_label, providerName, permissions, runtimeMode) => {
     const threadId = `thread-permissions-${providerName}-${permissions ?? "omitted"}`
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const providerOptions: { permissions?: typeof permissions, provider: typeof providerName } = { provider: providerName }
     if (permissions) providerOptions.permissions = permissions
     const adapter = createProviderAgentAdapter(providerOptions)
 
     await adapter.generate(context(threadId) as never)
 
-    expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ runtimeMode, threadId }))
-    const session = provider.startSession.mock.calls[0]?.[0]
+    expect(provider.open).toHaveBeenCalledWith(expect.objectContaining({ runtimeMode, threadId }))
+    const session = provider.open.mock.calls[0]?.[0]
     if (permissions === "allow-edits-unattended") expect(session).toHaveProperty("approvalPolicy", "never")
     else expect(session).not.toHaveProperty("approvalPolicy")
   })
@@ -3149,14 +3242,14 @@ cli_auth_credentials_store = "keyring"
     try {
       for (const [permissions, expected] of [["allow-edits-unattended", true], ["allow-edits", true], ["allow-all", false], ["ask", false]] as const) {
         const threadId = `thread-workspace-write-${permissions}`
-        const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+        const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
         await createProviderAgentAdapter({
           provider: "codex",
           permissions,
           env: { HOME: home, npm_config_store_dir: store },
           workspaceWrite: { network: true, packageCaches: true },
         }).generate(context(threadId) as never)
-        const session = provider.startSession.mock.calls[0]?.[0]
+        const session = provider.open.mock.calls[0]?.[0]
         if (!expected) {
           expect(session).not.toHaveProperty("sandboxPolicy")
           continue
@@ -3169,31 +3262,51 @@ cli_auth_credentials_store = "keyring"
         await expect(stat(join(home, ".cache/node/corepack"))).resolves.toMatchObject({})
       }
       const threadId = "thread-workspace-write-network-only"
-      const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       await createProviderAgentAdapter({ provider: "codex", permissions: "allow-edits-unattended", workspaceWrite: { network: true } }).generate(context(threadId) as never)
-      expect(provider.startSession.mock.calls[0]?.[0]).toHaveProperty("sandboxPolicy", { type: "workspaceWrite", networkAccess: true, writableRoots: [] })
+      expect(provider.open.mock.calls[0]?.[0]).toHaveProperty("sandboxPolicy", { type: "workspaceWrite", networkAccess: true, writableRoots: [] })
     }
     finally {
       await rm(home, { recursive: true, force: true })
     }
   })
 
+  it("preauthorizes only the Claude Code Invocation's MCP tools and leaves auxiliary turns without tools", async () => {
+    const threadId = "thread-claude-tools"
+    const primary = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const auxiliary = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const adapter = createProviderAgentAdapter({ provider: "claude-code", permissions: "ask" })
+    const invocation = context(threadId, { tools: {
+      readStatus: { execute: async () => "ready" },
+      "release:check": { execute: async () => "ok" },
+    } })
+    await adapter.generate(invocation as never)
+    expect(primary.open.mock.calls[0]?.[0].mcp).toMatchObject({
+      name: "vitehub-invocation",
+      preapprovedTools: ["readStatus", "release:check"],
+    })
+    const summary = markAuxiliaryMessageChannelInstructionContext(context(threadId))
+    summary.context = invocation.context
+    await adapter.generate(summary as never)
+    expect(auxiliary.open.mock.calls[0]?.[0].mcp).toBeUndefined()
+  })
+
   it("preauthorizes only assigned host tools for unattended Codex edits", async () => {
     const threadId = "thread-unattended-host-tools";
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })]);
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }]);
     await createProviderAgentAdapter({ provider: "codex", permissions: "allow-edits-unattended" }).generate(context(threadId, {
       tools: { pushRepair: { inputSchema: { type: "object", properties: {} }, execute: async () => ({ pushed: true }) } },
     }) as never);
-    const args = String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs);
+    const args = String(connectHarness.mock.lastCall?.[0].settings?.launchArgs);
     expect(args).toMatch(/mcp_servers\.vitehub-invocation\.url="http:\/\/127\.0\.0\.1:\d+\/mcp"/);
     expect(args).toContain('mcp_servers.vitehub-invocation.tools={"pushRepair"={approval_mode="approve"}}');
     expect(args).toContain('mcp_servers.vitehub-invocation.bearer_token_env_var="VITEHUB_MCP_BEARER_TOKEN"');
     expect(args).not.toContain("mcp_servers.vitehub.");
     expect(args).toContain('shell_environment_policy.set.VITEHUB_MCP_BEARER_TOKEN=""');
     expect(args).not.toContain("shell_environment_policy.exclude=");
-    expect(createProviderRuntime.mock.lastCall?.[0].environment?.VITEHUB_MCP_BEARER_TOKEN).toEqual(expect.any(String));
+    expect(connectHarness.mock.lastCall?.[0].environment?.VITEHUB_MCP_BEARER_TOKEN).toEqual(expect.any(String));
     expect(args).not.toContain("default_tools_approval_mode");
-    expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ runtimeMode: "auto-accept-edits", approvalPolicy: "never", mcp: undefined }));
+    expect(provider.open).toHaveBeenCalledWith(expect.objectContaining({ runtimeMode: "auto-accept-edits", approvalPolicy: "never", mcp: undefined }));
   });
 
   it("keeps provider session state for the lifetime of an Agent Definition", async () => {
@@ -3207,17 +3320,15 @@ cli_auth_credentials_store = "keyring"
   it("maps normalized provider events and closes every runtime", async () => {
     const threadId = "thread-events"
     const provider = runtime(threadId, [
-      event("session.started", threadId, { provider: "codex" }),
-      event("content.delta", threadId, { delta: "old answer", streamKind: "assistant_text" }, { turnId: "old-turn" }),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 90, outputTokens: 10 } }, { turnId: "old-turn" }),
-      event("content.delta", threadId, { delta: "thinking", streamKind: "reasoning_text" }, { turnId: "turn-1" }),
-      event("item.started", threadId, { data: { command: "pwd" }, itemType: "command_execution", title: "shell" }, { itemId: "tool-1", turnId: "turn-1" }),
-      event("item.completed", threadId, { data: { stdout: "/tmp" }, itemType: "command_execution", status: "completed", title: "shell" }, { itemId: "tool-1", turnId: "turn-1" }),
-      event("request.opened", threadId, { args: { command: "rm" }, detail: "Needs approval", requestType: "command" }, { requestId: "request-1", turnId: "turn-1" }),
-      event("user-input.requested", threadId, { questions: [{ id: "scope" }] }, { requestId: "input-1", turnId: "turn-1" }),
-      event("content.delta", threadId, { delta: "done", streamKind: "assistant_text" }, { turnId: "turn-1" }),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 3, outputTokens: 2, totalProcessedTokens: 5 } }),
-      event("turn.completed", threadId, { state: "completed", stopReason: "end_turn" }, { turnId: "turn-1" }),
+      { type: "data", kind: "session.started", value: { provider: "codex" } },
+      { type: "reasoning", id: "reasoning_text:turn-1:0", text: "thinking" },
+      { type: "tool-start", id: "tool-1", name: "shell", input: { command: "pwd" }, output: { command: "pwd" }, title: "pwd" },
+      { type: "tool-end", id: "tool-1", name: "shell", input: { stdout: "/tmp" }, output: { stdout: "/tmp" } },
+      { type: "approval", id: "request-1", name: "command", input: { command: "rm" }, reason: "Needs approval" },
+      { type: "input", id: "input-1", questions: [{ id: "scope" }] },
+      { type: "text", id: "assistant_text:turn-1:0", text: "done", phase: "final", messageId: "turn-1" },
+      usageSnapshot({ inputTokens: 3, outputTokens: 2, totalProcessedTokens: 5 }),
+      { type: "terminal", outcome: "completed", reason: "end_turn" },
     ])
     const adapter = createProviderAgentAdapter({ permissions: "ask", provider: "codex" })
 
@@ -3237,9 +3348,9 @@ cli_auth_credentials_store = "keyring"
     expect(events[1]).toEqual({ id: "reasoning_text:turn-1:0", text: "thinking", type: "reasoning-delta" })
     expect(events[6]).toMatchObject({ phase: "final", text: "done" })
     expect(events[7]).toMatchObject({ usageRecord: { usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } } })
-    expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ runtimeMode: "approval-required", threadId }))
+    expect(provider.open).toHaveBeenCalledWith(expect.objectContaining({ runtimeMode: "approval-required", threadId }))
     expect(provider.close).toHaveBeenCalledOnce()
-    const cwd = (createProviderRuntime.mock.calls.at(-1)![0] as { cwd: string }).cwd
+    const cwd = (connectHarness.mock.calls.at(-1)![0] as { cwd: string }).cwd
     await expect(access(cwd)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
@@ -3251,8 +3362,8 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-matching-usage"
     const usage = { ...partition, cachedInputTokens: 0, reasoningOutputTokens: 3, totalProcessedTokens: 12 }
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot(usage),
+      { type: "terminal", outcome: "completed" },
     ])
 
     const events = await collect(await createProviderAgentAdapter({ model: "gpt-6-astra", provider: "codex" }).stream!(context(threadId) as never)) as Array<Record<string, unknown>>
@@ -3279,8 +3390,8 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-partial-cumulative-usage"
     const usage = { ...partition, totalProcessedTokens: 100 }
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot(usage),
+      { type: "terminal", outcome: "completed" },
     ])
 
     const events = await collect(await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never)) as Array<Record<string, unknown>>
@@ -3306,15 +3417,15 @@ cli_auth_credentials_store = "keyring"
   ])("preserves latest-response partitions independently of the cumulative total: %j", async (partition) => {
     const threadId = "thread-cumulative-usage"
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: {
+      usageSnapshot({
         ...partition,
         cachedInputTokens: 2,
         reasoningOutputTokens: 3,
         toolUses: 1,
         totalProcessedTokens: 100,
         usedTokens: 12,
-      } }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      }),
+      { type: "terminal", outcome: "completed" },
     ])
 
     const events = await collect(await createProviderAgentAdapter({ model: "gpt-6-astra", provider: "codex" }).stream!(context(threadId) as never)) as Array<Record<string, unknown>>
@@ -3351,15 +3462,15 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-resumed-cumulative-usage"
     const adapter = createProviderAgentAdapter({ model: "gpt-6-astra", provider: "codex" })
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { totalProcessedTokens: 12 } }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot({ totalProcessedTokens: 12 }),
+      { type: "terminal", outcome: "completed" },
     ], { turnResumeCursor: "cursor-1" })
     await collect(await adapter.stream!(context(threadId) as never))
 
     const raw = { totalProcessedTokens: 100 }
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: raw }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot(raw),
+      { type: "terminal", outcome: "completed" },
     ])
     const events = await collect(await adapter.stream!(context(threadId) as never)) as Array<Record<string, unknown>>
 
@@ -3376,9 +3487,9 @@ cli_auth_credentials_store = "keyring"
   it("uses the final current-turn usage update for an invocation", async () => {
     const threadId = "thread-final-usage-update"
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 4, outputTokens: 1, totalProcessedTokens: 40 } }),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 5, outputTokens: 2, totalProcessedTokens: 47 } }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot({ inputTokens: 4, outputTokens: 1, totalProcessedTokens: 40 }),
+      usageSnapshot({ inputTokens: 5, outputTokens: 2, totalProcessedTokens: 47 }),
+      { type: "terminal", outcome: "completed" },
     ])
 
     const result = await createProviderAgentAdapter({ model: "gpt-6-astra", provider: "codex" }).generate(context(threadId) as never)
@@ -3398,10 +3509,10 @@ cli_auth_credentials_store = "keyring"
   it("ignores duplicate usage updates and counts a reset from its latest response", async () => {
     const threadId = "thread-usage-reset"
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 4, outputTokens: 1, totalProcessedTokens: 40 } }),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 4, outputTokens: 1, totalProcessedTokens: 40 } }),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 3, outputTokens: 2, totalProcessedTokens: 5 } }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot({ inputTokens: 4, outputTokens: 1, totalProcessedTokens: 40 }),
+      usageSnapshot({ inputTokens: 4, outputTokens: 1, totalProcessedTokens: 40 }),
+      usageSnapshot({ inputTokens: 3, outputTokens: 2, totalProcessedTokens: 5 }),
+      { type: "terminal", outcome: "completed" },
     ])
 
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
@@ -3419,9 +3530,9 @@ cli_auth_credentials_store = "keyring"
   ])("retains identity-free snapshots without claiming aggregate usage: %j", async (latest) => {
     const threadId = "thread-duplicate-no-total-usage"
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 4, outputTokens: 1 } }, { eventId: "notification-1" }),
-      event("thread.token-usage.updated", threadId, { usage: latest }, { eventId: "notification-2" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot({ inputTokens: 4, outputTokens: 1 }, { eventId: "notification-1" }),
+      usageSnapshot(latest, { eventId: "notification-2" }),
+      { type: "terminal", outcome: "completed" },
     ])
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result)) throw new Error("Expected provider result")
@@ -3439,9 +3550,9 @@ cli_auth_credentials_store = "keyring"
     const threadId = `thread-terminal-usage-${provider}`
     const tokenUsage = { usageStatus: "complete", usageScope: "main_agent", hasSubagents: true, inputTokens: 9, cachedInputTokens: 3, cacheCreationTokens: 1, outputTokens: 3, reasoningTokens: 1 }
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 4, outputTokens: 1 } }),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 5, outputTokens: 2 } }),
-      event("turn.completed", threadId, { state: "completed", tokenUsage }, { turnId: "turn-1" }),
+      usageSnapshot({ inputTokens: 4, outputTokens: 1 }),
+      usageSnapshot({ inputTokens: 5, outputTokens: 2 }),
+      { type: "terminal", outcome: "completed", usage: tokenUsage },
     ])
     const result = await createProviderAgentAdapter({ model: "test-model", provider }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result)) throw new Error("Expected provider result")
@@ -3461,8 +3572,7 @@ cli_auth_credentials_store = "keyring"
   it.each(["failed", "aborted"] as const)("emits partial terminal usage before a %s turn error", async terminal => {
     const threadId = `thread-terminal-partial-${terminal}`
     const tokenUsage = { usageStatus: "partial", usageScope: "main_agent", hasSubagents: false, inputTokens: 7, cachedInputTokens: 2, outputTokens: 3, reasoningTokens: 1 }
-    runtime(threadId, [event(terminal === "failed" ? "turn.completed" : "turn.aborted", threadId,
-      terminal === "failed" ? { state: "failed", errorMessage: "terminal failure", tokenUsage } : { reason: "terminal interruption", tokenUsage }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: terminal, reason: terminal === "failed" ? "terminal failure" : "terminal interruption", usage: tokenUsage }])
     const events: StreamEvent[] = []
     const read = async () => {
       const output = await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never) as AsyncIterable<StreamEvent>
@@ -3478,10 +3588,7 @@ cli_auth_credentials_store = "keyring"
     const controller = new AbortController()
     const failure = new Error("external cancellation")
     const tokenUsage = { usageStatus: "partial", usageScope: "main_agent", hasSubagents: false, inputTokens: 7, outputTokens: 3 }
-    runtime(threadId, [event("turn.aborted", threadId, {
-      get reason() { controller.abort(failure); return "cancelled" },
-      tokenUsage,
-    }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "aborted", get reason() { controller.abort(failure); return "cancelled" }, usage: tokenUsage }])
     const events: StreamEvent[] = []
     const read = async () => {
       const output = await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId, {
@@ -3498,8 +3605,8 @@ cli_auth_credentials_store = "keyring"
   it("retains measured snapshots when terminal usage is unavailable", async () => {
     const threadId = "thread-terminal-unavailable"
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 4, outputTokens: 1, totalProcessedTokens: 5 } }),
-      event("turn.completed", threadId, { state: "completed", tokenUsage: { usageStatus: "unavailable", usageScope: "main_agent", hasSubagents: false } }, { turnId: "turn-1" }),
+      usageSnapshot({ inputTokens: 4, outputTokens: 1, totalProcessedTokens: 5 }),
+      { type: "terminal", outcome: "completed", usage: { usageStatus: "unavailable", usageScope: "main_agent", hasSubagents: false } },
     ])
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result)) throw new Error("Expected provider result")
@@ -3509,9 +3616,9 @@ cli_auth_credentials_store = "keyring"
   it("keeps accumulated usage unknown when a distinct response lacks its partition", async () => {
     const threadId = "thread-partial-usage-update"
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { cachedInputTokens: 1, inputTokens: 4, outputTokens: 1, totalProcessedTokens: 40 } }),
-      event("thread.token-usage.updated", threadId, { usage: { totalProcessedTokens: 47 } }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot({ cachedInputTokens: 1, inputTokens: 4, outputTokens: 1, totalProcessedTokens: 40 }),
+      usageSnapshot({ totalProcessedTokens: 47 }),
+      { type: "terminal", outcome: "completed" },
     ])
 
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
@@ -3529,9 +3636,9 @@ cli_auth_credentials_store = "keyring"
   it("keeps optional token partitions unknown when any counted response omits them", async () => {
     const threadId = "thread-optional-usage-partitions"
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { cachedInputTokens: 1, inputTokens: 4, outputTokens: 1, reasoningOutputTokens: 1, totalProcessedTokens: 40 } }),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 5, outputTokens: 2, totalProcessedTokens: 47 } }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot({ cachedInputTokens: 1, inputTokens: 4, outputTokens: 1, reasoningOutputTokens: 1, totalProcessedTokens: 40 }),
+      usageSnapshot({ inputTokens: 5, outputTokens: 2, totalProcessedTokens: 47 }),
+      { type: "terminal", outcome: "completed" },
     ])
 
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
@@ -3545,10 +3652,10 @@ cli_auth_credentials_store = "keyring"
   it("keeps reasoning summaries separate from following commentary", async () => {
     const threadId = "thread-commentary-boundary"
     runtime(threadId, [
-      event("content.delta", threadId, { delta: "**Reading related facts**", streamKind: "reasoning_summary_text" }, { itemId: "reasoning-1", turnId: "turn-1" }),
-      event("item.started", threadId, { data: { item: { phase: "commentary" } }, itemType: "assistant_message" }, { itemId: "message-1", turnId: "turn-1" }),
-      event("content.delta", threadId, { delta: "I’m also applying the evidence skill.", streamKind: "assistant_text" }, { itemId: "message-1", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "reasoning", id: "reasoning_summary_text:reasoning-1:0", text: "**Reading related facts**" },
+      { type: "data", kind: "item.started", id: "message-1", value: { data: { item: { phase: "commentary" } }, itemType: "assistant_message" } },
+      { type: "text", id: "assistant_text:message-1:0", text: "I’m also applying the evidence skill.", phase: "commentary", messageId: "message-1" },
+      { type: "terminal", outcome: "completed" },
     ])
 
     const events = await collect(await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never)) as StreamEvent[]
@@ -3561,10 +3668,10 @@ cli_auth_credentials_store = "keyring"
   it("labels Codex reasoning text as reasoning, keeps it out of the result, and keeps other progress as commentary", async () => {
     const threadId = "thread-reasoning-phase"
     runtime(threadId, [
-      event("content.delta", threadId, { delta: "**Previewing old output**", streamKind: "reasoning_text" }, { itemId: "rs-1", turnId: "turn-1" }),
-      event("content.delta", threadId, { delta: "- Read the files", streamKind: "plan_text" }, { itemId: "plan-1", turnId: "turn-1" }),
-      event("content.delta", threadId, { delta: "Done.", streamKind: "assistant_text" }, { itemId: "answer", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "reasoning", id: "reasoning_text:rs-1:0", text: "**Previewing old output**" },
+      { type: "text", id: "plan_text:plan-1:0", text: "- Read the files", phase: "commentary" },
+      { type: "text", id: "assistant_text:answer:0", text: "Done.", phase: "final", messageId: "answer" },
+      { type: "terminal", outcome: "completed" },
     ])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
@@ -3576,9 +3683,9 @@ cli_auth_credentials_store = "keyring"
     ])
 
     runtime("thread-reasoning-result", [
-      event("content.delta", "thread-reasoning-result", { delta: "**Previewing old output**", streamKind: "reasoning_summary_text" }, { itemId: "rs-1", turnId: "turn-1" }),
-      event("content.delta", "thread-reasoning-result", { delta: "Done.", streamKind: "assistant_text" }, { itemId: "answer", turnId: "turn-1" }),
-      event("turn.completed", "thread-reasoning-result", { state: "completed" }, { turnId: "turn-1" }),
+      { type: "reasoning", id: "reasoning_summary_text:rs-1:0", text: "**Previewing old output**" },
+      { type: "text", id: "assistant_text:answer:0", text: "Done.", phase: "final", messageId: "answer" },
+      { type: "terminal", outcome: "completed" },
     ])
     await expect(adapter.generate(context("thread-reasoning-result") as never)).resolves.toMatchObject({ text: "Done." })
   })
@@ -3586,9 +3693,9 @@ cli_auth_credentials_store = "keyring"
   it("preserves a shared message identity across final content segments", async () => {
     const threadId = "thread-final-segments"
     runtime(threadId, [
-      event("content.delta", threadId, { contentIndex: 0, delta: "First. ", streamKind: "assistant_text" }, { itemId: "answer", turnId: "turn-1" }),
-      event("content.delta", threadId, { contentIndex: 1, delta: "Second.", streamKind: "assistant_text" }, { itemId: "answer", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "text", id: "assistant_text:answer:0", text: "First. ", phase: "final", messageId: "answer" },
+      { type: "text", id: "assistant_text:answer:1", text: "Second.", phase: "final", messageId: "answer" },
+      { type: "terminal", outcome: "completed" },
     ])
     const events = await collect(await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never)) as StreamEvent[]
     expect(events.filter(value => value.type === "text-delta")).toEqual([
@@ -3605,28 +3712,24 @@ cli_auth_credentials_store = "keyring"
   it("returns only the latest final message from generate", async () => {
     const threadId = "thread-final-messages"
     runtime(threadId, [
-      event("content.delta", threadId, { contentIndex: 0, delta: "{\"disposition\":", streamKind: "assistant_text" }, { itemId: "draft", turnId: "turn-1" }),
-      event("content.delta", threadId, { contentIndex: 1, delta: "\"park\"}", streamKind: "assistant_text" }, { itemId: "draft", turnId: "turn-1" }),
-      event("content.delta", threadId, { contentIndex: 0, delta: "{\"disposition\":", streamKind: "assistant_text" }, { itemId: "answer", turnId: "turn-1" }),
-      event("content.delta", threadId, { contentIndex: 1, delta: "\"merge\"}", streamKind: "assistant_text" }, { itemId: "answer", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "text", id: "assistant_text:draft:0", text: "{\"disposition\":", phase: "final", messageId: "draft" },
+      { type: "text", id: "assistant_text:draft:1", text: "\"park\"}", phase: "final", messageId: "draft" },
+      { type: "text", id: "assistant_text:answer:0", text: "{\"disposition\":", phase: "final", messageId: "answer" },
+      { type: "text", id: "assistant_text:answer:1", text: "\"merge\"}", phase: "final", messageId: "answer" },
+      { type: "terminal", outcome: "completed" },
     ])
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)).resolves.toMatchObject({ text: "{\"disposition\":\"merge\"}" })
   })
 
   it("keeps spawned sub-agent messages out of the final answer", async () => {
     const threadId = "thread-sub-agent-messages"
-    const delta = (itemId: string, turnId: string, text: string) => event("content.delta", threadId, { delta: text, streamKind: "assistant_text" }, {
-      itemId,
-      raw: { method: "item/agentMessage/delta", payload: { delta: text, itemId, threadId: turnId === "turn-1" ? "provider-root" : "provider-child", turnId }, source: "codex.app-server.notification" },
-      turnId: "turn-1",
-    })
+    const delta = (itemId: string, turnId: string, text: string) => ({ type: "text", id: itemId, messageId: itemId, text, phase: turnId === "turn-1" ? "final" : "commentary" })
     const events = [
       delta("child-answer", "child-turn", "{\"disposition\":"),
       delta("answer", "turn-1", "{\"disposition\":"),
       delta("child-answer", "child-turn", "\"park\"}"),
       delta("answer", "turn-1", "\"merge\"}"),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "terminal", outcome: "completed" },
     ]
     runtime(threadId, events)
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)).resolves.toMatchObject({ text: "{\"disposition\":\"merge\"}" })
@@ -3638,16 +3741,16 @@ cli_auth_credentials_store = "keyring"
   it("keeps assistant item phases separate and forgets completed items", async () => {
     const threadId = "thread-message-phases"
     runtime(threadId, [
-      event("item.started", threadId, { data: { item: { phase: "commentary" } }, itemType: "assistant_message" }, { itemId: "comment" }),
-      event("item.started", threadId, { data: { phase: "final_answer" }, itemType: "assistant_message" }, { itemId: "answer" }),
-      event("content.delta", threadId, { delta: "Checking.", streamKind: "assistant_text" }, { itemId: "comment" }),
-      event("content.delta", threadId, { delta: "Found it.", streamKind: "assistant_text" }, { itemId: "answer" }),
-      event("content.delta", threadId, { delta: "One more check.", streamKind: "assistant_text" }, { itemId: "comment" }),
-      event("item.completed", threadId, { itemType: "assistant_message", status: "completed" }, { itemId: "comment" }),
-      event("item.started", threadId, { itemType: "assistant_message" }, { itemId: "comment" }),
-      event("content.delta", threadId, { delta: "Reused item.", streamKind: "assistant_text" }, { itemId: "comment" }),
-      event("content.delta", threadId, { delta: "No item.", streamKind: "assistant_text" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "data", kind: "item.started", id: "comment", value: { data: { item: { phase: "commentary" } }, itemType: "assistant_message" } },
+      { type: "data", kind: "item.started", id: "answer", value: { data: { phase: "final_answer" }, itemType: "assistant_message" } },
+      { type: "text", id: "assistant_text:comment:0", text: "Checking.", phase: "commentary", messageId: "comment" },
+      { type: "text", id: "assistant_text:answer:0", text: "Found it.", phase: "final", messageId: "answer" },
+      { type: "text", id: "assistant_text:comment:0", text: "One more check.", phase: "commentary", messageId: "comment" },
+      { type: "data", kind: "item.completed", id: "comment", value: { itemType: "assistant_message", status: "completed" } },
+      { type: "data", kind: "item.started", id: "comment", value: { itemType: "assistant_message" } },
+      { type: "text", id: "assistant_text:comment:0", text: "Reused item.", phase: "final", messageId: "comment" },
+      { type: "text", id: "assistant_text:provider:0", text: "No item.", phase: "final", messageId: "provider" },
+      { type: "terminal", outcome: "completed" },
     ])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const events = await collect(await adapter.stream!(context(threadId) as never)) as StreamEvent[]
@@ -3663,8 +3766,8 @@ cli_auth_credentials_store = "keyring"
   it.each([undefined, 0, 120])("omits absent provider latency and preserves duration %s", async (durationMs) => {
     const threadId = "thread-optional-latency"
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 3, outputTokens: 2, ...(durationMs === undefined ? {} : { durationMs }) } }, { itemId: "response-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot({ inputTokens: 3, outputTokens: 2, ...(durationMs === undefined ? {} : { durationMs }) }, { itemId: "response-1" }, "turn"),
+      { type: "terminal", outcome: "completed" },
     ])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const events = await collect(await adapter.stream!(context(threadId) as never)) as StreamEvent[]
@@ -3679,9 +3782,9 @@ cli_auth_credentials_store = "keyring"
   it("preserves Capability action annotations from provider-native tool items", async () => {
     const threadId = "thread-actions"
     runtime(threadId, [
-      event("item.started", threadId, { data: { item: { tool: "repository_host_write" } }, itemType: "mcp_tool_call" }, { itemId: "action-1", turnId: "turn-1" }),
-      event("item.completed", threadId, { data: { item: { tool: "repository_host_write" } }, itemType: "mcp_tool_call", status: "completed" }, { itemId: "action-1", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "tool-start", id: "action-1", name: "repository_host_write", input: { item: { tool: "repository_host_write" } }, output: { item: { tool: "repository_host_write" } } },
+      { type: "tool-end", id: "action-1", name: "repository_host_write", input: { item: { tool: "repository_host_write" } }, output: { item: { tool: "repository_host_write" } } },
+      { type: "terminal", outcome: "completed" },
     ])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
@@ -3714,9 +3817,9 @@ cli_auth_credentials_store = "keyring"
   ] as const)("applies tool titles to %s generate traces with provider title %s", async (provider, title) => {
     const threadId = "thread-generate-tool-title"
     runtime(threadId, [
-      event("item.started", threadId, { data: { toolName: "search" }, itemType: "mcp_tool_call", title }, { itemId: "tool-1", turnId: "turn-1" }),
-      event("item.completed", threadId, { data: { toolName: "search" }, itemType: "mcp_tool_call", status: "completed" }, { itemId: "tool-1", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "tool-start", id: "tool-1", name: "search", title, input: {} },
+      { type: "tool-end", id: "tool-1", name: "search", input: { toolName: "search" }, output: { toolName: "search" } },
+      { type: "terminal", outcome: "completed" },
     ])
     const traceLog = createTraceEventLog({ content: "content" })
     const runContext = context(threadId, {
@@ -3741,43 +3844,14 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-mcp-trace"
     const runId = "run-mcp-trace"
     runtime(threadId, [
-      event("item.started", threadId, {
-        data: { item: { arguments: { query: "purchase orders" }, server: "airtable", tool: "search_records", type: "mcpToolCall" } },
-        itemType: "mcp_tool_call",
-        title: "airtable · search_records",
-      }, { itemId: "mcp-1", turnId: "turn-1" }),
-      event("item.started", threadId, {
-        data: { item: { arguments: { query: "purchase orders" }, server: "airtable", tool: "search_records", type: "mcpToolCall" } },
-        itemType: "mcp_tool_call",
-      }, { itemId: "mcp-1", turnId: "turn-1" }),
-      event("item.completed", threadId, {
-        data: { item: { durationMs: 42, result: { content: [{ text: "12 records", type: "text" }] }, server: "airtable", status: "completed", tool: "search_records", type: "mcpToolCall" } },
-        itemType: "mcp_tool_call",
-        status: "completed",
-      }, { itemId: "mcp-1", turnId: "turn-1" }),
-      event("item.started", threadId, {
-        data: { item: { arguments: { query: "errors" }, server: "posthog", tool: "query", type: "mcpToolCall" } },
-        itemType: "mcp_tool_call",
-        title: "posthog · query",
-      }, { itemId: "mcp-2", turnId: "turn-1" }),
-      event("item.completed", threadId, {
-        data: { item: { durationMs: 17, error: { message: "Access denied" }, server: "posthog", status: "failed", tool: "query", type: "mcpToolCall" } },
-        itemType: "mcp_tool_call",
-        status: "completed",
-        title: "posthog · query",
-      }, { itemId: "mcp-2", turnId: "turn-1" }),
-      event("item.started", threadId, {
-        data: { item: { arguments: { table: "orders" }, server: "airtable", tool: "list_records", type: "mcpToolCall" } },
-        itemType: "mcp_tool_call",
-        title: " ",
-      }, { itemId: "mcp-3", turnId: "turn-1" }),
-      event("item.completed", threadId, {
-        data: { item: { durationMs: 9, result: { content: "2 records" }, server: "airtable", status: "completed", tool: "list_records", type: "mcpToolCall" } },
-        itemType: "mcp_tool_call",
-        status: "completed",
-        title: " ",
-      }, { itemId: "mcp-3", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "tool-start", id: "mcp-1", name: "search_records", input: { query: "purchase orders" }, title: "airtable · search_records" },
+      { type: "tool-start", id: "mcp-1", name: "search_records", input: { query: "purchase orders" } },
+      { type: "tool-end", id: "mcp-1", name: "search_records", durationMs: 42, output: { content: [{ text: "12 records", type: "text" }] } },
+      { type: "tool-start", id: "mcp-2", name: "query", input: { query: "errors" }, title: "posthog · query" },
+      { type: "tool-end", id: "mcp-2", name: "query", durationMs: 17, error: "Access denied", title: "posthog · query" },
+      { type: "tool-start", id: "mcp-3", name: "list_records", input: { table: "orders" } },
+      { type: "tool-end", id: "mcp-3", name: "list_records", durationMs: 9, output: { content: "2 records" } },
+      { type: "terminal", outcome: "completed" },
     ])
     const invocations = defineAgentInvocations({
       content: "content",
@@ -3860,18 +3934,9 @@ cli_auth_credentials_store = "keyring"
   it("preserves MCP titles through streamed provider output", async () => {
     const threadId = "thread-streamed-mcp-title"
     runtime(threadId, [
-      event("item.started", threadId, {
-        data: { item: { arguments: { query: "purchase orders" }, tool: "search_records", type: "mcpToolCall" } },
-        itemType: "mcp_tool_call",
-        title: "airtable · search_records",
-      }, { itemId: "mcp-1", turnId: "turn-1" }),
-      event("item.completed", threadId, {
-        data: { item: { result: { content: "12 records" }, status: "completed", tool: "search_records", type: "mcpToolCall" } },
-        itemType: "mcp_tool_call",
-        status: "completed",
-        title: "airtable · search_records",
-      }, { itemId: "mcp-1", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "tool-start", id: "mcp-1", name: "search_records", input: { query: "purchase orders" }, title: "airtable · search_records" },
+      { type: "tool-end", id: "mcp-1", name: "search_records", output: { content: "12 records" }, title: "airtable · search_records" },
+      { type: "terminal", outcome: "completed" },
     ])
 
     const events = await collect(await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never))
@@ -3885,34 +3950,11 @@ cli_auth_credentials_store = "keyring"
   it("preserves Claude MCP tool inputs and results without a generic title", async () => {
     const threadId = "thread-claude-mcp-trace"
     runtime(threadId, [
-      event("item.started", threadId, {
-        data: { input: { query: "purchase orders" }, toolName: "mcp__airtable__search_records" },
-        itemType: "mcp_tool_call",
-        title: "MCP tool call",
-      }, { itemId: "mcp-1", turnId: "turn-1" }),
-      event("item.completed", threadId, {
-        data: { input: { query: "purchase orders" }, result: { content: "12 records" }, toolName: "mcp__airtable__search_records" },
-        itemType: "mcp_tool_call",
-        status: "completed",
-        title: "MCP tool call",
-      }, { itemId: "mcp-1", turnId: "turn-1" }),
-      event("item.started", threadId, {
-        data: { input: { query: "denied" }, toolName: "mcp__airtable__search_records" },
-        itemType: "mcp_tool_call",
-        title: "MCP tool call",
-      }, { itemId: "mcp-2", turnId: "turn-1" }),
-      event("item.completed", threadId, {
-        data: {
-          input: { query: "denied" },
-          result: { content: [{ text: "Access denied", type: "text" }], is_error: true, type: "tool_result" },
-          toolName: "mcp__airtable__search_records",
-        },
-        detail: "mcp__airtable__search_records: {\"query\":\"denied\"}",
-        itemType: "mcp_tool_call",
-        status: "failed",
-        title: "MCP tool call",
-      }, { itemId: "mcp-2", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "tool-start", id: "mcp-1", name: "mcp__airtable__search_records", input: { query: "purchase orders" }, output: { input: { query: "purchase orders" }, toolName: "mcp__airtable__search_records" } },
+      { type: "tool-end", id: "mcp-1", name: "mcp__airtable__search_records", input: { query: "purchase orders" }, output: { content: "12 records" } },
+      { type: "tool-start", id: "mcp-2", name: "mcp__airtable__search_records", input: { query: "denied" }, output: { input: { query: "denied" }, toolName: "mcp__airtable__search_records" } },
+      { type: "tool-end", id: "mcp-2", name: "mcp__airtable__search_records", error: "Access denied", input: { query: "denied" }, output: { content: [{ text: "Access denied", type: "text" }], is_error: true, type: "tool_result" } },
+      { type: "terminal", outcome: "completed" },
     ])
 
     const events = await collect(await createProviderAgentAdapter({ provider: "claude-code" }).stream!(context(threadId) as never)) as Array<Record<string, unknown>>
@@ -3931,17 +3973,17 @@ cli_auth_credentials_store = "keyring"
   it("traces provider-native activity during generated runs", async () => {
     const threadId = "thread-generate-trace"
     runtime(threadId, [
-      event("content.delta", threadId, { delta: "Inspecting ", streamKind: "reasoning_text" }, { turnId: "turn-1" }),
-      event("content.delta", threadId, { delta: "files", streamKind: "reasoning_text" }, { turnId: "turn-1" }),
-      event("turn.plan.updated", threadId, { explanation: "Inspect first", plan: [{ status: "inProgress", step: "Read files" }] }, { turnId: "turn-1" }),
-      event("item.started", threadId, { data: { command: "git status" }, itemType: "command_execution", title: "Shell" }, { itemId: "tool-1", turnId: "turn-1" }),
-      event("content.delta", threadId, { delta: "working\r", streamKind: "command_output" }, { itemId: "tool-1", turnId: "turn-1" }),
-      event("content.delta", threadId, { delta: "\u001B[2Kdone\n", streamKind: "command_output" }, { itemId: "tool-1", turnId: "turn-1" }),
-      event("tool.progress", threadId, { summary: "Checking status", toolName: "Shell", toolUseId: "tool-1" }, { turnId: "turn-1" }),
-      event("item.completed", threadId, { data: { output: "clean" }, itemType: "command_execution", status: "completed", title: "Shell" }, { itemId: "tool-1", turnId: "turn-1" }),
-      event("turn.diff.updated", threadId, { unifiedDiff: "diff --git a/a b/a" }, { turnId: "turn-1" }),
-      event("content.delta", threadId, { delta: "Done", streamKind: "assistant_text" }, { turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "reasoning", id: "reasoning_text:turn-1:0", text: "Inspecting " },
+      { type: "reasoning", id: "reasoning_text:turn-1:0", text: "files" },
+      { type: "plan", kind: "turn.plan.updated", id: "turn-1", value: { explanation: "Inspect first", plan: [{ status: "inProgress", step: "Read files" }] } },
+      { type: "tool-start", id: "tool-1", name: "Shell", input: { command: "git status" }, output: { command: "git status" }, title: "git status" },
+      { type: "data", kind: "content.delta", id: "tool-1", value: { delta: "working\r", streamKind: "command_output" } },
+      { type: "data", kind: "content.delta", id: "tool-1", value: { delta: "\u001b[2Kdone\n", streamKind: "command_output" } },
+      { type: "data", kind: "tool.progress", id: "tool-1", value: { summary: "Checking status", toolName: "Shell", toolUseId: "tool-1" } },
+      { type: "tool-end", id: "tool-1", name: "Shell", input: { output: "clean" }, output: { output: "clean" } },
+      { type: "diff", kind: "turn.diff.updated", id: "turn-1", value: { unifiedDiff: "diff --git a/a b/a" } },
+      { type: "text", id: "assistant_text:turn-1:0", text: "Done", phase: "final", messageId: "turn-1" },
+      { type: "terminal", outcome: "completed" },
     ])
     const traceLog = createTraceEventLog({ content: "content" })
     const runContext = context(threadId, {
@@ -3997,11 +4039,11 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-raw-enriched-usage"
     const partition = { inputTokens: 5, outputTokens: 2, cachedInputTokens: 1, reasoningOutputTokens: 1, ...(cumulative ? { totalProcessedTokens: 47 } : {}) }
     runtime(threadId, [
-      ...(earlierUnknown ? [event("thread.token-usage.updated", threadId, { usage: { totalProcessedTokens: 40 } })] : []),
-      event("thread.token-usage.updated", threadId, { usage: cumulative ? { totalProcessedTokens: 47 } : {} }, { itemId: "response-1" }),
-      event("thread.token-usage.updated", threadId, { usage: partition }, { itemId: "response-1" }),
-      event("thread.token-usage.updated", threadId, { usage: partition }, { itemId: "response-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      ...(earlierUnknown ? [usageSnapshot({ totalProcessedTokens: 40 })] : []),
+      usageSnapshot(cumulative ? { totalProcessedTokens: 47 } : {}, { itemId: "response-1" }),
+      usageSnapshot(partition, { itemId: "response-1" }),
+      usageSnapshot(partition, { itemId: "response-1" }),
+      { type: "terminal", outcome: "completed" },
     ])
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result) || !isRuntimeRecord(result.usageRecord) || !Array.isArray(result.usageRecord.calls) || !result.usageRecord.calls.every(isRuntimeRecord) || !isRuntimeRecord(result.usageRecord.usage)) throw new Error("Expected provider usage record")
@@ -4022,9 +4064,9 @@ cli_auth_credentials_store = "keyring"
   it.each([{}, { totalProcessedTokens: 47 }])("completes an itemless raw snapshot: %j", async (rawUsage) => {
     const threadId = "thread-itemless-raw-completion"
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: rawUsage }),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 5, outputTokens: 2, totalProcessedTokens: 47 } }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot(rawUsage),
+      usageSnapshot({ inputTokens: 5, outputTokens: 2, totalProcessedTokens: 47 }),
+      { type: "terminal", outcome: "completed" },
     ])
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result) || !isRuntimeRecord(result.usageRecord) || !Array.isArray(result.usageRecord.calls) || !result.usageRecord.calls.every(isRuntimeRecord) || !isRuntimeRecord(result.usageRecord.usage)) throw new Error("Expected provider usage record")
@@ -4035,9 +4077,9 @@ cli_auth_credentials_store = "keyring"
   it("keeps a raw itemless call unknown when the cumulative total changes", async () => {
     const threadId = "thread-distinct-raw-usage"
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { totalProcessedTokens: 40 } }),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 5, outputTokens: 2, totalProcessedTokens: 47 } }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot({ totalProcessedTokens: 40 }),
+      usageSnapshot({ inputTokens: 5, outputTokens: 2, totalProcessedTokens: 47 }),
+      { type: "terminal", outcome: "completed" },
     ])
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result) || !isRuntimeRecord(result.usageRecord) || !Array.isArray(result.usageRecord.calls) || !result.usageRecord.calls.every(isRuntimeRecord) || !isRuntimeRecord(result.usageRecord.usage)) throw new Error("Expected provider usage record")
@@ -4049,9 +4091,9 @@ cli_auth_credentials_store = "keyring"
   it.each([undefined, "response-2"])("keeps unmatched raw-only usage unknown: %s", async (laterIdentity) => {
     const threadId = "thread-unmatched-usage"
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { totalProcessedTokens: 47 } }, { itemId: "response-1" }),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 5, outputTokens: 2, totalProcessedTokens: 47 } }, laterIdentity ? { itemId: laterIdentity } : {}),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot({ totalProcessedTokens: 47 }, { itemId: "response-1" }),
+      usageSnapshot({ inputTokens: 5, outputTokens: 2, totalProcessedTokens: 47 }, laterIdentity ? { itemId: laterIdentity } : {}),
+      { type: "terminal", outcome: "completed" },
     ])
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result) || !isRuntimeRecord(result.usageRecord) || !Array.isArray(result.usageRecord.calls) || !result.usageRecord.calls.every(isRuntimeRecord) || !isRuntimeRecord(result.usageRecord.usage)) throw new Error("Expected provider usage record")
@@ -4065,10 +4107,10 @@ cli_auth_credentials_store = "keyring"
     const identity = { [identityKey]: "response-1" }
     const corrected = { inputTokens: 5, outputTokens: 2, totalProcessedTokens: 47 }
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 4, outputTokens: 1, totalProcessedTokens: 45 } }, identity),
-      event("thread.token-usage.updated", threadId, { usage: corrected }, identity),
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 3, outputTokens: 1, totalProcessedTokens: 51 } }, { [identityKey]: "response-2" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot({ inputTokens: 4, outputTokens: 1, totalProcessedTokens: 45 }, identity),
+      usageSnapshot(corrected, identity),
+      usageSnapshot({ inputTokens: 3, outputTokens: 1, totalProcessedTokens: 51 }, { [identityKey]: "response-2" }),
+      { type: "terminal", outcome: "completed" },
     ])
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result) || !isRuntimeRecord(result.usageRecord) || !Array.isArray(result.usageRecord.calls) || !result.usageRecord.calls.every(isRuntimeRecord) || !isRuntimeRecord(result.usageRecord.usage)) throw new Error("Expected provider usage record")
@@ -4082,9 +4124,9 @@ cli_auth_credentials_store = "keyring"
     const identity = itemId ? { itemId } : {}
     const corrected = { inputTokens: 5, outputTokens: 1, totalProcessedTokens: 46 }
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: { inputTokens: 4, outputTokens: 2, totalProcessedTokens: 46 } }, identity),
-      event("thread.token-usage.updated", threadId, { usage: corrected }, identity),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot({ inputTokens: 4, outputTokens: 2, totalProcessedTokens: 46 }, identity),
+      usageSnapshot(corrected, identity),
+      { type: "terminal", outcome: "completed" },
     ])
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result) || !isRuntimeRecord(result.usageRecord) || !Array.isArray(result.usageRecord.calls) || !result.usageRecord.calls.every(isRuntimeRecord) || !isRuntimeRecord(result.usageRecord.usage)) throw new Error("Expected provider usage record")
@@ -4097,11 +4139,11 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-enriched-usage"
     const partition = { inputTokens: 4, outputTokens: 2, totalProcessedTokens: 40 }
     runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: partition }),
-      event("thread.token-usage.updated", threadId, { usage: { ...partition, cachedInputTokens: 1, reasoningOutputTokens: 1 } }),
-      event("thread.token-usage.updated", threadId, { usage: { ...partition, cachedInputTokens: 3, reasoningOutputTokens: 2 } }),
-      event("thread.token-usage.updated", threadId, { usage: partition }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      usageSnapshot(partition),
+      usageSnapshot({ ...partition, cachedInputTokens: 1, reasoningOutputTokens: 1 }),
+      usageSnapshot({ ...partition, cachedInputTokens: 3, reasoningOutputTokens: 2 }),
+      usageSnapshot(partition),
+      { type: "terminal", outcome: "completed" },
     ])
     const result = await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
     if (!isRuntimeRecord(result) || !isRuntimeRecord(result.usageRecord) || !Array.isArray(result.usageRecord.calls) || !result.usageRecord.calls.every(isRuntimeRecord) || !isRuntimeRecord(result.usageRecord.usage)) throw new Error("Expected provider usage record")
@@ -4114,7 +4156,7 @@ cli_auth_credentials_store = "keyring"
 
   it("does not replace primary telemetry configuration during an auxiliary provider run", async () => {
     const threadId = "thread-auxiliary-configuration"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const runContext = context(threadId)
     await setAgentTelemetryConfiguration(runContext.context, {
       capabilities: [{ id: "support" }],
@@ -4137,11 +4179,11 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-provider-invocation-trace"
     const runId = "run-provider-invocation-trace"
     runtime(threadId, [
-      event("content.delta", threadId, { delta: "Inspecting", streamKind: "reasoning_text" }, { turnId: "turn-1" }),
-      event("item.started", threadId, { data: { command: "git status" }, itemType: "command_execution", title: "Shell" }, { itemId: "tool-1", turnId: "turn-1" }),
-      event("item.completed", threadId, { data: { output: "clean" }, itemType: "command_execution", status: "completed", title: "Shell" }, { itemId: "tool-1", turnId: "turn-1" }),
-      event("content.delta", threadId, { delta: "Done", streamKind: "assistant_text" }, { turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "reasoning", id: "reasoning_text:turn-1:0", text: "Inspecting" },
+      { type: "tool-start", id: "tool-1", name: "Shell", input: { command: "git status" }, output: { command: "git status" }, title: "git status" },
+      { type: "tool-end", id: "tool-1", name: "Shell", input: { output: "clean" }, output: { output: "clean" } },
+      { type: "text", id: "assistant_text:turn-1:0", text: "Done", phase: "final", messageId: "turn-1" },
+      { type: "terminal", outcome: "completed" },
     ])
     const invocations = defineAgentInvocations({
       content: "content",
@@ -4173,18 +4215,9 @@ cli_auth_credentials_store = "keyring"
   it("attributes provider tool activity from resolved Capability contributions", async () => {
     const threadId = "thread-provider-capability-trace"
     runtime(threadId, [
-      event("item.started", threadId, {
-        data: { input: { query: "orders" }, toolName: "mcp__airtable__search_records" },
-        itemType: "mcp_tool_call",
-        title: "MCP tool call",
-      }, { itemId: "mcp-1", turnId: "turn-1" }),
-      event("item.completed", threadId, {
-        data: { input: { query: "orders" }, result: { content: "12 records" }, toolName: "mcp__airtable__search_records" },
-        itemType: "mcp_tool_call",
-        status: "completed",
-        title: "MCP tool call",
-      }, { itemId: "mcp-1", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "tool-start", id: "mcp-1", name: "mcp__airtable__search_records", input: { query: "orders" }, output: { input: { query: "orders" }, toolName: "mcp__airtable__search_records" } },
+      { type: "tool-end", id: "mcp-1", name: "mcp__airtable__search_records", input: { query: "orders" }, output: { content: "12 records" } },
+      { type: "terminal", outcome: "completed" },
     ])
     const traceLog = createTraceEventLog({ content: "content" })
     const runContext = context(threadId, {
@@ -4212,25 +4245,25 @@ cli_auth_credentials_store = "keyring"
 
   it.each([
     {
-      events: (threadId: string) => [
-        event("item.started", threadId, { data: { command: "pnpm test" }, itemType: "command_execution", title: "Shell" }, { itemId: "tool-1", turnId: "turn-1" }),
-        event("content.delta", threadId, { delta: "failed output\n", streamKind: "command_output" }, { itemId: "tool-1", turnId: "turn-1" }),
-        event("item.completed", threadId, { detail: "Command failed", itemType: "command_execution", status: "failed", title: "Shell" }, { itemId: "tool-1", turnId: "turn-1" }),
-        event("turn.completed", threadId, { errorMessage: "Command failed", state: "failed" }, { turnId: "turn-1" }),
+      events: () => [
+        { type: "tool-start", id: "tool-1", name: "Shell", input: { command: "pnpm test" }, output: { command: "pnpm test" }, title: "pnpm test" },
+        { type: "data", kind: "content.delta", id: "tool-1", value: { delta: "failed output\n", streamKind: "command_output" } },
+        { type: "tool-end", id: "tool-1", name: "Shell", error: "Command failed", output: "Command failed" },
+        { type: "terminal", outcome: "failed", reason: "Command failed" },
       ],
       name: "failed",
     },
     {
-      events: (threadId: string) => [
-        event("item.started", threadId, { data: { command: "pnpm test --watch" }, itemType: "command_execution", title: "Shell" }, { itemId: "tool-1", turnId: "turn-1" }),
-        event("content.delta", threadId, { delta: "watch output\n", streamKind: "command_output" }, { itemId: "tool-1", turnId: "turn-1" }),
-        event("turn.aborted", threadId, { reason: "cancelled" }, { turnId: "turn-1" }),
+      events: () => [
+        { type: "tool-start", id: "tool-1", name: "Shell", input: { command: "pnpm test --watch" }, output: { command: "pnpm test --watch" }, title: "pnpm test --watch" },
+        { type: "data", kind: "content.delta", id: "tool-1", value: { delta: "watch output\n", streamKind: "command_output" } },
+        { type: "terminal", outcome: "aborted", reason: "cancelled" },
       ],
       name: "aborted",
     },
   ])("keeps command output correlated when a Provider turn is $name", async ({ events }) => {
     const threadId = `thread-command-${crypto.randomUUID()}`
-    runtime(threadId, events(threadId))
+    runtime(threadId, events())
     const traceLog = createTraceEventLog({ content: "content" })
     const runContext = context(threadId)
 
@@ -4251,9 +4284,9 @@ cli_auth_credentials_store = "keyring"
   it("preserves failed and cancelled Provider task outcomes in traces", async () => {
     const threadId = "thread-task-outcomes"
     runtime(threadId, [
-      event("task.completed", threadId, { status: "failed", summary: "subagent failed", taskId: "task-1" }, { turnId: "turn-1" }),
-      event("task.completed", threadId, { status: "stopped", taskId: "task-2" }, { turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "task", kind: "task.completed", id: "task-1", value: { status: "failed", summary: "subagent failed", taskId: "task-1" } },
+      { type: "task", kind: "task.completed", id: "task-2", value: { status: "stopped", taskId: "task-2" } },
+      { type: "terminal", outcome: "completed" },
     ])
     const traceLog = createTraceEventLog({ content: "content" })
     const runContext = context(threadId)
@@ -4281,20 +4314,20 @@ cli_auth_credentials_store = "keyring"
   it("continues a thread with the previous provider cursor", async () => {
     const threadId = "thread-resume"
     const first = runtime(threadId, [
-      event("content.delta", threadId, { delta: "one", streamKind: "assistant_text" }, { turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "text", id: "assistant_text:turn-1:0", text: "one", phase: "final", messageId: "turn-1" },
+      { type: "terminal", outcome: "completed" },
     ], { resumeCursor: "session-1", turnResumeCursor: "turn-1-cursor" })
     const second = runtime(threadId, [
-      event("content.delta", threadId, { delta: "two", streamKind: "assistant_text" }, { turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "text", id: "assistant_text:turn-1:0", text: "two", phase: "final", messageId: "turn-1" },
+      { type: "terminal", outcome: "completed" },
     ])
     const adapter = createProviderAgentAdapter({ model: "gpt-5.6-codex", provider: "codex" })
 
     await expect(adapter.generate(context(threadId) as never)).resolves.toMatchObject({ text: "one" })
     await expect(adapter.generate(context(threadId, { input: { prompt: "continue" }, prompt: "continue" }) as never)).resolves.toMatchObject({ text: "two" })
 
-    expect(first.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: "hello", threadId }))
-    expect(second.startSession).toHaveBeenCalledWith(expect.objectContaining({ model: "gpt-5.6-codex", resumeCursor: "turn-1-cursor", threadId }))
+    expect(first.start).toHaveBeenCalledWith(expect.objectContaining({ text: "hello" }))
+    expect(second.open).toHaveBeenCalledWith(expect.objectContaining({ model: "gpt-5.6-codex", cursor: "turn-1-cursor", threadId }))
   })
 
   it("rejects bundled Skills before starting Gemini", async () => {
@@ -4322,9 +4355,9 @@ cli_auth_credentials_store = "keyring"
     process.env[homeEnv] = userHome
     let home = ""
     let homeFiles: Record<string, string> = {}
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() {
-        home = createProviderRuntime.mock.lastCall?.[0].environment?.[homeEnv] ?? ""
+        home = connectHarness.mock.lastCall?.[0].environment?.[homeEnv] ?? ""
         const entries = await readdir(home, { recursive: true, withFileTypes: true })
         homeFiles = Object.fromEntries(await Promise.all(entries.filter(entry => entry.isFile()).map(async entry => {
           const path = join(entry.parentPath, entry.name)
@@ -4355,17 +4388,35 @@ cli_auth_credentials_store = "keyring"
     await expect(access(home)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
+  it("forwards the Google key and a private Antigravity Home to the launch wrapper", async () => {
+    const threadId = "thread-antigravity-launch"
+    const launch = vi.fn(() => ({ command: "/bin/agy" }))
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    const gateway = google({ apiKey: "google-key" })
+    const adapter = createProviderAgentAdapter({ gateway, launch, permissions: "allow-all", provider: "antigravity" })
+    await adapter.generate(context(threadId) as never)
+    const homeEnv = process.platform === "win32" ? "USERPROFILE" : "HOME"
+    const home = connectHarness.mock.lastCall?.[0].environment?.[homeEnv]
+    expect(home).toMatch(/gateway-home$/)
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({
+      environment: expect.objectContaining({ GEMINI_API_KEY: "google-key", [homeEnv]: home }),
+      requiredEnvironment: expect.arrayContaining(["GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", homeEnv]),
+    }))
+    await expect(access(home!)).rejects.toMatchObject({ code: "ENOENT" })
+  })
+
   it.each(["pi", "gemini", "kimi", "antigravity"] as const)("replays a %s gateway thread after disposing its gateway home", async (provider) => {
     const threadId = `thread-${provider}-gateway`
     runtime(threadId, [
-      event("content.delta", threadId, { delta: "one", streamKind: "assistant_text" }, { turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "text", id: "assistant_text:turn-1:0", text: "one", phase: "final", messageId: "turn-1" },
+      { type: "terminal", outcome: "completed" },
     ], { resumeCursor: "deleted-session", turnResumeCursor: "deleted-session" })
     const second = runtime(threadId, [
-      event("content.delta", threadId, { delta: "two", streamKind: "assistant_text" }, { turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "text", id: "assistant_text:turn-1:0", text: "two", phase: "final", messageId: "turn-1" },
+      { type: "terminal", outcome: "completed" },
     ])
-    const adapter = createProviderAgentAdapter({ gateway: cliproxy({ url: "https://proxy.example", apiKey: "proxy-key" }), model: "test-model", permissions: "allow-all", provider })
+    const gateway = provider === "antigravity" ? google({ apiKey: "google-key" }) : cliproxy({ url: "https://proxy.example", apiKey: "proxy-key" })
+    const adapter = createProviderAgentAdapter({ gateway, model: "test-model", permissions: "allow-all", provider })
     await expect(adapter.generate(context(threadId) as never)).resolves.toMatchObject({ text: "one" })
     await expect(adapter.generate(context(threadId, {
       messages: [
@@ -4375,9 +4426,9 @@ cli_auth_credentials_store = "keyring"
       ],
       prompt: "continue",
     }) as never)).resolves.toMatchObject({ text: "two" })
-    expect(second.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
-    expect(second.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
-      input: '<message role="user">\nhello\n</message>\n<message role="assistant">\none\n</message>\n<message role="user">\ncontinue\n</message>',
+    expect(second.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
+    expect(second.start).toHaveBeenCalledWith(expect.objectContaining({
+      text: '<message role="user">\nhello\n</message>\n<message role="assistant">\none\n</message>\n<message role="user">\ncontinue\n</message>',
     }))
   })
 
@@ -4387,15 +4438,14 @@ cli_auth_credentials_store = "keyring"
     { name: "an opaque cursor", started: undefined, resumed: true },
   ])("chooses the prompt and usage from the resumed provider thread ($name)", async ({ started, resumed }) => {
     const threadId = `thread-resume-check-${started ?? "opaque"}`
-    const cursor = (nativeId: string) => ({ providerThread: { id: `provider-${nativeId}`, nativeThreadRef: { driver: codexDriver(), nativeId, strength: "strong" } }, version: 2 })
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-      turnResumeCursor: started === undefined ? "opaque-cursor" : cursor("native-a"),
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
+      turnResumeCursor: started === undefined ? "opaque-cursor" : "native-a",
     })
     const raw = { totalProcessedTokens: 100 }
     const second = runtime(threadId, [
-      event("thread.token-usage.updated", threadId, { usage: raw }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
-    ], { resumeCursor: started === undefined ? "opaque-cursor" : cursor(started) })
+      usageSnapshot(raw),
+      { type: "terminal", outcome: "completed" },
+    ], { resumeCursor: started === undefined ? "opaque-cursor" : started })
     const adapter = createProviderAgentAdapter({ model: "gpt-6-astra", provider: "codex" })
     const traceLog = createTraceEventLog({ content: "content" })
 
@@ -4410,11 +4460,11 @@ cli_auth_credentials_store = "keyring"
     })
     const result = await adapter.generate({ ...secondContext, runtime: { ...secondContext.runtime, traceLog } } as never)
 
-    expect(second.startSession).toHaveBeenCalledWith(expect.objectContaining({
-      resumeCursor: started === undefined ? "opaque-cursor" : cursor("native-a"),
+    expect(second.open).toHaveBeenCalledWith(expect.objectContaining({
+      cursor: started === undefined ? "opaque-cursor" : "native-a",
     }))
-    expect(second.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
-      input: resumed
+    expect(second.start).toHaveBeenCalledWith(expect.objectContaining({
+      text: resumed
         ? "continue"
         : '<message role="user">\nhello\n</message>\n<message role="assistant">\nfirst answer\n</message>\n<message role="user">\ncontinue\n</message>',
     }))
@@ -4429,10 +4479,10 @@ cli_auth_credentials_store = "keyring"
 
   it("replays message history instead of resuming an ephemeral credential Home", async () => {
     const threadId = "thread-private-credentials-resume"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       turnResumeCursor: "deleted-home-cursor",
     })
-    const second = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const second = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const fetchHistoricalImage = vi.fn(async () => new Uint8Array([1, 2, 3]))
     const fetchLaterHistoricalImage = vi.fn(async () => new Uint8Array([4, 5, 6]))
     const adapter = createProviderAgentAdapter({ credentials: () => "{}", provider: "codex" })
@@ -4450,14 +4500,13 @@ cli_auth_credentials_store = "keyring"
       prompt: "continue",
     }) as never)
 
-    expect(second.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
+    expect(second.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
     expect(fetchHistoricalImage).toHaveBeenCalledOnce()
     expect(fetchLaterHistoricalImage).toHaveBeenCalledOnce()
-    expect(second.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
-      input: '<message role="user">\nhello\n{"mediaType":"image/png","name":"diagram.png","type":"image"}\n</message>\n<message role="assistant">\n{"input":{"path":"notes.txt"},"toolCallId":"call-1","toolName":"read_file","type":"tool-call"}\n</message>\n<message role="tool">\n{"output":{"text":"first answer"},"toolCallId":"call-1","toolName":"read_file","type":"tool-result"}\n</message>\n<message role="assistant">\n{"context":"kept"}\nhttps://example.com/notes\n</message>\n<message role="user">\n{"mediaType":"image/jpeg","name":"second.jpg","type":"image"}\n</message>\n<message role="user">\ncontinue\n</message>',
-      threadId,
+    expect(second.start).toHaveBeenCalledWith(expect.objectContaining({
+      text: '<message role="user">\nhello\n{"mediaType":"image/png","name":"diagram.png","type":"image"}\n</message>\n<message role="assistant">\n{"input":{"path":"notes.txt"},"toolCallId":"call-1","toolName":"read_file","type":"tool-call"}\n</message>\n<message role="tool">\n{"output":{"text":"first answer"},"toolCallId":"call-1","toolName":"read_file","type":"tool-result"}\n</message>\n<message role="assistant">\n{"context":"kept"}\nhttps://example.com/notes\n</message>\n<message role="user">\n{"mediaType":"image/jpeg","name":"second.jpg","type":"image"}\n</message>\n<message role="user">\ncontinue\n</message>',
     }))
-    expect(second.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+    expect(second.start).toHaveBeenCalledWith(expect.objectContaining({
       attachments: [
         expect.objectContaining({ mimeType: "image/png", name: "diagram.png", sizeBytes: 3 }),
         expect.objectContaining({ mimeType: "image/jpeg", name: "second.jpg", sizeBytes: 3 }),
@@ -4469,58 +4518,57 @@ cli_auth_credentials_store = "keyring"
   it("clears a provider cursor when the invocation fails", async () => {
     const threadId = "thread-failed-resume"
     const path = `.vitehub/${threadId}-${crypto.randomUUID()}.sqlite`
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       turnResumeCursor: "successful-cursor",
     })
-    runtime(threadId, [event("turn.completed", threadId, { errorMessage: "provider failed", state: "failed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "failed", reason: "provider failed" }], {
       turnResumeCursor: "failed-cursor",
     })
-    const recovered = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const recovered = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
 
     await adapter.generate(context(threadId) as never)
-    const sessionStore = lastProviderSessionStore()
-    expect(await sessionStore.get(threadId)).toBe("successful-cursor")
+    const sessionStore = await lastDurableProviderSessionStore()
+    const storedKey = sessionStore.set.mock.calls[0]![0]
+    expect(await sessionStore.get(storedKey)).toMatchObject({ value: "successful-cursor" })
     await expect(adapter.generate(context(threadId) as never)).rejects.toThrow("provider failed")
-    expect(await sessionStore.get(threadId)).toBeUndefined()
+    expect(await sessionStore.get(storedKey)).toBeUndefined()
     await adapter.generate(context(threadId) as never)
 
-    expect(recovered.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
+    expect(recovered.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
   })
 
   it("keeps a failed provider session invalid after durable deletion rejects", async () => {
     const threadId = "thread-failed-delete-retry"
     const path = `.vitehub/${threadId}-${crypto.randomUUID()}.sqlite`
     const persistedThreadId = JSON.stringify(["unknown", "user", "invoker", threadId])
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       turnResumeCursor: "successful-cursor",
     })
-    runtime(threadId, [event("turn.completed", threadId, { errorMessage: "provider failed", state: "failed" }, { turnId: "turn-1" })])
-    const recovered = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "failed", reason: "provider failed" }])
+    const recovered = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
 
     await adapter.generate(context(threadId) as never)
     const durableStore = await lastDurableProviderSessionStore()
-    durableStore.delete
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error("durable deletion failed"))
+    durableStore.delete.mockRejectedValueOnce(new Error("durable deletion failed"))
 
     await expect(adapter.generate(context(threadId) as never)).rejects.toThrow("provider failed")
-    const restartedStore = await createSqliteProviderRuntimeSessionStore(resolve(path))
+    const restartedStore = await openProviderSessionDatabase(resolve(path))
     expect(await restartedStore.get(persistedThreadId)).toEqual({ __vitehubProviderSessionCursor: "invalidated" })
     vi.resetModules()
     const { createProviderAgentAdapter: createRestartedProviderAgentAdapter } = await import("../src/provider-agent.ts")
     await createRestartedProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context(threadId) as never)
 
     expect(await restartedStore.get(persistedThreadId)).toBeUndefined()
-    expect(recovered.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
+    expect(recovered.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
   })
 
   it("partitions provider cursors by the resolved Chat Session", async () => {
     const threadId = "thread-chat-sessions"
-    const first = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { turnResumeCursor: "session-a-cursor" })
-    const second = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { turnResumeCursor: "session-b-cursor" })
-    const resumed = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const first = runtime(threadId, [{ type: "terminal", outcome: "completed" }], { turnResumeCursor: "session-a-cursor" })
+    const second = runtime(threadId, [{ type: "terminal", outcome: "completed" }], { turnResumeCursor: "session-b-cursor" })
+    const resumed = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const sessionContext = (sessionId: string) => {
       const value = context(threadId)
@@ -4532,58 +4580,58 @@ cli_auth_credentials_store = "keyring"
     await adapter.generate(sessionContext("b") as never)
     await adapter.generate(sessionContext("a") as never)
 
-    expect(first.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
-    expect(second.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
-    expect(resumed.startSession).toHaveBeenCalledWith(expect.objectContaining({ resumeCursor: "session-a-cursor" }))
+    expect(first.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
+    expect(second.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
+    expect(resumed.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "session-a-cursor" }))
   })
 
   it("partitions provider cursors by invoker kind", async () => {
     const threadId = "thread-invoker-kind"
-    const first = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { turnResumeCursor: "user-cursor" })
-    const second = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const first = runtime(threadId, [{ type: "terminal", outcome: "completed" }], { turnResumeCursor: "user-cursor" })
+    const second = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
     await adapter.generate(context(threadId, { invoker: { id: "shared", kind: "user" } }) as never)
     await adapter.generate(context(threadId, { invoker: { id: "shared", kind: "service" } }) as never)
 
-    expect(first.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
-    expect(second.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
+    expect(first.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
+    expect(second.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
   })
 
   it("serializes concurrent invocations of the same provider thread", async () => {
     const threadId = "thread-concurrent"
     let releaseFirst!: () => void
-    const first = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    const first = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       beforeEvent: () => new Promise<void>(resolve => releaseFirst = resolve),
       turnResumeCursor: "first-cursor",
     })
-    const second = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const second = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
     const firstResult = adapter.generate(context(threadId) as never)
-    await vi.waitFor(() => expect(first.sendTurn).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(first.start).toHaveBeenCalledOnce())
     const secondResult = adapter.generate(context(threadId) as never)
     await new Promise(resolve => setTimeout(resolve, 25))
-    expect(second.startSession).not.toHaveBeenCalled()
+    expect(second.open).not.toHaveBeenCalled()
     releaseFirst()
 
     await expect(Promise.all([firstResult, secondResult])).resolves.toHaveLength(2)
-    expect(second.startSession).toHaveBeenCalledWith(expect.objectContaining({ resumeCursor: "first-cursor" }))
+    expect(second.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "first-cursor" }))
   })
 
   it("aborts while waiting for the same provider thread", async () => {
     const threadId = "thread-concurrent-abort"
     let releaseFirst!: () => void
-    const first = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    const first = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       beforeEvent: () => new Promise<void>(resolve => releaseFirst = resolve),
     })
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const firstResult = adapter.generate(context(threadId) as never)
-    await vi.waitFor(() => expect(first.sendTurn).toHaveBeenCalledOnce())
-    const runtimeCount = createProviderRuntime.mock.calls.length
+    await vi.waitFor(() => expect(first.start).toHaveBeenCalledOnce())
+    const runtimeCount = connectHarness.mock.calls.length
 
     await expect(adapter.generate(context(threadId, { input: { prompt: "queued", timeout: 10 } }) as never)).rejects.toThrow()
-    expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCount)
+    expect(connectHarness).toHaveBeenCalledTimes(runtimeCount)
     releaseFirst()
     await expect(firstResult).resolves.toBeDefined()
   })
@@ -4603,7 +4651,7 @@ cli_auth_credentials_store = "keyring"
 
   it("materializes application-resolved image attachments for the provider", async () => {
     const threadId = "thread-attachment-url"
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const fetchData = vi.fn(async () => new Uint8Array([1, 2, 3]))
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
@@ -4612,7 +4660,7 @@ cli_auth_credentials_store = "keyring"
     }) as never)
 
     expect(fetchData).toHaveBeenCalledOnce()
-    expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+    expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({
       attachments: [expect.objectContaining({ mimeType: "image/png", sizeBytes: 3, type: "image" })],
     }))
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
@@ -4620,7 +4668,7 @@ cli_auth_credentials_store = "keyring"
 
   it("sends chat history images to a new provider thread after the current ones", async () => {
     const threadId = "thread-attachment-history"
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const fetchScreenshot = vi.fn(async () => new Uint8Array([1, 2, 3]))
     const fetchExpired = vi.fn(async () => { throw new Error("403 Forbidden") })
     const fetchTooLarge = vi.fn(async () => new Uint8Array(8))
@@ -4640,7 +4688,7 @@ cli_auth_credentials_store = "keyring"
 
     expect(fetchExpired).toHaveBeenCalledOnce()
     expect(fetchTooLarge).toHaveBeenCalledOnce()
-    expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+    expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({
       attachments: [
         expect.objectContaining({ name: "screenshot.png", sizeBytes: 3 }),
         expect.objectContaining({ name: "current.png", sizeBytes: 2 }),
@@ -4651,7 +4699,7 @@ cli_auth_credentials_store = "keyring"
 
   it("records which images reached the provider and why the others were left out", async () => {
     const threadId = "thread-attachment-report"
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const adapter = createProviderAgentAdapter({ execution: { attachments: { maxBytes: 6 } }, provider: "codex" })
     const traceLog = createTraceEventLog({ content: "content" })
     const base = context(threadId)
@@ -4700,7 +4748,7 @@ cli_auth_credentials_store = "keyring"
       ],
       "input.attachments.skippedCount": 4,
     })
-    expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+    expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({
       attachments: [expect.objectContaining({ name: "screenshot.png" }), expect.objectContaining({ name: "current.png" })],
     }))
     await rm(directory as string, { force: true, recursive: true })
@@ -4708,7 +4756,7 @@ cli_auth_credentials_store = "keyring"
 
   it.each(["claude-code", "codex"] as const)("handles an older unsupported image on a new %s thread", async (driver) => {
     const threadId = `thread-unsupported-history-${driver}`
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const adapter = createProviderAgentAdapter({ provider: driver })
     const base = context(threadId)
     const fetchData = vi.fn(async () => new Uint8Array([1, 2]))
@@ -4724,17 +4772,17 @@ cli_auth_credentials_store = "keyring"
 
     if (driver === "claude-code") {
       expect(fetchData).not.toHaveBeenCalled()
-      expect(provider.sendTurn).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
+      expect(provider.start).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
     } else {
       expect(fetchData).toHaveBeenCalledOnce()
-      expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ attachments: [expect.objectContaining({ mimeType: "image/bmp", name: "old.bmp" })] }))
+      expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({ attachments: [expect.objectContaining({ mimeType: "image/bmp", name: "old.bmp" })] }))
     }
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it.each(["claude-code", "codex"] as const)("sends a Teams image declared as image/* with the type its bytes name on %s", async (driver) => {
     const threadId = `thread-image-wildcard-${driver}`
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const adapter = createProviderAgentAdapter({ provider: driver })
     const traceLog = createTraceEventLog({ content: "content" })
     const base = context(threadId)
@@ -4757,7 +4805,7 @@ cli_auth_credentials_store = "keyring"
       ],
       "input.attachments.skipped": [],
     })
-    expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+    expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({
       attachments: [expect.objectContaining({ mimeType: "image/jpeg", name: "earlier" }), expect.objectContaining({ mimeType: "image/png", name: "pasted" })],
     }))
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
@@ -4765,7 +4813,7 @@ cli_auth_credentials_store = "keyring"
 
   it("leaves out a current image that Claude Code cannot read instead of failing the turn", async () => {
     const threadId = "thread-image-unreadable-claude"
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const adapter = createProviderAgentAdapter({ provider: "claude-code" })
     const traceLog = createTraceEventLog({ content: "content" })
     const base = context(threadId)
@@ -4780,13 +4828,13 @@ cli_auth_credentials_store = "keyring"
       "input.attachments.sent": [],
       "input.attachments.skipped": [{ bytes: 2, mediaType: "image/*", messageId: "m-1", name: "unknown", origin: "current", partId: "attachment-1", reason: "not-inline" }],
     })
-    expect(provider.sendTurn).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
+    expect(provider.start).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it("records an image type that the provider runtime does not send as image input", async () => {
     const threadId = "thread-attachment-report-heic"
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const traceLog = createTraceEventLog({ content: "content" })
     const base = context(threadId)
@@ -4801,7 +4849,7 @@ cli_auth_credentials_store = "keyring"
       "input.attachments.sent": [],
       "input.attachments.skipped": [{ bytes: 2, mediaType: "image/heic", messageId: "m-1", name: "photo.heic", origin: "current", partId: "attachment-1", reason: "not-inline" }],
     })
-    expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ attachments: [expect.objectContaining({ mimeType: "image/heic", name: "photo.heic" })] }))
+    expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({ attachments: [expect.objectContaining({ mimeType: "image/heic", name: "photo.heic" })] }))
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
@@ -4848,14 +4896,14 @@ cli_auth_credentials_store = "keyring"
     controller.abort("cancelled")
 
     await expect(result).rejects.toBe("cancelled")
-    expect(provider.interruptTurn).toHaveBeenCalledWith(threadId, "turn-1")
+    expect(provider.interrupt).toHaveBeenCalledOnce()
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it("leaves earlier images out of a resumed provider thread", async () => {
     const threadId = "thread-attachment-history-resumed"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { turnResumeCursor: "opaque-history-cursor" })
-    const second = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], { turnResumeCursor: "opaque-history-cursor" })
+    const second = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const fetchEarlier = vi.fn(async () => new Uint8Array([1]))
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
@@ -4869,16 +4917,16 @@ cli_auth_credentials_store = "keyring"
       prompt: "continue",
     }) as never)
 
-    expect(second.startSession).toHaveBeenCalledWith(expect.objectContaining({ resumeCursor: "opaque-history-cursor" }))
+    expect(second.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "opaque-history-cursor" }))
     expect(fetchEarlier).not.toHaveBeenCalled()
-    expect(second.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: "continue" }))
-    expect(second.sendTurn).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
+    expect(second.start).toHaveBeenCalledWith(expect.objectContaining({ text: "continue" }))
+    expect(second.start).toHaveBeenCalledWith(expect.not.objectContaining({ attachments: expect.anything() }))
   })
 
   it.each(["codex", "claude-code"] as const)("sends coalesced input images to a resumed %s thread", async (provider) => {
     const threadId = `thread-attachment-coalesced-${provider}`
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { turnResumeCursor: "coalesced-cursor" })
-    const second = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], { turnResumeCursor: "coalesced-cursor" })
+    const second = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const fetchEarlier = vi.fn(async () => new Uint8Array([0]))
     const fetchQueued = vi.fn(async () => new Uint8Array([1, 2]))
     const adapter = createProviderAgentAdapter({ execution: { attachments: { maxBytes: 3 } }, provider })
@@ -4893,15 +4941,15 @@ cli_auth_credentials_store = "keyring"
       runtime: { ...context(threadId).runtime, run: { messageId: "current", runId: `run-${threadId}`, threadId } },
     }) as never)
 
-    expect(second.startSession).toHaveBeenCalledWith(expect.objectContaining({ resumeCursor: "coalesced-cursor" }))
+    expect(second.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "coalesced-cursor" }))
     expect(fetchEarlier).not.toHaveBeenCalled()
     expect(fetchQueued).toHaveBeenCalledOnce()
-    expect(second.sendTurn).toHaveBeenCalledWith(expect.objectContaining({
+    expect(second.start).toHaveBeenCalledWith(expect.objectContaining({
       attachments: [
         expect.objectContaining({ name: "queued.png", sizeBytes: 2 }),
         expect.objectContaining({ name: "current.png", sizeBytes: 1 }),
       ],
-      input: "<message role=\"user\">\ninspect this screenshot\n</message>\n<message role=\"user\">\ncompare it with this one\n</message>",
+      text: "<message role=\"user\">\ninspect this screenshot\n</message>\n<message role=\"user\">\ncompare it with this one\n</message>",
     }))
     await rm(second.attachmentsDirectory as string, { force: true, recursive: true })
   })
@@ -4918,7 +4966,7 @@ cli_auth_credentials_store = "keyring"
 
   it("accepts an image-only provider turn", async () => {
     const threadId = "thread-attachment-only"
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
 
     await adapter.generate(context(threadId, {
@@ -4927,14 +4975,14 @@ cli_auth_credentials_store = "keyring"
       prompt: undefined,
     }) as never)
 
-    expect(provider.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: "Inspect the attached image." }))
+    expect(provider.start).toHaveBeenCalledWith(expect.objectContaining({ text: "Inspect the attached image." }))
     await rm(provider.attachmentsDirectory as string, { force: true, recursive: true })
   })
 
   it("does not replay historical approval and input responses on a resumed turn", async () => {
     const threadId = "thread-input-history"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { turnResumeCursor: "resume-input" })
-    const resumed = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], { turnResumeCursor: "resume-input" })
+    const resumed = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const adapter = createProviderAgentAdapter({ provider: "claude-code" })
     await adapter.generate(context(threadId) as never)
     const messages = [{
@@ -4950,9 +4998,9 @@ cli_auth_credentials_store = "keyring"
 
     await adapter.generate(context(threadId, { input: { prompt: "continue" }, messages, prompt: "continue" }) as never)
 
-    expect(resumed.respondToRequest).not.toHaveBeenCalled()
-    expect(resumed.respondToUserInput).not.toHaveBeenCalled()
-    expect(resumed.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: "continue", threadId }))
+    expect(resumed.respond).not.toHaveBeenCalled()
+    expect(resumed.respond).not.toHaveBeenCalled()
+    expect(resumed.start).toHaveBeenCalledWith(expect.objectContaining({ text: "continue" }))
   })
 
   it("routes live approval and provider input responses and text-only steering", async () => {
@@ -4966,9 +5014,9 @@ cli_auth_credentials_store = "keyring"
       requestsReady = resolve
     })
     const provider = runtime(threadId, [
-      event("request.opened", threadId, { args: { command: "git status" }, requestType: "command" }, { requestId: "approval-1", turnId: "turn-1" }),
-      event("user-input.requested", threadId, { questions: [{ id: "scope" }] }, { requestId: "input-1", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "approval", id: "approval-1", name: "command", input: { command: "git status" } },
+      { type: "input", id: "input-1", questions: [{ id: "scope" }] },
+      { type: "terminal", outcome: "completed" },
     ], {
       async beforeEvent(index) {
         if (index !== 2) return
@@ -4976,7 +5024,7 @@ cli_auth_credentials_store = "keyring"
         await response
       },
     })
-    provider.respondToUserInput.mockImplementation(async () => {
+    provider.respond.mockImplementationOnce(async () => undefined).mockImplementationOnce(async () => {
       release()
       return undefined
     })
@@ -4992,16 +5040,16 @@ cli_auth_credentials_store = "keyring"
     const message = { id: "steering", role: "user" as const, parts: [{ type: "text" as const, text: "new direction" }] }
     for (const input of [{ message }, { messages: [message] }, { prompt: [message] }]) {
       await expect(sendAgentInvocationInput(invocationId, input, { mode: "steer" })).resolves.toBe("accepted")
-      expect(provider.sendTurn).toHaveBeenLastCalledWith({ threadId, input: "new direction" })
+      expect(provider.steer).toHaveBeenLastCalledWith("new direction")
     }
     await expect(sendAgentInvocationInput(invocationId, { messages: [message, message] }, { mode: "steer" })).resolves.toBe("accepted")
-    expect(provider.sendTurn).toHaveBeenLastCalledWith({ threadId, input: "new direction\n\nnew direction" })
-    const calls = provider.sendTurn.mock.calls.length
+    expect(provider.steer).toHaveBeenLastCalledWith("new direction\n\nnew direction")
+    const calls = provider.steer.mock.calls.length
     await expect(sendAgentInvocationInput(invocationId, { messages: [{ ...message, parts: [...message.parts, { type: "data", data: "private" }] }] }, { mode: "steer" })).resolves.toBe("unsupported")
-    expect(provider.sendTurn).toHaveBeenCalledTimes(calls)
-    provider.sendTurn.mockResolvedValueOnce({ resumeCursor: undefined, threadId, turnId: "successor" })
+    expect(provider.steer).toHaveBeenCalledTimes(calls)
+    provider.steer.mockResolvedValueOnce("unsupported")
     await expect(sendAgentInvocationInput(invocationId, { prompt: "rejected successor" }, { mode: "steer" })).resolves.toBe("unsupported")
-    expect(provider.interruptTurn).toHaveBeenCalledWith(threadId, "successor")
+    expect(provider.start).toHaveBeenCalledOnce()
     await expect(sendAgentInvocationInput(invocationId, {
       messages: [{
         id: "response-1",
@@ -5018,14 +5066,14 @@ cli_auth_credentials_store = "keyring"
       expect.objectContaining({ data: { kind: "input.steered", value: { mode: "steer" } }, type: "data-agent-event" }),
     ]))
     expect(JSON.stringify(await result)).not.toContain("rejected successor")
-    expect(provider.respondToRequest).toHaveBeenCalledWith(threadId, "approval-1", "accept")
-    expect(provider.respondToUserInput).toHaveBeenCalledWith(threadId, "input-1", { scope: "workspace" })
+    expect(provider.respond).toHaveBeenCalledWith("approval-1", { approved: true })
+    expect(provider.respond).toHaveBeenCalledWith("input-1", { answers: { scope: "workspace" } })
   })
 
   async function activeCodexTurn(threadId: string) {
     let finish!: () => void
     const finishing = new Promise<void>(resolve => { finish = resolve })
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { beforeEvent: () => finishing })
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], { beforeEvent: () => finishing })
     const invocationId = `run-${threadId}`
     const runContext = context(threadId)
     runContext.runtime = withAgentInvocationResponseOwner(runContext.runtime, invocationId)
@@ -5049,13 +5097,13 @@ cli_auth_credentials_store = "keyring"
 
     await expect(sendAgentInvocationInput(turn.invocationId, { message: chatFollowUp, messages: [chatFollowUp] }, { mode: "steer" })).resolves.toBe("accepted")
 
-    expect(turn.provider.sendTurn).toHaveBeenLastCalledWith({ input: `${chatHeader}\nsteer with the gergo message`, threadId: "thread-chat-header-steering" })
+    expect(turn.provider.steer).toHaveBeenLastCalledWith(`${chatHeader}\nsteer with the gergo message`)
     await turn.end()
   })
 
   it("does not steer a chat message with an attachment or without text, and says why", async () => {
     const turn = await activeCodexTurn("thread-chat-steering-reasons")
-    const calls = turn.provider.sendTurn.mock.calls.length
+    const calls = turn.provider.steer.mock.calls.length
     const withImage = { ...chatFollowUp, parts: [...chatFollowUp.parts, { data: new Uint8Array([1]), mediaType: "image/png", type: "image" as const }] }
     const headerOnly = { ...chatFollowUp, parts: [chatFollowUp.parts[0]!] }
 
@@ -5064,7 +5112,7 @@ cli_auth_credentials_store = "keyring"
     await expect(sendAgentInvocationInputResult(turn.invocationId, { message: headerOnly, messages: [headerOnly] }, { mode: "steer" }))
       .resolves.toEqual({ outcome: "unsupported", reason: "empty" })
 
-    expect(turn.provider.sendTurn).toHaveBeenCalledTimes(calls)
+    expect(turn.provider.steer).toHaveBeenCalledTimes(calls)
     await turn.end()
   })
 
@@ -5074,7 +5122,7 @@ cli_auth_credentials_store = "keyring"
     const pending = new Promise<void>(resolve => { release = resolve })
     let finish!: () => void
     const finishing = new Promise<void>(resolve => { finish = resolve })
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       onSendTurn: () => pending,
       beforeEvent: () => finishing,
     })
@@ -5082,10 +5130,10 @@ cli_auth_credentials_store = "keyring"
     const runContext = context(threadId)
     runContext.runtime = withAgentInvocationResponseOwner(runContext.runtime, invocationId)
     const result = collect(await createProviderAgentAdapter({ provider: "codex" }).stream!(runContext as never))
-    await vi.waitFor(() => expect(provider.sendTurn).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(provider.start).toHaveBeenCalledOnce())
     expect(agentInvocationInputSupport(invocationId)).toEqual({ respond: true, steer: false })
     await expect(sendAgentInvocationInput(invocationId, { prompt: "too soon" }, { mode: "steer" })).resolves.toBe("unsupported")
-    expect(provider.sendTurn).toHaveBeenCalledOnce()
+    expect(provider.start).toHaveBeenCalledOnce()
     release()
     await vi.waitFor(() => expect(agentInvocationInputSupport(invocationId)).toEqual({ respond: true, steer: true }))
     finish()
@@ -5096,7 +5144,7 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-pending-steering-drain"
     let finish!: () => void
     const finishing = new Promise<void>(resolve => { finish = resolve })
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { beforeEvent: () => finishing })
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], { beforeEvent: () => finishing })
     const invocationId = `run-${threadId}`
     const runContext = context(threadId)
     runContext.runtime = withAgentInvocationResponseOwner(runContext.runtime, invocationId)
@@ -5104,9 +5152,9 @@ cli_auth_credentials_store = "keyring"
     await vi.waitFor(() => expect(agentInvocationInputSupport(invocationId)).toEqual({ respond: true, steer: true }))
     let release!: () => void
     const pending = new Promise<void>(resolve => { release = resolve })
-    provider.sendTurn.mockImplementationOnce(async () => {
+    provider.steer.mockImplementationOnce(async () => {
       await pending
-      return { resumeCursor: undefined, threadId, turnId: "turn-1" }
+      return "accepted"
     })
     const steering = sendAgentInvocationInput(invocationId, { prompt: "pending direction" }, { mode: "steer" })
     finish()
@@ -5145,7 +5193,7 @@ cli_auth_credentials_store = "keyring"
 
     await vi.waitFor(() => expect(agentInvocationInputSupport(invocationId)).toEqual({ respond: true, steer: true }))
     const auxiliaryThreadId = "thread-auxiliary-input"
-    runtime(auxiliaryThreadId, [event("turn.completed", auxiliaryThreadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(auxiliaryThreadId, [{ type: "terminal", outcome: "completed" }])
     const auxiliaryContext = context(auxiliaryThreadId)
     auxiliaryContext.runtime.run.runId = invocationId
     await adapter.generate(markAuxiliaryMessageChannelInstructionContext(auxiliaryContext) as never)
@@ -5153,40 +5201,40 @@ cli_auth_credentials_store = "keyring"
     expect(agentInvocationInputSupport(invocationId)).toEqual({ respond: true, steer: true })
     controller.abort("cancelled")
     await expect(primaryResult).rejects.toBe("cancelled")
-    expect(primary.interruptTurn).toHaveBeenCalledWith(primaryThreadId, "turn-1")
+    expect(primary.interrupt).toHaveBeenCalledOnce()
   })
 
   it("declines approval requests from auxiliary provider runs", async () => {
     const threadId = "thread-auxiliary-approval"
     const provider = runtime(threadId, [
-      event("request.opened", threadId, { args: { command: "git status" }, requestType: "command" }, { requestId: "approval-1", turnId: "turn-1" }),
-      event("request.resolved", threadId, { decision: "decline" }, { requestId: "approval-1", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "approval", id: "approval-1", name: "command", input: { command: "git status" } },
+      { type: "decision", id: "approval-1", approved: false, reason: "decline" },
+      { type: "terminal", outcome: "completed" },
     ])
     const auxiliaryContext = markAuxiliaryMessageChannelInstructionContext(context(threadId))
 
     await createProviderAgentAdapter({ provider: "codex" }).generate(auxiliaryContext as never)
 
-    expect(provider.respondToRequest).toHaveBeenCalledWith(threadId, "approval-1", "decline")
+    expect(provider.respond).toHaveBeenCalledWith("approval-1", { approved: false })
   })
 
   it("declines approval requests from uncontrolled direct provider runs", async () => {
     const threadId = "thread-direct-approval"
     const provider = runtime(threadId, [
-      event("request.opened", threadId, { args: { command: "git status" }, requestType: "command" }, { requestId: "approval-1", turnId: "turn-1" }),
-      event("request.resolved", threadId, { decision: "decline" }, { requestId: "approval-1", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "approval", id: "approval-1", name: "command", input: { command: "git status" } },
+      { type: "decision", id: "approval-1", approved: false, reason: "decline" },
+      { type: "terminal", outcome: "completed" },
     ])
     const directContext = context(threadId)
 
     await createProviderAgentAdapter({ provider: "codex" }).generate(directContext as never)
 
-    expect(provider.respondToRequest).toHaveBeenCalledWith(threadId, "approval-1", "decline")
+    expect(provider.respond).toHaveBeenCalledWith("approval-1", { approved: false })
   })
 
   it("serves Capability tools through the provider MCP boundary", async () => {
     const execute = vi.fn(async (input: unknown) => ({ echoed: input }))
-    runtime("thread-tools", [event("turn.completed", "thread-tools", { state: "completed" }, { turnId: "turn-1" })], {
+    runtime("thread-tools", [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
         expect(mcp).toBeDefined()
         const token = mcp!.authorizationHeader.slice("Bearer ".length)
@@ -5243,7 +5291,7 @@ cli_auth_credentials_store = "keyring"
         })
       : kind === "zod" ? z.strictObject({ query: z.string() }) : rawSchema
     const threadId = "thread-tools-inherited-schema"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
         const client = new McpClient({ name: "provider-test", version: "1" })
         const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
@@ -5285,7 +5333,7 @@ cli_auth_credentials_store = "keyring"
       fix: "Create the search index before searching.",
       why: "Search index is missing.",
     })
-    runtime("thread-diagnostic", [event("turn.completed", "thread-diagnostic", { state: "completed" }, { turnId: "turn-1" })], {
+    runtime("thread-diagnostic", [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
         const client = new McpClient({ name: "provider-test", version: "1" })
         const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
@@ -5318,10 +5366,10 @@ cli_auth_credentials_store = "keyring"
     }) as never)
   })
 
-  it("publishes Capability approval requests raised through MCP", async () => {
+  it.each(["codex", "claude-code"] as const)("publishes Capability approval requests raised through MCP for %s", async (provider) => {
     let toolCall!: Promise<unknown>
     const policy = vi.fn(() => "require-approval" as const)
-    runtime("thread-tool-approval", [event("turn.completed", "thread-tool-approval", { state: "completed" }, { turnId: "turn-1" })], {
+    runtime("thread-tool-approval", [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
         const client = new McpClient({ name: "provider-test", version: "1" })
         const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
@@ -5345,7 +5393,7 @@ cli_auth_credentials_store = "keyring"
     const invocationId = "run-thread-tool-approval"
     const approvalContext = context("thread-tool-approval", { tools })
     approvalContext.runtime = withAgentInvocationResponseOwner(approvalContext.runtime, invocationId)
-    const output = createProviderAgentAdapter({ provider: "codex" }).stream!(approvalContext as never) as AsyncIterable<unknown>
+    const output = createProviderAgentAdapter({ provider }).stream!(approvalContext as never) as AsyncIterable<unknown>
     const stream = output[Symbol.asyncIterator]()
     const approval = await stream.next()
     expect(approval.value).toEqual(expect.objectContaining({
@@ -5375,7 +5423,7 @@ cli_auth_credentials_store = "keyring"
       properties: { query: { type: "string" } },
       type: "object",
     })
-    runtime("thread-tool-inherited-schema", [event("turn.completed", "thread-tool-inherited-schema", { state: "completed" }, { turnId: "turn-1" })], {
+    runtime("thread-tool-inherited-schema", [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
         const client = new McpClient({ name: "provider-test", version: "1" })
         const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
@@ -5410,7 +5458,7 @@ cli_auth_credentials_store = "keyring"
     })
     const execute = vi.fn(async () => { throw failure })
     const policy = vi.fn(() => "require-approval" as const)
-    runtime("thread-approved-diagnostic", [event("turn.completed", "thread-approved-diagnostic", { state: "completed" }, { turnId: "turn-1" })], {
+    runtime("thread-approved-diagnostic", [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
         const client = new McpClient({ name: "provider-test", version: "1" })
         const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
@@ -5451,7 +5499,7 @@ cli_auth_credentials_store = "keyring"
     const controller = new AbortController()
     const execute = vi.fn(async () => undefined)
     const policy = vi.fn(() => "require-approval" as const)
-    const provider = runtime("thread-tool-cancel", [event("turn.completed", "thread-tool-cancel", { state: "completed" }, { turnId: "turn-1" })], {
+    const provider = runtime("thread-tool-cancel", [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
         const client = new McpClient({ name: "provider-test", version: "1" })
         const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
@@ -5475,7 +5523,7 @@ cli_auth_credentials_store = "keyring"
       messages: [{ id: "approval", parts: [{ approved: true, id: (approval.value as { id: string }).id, type: "approval-decision" }], role: "user" }],
     }, { mode: "respond" })).resolves.not.toBe("accepted")
     expect(execute).not.toHaveBeenCalled()
-    expect(provider.respondToRequest).not.toHaveBeenCalled()
+    expect(provider.respond).not.toHaveBeenCalled()
   })
 
   it("does not execute Capability calls canceled during asynchronous validation", async () => {
@@ -5485,7 +5533,7 @@ cli_auth_credentials_store = "keyring"
     const validationRelease = new Promise<void>(resolve => finishValidation = resolve)
     const controller = new AbortController()
     const execute = vi.fn(async () => undefined)
-    runtime("thread-tool-validation-cancel", [event("turn.completed", "thread-tool-validation-cancel", { state: "completed" }, { turnId: "turn-1" })], {
+    runtime("thread-tool-validation-cancel", [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
         const client = new McpClient({ name: "provider-test", version: "1" })
         const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
@@ -5530,7 +5578,7 @@ cli_auth_credentials_store = "keyring"
     ["recoverable error", { exitKind: "error", reason: "provider restarted", recoverable: true }],
   ])("fails when the active provider session exits with a %s result", async (_name, payload) => {
     const threadId = "thread-session-exited"
-    runtime(threadId, [event("session.exited", threadId, payload)])
+    runtime(threadId, [{ type: "exit", failed: payload.exitKind === "error", reason: "reason" in payload ? payload.reason : undefined, recoverable: "recoverable" in payload && payload.recoverable, value: payload }])
 
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never))
       .rejects.toThrow(/session exited before the turn completed/)
@@ -5541,7 +5589,7 @@ cli_auth_credentials_store = "keyring"
     { baseline: false, mount: "" },
   ])("checks out the pull request with the Agent forge access environment before the Driver starts (mount $mount)", async ({ baseline, mount }) => {
     const threadId = `thread-pull-request-checkout-${mount || "root"}`
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const session = {
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
@@ -5574,7 +5622,7 @@ cli_auth_credentials_store = "keyring"
     expect(calls[checkout]).toContain("git remote add origin 'https://github.com/acme/portal.git'")
     expect(session.exec.mock.calls[checkout]?.[2]).toMatchObject({ env: { GH_TOKEN: "installation-token" } })
     expect(calls.some(call => call.includes("vitehub provider baseline"))).toBe(baseline)
-    expect(createProviderRuntime.mock.lastCall?.[0].environment).toMatchObject({ GH_TOKEN: "installation-token" })
+    expect(connectHarness.mock.lastCall?.[0].environment).toMatchObject({ GH_TOKEN: "installation-token" })
   })
 
   it.each(["", "docs"])("runs a nested pull request checkout as the provider root with source root %j", async (sourceRoot) => {
@@ -5585,10 +5633,10 @@ cli_auth_credentials_store = "keyring"
       expect(cwd).toBe(join(root, "portal"))
       await access(cwd)
     })
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() {
-        expect(createProviderRuntime.mock.lastCall?.[0].cwd).toBe(join(root, "portal"))
-        expect(provider.startSession).toHaveBeenCalledWith(expect.objectContaining({ cwd: join(root, "portal") }))
+        expect(connectHarness.mock.lastCall?.[0].cwd).toBe(join(root, "portal"))
+        expect(provider.open).toHaveBeenCalledWith(expect.objectContaining({ cwd: join(root, "portal") }))
         expect(await readFile(join(root, "portal", "AGENTS.md"), "utf8")).toBe("")
         const instructions = launchedCodexDeveloperInstructions()
         expect(instructions).toContain("provider instructions")
@@ -5601,7 +5649,7 @@ cli_auth_credentials_store = "keyring"
         await expect(access(join(root, "portal", ".agents"))).rejects.toMatchObject({ code: "ENOENT" })
         await expect(access(join(root, "portal", ".claude"))).rejects.toMatchObject({ code: "ENOENT" })
         await expect(readdir(join(root, "portal", ".codex/skills"))).resolves.toEqual(["agent-browser"])
-        const [skillRoot] = provider.startSession.mock.lastCall?.[0].skillRoots ?? []
+        const [skillRoot] = provider.open.mock.lastCall?.[0].skillRoots ?? []
         expect(skillRoot).toBeDefined()
         expect(skillRoot!.startsWith(`${root}/`)).toBe(false)
         await expect(readdir(skillRoot!)).resolves.toEqual(expect.arrayContaining(["outer-only", "own-review"]))
@@ -5682,10 +5730,10 @@ cli_auth_credentials_store = "keyring"
     })
     const generatedTools = workspaceCommandTools("all", "write", undefined, workspace, { context: runContext.context as never })
     const providerContext = Object.assign(runContext, { tools: generatedTools })
-    provider.sendTurn.mockImplementationOnce(async () => {
+    provider.start.mockImplementationOnce(async () => {
       const result = await generatedTools.workspace_exec!.execute?.({ command: "pwd" })
       expect(result).toMatchObject({ stdout: `${join(root, "portal")}\n` })
-      return { threadId, turnId: "turn-1", resumeCursor: undefined }
+      return { ...provider, id: "turn-1" }
     })
 
     await expect(createProviderAgentAdapter({
@@ -5727,7 +5775,7 @@ cli_auth_credentials_store = "keyring"
       workspaceMode: "write",
     })
     provideBrowserRuntimeEnvironment(runContext.context as never, { AGENT_BROWSER_SESSION: "managed", AGENT_BROWSER_SOCKET_DIR: "/managed/socket", PATH: "/managed/bin", LD_LIBRARY_PATH: "/managed/lib", VITEHUB_BROWSER_ACTIVE: "1" })
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn(mcp) {
         const client = new McpClient({ name: "provider-browser-path-test", version: "1" })
         const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), { requestInit: { headers: { Authorization: mcp!.authorizationHeader } } })
@@ -5778,7 +5826,7 @@ cli_auth_credentials_store = "keyring"
       return session
     }) }
     const threadId = `thread-custom-launch-baseline-${provider}`
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn() {
         expect(git("log", "-1", "--format=%s")).toBe("vitehub provider baseline")
         expect(git("rev-list", "--count", "HEAD")).toBe("2")
@@ -5819,7 +5867,7 @@ cli_auth_credentials_store = "keyring"
       git("add", "-A")
       git("commit", "-qm", "feature")
       const originalFlags = git("ls-files", "-v", "--", "AGENTS.md", "CLAUDE.md")
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
         async onSendTurn() {
           expect(git("rev-parse", "MERGE_HEAD").trim()).toBe(git("rev-parse", "target").trim())
           expect(git("show", ":AGENTS.md")).toBe("updated source instructions")
@@ -5907,7 +5955,7 @@ cli_auth_credentials_store = "keyring"
         return session
       }),
     }
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn() {
         await writeFile(`${root}/result.txt`, "Agent repair")
         git("add", "-A")
@@ -5927,7 +5975,7 @@ cli_auth_credentials_store = "keyring"
   it("force-closes an aborted Workspace process tree before settling execution", async () => {
     const threadId = "thread-workspace-child-close"
     let host: { exec: (command: string, args: string[], options: { signal: AbortSignal }) => Promise<unknown> } | undefined
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn() {
         const controller = new AbortController()
         const startedAt = performance.now()
@@ -6091,7 +6139,7 @@ cli_auth_credentials_store = "keyring"
 
   it("reports native Claude Workspace instructions to invocation inspection", async () => {
     const threadId = "thread-native-claude-instructions"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     let root = ""
     const session = {
       close: vi.fn(async () => undefined),
@@ -6144,13 +6192,13 @@ cli_auth_credentials_store = "keyring"
       let root = ""
       let committed: string | undefined
       const original = change === "empty" ? "" : "native workspace instructions"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
         async onStartSession() {
           const path = `${root}/${file}`
           const content = await readFile(path, "utf8")
           if (provider === "claude-code") {
             expect(content).toBe(original)
-            const args = String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)
+            const args = String(connectHarness.mock.lastCall?.[0].settings?.launchArgs)
             const promptFile = args.split("--append-system-prompt-file ")[1]!.slice(1, -1)
             const prompt = await readFile(promptFile, "utf8")
             expect(prompt).toMatch(/^Mounted source provenance/)
@@ -6203,9 +6251,9 @@ cli_auth_credentials_store = "keyring"
     const invocations: Array<{ agents: string, launchArgs: string, root: string }> = []
     for (const index of [1, 2]) {
       const threadId = `thread-codex-stable-prefix-${index}`
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
         async onStartSession() {
-          const options = createProviderRuntime.mock.lastCall?.[0]
+          const options = connectHarness.mock.lastCall?.[0]
           const root = String(options?.cwd)
           invocations.push({ agents: await readFile(join(root, "AGENTS.md"), "utf8"), launchArgs: String(options?.settings?.launchArgs), root })
         },
@@ -6227,10 +6275,10 @@ cli_auth_credentials_store = "keyring"
   ])("gives $provider the instructions that a child extend function returns", async ({ provider, driver }) => {
     const threadId = `thread-${provider}-extended-instructions`
     let prompt: string | undefined
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() {
         if (provider === "codex") return
-        const args = String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)
+        const args = String(connectHarness.mock.lastCall?.[0].settings?.launchArgs)
         prompt = await readFile(args.split("--append-system-prompt-file ")[1]!.replace(/^['"]|['"]$/g, ""), "utf8")
       },
     })
@@ -6249,7 +6297,7 @@ cli_auth_credentials_store = "keyring"
     const path = `.vitehub/${threadId}.sqlite`
     const persistedThreadId = JSON.stringify(["unknown", "user", "invoker", threadId])
     let instructions = "first instructions"
-    const turn = (cursor: string) => runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { turnResumeCursor: cursor })
+    const turn = (cursor: string) => runtime(threadId, [{ type: "terminal", outcome: "completed" }], { turnResumeCursor: cursor })
     const messages = [
       { parts: [{ text: "previous question", type: "text" }], role: "user" },
       { parts: [{ text: "previous answer", type: "text" }], role: "assistant" },
@@ -6270,37 +6318,37 @@ cli_auth_credentials_store = "keyring"
 
     const unchanged = turn("cursor-2")
     await generate()
-    expect(unchanged.startSession).toHaveBeenCalledWith(expect.objectContaining({ resumeCursor: "cursor-1" }))
-    expect(unchanged.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: "continue" }))
+    expect(unchanged.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "cursor-1" }))
+    expect(unchanged.start).toHaveBeenCalledWith(expect.objectContaining({ text: "continue" }))
 
     instructions = "changed instructions"
     const changed = turn("cursor-3")
     await generate()
-    expect(changed.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
-    expect(changed.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: expect.stringContaining("previous answer") }))
+    expect(changed.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
+    expect(changed.start).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining("previous answer") }))
 
     await durableStore.set(persistedThreadId, { __vitehubProviderSessionCursor: "ready", value: "legacy-cursor" })
     const legacy = turn("cursor-4")
     await generate()
-    expect(legacy.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
+    expect(legacy.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
   })
 
   it("keeps Codex driver instructions in AGENTS.md when a launch-argument override would drop them", async () => {
     const threadId = "thread-codex-launch-override-instructions"
     let agents = ""
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-      async onStartSession() { agents = await readFile(join(String(createProviderRuntime.mock.lastCall?.[0].cwd), "AGENTS.md"), "utf8") },
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
+      async onStartSession() { agents = await readFile(join(String(connectHarness.mock.lastCall?.[0].cwd), "AGENTS.md"), "utf8") },
     })
-    await createProviderAgentAdapter({ env: { T3CODE_CODEX_LAUNCH_ARGS: "--enable example" }, instructions: "override instructions", provider: "codex" }).generate(context(threadId) as never)
+    await createProviderAgentAdapter({ env: { VITEHUB_CODEX_LAUNCH_ARGS: "--enable example" }, instructions: "override instructions", provider: "codex" }).generate(context(threadId) as never)
     expect(agents).toBe("override instructions")
-    expect(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)).not.toContain("developer_instructions")
+    expect(String(connectHarness.mock.lastCall?.[0].settings?.launchArgs)).not.toContain("developer_instructions")
   })
 
   it("materializes AGENTS.md fallback instructions for Claude", async () => {
     const threadId = "thread-claude-agents-fallback"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() {
-        const args = String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)
+        const args = String(connectHarness.mock.lastCall?.[0].settings?.launchArgs)
         const promptFile = args.split("--append-system-prompt-file ")[1]!.replace(/^['"]|['"]$/g, "")
         expect(await readFile(promptFile, "utf8")).toBe("workspace instructions")
       },
@@ -6345,13 +6393,13 @@ cli_auth_credentials_store = "keyring"
     '"--append-system-prompt-file" caller.md',
     "'--append-system-prompt-file' caller.md",
   ])("rejects conflicting Claude prompt files before provider startup: %s", async (launchArgs) => {
-    const callsBefore = createProviderRuntime.mock.calls.length
+    const callsBefore = connectHarness.mock.calls.length
     await expect(createProviderAgentAdapter({
       instructions: "Follow @./README.md literally.",
       provider: "claude-code",
       providerSettings: { launchArgs },
     }).generate(context("thread-claude-prompt-conflict") as never)).rejects.toThrow("Compose the caller prompt file contents into driver.instructions and remove the flag.")
-    expect(createProviderRuntime).toHaveBeenCalledTimes(callsBefore)
+    expect(connectHarness).toHaveBeenCalledTimes(callsBefore)
   })
 
   it.each(["completed", "failed"])("delivers literal Claude instructions and restores Workspace files after a %s turn", async (state) => {
@@ -6359,9 +6407,9 @@ cli_auth_credentials_store = "keyring"
     const instructions = "Follow @./README.md and @workspace.policy literally.\n<policy>Keep text intact.</policy>"
     let root = ""
     let promptFile = ""
-    runtime(threadId, [event("turn.completed", threadId, { state, ...(state === "failed" ? { errorMessage: "provider failed" } : {}) }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: state, ...(state === "failed" ? { reason: "provider failed" } : {}) }], {
       async onStartSession() {
-        const args = String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)
+        const args = String(connectHarness.mock.lastCall?.[0].settings?.launchArgs)
         expect(args).toContain("--verbose --append-system-prompt-file ")
         expect(args).not.toContain(instructions)
         promptFile = args.split("--append-system-prompt-file ")[1]!.replace(/^['"]|['"]$/g, "")
@@ -6401,7 +6449,7 @@ cli_auth_credentials_store = "keyring"
   })
 
   it("reports runtime-wide provider errors without a thread association", async () => {
-    runtime("thread-global-error", [{ payload: { message: "runtime failed" }, type: "runtime.error" }])
+    runtime("thread-global-error", [{ message: "runtime failed", type: "failure" }])
 
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(context("thread-global-error") as never))
       .rejects.toThrow("runtime failed")
@@ -6409,7 +6457,7 @@ cli_auth_credentials_store = "keyring"
 
   it("restores a symlinked provider instruction entry without overwriting its target", async () => {
     const threadId = "thread-symlinked-instructions"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     let root = ""
     const session = {
       close: vi.fn(async () => {
@@ -6443,7 +6491,7 @@ cli_auth_credentials_store = "keyring"
 
   it("restores the executable mode of a generated instruction entry", async () => {
     const threadId = "thread-executable-instructions"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     let root = ""
     const session = {
       close: vi.fn(async () => {
@@ -6503,7 +6551,7 @@ cli_auth_credentials_store = "keyring"
       runtime: { name: "vite" },
       workspace: { mode: "read", name: "docs" },
     })
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() {
         expect(getAgentTelemetryConfiguration(runContext.context)?.value.workspace).toEqual({
           mode: "read", name: "docs", revision: "prepared", ...(history === "current" ? { ref: "run-1" } : {}),
@@ -6518,7 +6566,7 @@ cli_auth_credentials_store = "keyring"
     const cwd = await mkdtemp(join(tmpdir(), "vitehub-cwd-test-"))
     await writeFile(join(cwd, "checkout.txt"), "local checkout")
     let launchCwd = ""
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() {
         expect(await readFile(join(cwd, "checkout.txt"), "utf8")).toBe("local checkout")
       },
@@ -6546,7 +6594,7 @@ cli_auth_credentials_store = "keyring"
       }) as never)
 
       expect(resolveCwd).toHaveBeenCalledOnce()
-      expect((createProviderRuntime.mock.lastCall![0] as { cwd: string }).cwd).toBe(cwd)
+      expect((connectHarness.mock.lastCall![0] as { cwd: string }).cwd).toBe(cwd)
       expect(launchCwd).toBe(cwd)
       expect(materializeSources).toHaveBeenCalledOnce()
       expect(workspace.startSession).not.toHaveBeenCalled()
@@ -6575,7 +6623,7 @@ cli_auth_credentials_store = "keyring"
     git("commit", "-qm", "initial repository")
     const originalFlags = git("ls-files", "-v", "--", "AGENTS.md")
     const originalExclude = await readFile(join(cwd, ".git/info/exclude"), "utf8")
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onSendTurn() {
         await writeFile(join(cwd, "result.txt"), "Agent repair")
         git("add", "-A")
@@ -6599,20 +6647,20 @@ cli_auth_credentials_store = "keyring"
 
   it("rejects a driver.cwd that is not an existing directory before the provider starts", async () => {
     const missing = join(tmpdir(), `vitehub-cwd-missing-${crypto.randomUUID()}`)
-    const calls = createProviderRuntime.mock.calls.length
+    const calls = connectHarness.mock.calls.length
     await expect(createProviderAgentAdapter({ cwd: missing, provider: "codex" }).generate(context("thread-provider-cwd-missing") as never))
       .rejects.toMatchObject({ code: "AGENT_R0938" })
-    expect(createProviderRuntime.mock.calls.length).toBe(calls)
+    expect(connectHarness.mock.calls.length).toBe(calls)
     await expect(access(missing)).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it("keeps a disposable root for auxiliary runs when driver.cwd is set", async () => {
     const threadId = "thread-provider-cwd-auxiliary"
     const cwd = await mkdtemp(join(tmpdir(), "vitehub-cwd-test-"))
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     try {
       await createProviderAgentAdapter({ cwd, provider: "codex" }).generate(markAuxiliaryMessageChannelInstructionContext(context(threadId)) as never)
-      const root = (createProviderRuntime.mock.lastCall![0] as { cwd: string }).cwd
+      const root = (connectHarness.mock.lastCall![0] as { cwd: string }).cwd
       expect(root).not.toBe(cwd)
       expect(root).toContain("vitehub-provider-")
       await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" })
@@ -6632,7 +6680,7 @@ cli_auth_credentials_store = "keyring"
     },
   ])("skips provider workspace diffs when auto-commit is disabled: %j", async (workspaceDefinition) => {
     const threadId = "thread-workspace-no-auto-commit"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const session = {
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
@@ -6656,7 +6704,7 @@ cli_auth_credentials_store = "keyring"
 
   it("writes successful workspace sessions back before cleanup", async () => {
     const threadId = "thread-workspace"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const session = {
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
@@ -6694,7 +6742,7 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-source-provenance"
     let root = ""
     let instructions = ""
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() { instructions = await readFile(`${root}/AGENTS.md`, "utf8") },
     })
     const session = {
@@ -6778,7 +6826,7 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-native-codex-provenance"
     let root = ""
     let instructions = ""
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() { instructions = await readFile(`${root}/AGENTS.md`, "utf8") },
     })
     const session = {
@@ -6864,7 +6912,7 @@ cli_auth_credentials_store = "keyring"
 
   it("uses the granted access scope when the access context value is overwritten", async () => {
     const threadId = "thread-workspace-forged-access-scope"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const session = {
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
@@ -6888,7 +6936,7 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-workspace-materialization-error"
     let root = ""
     let instructions = ""
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() { instructions = await readFile(`${root}/AGENTS.md`, "utf8") },
     })
     const session = {
@@ -6928,11 +6976,11 @@ cli_auth_credentials_store = "keyring"
     const threadId = `thread-workspace-colocated-skills-${provider}`
     let root = ""
     let skillRoots: readonly string[] | undefined
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession(input) {
         if (provider === "codex") skillRoots = input.skillRoots
         else {
-          const launchArgs = String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs ?? "")
+          const launchArgs = String(connectHarness.mock.lastCall?.[0].settings?.launchArgs ?? "")
           const [, directory] = /--add-dir "([^"]+)"/.exec(launchArgs) ?? []
           expect(directory).toBeDefined()
           skillRoots = [join(directory!, ".claude/skills")]
@@ -6986,21 +7034,21 @@ cli_auth_credentials_store = "keyring"
 
   it("rejects a colocated Skill path outside a provider skill root", async () => {
     const threadId = "thread-workspace-colocated-skill-outside-root"
-    const runtimeCount = createProviderRuntime.mock.calls.length
+    const runtimeCount = connectHarness.mock.calls.length
     const runContext = context(threadId)
     runContext.context.set("agent.colocatedSkills", {
       review: { content: "# Review\n", workspacePath: "skills/review/SKILL.md" },
     })
 
     await expect(createProviderAgentAdapter({ provider: "codex" }).generate(runContext as never)).rejects.toMatchObject({ code: "INTERNAL_INVARIANT_FAILED", message: expect.stringContaining("colocated Skill under .agents/skills/<name>") })
-    expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCount)
+    expect(connectHarness).toHaveBeenCalledTimes(runtimeCount)
   })
 
   it("preserves Workspace Source precedence over colocated Skills and keeps provider edits", async () => {
     const threadId = "thread-workspace-colocated-skill-override"
     const skillPath = ".agents/skills/review/SKILL.md"
     let root = ""
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession(input) {
         expect(input.skillRoots).toBeUndefined()
         await expect(readdir(root)).resolves.toEqual([".agents"])
@@ -7049,9 +7097,9 @@ cli_auth_credentials_store = "keyring"
     const threadId = `thread-workspace-provider-skill-folder-${provider}`
     let root = ""
     let entries: string[] = []
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession(input) {
-        const launchArgs = String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs ?? "")
+        const launchArgs = String(connectHarness.mock.lastCall?.[0].settings?.launchArgs ?? "")
         let skillRoot: string
         if (provider === "codex") {
           expect(input.skillRoots).toHaveLength(1)
@@ -7124,9 +7172,9 @@ cli_auth_credentials_store = "keyring"
     const external = await mkdtemp(join(tmpdir(), "vitehub-provider-skills-"))
     await mkdir(`${external}/skills/escaped`, { recursive: true })
     await writeFile(`${external}/skills/escaped/SKILL.md`, "# External\n")
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession() {
-        expect(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs ?? "")).not.toContain("--add-dir")
+        expect(String(connectHarness.mock.lastCall?.[0].settings?.launchArgs ?? "")).not.toContain("--add-dir")
       },
     })
     const session = {
@@ -7158,7 +7206,7 @@ cli_auth_credentials_store = "keyring"
   it("does not write colocated Skills through a linked Workspace directory", async () => {
     const threadId = "thread-workspace-symlinked-skills"
     const external = await mkdtemp(join(tmpdir(), "vitehub-provider-skill-parent-"))
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       async onStartSession(input) {
         await expect(readFile(join(input.skillRoots![0]!, "review/SKILL.md"), "utf8")).resolves.toBe("# Review\n")
       },
@@ -7196,13 +7244,13 @@ cli_auth_credentials_store = "keyring"
   it("clears a provider cursor when Workspace write-back fails", async () => {
     const threadId = "thread-workspace-failed-resume"
     const path = `.vitehub/${threadId}-${crypto.randomUUID()}.sqlite`
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       turnResumeCursor: "successful-cursor",
     })
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       turnResumeCursor: "uncommitted-cursor",
     })
-    const recovered = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const recovered = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const sessions = [
       {
         close: vi.fn(async () => undefined),
@@ -7229,18 +7277,19 @@ cli_auth_credentials_store = "keyring"
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
 
     await adapter.generate(runContext() as never)
-    const sessionStore = lastProviderSessionStore()
-    expect(await sessionStore.get(threadId)).toBe("successful-cursor")
+    const sessionStore = await lastDurableProviderSessionStore()
+    const storedKey = sessionStore.set.mock.calls[0]![0]
+    expect(await sessionStore.get(storedKey)).toMatchObject({ value: "successful-cursor" })
     await expect(adapter.generate(runContext() as never)).rejects.toThrow("Provider Agent Driver cleanup failed")
-    expect(await sessionStore.get(threadId)).toBeUndefined()
+    expect(await sessionStore.get(storedKey)).toBeUndefined()
     await adapter.generate(context(threadId) as never)
 
-    expect(recovered.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
+    expect(recovered.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
   })
 
   it("writes successful streaming Workspace sessions back when UI projection stops at finish", async () => {
     const threadId = "thread-workspace-stream"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const session = {
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
@@ -7266,7 +7315,7 @@ cli_auth_credentials_store = "keyring"
 
   it("keeps session materialization and disables writeback for a read-only Workspace", async () => {
     const threadId = "thread-workspace-read"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const session = {
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
@@ -7299,7 +7348,7 @@ cli_auth_credentials_store = "keyring"
 
   it("does not publish a Workspace diff without a successful commit", async () => {
     const threadId = "thread-workspace-uncommitted"
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const session = {
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
@@ -7324,7 +7373,7 @@ cli_auth_credentials_store = "keyring"
 
   it("treats every non-completed terminal state as a failed Workspace run", async () => {
     const threadId = "thread-failed"
-    runtime(threadId, [event("turn.completed", threadId, { state: "interrupted" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "failed", reason: "Provider turn interrupted." }])
     const session = {
       close: vi.fn(async () => undefined),
       commit: vi.fn(async () => undefined),
@@ -7346,7 +7395,7 @@ cli_auth_credentials_store = "keyring"
 
   it("interrupts aborted turns and skips write-back", async () => {
     const threadId = "thread-abort"
-    const provider = runtime(threadId, [event("turn.aborted", threadId, { reason: "cancelled" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "aborted", reason: "cancelled" }])
     const controller = new AbortController()
     controller.abort("cancelled")
     const session = {
@@ -7362,7 +7411,7 @@ cli_auth_credentials_store = "keyring"
       tools: {},
     }
     const adapter = createProviderAgentAdapter({ provider: "codex" })
-    const runtimeCalls = createProviderRuntime.mock.calls.length
+    const runtimeCalls = connectHarness.mock.calls.length
 
     await expect(adapter.generate(context(threadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
@@ -7371,10 +7420,10 @@ cli_auth_credentials_store = "keyring"
       workspaceDefinition: { commit: "chore: save provider work", name: "docs" },
     }) as never)).rejects.toBe("cancelled")
 
-    expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls)
-    expect(provider.startSession).not.toHaveBeenCalled()
-    expect(provider.sendTurn).not.toHaveBeenCalled()
-    expect(provider.interruptTurn).not.toHaveBeenCalled()
+    expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls)
+    expect(provider.open).not.toHaveBeenCalled()
+    expect(provider.start).not.toHaveBeenCalled()
+    expect(provider.interrupt).not.toHaveBeenCalled()
     expect(workspace.startSession).not.toHaveBeenCalled()
     expect(session.commit).not.toHaveBeenCalled()
     expect(session.close).not.toHaveBeenCalled()
@@ -7384,7 +7433,7 @@ cli_auth_credentials_store = "keyring"
 
   it("reports a spontaneous provider abort as a failed UI stream", async () => {
     const threadId = "thread-provider-abort"
-    runtime(threadId, [event("turn.aborted", threadId, { reason: "provider stopped" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "aborted", reason: "provider stopped" }])
     const adapter = createProviderAgentAdapter({ provider: "codex" })
     const events = await adapter.stream!(context(threadId) as never)
     const output = await finalizeUiMessageStreamOutput(events, true, () => undefined)
@@ -7394,7 +7443,7 @@ cli_auth_credentials_store = "keyring"
 
   it("keeps each Codex message in its own text part, in the order it ran", async () => {
     const threadId = "thread-codex-docs-answer"
-    runtime(threadId, codexDocsAnswer.events(threadId))
+    runtime(threadId, codexDocsAnswer.events())
     const events = await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never)
     const output = await finalizeUiMessageStreamOutput(events, false, () => undefined)
     const { readUIMessageStream } = await import("ai")
@@ -7411,7 +7460,7 @@ cli_auth_credentials_store = "keyring"
 
   it("titles Codex command parts with the command that ran", async () => {
     const threadId = "thread-codex-docs-command-titles"
-    runtime(threadId, codexDocsAnswer.events(threadId))
+    runtime(threadId, codexDocsAnswer.events())
     const events = await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never)
     const output = await finalizeUiMessageStreamOutput(events, false, () => undefined)
     const { readUIMessageStream } = await import("ai")
@@ -7431,8 +7480,8 @@ cli_auth_credentials_store = "keyring"
   ])("titles the command %s as %s", async (command, title) => {
     const threadId = `thread-command-title-${title}`
     runtime(threadId, [
-      event("item.started", threadId, { data: { command, toolName: "command_execution" }, itemType: "command_execution", title: command }, { itemId: "tool-1", turnId: "turn-1" }),
-      event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+      { type: "tool-start", id: "tool-1", name: "command_execution", input: { command }, title },
+      { type: "terminal", outcome: "completed" },
     ])
     const events = await collect(await createProviderAgentAdapter({ provider: "codex" }).stream!(context(threadId) as never))
 
@@ -7458,13 +7507,14 @@ cli_auth_credentials_store = "keyring"
   it("cancels when the provider emits no terminal event", async () => {
     const threadId = "thread-cancel-race"
     const path = `.vitehub/${threadId}-${crypto.randomUUID()}.sqlite`
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       turnResumeCursor: "successful-cursor",
     })
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
     await adapter.generate(context(threadId) as never)
-    const sessionStore = lastProviderSessionStore()
-    expect(await sessionStore.get(threadId)).toBe("successful-cursor")
+    const sessionStore = await lastDurableProviderSessionStore()
+    const storedKey = sessionStore.set.mock.calls[0]![0]
+    expect(await sessionStore.get(storedKey)).toMatchObject({ value: "successful-cursor" })
 
     const provider = runtime(threadId, [], {
       afterEvents: () => new Promise(() => {}),
@@ -7475,15 +7525,15 @@ cli_auth_credentials_store = "keyring"
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
 
-    await vi.waitFor(() => expect(provider.sendTurn).toHaveBeenCalledOnce())
-    const failedSessionStore = lastProviderSessionStore()
+    await vi.waitFor(() => expect(provider.start).toHaveBeenCalledOnce())
+    expect(connectHarness.mock.lastCall?.[0]).not.toHaveProperty("sessionStore")
     controller.abort("cancelled")
 
     await expect(result).rejects.toBe("cancelled")
-    expect(await sessionStore.get(threadId)).toBeUndefined()
-    await failedSessionStore.set(threadId, "late-cursor")
-    expect(await sessionStore.get(threadId)).toBeUndefined()
-    expect(provider.interruptTurn).toHaveBeenCalledWith(threadId, "turn-1")
+    expect(await sessionStore.get(storedKey)).toBeUndefined()
+    provider.cursor = "late-cursor"
+    expect(await sessionStore.get(storedKey)).toBeUndefined()
+    expect(provider.interrupt).toHaveBeenCalledOnce()
     expect(provider.close).toHaveBeenCalledOnce()
   })
 
@@ -7491,15 +7541,13 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-cancel-delete-retry"
     const path = `.vitehub/${threadId}-${crypto.randomUUID()}.sqlite`
     const persistedThreadId = JSON.stringify(["unknown", "user", "invoker", threadId])
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
       turnResumeCursor: "successful-cursor",
     })
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
     await adapter.generate(context(threadId) as never)
     const durableStore = await lastDurableProviderSessionStore()
-    durableStore.delete
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error("durable deletion failed"))
+    durableStore.delete.mockRejectedValueOnce(new Error("durable deletion failed"))
 
     const provider = runtime(threadId, [], {
       afterEvents: () => new Promise(() => {}),
@@ -7510,20 +7558,20 @@ cli_auth_credentials_store = "keyring"
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
 
-    await vi.waitFor(() => expect(provider.sendTurn).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(provider.start).toHaveBeenCalledOnce())
     controller.abort("cancelled")
     await expect(result).rejects.toThrow("[vitehub] Provider Agent Driver cleanup failed.")
 
-    const restartedStore = await createSqliteProviderRuntimeSessionStore(resolve(path))
+    const restartedStore = await openProviderSessionDatabase(resolve(path))
     expect(await restartedStore.get(persistedThreadId)).toEqual({ __vitehubProviderSessionCursor: "invalidated" })
     vi.resetModules()
     const { createProviderAgentAdapter: createRestartedProviderAgentAdapter } = await import("../src/provider-agent.ts")
-    const recovered = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const recovered = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const recoveredAdapter = createRestartedProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
     await recoveredAdapter.generate(context(threadId) as never)
 
     expect(await restartedStore.get(persistedThreadId)).toBeUndefined()
-    expect(recovered.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
+    expect(recovered.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
   })
 
   it("cancels while the Capability server is starting", async () => {
@@ -7544,7 +7592,7 @@ cli_auth_credentials_store = "keyring"
 
       await expect(result).rejects.toBe("cancelled")
       expect(provider.close).toHaveBeenCalledOnce()
-      expect(provider.startSession).not.toHaveBeenCalled()
+      expect(provider.open).not.toHaveBeenCalled()
     }
     finally {
       listen.mockRestore()
@@ -7565,8 +7613,8 @@ cli_auth_credentials_store = "keyring"
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
 
-    await vi.waitFor(() => expect(provider.sendTurn).toHaveBeenCalledOnce())
-    const runtimeCall = createProviderRuntime.mock.lastCall
+    await vi.waitFor(() => expect(provider.start).toHaveBeenCalledOnce())
+    const runtimeCall = connectHarness.mock.lastCall
     expect(runtimeCall).toBeDefined()
     const root = (runtimeCall![0] as { cwd: string }).cwd
     controller.abort("cancelled")
@@ -7598,7 +7646,7 @@ cli_auth_credentials_store = "keyring"
       await turnStarted
       await vi.advanceTimersByTimeAsync(250)
       await rejected
-      expect(provider.interruptTurn).toHaveBeenCalledWith(threadId, "turn-1")
+      expect(provider.interrupt).toHaveBeenCalledOnce()
       expect(provider.close).toHaveBeenCalledOnce()
     }
     finally {
@@ -7612,7 +7660,7 @@ cli_auth_credentials_store = "keyring"
       const threadId = "thread-cleanup-timeout"
       const onExit = vi.fn()
       let resolveClose!: () => void
-      const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       let reportCloseStarted!: () => void
       const closeStarted = new Promise<void>((resolve) => { reportCloseStarted = resolve })
       provider.close.mockImplementationOnce(() => {
@@ -7629,7 +7677,7 @@ cli_auth_credentials_store = "keyring"
 
       await closeStarted
       expect(provider.close).toHaveBeenCalledOnce()
-      const runtimeCall = createProviderRuntime.mock.lastCall
+      const runtimeCall = connectHarness.mock.lastCall
       expect(runtimeCall).toBeDefined()
       const home = (runtimeCall![0].settings as { homePath: string }).homePath
       await expect(access(home)).resolves.toBeUndefined()
@@ -7653,7 +7701,7 @@ cli_auth_credentials_store = "keyring"
     vi.useFakeTimers()
     try {
       const threadId = "thread-profile-cleanup-timeout"
-      const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       let reportCloseStarted!: () => void
       const closeStarted = new Promise<void>((resolve) => { reportCloseStarted = resolve })
       provider.close.mockImplementationOnce(() => {
@@ -7698,8 +7746,8 @@ cli_auth_credentials_store = "keyring"
         input: { abortSignal: controller.signal, prompt: "hello" },
       }) as never)
 
-      await vi.waitFor(() => expect(provider.sendTurn).toHaveBeenCalledOnce())
-      const runtimeCall = createProviderRuntime.mock.lastCall
+      await vi.waitFor(() => expect(provider.start).toHaveBeenCalledOnce())
+      const runtimeCall = connectHarness.mock.lastCall
       expect(runtimeCall).toBeDefined()
       const home = (runtimeCall![0].settings as { homePath: string }).homePath
       controller.abort(new DOMException("cancelled", "AbortError"))
@@ -7723,7 +7771,7 @@ cli_auth_credentials_store = "keyring"
 
   it("quarantines a named credential profile when provider cleanup rejects", async () => {
     const threadId = "thread-profile-cleanup-rejection"
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     provider.close.mockRejectedValueOnce(new Error("close failed"))
     const options = {
       credentialProfile: `cleanup-rejection-${crypto.randomUUID()}`,
@@ -7737,7 +7785,7 @@ cli_auth_credentials_store = "keyring"
 
   it("quarantines a named credential profile when provider cleanup rejects without a reason", async () => {
     const threadId = "thread-profile-valueless-cleanup-rejection"
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     provider.close.mockRejectedValueOnce(undefined)
     const options = {
       credentialProfile: `valueless-cleanup-rejection-${crypto.randomUUID()}`,
@@ -7757,7 +7805,7 @@ cli_auth_credentials_store = "keyring"
     let toolCall: Promise<unknown> | undefined
     try {
       const threadId = "thread-profile-tool-cleanup-timeout"
-      const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
         async onSendTurn(mcp) {
           client = new McpClient({ name: "provider-test", version: "1" })
           const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
@@ -7782,7 +7830,7 @@ cli_auth_credentials_store = "keyring"
       await vi.advanceTimersByTimeAsync(10_000)
       await expect(result).resolves.toBeDefined()
 
-      runtime(`${threadId}-next`, [event("turn.completed", `${threadId}-next`, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(`${threadId}-next`, [{ type: "terminal", outcome: "completed" }])
       await expect(createProviderAgentAdapter(options).generate(context(`${threadId}-next`) as never)).resolves.toBeDefined()
     }
     finally {
@@ -7802,7 +7850,7 @@ cli_auth_credentials_store = "keyring"
     let toolCall: Promise<unknown> | undefined
     try {
       const threadId = "thread-profile-rejected-provider-stalled-tool"
-      const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
+      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
         async onSendTurn(mcp) {
           client = new McpClient({ name: "provider-test", version: "1" })
           const transport = new StreamableHTTPClientTransport(new URL(mcp!.endpoint), {
@@ -7925,7 +7973,7 @@ cli_auth_credentials_store = "keyring"
     vi.useFakeTimers()
     try {
       const threadId = "thread-workspace-cleanup-timeout"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       let observedSignal: AbortSignal | undefined
       const session = {
         async close(options?: { signal?: AbortSignal }) {
@@ -7955,7 +8003,7 @@ cli_auth_credentials_store = "keyring"
         expect.objectContaining({ recoverable: true, type: "error" }),
       ]))
       expect(observedSignal?.aborted).toBe(true)
-      const runtimeCall = createProviderRuntime.mock.lastCall
+      const runtimeCall = connectHarness.mock.lastCall
       expect(runtimeCall).toBeDefined()
       const root = (runtimeCall![0] as { cwd: string }).cwd
       await vi.waitFor(async () => await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" }))
@@ -7976,7 +8024,7 @@ cli_auth_credentials_store = "keyring"
     process.env.PATH = `${fixture}:${previousPath || ""}`
     try {
       const threadId = "thread-external-root-cleanup"
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      runtime(threadId, [{ type: "terminal", outcome: "completed" }])
 
       await createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId) as never)
 
@@ -7994,7 +8042,7 @@ cli_auth_credentials_store = "keyring"
     vi.useFakeTimers()
     try {
       const threadId = "thread-retained-cleanup-timeout"
-      const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+      const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
       provider.close.mockImplementationOnce(() => new Promise(() => {}))
       const abort = new AbortController()
       const retained: Promise<unknown>[] = []
@@ -8013,7 +8061,7 @@ cli_auth_credentials_store = "keyring"
       await vi.waitUntil(() => provider.close.mock.calls.length === 1)
       abort.abort(new DOMException("Invocation timed out", "TimeoutError"))
       await vi.advanceTimersByTimeAsync(50)
-      const runtimeCall = createProviderRuntime.mock.lastCall
+      const runtimeCall = connectHarness.mock.lastCall
       expect(runtimeCall).toBeDefined()
       if (!runtimeCall) throw new Error("Expected the Provider runtime to be created.")
       const root = (runtimeCall[0] as { cwd: string }).cwd
@@ -8039,12 +8087,12 @@ cli_auth_credentials_store = "keyring"
       input: { prompt: "hello", abortSignal: abort.signal },
     }) as never)
 
-    await vi.waitUntil(() => provider.startSession.mock.calls.length === 1)
+    await vi.waitUntil(() => provider.open.mock.calls.length === 1)
     abort.abort(new DOMException("Invocation timed out", "TimeoutError"))
     await expect(result).rejects.toMatchObject({ name: "TimeoutError" })
 
-    expect(provider.startSession).toHaveBeenCalledOnce()
-    expect(provider.sendTurn).not.toHaveBeenCalled()
+    expect(provider.open).toHaveBeenCalledOnce()
+    expect(provider.start).not.toHaveBeenCalled()
     expect(provider.close).not.toHaveBeenCalled()
   })
 
@@ -8056,33 +8104,33 @@ cli_auth_credentials_store = "keyring"
     const lateRuntime = runtime(threadId, [])
     providerRuntimes.pop()
     let resolveRuntime!: (value: typeof lateRuntime) => void
-    createProviderRuntime.mockImplementationOnce(() => new Promise(resolve => resolveRuntime = resolve) as never)
+    connectHarness.mockImplementationOnce(() => new Promise(resolve => resolveRuntime = resolve) as never)
     const adapter = createProviderAgentAdapter({
       credentialProfile,
       credentials: () => JSON.stringify({ tokens: { access_token: "shared" } }),
       provider: "codex",
     })
-    const runtimeCalls = createProviderRuntime.mock.calls.length
+    const runtimeCalls = connectHarness.mock.calls.length
     const result = adapter.generate(context(threadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
 
-    await vi.waitFor(() => expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 1))
+    await vi.waitFor(() => expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls + 1))
     controller.abort(new DOMException("cancelled", "AbortError"))
     await expect(result).rejects.toMatchObject({ name: "AbortError" })
-    const runtimeCall = createProviderRuntime.mock.lastCall
+    const runtimeCall = connectHarness.mock.lastCall
     expect(runtimeCall).toBeDefined()
     const root = (runtimeCall![0] as { cwd: string }).cwd
     const homePath = (runtimeCall![0].settings as { homePath: string }).homePath
     await expect(access(root)).resolves.toBeUndefined()
-    runtime(nextThreadId, [event("turn.completed", nextThreadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(nextThreadId, [{ type: "terminal", outcome: "completed" }])
     const next = adapter.generate(context(nextThreadId) as never)
     await new Promise(resolve => setTimeout(resolve, 10))
-    expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 1)
+    expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls + 1)
     resolveRuntime(lateRuntime)
     await vi.waitFor(() => expect(lateRuntime.close).toHaveBeenCalledOnce())
     await expect(next).resolves.toBeDefined()
-    expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 2)
+    expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls + 2)
     await vi.waitFor(() => expect(access(root)).rejects.toMatchObject({ code: "ENOENT" }))
     await rm(homePath, { force: true, recursive: true })
   })
@@ -8095,19 +8143,19 @@ cli_auth_credentials_store = "keyring"
     providerRuntimes.pop()
     lateRuntime.close.mockRejectedValueOnce(new Error("close failed"))
     let resolveRuntime!: (value: typeof lateRuntime) => void
-    createProviderRuntime.mockImplementationOnce(() => new Promise(resolve => resolveRuntime = resolve) as never)
+    connectHarness.mockImplementationOnce(() => new Promise(resolve => resolveRuntime = resolve) as never)
     const options = {
       credentialProfile,
       credentials: () => JSON.stringify({ tokens: { access_token: "shared" } }),
       provider: "codex" as const,
     }
     const adapter = createProviderAgentAdapter(options)
-    const runtimeCalls = createProviderRuntime.mock.calls.length
+    const runtimeCalls = connectHarness.mock.calls.length
     const result = adapter.generate(context(threadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
 
-    await vi.waitFor(() => expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 1))
+    await vi.waitFor(() => expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls + 1))
     controller.abort(new DOMException("cancelled", "AbortError"))
     await expect(result).rejects.toMatchObject({ name: "AbortError" })
     resolveRuntime(lateRuntime)
@@ -8120,23 +8168,23 @@ cli_auth_credentials_store = "keyring"
     const lateRuntime = runtime(threadId, [])
     providerRuntimes.pop()
     let resolveRuntime!: (value: typeof lateRuntime) => void
-    createProviderRuntime.mockImplementationOnce(() => new Promise(resolve => resolveRuntime = resolve) as never)
+    connectHarness.mockImplementationOnce(() => new Promise(resolve => resolveRuntime = resolve) as never)
     const invocation = context(threadId)
     const controller = new AbortController()
     const cancelled = new Error("cancelled")
     invocation.runtime.waitUntil = () => {
       throw new Error("registration failed")
     }
-    const runtimeCalls = createProviderRuntime.mock.calls.length
+    const runtimeCalls = connectHarness.mock.calls.length
     const result = createProviderAgentAdapter({ provider: "codex" }).generate({
       ...invocation,
       input: { abortSignal: controller.signal, prompt: "hello" },
     } as never)
 
-    await vi.waitFor(() => expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 1))
+    await vi.waitFor(() => expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls + 1))
     controller.abort(cancelled)
     await expect(result).rejects.toBe(cancelled)
-    const runtimeCall = createProviderRuntime.mock.calls[runtimeCalls]
+    const runtimeCall = connectHarness.mock.calls[runtimeCalls]
     expect(runtimeCall).toBeDefined()
     const root = (runtimeCall![0] as { cwd: string }).cwd
     resolveRuntime(lateRuntime)
@@ -8146,19 +8194,19 @@ cli_auth_credentials_store = "keyring"
 
   it("removes the Workspace root when late runtime creation rejects", async () => {
     const threadId = "thread-late-runtime-rejection"
-    const runtimeCalls = createProviderRuntime.mock.calls.length
+    const runtimeCalls = connectHarness.mock.calls.length
     const controller = new AbortController()
     const cancelled = new DOMException("cancelled", "AbortError")
     let rejectRuntime!: (reason: unknown) => void
-    createProviderRuntime.mockImplementationOnce(() => new Promise((_resolve, reject) => rejectRuntime = reject) as never)
+    connectHarness.mockImplementationOnce(() => new Promise((_resolve, reject) => rejectRuntime = reject) as never)
     const result = createProviderAgentAdapter({ provider: "codex" }).generate(context(threadId, {
       input: { abortSignal: controller.signal, prompt: "hello" },
     }) as never)
 
-    await vi.waitFor(() => expect(createProviderRuntime).toHaveBeenCalledTimes(runtimeCalls + 1))
+    await vi.waitFor(() => expect(connectHarness).toHaveBeenCalledTimes(runtimeCalls + 1))
     controller.abort(cancelled)
     await expect(result).rejects.toBe(cancelled)
-    const runtimeCall = createProviderRuntime.mock.lastCall
+    const runtimeCall = connectHarness.mock.lastCall
     expect(runtimeCall).toBeDefined()
     const root = (runtimeCall![0] as { cwd: string }).cwd
     await expect(access(root)).resolves.toBeUndefined()
@@ -8194,7 +8242,7 @@ cli_auth_credentials_store = "keyring"
     await vi.waitUntil(() => typeof finishPreparation === "function")
     abort.abort(new DOMException("Invocation timed out", "TimeoutError"))
     await expect(first).rejects.toMatchObject({ name: "TimeoutError" })
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const second = adapter.generate(context(threadId) as never)
     finishPreparation({
       close,
@@ -8205,12 +8253,12 @@ cli_auth_credentials_store = "keyring"
     })
     await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
     await expect(access(`${lateRoot}/late`)).resolves.toBeUndefined()
-    expect(provider.startSession).not.toHaveBeenCalled()
+    expect(provider.open).not.toHaveBeenCalled()
     finishClose()
 
     await expect(second).resolves.toBeDefined()
     await expect(access(lateRoot)).rejects.toMatchObject({ code: "ENOENT" })
-    expect(provider.startSession).toHaveBeenCalledOnce()
+    expect(provider.open).toHaveBeenCalledOnce()
   })
 
   it("stops provider startup that settles after timeout before closing its runtime", async () => {
@@ -8300,7 +8348,7 @@ cli_auth_credentials_store = "keyring"
 
   it("closes the Workspace when provider shutdown fails", async () => {
     const threadId = "thread-close-failure"
-    const provider = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    const provider = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     provider.close.mockRejectedValueOnce(new Error("provider close failed"))
     const session = {
       close: vi.fn(async () => undefined),
@@ -8328,8 +8376,8 @@ describe("Provider Agent Driver session log", () => {
     try {
       await chmod(root, 0o755)
       runtime(threadId, [
-        event("content.delta", threadId, { delta: '{"answer":"ready"}', streamKind: "assistant_text" }, { itemId: "message-1", turnId: "turn-1" }),
-        event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+        { type: "text", id: "assistant_text:message-1:0", text: "{\"answer\":\"ready\"}", phase: "final", messageId: "message-1" },
+        { type: "terminal", outcome: "completed" },
       ])
       const resolveSessionLog = vi.fn(() => sessionLog)
       const agent = defineAgent({ driver: codexDriver({ sessionLog: resolveSessionLog, output: { schema: z.object({ answer: z.string() }) } }), runtime: false })
@@ -8349,7 +8397,7 @@ describe("Provider Agent Driver session log", () => {
       expect(readAgentSession("codex", log)).toMatchObject({ id: threadId, provider: "codex", status: "completed" })
       const lines = log.trim().split("\n").map(line => JSON.parse(line) as { type: string })
       expect(lines[0]).toMatchObject({ type: "meta", kind: "codex", threadId })
-      expect(lines.map(line => line.type)).toEqual(["meta", "content.delta", "turn.completed"])
+      expect(lines.map(line => line.type)).toEqual(["meta", "text", "terminal"])
     }
     finally {
       await rm(root, { force: true, recursive: true })
@@ -8362,8 +8410,8 @@ describe("Provider Agent Driver session log", () => {
     const sessionLog = join(root, `${threadId}.ndjson`)
     try {
       runtime(threadId, [
-        event("content.delta", threadId, { delta: '{"answer":"ready"}', streamKind: "assistant_text" }, { itemId: "message-1", turnId: "turn-1" }),
-        event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" }),
+        { type: "text", id: "assistant_text:message-1:0", text: "{\"answer\":\"ready\"}", phase: "final", messageId: "message-1" },
+        { type: "terminal", outcome: "completed" },
       ])
       const output = structured ? { schema: z.object({ answer: z.string() }) } : undefined
       const agent = defineAgent({ driver: codexDriver({ sessionLog, output }), runtime: false })
@@ -8413,7 +8461,7 @@ describe("Provider Agent Driver session log", () => {
   it("does not resolve the retained log for a timed auxiliary run", async () => {
     const threadId = "timed-auxiliary"
     const sessionLog = vi.fn(() => { throw new Error("Auxiliary run resolved sessionLog") })
-    runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+    runtime(threadId, [{ type: "terminal", outcome: "completed" }])
     const auxiliary = markAuxiliaryMessageChannelInstructionContext(context(threadId, { input: { prompt: "name the thread", timeout: 10_000 } }))
     await createProviderAgentAdapter({ provider: "codex", sessionLog }).generate(auxiliary as never)
     expect(sessionLog).not.toHaveBeenCalled()
@@ -8429,13 +8477,13 @@ describe("Provider Agent Driver session log", () => {
     try {
       await writeFile(path, "", { mode: 0o640 })
       for (const prompt of ["first turn", "follow-up turn"]) {
-        runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })])
+        runtime(threadId, [{ type: "terminal", outcome: "completed" }])
         await expect(adapter.generate({ ...invocation, input: { prompt } } as never)).resolves.toMatchObject({ sessionLog: path })
       }
       expect(sessionLog).toHaveBeenCalledOnce()
       expect((await stat(path)).mode & 0o777).toBe(0o640)
       const lines = (await readFile(path, "utf8")).trim().split("\n").map(line => JSON.parse(line) as { type: string })
-      expect(lines.map(line => line.type)).toEqual(["meta", "turn.completed", "turn.completed"])
+      expect(lines.map(line => line.type)).toEqual(["meta", "terminal", "terminal"])
     }
     finally {
       await rm(root, { force: true, recursive: true })
