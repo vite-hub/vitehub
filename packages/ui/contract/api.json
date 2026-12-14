@@ -4017,6 +4017,161 @@
       ]
     },
     {
+      "name": "InlineEdit",
+      "entries": [
+        "."
+      ],
+      "source": "registry/inline-edit/InlineEdit.vue",
+      "props": [
+        {
+          "name": "autosave",
+          "type": "number | boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "defaultValue",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"\""
+        },
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "errorLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Couldn't save\""
+        },
+        {
+          "name": "keepSpaces",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "maxlength",
+          "type": "number | undefined",
+          "required": false
+        },
+        {
+          "name": "modelValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "multiline",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "placeholder",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "readonly",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "retryLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Retry\""
+        },
+        {
+          "name": "save",
+          "type": "((value: string) => unknown) | undefined",
+          "required": false
+        },
+        {
+          "name": "savedLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Saved\""
+        },
+        {
+          "name": "savingLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Saving…\""
+        },
+        {
+          "name": "selectOnFocus",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "submitOnEnter",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "validate",
+          "type": "((value: string) => string | false | null | undefined) | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "cancel",
+          "type": "[]"
+        },
+        {
+          "name": "error",
+          "type": "[event: { error: unknown; }]"
+        },
+        {
+          "name": "save",
+          "type": "[event: { value: string; }]"
+        },
+        {
+          "name": "update:modelValue",
+          "type": "[value: string]"
+        }
+      ],
+      "slots": [
+        "status"
+      ],
+      "dataSlots": [
+        "inline-edit",
+        "inline-edit-error",
+        "inline-edit-field",
+        "inline-edit-retry",
+        "inline-edit-spinner",
+        "inline-edit-sr",
+        "inline-edit-status"
+      ],
+      "rootDataSlots": [
+        "inline-edit"
+      ],
+      "dataAttributes": [
+        "data-dirty",
+        "data-disabled",
+        "data-multiline",
+        "data-readonly",
+        "data-status"
+      ],
+      "types": [
+        "InlineEditProps",
+        "InlineEditEmits",
+        "InlineEditSlots"
+      ]
+    },
+    {
       "name": "Markdown",
       "entries": [
         "."
