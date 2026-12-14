@@ -13,50 +13,61 @@ const catalogs = [
     title: "Projects",
     to: "/projects",
     icon: "i-lucide-git-branch",
-    label: "Browse projects",
-    description: "Complete open source applications. Read the source to see how the packages fit together in a real app.",
+    description: "Read the source of complete apps.",
   },
   {
     kind: "template",
     title: "Templates",
     to: "/templates",
     icon: "i-lucide-layout-grid",
-    label: "Browse templates",
-    description: "Working apps that you copy into your own GitHub account. Each template names the file to open first.",
+    description: "Copy a working app to start your own.",
   },
 ] as const;
 
-const publishedByKind = (kind: "project" | "template") =>
-  examples.filter((example) => example.kind === kind && example.status === "published");
+const published = examples.filter(example => example.status === "published");
+
+const publishedOf = (kind: "project" | "template") => published.filter(example => example.kind === kind);
+
+const publishedNames = (kind: "project" | "template") => publishedOf(kind)
+  .map(example => example.name)
+  .join(", ");
 </script>
 
 <template>
   <main class="mx-auto w-full max-w-5xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
-    <header class="max-w-2xl">
-      <h1 class="text-balance text-3xl font-semibold text-highlighted sm:text-4xl">Projects and templates</h1>
-      <p class="mt-3 text-pretty text-base leading-7 text-muted">
-        Projects show complete applications. Templates give you a clean starting point. Browse each catalog to choose the right kind of source.
-      </p>
-    </header>
+    <h1 class="text-balance text-3xl font-semibold text-highlighted sm:text-4xl">Projects and templates</h1>
 
-    <div class="mt-10 grid gap-px border border-default bg-[var(--ui-border)] sm:grid-cols-2">
-      <section v-for="catalog in catalogs" :key="catalog.kind" class="flex flex-col bg-default p-6">
-        <UIcon :name="catalog.icon" class="size-6 text-muted" />
-        <h2 class="mt-4 text-xl font-semibold text-highlighted">{{ catalog.title }}</h2>
-        <p class="mt-2 text-sm leading-6 text-muted">{{ catalog.description }}</p>
+    <ul class="mt-8 grid gap-4 sm:grid-cols-2">
+      <UPageCard
+        v-for="catalog in catalogs"
+        :key="catalog.kind"
+        as="li"
+        :to="catalog.to"
+        :icon="catalog.icon"
+        :title="catalog.title"
+        :description="catalog.description"
+      >
+        <template #footer>
+          <p class="text-xs leading-5 text-dimmed">{{ publishedNames(catalog.kind) }}</p>
+        </template>
+      </UPageCard>
+    </ul>
 
-        <ul class="mt-6 flex-1 space-y-4">
-          <li v-for="example in publishedByKind(catalog.kind)" :key="example.slug">
-            <h3 class="text-sm font-semibold text-highlighted">{{ example.name }}</h3>
-            <p class="mt-1 text-sm leading-6 text-muted">{{ example.description }}</p>
-            <p class="mt-1 text-xs leading-5 text-dimmed">Built with {{ example.builtWith.join(", ") }}</p>
-          </li>
-        </ul>
-
-        <NuxtLink :to="catalog.to" class="mt-6 inline-flex text-sm font-medium text-highlighted underline underline-offset-4">
-          {{ catalog.label }}
-        </NuxtLink>
-      </section>
-    </div>
+    <details class="mt-8 rounded-lg border border-default">
+      <summary class="min-h-11 cursor-pointer rounded-lg px-4 py-3 text-sm font-medium text-highlighted hover:bg-elevated">
+        Compare examples
+      </summary>
+      <div class="space-y-6 border-t border-default px-4 py-5">
+        <section v-for="catalog in catalogs" :key="catalog.kind">
+          <h2 class="text-sm font-semibold text-highlighted">{{ catalog.title }}</h2>
+          <dl class="mt-3 space-y-4">
+            <div v-for="example in publishedOf(catalog.kind)" :key="example.slug">
+              <dt class="text-sm font-medium text-highlighted">{{ example.name }}</dt>
+              <dd class="mt-1 text-sm leading-6 text-muted">{{ example.description }}</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+    </details>
   </main>
 </template>

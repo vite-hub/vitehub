@@ -25,7 +25,7 @@ const opensInBrowser = (example: PublishedExample): example is BrowserExample =>
   <main class="mx-auto w-full max-w-7xl px-4 py-10 sm:px-6 sm:py-12 lg:px-8">
     <header class="mb-8 max-w-2xl">
       <h1 class="text-balance text-3xl font-semibold text-highlighted sm:text-4xl">{{ title }}</h1>
-      <p class="mt-3 text-pretty text-base leading-7 text-muted">{{ description }}</p>
+      <p class="mt-2 text-pretty text-base leading-7 text-muted">{{ description }}</p>
     </header>
 
     <section class="grid items-stretch gap-5 md:grid-cols-2 xl:grid-cols-3" :aria-label="title">
@@ -36,9 +36,8 @@ const opensInBrowser = (example: PublishedExample): example is BrowserExample =>
       >
         <ExampleAppPreview :preview="example.preview" />
         <div class="flex flex-1 flex-col p-4 sm:p-5">
-          <p class="text-xs text-muted">{{ kind === "template" ? "Starter template" : "Open source app" }}</p>
-          <h2 class="mt-1 text-xl font-semibold text-highlighted">{{ example.name }}</h2>
-          <p class="mt-3 text-pretty text-sm leading-6 text-muted">{{ example.description }}</p>
+          <h2 class="text-lg font-semibold text-highlighted">{{ example.name }}</h2>
+          <p class="mt-1 text-pretty text-sm leading-6 text-muted">{{ example.description }}</p>
           <dl class="mt-4 text-xs leading-5">
             <dt class="font-medium text-highlighted">Built with</dt>
             <dd class="mt-1 text-muted">{{ example.builtWith.join(", ") }}</dd>
@@ -99,7 +98,7 @@ const opensInBrowser = (example: PublishedExample): example is BrowserExample =>
 
     <section v-if="upcoming.length" class="mt-12" aria-labelledby="upcoming-examples">
       <h2 id="upcoming-examples" class="text-lg font-semibold text-highlighted">In progress</h2>
-      <p class="mt-1 text-sm text-muted">These {{ kind }}s are not ready to copy or run yet.</p>
+      <p class="mt-1 text-sm text-muted">Not ready to copy or run yet.</p>
       <dl class="mt-4 divide-y divide-default border-y border-default">
         <div
           v-for="example in upcoming"
@@ -115,10 +114,10 @@ const opensInBrowser = (example: PublishedExample): example is BrowserExample =>
       </dl>
     </section>
 
-    <section class="mt-12 border-y border-default py-7" aria-labelledby="share-example">
+    <section class="mt-12 border-t border-default pt-8" aria-labelledby="share-example">
       <h2 id="share-example" class="text-lg font-semibold text-highlighted">Share your {{ kind }}</h2>
-      <p class="mt-2 max-w-2xl text-sm leading-6 text-muted">
-        Add a licensed ViteHub project or template to this catalog by opening a pull request. Include its source URL, a short description, the ViteHub packages it uses, and an honest preview.
+      <p class="mt-1 max-w-2xl text-sm leading-6 text-muted">
+        Open a pull request with a licensed {{ kind }}: its source URL, a short description, the ViteHub packages it uses, and an honest preview.
       </p>
       <UButton
         class="mt-4"
