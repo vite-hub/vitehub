@@ -284,7 +284,7 @@ function readConfiguredPluginFields(
         const registered = read === readPlugin
         const known = registered ? knownFactory(node.callee, scope) : undefined
         if (known) {
-          const schemas = known === "organization" ? organizationSchemas(node, scope) : [known]
+          const schemas = pluginSchemas(known, node, scope)
           plugins.push({ id: pluginIdOf(known), schemas })
           return
         }
@@ -343,20 +343,37 @@ function readConfiguredPluginFields(
     return { known, complete }
   }
   const objectAt = (entry: Entry | undefined, keysOnly = false, unreadable?: () => Error) => entry && entries(entry.value, entry.scope, keysOnly, unreadable)
-  function organizationSchemas(call: CallExpression, scope: PluginScope): AuthSchemaPlugin[] {
+  function canEnable(options: ObjectEntries | undefined, key: string): boolean {
+    const flag = options?.known.get(key)
+    if (!flag) return !options?.complete
+    return !flag.value || !visit(unwrapExpression(flag.value), flag.scope, value => value.type === "Literal" && value.value === false)
+  }
+  function lastLoginStorage(expression: Expression, spread = false): boolean | undefined {
+    const object = unwrapExpression(expression)
+    if (object.type !== "ObjectExpression") return true
+    let mayInherit = false
+    for (const { key, node, value } of objectProperties(object).reverse()) {
+      if (node.type === "SpreadElement") {
+        const storage = lastLoginStorage(node.argument, true)
+        if (storage !== undefined) return storage
+      }
+      else if (key === undefined) return true
+      else if (key === "storeInDatabase") return node.kind !== "init" || node.method || value?.type !== "Literal" || value.value !== false
+      else if (key === "__proto__" && node.kind === "init" && !node.method && !node.computed && !node.shorthand) mayInherit = !spread
+    }
+    return mayInherit || undefined
+  }
+  function pluginSchemas(plugin: PluginFactory, call: CallExpression, scope: PluginScope): AuthSchemaPlugin[] {
+    if (plugin !== "organization" && plugin !== "lastLoginMethod") return [plugin]
     const [argument] = call.arguments
     if (!argument) return []
+    if (plugin === "lastLoginMethod") return argument.type === "SpreadElement" || lastLoginStorage(argument) ? [plugin] : []
     const options = argument.type === "SpreadElement" ? undefined : entries(argument, scope)
     const schemas: AuthSchemaPlugin[] = []
     for (const key of ["teams", "dynamicAccessControl"] as const) {
       const option = options?.known.get(key)
       if (options?.complete && !option) continue
-      const feature = objectAt(option)
-      const enabled = feature?.known.get("enabled")
-      if (feature?.complete && !enabled) continue
-      const disabled = enabled?.value && visit(unwrapExpression(enabled.value), enabled.scope, value => value.type === "Literal" && value.value === false)
-      if (disabled) continue
-      schemas.push(`organization.${key}`)
+      if (canEnable(objectAt(option), "enabled")) schemas.push(`organization.${key}`)
     }
     return schemas
   }
