@@ -341,7 +341,8 @@ describe("Site access in the Console", () => {
     for (const pass of [visitPass, tokenPass]) expect((await visitApp(pass)).location).toMatch(/^\/open\?/)
   })
 
-  it("keeps member visits and pass renewal separate from Console Site access", async () => {
+  it("limits comments on visits and pass renewal without requiring Site management", async () => {
+    app.answer = { ok: true, value: { write: true, signedRoles: true, roles: commentRoles } }
     const { client, project } = await setup()
     await client.execute("insert into member (id, organization_id, user_id, role, created_at) values ('m2', 't-ada', 'u-bob', 'member', 0)")
     await client.execute({ sql: "insert into console_member_apps (member_id, project_ids, project_sections) values ('m2', ?, ?)", args: [JSON.stringify([project.id]), JSON.stringify({ [project.id]: ["comments:read"] })] })
@@ -357,11 +358,11 @@ describe("Site access in the Console", () => {
     })
     state.user = { id: "u-bob" }
     const first = await visitApp(undefined)
-    expect(await verifyAt(project, first.location, first.appState)).toMatchObject({ ok: true, claims: { sub: "u-bob", roles: expect.arrayContaining(["comments-read"]) } })
+    expect(await verifyAt(project, first.location, first.appState)).toMatchObject({ ok: true, claims: { sub: "u-bob", roles: ["console", "comments-read"] } })
     state.user = null
     const pass = cookieOf(first.response)
     const renewed = await visitApp(pass)
-    expect(await verifyAt(project, renewed.location, renewed.appState)).toMatchObject({ ok: true, claims: { sub: "u-bob" } })
+    expect(await verifyAt(project, renewed.location, renewed.appState)).toMatchObject({ ok: true, claims: { sub: "u-bob", roles: ["console", "comments-read"] } })
 
     const bob = await consoleTeamCaller({ id: "u-bob" }, "t-ada")
     if (!bob || bob instanceof Response) throw new Error("Expected a team caller")
@@ -372,9 +373,15 @@ describe("Site access in the Console", () => {
     const issued = await token()
     expect(issued.status).toBe(200)
     const body: unknown = await issued.json()
-    expect(await verifyAt(project, String(Reflect.get(Object(body), "url")), appState)).toMatchObject({ ok: true, claims: { sub: "u-bob", roles: expect.arrayContaining(["comments-read"]) } })
+    expect(await verifyAt(project, String(Reflect.get(Object(body), "url")), appState)).toMatchObject({ ok: true, claims: { sub: "u-bob", roles: ["console", "comments-read"] } })
     expect((await consoleSiteRoute(new Request(site), bob)).status).toBe(403)
     expect((await consoleSiteRoute(new Request(`${site}/invites`, { method: "POST" }), bob)).status).toBe(403)
+
+    await client.execute({ sql: "update console_member_apps set project_sections = ? where member_id = 'm2'", args: [JSON.stringify({ [project.id]: ["logs"] })] })
+    const limited = await visitApp(pass)
+    expect(await verifyAt(project, limited.location, limited.appState)).toMatchObject({ ok: true, claims: { roles: ["console"] } })
+    app.answer = { ok: true, value: { write: true, roles: commentRoles } }
+    expect((await token()).status).toBe(403)
 
     app.answer = { ok: true, value: { write: false, roles: commentRoles } }
     expect((await token()).status).toBe(403)

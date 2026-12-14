@@ -1577,6 +1577,17 @@ describe("the account item", () => {
     expect(items()).toEqual(["Open in the Console", "Customize pill…", `Sign out of ${location.host}`])
   })
 
+  it("shows a missing tool notice without adding a menu action", async () => {
+    page("/?vitehub")
+    const notice = "This app blocks comments on this page."
+    session({ tools: [consoleTool], account: { ...ada, notice } })
+    await loadViteHubPageTools({ load: async () => ({ default: (context: ViteHubPageToolContext) => {
+      context.menu([{ id: "console", label: "Open in the Console", press: () => {} }])
+    } }) })
+    expect(account().menu.querySelector(".notice")?.textContent).toBe(notice)
+    expect(account().items()).not.toContain(notice)
+  })
+
   it("opens with the focus on the first item, moves with the arrow keys, keeps Escape from the page, and gives the focus back", async () => {
     page("/?vitehub")
     session({ tools: [consoleTool], account: ada })

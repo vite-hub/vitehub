@@ -32,7 +32,7 @@ async function siteUser(event: CommentsRequestEvent): Promise<CommentsIdentity |
   if (!visitor) return null
   return {
     user: { id: visitor.id, name: visitor.name, ...(visitor.email ? { email: visitor.email } : {}), ...(visitor.image ? { image: visitor.image } : {}), role: visitor.roles.join(",") },
-    gate: {},
+    gate: { site: visitor.kind },
     ...(visitor.kind === "member" && visitor.commentsAgent ? { commentsAgent: visitor.commentsAgent } : {}),
   }
 }

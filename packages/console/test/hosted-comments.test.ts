@@ -12,6 +12,7 @@ import { createRestTransport } from "vite-hub/comments/client"
 import { hostedCommentNoticeRoom } from "vite-hub/comments/server"
 
 import { authorizeHostedComments, handleHostedCommentsApi, hostedCommentsRealtime, redeemHostedComments, runHostedCommentsOperation } from "../src/hosted-comments.ts"
+import { setMemberApps } from "../src/member-apps.ts"
 import { createConsoleProjectStore } from "../src/projects.ts"
 import { createConsoleSiteStore, sitePassCookie } from "../src/site-access.ts"
 
@@ -339,6 +340,27 @@ describe("hosted Comments API", () => {
     expect(dataOf<{ id: string }[]>(await call(db, other.id, eve, "/threads")).map(thread => thread.id)).toEqual([theirs.id])
     expect(await call(db, portal.id, eve, "/threads?page=/portal/docs")).toMatchObject({ status: 401, body: { error: { code: "CONSOLE_HOSTED_COMMENTS_TOKEN_INVALID" } } })
     expect((await call(db, other.id, ada, "/threads")).status).toBe(401)
+  })
+
+  it("applies member limits to open pages, new sign-ins and live notices", async () => {
+    const { db, portal, join } = await setup()
+    await join("u-bob")
+    const bob = await signIn(db, portal, { userId: "u-bob" })
+    const ada = await signIn(db, portal, { userId: "u-ada" })
+    const room = hostedCommentNoticeRoom(portal.id)
+    const limit = (sections: string[]) => setMemberApps(db, "m-u-bob", [portal.id], { [portal.id]: sections })
+    await limit(["comments:read"])
+    const session = await joins(db, room, bob)
+    expect(session).toEqual(expect.any(String))
+    const write = { method: "POST", json: { page: "/portal/docs", anchor, body: "Review" } }
+    expect((await call(db, portal.id, bob, "/threads", write)).status).toBe(403)
+    expect((await call(db, portal.id, bob, "/session")).body.data).toMatchObject({ can: { read: true, comment: false, resolve: false } })
+    await limit(["logs"])
+    expect(await joins(db, room, bob)).toBe(false)
+    expect(await (await authorize(db, portal, { userId: "u-bob" })).text()).toContain('data-state="forbidden"')
+    expect((await call(db, portal.id, ada, "/threads", write)).status).toBe(200)
+    await vi.waitFor(() => expect(notices.filter(notice => notice.user === session).map(notice => notice.body)).toEqual([{ type: "ended" }]))
+    expect((await call(db, portal.id, bob, "/threads")).status).toBe(401)
   })
 
   it("lets a guest act with the comment roles of a live pass only, and ends the session when the pass ends", async () => {

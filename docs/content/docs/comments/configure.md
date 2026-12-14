@@ -6,13 +6,15 @@ navigation.order: 4
 icon: i-lucide-sliders-horizontal
 ---
 
-Comments works without configuration. Add `server/comments.ts` to change who may comment, notify people, or post to pull requests. It exports `comments` from `defineComments()`. All options are optional and listed in the [Server API](/docs/comments/server-api#definecomments-options).
+To use Comments with your team, set `vitehub({ console: true, comments: true })`, link the app, and open the site from the Console. Manage access in [Members](/docs/console/account/members#section-limits) or with the MCP tool `update_member`. You do not need a second list of users or an `authorize` callback.
+
+Add `server/comments.ts` for [app rules, notifications, or pull requests](/docs/comments/server-api#definecomments-options). For example, this policy keeps Console access to page comments and lets the app’s editors comment too.
 
 ```ts [server/comments.ts]
 import { defineComments } from 'vite-hub/comments'
 
 export const comments = defineComments({
-  authorize: ({ user }) => user?.github?.login !== 'a-bot',
+  authorize: ({ console, user }) => console === true || user?.role === 'editor',
 })
 ```
 
@@ -89,7 +91,7 @@ Use the project ID from the Console. If your site sets a Content Security Policy
 
 For automatic injection, also authorize the inline loader. ViteHub uses the page's script nonce when one is available. Without a nonce, add `'sha256-QN3vOPFNF4N34TjoyRt7mEGXSq1o76L7o2kIzzmWCUA='` to the directive that governs script elements (`script-src-elem` if set, otherwise `script-src`). If you cannot add a nonce or hash, use the explicit script tag above. That tag does not need the inline loader.
 
-Open the site with `?vitehub` and choose **Comments** to sign in. Team members can start threads, reply, and resolve them. Open pages show new threads, replies, and resolved threads at once. On a self-hosted Console on Vercel, they load threads again on tab focus and every 30 seconds while visible. Hosted Comments starts with its own thread history. Confirming an unlink permanently deletes that project's hosted threads and replies.
+Open the site with `?vitehub` and choose **Comments** to sign in. Members with full access can start threads, reply, and resolve them. Members with read access can view threads. Hosted Comments checks access on each request and before each live update. On Vercel, open pages refresh on focus and every 30 seconds while visible. Unlinking the site permanently deletes its hosted threads and replies.
 
 Owners and admins of the team use **Guest access** below the script to create a one-time invite. They can revoke an invite or a guest's access from the same menu.
 
@@ -123,7 +125,7 @@ Without `authorize`, a production build lets in only people that a sign-in alrea
 | Person | Without `authorize` |
 | --- | --- |
 | Signed in [with GitHub](#sign-in-with-github) | Everything when they can push to the build's repository. Otherwise nothing, also on the dev server. |
-| A caller of comment operations through the [Console](#comments-through-the-console), the CLI, or MCP, with the Comments section, in an app without `identify` | Everything the Console grant allows. The overlay on pages does not use this check. |
+| A caller through the [Console](#comments-through-the-console), CLI or MCP, in an app without `identify` | The actions their Comments section allows. |
 | Signed in with a `comments-` role, which [Site access](#roles-from-site-access) gives | What the roles allow. |
 | Signed in with ViteHub Auth or `identify`, in a production build | Nothing. The API returns [`COMMENTS_POLICY_MISSING`](/docs/comments/limits-and-errors#comments_policy_missing), and the log shows `COMMENTS_R0006` once. |
 | Anyone on the dev server | Everything. People not signed in comment as guests under a typed name. |
@@ -214,7 +216,11 @@ Comments needs no email permission. When GitHub hides a person's email, Comments
 
 Comment operations from the [Console](/docs/console), the CLI, and the [ViteHub MCP](/docs/console/mcp) need Console access to the **Comments** section. In an app without `identify`, the Console caller is the author, and `authorize` runs after the Console check. With `identify`, `authorize` decides, and it gets `console: true` for these calls: see [Use your own login](#use-your-own-login).
 
-The overlay on the app's pages does not read Console access. On pages, people get in through `identify`, through ViteHub Auth with `authorize`, or through [Sign in with GitHub](#sign-in-with-github), which an app with the Console also gets.
+On the site, [Site access](#roles-from-site-access) signs the member in. For page comments, `authorize` gets `console: true` only when the signed member has a role for that action. A guest or an app user never gets the flag from a role name. For a custom subject, your app decides access separately.
+
+If the Comments button is missing, open **More** in the toolbar. Check the member’s access or the app policy shown there. After a role change, reopen the site from the Console. Existing site cookies keep their roles for up to 12 hours.
+
+For additional restrictions in the app, set `console.authorize`.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -238,7 +244,7 @@ export default defineConfig({
 :::
 ::
 
-See [Limit a user to some sections](/docs/console/access#what-authorize-returns) for `console-authorize.ts`. To limit Comments to some Console users, return the sections from it, such as `{ sections: ['comments', 'content'] }`.
+See [Limit a user to some sections](/docs/console/access#what-authorize-returns) for `console-authorize.ts`. If you return a section list, include `site` for site sign-in and `comments` or `comments:read` for Comments.
 
 A `comments:read` grant allows reading threads and joining page presence. Creating, replying, resolving, reopening, deleting, and Content field edits need the full `comments` grant and the Comments policy.
 
@@ -312,15 +318,15 @@ A write over the limit fails with [`COMMENTS_GUEST_RATE_LIMITED`](/docs/comments
 
 ### Roles from Site access
 
-[Site access](/docs/console/site-access#sign-browsers-in) in the Console signs members and invited guests in to the app with a token that the app keeps in its site cookie. The token has their roles: `comments-read`, `comments-write`, `comments-resolve`, and `comments-delete`. The app does not keep the person or the roles in Auth. Any of the last three also lets the person read. Members get all four. A guest gets the ones the member picked, and comments under the name the member gave them.
+[Site access](/docs/console/site-access#sign-browsers-in) signs members and guests in with a site cookie. The roles are `comments-read`, `comments-write`, `comments-resolve`, and `comments-delete`. Each includes read access. Members get all four by default. **Read** gives only `comments-read`. **Off** gives none. A guest gets the roles you select.
 
-Without `authorize`, these roles decide. With `authorize`, your policy decides, so check the roles there with `commentsRoleAllows()` from `vite-hub/comments`:
+Signed roles limit each action even when `authorize` returns `true`. A policy can deny more. To allow invited guests as well as members and the app’s admins, use `commentsRoleAllows()` from `vite-hub/comments`.
 
 ```ts [server/comments.ts]
 import { commentsRoleAllows, defineComments } from "vite-hub/comments"
 
 export const comments = defineComments({
-  authorize: ({ user, action }) => commentsRoleAllows(user, action) || user?.role === "admin",
+  authorize: ({ console, user, action }) => console === true || commentsRoleAllows(user, action) || user?.role === "admin",
 })
 ```
 
@@ -698,7 +704,7 @@ With the pill open, letter shortcuts that Comments handles do not reach the page
 | Arrow | An arrow from where the drag starts to where it ends. Its shaft bows a little, and <kbd>Shift</kbd> draws it straight. |
 | Text | A click types a label there. A click on a label edits it, a drag moves it, and a label with no words goes. <kbd>Cmd</kbd> <kbd>Enter</kbd> or <kbd>Ctrl</kbd> <kbd>Enter</kbd> puts the label down and comments on the ink. |
 
-When Comments is on, every HTML page gets the page tools bootstrap, a short inline script before `</body>`. It is the same for every visitor, so the page keeps its cache headers. It loads the loader only with a hint: the `?vitehub` query, `vitehub-tools=1`, or the [Auth session marker](/docs/auth/configure#session-marker-cookie) of someone who just signed in. Without a hint, the page makes no request. With the hint, the server instead adds `<script type="module" src="/_vitehub/page/assets/loader.js?v=30">` and sends `cache-control: private, no-store`. The loader imports the overlay only for people the session route allows. With an application base such as `/portal/`, the loader and session URLs start with `/portal/_vitehub/page/`. Paths under `/_vitehub` and `/api` never get the page tools.
+When Comments is on, every HTML page gets the page tools bootstrap, a short inline script before `</body>`. It is the same for every visitor, so the page keeps its cache headers. It loads the loader only with a hint: the `?vitehub` query, `vitehub-tools=1`, or the [Auth session marker](/docs/auth/configure#session-marker-cookie) of someone who just signed in. Without a hint, the page makes no request. With the hint, the server instead adds `<script type="module" src="/_vitehub/page/assets/loader.js?v=31">` and sends `cache-control: private, no-store`. The loader imports the overlay only for people the session route allows. With an application base such as `/portal/`, the loader and session URLs start with `/portal/_vitehub/page/`. Paths under `/_vitehub` and `/api` never get the page tools.
 
 On Nitro, `defineComments({ pageToolsSessionHandoff: true })` lets the server ask the session route while it renders the page. If a complete answer is ready in time, the page passes it to the loader with its CSP nonce and the loader skips the request. Enable this only if every installed page tool and the account reader make the same decision from either request, and the host and CDN respect the page's private cache policy. Leave it off if, for example, a session cookie is scoped to the tools route, or an identity callback relies on credentials sent only by the browser's session request. The option defaults to `false`.
 

@@ -33,6 +33,25 @@ describe("the user of a Comments request", () => {
     expect((await resolveCommentsIdentity(comments, request())).user).toEqual({ id: "console-ada", name: "Ada", role: "console,comments-write" })
   })
 
+  it("admits Console members on the page within their roles and keeps the app veto", async () => {
+    installViteHubSiteVisitor(async () => ada)
+    const comments = defineComments({ authorize: ({ console, subject }) => console === true && subject?.id !== "/private" })
+    const { user, gate } = await resolveCommentsIdentity(comments, request())
+    expect(await comments.can({ user, action: "write" }, gate)).toBe(true)
+    expect(await comments.can({ user, action: "read", subject: { kind: "page", id: "/private" } }, gate)).toBe(false)
+    expect(await comments.can({ user, action: "read", subject: { kind: "feedback", id: "private" } }, gate)).toBe(false)
+    expect(await comments.can({ user, action: "delete" }, gate)).toBe(false)
+    expect(await comments.can({ user, action: "read" })).toBe(false)
+  })
+
+  it("never treats a guest as a Console member or lets a permissive app widen signed roles", async () => {
+    installViteHubSiteVisitor(async () => ({ ...ada, kind: "guest", roles: ["comments-read"] }))
+    const comments = defineComments({ authorize: ({ console }) => console === true })
+    const { user, gate } = await resolveCommentsIdentity(comments, request())
+    expect(await comments.can({ user, action: "read" }, gate)).toBe(false)
+    expect(await defineComments({ authorize: () => true }).can({ user, action: "write" }, gate)).toBe(false)
+  })
+
   it("passes the signed Comments handoff through only for a Site access member", async () => {
     const commentsAgent = { project: { id: "app-1", teamId: "team-1", url: "https://docs.example.com/portal" }, resolve: false }
     const comments = defineComments({})

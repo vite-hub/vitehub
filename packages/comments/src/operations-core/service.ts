@@ -4,7 +4,7 @@ import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
 import type { SharedRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
 
-import { builtinCommentSubjects, defaultPolicy, deniedForMissingPolicy } from "./define.ts"
+import { builtinCommentSubjects, commentsRoleAllows, defaultPolicy, deniedForMissingPolicy } from "./define.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
 import { isPagePath } from "./path.ts"
 import { foldName } from "../fold-name.ts"
@@ -140,14 +140,16 @@ export function scopeOf(runtime: CommentsRuntime, target: CommentSubject): strin
 /**
  * The one access policy of every surface: `authorize`, else `defaultPolicy()`. Only `true` allows. `gate` says what the
  * server checked before, such as the Console's section access; `development` defaults to the runtime's. `authorize`
- * gets `development` from it. It gets `console` only from `context`: a mention check keeps the writer's gate, but the
- * mentioned person was not admitted by the Console.
+ * gets `console` for admitted operations and signed members within their roles. Mention checks exclude the writer's
+ * Site access because it says nothing about the mentioned person.
  */
 export async function can(runtime: Pick<CommentsRuntime, "definition" | "development">, context: CommentsAuthorizeContext, gate: CommentsPolicyGate = {}): Promise<boolean> {
+  if (gate.site && !commentsRoleAllows(context.user, context.action)) return false
   const { authorize } = runtime.definition
   const subject = context.subject ?? context.thread?.subject
   const checked = { ...gate, development: gate.development ?? runtime.development === true }
-  const full = { ...context, user: context.user ? { ...context.user } : null, ...(subject ? { subject } : {}), development: checked.development }
+  const member = gate.site === "member" && (!subject || subject.kind === "page")
+  const full = { ...context, ...(member ? { console: true } : {}), user: context.user ? { ...context.user } : null, ...(subject ? { subject } : {}), development: checked.development }
   if (authorize) return await authorize(full) === true
   if (defaultPolicy(full.user, checked, full.action)) return true
   if (deniedForMissingPolicy(runtime.definition, full.user, checked)) warnMissingPolicy()
@@ -176,7 +178,7 @@ async function mayMention(runtime: CommentsRuntime, user: CommentsUser | null, f
   const context = { person, user, ...(target.thread ? { thread: target.thread } : {}), ...(subject ? { subject } : {}) }
   try {
     if (runtime.definition.canMention) return await runtime.definition.canMention(context) === true
-    return await can(runtime, { action: "read", user: { ...person }, ...(target.thread ? { thread: target.thread } : {}), ...(subject ? { subject } : {}) }, target.gate)
+    return await can(runtime, { action: "read", user: { ...person }, ...(target.thread ? { thread: target.thread } : {}), ...(subject ? { subject } : {}) }, target.gate?.site ? { development: target.gate.development } : target.gate)
   }
   catch {
     return false
