@@ -65,7 +65,7 @@ realCodex("runs a Capability and shell through real Codex without exposing the a
   const test = await fixture()
   test.fake.state.onResponse = () => test.fake.state.requests.length === 1 ? {
     type: "custom_tool_call", call_id: "call_siwc_tools", name: "exec", namespace: "functions", status: "completed", id: "ctc_siwc_tools",
-    input: 'text(await tools.mcp__t3_code__siwc_echo({text:"SIWC_CAPABILITY_OK"})); text(await tools.exec_command({cmd:"env",max_output_tokens:3000}))',
+    input: 'text(await tools.mcp__vitehub_invocation__siwc_echo({text:"SIWC_CAPABILITY_OK"})); text(await tools.exec_command({cmd:"env",max_output_tokens:3000}))',
   } : undefined
   const result = await test.run()
   expect(result).toMatchObject({ text: expect.stringContaining("Hello from the local ChatGPT fake.") })

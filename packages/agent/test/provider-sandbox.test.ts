@@ -1,3 +1,4 @@
+import { fixtureSession, type OpenFixtureOptions } from "./fixtures/harness-session.ts"
 import { execFile, spawn, spawnSync } from "node:child_process"
 import { once } from "node:events"
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
@@ -18,17 +19,8 @@ vi.mock("node:net", async (importOriginal) => {
   return { ...actual, createServer }
 })
 
-const providerRuntimes = vi.hoisted(() => [] as Array<Record<string, unknown>>)
-const createProviderRuntime = vi.hoisted(() => vi.fn(async (_options: { environment?: Record<string, string>, settings?: Record<string, unknown> }) => providerRuntimes.shift()))
-const createSqliteProviderRuntimeSessionStore = vi.hoisted(() => vi.fn(async (path: string) => ({
-  close: vi.fn(),
-  delete: vi.fn(async () => undefined),
-  get: vi.fn(async () => undefined),
-  path,
-  set: vi.fn(async () => undefined),
-})))
-
-vi.mock("@t3tools/provider-runtime", () => ({ createProviderRuntime, createSqliteProviderRuntimeSessionStore }))
+const openSession = vi.hoisted(() => vi.fn<(options: OpenFixtureOptions) => Promise<import("ai-harnesses").Session>>())
+vi.mock("ai-harnesses", () => ({ getHarness: () => ({ open: openSession }) }))
 vi.mock("../src/internal/provider-launch-retry.ts", async importOriginal => ({
   ...await importOriginal<typeof import("../src/internal/provider-launch-retry.ts")>(),
   providerLaunchRetryDelaysMs: [],
@@ -72,8 +64,7 @@ const roots: string[] = []
 
 afterEach(async () => {
   await Promise.all(relayServers.splice(0).map(server => new Promise<void>(resolve => server.close(() => resolve()))))
-  providerRuntimes.splice(0)
-  createProviderRuntime.mockClear()
+  openSession.mockReset()
   vi.unstubAllEnvs()
   sandboxCloseFailure.error = undefined
   openedSandboxSession.current = undefined
@@ -123,31 +114,14 @@ process.stdin.on("end", () => {
 })
 `
 
-function event(type: string, threadId: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}) {
-  return { payload, threadId, type, ...extra }
-}
-
 function providerRuntime(threadId: string, onStartSession: (input: { cwd: string }) => Promise<void>) {
-  const value = {
-    attachmentsDirectory: `/tmp/attachments-${crypto.randomUUID()}`,
-    close: vi.fn(async () => undefined),
-    events: {
-      async *[Symbol.asyncIterator]() {
-        yield event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })
-      },
-    },
-    interruptTurn: vi.fn(async () => undefined),
-    respondToRequest: vi.fn(async () => undefined),
-    respondToUserInput: vi.fn(async () => undefined),
-    sendTurn: vi.fn(async () => ({ threadId, turnId: "turn-1" })),
-    startSession: vi.fn(async (input: { cwd: string }) => {
-      await onStartSession(input)
-      return { threadId }
-    }),
-    stopSession: vi.fn(async () => undefined),
-  }
-  providerRuntimes.push(value)
-  return value
+  const open = vi.fn(async (options: OpenFixtureOptions) => {
+    expect(options.threadId).toBe(threadId)
+    await onStartSession(options)
+    return fixtureSession(options)
+  })
+  openSession.mockImplementationOnce(open)
+  return open
 }
 
 function invocationContext(threadId: string, input: SandboxTestInput) {
@@ -325,7 +299,7 @@ describe("Agent Sandbox relay", () => {
       permissions: "allow-edits-unattended",
       providerSettings: { binaryPath: process.execPath },
     }).generate(context as never)).rejects.toMatchObject({ code: "AGENT_R0961" })
-    expect(runtime.startSession).not.toHaveBeenCalled()
+    expect(runtime).not.toHaveBeenCalled()
     expect(openedSandboxSession.current).toBeUndefined()
   })
   it("materializes nested pull request Skills in the provider skill root of Sandbox Home", async () => {
@@ -338,7 +312,7 @@ describe("Agent Sandbox relay", () => {
       expect(result.ok).toBe(true)
       const copies = await openedSandboxSession.current!.exec("sh", ["-c", 'ls -d "$HOME/.codex/skills" "$HOME/.claude/skills" .agents .codex .claude portal/.agents portal/.codex portal/.claude 2>/dev/null; true'])
       expect(copies.stdout).toBe("")
-      const options = createProviderRuntime.mock.lastCall?.[0]
+      const options = openSession.mock.lastCall?.[0]
       const launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", "process.stdout.write(process.cwd())"], {
         cwd,
         env: { ...options?.environment },
@@ -430,7 +404,7 @@ describe("Agent Sandbox relay", () => {
     let launcher: ReturnType<typeof spawn> | undefined
     let launcherClosed: Promise<unknown> | undefined
     providerRuntime(threadId, async ({ cwd }) => {
-      const options = createProviderRuntime.mock.lastCall?.[0]
+      const options = openSession.mock.lastCall?.[0]
       const script = "process.on('SIGTERM', () => {}); require('node:fs').writeFileSync('saved.txt', 'preserved'); process.stdout.write('ready'); setInterval(() => {}, 1000)"
       launcher = spawn(String(options?.settings?.binaryPath), ["-e", script], { cwd, env: { ...options?.environment }, stdio: ["pipe", "pipe", "ignore"] })
       launcherClosed = new Promise(resolve => launcher!.once("close", resolve))
@@ -625,7 +599,7 @@ describe("Agent Sandbox provider execution", () => {
       quotedPath = `\`${cwd}/notes.txt\``
       unicodeSibling = `${cwd}é/config`
       plusSibling = `${cwd}+archive/config`
-      const options = createProviderRuntime.mock.lastCall?.[0]
+      const options = openSession.mock.lastCall?.[0]
       const script = "let input = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', chunk => input += chunk); process.stdin.on('end', () => process.stdout.write(JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(1), input, readme: require('node:fs').readFileSync('README.md', 'utf8'), mapped: process.env.PROVIDER_PATH, sibling: process.env.PROVIDER_SIBLING, text: process.env.PROVIDER_TEXT, embeddedPrefix: process.env.PROVIDER_EMBEDDED_PREFIX, url: process.env.PROVIDER_URL, command: process.env.PROVIDER_COMMAND, atReference: process.env.PROVIDER_AT_REFERENCE, quotedPath: process.env.PROVIDER_QUOTED_PATH, unicodeSibling: process.env.PROVIDER_UNICODE_SIBLING, plusSibling: process.env.PROVIDER_PLUS_SIBLING })))"
       launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", script, join(cwd, "notes.txt"), sibling], {
         cwd,
@@ -674,7 +648,7 @@ describe("Agent Sandbox provider execution", () => {
 
     for (const [threadId, ref, sha, token] of [["sandbox-first", "refs/heads/first", first, "token-a"], ["sandbox-second", "refs/heads/main", second, "token-b"]] as const) {
       providerRuntime(threadId, async ({ cwd }) => {
-        const options = createProviderRuntime.mock.lastCall?.[0]
+        const options = openSession.mock.lastCall?.[0]
         const launcher = String(options?.settings?.binaryPath)
         expect(launcher).not.toBe(process.execPath)
         const launched = await runLauncher(launcher, ["-e", probeScript, join(cwd, "notes.txt")], {
@@ -724,7 +698,7 @@ describe("Agent Sandbox provider execution", () => {
     const threadId = "sandbox-failure"
     let launched: LauncherResult | undefined
     providerRuntime(threadId, async ({ cwd }) => {
-      const options = createProviderRuntime.mock.lastCall?.[0]
+      const options = openSession.mock.lastCall?.[0]
       launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", "process.stderr.write(process.env.SANDBOX_TOKEN + '\\n'); process.exit(7)"], {
         cwd,
         env: { ...options?.environment },
@@ -759,7 +733,7 @@ describe("Agent Sandbox provider execution", () => {
     const threadId = `sandbox-home-failure-${source}`
     let launched: LauncherResult | undefined
     providerRuntime(threadId, async ({ cwd }) => {
-      const options = createProviderRuntime.mock.lastCall?.[0]
+      const options = openSession.mock.lastCall?.[0]
       launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", "process.stderr.write(require('node:fs').readFileSync(process.env.HOME + '/.config/credentials')); process.exit(7)"], {
         cwd,
         env: { ...options?.environment },
@@ -788,7 +762,7 @@ describe("Agent Sandbox provider execution", () => {
       provider: "codex",
       providerSettings: { binaryPath: process.execPath },
     }).generate(invocationContext("sandbox-requires", { prompt: "review", options: { ref: "refs/heads/first", sha: first, token: "token" } }) as never)).rejects.toThrow("vitehub-missing-sandbox-command")
-    expect(runtime.startSession).not.toHaveBeenCalled()
+    expect(runtime).not.toHaveBeenCalled()
   })
 
   it("ends the relay when the Sandbox provider exits while its input stays open", async () => {
@@ -797,7 +771,7 @@ describe("Agent Sandbox provider execution", () => {
     const threadId = "sandbox-open-input"
     let launched: LauncherResult | undefined
     providerRuntime(threadId, async ({ cwd }) => {
-      const options = createProviderRuntime.mock.lastCall?.[0]
+      const options = openSession.mock.lastCall?.[0]
       launched = await runLauncher(String(options?.settings?.binaryPath), ["-e", "process.stdout.write('done\\n'); process.exit(0)"], {
         cwd,
         env: { ...options?.environment },
@@ -828,7 +802,7 @@ describe("Agent Sandbox provider execution", () => {
     }).generate(invocationContext(threadId, { prompt: "review", options: { ref: "refs/heads/first", sha: first, token: "token" } }) as never)
     await expect(invocation).rejects.toBeInstanceOf(AggregateError)
     await expect(invocation).rejects.toMatchObject({ errors: expect.arrayContaining([sandboxCloseFailure.error]) })
-    expect(runtime.startSession).toHaveBeenCalled()
+    expect(runtime).toHaveBeenCalled()
   })
 
   it("rejects Sandbox execution on Windows hosts before the Sandbox opens", async () => {
@@ -850,6 +824,6 @@ describe("Agent Sandbox provider execution", () => {
     finally {
       Object.defineProperty(process, "platform", platform)
     }
-    expect(runtime.startSession).not.toHaveBeenCalled()
+    expect(runtime).not.toHaveBeenCalled()
   })
 })

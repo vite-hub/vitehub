@@ -192,7 +192,7 @@ export function channelsRuntimeModule(entry: ChannelsRuntimeModule): string {
 const providerAgentWorkerStub = /\/runtime\/provider-agent-worker\.[jt]s$/
 const agentProcessHostDrainRoute = "/_vitehub/host/drain"
 const agentProcessHostHealthRoute = "/_vitehub/host/health"
-const mergeNoExternal = createNoExternalAddition(agentPackageName, "@vite-hub/channels", "@t3tools/provider-runtime")
+const mergeNoExternal = createNoExternalAddition(agentPackageName, "@vite-hub/channels", "ai-harnesses")
 const generatedAgentDenoServer = "agent/deno-server.ts"
 const generatedAgentDiscordGatewayRouteHandler = "agent/discord-gateway-route.ts"
 const generatedAgentDiscordGatewayPlugin = "agent/discord-gateway-plugin.ts"
@@ -223,6 +223,7 @@ const gatewaysPackageRoot = fileURLToPath(new URL("../../gateways/", import.meta
 const channelsPackageRoot = fileURLToPath(new URL("../../channels/", import.meta.url)).replace(/\\/g, "/")
 const optionalAgentRuntimeExternals = [
   "@anthropic-ai/claude-agent-sdk",
+  "@cursor/sdk",
   "bufferutil",
   "utf-8-validate",
   "zlib-sync",
@@ -959,10 +960,6 @@ function mergeAgentNitroExternals(value: unknown): NitroConfig {
     const existingTraceDeps = Array.isArray(nitro.traceDeps) ? nitro.traceDeps : []
     nitro.traceDeps = [...new Set([...existingTraceDeps, ...wasmSqliteTraceDeps])]
   }
-  const existingNoExternals = Array.isArray(nitro.noExternals) ? nitro.noExternals : []
-  nitro.noExternals = nitro.noExternals === true
-    ? true
-    : [...new Set([...existingNoExternals, "@t3tools/provider-runtime", "effect", "@effect/platform-node", "@effect/platform-node-shared"])]
   nitro.rollupConfig ||= {}
   // SAFETY: Nitro forwards this field to Rolldown, whose external option accepts the shared Rollup shape.
   const existingExternal = nitro.rollupConfig.external as RollupExternalOption | undefined
@@ -3890,7 +3887,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           addVercelRuntimePackages({
             packages: () => [
               { includePeerDependencies: true, name: "@ai-sdk/mcp", optional: true },
-              { includePeerDependencies: true, name: "@t3tools/provider-runtime", optional: true },
+              { includePeerDependencies: true, name: "@cursor/sdk", optional: true },
               ...resolveProviderRuntimePackages({ rootDir: config.root }),
             ],
             rootDir: config.root,

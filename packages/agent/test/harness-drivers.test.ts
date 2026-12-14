@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { cliproxy, cloudflare, defineAiGateway, emulate, google } from "@vite-hub/gateways"
 import { acpDriver, agentWithSkills, antigravityDriver, claudeCodeDriver, codexDriver, cursorDriver, defineAgent, fxDriver, geminiDriver, kimiDriver, kiroDriver, museDriver, opencodeDriver, piDriver } from "../src/index.ts"
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts"
-import { agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayModel } from "../src/internal/agent-gateway.ts"
+import { agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway } from "../src/internal/agent-gateway.ts"
 import { colocatedAgentSkillsSymbol, inspectAgentSkillFiles, withColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
 import { providerHarnessProfile, providerHarnessProfiles } from "../src/internal/provider-profiles.ts"
 import { assertProviderSkillDelivery, materializeProviderSkills, selectProviderSkills } from "../src/internal/provider-skills.ts"
@@ -167,16 +167,9 @@ describe("harness gateway environments", () => {
   it("configures Antigravity with Gemini API key auth through google() and custom gemini gateways", async () => {
     const direct = await resolveAgentDriverGateway(google({ apiKey: secret }), "antigravity", context, { model: "gemini-4-neon" })
     expect(direct.environment).toEqual({ GEMINI_API_KEY: secret, GOOGLE_GEMINI_BASE_URL: "https://generativelanguage.googleapis.com" })
-    expect(direct.providerSettings).toEqual({ authMethod: "gemini-api-key", apiKey: secret })
-    expect(withAgentDriverGatewayModel("antigravity", direct, "gemini-4-neon", { binaryPath: "/usr/local/bin/agy" })).toEqual({
-      binaryPath: "/usr/local/bin/agy",
-      authMethod: "gemini-api-key",
-      apiKey: secret,
-    })
 
     const proxied = await resolveAgentDriverGateway(cliproxy({ url: "http://proxy", apiKey: secret }), "antigravity", context, { model: "gemini-4-neon" })
     expect(proxied.environment).toEqual({ GEMINI_API_KEY: secret, GOOGLE_GEMINI_BASE_URL: "http://proxy" })
-    expect(proxied.providerSettings).toEqual({ authMethod: "gemini-api-key", apiKey: secret })
 
     const withHeaders = cliproxy({ url: "http://proxy", apiKey: secret, headers: { "CF-Access-Client-Id": "id" } })
     await expect(resolveAgentDriverGateway(withHeaders, "antigravity", context)).rejects.toThrow("Antigravity cannot send custom gateway headers")
@@ -208,14 +201,11 @@ describe("harness gateway environments", () => {
     await expect(resolveAgentDriverGateway(withHeaders, "gemini", context)).rejects.toThrow('cannot use the gateway header "X-Test-Policy"')
   })
 
-  it("names the gateway model as a custom model of an ACP harness", async () => {
+  it("selects the Driver model for Gemini and the gateway alias for Kimi", async () => {
     const gemini = await resolveAgentDriverGateway(gateway(), "gemini", context, { model: "gemini-3.8-flash-high" })
-    expect(withAgentDriverGatewayModel("gemini", gemini, "gemini-3.8-flash-high", { customModels: ["mine"] })).toEqual({ customModels: ["mine", "gemini-3.8-flash-high"] })
+    expect(agentDriverSessionModel(gemini, "gemini-3.8-flash-high")).toBe("gemini-3.8-flash-high")
     const kimi = await resolveAgentDriverGateway(gateway(), "kimi", context, { model: "kimi-k3" })
-    expect(withAgentDriverGatewayModel("kimi", kimi, "kimi-k3", {})).toEqual({ customModels: ["vitehub/kimi-k3"] })
-    expect(withAgentDriverGatewayModel("gemini", undefined, "gemini-3.8-flash-high", {})).toEqual({})
-    const pi = await resolveAgentDriverGateway(gateway(), "pi", context, { model: "gpt-oss-120b" })
-    expect(withAgentDriverGatewayModel("pi", pi, "gpt-oss-120b", {})).toEqual({})
+    expect(agentDriverSessionModel(kimi, "kimi-k3")).toBe("vitehub/kimi-k3")
   })
 
   it("configures an OpenCode provider without writing the key into the config", async () => {
@@ -337,20 +327,14 @@ describe("harness Skills in a private gateway Home", () => {
 })
 
 describe("harness runtime settings", () => {
-  it("keeps Codex and Claude Code settings unchanged", () => {
+  it.each(["codex", "claude-code", "opencode", "muse"] as const)("keeps %s settings unchanged", (provider) => {
     const settings = { binaryPath: "/bin/codex", homePath: "/home" }
-    expect(providerRuntimeSettings("codex", undefined, settings)).toBe(settings)
-    expect(providerRuntimeSettings("claude-code", undefined, settings)).toBe(settings)
-  })
-
-  it("enables runtimes that are off by default", () => {
-    expect(providerRuntimeSettings("opencode", undefined, { binaryPath: "/bin/opencode" })).toEqual({ enabled: true, binaryPath: "/bin/opencode" })
-    expect(providerRuntimeSettings("muse", undefined, {})).toEqual({ enabled: true })
+    expect(providerRuntimeSettings(provider, undefined, settings)).toBe(settings)
   })
 
   it("runs ACP harnesses from the registry with a local command", () => {
-    expect(providerRuntimeSettings("gemini", undefined, { binaryPath: "/bin/gemini", launchArgs: "--x" })).toEqual({ enabled: true, source: "registry", agentId: "gemini", commandPath: "/bin/gemini" })
-    expect(providerRuntimeSettings("acp", "cline", {})).toEqual({ enabled: true, source: "registry", agentId: "cline" })
+    expect(providerRuntimeSettings("gemini", undefined, { binaryPath: "/bin/gemini", launchArgs: "--x" })).toEqual({ source: "registry", agentId: "gemini", binaryPath: "/bin/gemini", launchArgs: "--x" })
+    expect(providerRuntimeSettings("acp", "cline", {})).toEqual({ source: "registry", agentId: "cline" })
     expect(providerRuntimeSettings("gemini", undefined, { source: "custom", agentId: "cline" })).toMatchObject({ source: "registry", agentId: "gemini" })
     expect(providerRuntimeSettings("acp", "cline", { agentId: "gemini" })).toMatchObject({ source: "registry", agentId: "cline" })
   })

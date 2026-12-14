@@ -15,7 +15,7 @@ if (process.argv.includes("app-server")) require("node:fs").writeFileSync(${JSON
 `, { mode: 0o700 })
     const agent = defineAgent({ runtime: false, driver: codexDriver({
       isolated: true,
-      env: { T3CODE_CODEX_LAUNCH_ARGS: '-c \'model_reasoning_summary="auto"\'' },
+      env: { VITEHUB_CODEX_LAUNCH_ARGS: '-c \'model_reasoning_summary="auto"\'' },
       providerSettings: { binaryPath, launchArgs: '-c \'model_reasoning_summary="detailed"\'' },
     }) })
     await runAgent(agent, { prompt: "hello", timeout: 10_000 })

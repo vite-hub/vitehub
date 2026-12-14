@@ -7,13 +7,11 @@ export function codexConfigArg(key: string, value: string): string {
 
 const isolatedFeatures = new Set(["plugins", "remote_plugin", "apps", "browser_use", "computer_use", "image_generation"])
 
-/** Keep caller arguments, then disable isolated features with config overrides for Codex version compatibility. */
-export function withCodexIsolation(launchArgs: string | undefined): string {
+export function parseCodexArgs(input: string) {
   const tokens: string[] = []
   let token = ""
   let quoted = false
   let quote: "'" | '"' | undefined
-  const input = launchArgs ?? ""
   for (let index = 0; index < input.length; index++) {
     const part = input.charAt(index)
     const next = input[index + 1]
@@ -35,6 +33,12 @@ export function withCodexIsolation(launchArgs: string | undefined): string {
     else token += part
   }
   if (token || quoted) tokens.push(token)
+  return { tokens, quote }
+}
+
+/** Keep caller arguments, then disable isolated features with config overrides for Codex version compatibility. */
+export function withCodexIsolation(launchArgs: string | undefined): string {
+  const { tokens, quote } = parseCodexArgs(launchArgs ?? "")
   if (quote || launchArgs?.endsWith("\\") || tokens.includes("--") || tokens.some((arg, index) => {
     const feature = arg === "--enable" ? tokens[index + 1] : arg.startsWith("--enable=") ? arg.slice("--enable=".length) : undefined
     return feature !== undefined && isolatedFeatures.has(feature)

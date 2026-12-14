@@ -143,6 +143,44 @@ const runtimeEvent = (type: string, payload: unknown, extra: Record<string, unkn
 describe("readProviderRuntimeSession", () => {
   const session = readAgentSession("gemini", geminiRecordedByProviderRuntime)
 
+  it("reads native session logs and counts each turn once, preferring terminal usage", () => {
+    const session = readProviderRuntimeSession(jsonl(
+      { type: "meta", kind: "acp", agentId: "gemini", threadId: "thread" },
+      { type: "data", kind: "userMessage", value: "Hello", turnId: "first" },
+      { type: "text", phase: "commentary", id: "progress", text: "Working", turnId: "first" },
+      { type: "tool-start", id: "call", name: "search", input: { query: "docs" }, turnId: "first" },
+      { type: "tool-end", id: "call", name: "search", output: "result", turnId: "first" },
+      { type: "usage", scope: "turn", tokens: { inputTokens: 2, outputTokens: 1 }, turnId: "first" },
+      { type: "terminal", outcome: "completed", turnId: "first", usage: { usageStatus: "complete", inputTokens: 3, outputTokens: 2 } },
+      { type: "usage", scope: "turn", tokens: { inputTokens: 5, outputTokens: 4, cachedInputTokens: 2, reasoningOutputTokens: 1 }, turnId: "second" },
+      { type: "text", phase: "final", id: "answer", text: "Ready", turnId: "second" },
+      { type: "terminal", outcome: "completed", turnId: "second", usage: { usageStatus: "unavailable" } },
+    ))
+    expect(session).toMatchObject({
+      provider: "gemini", prompt: "Hello", status: "completed", text: "Ready",
+      steps: [{ phase: "commentary" }, { name: "search", input: { query: "docs" }, output: "result" }, { phase: "final" }],
+      usage: { inputTokens: 8, outputTokens: 6, totalTokens: 14, cachedInputTokens: 2, reasoningTokens: 1 },
+    })
+  })
+
+  it("imports each native Codex file operation with its own patch", () => {
+    const update = "@@ -1 +1 @@\n-before\n+after\n"
+    const session = readProviderRuntimeSession(jsonl(
+      { type: "meta", kind: "codex", cwd: "/work/app" },
+      { type: "tool-start", id: "patch", name: "file_change" },
+      { type: "tool-end", id: "patch", name: "file_change", output: { type: "fileChange", changes: [
+        { path: "/work/app/README.md", kind: { type: "add" }, diff: "hello\n" },
+        { path: "/work/app/app.ts", kind: { type: "update" }, diff: update },
+        { path: "/work/app/old.ts", kind: { type: "delete" }, diff: "old\n" },
+      ] } },
+    ))
+    expect(session.steps).toMatchObject([{ kind: "change", output: { item: { type: "fileChange", changes: [
+      { path: "README.md", kind: "add", diff: "@@ -0,0 +1,1 @@\n+hello\n" },
+      { path: "app.ts", kind: "update", diff: update },
+      { path: "old.ts", kind: "delete", diff: "@@ -1,1 +0,0 @@\n-old\n" },
+    ] } } }])
+  })
+
   it("detects a runtime event log from its meta line", () => {
     expect(isProviderRuntimeEventLog(geminiRecordedByProviderRuntime)).toBe(true)
     expect(isProviderRuntimeEventLog(codex)).toBe(false)

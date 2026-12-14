@@ -1,0 +1,69 @@
+/**
+ * The Agent consumes a cursor before a run and commits it after success.
+ * A failed delete leaves a tombstone that survives a process restart.
+ */
+import { resolve } from "node:path"
+import { openProviderSessionDatabase } from "./provider-session-database.ts"
+import type { PartitionedProviderSessionStore, ProviderResumeState } from "./provider-run-cleanup.ts"
+import { isProviderSessionCursorRecord, providerNativeThreadId, providerSessionCursorRecordKey, type ProviderSessionCursorRecord } from "./provider-session-cursor.ts"
+
+type SessionDatabase = Awaited<ReturnType<typeof openProviderSessionDatabase>>
+
+const providerSessionStores = new Map<string, Promise<SessionDatabase>>()
+const invalidatedProviderSessions = new WeakMap<SessionDatabase, Set<string>>()
+
+function providerSessionCursorRecord(state: ProviderResumeState, provider: string): ProviderSessionCursorRecord {
+  return { [providerSessionCursorRecordKey]: "ready", provider, ...(state.instructions === undefined ? {} : { instructions: state.instructions }), value: state.cursor }
+}
+
+function providerSessionStore(path: string): Promise<SessionDatabase> {
+  const resolvedPath = resolve(path)
+  let store = providerSessionStores.get(resolvedPath)
+  if (!store) {
+    store = openProviderSessionDatabase(resolvedPath).catch((error) => {
+      providerSessionStores.delete(resolvedPath)
+      throw error
+    })
+    providerSessionStores.set(resolvedPath, store)
+  }
+  return store
+}
+
+export async function openProviderSessionStore(
+  path: string,
+  sessionKey: string,
+  provider: string,
+): Promise<PartitionedProviderSessionStore> {
+  const store = await providerSessionStore(path)
+  let invalidatedSessions = invalidatedProviderSessions.get(store)
+  if (!invalidatedSessions) {
+    invalidatedSessions = new Set()
+    invalidatedProviderSessions.set(store, invalidatedSessions)
+  }
+  const invalidate = async () => {
+    invalidatedSessions.add(sessionKey)
+    await store.set(sessionKey, { [providerSessionCursorRecordKey]: "invalidated" })
+    await store.delete(sessionKey)
+    invalidatedSessions.delete(sessionKey)
+  }
+  const consume = async (): Promise<ProviderResumeState | undefined> => {
+    if (invalidatedSessions.has(sessionKey)) {
+      await invalidate()
+      return undefined
+    }
+    const storedCursor = await store.take(sessionKey)
+    const record = isProviderSessionCursorRecord(storedCursor) ? storedCursor : undefined
+    if (record?.[providerSessionCursorRecordKey] === "invalidated" || (record?.provider !== undefined && record.provider !== provider)) return undefined
+    const cursor = providerNativeThreadId(storedCursor)
+    if (cursor === undefined) return undefined
+    return { cursor, ...(typeof record?.instructions === "string" ? { instructions: record.instructions } : {}) }
+  }
+  return {
+    async commit(state) {
+      await store.set(sessionKey, providerSessionCursorRecord(state, provider))
+      invalidatedSessions.delete(sessionKey)
+    },
+    consume,
+    invalidate,
+  }
+}
