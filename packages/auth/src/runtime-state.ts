@@ -6,11 +6,17 @@ const authRuntimeStateKey = Symbol.for("vitehub.auth.runtime")
 export type AuthRuntimeEnvResolver = (event?: ViteHubContext) => Record<string, unknown>
 export type AuthAccessIdentityResolver = (request: Request, event: AuthRequestInput, hasSession: boolean) => Promise<AccessAuthorizationContext<unknown, false>["user"] | Response | undefined>
 
+/** A request instance. `startedBy` is the request that built it, set until its context has resolved. */
+export interface AuthRequestProvider {
+  auth: ViteHubAuth
+  startedBy?: object
+}
+
 export interface AuthRuntimeState {
   auth?: ViteHubAuth
   definition?: AuthDefinition
   /** The request instances of each Auth Definition, by the key of their resolved options. Oldest first. */
-  providers?: WeakMap<object, Map<string, ViteHubAuth>>
+  providers?: WeakMap<object, Map<string, AuthRequestProvider>>
   /**
    * Set once by the generated Nitro plugin. It lives here, not in the server module, because a dev reload re-runs the
    * server module when the app's Auth Definition changes, and the plugin does not run again.

@@ -10,7 +10,7 @@ import { withEndpointRateLimits } from "./rate-limit-endpoints.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { authRequestEvent } from "./request.ts"
 
-import type { AuthRuntimeEnvResolver } from "./runtime-state.ts"
+import type { AuthRequestProvider, AuthRuntimeEnvResolver } from "./runtime-state.ts"
 import type { ViteHubContext } from "@vite-hub/runtime"
 import type {
   AuthBetterAuthRuntimeOptions,
@@ -77,10 +77,15 @@ function cachedAuth<TAuth>(definition: AuthDefinition): TAuth {
 
 const maxRequestProviders = 16
 
-/** The instance for these resolved options. Requests with an equal key share it; others get their own. */
+/**
+ * The instance for these resolved options. Requests with an equal key share it once its context has resolved. Until
+ * then only the request that started it gets it, because a Worker settles a promise only in the request that created
+ * it.
+ */
 export function requestProvider(
   definition: AuthDefinition,
   resolved: { readonly providerKey: string | undefined, readonly providerOptions: AuthBetterAuthRuntimeOptions },
+  request: object,
 ): ViteHubAuth {
   const key = resolved.providerKey
   if (key === undefined) return createAuthenticationProvider(resolved.providerOptions)
@@ -89,21 +94,25 @@ export function requestProvider(
   let providers = state.providers.get(definition)
   if (!providers) state.providers.set(definition, providers = new Map())
   const cached = providers.get(key)
-  if (cached) {
+  if (cached && (!cached.startedBy || cached.startedBy === request)) {
     providers.delete(key)
     providers.set(key, cached)
-    return cached
+    return cached.auth
   }
   const auth = createAuthenticationProvider<ViteHubAuth>(resolved.providerOptions)
-  providers.set(key, auth)
+  const entry: AuthRequestProvider = { auth, startedBy: request }
+  providers.delete(key)
+  providers.set(key, entry)
   if (providers.size > maxRequestProviders) providers.delete(providers.keys().next().value!)
   const owner = providers
   void (async () => {
     try {
       await auth.$context
+      entry.startedBy = undefined
+      if (owner.get(key)?.startedBy) owner.set(key, entry)
     }
     catch {
-      if (owner.get(key) === auth) owner.delete(key)
+      if (owner.get(key) === entry) owner.delete(key)
     }
   })()
   return auth
@@ -121,5 +130,5 @@ export function authForRequest(
   if (!hasRequestRuntimeOptions(definition) && !hasConfiguredPublicUrl() && (!isDevelopmentServer() || getBaseURL())) {
     return getAuthForDefinition(definition) as RegisteredAuth
   }
-  return requestProvider(definition, resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) })) as RegisteredAuth
+  return requestProvider(definition, resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) }), request) as RegisteredAuth
 }

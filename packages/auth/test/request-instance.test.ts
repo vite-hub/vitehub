@@ -157,11 +157,32 @@ describe("Auth request instances", () => {
     expect(provider.betterAuth).toHaveBeenCalledTimes(2)
   })
 
-  it("reuses the instance of the discovered Definition in useAuth()", () => {
+  it("reuses the instance of the discovered Definition in useAuth()", async () => {
     const first = useAuth(requestEvent(request("https://app.example/one")))
+    await first.$context
     expect(useAuth(request("https://app.example/two"))).toBe(first)
     expect(provider.betterAuth).toHaveBeenCalledOnce()
     expect(useAuth(request("https://other.example/one"))).not.toBe(first)
+    expect(provider.betterAuth).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps an instance that is still starting with the request that started it", async () => {
+    let start = (): void => undefined
+    provider.betterAuth.mockImplementationOnce(() => ({
+      $context: new Promise<object>((resolve) => { start = () => resolve({}) }),
+      api: { getSession: returnHeaders(provider.getSession) },
+      handler: provider.handler,
+    }))
+    const one = request("https://app.example/one")
+    const first = useAuth(one)
+    expect(useAuth(one)).toBe(first)
+    const second = useAuth(request("https://app.example/two"))
+    expect(second).not.toBe(first)
+    await second.$context
+    expect(useAuth(request("https://app.example/three"))).toBe(second)
+    start()
+    await first.$context
+    expect(useAuth(one)).toBe(second)
     expect(provider.betterAuth).toHaveBeenCalledTimes(2)
   })
 
