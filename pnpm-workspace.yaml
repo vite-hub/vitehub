@@ -13,7 +13,7 @@ packages:
 catalog:
   "@cloudflare/vitest-plugin": ^1.11.3
   "@types/proper-lockfile": 4.1.4
-  ai-harnesses: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@6d79cc5
+  ai-harnesses: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f
   forges: 0.4.1
   proper-lockfile: 4.1.2
   comark-chat: 0.14.6
@@ -278,7 +278,6 @@ overrides:
   workflow: catalog:workflow
 
 patchedDependencies:
-  ai-harnesses@0.0.0: patches/ai-harnesses@0.0.0.patch
   "comark-ui@0.14.6": patches/comark-ui@0.14.6.patch
   # @netlify/blobs reads NODE_ENV when Deno imports it, so a Deno app without --allow-env throws.
   # Remove when @netlify/blobs releases a fix (https://github.com/netlify/primitives/issues/858).
