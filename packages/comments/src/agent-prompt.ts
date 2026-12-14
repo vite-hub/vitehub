@@ -25,7 +25,7 @@ export interface CommentsAgentPromptInput {
   /** The page of the threads. */
   url: string
   threads: readonly CommentsAgentPromptThread[]
-  /** Without Console access, the prompt includes the thread contents. */
+  /** Supply only when the agent can read the selected threads. Otherwise, the prompt includes their contents. */
   agent?: CommentsAgentAccess
 }
 
@@ -53,7 +53,7 @@ function details(threads: readonly CommentsAgentPromptThread[]): string[] {
   })
 }
 
-/** Console members share thread references. Guests need the feedback itself. */
+/** Use thread references when the agent can read them. Always include available file links. */
 export function commentsAgentPrompt({ url, threads, agent }: CommentsAgentPromptInput): string {
   const page = new URL(url).href
   const one = threads.length === 1
@@ -62,7 +62,8 @@ export function commentsAgentPrompt({ url, threads, agent }: CommentsAgentPrompt
     const ids = threads.map(thread => thread.id).join(", ")
     const target = `${new URL(agent.mcp).host}, team ${project.teamId}, app ${project.id}`
     const finish = resolve ? "Reply and resolve only once the fix is live." : "Report the changes and leave the threads open."
-    return `Fix ViteHub ${one ? "comment" : "comments"} ${ids} on ${page} (${target}). ${finish}`
+    const files = threads.flatMap(thread => thread.files?.length ? [`Files for ${thread.id}: ${thread.files.join(" ")}`] : [])
+    return [`Fix ViteHub ${one ? "comment" : "comments"} ${ids} on ${page} (${target}). ${finish}`, ...files].join("\n")
   }
   const heading = `Fix ${one ? "this comment" : `these ${threads.length} comments`} on ${page} and summarize the changes.`
   return [heading, ...details(threads)].join(one ? "\n" : "\n\n")

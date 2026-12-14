@@ -71,11 +71,15 @@ pnpm vitehub deploy
 
 `vitehub deploy` links the deployed URL in your team, sets the key of the link on the host, checks the connection, and prints the Console page of the app. A second deploy keeps the same link. See [Link the app in the Console](/docs/cli/project#link-the-app-in-the-console).
 
-When you deploy another way, link the app with `vitehub apps link <url>`, the `link_app` tool of the [Console MCP](/docs/console/mcp), or the Console: enter your app URL in **Get started**, or later with **+** next to **Apps**. Set the variable that it shows on your server, deploy again, and select **Check connection**:
+### Link from the Console
+
+If the app is not deployed yet, enable `console: true` and use your [host's deployment steps](/docs/hosts) instead of `vitehub deploy`. In the Console team that should own the link, enter the deployed URL in **Get started**, or use **+** next to **Apps**. Set the variable that the Console shows on your server, deploy again through your host, and select **Check connection**:
 
 ```txt
 VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC=<public key>
 ```
+
+After deploying through your host, you can also link with `vitehub apps link <url>` or the `link_app` tool of the [Console MCP](/docs/console/mcp).
 
 The Console names each app by the **Name** that you give it when you link it. Without one, it uses the name that the app reports, from its `package.json`. Owners and admins can rename an app from the menu of its row on Home.
 

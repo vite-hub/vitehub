@@ -5,8 +5,8 @@ export const consoleUnlinkDocs = "https://vitehub.dev/docs/console/get-started#u
 
 export function consoleLinkPrompt(): string {
   return agentPrompt({
-    task: "Enable ViteHub Console and show me how to deploy through my host so I can link the URL to this team myself.",
-    docs: consoleLinkDocs,
+    task: "Enable ViteHub Console and show me how to deploy through my host without `vitehub deploy`; do not deploy or link the app yourself, so I can link the URL to this team myself.",
+    docs: "https://vitehub.dev/docs/console/get-started#link-from-the-console",
   })
 }
 

@@ -13,7 +13,9 @@ it("leaves registration to the Console team that opened the prompt", () => {
   const prompt = consoleLinkPrompt()
   expect(prompt).toContain("show me how to deploy through my host")
   expect(prompt).toContain("I can link the URL to this team myself")
-  expect(prompt).not.toContain("vitehub deploy")
+  expect(prompt).toContain("do not deploy or link the app yourself")
+  expect(prompt).toContain("without `vitehub deploy`")
+  expect(prompt).toContain("#link-from-the-console")
 })
 
 it("pins Env pull to the selected project, stage and Console", () => {

@@ -5,11 +5,12 @@ import { createOperationRegistry, runOperation } from "@vite-hub/internal/operat
 import { installViteHubSiteVisitor } from "@vite-hub/internal/runtime/page-tools"
 
 import { commentsAgentPrompt, commentsPagePrompt } from "../src/client.ts"
-import { defineCommentSubject } from "../src/operations-core/define.ts"
+import { commentsRoleAllows, defineCommentSubject } from "../src/operations-core/define.ts"
 import { commentsOperations } from "../src/operations-core/operations.ts"
 import { actionButton, commentsButton, openList, pageTools, serveComments, startOverlay } from "./overlay-harness.ts"
 
 import type { ViteHubSiteVisitor } from "@vite-hub/internal/runtime/page-tools"
+import type { DefineCommentsOptions } from "../src/types.ts"
 
 vi.mock("@vite-hub/realtime/client", () => ({
   connectRealtimeRoom: vi.fn(() => ({ states: () => new Map(), people: () => [], onUpdate: vi.fn(), onChange: vi.fn(), onNotice: vi.fn(), notify: vi.fn(), setLocal: vi.fn(), destroy: vi.fn() })),
@@ -35,10 +36,11 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function site(visitor: ViteHubSiteVisitor, openThreads: number, { resolvedThreads = 0 } = {}) {
+async function site(visitor: ViteHubSiteVisitor, openThreads: number, { resolvedThreads = 0, authorize }: { resolvedThreads?: number, authorize?: DefineCommentsOptions["authorize"] } = {}) {
   installViteHubSiteVisitor(async () => visitor)
   const subject = { kind: "drop", id: "42" }
   const server = await serveComments({
+    ...(authorize ? { authorize } : {}),
     subjects: [defineCommentSubject({ kind: "drop", scope: id => `drop:${id}` })],
     page: ({ url }) => url.pathname === "/pricing" ? subject : undefined,
   })
@@ -86,6 +88,23 @@ async function openedThread(tools: Awaited<ReturnType<typeof site>>) {
 }
 
 describe("Copy prompt on a thread", () => {
+  it("includes feedback when a Site access role lets the member read but the MCP caller cannot", async () => {
+    const writeText = clipboard()
+    const tools = await site(member, 1, { authorize: ({ user, action }) => commentsRoleAllows(user, action) })
+    const registry = createOperationRegistry([{ operations: commentsOperations }])
+    expect(await runOperation(registry, "comments.get", { threadId: tools.ids[0] }, {
+      access: { mode: "auth", sections: "all" },
+      surface: "console",
+      user: { id: member.id, name: member.name, email: "ada@example.com" },
+    })).toEqual({ ok: true, value: null })
+    const actions = await openedThread(tools)
+    actions.querySelector<HTMLButtonElement>('button[data-action="copy-prompt"]')!.click()
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
+    const prompt = writeText.mock.calls[0]![0]
+    expect(prompt).toContain("\"Fix 0\" — Grace")
+    expect(prompt).not.toContain("app app-1")
+  })
+
   it("copies one thread reference without its contents", async () => {
     const writeText = clipboard()
     const tools = await site(member, 1)
@@ -233,10 +252,18 @@ describe("commentsAgentPrompt()", () => {
   }
   const agent = { mcp, project, resolve: true }
 
-  it("points at the exact page and Console without copying messages or file links", () => {
+  it("points at the exact page and Console without copying message text", () => {
     const url = "https://app.example.com/portal/pricing?tab=pro#plans"
     const prompt = commentsAgentPrompt({ url, threads: [thread], agent })
-    expect(prompt).toBe(`Fix ViteHub comment thread-1 on ${url} (console.vitehub.dev, team team-1, app app-1). Reply and resolve only once the fix is live.`)
+    expect(prompt).toBe(`Fix ViteHub comment thread-1 on ${url} (console.vitehub.dev, team team-1, app app-1). Reply and resolve only once the fix is live.\nFiles for thread-1: ${thread.files[0]}`)
+  })
+
+  it("includes the screenshot link when a selected member thread has no text", () => {
+    const screenshot = { ...thread, id: "shot", messages: [{ author: "Max", body: "" }] }
+    const prompt = commentsAgentPrompt({ url: "https://app.example.com/", threads: [{ ...thread, files: [] }, screenshot], agent })
+    expect(prompt).toContain("thread-1, shot on")
+    expect(prompt).toContain(`Files for shot: ${thread.files[0]}`)
+    expect(prompt).not.toContain("Files for thread-1")
   })
 
   it("asks for a report without resolve access, and has no MCP lines without a Console account", () => {
