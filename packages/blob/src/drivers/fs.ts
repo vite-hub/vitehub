@@ -896,9 +896,7 @@ export function createDriver(options: ResolvedFsBlobStoreConfig): BlobDriverAdap
       try {
         const raw: unknown = JSON.parse(await readFile(statePath, "utf8"))
         const parsed = safeParse(fsMultipartStateSchema, raw)
-        if (!parsed.success) {
-          throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Multipart upload ${uploadId} has invalid state.` })
-        }
+        if (!parsed.success) throw blobErrorDiagnostics.BLOB_MULTIPART_UPLOAD_UNKNOWN({ message: `Multipart upload ${uploadId} has invalid state.` })
         state = parsed.output
       }
       catch (error) {
