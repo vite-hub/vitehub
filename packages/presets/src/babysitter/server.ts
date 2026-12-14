@@ -48,6 +48,7 @@ import { repairCapability, repairEnvironment } from "./repair.ts";
 import { changedEvidence } from "./repair-evidence.ts";
 import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, type GitHubRequiredCheckPolicy } from "../github/index.ts";
 import { approvalReviewers } from "./approval.ts";
+import { babysitterActivity, statusProjectionText } from "./inbox/status-delivery.ts";
 import { applyCounterpartOutcome, createCounterparts } from "./counterpart.ts";
 import { directMergeReadiness, feedbackFingerprints, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey } from "./merge.ts";
 import { checksDependencyEvidence, checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failedConclusions, failureKeys, hasPendingChecks, humanFeedbackExemption, latestCheckSignals, missingRequiredChecks, pushCause, severeReviewSettled, reviewCheckRunning, reviewPushBudgetSpent, reviewPushBudgetWork, wakeReasons, type BabysitterWaitPolicy } from "./wait.ts";
@@ -306,13 +307,14 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   const statusRecovery = createBabysitterStatusRecovery({
     inbox: pullRequestInbox,
     revision: release,
-    publish: statusChannel || checkRuns ? async (pending, abortSignal) => {
+    publish: statusChannel || checkRuns ? async (pending, abortSignal, snapshot) => {
+      const activity = babysitterActivity(pending, snapshot);
       if (statusChannel) {
         await publishAgentActivity({ name: `${options.agentName ?? baseAgent.name ?? "babysitter"}-worker`, channels: { github: statusChannel } }, {
-          channelId: "github", target: { repository: pending.repository, issue: pending.number }, activity: pending.activity, abortSignal,
+          channelId: "github", target: { repository: pending.repository, issue: pending.number }, activity, abortSignal,
         });
       }
-      await checkRuns?.publish(pending, abortSignal);
+      await checkRuns?.publish({ ...pending, activity: { ...activity, summary: activity.summary || statusProjectionText(snapshot) } }, abortSignal);
     } : undefined,
     event: schedulerEvent,
     error: schedulerError,
@@ -971,7 +973,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     return await forgeBranchRules(provider, repo, branch);
   });
 
-  const mergeBlockers = new WeakMap<Claim, string>();
+  const mergeBlockers = new WeakMap<Claim, { reason: string; fromPolicy: boolean; action?: "approval" | "required" }>();
+  const mergeBlockWait = ({ reason, action }: { reason: string; action?: "approval" | "required" }) => ({
+    reasonCode: action === "approval" ? "merge-approval" : action === "required" ? "merge-action" : "merge", reason,
+  });
   /**
    * Merges a PR that inbox evidence, the merge policy, and GitHub's live state all report ready.
    * Returns `not-ready` for a normal pass, and `blocked` while a merge outcome is unknown.
@@ -982,18 +987,18 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const { snapshot } = claim;
     const { repository, number } = snapshot;
     mergeBlockers.delete(claim);
-    const mergeSkipped = (reason: string) => {
-      mergeBlockers.set(claim, reason);
+    const mergeSkipped = (reason: string, fromPolicy = false, action?: "approval" | "required") => {
+      mergeBlockers.set(claim, { reason, fromPolicy, action });
       schedulerEvent("babysitter.direct_merge.skipped", { ...owner, reason });
     };
     const base = snapshot.pr?.base?.ref;
     if (!base) return "not-ready";
     const pending = await pullRequestInbox.directMergeAttempt(repository, number);
-    const parkMerge = async (reason: string, retryAt?: number) => {
+    const parkMerge = async (reason: string, retryAt?: number, blocker?: ReturnType<typeof mergeBlockWait>) => {
       const attempt = retryAt === undefined ? await pullRequestInbox.directMergeAttempt(repository, number) : undefined;
       const now = Date.now();
       retryAt ??= attempt ? pendingMergeRetryAt(attempt.startedAt, now) : now + 30_000;
-      await pullRequestInbox.finish(claim, { text: reason, wait: { ...createCheckWait(snapshot, waitPolicy), kind: "external", reason, retryAt } });
+      await pullRequestInbox.finish(claim, { text: reason, wait: { ...createCheckWait(snapshot, waitPolicy), kind: "external", reasonCode: "automatic", reason, ...blocker, retryAt } });
       return "blocked" as const;
     };
     const stoppedKey = `direct-merge-stopped:${repository}#${number}`;
@@ -1005,7 +1010,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         const mergedAt = isRuntimeRecord(live) && hasRuntimeType(live.merged_at, "string") ? live.merged_at : undefined;
         if (state?.toLowerCase() !== "open" && mergedAt) {
           await pullRequestInbox.clearDirectMerge(repository, number, pending.token);
-          await pullRequestInbox.finish(claim, { text: "Direct merge outcome reconciled: GitHub reports the pull request merged.", terminal: true });
+          await pullRequestInbox.finish(claim, { text: "Direct merge outcome reconciled: GitHub reports the pull request merged.", terminal: true, mergedHead: pending.head });
           schedulerEvent("babysitter.owner.merged", { ...owner, head_sha: pending.head, avoided_invocation: true });
           return "merged";
         }
@@ -1026,7 +1031,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           if (!terminal && !headChanged) return await parkMerge("Waiting for a definitive GitHub merge queue outcome.");
           await pullRequestInbox.hydrate(claim, { refresh: true });
           await pullRequestInbox.clearDirectMerge(repository, number, pending.token);
-          await pullRequestInbox.finish(claim, { text: `Enqueued merge reconciled: ${terminal ? queued.state.toLowerCase() : "expected head changed"}.`, terminal, retry: !terminal });
+          await pullRequestInbox.finish(claim, { text: `Enqueued merge reconciled: ${terminal ? queued.state.toLowerCase() : "expected head changed"}.`, terminal, retry: !terminal,
+            mergedHead: queued.state === "MERGED" ? queued.headRefOid : undefined });
           if (queued.state === "MERGED") schedulerEvent("babysitter.owner.merged", { ...owner, head_sha: pending.head, avoided_invocation: true });
           return queued.state === "MERGED" ? "merged" : "blocked";
         };
@@ -1073,17 +1079,18 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       await pullRequestInbox.finish(claim, { text: "Marked the draft ready for review so it can merge.", wait: { ...createCheckWait(snapshot, waitPolicy), retryAt: Date.now() + 120_000 } });
       return "blocked";
     }
-    let decision = readiness(snapshot, evaluation.state, evaluation.inheritedCheckIds);
+    const initial = readiness(snapshot, evaluation.state, evaluation.inheritedCheckIds);
+    let decision = initial;
     if (decision.ready && merge.ready) {
       const callback = merge.ready;
       const head = decision.head;
       const writers = await verifiedWriters(snapshot, signal);
       const ready = await boundedMergeReady(() => callback({ repository, number, head, snapshot: structuredClone(snapshot), requiredChecks: evaluation.state, writers }), signal);
       if (signal.aborted) return "blocked";
-      if (ready !== true) decision = { ready: false, reason: ready };
+      if (ready !== true) decision = { ready: false, reason: ready || "merge readiness declined" };
     }
     if (!decision.ready) {
-      mergeSkipped(decision.reason);
+      mergeSkipped(decision.reason, initial.ready);
       return pending?.asynchronous ? await parkMerge(`Unconfirmed merge is waiting for ${decision.reason}.`) : "not-ready";
     }
     const everyCheckGates = policy.status === "known" && !policy.required.length;
@@ -1123,9 +1130,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       const reviews = liveReviews.map(parseEvidence);
       const counterpartBlock = await counterparts.mergeBlock({ repository, number, live, reviews, head: decision.head, bypass, fold: foldInto !== undefined, signal });
       if (counterpartBlock) {
-        mergeSkipped(counterpartBlock.reason);
+        mergeSkipped(counterpartBlock.reason, false, counterpartBlock.action);
         if (counterpartBlock.wake) { await pullRequestInbox.finish(claim, { text: `Waiting: ${counterpartBlock.reason}.`, wait: await externalWait(snapshot, { kind: "pull-request", ...counterpartBlock.wake }, counterpartBlock.reason) }); return "blocked"; }
-        return pending?.asynchronous ? await parkMerge(`Unconfirmed merge is waiting for ${counterpartBlock.reason}.`) : "not-ready";
+        return pending?.asynchronous
+          ? await parkMerge(`Unconfirmed merge is waiting for ${counterpartBlock.reason}.`, undefined, counterpartBlock.action ? mergeBlockWait(counterpartBlock) : undefined)
+          : "not-ready";
       }
       const current = liveMergeReadiness(bypass && isRuntimeRecord(live) && live.mergeable === true && live.mergeable_state === "blocked" ? { ...live, mergeable_state: "unstable" } : live, decision.head, {
         automatedReviewSettled: reviewPushBudgetSpent(snapshot, waitPolicy),
@@ -1266,7 +1275,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     await pullRequestInbox.clearDirectMerge(repository, number, mergeToken);
     await pullRequestInbox.deleteMeta(firstCheckKey);
     if (foldInto !== undefined) {
-      await pullRequestInbox.finish(claim, { text: `Merged ${decision.head} into ${base}, the branch of parent #${foldInto}: it lands with its parent.`, terminal: true });
+      await pullRequestInbox.finish(claim, { text: `Merged ${decision.head} into ${base}, the branch of parent #${foldInto}: it lands with its parent.`, terminal: true, mergedHead: decision.head });
       schedulerEvent("babysitter.stack.folded", { ...owner, child: number, parent: foldInto, branch: base, head_sha: decision.head });
       return "merged";
     }
@@ -1275,6 +1284,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         ? `Merged ${decision.head} directly past ${inheritedProof.evaluation.bypassedRequiredChecks.join(", ")}, which fail the same way on base ${inheritedProof.baseSha}; every other merge rule was satisfied.`
         : `Merged ${decision.head} directly: required checks and review gates passed.`,
       terminal: true,
+      mergedHead: decision.head,
     });
     schedulerEvent("babysitter.owner.merged", { ...owner, head_sha: decision.head, avoided_invocation: true });
     return "merged";
@@ -1550,10 +1560,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
 
   /** A ready event may wake a direct merge, but must not start a model pass when
    * the user supplied merge predicate still blocks that merge. */
-  async function directMergeWakeAllowed(snapshot: Snapshot, requiredChecks: Awaited<ReturnType<typeof requiredCheckState>>): Promise<boolean> {
+  async function directMergeWakeDecision(snapshot: Snapshot, requiredChecks: Awaited<ReturnType<typeof requiredCheckState>>): Promise<true | string> {
     if (merge.mode !== "direct" || !merge.ready) return true;
     const head = snapshot.pr?.head?.sha;
-    if (!head) return false;
+    if (!head) return "missing pull request head";
     const callback = merge.ready;
     try {
       const writers = await verifiedWriters(snapshot);
@@ -1564,14 +1574,14 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         snapshot: structuredClone(snapshot),
         requiredChecks,
         writers,
-      })) === true;
+      }));
     } catch (error) {
       schedulerEvent("babysitter.direct_merge.skipped", {
         pullRequest: snapshot.number,
         repository: snapshot.repository,
         reason: `merge readiness check failed: ${(error instanceof Error ? error.message : String(error)).slice(0, 160)}`,
       });
-      return false;
+      return "merge readiness check failed";
     }
   }
 
@@ -1675,7 +1685,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         && await requiredCheckState(snapshot, checkSignal, true) === "passed";
       signal.throwIfAborted();
       if (foldWake) reasons.push("ready-to-merge");
-      if (reasons.includes("ready-to-merge") && !(await directMergeWakeAllowed(snapshot, foldWake ? "passed" : checks))) {
+      const decision = reasons.includes("ready-to-merge") ? await directMergeWakeDecision(snapshot, foldWake ? "passed" : checks) : true;
+      if (decision !== true) {
         reasons = reasons.filter(reason => reason !== "ready-to-merge");
       }
       signal.throwIfAborted();
@@ -1699,7 +1710,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           && snapshot.pr?.state === "open" && snapshot.wait.headSha === snapshot.pr.head?.sha
           && snapshot.generation > snapshot.handled
           && await retestOnCurrentBase(snapshot, owner, checkSignal);
-        await pullRequestInbox.acknowledgeWait(snapshot, signal);
+        await pullRequestInbox.acknowledgeWait(snapshot, signal, decision === true ? undefined : decision);
         schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: snapshot.pr?.head?.sha, avoided_invocation: true,
           ...retested && { reason: "retest-on-current-base" } });
       } else if (await pullRequestInbox.wake(snapshot, `evaluated:${snapshot.generation}:${snapshot.revision ?? 0}`, { signal })) {
@@ -2107,14 +2118,16 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           if (babysitterModelAdmission(admitted, inboxClaim.snapshot)) return await parkUnrelatedFailures() || await parkSpentReviewPushBudget() || await parkClosedPushWindow() || await parkSpentDailyPassBudget();
           modelWorkParked = true;
           outcome = "waiting";
+          const blocker = mergeBlockers.get(inboxClaim);
           await pullRequestInbox.finish(inboxClaim, {
             text: providerBlocked
               ? `CI reconciliation completed; provider quota cooldown ends at ${new Date(providerBlockedUntil).toISOString()}.`
               : admitted
-                ? `CI reconciliation completed; the same-head repair budget is exhausted.${mergeBlockers.has(inboxClaim) ? ` It does not merge yet: ${mergeBlockers.get(inboxClaim)}.` : ""}`
+                ? `CI reconciliation completed; the same-head repair budget is exhausted.${blocker ? ` It does not merge yet: ${blocker.reason}.` : ""}`
                 : "CI reconciliation completed; model work is waiting for host admission.",
             ...(pushedHead ? { progress: pushProgress(pushedHead, reviewDrivenPush()), verifiedPushHeads: [...verifiedPushHeads] } : {}),
             wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy),
+              ...admitted && !pushedHead && blocker && (blocker.fromPolicy || blocker.action) ? mergeBlockWait(blocker) : {},
               ...(pushedHead ? { headSha: pushedHead } : {}),
               retryAt: admitted ? undefined : Math.max(retryAt ?? 0, providerBlocked ? providerBlockedUntil : 0) },
           });
@@ -2288,7 +2301,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           }
           if (!await eligibleNow(repository, inboxClaim.snapshot.pr, inboxClaim.snapshot, passSignal)) {
             await pullRequestInbox.finish(inboxClaim, {
-              text: "PR closed or outside the configured filter.",
+              text: statusProjectionText({ ...inboxClaim.snapshot, status: "terminal" }),
               terminal: true,
             });
             return;
@@ -2362,7 +2375,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 await pullRequestInbox.finish(inboxClaim, {
                   text: lockedBase
                     ? `Ready, but its base ${lockedBase.base} is not the default branch and no pull request merges it there. The Babysitter merges only into the default branch: merge this PR by hand or retarget it.`
-                    : inboxClaim.snapshot.lastResult || "Reviewed, but the pull request is a draft. It merges once it is marked ready for review.",
+                    : "Mark this draft ready for review so Babysitter can recheck merge requirements.",
                   wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy), kind: "external", reason },
                 });
                 schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, avoided_invocation: true, reason });
@@ -2370,9 +2383,13 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               }
               const retested = await retestMissingRequiredChecks(inboxClaim.snapshot, owner, passSignal);
               const heldText = held.size ? `Waiting for a person to resolve ${held.size === 1 ? "a review thread" : `${held.size} review threads`} the worker declined although the reviewer labeled ${held.size === 1 ? "it" : "them"} P0 or P1.` : undefined;
+              const blocker = mergeBlockers.get(inboxClaim);
               await pullRequestInbox.finish(inboxClaim, {
-                text: retested ? "A required check never reported on this head; started a fresh CI run." : heldText ?? (inboxClaim.snapshot.lastResult || "Reviewed head is unchanged; waiting for merge gates."),
-                wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy), retryAt: pushWindowRetry ? reviewedRetryAt : held.size && !retested ? undefined : await mergeRetryAt(inboxClaim.snapshot) },
+                text: retested ? "A required check never reported on this head; started a fresh CI run." : heldText ?? (blocker ? blocker.action ? blocker.reason : `Waiting for ${blocker.reason}.` : "Review complete. Babysitter will recheck merge requirements."),
+                wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy),
+                  ...!retested && blocker ? mergeBlockWait(blocker) : {},
+                  ...!retested && held.size ? { reasonCode: "review-threads" } : {},
+                  retryAt: pushWindowRetry ? reviewedRetryAt : held.size && !retested ? undefined : await mergeRetryAt(inboxClaim.snapshot) },
               });
               schedulerEvent("babysitter.wait.kept", {
                 ...owner,
@@ -2387,7 +2404,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           if (merge.mode === "direct" && !repairOwnPush && await retestOnCurrentBase(inboxClaim.snapshot, owner, passSignal)) {
             outcome = "waiting";
             await pullRequestInbox.finish(inboxClaim, {
-              text: inboxClaim.snapshot.lastResult || `Updated the branch with ${inboxClaim.snapshot.pr?.base?.ref} to retest its failed checks on the current base.`,
+              text: `Updated the branch with ${inboxClaim.snapshot.pr?.base?.ref} to retest its failed checks on the current base.`,
               wait: createCheckWait(inboxClaim.snapshot, waitPolicy),
             });
             schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, avoided_invocation: true, reason: "retest-on-current-base" });
@@ -2406,7 +2423,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           const deferral = repairOwnPush ? undefined : await pendingGateDeferral(inboxClaim.snapshot);
           if (deferral) {
             await pullRequestInbox.finish(inboxClaim, {
-              text: inboxClaim.snapshot.lastResult || `Waiting for ${deferral} before the next pass.`,
+              text: `Waiting for ${deferral} before the next pass.`,
               wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy), defer: "checks" },
             });
             outcome = "waiting";
@@ -2485,7 +2502,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             if (Date.now() - since < unknownMergeabilityLimitMs) {
               const reason = "GitHub is still calculating mergeability for this PR head.";
               await pullRequestInbox.finish(inboxClaim, { text: reason,
-                wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy), kind: "external", reason, retryAt: Date.now() + 120_000 } });
+                wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy), kind: "external", reasonCode: "automatic", reason, retryAt: Date.now() + 120_000 } });
               schedulerEvent("babysitter.mergeability.waiting", { ...owner, head_sha: head });
               return;
             }
@@ -2859,7 +2876,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               const workerDriver = driver as
                 | CodexDriver<unknown, BabysitterPassResult>
                 | ClaudeCodeDriver<unknown, BabysitterPassResult>;
-              const activityEnabled = statusComment;
               const workerName = `${options.agentName ?? baseAgent.name ?? "babysitter"}-worker`;
               invariant(baseSettings, "createBabysitterRuntime() reads the base Agent settings before it starts a pass");
               const { channels: _baseChannels, workspace: configuredWorkspace, ...workerSettings } = baseSettings;
@@ -2980,7 +2996,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   repair,
                 ];
               const workerChannel = withoutForgeAccess(github.channel({
-                activity: activityEnabled,
+                activity: false,
                 pullRequest: { filter: { ...filter, author: undefined, authorAssociation: undefined, actor: undefined }, when: context => matchesBabysitterPullRequestFilter(context, approvalAdmission ? { ...filter, author: undefined, authorAssociation: undefined } : filter), workspace: false },
               }));
               let baseWorkspace: Record<string, unknown> = {};
@@ -3113,6 +3129,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                     break;
                   }
                   await assertLease();
+                  if (checkRuns && !modelDispatched) await pullRequestInbox.reportRunning(inboxClaim);
                   modelDispatched = true;
                   dispatching = true;
                   if (workerSettings.sandbox && !placementLease?.sandbox) startExecuting();
@@ -3180,14 +3197,22 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             await pullRequestInbox.setMeta(`review-assessment:${repository}#${number}`, null);
             recorded = await pullRequestInbox.finish(inboxClaim, { text: resultText, progress: { kind: "no-progress" },
               wait: { ...await externalWait(inboxClaim.snapshot, passResult.wait.wake, passResult.wait.reason), headSha: pullRequest.headRefOid } });
-          } else if (disposition === "park" && current?.pr?.head?.sha === pullRequest.headRefOid && (hasPendingChecks(inboxClaim.snapshot, waitPolicy)
+          } else if (assessed || disposition === "park" && current?.pr?.head?.sha === pullRequest.headRefOid && (hasPendingChecks(inboxClaim.snapshot, waitPolicy)
             || !rejectedAssessment && (passResult?.wait?.kind === "checks" && passResult.wait.headSha === pullRequest.headRefOid))) {
             outcome = "waiting";
+            const wait = createCheckWait(inboxClaim.snapshot, waitPolicy);
+            if (assessed && merge.mode === "direct") {
+              wait.retryAt = await mergeRetryAt(inboxClaim.snapshot);
+              const blocker = mergeBlockers.get(inboxClaim);
+              if (blocker && (blocker.fromPolicy || blocker.action)) {
+                Object.assign(wait, mergeBlockWait(blocker));
+              } else if (passResult?.wait?.kind === "external") {
+                wait.reasonCode = "action";
+                wait.reason = passResult.wait.reason;
+              } else wait.reasonCode = "reviewed";
+            }
             recorded = await pullRequestInbox.finish(inboxClaim, { text: resultText, progress: { kind: "no-progress" },
-              wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy), headSha: pullRequest.headRefOid, ...(assessed && merge.mode === "direct" ? { retryAt: await mergeRetryAt(inboxClaim.snapshot) } : undefined) } });
-          } else if (assessed) {
-            outcome = "waiting";
-            recorded = await pullRequestInbox.finish(inboxClaim, { text: resultText, progress: { kind: "no-progress" }, wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy), headSha: pullRequest.headRefOid, ...(assessed && merge.mode === "direct" ? { retryAt: await mergeRetryAt(inboxClaim.snapshot) } : {}) } });
+              wait: { ...wait, headSha: pullRequest.headRefOid } });
           } else {
             if (disposition === "park") schedulerEvent("babysitter.result.unqualified_park", { ...owner, head_sha: pullRequest.headRefOid });
             outcome = "retry";

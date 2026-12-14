@@ -310,6 +310,19 @@ function githubActivitySessions(state: GitHubActivityCommentState): GitHubActivi
   return { ...state, current: sessions[0], history: sessions.slice(1) }
 }
 
+function renderGithubNotice(activity: AgentActivityUpdate, notice: NonNullable<AgentActivityUpdate["notice"]>): string {
+  const revision = notice.revision ? ` · \`${githubActivityText(notice.revision, 64)}\`` : ""
+  const sections = [`**${githubActivityText(notice.title, 160)}**${revision}`]
+  if (activity.summary) sections.push(githubActivityText(activity.summary, 1_000))
+  const details = notice.details
+  if (details) {
+    const links = details.link && /^https?:\/\//i.test(details.link.url) ? githubActivityLinksState([details.link]) : []
+    const link = links.length ? `\n\n${githubActivityLinks(links)}` : ""
+    sections.push(`<details>\n<summary>${githubActivityText(details.title, 160)}</summary>\n\n${githubActivityText(details.body, 2_000)}${link}\n\n</details>`)
+  }
+  return sections.join("\n\n")
+}
+
 function renderGithubActivity(
   activity: AgentActivityUpdate,
   state: GitHubActivityCommentState,
@@ -472,8 +485,15 @@ export function githubAgentActivity<TRuntimeConfig extends AgentRuntimeConfig>(
                   .filter((runId): runId is string => runId !== undefined && runId !== current.runId)
                   .slice(0, githubActivityPreviousRunLimit),
               }
-          const body = renderGithubActivity(context.activity, state)
           const commentId = isRuntimeRecord(existing) ? maybeNumber(existing.id) : undefined
+          const notice = context.activity.notice
+          if (notice?.updateOnly && !commentId) return
+          let body: string
+          if (notice) {
+            const visible = renderGithubNotice(context.activity, notice)
+            if (isRuntimeRecord(existing) && typeof existing.body === "string" && existing.body.replace(/^<!-- vitehub-agent-activity:[\w-]+ -->\s*/, "") === visible) return
+            body = `${encodeGithubActivityState({ ...state, history: [] })}\n\n${visible}`
+          } else body = renderGithubActivity(context.activity, state)
           const written = (commentId ? await activityComments.edit(commentId, body) : await activityComments.create(body)).raw
           const writtenCommentId = commentId || maybeNumber(isRuntimeRecord(written) ? written.id : undefined)
           if (writtenCommentId) commentIds.set(activityKey, writtenCommentId)
