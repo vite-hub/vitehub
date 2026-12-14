@@ -313,7 +313,7 @@ function switchBindings(statement: ESTree.SwitchStatement): Set<string> {
   return lexicalBindings(statement.cases.flatMap(switchCase => switchCase.consequent))
 }
 
-function staticPropertyName(property: ESTree.ObjectProperty): string | undefined {
+function staticPropertyName(property: ESTree.ObjectProperty | ESTree.ObjectMethodProperty): string | undefined {
   if (property.computed || property.kind !== "init" || property.method) return
   if (property.key.type === "Identifier") return property.key.name
   if (property.key.type === "Literal" && typeof property.key.value === "string") return property.key.value
