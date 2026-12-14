@@ -559,7 +559,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
             <template v-if="summary?.available && !keptSummary">
               <section v-if="metric !== 'sessions' && modelSegments.length > 1" aria-label="Share by model" class="usage-share">
                 <div role="img" :aria-label="`Share of ${metric === 'cost' ? 'spend' : metric} by model: ${breakdownModels.map(model => `${model.model} ${modelShare(model)}`).join(', ')}`" class="usage-share__bar">
-                  <span v-for="segment in modelSegments" :key="segment.key" :style="{ flex: `${segment.value} 1 0`, backgroundColor: segment.color }" :title="`${segment.label} · ${formatMetricNumber(segment.value)}`" />
+                  <span v-for="segment in modelSegments" :key="segment.key" :style="{ '--share-value': segment.value, '--share-color': segment.color }" :title="`${segment.label} · ${formatMetricNumber(segment.value)}`" />
                 </div>
               </section>
 
@@ -914,6 +914,8 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 }
 
 .usage-share__bar > span {
+  background-color: var(--share-color);
+  flex: var(--share-value) 1 0;
   min-width: 0.25rem;
   user-select: none;
 }
