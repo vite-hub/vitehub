@@ -351,6 +351,10 @@ On a Postgres Database, the store does not create tables. ViteHub adds `vitehub_
 
 Retention defaults to 30 days and 10,000 terminal records. To change a limit, pass `createDatabaseAgentInvocationStore({ maxAge, maxRecords })` from `vite-hub/agent/invocations/database` to `defineAgentInvocations({ store })` from `vite-hub/agent/server`. Set either limit to `false` to disable it. The Console shows a configured journal but does not own its retention settings.
 
+## Add a Console app
+
+Create `console/shop/orders.vue` and `console/shop/stock.vue` to add a **Shop** group with two pages. A single file such as `console/customers.vue` appears under **Apps**. In Vue setup, import `useConsole` from `vite-hub/console/vue` and use `const { call } = useConsole()`. Then `await call("shop.orders")` runs `server/operations/shop/orders.ts` on your project with the reader's Console access. See [Console apps](https://vitehub.dev/docs/console/console-apps) for types, project trust and write access.
+
 ## Invoke Agents from the Console
 
 The Console **Skills** page shows the bundled files of each discovered Agent Definition in a searchable tree. Read Markdown previews or file source, including supporting references and scripts. Source-mounted Skills are available in the session Workspace. See [Inspect Skills](https://vitehub.dev/docs/console/agents#skills-and-usage).
