@@ -17,7 +17,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 })
 
 const inspectProvider = vi.hoisted(() => vi.fn())
-vi.mock("@t3tools/provider-runtime", () => ({ inspectProvider, createProviderRuntime: vi.fn(), createSqliteProviderRuntimeSessionStore: vi.fn() }))
+vi.mock("ai-harnesses", () => ({ getHarness: () => ({ inspect: inspectProvider }) }))
 vi.mock("../src/internal/provider-runtime-packages.ts", () => ({ resolveInstalledProviderExecutable: () => "/fake/codex" }))
 
 import { inspectAgentProvider } from "../src/provider-agent.ts"
@@ -48,7 +48,7 @@ describe("provider inspection", () => {
     vi.stubEnv("GEMINI_API_KEY", undefined)
     vi.stubEnv("GOOGLE_GEMINI_BASE_URL", undefined)
     inspectProvider.mockImplementation(async options => {
-      expect(options.settings).toMatchObject({ authMethod: "gemini-api-key", apiKey: "probe-key" })
+      expect(JSON.stringify(options.settings)).not.toContain("probe-key")
       expect(options.environment.GEMINI_API_KEY).toBe("probe-key")
       expect(options.environment.GOOGLE_GEMINI_BASE_URL).toBe(baseURL)
       return { ...ready(), status: "error", message: ["Rejected", "probe-key", baseURL].filter(Boolean).join(" ") }

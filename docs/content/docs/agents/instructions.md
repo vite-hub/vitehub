@@ -43,7 +43,7 @@ Markdown with Comark. How each Driver gets it:
 - Codex gets it as developer instructions. Codex puts them before the working
   directory in its prompt, so it can reuse the cached prompt prefix. ViteHub
   writes `AGENTS.md` instead when the instructions are over 32 KiB, when
-  `driver.env` sets `T3CODE_CODEX_LAUNCH_ARGS`, or when the launch arguments
+  `driver.env` sets `VITEHUB_CODEX_LAUNCH_ARGS`, or when the launch arguments
   set `developer_instructions`. Driver instructions replace
   `developer_instructions` in the Codex configuration file.
 - A resumed Codex session continues only while its instructions stay the same.

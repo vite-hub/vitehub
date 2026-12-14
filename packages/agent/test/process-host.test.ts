@@ -107,26 +107,25 @@ it("keeps another Babysitter host's live work when a shared-journal host restart
 });
 
 it("deletes the stored provider sessions of one thread for every invoker", { timeout: 60_000 }, async () => {
-  const { createSqliteProviderRuntimeSessionStore } = await import("@t3tools/provider-runtime");
+  const { openProviderSessionStore } = await import("../src/internal/provider-session-store.ts");
   const dataDir = await mkdtemp(join(tmpdir(), "vitehub-process-host-sessions-"));
   const host = await createProcessAgentHost({ dataDir, capacity: { concurrency: 1 }, run: () => {} });
   try {
     await host.deleteProviderSession("github:acme/app:pull-request:7:run-1");
     await expect(stat(host.providerSessionStorePath)).rejects.toMatchObject({ code: "ENOENT" });
 
-    const store = await createSqliteProviderRuntimeSessionStore(host.providerSessionStorePath);
-    const key = (invoker: string, thread: string) => JSON.stringify(["unknown", "anonymous", invoker, thread]) as Parameters<typeof store.get>[0];
-    try {
-      await store.set(key("anonymous:unknown", "github:acme/app:pull-request:7:run-1"), { thread: "a" });
-      await store.set(key("anonymous:github", "github:acme/app:pull-request:7:run-1"), { thread: "b" });
-      await store.set(key("anonymous:unknown", "github:acme/app:pull-request:7:run-2"), { thread: "c" });
-      await host.deleteProviderSession("github:acme/app:pull-request:7:run-1");
-      expect(await store.get(key("anonymous:unknown", "github:acme/app:pull-request:7:run-1"))).toBeUndefined();
-      expect(await store.get(key("anonymous:github", "github:acme/app:pull-request:7:run-1"))).toBeUndefined();
-      expect(await store.get(key("anonymous:unknown", "github:acme/app:pull-request:7:run-2"))).toEqual({ thread: "c" });
-    } finally {
-      store.close();
-    }
+    const session = (invoker: string, thread: string) =>
+      openProviderSessionStore(host.providerSessionStorePath, JSON.stringify(["unknown", "anonymous", invoker, thread]), "codex");
+    const a = await session("anonymous:unknown", "github:acme/app:pull-request:7:run-1");
+    const b = await session("anonymous:github", "github:acme/app:pull-request:7:run-1");
+    const c = await session("anonymous:unknown", "github:acme/app:pull-request:7:run-2");
+    await a.commit({ cursor: "a" });
+    await b.commit({ cursor: "b" });
+    await c.commit({ cursor: "c" });
+    await host.deleteProviderSession("github:acme/app:pull-request:7:run-1");
+    expect(await a.consume()).toBeUndefined();
+    expect(await b.consume()).toBeUndefined();
+    expect(await c.consume()).toEqual({ cursor: "c" });
   } finally {
     await host.close();
     await rm(dataDir, { recursive: true, force: true });
