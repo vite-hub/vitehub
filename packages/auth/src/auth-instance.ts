@@ -108,7 +108,7 @@ export function requestProvider(
   const auth = createAuthenticationProvider<ViteHubAuth>(resolved.providerOptions)
   starting.set(key, auth)
   const owner = starting
-  void auth.$context.then(() => {
+  void Promise.resolve(auth.$context).then(() => {
     owner.delete(key)
     if (ready.has(key)) return
     ready.set(key, auth)
@@ -129,7 +129,10 @@ export function authForRequest(
   definition: AuthDefinition = resolveDefaultDefinition(),
 ): RegisteredAuth {
   if (!hasRequestRuntimeOptions(definition) && !hasConfiguredPublicUrl() && (!isDevelopmentServer() || getBaseURL())) {
-    return getAuthForDefinition(definition) as RegisteredAuth
+    return requestProvider(definition, {
+      providerKey: "static",
+      get providerOptions() { return createBetterAuthOptions(definition) },
+    }, request) as RegisteredAuth
   }
   return requestProvider(definition, resolveAuthOptions(definition, { request, event, env: envResolverFor(definition) }), request) as RegisteredAuth
 }

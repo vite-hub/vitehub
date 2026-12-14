@@ -7,9 +7,7 @@ export type AuthRuntimeEnvResolver = (event?: ViteHubContext) => Record<string, 
 export type AuthAccessIdentityResolver = (request: Request, event: AuthRequestInput, hasSession: boolean) => Promise<AccessAuthorizationContext<unknown, false>["user"] | Response | undefined>
 
 interface AuthRequestProviders {
-  /** Shared instances by resolved option key, oldest first. */
   ready: Map<string, ViteHubAuth>
-  /** Starting instances by request and resolved option key. */
   pending: WeakMap<object, Map<string, ViteHubAuth>>
 }
 
