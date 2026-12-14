@@ -71,8 +71,8 @@ async function checkedToolResult(name: string, output: McpToolInput, value: unkn
   const result = toMcpToolResult(value)
   if (result.isError) return result
   const checked = await output["~standard"].validate(result.structuredContent)
-  if (checked.issues) throw new Error(`The result of ${name} does not match its output schema: ${issueLines(checked.issues)}`)
-  if (!isRecord(checked.value)) throw new Error(`The result of ${name} is not an object after its output schema.`)
+  if (checked.issues) throw mcpErrorDiagnostics.MCP_TOOL_OUTPUT_INVALID({ message: `The result of ${name} does not match its output schema: ${issueLines(checked.issues)}` })
+  if (!isRecord(checked.value)) throw mcpErrorDiagnostics.MCP_TOOL_OUTPUT_INVALID({ message: `The result of ${name} is not an object after its output schema.` })
   const structuredContent = checked.value
   const hasContent = isRecord(value) && Array.isArray(value.content)
   return { ...result, content: hasContent ? result.content : [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent }

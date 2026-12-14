@@ -58,6 +58,9 @@ The return value becomes the tool result:
 Set `output` to tell clients the shape of `structuredContent`. The handler returns an object, or a `{ content }` result with `structuredContent`, and TypeScript checks it against the schema.
 
 ```ts [server/mcp/tools/add.ts]
+import { defineMcpTool } from 'vite-hub/mcp'
+import { z } from 'zod'
+
 export default defineMcpTool({
   description: 'Add two numbers.',
   input: z.object({ a: z.number(), b: z.number() }),
@@ -272,6 +275,11 @@ export default defineMcpHooks({
 `resolveTools` runs for `tools/list` and `tools/call`, once per request, after the token check and `resolveCaller`. `initialize`, prompts, and resources do not run it. `tools` holds the definitions of the server by name, and `method` is `'tools/list'` or `'tools/call'`. Its result is the tool set of the request: leave a tool out to hide it, return a changed definition to replace it, or add a tool.
 
 ```ts [server/mcp.ts]
+import { defineMcpHooks } from 'vite-hub/mcp'
+import { z } from 'zod'
+
+declare function findGroups(userId: string): Promise<{ name: string }[]>
+
 export default defineMcpHooks({
   async resolveCaller({ caller }) {
     return caller && { groups: await findGroups(caller.user.id) }
