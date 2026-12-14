@@ -278,6 +278,9 @@ onBeforeUnmount(() => {
   <ConsoleDashboardPanel :id="`console-${details.id}`">
     <template #header>
       <ConsolePageHeader :title="details.label" :toggle="false">
+        <template v-if="!personalOnly" #tabs>
+          <ConsoleTabs :model-value="tab" :items="tabItems" aria-label="Webhooks" class="w-max" @update:model-value="chooseTab" />
+        </template>
         <template #right>
           <ConsoleTooltip v-if="!personal" text="Refresh">
             <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
@@ -287,9 +290,6 @@ onBeforeUnmount(() => {
     </template>
     <template #body>
       <div class="flex flex-1 flex-col">
-        <div v-if="!personalOnly" class="vitehub-console-page pb-0">
-          <ConsoleTabs :model-value="tab" :items="tabItems" size="xs" class="w-max" aria-label="Webhooks" @update:model-value="chooseTab" />
-        </div>
         <div v-if="personal" class="vitehub-console-page grid gap-8">
           <ConsoleWebhookSubscriptions :read-only="personalReadOnly" />
         </div>
