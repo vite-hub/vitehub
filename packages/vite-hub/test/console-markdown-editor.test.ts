@@ -31,7 +31,7 @@ async function mountEditor() {
     props: { active: true, collection: "posts", modelValue: "Original\n" },
     global: {
       stubs: {
-        UButton: true, ConsoleMenu: true, EditorDragHandle: true, EditorSuggestionMenu: true,
+        EditorView: false, UButton: true, ConsoleMenu: true, EditorDragHandle: true, EditorSuggestionMenu: true,
         EditorToolbar: true, UIcon: true,
       },
     },
@@ -170,7 +170,7 @@ describe("Block menu", () => {
       props: { active: true, collection: "posts", modelValue: "Original\n" },
       global: {
         stubs: {
-          UButton: true, ConsoleMenu: DropdownMenu, EditorDragHandle: DragHandle, EditorSuggestionMenu: true,
+          EditorView: false, UButton: true, ConsoleMenu: DropdownMenu, EditorDragHandle: DragHandle, EditorSuggestionMenu: true,
           EditorToolbar: true, UIcon: true,
         },
       },
@@ -202,7 +202,7 @@ describe("Section links", () => {
       props: { active: true, collection: "posts", modelValue: "# Intro\n\nBody\n" },
       global: {
         stubs: {
-          UButton: true, ConsoleMenu: true, EditorDragHandle: true, EditorSuggestionMenu: true,
+          EditorView: false, UButton: true, ConsoleMenu: true, EditorDragHandle: true, EditorSuggestionMenu: true,
           EditorToolbar: true, UIcon: true,
         },
       },

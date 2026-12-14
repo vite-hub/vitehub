@@ -3714,6 +3714,48 @@
       "types": []
     },
     {
+      "name": "EditorView",
+      "entries": [
+        "./editor"
+      ],
+      "source": "src/editor/view.ts",
+      "props": [
+        {
+          "name": "editor",
+          "type": "Editor",
+          "required": true
+        },
+        {
+          "name": "menu",
+          "type": "MenuOptions",
+          "required": true
+        },
+        {
+          "name": "toolbar",
+          "type": "ToolbarOptions",
+          "required": true
+        },
+        {
+          "name": "typeset",
+          "type": "boolean | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [
+        "handle",
+        "item"
+      ],
+      "dataSlots": [
+        "markdown-editor-content"
+      ],
+      "rootDataSlots": [],
+      "dataAttributes": [
+        "data-comark-typeset"
+      ],
+      "types": []
+    },
+    {
       "name": "FileDiff",
       "entries": [
         "."
@@ -4120,15 +4162,12 @@
         "default"
       ],
       "dataSlots": [
-        "markdown-editor",
-        "markdown-editor-content"
+        "markdown-editor"
       ],
       "rootDataSlots": [
         "markdown-editor"
       ],
-      "dataAttributes": [
-        "data-comark-typeset"
-      ],
+      "dataAttributes": [],
       "types": [
         "MarkdownEditorProps",
         "MarkdownEditorEmits",

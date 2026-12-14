@@ -184,7 +184,10 @@ describe("@vite-hub/ui package contract", () => {
   it("keeps Tiptap out of the root barrel and its own dependency", () => {
     const dist = new URL("../dist/", import.meta.url);
     expect(readFileSync(new URL("index.js", dist), "utf8")).not.toContain("@tiptap/");
-    expect(readFileSync(new URL("markdown-editor.js", dist), "utf8")).toMatch(/from\s*"@tiptap\/vue-3"/);
+    const markdown = readFileSync(new URL("markdown-editor.js", dist), "utf8");
+    const shared = markdown.match(/from "(\.\/editor-[\w-]+\.js)"/)?.[1];
+    expect(shared).toBeDefined();
+    expect(readFileSync(new URL(shared!, dist), "utf8")).toMatch(/from\s*"@tiptap\/vue-3"/);
   });
 
   it("builds a Chat consumer without Nuxt UI or editor peers", async () => {
