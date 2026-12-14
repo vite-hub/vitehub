@@ -679,6 +679,21 @@ it.each(["admin", "stranger"])("identifies %s through the standalone CLI operati
   expect(authorize).toHaveBeenCalledWith(expect.objectContaining({ user: person === "admin" ? identified : null }))
 })
 
+it("passes the verified Console caller to identify only for signed Console operations", async () => {
+  const identify = vi.fn(({ consoleUser }: CommentsIdentifyContext) => consoleUser ? { id: `site-access:${consoleUser.id}` } : null)
+  const comments = defineComments({ identify, authorize: ({ user }) => Boolean(user) })
+  installComments(comments, { database: drizzle({ client }) as unknown as CommentsDatabase })
+  const request = new Request("https://site.test/_vitehub/rpc")
+  const user = { ...member, emailVerified: true }
+  const access = { mode: "token", sections: "all", user } as const
+  const context = { surface: "mcp", user, request, event: new H3Event(request) } as const
+  const result = await runOperation(registry, "comments.create", input, { ...context, access: { ...access, via: "console" } })
+  expect(result).toMatchObject({ ok: true, value: { author: { id: "site-access:ana" } } })
+  expect(identify.mock.calls[0]?.[0].consoleUser).toEqual({ id: member.id, name: member.name, email: member.email, emailVerified: true })
+  await runOperation(registry, "comments.list", {}, { ...context, access: { ...access, via: "cli" } })
+  expect(identify.mock.calls[1]?.[0].consoleUser).toBeUndefined()
+})
+
 it("gives authorize the user that identify builds for the request, not the Console user", async () => {
   type DropUser = CommentsUser & { identity?: { role: string } }
   const seen: Array<DropUser | null> = []

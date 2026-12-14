@@ -1,4 +1,4 @@
-import { registerViteHubPageAccount, registerViteHubPageTool, installViteHubSiteVisitor, viteHubPageGrants } from "@vite-hub/internal/runtime/page-tools"
+import { registerViteHubPageAccount, registerViteHubPageTool, installViteHubSiteVisitor } from "@vite-hub/internal/runtime/page-tools"
 import { contentPageToolId } from "@vite-hub/internal/runtime/page-tools-shared"
 import { configuredConsoleOrigin } from "@vite-hub/runtime/internal/console"
 import { installRequestStandardContext } from "@vite-hub/runtime/internal/h3"
@@ -13,7 +13,6 @@ export interface ConsolePillOptions {
   development?: boolean
   /** The `vite-hub` version of the app. The Console serves the segment script of this version. */
   version: string
-  useCurrentGrants?: boolean
   /** Whether the app can have Content. It adds the Content tool, which switches a page between its draft and published views. */
   content?: boolean
 }
@@ -57,17 +56,20 @@ export function consolePillScript(version: string, base = "/", file = "page-tool
 export function installConsolePill(nitroApp: unknown, options: ConsolePillOptions): void {
   const base = options.base || "/"
   const development = options.development === true
-  const site: ViteHubSiteVisitorReader = async (request) => {
-    const visitor = await (await import("./site-visitor.ts")).readConsoleSiteVisitor(request, base, development)
-    if (visitor?.kind !== "member" || !options.useCurrentGrants) return visitor
-    return { ...visitor, roles: [...new Set([...visitor.roles, ...viteHubPageGrants(request).map(grant => grant.id)])] }
-  }
+  const site: ViteHubSiteVisitorReader = async request => (await import("./site-visitor.ts")).readConsoleSiteVisitor(request, base, development)
   installViteHubSiteVisitor(site)
   const signOut = `${base.replace(/\/+$/, "")}${siteSignOutPath}`
-  registerViteHubPageAccount(nitroApp, async ({ request }) => {
+  registerViteHubPageAccount(nitroApp, async ({ request, denied }) => {
     installRequestStandardContext(request)
     const visitor = await site(request)
-    return visitor && consolePageAccount(visitor, signOut)
+    if (!visitor) return
+    const account = consolePageAccount(visitor, signOut)
+    if (visitor.kind === "member" && denied.includes("comments")) {
+      account.notice = visitor.roles.some(role => role.startsWith("comments-"))
+        ? "This app blocks comments on this page. Check the policy in server/comments.ts."
+        : "This session has no Comments access. Ask a team admin to check Members, then reopen the site from the Console."
+    }
+    return account
   })
   const consoleMember = async (request: Request) => {
     if (development) return true

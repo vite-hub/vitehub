@@ -58,7 +58,7 @@ const sectionList = v.pipe(
 )
 const projectSections = v.pipe(
   v.record(v.string(), sectionList),
-  v.description("The Console sections that the member reaches, by app id, such as { \"<app id>\": [\"comments:read\", \"site\"] }. A section id gives the section, and <section>:read only reads it. Each app must be in projectIds. An app without an entry keeps what the app gives a member. The app's own rules still apply: a list only takes sections away. An empty object removes every limit. Only for the role member."),
+  v.description("The Console sections that the member reaches, by app id, such as { \"<app id>\": [\"comments:read\", \"site\"] }. A section id gives the section, and <section>:read only reads it. For Comments this also limits the toolbar on the site. Use comments:read to view threads or comments for full access. The site section manages guest invites separately. Each app must be in projectIds. An app without an entry keeps what the app gives a member. The app's own rules still apply: a list only takes sections away. An empty object removes every limit. Only for the role member."),
 )
 
 export const membersList = defineConsoleOperation<{ members: ConsoleMemberEntry[], team: { id: string, name: string, role: string } }>()({

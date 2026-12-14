@@ -1,3 +1,4 @@
+import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
 import type { ViteHubContext } from "@vite-hub/runtime"
 
 import type { CommentsDefinition, CommentsUser } from "./operations-core/define.ts"
@@ -74,6 +75,8 @@ export type CommentsRequestEvent = ViteHubContext<{ context?: Record<string, unk
 
 export interface CommentsIdentifyContext {
   event: CommentsRequestEvent
+  /** The signed Console caller of an operation. Never set by a browser cookie or a CLI key. */
+  consoleUser?: ConsoleCallerUser
 }
 
 export interface CommentsPageContext {
@@ -96,6 +99,8 @@ export interface DefineCommentsOptions extends CommentsDefinition {
   pageToolsSessionHandoff?: boolean
   /** Resolves the user of a request. Without it, Comments reads the ViteHub Auth session. Return `null` for anonymous. */
   identify?: (context: CommentsIdentifyContext) => CommentsUser | null | undefined | Promise<CommentsUser | null | undefined>
+  /** Add signed team members' page grants alongside the app login. The app user stays the author. Guests add no grants. */
+  siteAccess?: "members"
   /** Name of the Database that stores comments. Defaults to the `default` Database, or the only one. */
   database?: string
   /** Posts threads to the pull request that the page previews. */

@@ -60,7 +60,7 @@ interface PageToolsState {
  * Reads the person who is signed in to the app, for the account menu of the pill. It returns `undefined` for a visitor
  * without a session. The owner of the app's Auth registers it, such as the Console of `vite-hub`.
  */
-export type ViteHubPageAccountReader = (visitor: ViteHubPageToolVisitor) => Promise<ViteHubPageAccount | undefined>
+export type ViteHubPageAccountReader = (visitor: ViteHubPageToolVisitor & { denied: readonly string[] }) => Promise<ViteHubPageAccount | undefined>
 
 const stateKey: unique symbol = Symbol.for("vitehub.page-tools")
 // SAFETY: This module owns the process slot. Owner packages bundle their own copy of it, so the registry and the
@@ -92,11 +92,11 @@ export function registerViteHubPageAccount(nitroApp: unknown, read: ViteHubPageA
   accounts.set(nitroApp, read)
 }
 
-async function readAccount(nitroApp: object, request: Request): Promise<{ account?: ViteHubPageAccount, failed?: true }> {
+async function readAccount(nitroApp: object, request: Request, denied: string[]): Promise<{ account?: ViteHubPageAccount, failed?: true }> {
   const read = state().accounts?.get(nitroApp)
   if (!read) return {}
   try {
-    const account = readViteHubPageAccount(await read({ request }))
+    const account = readViteHubPageAccount(await read({ request, denied }))
     return account ? { account } : {}
   }
   catch (error) {
@@ -244,13 +244,15 @@ export async function respondViteHubPageSession(nitroApp: object, request: Reque
   const pathname = new URL(request.url).pathname
   const at = pathname.lastIndexOf(viteHubPageSessionPath)
   const base = at > 0 ? pathname.slice(0, at) : ""
+  const denied: string[] = []
   const tools = registered.flatMap((registeredTool, index) => {
     const check = checks[index]
+    if (check === false) denied.push(registeredTool.id)
     if (check !== true && check !== "lazy") return []
     const { allowed: _allowed, grants: _grants, ...tool } = registeredTool
     return [{ ...tool, ...(check === "lazy" ? { lazy: true } : {}), script: withViteHubBase(base, tool.script) }]
   })
-  const { account, failed } = tools.length > 0 ? await readAccount(nitroApp, request) : {}
+  const { account, failed } = tools.length > 0 ? await readAccount(nitroApp, request, denied) : {}
   return sessionResponse(account ? { tools, account } : { tools }, { cookie: viteHubPageToolsHintCookie(tools.length > 0), complete: !failed && !checks.includes(null) })
 }
 

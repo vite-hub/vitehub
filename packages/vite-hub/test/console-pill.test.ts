@@ -167,7 +167,7 @@ describe("vitehub() with Comments", () => {
       const generated = await readFile(join(root, ".vitehub/nitro/comments/plugin.mjs"), "utf8")
       if (consoleOn && overlay) {
         expect(generated).toMatch(/import \{ installConsolePill as pillSegment0 \} from "[^"]+\/console\/runtime\/server\/pill\.(?:ts|js)"/)
-        expect(generated).toContain(`...{"version":${JSON.stringify(readViteHubVersion())},"useCurrentGrants":${!authorize},"content":true}`)
+        expect(generated).toContain(`...{"version":${JSON.stringify(readViteHubVersion())},"content":true}`)
       }
       else {
         expect(generated).not.toContain("installConsolePill")

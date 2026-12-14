@@ -49,11 +49,13 @@ export const siteAccessOperation = "site.access"
 
 /** The answer of {@link siteAccessOperation}. */
 export interface SiteAccessPolicy {
+  /** The app honors the signed roles without adding page tool roles after sign-in. */
+  signedRoles?: true
   /** The member may change Site access: open the site, make codes and invites, and revoke. `false` for `"site:read"`. */
   write: boolean
   /**
-   * The page tool roles that the member gets with `console`, and the roles that the member may give a guest: the
-   * `grants` of `console.authorize`, or every page tool role of the app.
+   * The page tool roles that the member gets with `console`, and the roles that the member may give a guest.
+   * The Comments section caps Comments roles even when `console.authorize` omits `grants`.
    */
   roles: SiteAccessRole[]
 }
@@ -187,7 +189,7 @@ export function readSiteAccessPolicy(value: unknown): SiteAccessPolicy | undefin
     if (!isRecord(role) || typeof role.id !== "string" || !/^[\w:-]{1,64}$/.test(role.id) || typeof role.label !== "string" || !role.label) return undefined
     roles.push({ id: role.id, label: role.label, ...(typeof role.description === "string" && role.description ? { description: role.description } : {}), ...(role.membersOnly === true ? { membersOnly: true } : {}) })
   }
-  return { write: value.write, roles }
+  return { write: value.write, roles, ...(value.signedRoles === true ? { signedRoles: true } : {}) }
 }
 
 /**
@@ -202,6 +204,16 @@ export const siteAccessRoles: readonly SiteAccessRole[] = [
   { id: "comments-resolve", label: "Resolve threads", description: "Resolve and reopen threads." },
   { id: "comments-delete", label: "Delete comments", description: "Delete threads and messages." },
 ]
+
+/** Apply the Comments section to the page roles. Every Comments role includes read access. */
+export function limitSiteComments(roles: SiteAccessRole[], mode: "write" | "read" | undefined): SiteAccessRole[] {
+  if (mode === "write") return roles
+  const allowed = roles.filter(role => !role.id.startsWith("comments-"))
+  if (mode === "read" && allowed.length < roles.length) {
+    allowed.push(...siteAccessRoles.filter(role => role.id === "comments-read"))
+  }
+  return allowed
+}
 
 /** A new random state for the app's state cookie, 32 bytes as base64url. */
 export function createSiteState(): string {

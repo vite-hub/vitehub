@@ -108,11 +108,12 @@ describe("the member access editor", () => {
     wrapper.unmount()
   })
 
-  it("says that apps can give less, that old apps refuse limits, and that page-tool roles are separate", () => {
+  it("explains how Comments limits apply on the site and who controls guest invites", () => {
     const { wrapper } = render({ projectIds: null, projectSections: {} })
     expect(wrapper.text()).toContain("Each app can give a member less access")
     expect(wrapper.text()).toContain("Older apps block members with section limits")
-    expect(wrapper.text()).toContain("commenting in Site access")
+    expect(wrapper.text()).toContain("The Comments setting also applies on the site")
+    expect(wrapper.text()).toContain("Site access controls guest invites")
     wrapper.unmount()
   })
 })
