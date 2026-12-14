@@ -1312,6 +1312,7 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
   }
   inspectable.api = { deploymentEnv: context => scheduleDeploymentEnv(discoverRegistrySchedules().length, context) }
   inspectable.vitehub = {
+    ...plugin.vitehub,
     durability: () => options.runtime?.driver === "process"
       ? [{
           export: "scheduleDurability",

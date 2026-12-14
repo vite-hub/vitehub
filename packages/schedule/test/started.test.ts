@@ -6,11 +6,13 @@ import { runInNewContext } from "node:vm"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineSchedule } from "../src/definition.ts"
+import { collectWorkflowContributions } from "../../workflow/src/contributions.ts"
 import { writeProviderEntries } from "../../workflow/src/internal/vite-build.ts"
-import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions, scheduleTimerWorkflowContributions } from "../src/discovery.ts"
+import { discoverScheduleDefinitions, discoverStartableScheduleDefinitions } from "../src/discovery.ts"
 import { getScheduleRunStore, resetScheduleRuntime, setProcessScheduleRuntimeInstallation } from "../src/runtime/state.ts"
 import { createStartedScheduleId, isStartedScheduleIdOf, scheduleTimerOccurrences, startedScheduleNameOf, windowOf } from "../src/runtime/started.ts"
 import { useSchedule } from "../src/schedule.ts"
+import { hubSchedule } from "../src/vite.ts"
 import { advanceTo, installInlineStartedSchedules } from "./started-runtime.ts"
 
 import type { ScheduleRunContext } from "../src/types.ts"
@@ -59,7 +61,8 @@ describe("discovery of Definitions without cron", () => {
     expect(discoverScheduleDefinitions({ rootDir }).map(definition => definition.name)).toEqual(["daily"])
     expect(discoverStartableScheduleDefinitions({ rootDir })).toMatchObject([{ name: "reminder", startable: true }])
     const timerFile = join(rootDir, ".vitehub", "schedule-started", "timer.mjs")
-    expect(scheduleTimerWorkflowContributions({ rootDir })).toMatchObject([{ definition: { export: "default", module: timerFile }, name: "vitehub/schedule-timers" }])
+    const workflows = await collectWorkflowContributions([hubSchedule()], { root: rootDir, projectRoot: rootDir })
+    expect(workflows).toMatchObject([{ definition: { export: "default", module: timerFile }, name: "vitehub/schedule-timers" }])
     const source = await readFile(timerFile, "utf8")
     expect(source).toContain("export default defineWorkflow({")
     expect(source).toContain("\"reminder\": () => import(")
@@ -67,9 +70,11 @@ describe("discovery of Definitions without cron", () => {
 
   it("contributes a timer Workflow that the Workflow build accepts on every provider", async () => {
     const rootDir = await createTempDir("vitehub-schedule-started-build-")
-    await mkdir(join(rootDir, "server", "schedules"), { recursive: true })
-    await writeFile(join(rootDir, "server", "schedules", "reminder.ts"), "export default defineSchedule({ run: () => {} })\n")
-    const contributions = scheduleTimerWorkflowContributions({ rootDir }).map(({ name }) => ({ definition: { export: "default", module: join(rootDir, ".vitehub", "schedule-started", "timer.mjs") }, name, plugin: "@vite-hub/schedule" }))
+    const reminder = join(rootDir, "reminder.ts")
+    await writeFile(reminder, "export default defineSchedule({ run: () => {} })\n")
+    const reminders = { name: "reminders", vitehub: { schedules: [{ name: "reminder", definition: { module: reminder } }] } }
+    const contributions = await collectWorkflowContributions([hubSchedule(), reminders], { root: rootDir, projectRoot: rootDir })
+    expect(contributions.map(item => item.name)).toEqual(["vitehub/schedule-timers"])
 
     for (const driver of ["cloudflare", "openworkflow"] as const) {
       const generatedDir = join(rootDir, ".vitehub", driver)
@@ -90,7 +95,7 @@ describe("discovery of Definitions without cron", () => {
 
     expect(discoverScheduleDefinitions({ rootDir }).map(definition => definition.name)).toEqual(["daily"])
     expect(discoverStartableScheduleDefinitions({ rootDir })).toEqual([])
-    expect(scheduleTimerWorkflowContributions({ rootDir })).toEqual([])
+    expect(await collectWorkflowContributions([hubSchedule()], { root: rootDir, projectRoot: rootDir })).toEqual([])
   })
 })
 
