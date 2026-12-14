@@ -426,8 +426,8 @@ describe("release workflow artifact handoff", () => {
         pullsJson: [],
       })
       expect(docsRelease.body).toContain("### Portable capabilities and Date instants")
-      expect(docsRelease.body).toContain("- One capabilities shape across primitives.")
-      expect(docsRelease.body).toContain("[Migration details](https://vitehub.dev/releases?breaking=1#v0.11.0)")
+      expect(docsRelease.body).toContain("One capabilities shape across primitives.")
+      expect(docsRelease.body).toContain("[2 breaking changes](https://vitehub.dev/releases?breaking=1#v0.11.0)")
       expect(docsRelease.body).not.toContain("## Enhancements")
       expect(docsRelease.body).not.toContain("npx @vite-hub/codemods")
       expect(docsRelease.body).toContain("https://vitehub.dev/releases#v0.11.0")
@@ -441,7 +441,7 @@ describe("release workflow artifact handoff", () => {
         prevDocsExists: false,
         pullsJson: [],
       })
-      expect(fromCheckedIn.body).toContain("### Run SQL from the same database handle")
+      expect(fromCheckedIn.body).toContain("### Run SQL without opening a transaction")
       expect(fromCheckedIn.body).toContain("```ts")
       expect(fromCheckedIn.body).toContain("db.$query")
       expect(fromCheckedIn.body).toContain("https://github.com/vite-hub/vitehub/pull/6625")
@@ -478,8 +478,8 @@ describe("release workflow artifact handoff", () => {
       expect(generated).toMatch(/summary: "[^"\n]*\n +[^"\n]*"/)
       const fromGenerator = runReleaseNotes({ docsNotes: generated, pullsJson: [] })
       expect(fromGenerator.body).toContain(`### ${title}\n`)
-      expect(fromGenerator.body).toContain(`- ${summary}\n`)
-      expect(fromGenerator.body).toContain("[Migration details]")
+      expect(fromGenerator.body).toContain(`\n${summary}\n`)
+      expect(fromGenerator.body).toContain("[1 breaking change]")
     })
   })
 

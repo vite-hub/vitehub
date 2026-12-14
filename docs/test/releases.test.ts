@@ -116,7 +116,7 @@ describe("docs/releases", () => {
     })
 
     const body = formatGitHubReleaseBody(parsed)
-    expect(body).toContain("[Migration details](https://vitehub.dev/releases?breaking=1#v0.12.0)")
+    expect(body).toContain("[1 breaking change](https://vitehub.dev/releases?breaking=1#v0.12.0)")
     expect(body).not.toContain("## Enhancements")
     expect(body).not.toContain("## Performance")
     expect(body).not.toContain("#7002")
@@ -126,7 +126,7 @@ describe("docs/releases", () => {
     const summary = {
       title: "Send smaller responses",
       highlights: ["Let the browser reuse a cached response."],
-      upgrade: "Shorten keys over 512 bytes.",
+      migrations: [{ pr: 6644, summary: "Shorten keys over 512 bytes." }],
       example: { primitive: "compress", result: "An unchanged response returns 304.", language: "ts", code: "vitehub({ compress: true })" },
     }
     const markdown = generateReleaseNotes({
@@ -135,14 +135,16 @@ describe("docs/releases", () => {
     })
     const parsed = parseReleaseFile(markdown)
     expect(validateRelease(parsed)).toEqual([])
-    expect(parsed).toMatchObject(summary)
-    expect(parsed.breaking[0].summary).toContain("#6644")
+    expect(parsed).toMatchObject({ title: summary.title, highlights: summary.highlights, example: summary.example })
+    expect(parsed.breaking[0].summary).toBe("Shorten keys over 512 bytes. (#6644)")
     expect(parsed.sections.enhancements[0].pr).toBe(6808)
 
     const body = formatGitHubReleaseBody(parsed)
     expect(body).toContain("```ts\nvitehub({ compress: true })\n```")
     expect(body).toContain(summary.example.result)
-    expect(body).toContain(summary.upgrade)
+    expect(body).not.toContain("Shorten keys")
+    expect(body).toContain("<details><summary>Code and expected result</summary>")
+    expect(body).toContain("[1 breaking change]")
     expect(body).toContain("https://github.com/vite-hub/vitehub/pull/6812")
     expect(body).not.toContain("#6644")
   })
@@ -151,20 +153,40 @@ describe("docs/releases", () => {
     const markdown = generateReleaseNotes({
       version: "v0.12.1", date: "2026-12-18", pullRequest: 6850,
       commits: ["docs(kv): explain key limits (#7002)"],
-      summary: { title: "Check key limits", highlights: ["Check key sizes before migration."], example: null, upgrade: null },
+      summary: { title: "Check key limits", highlights: ["Check key sizes before migration."], example: null, migrations: [] },
     })
     const parsed = parseReleaseFile(markdown)
     expect(validateRelease(parsed)).toEqual([])
     expect(formatGitHubReleaseBody(parsed)).toBe([
-      "### Check key limits", "", "- Check key sizes before migration.", "",
+      "### Check key limits", "", "Check key sizes before migration.", "",
       "[Full changelog in #6850](https://github.com/vite-hub/vitehub/pull/6850)", "",
     ].join("\n"))
   })
 
-  it("does not show the cache demo on unrelated primitives", () => {
+  it("scopes migrations from fixes by PR and preserves other breaking commits", () => {
+    const input = {
+      version: "v0.13.0", date: "2026-12-14",
+      commits: ["fix(auth): enforce unique roles (#7020)", "feat(console)!: remove project connections (#6866)"],
+      summary: { title: "Manage roles", highlights: ["Roles are unique within each organization."],
+        migrations: [{ pr: 7020, summary: "Remove duplicate roles." }] },
+    }
+    const file = generateReleaseNotes(input)
+    const release = parseReleaseFile(file)
+    expect(release.breaking).toMatchObject([
+      { primitive: "auth", summary: "Remove duplicate roles. (#7020)" },
+      { primitive: "console", summary: "Remove project connections (#6866)" },
+    ])
+    expect(formatGitHubReleaseBody(release)).toContain("[2 breaking changes]")
+    expect(() => generateReleaseNotes({ ...input, commits: [] })).toThrow("7020")
+    const legacy = parseReleaseFile(file.replace("breaking:", "upgrade: Do everything.\nbreaking:"))
+    expect(validateRelease(legacy)).toEqual([expect.stringContaining("move upgrade instructions")])
+    expect(validateRelease({ ...release, highlights: ["x".repeat(181)] })).toEqual([expect.stringContaining("180 characters")])
+  })
+
+  it.each(["etag", "retry"])("does not show the %s demo on unrelated primitives", (demo) => {
     const release = loadReleases(releasesDir).find(item => item.version === "v0.11.0")
-    expect(validateRelease({ ...release, example: { ...release.example, demo: "etag" } })).toEqual([
-      expect.stringContaining("only a compress example"),
+    expect(validateRelease({ ...release, example: { ...release.example, demo } })).toEqual([
+      expect.stringContaining("example.demo"),
     ])
   })
 
