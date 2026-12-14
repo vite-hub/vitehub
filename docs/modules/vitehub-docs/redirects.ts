@@ -51,6 +51,8 @@ const agentCapabilities = {
   "access": "access",
   "chat": "chat",
   "chat-summary": "official",
+  "chat-title": "title",
+  "cost": "budget",
   "custom-capabilities": "custom",
   "diagnostics": "diagnostics",
   "fetch": "fetch",
@@ -66,14 +68,34 @@ const agentCapabilities = {
   "otlp": "otlp",
   "papercuts": "papercuts",
   "progress-summary": "progress-summary",
+  "repository-host": "forge",
   "skills": "skills",
   "title": "title",
   "transcribe": "transcribe",
   "usage": "usage",
+  "usage-telemetry": "usage",
   "web-search": "web-search",
 } satisfies Record<string, string>;
 
 const movedLearningPages = new Map(Object.entries({
+  "/docs/agents/devtools": "/docs/console/agents",
+  "/docs/ai-resources/mcp-docs-server": "/docs/console/mcp",
+  "/docs/capabilities/observability": "/docs/agents/observability",
+  "/docs/concepts/auth-user-vs-agent-invoker": "/docs/agents/invokers",
+  "/docs/concepts/channel-vs-agent-invocation": "/docs/channels/agent-channels",
+  "/docs/concepts/how-vitehub-fits-together": "/docs/getting-started/how-vitehub-works",
+  "/docs/concepts/server-primitives-vs-capabilities": "/docs/getting-started/how-vitehub-works",
+  "/docs/concepts/workspace-vs-source": "/docs/workspace/concepts",
+  "/docs/development/agent-evals": "/docs/agents/evals",
+  "/docs/getting-started/migration": "/docs/compare/nuxthub",
+  "/docs/nuxt/cache/quickstart": "/docs/guides/cache-server-results",
+  "/docs/nuxt/database/platform-notes": "/docs/database/hosts",
+  "/docs/nuxt/database/runtime-api": "/docs/database/server-api",
+  "/docs/nuxt/email": "/docs/email",
+  "/docs/nuxt/kv": "/docs/kv",
+  "/docs/ui/code-views": "/docs/ui/code-view",
+  "/docs/ui/invocations-and-traces": "/docs/ui/trace",
+  "/docs/ui/playground-render": "/docs/ui/workspace",
   "/docs/ui/built-for-vue": "/docs/getting-started/built-for-vue",
   "/docs/frameworks-hosts/migrate-from-nuxthub": "/docs/compare/nuxthub",
   "/docs/frameworks-hosts/nitro-unjs": "/docs/frameworks/nitro",
@@ -227,6 +249,7 @@ export const docsPageRedirects = {
   "/blog/agents": "/docs/getting-started/first-agent",
   "/blog/build-ai-chatbot": "/docs/agents/build-a-chat-app",
   "/blog/introducing-vitehub": "/docs/getting-started",
+  "/blog/server-primitives-any-host": "/docs/getting-started/server-primitives",
   "/blog/server-primitives": "/docs/getting-started/server-primitives",
   "/docs/agents/capabilities/chat-summary": "/docs/agents/capabilities/official",
   "/docs/agents/capabilities/code-host": "/docs/agents/capabilities/forge",
@@ -327,6 +350,12 @@ function rawMarkdownPath(path: string) {
 
 export const workerRawMarkdownRedirects = new Map(
   Object.entries(docsPageRedirects).map(([from, to]) => [rawMarkdownPath(from), rawMarkdownPath(to)]),
+);
+
+export const workerMarkdownTwinRedirects = new Map(
+  Object.entries(docsPageRedirects)
+    .filter(([from]) => movedLearningPages.has(from) || from.startsWith("/docs/capabilities/"))
+    .map(([from, to]) => [`${from}.md`, rawMarkdownPath(to)]),
 );
 
 export function createDocsRedirectRouteRules(redirects: Record<string, string> = docsPageRedirects) {
