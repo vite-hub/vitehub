@@ -251,6 +251,9 @@ export interface McpServer {
   observe?: (request: McpObservedRequest) => void | Promise<void>
 }
 
+/** A JSON-RPC result of this server: the result of a tool or a prompt, or the object of another method. */
+type McpResult = McpToolResult | McpPromptResult | Record<string, unknown>
+
 /** The answer of one request that `McpServer.observe` sees: the JSON-RPC `result` by reference, or the `error`. */
 export type McpObservedRequest = {
   method: string
@@ -437,7 +440,7 @@ function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, 
       console.error(`[vitehub] MCP request observer failed for ${method}:`, error)
     }
   }
-  async function result(value: object): Promise<Response> {
+  async function result(value: McpResult): Promise<Response> {
     await seen({ result: value })
     return await reply(id, value, acceptEncoding)
   }
@@ -451,7 +454,7 @@ function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, 
     console.error("[vitehub] MCP request failed:", cause)
     return await error(-32603, "The request failed on the server.")
   }
-  async function run(work: () => Promise<object>): Promise<Response> {
+  async function run(work: () => Promise<McpResult>): Promise<Response> {
     try {
       return await result(await work())
     }
