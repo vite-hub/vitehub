@@ -2,7 +2,7 @@ import type { AuthConsole, AuthConsoleErrorCode, AuthConsoleHostOptions, AuthCon
 import type { OperationContext } from "@vite-hub/internal/operations";
 import type { Result, ResultError } from "@vite-hub/runtime";
 import { getAuthConsoleForRequest } from "@vite-hub/auth/server";
-import { consoleImpersonation, consolePerson, type ConsoleAccess } from "../../console/runtime/server/access.ts";
+import { consoleImpersonation, consolePerson, readConsoleAccessUser, type ConsoleAccess } from "../../console/runtime/server/access.ts";
 import { consoleRequestError, type ConsoleRequestEvent } from "../../console/runtime/server/request.ts";
 import { getConsoleSections } from "../../console/runtime/server/sections.ts";
 
@@ -60,6 +60,8 @@ export async function runAuthConsoleAction(context: AuthOperationContext, mutati
     throw consoleRequestError(403, "Auth changes run as an app user, and a CLI call names no person. Run them from the ViteHub Console, where you act as your app account.", "CONSOLE_ACCESS_DENIED");
   if (access.via === "console" && !consolePerson(access)?.email)
     throw consoleRequestError(403, "Auth changes run as the app user with the email of your Console account, and your Console account has no email. Add an email to it, or sign in with GitHub.", "CONSOLE_ACCESS_DENIED");
+  if (access.via === "console" && mutation.action === "setRole" && readConsoleAccessUser(access)?.emailVerified !== true)
+    throw consoleRequestError(403, "Verify your Console email before changing app roles.", "CONSOLE_ACCESS_DENIED");
   const { api, request } = await operationAuthConsole(context);
   const [error, response] = await api.execute(mutation, request);
   if (error) throw authConsoleFailure(error);

@@ -260,11 +260,13 @@ Each Console action in the parity test's lists maps to an account operation or h
 
 The MCP and the CLI share an operation catalog, but listing an operation is not the same as being able to run it. For example, `vitehub project get` can list `site.access` even though it has no CLI command. The MCP can run it when the app has Site access and the caller has permission.
 
+**App roles.** To replace a user's role in an app, run `auth.set-role` with `run_destructive_operation`, `confirm: true`, and an input such as `{ "userId": "usr_123", "role": "admin" }`. Use the user ID from the app's [Auth section](/docs/auth/console#app-roles) and a role that the app defines. Console team roles stay unchanged.
+
 **Operations that the MCP hides.** An operation with `mcp: false` is not in `list_operations`, and the app refuses it when the MCP calls it. The Console page can still run it, and `vitehub project get` can still list it. These built-in operations set `mcp: false`. Each one exists only when the app uses its primitive:
 
 | Section | Operations |
 | --- | --- |
-| Auth | All 19 `auth.*` operations: `auth.activity`, `auth.agents`, `auth.ban`, `auth.describe`, `auth.edit-field`, `auth.impersonate`, `auth.organization`, `auth.organizations`, `auth.overview`, `auth.remove`, `auth.revoke-consent`, `auth.revoke-session`, `auth.revoke-sessions`, `auth.sessions`, `auth.set-role`, `auth.stop-impersonating`, `auth.unban`, `auth.user`, `auth.users` |
+| Auth | `auth.activity`, `auth.agents`, `auth.ban`, `auth.describe`, `auth.edit-field`, `auth.impersonate`, `auth.organization`, `auth.organizations`, `auth.overview`, `auth.remove`, `auth.revoke-consent`, `auth.revoke-session`, `auth.revoke-sessions`, `auth.sessions`, `auth.stop-impersonating`, `auth.unban`, `auth.user`, `auth.users` |
 | Agents | `channels.replay` |
 | Comments | `comments.upload`, `comments.attachment` |
 | Content | `documents.action`, `documents.preview` |

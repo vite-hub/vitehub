@@ -339,11 +339,7 @@ export function createAuthConsole(
   async function context() {
     return await auth.$context;
   }
-  /**
-   * The request that runs Auth changes. Without `host.bearer` or `host.actor` it is the request itself, with the
-   * browser's app session. Otherwise Better Auth gets a stored session of the acting user, only inside this API. Its
-   * cookie never goes back to the caller.
-   */
+  /** Use the browser session or attach a stored actor session whose cookie stays inside this API. */
   async function actingRequest(request: Request): Promise<Request> {
     if (host.actor) return await sessionRequest(request, await actorSession(host.actor.email));
     if (!host.bearer) return request;
@@ -1097,8 +1093,19 @@ export function createAuthConsole(
     }
     const actor = await appSession(request);
     const actorId = string(actor?.user.id);
-    if (!actorId)
+    if (!actor || !actorId)
       throw authConsoleError(401, "Sign in with an app session to run this action.");
+    if (host.actor && input.action === "setRole") {
+      const current = await find("user", equality("id", actorId));
+      if (!current || actor.session.userId !== actorId || current.email !== host.actor.email.trim().toLowerCase())
+        throw authConsoleError(403, "Your app account must match your Console email to change roles.");
+      if (current.banned === true)
+        throw authConsoleError(403, "A banned app account cannot change roles.");
+      if (current.emailVerified !== true)
+        throw authConsoleError(403, "Verify your app email before changing roles from the Console.");
+      if (string(current.role) !== string(actor.user.role))
+        throw authConsoleError(403, "Your app role changed. Sign in to the app again before changing roles.");
+    }
     const result = await call(name, request, body, true);
     if (!(result instanceof Response))
       throw authConsoleError(502, "Better Auth returned an invalid action response.");
