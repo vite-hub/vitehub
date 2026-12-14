@@ -17,7 +17,7 @@ const renderer = createRenderer({
 })
 
 it("requests templates only after the resource list that shares its OAuth grant, with no cursor", async () => {
-  const connection: ConsoleMcpConnection = { auth: "oauth", createdAt: new Date().toISOString(), id: "mcp_test", label: "Test", sameOrigin: true, status: "connected", url: "https://app.example/mcp" }
+  const connection: ConsoleMcpConnection = { auth: "oauth", createdAt: new Date().toISOString(), id: "mcp_test", label: "Test", status: "connected", url: "https://app.example/mcp" }
   type Page = ConsoleMcpPage & { connection: ConsoleMcpConnection }
   let finishResources: ((page: Page) => void) | undefined
   const resources = new Promise<Page>(resolve => { finishResources = resolve })
@@ -44,7 +44,7 @@ it("requests templates only after the resource list that shares its OAuth grant,
 })
 
 it("keeps the detail column only when the server lists an item", async () => {
-  const connection: ConsoleMcpConnection = { auth: "oauth", createdAt: new Date().toISOString(), id: "mcp_test", label: "Test", sameOrigin: true, status: "connected", url: "https://app.example/mcp" }
+  const connection: ConsoleMcpConnection = { auth: "oauth", createdAt: new Date().toISOString(), id: "mcp_test", label: "Test", status: "connected", url: "https://app.example/mcp" }
   mocks.request.mockResolvedValue({ connection, items: [] })
   const app = renderer.createApp({ ...Items, render: () => null }, { connection, kind: "tools", peers: [connection] })
   app.provide(ssrContextKey, {})

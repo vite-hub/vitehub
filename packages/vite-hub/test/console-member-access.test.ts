@@ -43,8 +43,8 @@ describe("member access values", () => {
 
   it("offers only Comments in a Hosted Comments app, and keeps sections that the limits already name", () => {
     expect(offeredSections({ hosted: true }, ["env"], [])).toEqual(["comments"])
-    expect(offeredSections({ hosted: false }, ["env", "site"], ["legacy:read"])).toEqual(["env", "site", "mcp-client", "legacy"])
-    expect(offeredSections({ hosted: false }, undefined, ["site:read"])).toEqual(["mcp-client", "site"])
+    expect(offeredSections({ hosted: false }, ["env", "site"], ["legacy:read"])).toEqual(["env", "site", "legacy"])
+    expect(offeredSections({ hosted: false }, undefined, ["site:read", "mcp-client:read"])).toEqual(["site"])
   })
 
   it("refuses an app with every section off, and compares access without order", () => {

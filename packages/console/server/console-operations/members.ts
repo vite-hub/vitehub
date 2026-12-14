@@ -96,7 +96,7 @@ function requireProjectSections(role: string, projectIds: readonly string[] | nu
     throw problem(400, "CONSOLE_MEMBER_SECTIONS_ROLE_INVALID", "Only a member with the role member can have section limits. Owners and admins reach every section that an app gives.", "Pass role member, or omit projectSections.")
   }
   if (Object.values(sections).some(list => list.every(id => id === "mcp-client" || id === "mcp-client:read"))) {
-    throw problem(400, "CONSOLE_MEMBER_SECTIONS_INVALID", "The MCP client needs an app section to open the project.", "Include at least one section of the linked app alongside mcp-client.")
+    throw problem(400, "CONSOLE_MEMBER_SECTIONS_INVALID", "The MCP client is an account page, not an app section.", "Include at least one section of the linked app.")
   }
   const outside = Object.keys(sections).filter(projectId => !projectIds?.includes(projectId))
   if (outside.length) {

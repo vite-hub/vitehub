@@ -53,7 +53,7 @@ export interface ConsoleAccountAnswer {
   roles: string[]
   /**
    * The linked projects of that team that the person may reach. `memberSections` is the section list that an owner or
-   * admin gave a member in the project, such as `["kv", "mcp-client:read"]`. Not set: the sections that the app gives.
+   * admin gave a member in the project, such as `["kv", "logs:read"]`. Not set: the sections that the app gives.
    */
   projects: (ConsoleProject & { memberSections?: string[] })[]
 }

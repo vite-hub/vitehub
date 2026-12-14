@@ -3,7 +3,6 @@ import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, watch } from "vue";
 
 import { consoleMcpEndpoint, requestConsoleMcp } from "../client/mcp-client";
-import { projectAppUrl } from "../client/project";
 import ConsoleCheckbox from "./console-checkbox.vue";
 import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
@@ -17,7 +16,6 @@ import ConsoleDialog from "./console-dialog.vue";
 const props = defineProps<{
   preset?: { another?: boolean, server: string };
   servers: readonly ConsoleMcpCandidate[];
-  sharedSession: boolean;
 }>();
 
 const emit = defineEmits<{ connected: [connection: ConsoleMcpConnection] }>();
@@ -31,19 +29,9 @@ const label = ref("");
 const pending = ref(false);
 const error = ref<unknown>();
 
-const appOrigin = new URL(projectAppUrl("/"), window.location.href).origin;
-const sameOrigin = computed(() => {
-  try {
-    return new URL(server.value.trim() || "/", appOrigin).origin === appOrigin;
-  }
-  catch {
-    return false;
-  }
-});
-const anotherBlocked = computed(() => props.sharedSession && sameOrigin.value);
 const usesSession = computed(() => {
   try {
-    const url = new URL(server.value.trim(), appOrigin).href;
+    const url = new URL(server.value.trim()).href;
     return props.servers.some(candidate => candidate.auth === "console" && candidate.url === url);
   }
   catch {
@@ -60,7 +48,7 @@ watch(open, (isOpen) => {
   if (!isOpen) return;
   server.value = props.preset?.server ?? props.servers[0]?.url ?? "";
   method.value = "oauth";
-  another.value = Boolean(props.preset?.another) && !anotherBlocked.value;
+  another.value = Boolean(props.preset?.another);
   token.value = "";
   label.value = "";
   error.value = undefined;
@@ -74,7 +62,7 @@ async function submit(): Promise<void> {
     const result = await requestConsoleMcp("mcp-client.connect", {
       server: server.value.trim(),
       ...(label.value.trim() ? { label: label.value.trim() } : {}),
-      ...(usesSession.value ? {} : method.value === "token" ? { token: token.value.trim() } : another.value && !anotherBlocked.value ? { prompt: "login" } : {}),
+      ...(usesSession.value ? {} : method.value === "token" ? { token: token.value.trim() } : another.value ? { prompt: "login" } : {}),
     });
     if (result.authorizationUrl) {
       window.location.assign(result.authorizationUrl);
@@ -94,17 +82,17 @@ async function submit(): Promise<void> {
   <ConsoleDialog v-model:open="open" title="Connect to an MCP server" description="The Console connects from the server, as you. Tokens stay on the server." :ui="{ content: 'sm:max-w-[520px]' }">
     <template #body>
       <form id="vitehub-mcp-connect" class="grid gap-5" @submit.prevent="submit">
-        <ConsoleField label="Server" description="The Streamable HTTP endpoint, or a path on this app." required>
+        <ConsoleField label="Server" description="The full URL of the Streamable HTTP endpoint." required>
           <ConsoleInput
             v-model="server"
             class="w-full"
             autocomplete="off"
-            placeholder="https://example.com/mcp or /mcp"
+            placeholder="https://example.com/mcp"
             spellcheck="false"
             input-class="font-mono"
           />
           <div v-if="servers.length" class="mt-2 flex flex-wrap items-center gap-1.5">
-            <span class="text-xs text-dimmed">This app:</span>
+            <span class="text-xs text-dimmed">Your apps:</span>
             <Button
               v-for="candidate in servers"
               :key="candidate.url"
@@ -129,11 +117,8 @@ async function submit(): Promise<void> {
         <ConsoleCheckbox
           v-if="!usesSession && method === 'oauth'"
           v-model="another"
-          :disabled="anotherBlocked"
           label="Sign in as someone else"
-          :description="anotherBlocked
-            ? 'This app’s sign-in is also the Console’s, so signing in as someone else here would sign the Console in as them. Use their token instead.'
-            : 'The authorization server shows its sign-in even when this browser is signed in.'"
+          description="The authorization server shows its sign-in even when this browser is signed in."
         />
         <ConsoleField v-else-if="!usesSession" label="Bearer token" description="Sent in the Authorization header. The Console never shows it again." required>
           <ConsoleInput v-model="token" class="w-full" type="password" autocomplete="off" spellcheck="false" input-class="font-mono" />
