@@ -470,7 +470,7 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
     const onRequest = hooks?.onRequest?.bind(hooks)
     return serveMcp(request, {
       instructions,
-      ...(onRequest ? { observe: (observed: McpObservedRequest) => onRequest({ ...observed, event, caller: resolved?.caller }) } : {}),
+      ...(onRequest ? { observe: (observed: McpObservedRequest) => onRequest({ ...observed, event, caller: hooks?.resolveCaller ? resolved?.caller : caller }) } : {}),
       serverInfo: resolveServerInfo(serverInfo, request),
       tools: requestTools,
       ...(caller ? { principal: JSON.stringify([caller.user.id, caller.clientId]) } : {}),

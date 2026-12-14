@@ -559,6 +559,16 @@ describe("onRequest", () => {
     expect(resolveTools).not.toHaveBeenCalled()
   })
 
+  it("sees the signed-in caller of every request when there is no resolveCaller", async () => {
+    const onRequest = seen()
+    const caller = { clientId: undefined, clientName: "Script", scopes: [], user: { id: "u1", name: "Ada" } }
+    const verify = async () => [{ code: "AUTH_MCP_TOKEN_INVALID", message: "Not an access token." }, undefined] as const
+    const keyed = { hooks: { onRequest, verifyToken: () => caller }, verify }
+    await rpc(keyed, "initialize", { protocolVersion: "2025-11-25" }, { authorization: "Bearer key" })
+    await rpc(keyed, "tools/list", undefined, { authorization: "Bearer key" })
+    expect(onRequest.mock.calls.map(([request]) => request.caller)).toEqual([caller, caller])
+  })
+
   it("does not run for a notification", async () => {
     const onRequest = seen()
     const handler = createMcpHandler({ hooks: { onRequest }, name: "fixture", route: "/mcp", tools: { add } })

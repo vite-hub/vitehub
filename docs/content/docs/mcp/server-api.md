@@ -316,7 +316,7 @@ export default defineMcpHooks({
 
 - `result` is the JSON-RPC result that the server sends, not a copy. Do not change it. `error` has the `code` and `message` of the JSON-RPC error. A request has one of them.
 - A tool that fails has a `result` with `isError: true`. Invalid arguments are such a result on protocol `2025-11-25`, and an `error` with code `-32602` on older revisions.
-- `caller` is the caller that the request already resolved. It is `undefined` for a request that did not need it, such as `initialize`, and when `resolveCaller` threw. `onRequest` never calls `resolveCaller` or `resolveTools`.
+- `caller` is the signed-in caller. With `resolveCaller`, it is the caller that the request already resolved: `undefined` for a request that did not need it, such as `initialize`, and when `resolveCaller` threw. `onRequest` never calls `resolveCaller` or `resolveTools`.
 - `durationMs` runs from the start of the request to the answer. For a tool that asks the person, it includes the wait, and `onRequest` runs when the final message is ready.
 - `params` is what the client sent. Do not trust it.
 
