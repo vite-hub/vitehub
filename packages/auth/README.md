@@ -747,6 +747,8 @@ Use `listAuthEvents(filters)` and `aggregateAuthEvents({ from, to })` from `@vit
 
 For `vitehub auth events`, configure `events.authorize`. The read endpoint requires a session and an explicit `true` result. Give the CLI the Auth base URL with `--url`, and the session cookie through `VITEHUB_AUTH_COOKIE`.
 
+When a listener takes `auth.event`, the built-in store on a ViteHub Database saves the delivery and the audit row in the same batch or transaction. If that fails, Auth tries to save the audit row alone with the same ID. If the retry inserts a new row, Auth emits the event after the write, as it does for custom stores. It retries a failed event save once with the same key. If the process stops between those two steps, the audit row can exist without a delivery. Calling `store.append()` directly only writes to the log.
+
 Event writes are separate from auth mutations. Storage failures warn with `AUTH_EVENT_WRITE_FAILED` and do not reject a completed auth action. `impersonation.started` is the exception: without its record, the impersonation does not start. Read [Auth event log](https://vitehub.dev/docs/auth/events) for the event list, metric definitions, privacy rules, retention, and coverage limits.
 
 ## Auth Console

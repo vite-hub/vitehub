@@ -1,5 +1,8 @@
 import { sql } from "drizzle-orm"
+import type { SQL } from "drizzle-orm"
 import * as v from "valibot"
+import type { BuiltinHubEvents } from "@vite-hub/runtime/internal/hub-events"
+import { canStageHubEvent, emitHubEvent, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
 import { envSqlRunner } from "@vite-hub/env/database"
 import type { EnvStoreDatabase } from "@vite-hub/env/database"
 
@@ -117,9 +120,56 @@ export const defaultAuthEventRetention: Required<AuthEventRetention> = {
   maxRecords: 100_000,
 }
 
+const appendWithEvent = Symbol.for("vitehub.auth.append-with-event")
+type DatabaseAppend = AuthEventStore["append"] & { [appendWithEvent]?: (event: AuthEvent) => Promise<boolean> }
+
+/**
+ * Auth calls this after a mutation. Manual imports through `store.append()` never notify listeners. If staging fails,
+ * retry the same audit ID alone. Return `false` only if Auth still needs to send the event after the audit write.
+ */
+export async function appendAuthEvent(store: AuthEventStore, event: AuthEvent): Promise<boolean> {
+  const append: DatabaseAppend = store.append
+  if (append[appendWithEvent]) return await append[appendWithEvent](event)
+  await store.append(event)
+  return false
+}
+
+export function authEventData({ type, userId }: AuthEvent): BuiltinHubEvents["auth.event"] {
+  return { type, ...userId ? { user: userId } : {} }
+}
+
+type AuthDatabase = EnvStoreDatabase & {
+  run?: (query: SQL) => unknown
+  batch?: (statements: unknown[]) => Promise<unknown>
+  transaction?: (work: (tx: EnvStoreDatabase) => Promise<void>) => Promise<unknown>
+}
+
+async function insertWithEvent(database: AuthDatabase, insert: SQL, event: AuthEvent): Promise<"saved" | "retry" | "unsupported"> {
+  try {
+    if (!canStageHubEvent("auth.event", database)) return "unsupported"
+    const data = authEventData(event)
+    const key = event.id
+    if (database.batch && database.run) {
+      const { statements } = await stageHubEvent("auth.event", data, { database, key, ifChanged: true })
+      await database.batch([database.run(insert), ...statements])
+      return "saved"
+    }
+    if (!database.transaction) return "unsupported"
+    await database.transaction(async (tx) => {
+      const added = await envSqlRunner(tx).all(sql`${insert} RETURNING id`)
+      if (added.length) await emitHubEvent("auth.event", data, { database, key, transaction: tx })
+    })
+    return "saved"
+  }
+  catch {
+    return "retry"
+  }
+}
+
 /** One store contract for Node SQLite, libSQL, Cloudflare D1, and Postgres Drizzle databases. */
 export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, retention?: AuthEventRetention | false }): AuthEventStore {
-  const db = envSqlRunner(options.db)
+  const database = options.db
+  const db = envSqlRunner(database)
   const retention = options.retention === false ? false : { ...defaultAuthEventRetention, ...options.retention }
   if (retention && Object.values(retention).some(value => !Number.isSafeInteger(value) || value < 1)) {
     throw authErrorDiagnostics.AUTH_EVENT_RETENTION_INVALID()
@@ -135,16 +185,22 @@ export function createDatabaseAuthEventStore(options: { db: EnvStoreDatabase, re
   const cutoff = () => new Date(Math.max(0, Date.now() - (retention ? retention.maxAgeMs : Date.now()))).toISOString()
   const visible = () => retention ? sql`time >= ${cutoff()}` : sql`1 = 1`
 
+  async function append(input: AuthEvent, notify: boolean) {
+    const event = v.parse(eventSchema, input)
+    event.time = new Date(event.time).toISOString()
+    await initialize()
+    const insert = sql`INSERT INTO vitehub_auth_events (id, type, time, actor, user_id, method, payload) VALUES (${event.id}, ${event.type}, ${event.time}, ${event.actor}, ${event.userId}, ${event.metadata.method ?? null}, ${JSON.stringify(event)}) ON CONFLICT (id) DO NOTHING`
+    const result = notify ? await insertWithEvent(database, insert, event) : "unsupported"
+    if (result === "unsupported") await db.run(insert)
+    const alreadySaved = result === "retry" && !(await db.all(sql`${insert} RETURNING id`)).length
+    if (retention) {
+      await db.run(sql`DELETE FROM vitehub_auth_events WHERE time < ${cutoff()} OR (time, id) <= (SELECT time, id FROM vitehub_auth_events ORDER BY time DESC, id DESC LIMIT 1 OFFSET ${retention.maxRecords})`)
+    }
+    return result === "saved" || alreadySaved
+  }
+
   return {
-    async append(input) {
-      const event = v.parse(eventSchema, input)
-      event.time = new Date(event.time).toISOString()
-      await initialize()
-      await db.run(sql`INSERT INTO vitehub_auth_events (id, type, time, actor, user_id, method, payload) VALUES (${event.id}, ${event.type}, ${event.time}, ${event.actor}, ${event.userId}, ${event.metadata.method ?? null}, ${JSON.stringify(event)}) ON CONFLICT (id) DO NOTHING`)
-      if (retention) {
-        await db.run(sql`DELETE FROM vitehub_auth_events WHERE time < ${cutoff()} OR (time, id) <= (SELECT time, id FROM vitehub_auth_events ORDER BY time DESC, id DESC LIMIT 1 OFFSET ${retention.maxRecords})`)
-      }
-    },
+    append: Object.assign(async (event: AuthEvent) => { await append(event, false) }, { [appendWithEvent]: (event: AuthEvent) => append(event, true) }),
     async list(input = {}) {
       const { query, before } = parseAuthEventList(input)
       const limit = query.limit ?? 50

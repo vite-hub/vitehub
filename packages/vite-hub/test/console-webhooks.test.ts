@@ -14,7 +14,7 @@ import { parseConsoleContributedSection, parseConsoleSectionContent } from "../s
 import { installConsoleDefinitions } from "../src/console/runtime/server/definitions.ts"
 import { resolveConsoleSectionGroup } from "../src/console/runtime/sections.ts"
 import { ConsoleRequestError } from "../src/console/runtime/client/request.ts"
-import { canRedeliverDelivery, canRedeliverWebhook, deliveryMemberEndpoint, memberEndpointOwner, memberEndpointResult, missingWebhookVariables, webhookCountdown, webhookDebounceLabel, webhookLastResult, webhookStateStatus } from "../src/console/runtime/client/webhooks.ts"
+import { canRedeliverDelivery, changeSubscription, createSubscription, editableSubscriptionEvents, readSubscriptionDeliveries, readSubscriptions, redeliverSubscription, subscriptionNextStep, subscriptionScopeLabel, subscriptionStatus, testSubscription, updateSubscription, canRedeliverWebhook, deliveryMemberEndpoint, memberEndpointOwner, memberEndpointResult, missingWebhookVariables, webhookCountdown, webhookDebounceLabel, webhookLastResult, webhookStateStatus } from "../src/console/runtime/client/webhooks.ts"
 
 import type { Component } from "vue"
 import type { ConsoleMemberEndpoint, ConsoleWebhook, ConsoleWebhookDelivery } from "../src/console/runtime/client/webhooks.ts"
@@ -33,7 +33,7 @@ import Webhooks from "../src/console/runtime/components/console-webhooks.vue"
 
 const minute = 60_000
 
-const t3: ConsoleWebhook = { debounceMs: 30 * minute, host: "t3.example.com", name: "t3", secret: "T3_WEBHOOK_SECRET", secretSet: true, signature: "github", url: "T3_WEBHOOK_URL", urlSet: true }
+const t3: ConsoleWebhook = { debounceMs: 30 * minute, events: ["comments.comment"], host: "t3.example.com", name: "t3", secret: "T3_WEBHOOK_SECRET", secretSet: true, signature: "github", url: "T3_WEBHOOK_URL", urlSet: true }
 
 function member(fields: Partial<ConsoleMemberEndpoint> & Pick<ConsoleMemberEndpoint, "id" | "owner">): ConsoleMemberEndpoint {
   return { address: null, agent: "t3", createdAt: 0, disabledAt: null, disabledBy: null, host: "relay.t3.codes", kind: "url", last: null, mine: false, name: "Launch plan thread", ownerName: null, updatedAt: 0, ...fields }
@@ -170,6 +170,9 @@ interface WebhooksState {
   deliveries: ConsoleWebhookDelivery[]
   deliveriesError: unknown
   error: unknown
+  tab: string
+  personal: boolean
+  personalReadOnly: boolean
   filter: string
   loading: boolean
   now: number
@@ -193,10 +196,10 @@ afterEach(() => {
 
 const details = parseConsoleContributedSection(JSON.parse(JSON.stringify(describeViteHubConsoleSection(webhooksConsoleSection))))
 
-async function mountWebhooks(path = "/webhooks") {
+async function mountWebhooks(path = "/webhooks", section = details) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ component: {}, name: "vitehub-console-webhooks", path: "/webhooks" }] })
   await router.push(path)
-  const app = renderer.createApp({ ...(Webhooks as Component), render: () => null }, { definitionsBase: "/definitions", details, sectionsBase: "/_vitehub/api/sections" })
+  const app = renderer.createApp({ ...(Webhooks as Component), render: () => null }, { definitionsBase: "/definitions", details: section, sectionsBase: "/_vitehub/api/sections" })
   app.use(router)
   app.provide(ssrContextKey, {})
   const instance = app.mount({})
@@ -226,10 +229,62 @@ function answer(lists: { deliveries?: ConsoleWebhookDelivery[], members?: Consol
 
 const calls = (operation: string) => mocks.operation.mock.calls.filter(([name]) => name === operation).map(([, input]) => input)
 
+describe("Personal subscriptions client", () => {
+  it("only preselects exported events and identifies those withdrawn by the app", () => {
+    expect(editableSubscriptionEvents(["comments.comment", "retired"], ["comments.comment", "forms.submit"])).toEqual({
+      selected: new Set(["comments.comment"]),
+      removed: ["retired"],
+    })
+  })
+
+  it("names the status, the next step, and the scope of a subscription", () => {
+    expect(subscriptionStatus({ disabled: false, state: "active" })).toEqual({ label: "Active", tone: "success" })
+    expect(subscriptionStatus({ disabled: true, state: "active" })).toEqual({ label: "Disabled by an admin", tone: "error" })
+    expect(subscriptionNextStep({ disabled: false, state: "unverified" })).toBe("test")
+    expect(subscriptionNextStep({ disabled: false, state: "verified" })).toBe("activate")
+    expect(subscriptionNextStep({ disabled: false, state: "active" })).toBe("pause")
+    expect(subscriptionNextStep({ disabled: false, state: "paused" })).toBe("resume")
+    expect(subscriptionNextStep({ disabled: true, state: "paused" })).toBeUndefined()
+    expect(subscriptionScopeLabel({ subject: { id: "/guide", kind: "page" } })).toBe("page /guide")
+    expect(subscriptionScopeLabel({})).toBe("Every resource you can read")
+  })
+
+  it("runs each action through the same operation as the Console MCP", async () => {
+    mocks.operation.mockResolvedValue([])
+    await readSubscriptions()
+    await createSubscription({ events: ["comments.comment"], name: "Guide", url: "https://hooks.example.com/a" })
+    await updateSubscription("whe_1", { rotateSecret: true })
+    await testSubscription("whe_1")
+    for (const action of ["activate", "pause", "resume", "delete"] as const) await changeSubscription(action, "whe_1")
+    await readSubscriptionDeliveries("whe_1")
+    await redeliverSubscription("whe_1", "whd_1")
+    expect(mocks.operation.mock.calls.map(([name, input]) => [name, input])).toEqual([
+      ["webhooks.subscriptions", {}],
+      ["webhooks.subscription-create", { events: ["comments.comment"], name: "Guide", url: "https://hooks.example.com/a" }],
+      ["webhooks.subscription-update", { id: "whe_1", rotateSecret: true }],
+      ["webhooks.subscription-test", { id: "whe_1" }],
+      ["webhooks.subscription-activate", { id: "whe_1" }],
+      ["webhooks.subscription-pause", { id: "whe_1" }],
+      ["webhooks.subscription-resume", { id: "whe_1" }],
+      ["webhooks.subscription-delete", { id: "whe_1" }],
+      ["webhooks.subscription-deliveries", { id: "whe_1", limit: 100 }],
+      ["webhooks.redeliver", { id: "whd_1", subscriptionId: "whe_1" }],
+    ])
+  })
+})
+
 describe("Webhooks page", () => {
   const pendingT3 = delivery({ count: 4, dueAt: Date.now() + 21 * minute, id: "whd_pending", key: "page:/pricing", state: "pending" })
   const dead = delivery({ attempts: 4, id: "whd_dead", lastStatus: 502, state: "dead" })
   const sent = delivery({ attempts: 1, body: { thread: "thr_1" }, id: "whd_sent", lastStatus: 200, state: "sent" })
+
+  it.each([true, false])("does not fetch application data from a personal-only link (read-only %s)", async (personalReadOnly) => {
+    const section = parseConsoleContributedSection({ ...details, view: { ...details?.view, personalOnly: true, personalReadOnly } })
+    const { state } = await mountWebhooks("/webhooks?tab=application&delivery=whd_private", section)
+    expect(state.personal).toBe(true)
+    expect(state.personalReadOnly).toBe(personalReadOnly)
+    expect(mocks.operation).not.toHaveBeenCalled()
+  })
 
   it("loads the webhooks, the pending timers, and the log", async () => {
     answer({ deliveries: [dead, sent], pending: [pendingT3] })
@@ -240,6 +295,18 @@ describe("Webhooks page", () => {
     expect(state.deliveries.map(entry => entry.id)).toEqual(["whd_dead", "whd_sent"])
     expect(calls("webhooks.deliveries")).toEqual([{}])
     expect(state.error).toBeUndefined()
+  })
+
+  it("opens on the Application tab, and the Personal tab comes from the URL without extra loads", async () => {
+    answer({ deliveries: [sent] })
+    const first = await mountWebhooks()
+    await vi.waitFor(() => expect(first.state.loading).toBe(false))
+    expect(first.state.tab).toBe("application")
+    expect(first.state.webhooks[0]?.events).toEqual(["comments.comment"])
+    const second = await mountWebhooks("/webhooks?tab=personal")
+    await vi.waitFor(() => expect(second.state.loading).toBe(false))
+    expect(second.state.tab).toBe("personal")
+    expect(mocks.operation.mock.calls.some(([name]) => String(name).startsWith("webhooks.subscription"))).toBe(false)
   })
 
   it("reads the log filter from the URL and asks only for that state", async () => {

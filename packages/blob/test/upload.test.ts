@@ -2,6 +2,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
 import { H3Event } from "h3"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
@@ -49,7 +50,14 @@ beforeEach(async () => {
   storage = createBlobStorage(createDriver({ base, driver: "fs" }), "default")
 })
 
+function captureUploads() {
+  const events: unknown[] = []
+  installHubEventEmitter({ listens: () => true, emit: async (name, data) => { events.push({ name, data }) }, stage: async () => ({ statements: [] }) })
+  return events
+}
+
 afterEach(async () => {
+  installHubEventEmitter(undefined)
   await rm(base, { force: true, recursive: true })
 })
 
@@ -266,6 +274,7 @@ describe("upload size gates", () => {
   })
 
   it("deletes a completed multipart object above ensure.maxSize", async () => {
+    const events = captureUploads()
     const options = { ensure: { maxSize: "1KB" as const } }
     const created = ok(await storage.handleMultipartUpload(multipartEvent("create", "clip.bin", { body: "{}", method: "POST" }), options))
     if (created.action !== "create") throw new TypeError("Expected a create result.")
@@ -286,6 +295,7 @@ describe("upload size gates", () => {
       query: { uploadId: created.uploadId },
     }), options)).rejects.toThrow("File size must be less than 1KB")
     expect(ok(await storage.head("clip.bin"))).toBeNull()
+    expect(events).toEqual([])
   })
 })
 
@@ -305,6 +315,8 @@ describe("uploads from host Standard Context events", () => {
   })
 
   it("serves multipart actions from the Standard Context request", async () => {
+    storage = createBlobStorage(createDriver({ base, driver: "fs" }), "reports")
+    const events = captureUploads()
     const event = (action: string, init: RequestInit & { query?: Record<string, string> }) =>
       hostEvent(multipartRequest(action, "videos/clip.bin", init), { action, pathname: "videos/clip.bin" })
     const created = ok(await storage.handleMultipartUpload(event("create", { body: JSON.stringify({ contentType: "video/mp4" }), method: "POST" })))
@@ -314,6 +326,7 @@ describe("uploads from host Standard Context events", () => {
     const completed = ok(await storage.handleMultipartUpload(event("complete", { body: JSON.stringify({ parts: [uploaded.part] }), method: "POST", query: { uploadId: created.uploadId } })))
 
     expect(completed).toMatchObject({ action: "complete", object: { pathname: "videos/clip.bin" } })
+    expect(events).toEqual([{ name: "blob.upload", data: { store: "reports", pathname: "videos/clip.bin", size: 4, contentType: "video/mp4" } }])
     expect(await (ok(await storage.get("videos/clip.bin")))?.text()).toBe("part")
     await expect(storage.handleMultipartUpload(event("upload", { body: "part", method: "POST", query: { partNumber: "1", uploadId: created.uploadId } })))
       .rejects.toMatchObject({ statusCode: 405 })

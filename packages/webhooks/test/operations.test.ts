@@ -163,6 +163,9 @@ describe("webhooks operations through the RPC", () => {
     expect(tested).toEqual({ id: expect.stringMatching(/^whd_/), status: "pending" })
     expect(tested.id).not.toBe(pendingSend!.id)
     await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 5_000 })
+    const registry = createOperationRegistry([{ operations: webhooksOperations }])
+    const context = { access: { mode: "console", sections: ["webhooks:personal"] }, surface: "mcp" as const, user: { id: "ana" } }
+    expect(await runOperation(registry, "webhooks.redeliver", { id: tested.id, subscriptionId: "whe_other" }, context)).toMatchObject({ ok: false, status: 404 })
     expect(received[0]!.headers).toMatchObject({ "x-vitehub-event": "webhooks.test", "x-vitehub-delivery": tested.id, "x-vitehub-events": "1" })
     expect(JSON.parse(received[0]!.body)).toEqual({ test: true, webhook: "digest" })
     await sent(tested.id)
@@ -234,6 +237,15 @@ describe("webhooks operations through the RPC", () => {
       "webhooks.endpoints": "read",
       "webhooks.disable-endpoint": "write",
       "webhooks.enable-endpoint": "write",
+      "webhooks.subscriptions": "read",
+      "webhooks.subscription-create": "write",
+      "webhooks.subscription-update": "write",
+      "webhooks.subscription-test": "write",
+      "webhooks.subscription-activate": "write",
+      "webhooks.subscription-pause": "write",
+      "webhooks.subscription-resume": "write",
+      "webhooks.subscription-delete": "destructive",
+      "webhooks.subscription-deliveries": "read",
     })
     expect(await runOperation(registry, "webhooks.list", {}, context)).toMatchObject({ ok: true })
     expect(await runOperation(registry, "webhooks.pending", {}, context)).toMatchObject({ ok: true })

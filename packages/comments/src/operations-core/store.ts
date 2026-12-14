@@ -1,3 +1,4 @@
+import { canStageHubEvent, emitCommittedHubEvent, emitHubEvent, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
 import { and, asc, desc, eq, gt, inArray, is, isNotNull, lt, lte, or, sql } from "drizzle-orm"
 import { PgTable } from "drizzle-orm/pg-core"
 import type { SQL, SQLWrapper } from "drizzle-orm"
@@ -135,6 +136,12 @@ function isUniqueViolation(error: unknown): boolean {
     current = cause
   }
   return false
+}
+
+interface CommentEvent {
+  thread: string
+  message: string
+  written?: (results: unknown[]) => boolean
 }
 
 export interface NewMessage {
@@ -279,20 +286,32 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
 
   /**
    * Runs the writes together where the driver can. Otherwise they run in order, and the caller orders them so that a
-   * failure leaves nothing visible.
+   * failure leaves nothing visible. With `event`, the `comments.comment` event of the new message is saved with them: in
+   * the SQLite batch when its last statement changed one row, or in the transaction when `written(results)` succeeds.
+   * With an external store the event follows the write. A message id identifies one event.
    */
-  async function together(build: (target: CommentsDatabase) => PromiseLike<unknown>[], before?: (target: CommentsDatabase) => Promise<void>): Promise<unknown[]> {
-    if (typeof driver.batch === "function") {
+  async function together(build: (target: CommentsDatabase) => PromiseLike<unknown>[], before?: (target: CommentsDatabase) => Promise<void>, event?: CommentEvent): Promise<unknown[]> {
+    const data = event ? { thread: event.thread, message: event.message } : { thread: "", message: "" }
+    const options = { database: db, key: data.message }
+    const emitted = (results: unknown[]) => event !== undefined && (event.written?.(results) ?? true)
+    const sameDatabase = event !== undefined && canStageHubEvent("comments.comment", db)
+    if (typeof driver.batch === "function" && (!postgres || !sameDatabase)) {
       await before?.(db)
-      return driver.batch(build(db))
+      const staged = sameDatabase ? await stageHubEvent("comments.comment", data, { ...options, ifChanged: true }) : undefined
+      const results = await driver.batch([...build(db), ...staged?.statements ?? []])
+      if (!staged && emitted(results)) await emitCommittedHubEvent("comments.comment", data, data.message)
+      return results
     }
-    async function run(target: CommentsDatabase) {
+    async function run(target: CommentsDatabase, inTransaction = false) {
       await before?.(target)
       const results: unknown[] = []
       for (const statement of build(target)) results.push(await statement)
+      if (inTransaction && sameDatabase && emitted(results)) await emitHubEvent("comments.comment", data, { ...options, transaction: target })
       return results
     }
-    return typeof driver.transaction === "function" ? driver.transaction(run) : run(db)
+    const results = typeof driver.transaction === "function" ? await driver.transaction(target => run(target, true)) : await run(db)
+    if ((!sameDatabase || typeof driver.transaction !== "function") && emitted(results)) await emitCommittedHubEvent("comments.comment", data, data.message)
+    return results
   }
 
   const newer = (now: number) => sql`case when ${threads.updatedAt} >= ${now} then ${threads.updatedAt} + 1 else ${now} end`
@@ -469,7 +488,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
             ...(grouped ? [target.update(counters).set({ next }).where(eq(counters.scope, input.scope))] : []),
             target.insert(messages).values(messageRow(input.threadId, input)),
             target.insert(threads).values(thread),
-          ], grouped ? target => startCounter(input.scope, target) : undefined)
+          ], grouped ? target => startCounter(input.scope, target) : undefined, { thread: input.threadId, message: input.id })
         }
         catch (error) {
           if (!grouped) await db.delete(messages).where(eq(messages.id, input.id)).catch(() => undefined)
@@ -493,7 +512,7 @@ export function createCommentsStore(database: CommentsDatabase, tables: Comments
           ${input.actor ? JSON.stringify(input.actor) : null}, ${JSON.stringify(input.mentions)}, ${JSON.stringify(input.attachments)},
           ${threads.updatedAt}, null
           from ${threads} where ${threads.id} = ${threadId}${allowResolved ? sql`` : sql` and ${threads.status} = 'open'`}`).returning({ id: messages.id }),
-      ]).catch((error: unknown) => {
+      ], undefined, { thread: threadId, message: input.id, written: results => Array.isArray(results[1]) && results[1].length > 0 }).catch((error: unknown) => {
         throw isUniqueViolation(error) ? commentsErrorDiagnostics.COMMENTS_R0022() : error
       }) as [unknown, Array<{ id: string }>]
       const after = await one(threadId)
