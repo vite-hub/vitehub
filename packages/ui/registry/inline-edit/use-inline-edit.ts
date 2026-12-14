@@ -30,14 +30,15 @@ export function useInlineEdit(options: UseInlineEditOptions): UseInlineEditRetur
     },
   );
 
-  watch(draft, () => {
-    clearTimeout(timer);
+  watch(draft, (_value, _previous, onCleanup) => {
     if (status.value === "invalid" || status.value === "error") {
       error.value = check(normalize(draft.value));
       status.value = error.value ? "invalid" : "idle";
     }
     const delay = autosave();
-    if (delay && dirty.value && !error.value) timer = setTimeout(() => void commit(), delay);
+    if (!delay || !dirty.value || error.value) return;
+    timer = setTimeout(() => void commit(), delay);
+    onCleanup(() => clearTimeout(timer));
   });
 
   function check(value: string): string | undefined {
