@@ -263,7 +263,7 @@ recap))`,
     await expect(renderMarkdownTemplate("[Open **{{ data.url }}**](https://example.com)", { data: { url } }))
       .resolves.toBe("[Open **https://app.example.com/reset?token=abc\\_-def**](https://example.com)")
     await expect(renderMarkdownTemplate("<p>Reset: {{ data.url }}</p>\n\nHi <span>{{ data.url }}</span>", { data: { url } }))
-      .resolves.toBe("<p>\nReset: <https://app.example.com/reset?token=abc_-def>\n</p>\n\nHi <span><https://app.example.com/reset?token=abc_-def></span>")
+      .resolves.toBe("<p>\n\nReset: <https://app.example.com/reset?token=abc_-def>\n\n</p>\n\nHi <span><https://app.example.com/reset?token=abc_-def></span>")
     for (const value of ["javascript:alert(1)", "https://example.com/a b", "https://example.com/a\\b", "https://example.com/a|b", "web+demo://a_b_", "example.com/a_b_"]) {
       await expect(renderMarkdownTemplate("Go: {{ data.value }}", { data: { value } })).resolves.not.toContain("<")
     }
@@ -467,11 +467,11 @@ Unavailable
   })
 
   it.each([
-    'A <span title="&amp;copy; &amp;#169;">note</span>.',
-    '<div title="&amp;copy; &amp;#169;">\nNote\n</div>',
-    '<img src="https://example.com/?a=1&amp;b=2">',
-  ])("preserves literal entity text in HTML attributes: %s", async (template) => {
-    await expect(renderMarkdownTemplate(template)).resolves.toBe(template)
+    ['A <span title="&amp;copy; &amp;#169;">note</span>.', 'A <span title="&amp;copy; &amp;#169;">note</span>.'],
+    ['<div title="&amp;copy; &amp;#169;">\nNote\n</div>', '<div title="&amp;copy; &amp;#169;">\n\nNote\n\n</div>'],
+    ['<img src="https://example.com/?a=1&amp;b=2">', '<img src="https://example.com/?a=1&amp;b=2">'],
+  ])("preserves literal entity text in HTML attributes: %s", async (template, expected) => {
+    await expect(renderMarkdownTemplate(template)).resolves.toBe(expected)
   })
 
   it("rejects unsafe URLs in authored HTML tags", async () => {
@@ -682,12 +682,13 @@ Unavailable
       },
     })).toBe([
       "<policy>",
-      "Use Acme.",
       "",
+      "Use Acme.",
       "",
       "**Trusted** guidance.",
       "",
       "@./detail.md",
+      "",
       "</policy>",
     ].join("\n"))
   })

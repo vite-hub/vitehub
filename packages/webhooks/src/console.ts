@@ -12,6 +12,6 @@ export const webhooksConsoleSection: ViteHubConsoleWebhooksSection = {
   label: "Webhooks",
   view: {
     kind: "webhooks",
-    notice: "The list comes from the webhooks.* operations. The Console shows the names of the URL and secret variables and the host of each URL, never the full URL or the secret. Admins see member endpoints read-only and can disable one. Only the member who owns an endpoint can redeliver to it. `vitehub webhooks` and the webhooks MCP tools do the same.",
+    notice: "Application lists the destinations defined in code, their triggers and deliveries. The Console shows the host and variable names and hides URL paths and secrets. Admins can disable member endpoints. Only the owner can redeliver to one. When the app enables personal subscriptions, users can manage their own from Personal or the Console MCP.",
   },
 }

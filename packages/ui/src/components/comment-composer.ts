@@ -22,6 +22,7 @@ import {
   swallowNextClick,
   useDocumentPointerDown,
 } from "../internal/comment-outside.ts";
+import { commentPasteBody, commentPasteText } from "../headless/comment-card.ts";
 import { mentionQuery, rankPeople } from "../internal/comment-mentions.ts";
 import { shake as shakeBox } from "../motion/helpers/shake.ts";
 import { displayName, toPerson } from "../../registry/comments/person.ts";
@@ -415,6 +416,22 @@ export const CommentComposer = defineComponent({
       void findPeople(field);
     }
 
+    function paste(event: ClipboardEvent) {
+      const field = textarea();
+      const data = event.clipboardData;
+      if (!field || field !== event.target || !data || event.defaultPrevented || props.busy || props.variant === "edit") return;
+      const pasted = commentPasteBody(data);
+      const form = field.form;
+      if (!pasted || !form) return;
+      const text = commentPasteText(field, pasted);
+      if (text === field.value) return;
+      event.preventDefault();
+      emit("update:modelValue", text);
+      void nextTick(() => {
+        if (form.isConnected && field.value === text) form.requestSubmit();
+      });
+    }
+
     function submit(payload: PromptInputSubmitEvent) {
       if (props.busy) return;
       const sent = [...files.value];
@@ -549,6 +566,7 @@ export const CommentComposer = defineComponent({
             origin = textarea();
             if (pastedFiles(event.clipboardData).some((file) => matchesAccept(file, props.accept))) event.preventDefault();
           },
+          onPaste: paste,
           onDragover: (event: DragEvent) => {
             if (!hasFiles(event)) return;
             event.preventDefault();

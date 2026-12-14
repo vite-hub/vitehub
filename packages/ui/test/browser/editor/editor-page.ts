@@ -2,6 +2,7 @@ import { EditorContent } from "@tiptap/vue-3";
 import { useComarkEditor } from "comark-ui/editor/vue";
 import { computed, defineComponent, h, provide, ref, shallowRef, type Component } from "vue";
 
+import { EditorView, useMarkdownEditor } from "../../../src/editor.ts";
 import { MarkdownEditor } from "../../../src/markdown-editor.ts";
 import { createEditorHandlers, editorHandlersKey, mapEditorItems } from "../../../src/editor/handlers.ts";
 import { ViteHubButton, ViteHubDropdownMenu } from "../../../src/ui-sdk/components.ts";
@@ -47,6 +48,23 @@ const BlockMenuEditor = defineComponent({
   },
 });
 
+const SwitchEditor = defineComponent({
+  setup() {
+    const { editor, toolbarItems, menuItems } = useMarkdownEditor(ref("First document"));
+    const second = useComarkEditor(ref("Second document"));
+    const active = ref(0);
+    return () => {
+      const current = active.value === 1 ? editor.value : second.editor.value;
+      return h("section", { "data-fixture": "switch" }, [
+        h("button", { onClick: () => active.value++ }, "Switch document"),
+        active.value && current ? h(EditorView, {
+          editor: current, toolbar: { items: toolbarItems }, menu: { items: menuItems.value },
+        }) : null,
+      ]);
+    };
+  },
+});
+
 export const EditorPage: Component = defineComponent({
   setup() {
     const markdown = ref("Hello world\n\nSecond line\n\nThird line\n");
@@ -56,6 +74,7 @@ export const EditorPage: Component = defineComponent({
         h("output", { "data-output": "markdown-editor" }, markdown.value),
       ]),
       h("section", { "aria-label": "Block menu", "data-fixture": "block-menu" }, h(BlockMenuEditor)),
+      h(SwitchEditor),
     ]);
   },
 });

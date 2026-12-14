@@ -4,7 +4,7 @@ import Collaboration from "@tiptap/extension-collaboration";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import { Placeholder } from "@tiptap/extensions";
 import { Plugin } from "@tiptap/pm/state";
-import { EditorContent, nodeViewProps, useEditor, VueNodeViewRenderer } from "@tiptap/vue-3";
+import { nodeViewProps, useEditor, VueNodeViewRenderer } from "@tiptap/vue-3";
 import { Button } from "@ui-sdk/vue/button";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuTrigger } from "@ui-sdk/vue/menu";
 import { createContentEditorCodec } from "@vite-hub/content/editor";
@@ -13,11 +13,10 @@ import {
   createEditorHandlers,
   EditorDragHandle,
   editorHandlersKey,
-  EditorSuggestionMenu,
-  EditorToolbar,
+  EditorView,
   mapEditorItems,
 } from "@vite-hub/ui/editor";
-import { computed, defineComponent, h, inject, markRaw, onBeforeUnmount, provide, ref, shallowRef, watch } from "vue";
+import { computed, defineComponent, h, inject, markRaw, onBeforeUnmount, provide, ref, shallowRef, watch, withKeys } from "vue";
 
 import {
   consoleAppMediaSrc,
@@ -506,117 +505,119 @@ watch(editor, (instance) => {
       textarea-class="font-mono"
       spellcheck="false"
     />
-    <template v-else-if="editor">
-      <EditorContent v-show="!hydrating" :editor="editor" :aria-busy="hydrating" />
-      <EditorToolbar
-        :editor="editor"
-        layout="bubble"
-        :items="bubbleItems"
-        :should-show="showBubble"
-        :ui="{
+    <EditorView
+      v-else-if="editor"
+      :editor="editor"
+      :aria-busy="hydrating"
+      :hidden="hydrating"
+      :toolbar="{
+        items: bubbleItems,
+        shouldShow: showBubble,
+        onKeydown: withKeys(() => editor?.commands.focus(), ['esc']),
+        ui: {
           root: 'vitehub-bubble z-50',
           base: 'flex items-stretch gap-0.5 rounded-lg border-0 bg-(--vh-floating) p-1 shadow-(--vh-shadow-floating) backdrop-blur-md',
           group: 'flex items-center gap-0.5',
           separator: 'w-px self-stretch bg-(--ui-border)',
-        }"
-        @keydown.escape="editor.commands.focus()"
-      >
-        <template #turn-into>
-          <Menu :modal="false">
-            <MenuTrigger>
-              <template #render="{ props: trigger }">
-                <Button v-bind="menuTrigger(trigger)" data-variant="ghost" data-size="sm">
-                  <Icon :name="currentBlock(editor).icon" data-slot="leadingIcon" />
-                  <span data-slot="label">{{ currentBlock(editor).label }}</span>
-                  <Icon name="i-lucide-chevron-down" data-slot="trailingIcon" />
-                </Button>
-              </template>
-            </MenuTrigger>
-            <!-- Opaque: a blurred menu inside the blurred bubble cannot blur the page behind both. -->
-            <MenuContent class="console-menu bg-default backdrop-blur-none" side="bottom" align="start" :side-offset="8" :collision-padding="8">
-              <div class="console-menu__viewport" role="presentation">
-                <MenuGroup class="console-menu__group">
-                  <MenuGroupLabel class="console-menu__label">Turn into</MenuGroupLabel>
-                  <MenuItem
-                    v-for="item in turnIntoItems(editor)"
-                    :key="item.label"
-                    :class="['console-menu__item', { 'console-menu__item--active': item.active }]"
-                    :disabled="item.disabled"
-                    :label="item.label"
-                    @select="item.onSelect?.($event)"
-                  >
-                    <Icon v-if="item.icon" :name="item.icon" class="console-menu__icon" />
-                    <span class="console-menu__wrapper"><span class="console-menu__item-label">{{ item.label }}</span></span>
-                  </MenuItem>
-                </MenuGroup>
-              </div>
-            </MenuContent>
-          </Menu>
-        </template>
-        <template #link>
-          <ConsolePopover :open="linkOpen" :portal="false" align="start" side="bottom" :side-offset="8" @update:open="openLink">
-            <Button
-              aria-label="Link"
-              :data-variant="(editor.isActive('link')) ? 'soft' : 'ghost'"
-              data-size="sm"
-              data-square
-            >
-              <Icon name="i-lucide-link" data-slot="leadingIcon" />
-            </Button>
-            <template #content>
-              <form class="flex w-72 items-center gap-1 p-1" @submit.prevent="applyLink">
-                <ConsoleInput v-model="linkHref" autofocus class="flex-1" variant="none" placeholder="Paste a link, or /about" aria-label="Link URL" />
-                <Button aria-label="Apply link" data-variant="ghost" data-size="xs" data-square type="submit"><Icon name="i-lucide-corner-down-left" data-slot="leadingIcon" /></Button>
-                <Button v-if="editor.isActive('link')" aria-label="Remove link" data-variant="ghost" data-size="xs" data-square @click="linkHref = ''; applyLink()"><Icon name="i-lucide-link-2-off" data-slot="leadingIcon" /></Button>
-              </form>
+        },
+      }"
+      :menu="{
+        items: slashItems,
+        filterFields: ['label', 'keywords'],
+        limit: 24,
+        ui: { content: 'vitehub-slash-menu w-72 max-w-72 max-h-[min(24rem,var(--available-height))] scroll-py-1 overflow-y-auto rounded-xl bg-(--vh-floating) text-default shadow-(--vh-shadow-floating) backdrop-blur-md' },
+      }"
+    >
+      <template #turn-into>
+        <Menu :modal="false">
+          <MenuTrigger>
+            <template #render="{ props: trigger }">
+              <Button v-bind="menuTrigger(trigger)" data-variant="ghost" data-size="sm">
+                <Icon :name="currentBlock(editor).icon" data-slot="leadingIcon" />
+                <span data-slot="label">{{ currentBlock(editor).label }}</span>
+                <Icon name="i-lucide-chevron-down" data-slot="trailingIcon" />
+              </Button>
             </template>
-          </ConsolePopover>
-        </template>
-      </EditorToolbar>
-      <EditorSuggestionMenu
-        :editor="editor"
-        :items="slashItems"
-        :filter-fields="['label', 'keywords']"
-        :limit="24"
-        :ui="{ content: 'vitehub-slash-menu w-72 max-w-72 max-h-[min(24rem,var(--available-height))] scroll-py-1 overflow-y-auto rounded-xl bg-(--vh-floating) text-default shadow-(--vh-shadow-floating) backdrop-blur-md' }"
-      />
-      <EditorDragHandle
-        v-if="editable"
-        v-slot="{ ui, onClick }"
-        :editor="editor"
-        :ui="{ root: 'vitehub-block-handle hidden items-center justify-center sm:flex', handle: 'cursor-grab px-0.5 text-dimmed hover:text-highlighted' }"
-        @node-change="handleNode = $event"
-      >
-        <Button
-          :class="ui.handle()"
-          aria-label="Insert block below"
-          data-variant="ghost"
-          data-size="xs"
-          data-square
-          @click.stop="insertBelow(editor, onClick)"
-        >
-          <Icon name="i-lucide-plus" data-slot="leadingIcon" />
-        </Button>
-        <ConsoleMenu
-          v-slot="{ open }"
-          :modal="false"
-          :items="blockItems(editor)"
-          :content="{ side: 'left', align: 'start' }"
-          :ui="{ content: 'w-52' }"
-          @update:open="toggleBlockMenu(editor, $event, onClick)"
+          </MenuTrigger>
+          <!-- Opaque: a blurred menu inside the blurred bubble cannot blur the page behind both. -->
+          <MenuContent class="console-menu bg-default backdrop-blur-none" side="bottom" align="start" :side-offset="8" :collision-padding="8">
+            <div class="console-menu__viewport" role="presentation">
+              <MenuGroup class="console-menu__group">
+                <MenuGroupLabel class="console-menu__label">Turn into</MenuGroupLabel>
+                <MenuItem
+                  v-for="item in turnIntoItems(editor)"
+                  :key="item.label"
+                  :class="['console-menu__item', { 'console-menu__item--active': item.active }]"
+                  :disabled="item.disabled"
+                  :label="item.label"
+                  @select="item.onSelect?.($event)"
+                >
+                  <Icon v-if="item.icon" :name="item.icon" class="console-menu__icon" />
+                  <span class="console-menu__wrapper"><span class="console-menu__item-label">{{ item.label }}</span></span>
+                </MenuItem>
+              </MenuGroup>
+            </div>
+          </MenuContent>
+        </Menu>
+      </template>
+      <template #link>
+        <ConsolePopover :open="linkOpen" :portal="false" align="start" side="bottom" :side-offset="8" @update:open="openLink">
+          <Button
+            aria-label="Link"
+            :data-variant="(editor.isActive('link')) ? 'soft' : 'ghost'"
+            data-size="sm"
+            data-square
+          >
+            <Icon name="i-lucide-link" data-slot="leadingIcon" />
+          </Button>
+          <template #content>
+            <form class="flex w-72 items-center gap-1 p-1" @submit.prevent="applyLink">
+              <ConsoleInput v-model="linkHref" autofocus class="flex-1" variant="none" placeholder="Paste a link, or /about" aria-label="Link URL" />
+              <Button aria-label="Apply link" data-variant="ghost" data-size="xs" data-square type="submit"><Icon name="i-lucide-corner-down-left" data-slot="leadingIcon" /></Button>
+              <Button v-if="editor.isActive('link')" aria-label="Remove link" data-variant="ghost" data-size="xs" data-square @click="linkHref = ''; applyLink()"><Icon name="i-lucide-link-2-off" data-slot="leadingIcon" /></Button>
+            </form>
+          </template>
+        </ConsolePopover>
+      </template>
+      <template #handle>
+        <EditorDragHandle
+          v-if="editable"
+          v-slot="{ ui, onClick }"
+          :editor="editor"
+          :ui="{ root: 'vitehub-block-handle hidden items-center justify-center sm:flex', handle: 'cursor-grab px-0.5 text-dimmed hover:text-highlighted' }"
+          @node-change="handleNode = $event"
         >
           <Button
             :class="ui.handle()"
-            aria-label="Block actions. Drag to move."
-            :data-variant="open ? 'soft' : 'ghost'"
+            aria-label="Insert block below"
+            data-variant="ghost"
             data-size="xs"
             data-square
+            @click.stop="insertBelow(editor, onClick)"
           >
-            <Icon name="i-lucide-grip-vertical" data-slot="leadingIcon" />
+            <Icon name="i-lucide-plus" data-slot="leadingIcon" />
           </Button>
-        </ConsoleMenu>
-      </EditorDragHandle>
-    </template>
+          <ConsoleMenu
+            v-slot="{ open }"
+            :modal="false"
+            :items="blockItems(editor)"
+            :content="{ side: 'left', align: 'start' }"
+            :ui="{ content: 'w-52' }"
+            @update:open="toggleBlockMenu(editor, $event, onClick)"
+          >
+            <Button
+              :class="ui.handle()"
+              aria-label="Block actions. Drag to move."
+              :data-variant="open ? 'soft' : 'ghost'"
+              data-size="xs"
+              data-square
+            >
+              <Icon name="i-lucide-grip-vertical" data-slot="leadingIcon" />
+            </Button>
+          </ConsoleMenu>
+        </EditorDragHandle>
+      </template>
+    </EditorView>
     <div v-else class="vitehub-markdown-editor__content text-dimmed">Loading editor…</div>
     <ConsoleMediaDialog v-if="!providedPicker" ref="dialog" />
   </section>

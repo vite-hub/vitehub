@@ -1,0 +1,7 @@
+{
+  "rawErrors": {
+    "packages/mcp/src/index.ts": 1
+  },
+  "codesWithoutFix": [],
+  "invariants": {}
+}

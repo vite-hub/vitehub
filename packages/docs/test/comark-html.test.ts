@@ -25,7 +25,7 @@ it("gives the scripts it runs after hydration the page's nonce", async () => {
   entry.setAttribute("nonce", "")
   Object.defineProperty(entry, "nonce", { value: "abc" })
   document.head.append(entry)
-  const props = { html: "<script>window.ran = true</script>", block: "quiz" }
+  const props = { rendered: "<script>window.ran = true</script>", block: "quiz" }
   const container = document.createElement("div")
   container.innerHTML = await serverRenderer.renderToString(vue.createSSRApp(compile(), props))
   document.body.append(container)

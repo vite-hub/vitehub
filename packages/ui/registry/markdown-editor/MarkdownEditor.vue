@@ -3,8 +3,8 @@ import "../core/vitehub.css";
 import "../markdown/markdown.css";
 import "./markdown-editor.css";
 import type { AnyExtension } from "@tiptap/core";
-import { type Editor, EditorContent } from "@tiptap/vue-3";
-import { EditorDragHandle, EditorSuggestionMenu, EditorToolbar, typesetCss, useMarkdownEditor } from "@vite-hub/ui/editor";
+import type { Editor } from "@tiptap/vue-3";
+import { EditorView, useMarkdownEditor } from "@vite-hub/ui/editor";
 import { ref, toRef, watch, type PropType } from "vue";
 import type { MarkdownEditorEmits, MarkdownEditorProps, MarkdownEditorSlots } from "./types.ts";
 
@@ -41,13 +41,7 @@ const { editor, toolbarItems, menuItems } = useMarkdownEditor(markdown, {
 
 <template>
   <div v-if="editor" v-bind="$attrs" data-slot="markdown-editor" class="vh-markdown-editor">
-    <div data-slot="markdown-editor-content" class="vh-markdown-editor-content vh-typeset">
-      <component :is="'style'" data-comark-typeset v-html="typesetCss" />
-      <EditorContent :editor="editor" />
-    </div>
-    <EditorToolbar :editor="editor" :items="toolbarItems" layout="bubble" />
-    <EditorSuggestionMenu :editor="editor" :items="menuItems" />
-    <EditorDragHandle :editor="editor" />
+    <EditorView :editor="editor" typeset :toolbar="{ items: toolbarItems }" :menu="{ items: menuItems }" />
     <slot :editor="editor" />
   </div>
 </template>

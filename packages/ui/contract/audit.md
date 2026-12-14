@@ -36,7 +36,7 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 | `Markdown` | `value`, `components`, `plugins`, `options`, `streaming`; `components` is `Record<string, any>` | Same props with `Record<string, Component>`; root `data-slot="markdown"` | none | U5 |
 | `MarkdownEditor` | `v-model`, `editor`, `extensions`, `plugins`, `upload`, `accept`; emits `uploadError` with two arguments | Same props with `v-model` and `defaultValue`; emits `error: [{ error, file }]` | event `uploadError` to `error` | U5 |
 | `MarkdownRenderer` | Comark renderer on `./markdown`, without the Markdown item's wrapper | Engine for the `markdown` item | none | U5 |
-| `EditorDragHandle`, `EditorSuggestionMenu`, `EditorToolbar` | Nuxt UI-compatible adapters on `./editor` | Engines for the `markdown-editor` item | none | U5 |
+| `EditorDragHandle`, `EditorSuggestionMenu`, `EditorToolbar`, `EditorView` | Shared Tiptap view and controls on `./editor` | Engines for the `markdown-editor` item | none | U5 |
 
 ## U6: chat
 

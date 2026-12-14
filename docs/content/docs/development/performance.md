@@ -41,7 +41,7 @@ Our goal is a first response in 50 ms for a 10-Definition app, as in Daniel Roe'
 
 ## App
 
-The bench generates one app for each size. The Definitions are spread over Agents, Workflows, Schedules, Queues, Rate Limits, and Workspaces. The app uses `vitehub({ host: "node", kv: true, rateLimit: true })` and has one extra route, `server/api/bench-health.get.ts`.
+The bench generates one app for each size. The Definitions are spread over Agents, Workflows, Schedules, Queues, Rate Limits, and Workspaces. The app uses `vitehub({ host: "node", kv: true, rateLimit: true, agent: { models: { emulate: false } } })` and has one extra route, `server/api/bench-health.get.ts`. The Agents use local drivers and make no model calls. Turning off model emulation keeps startup work the same with or without an AI Gateway key.
 
 ## Machine
 

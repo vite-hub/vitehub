@@ -11,6 +11,8 @@ export interface ConsoleWebhook {
   secret: string
   signature: "github" | "stripe"
   debounceMs: number
+  /** The events that ViteHub sends to this webhook. Apps on older versions omit this field. */
+  events?: string[]
   urlSet: boolean
   secretSet: boolean
   /** The host of the URL. Never the path or the query. */
@@ -81,7 +83,132 @@ export const webhooksOperations = {
   endpoints: "webhooks.endpoints",
   disableEndpoint: "webhooks.disable-endpoint",
   enableEndpoint: "webhooks.enable-endpoint",
+  subscriptions: "webhooks.subscriptions",
+  subscriptionCreate: "webhooks.subscription-create",
+  subscriptionUpdate: "webhooks.subscription-update",
+  subscriptionTest: "webhooks.subscription-test",
+  subscriptionActivate: "webhooks.subscription-activate",
+  subscriptionPause: "webhooks.subscription-pause",
+  subscriptionResume: "webhooks.subscription-resume",
+  subscriptionDelete: "webhooks.subscription-delete",
+  subscriptionDeliveries: "webhooks.subscription-deliveries",
 } as const
+
+/** The tabs of the page: the webhooks that the app's code owns, and the signed-in user's own subscriptions. */
+export const webhookTabs = ["application", "personal"] as const
+
+export type ConsoleWebhookTab = (typeof webhookTabs)[number]
+
+export type ConsoleSubscriptionState = "unverified" | "verified" | "active" | "paused"
+
+export interface ConsoleSubscriptionScope {
+  subject?: { kind: string, id: string }
+}
+
+/** One of the user's own subscriptions, as `webhooks.subscriptions` answers. It never holds the URL path, the query, or the secret. */
+export interface ConsoleSubscription {
+  id: string
+  name: string
+  host: string
+  events: string[]
+  scope: ConsoleSubscriptionScope
+  state: ConsoleSubscriptionState
+  verifiedAt: number | null
+  /** An admin disabled it, and the user cannot enable it. */
+  disabled: boolean
+  createdAt: number
+  updatedAt: number
+  last: { state: ConsoleWebhookDeliveryState, status: number | null, error: string | null, at: number, failures: number } | null
+}
+
+/** What the app lets the user choose. `enabled` is false when the app did not set up subscriptions. */
+export interface ConsoleSubscriptionOptions {
+  enabled: boolean
+  events: string[]
+  hosts: string[]
+  limit: number
+}
+
+export interface ConsoleSubscriptionList {
+  options: ConsoleSubscriptionOptions
+  subscriptions: ConsoleSubscription[]
+}
+
+export type ConsoleSubscriptionInput = {
+  name: string
+  url: string
+  events: string[]
+  scope?: ConsoleSubscriptionScope
+}
+
+export async function readSubscriptions(signal?: AbortSignal): Promise<ConsoleSubscriptionList> {
+  // SAFETY: `webhooks.subscriptions` answers with the options and the list.
+  return await requestConsoleOperation(webhooksOperations.subscriptions, {}, signal ? { signal } : {}) as ConsoleSubscriptionList
+}
+
+/** Creates a subscription. The answer holds its signing secret, which the server shows only once. */
+export async function createSubscription(input: ConsoleSubscriptionInput): Promise<{ subscription: ConsoleSubscription, secret: string }> {
+  // SAFETY: `webhooks.subscription-create` answers with the subscription and its secret.
+  return await requestConsoleOperation(webhooksOperations.subscriptionCreate, input) as { subscription: ConsoleSubscription, secret: string }
+}
+
+/** Changes a subscription. A new URL, or `rotateSecret`, sends it back to `unverified`. Leave `url` out to keep it. */
+export async function updateSubscription(id: string, input: Partial<ConsoleSubscriptionInput> & { rotateSecret?: boolean }): Promise<{ subscription: ConsoleSubscription, secret?: string }> {
+  // SAFETY: `webhooks.subscription-update` answers with the subscription, and a secret after a rotation.
+  return await requestConsoleOperation(webhooksOperations.subscriptionUpdate, { id, ...input }) as { subscription: ConsoleSubscription, secret?: string }
+}
+
+export async function testSubscription(id: string): Promise<{ verified: boolean, reason?: string, subscription: ConsoleSubscription }> {
+  // SAFETY: `webhooks.subscription-test` answers with the result and the subscription.
+  return await requestConsoleOperation(webhooksOperations.subscriptionTest, { id }) as { verified: boolean, reason?: string, subscription: ConsoleSubscription }
+}
+
+/** Activates, pauses, resumes, or deletes a subscription. */
+export async function changeSubscription(action: "activate" | "pause" | "resume" | "delete", id: string): Promise<void> {
+  const operation = { activate: webhooksOperations.subscriptionActivate, pause: webhooksOperations.subscriptionPause, resume: webhooksOperations.subscriptionResume, delete: webhooksOperations.subscriptionDelete }[action]
+  await requestConsoleOperation(operation, { id })
+}
+
+/** The newest 100 deliveries to one subscription. Their bodies are never sent. */
+export async function readSubscriptionDeliveries(id: string, signal?: AbortSignal): Promise<ConsoleWebhookDelivery[]> {
+  return deliveryList(await requestConsoleOperation(webhooksOperations.subscriptionDeliveries, { id, limit: 100 }, signal ? { signal } : {}))
+}
+
+const subscriptionTones: Readonly<Record<ConsoleSubscriptionState, ConsoleOperationTone>> = { active: "success", paused: "neutral", unverified: "warning", verified: "info" }
+
+/** Keep only the events that the app still offers and name the ones that saving will remove. */
+export function editableSubscriptionEvents(events: readonly string[], available: readonly string[]): { selected: Set<string>, removed: string[] } {
+  const offered = new Set(available)
+  return { selected: new Set(events.filter(event => offered.has(event))), removed: events.filter(event => !offered.has(event)) }
+}
+
+/** Redeliver one of the caller's own events with a personal grant. */
+export async function redeliverSubscription(subscriptionId: string, id: string): Promise<void> {
+  await requestConsoleOperation(webhooksOperations.redeliver, { id, subscriptionId })
+}
+
+/** The status of a subscription, such as `Active` in green, or `Disabled by an admin`. */
+export function subscriptionStatus(subscription: Pick<ConsoleSubscription, "disabled" | "state">): { label: string, tone: ConsoleOperationTone } {
+  if (subscription.disabled) return { label: "Disabled by an admin", tone: "error" }
+  const label = { active: "Active", paused: "Paused", unverified: "Not verified", verified: "Verified, not active" }[subscription.state]
+  return { label, tone: subscriptionTones[subscription.state] }
+}
+
+/** The next step of a subscription: test the URL, activate it, pause it, or resume it. `undefined` when an admin disabled it. */
+export function subscriptionNextStep(subscription: Pick<ConsoleSubscription, "disabled" | "state">): "test" | "activate" | "pause" | "resume" | undefined {
+  if (subscription.disabled) return undefined
+  switch (subscription.state) {
+    case "unverified": return "test"
+    case "verified": return "activate"
+    case "active": return "pause"
+    case "paused": return "resume"
+  }
+}
+
+/** The scope in words, such as `page /guide`, or `Every resource you can read`. */
+export function subscriptionScopeLabel(scope: ConsoleSubscriptionScope): string {
+  return scope.subject ? `${scope.subject.kind} ${scope.subject.id}` : "Every resource you can read"
+}
 
 function webhookList(value: unknown): ConsoleWebhook[] {
   // SAFETY: `webhooks.list` answers with an array of webhooks.

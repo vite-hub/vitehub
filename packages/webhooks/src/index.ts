@@ -15,6 +15,8 @@ export { allowMemberPairing, cancelMemberPairing, getMemberPairing, memberPairin
 export type { AllowMemberPairingOptions, MemberAllowResult, MemberPairing, MemberPairResult } from "./pairing.ts"
 export { configureMemberSubscriptions, sendMemberEvent } from "./subscriptions.ts"
 export type { MemberAuthorization, MemberAuthorizePhase, MemberAuthorizeRequest, MemberSubscriptionPolicy } from "./subscriptions.ts"
+export { configureUserSubscriptions } from "./user-subscriptions.ts"
+export type { UserSubscription, UserSubscriptionAccess, UserSubscriptionOptions, UserSubscriptionPhase, UserSubscriptionPolicy, UserSubscriptionSubject } from "./user-subscriptions.ts"
 export { checkWebhookUrl } from "./url-guard.ts"
 export { sealWebhooksText, unsealWebhooksText } from "./sealing.ts"
 export type { CheckWebhookUrlOptions } from "./url-guard.ts"

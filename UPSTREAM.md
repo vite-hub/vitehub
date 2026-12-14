@@ -13,12 +13,6 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
-### onmax/ai-harnesses
-
-| File | Symbol | Upstream | Remove when |
-| --- | --- | --- | --- |
-| `patches/ai-harnesses@0.0.0.patch` | `codexTurn` | [ai-harnesses#1](https://github.com/onmax/ai-harnesses/pull/1) | Codex honors full-access approvals without skipping managed-network or app-owned requests, and returns valid content for supported MCP approval forms. |
-
 ### Vue Router
 
 | File | Symbol | Upstream | Remove when |
@@ -128,7 +122,15 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/docs/src/nuxt.ts` | `optionalKatexPlugin` | Not reported (`comark-mathml` 0.14.6 minifies `const KATEX = "katex"` into `` import(/* @vite-ignore */ `katex`) ``, so Rolldown fails when `katex` is not installed). | The lowest supported `comark-ui` depends on a `comark-mathml` release that keeps the optional `katex` import opaque to Rolldown. |
-| `patches/comark-ui@0.14.6.patch` | `comark-ui/vue/plugins` | Comark UI 0.14.6 exposes lazy Vue components but no matching parser-only preset. | Comark UI ships a parser-only preset for its lazy Vue components. |
+| `pnpm-workspace.yaml` | `overrides` for `comark-ui` and `comark-zoom` | [comark-ui#557](https://github.com/onmax/comark-ui/pull/557) | comark-ui releases `comark-ui/vue/plugins`. Then the overrides go, the `markdown-ui` catalog ranges and the `comark-ui` peer range of `@vite-hub/docs` move to that release. |
+
+### comarkdown/comark
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/content/src/content-source.ts` | `markdownFrontmatter` (the `parseFrontmatter` call in `read`) | Not reported. Comark 0.10 ignores invalid YAML frontmatter and logs a warning. | The Comark frontmatter plugin can fail on invalid YAML. Then Content does not need to parse the frontmatter a second time. |
+| `packages/content/src/source-paths.ts` | `restoreSlugSegments` | Not reported. `comark-content` 0.7 keeps accents and `&` in derived paths. | `comark-content` derives the same ASCII path segments as `slugify`. |
+| `packages/content/src/content-hub.ts` | `contentHub` (the type assertion) | Not reported. `comark-content` 0.7 types `search`, `query`, and `media` only through plugin markers. | `contentHub` types the methods of the plugins that the instances use. |
 
 ## Upstream closed, remove after the fix is in the lowest supported version
 

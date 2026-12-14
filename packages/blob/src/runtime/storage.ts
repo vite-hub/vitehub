@@ -165,8 +165,8 @@ export async function checkBlobStoreHealth(name: string): Promise<void> {
 function withServedMultipartUrl(name: string, upload: BlobMultipartUpload): BlobMultipartUpload {
   return {
     ...upload,
-    async complete(parts) {
-      const [error, object] = await upload.complete(parts)
+    async complete(parts, options) {
+      const [error, object] = await upload.complete(parts, options)
       return error ? [error, undefined] : [undefined, await withServedBlobUrl(name, object)]
     },
   }
@@ -207,7 +207,7 @@ function createRuntimeBlobStorage(name = "default"): BlobStorage {
       const [error, upload] = await resolved.createMultipartUpload(pathname, options)
       return error ? [error, undefined] : [undefined, withServedMultipartUrl(name, upload)]
     },
-    handleMultipartUpload: (event, options) => handleBlobMultipartUpload(storage, event, options),
+    handleMultipartUpload: (event, options) => handleBlobMultipartUpload(storage, event, options, name),
     handleUpload: createUploadHandler(async (event, options) => {
       if (options.direct) {
         const [error] = await resolveStorageResult("upload", name)

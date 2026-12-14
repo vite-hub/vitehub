@@ -2,8 +2,8 @@ import { AsyncLocalStorage } from "node:async_hooks"
 
 import { useSource } from "@vite-hub/source"
 import type { GitHubRefTarget, GitHubSource, Source, SourceItem, SourceRevision } from "@vite-hub/source"
-import { contentHub } from "comark-content"
-import type { CacheArtifact, ComarkContent, ContentHub, ContentOptions } from "comark-content"
+import { contentHub } from "./content-hub.ts"
+import type { CacheArtifact, ComarkContent, ContentOptions } from "comark-content"
 import type { Diagnostic } from "nostics"
 
 import { CommitMemory, commitJson, commitKey, decodeCommit, encodeCommit, parserHash, readCommitJson, withCommitDocuments } from "./commit-cache.ts"
@@ -12,6 +12,7 @@ import { contentSource, contentSourceDefinition, contentSourceUrl, createContent
 import { warnDiagnostic } from "./diagnostic-log.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentKV, contentKVBuild } from "./kv.ts"
+import type { ContentHub } from "./content-hub.ts"
 import { contentRefGrant, signContentRefToken } from "./preview.ts"
 import { ACCESS_HOLD_MS, isPrivateRef, publicRule } from "./source-access.ts"
 import { openCommitSnapshot } from "./snapshots.ts"
@@ -755,7 +756,7 @@ export function createContentSourceHeads(options: ContentOptions, access: { priv
       }
       const base = createContentInstance(state.name, state.input, options, undefined, commits)
       const instance = base.withRef(sha)
-      open = { key, state, sha, instances: [base], view: instance, hub: contentHub<ComarkContent[]>([instance], { basePath: options.basePath ?? "/api/content", logger: options.logger }), readers: 0, evicted: false }
+      open = { key, state, sha, instances: [base], view: instance, hub: contentHub([instance], { basePath: options.basePath ?? "/api/content", logger: options.logger }), readers: 0, evicted: false }
       allViews.set(key, open)
     }
     open.evicted = false

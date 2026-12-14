@@ -2,6 +2,8 @@ import { createError } from "nitro/h3"
 
 import { isPlainObject } from "@vite-hub/internal/object"
 
+import { completeUploadEvent } from "./internal/fs-sign.ts"
+import { emitBlobUpload } from "./internal/upload-event.ts"
 import { ensureBlob, ensureBlobSize, ensureBlobType, ensureMaxBytes } from "./ensure.ts"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
 import { eventRequest } from "./internal/event-request.ts"
@@ -348,7 +350,7 @@ async function signDirectUpload(
   const pathname = normalizeBlobPath(decodePathname(chosen), put)
   const contentType = put.contentType || declaredType || "application/octet-stream"
 
-  const requestOptions = { contentType, expiresIn: directSignExpiresIn, method: "PUT" } as const
+  const requestOptions = { [completeUploadEvent]: true, contentType, expiresIn: directSignExpiresIn, method: "PUT" } as const
   const maxSize = signMaxSize && options.ensure?.maxSize
   let signed = await storage.sign(pathname, maxSize ? { ...requestOptions, maxSize } : requestOptions)
   if (maxSize && signed[0]?.code === "BLOB_OPERATION_UNSUPPORTED") signed = await storage.sign(pathname, requestOptions)
@@ -393,6 +395,7 @@ async function completeDirectUpload(
       throw error
     }
   }
+  await emitBlobUpload(store, object)
   await options.onCompleted?.(object, request)
   return [undefined, [object]]
 }
@@ -405,6 +408,7 @@ export async function handleBlobMultipartUpload(
   storage: MultipartStorage,
   event: BlobMultipartEvent,
   options: BlobMultipartHandlerOptions = {},
+  store = "default",
 ): Promise<Result<BlobMultipartHandlerResult, BlobErrorCode>> {
   const { action, pathname } = event.context.params ?? {}
   if (!isMultipartAction(action)) {
@@ -451,10 +455,10 @@ export async function handleBlobMultipartUpload(
     return error ? [error, undefined] : [undefined, { action, part }]
   }
   if (action === "complete") {
-    const [error, object] = await upload.complete(completionParts ?? readParts(completionBody?.parts))
+    const [error, object] = await upload.complete(completionParts ?? readParts(completionBody?.parts), { events: false })
     if (error) return [error, undefined]
+    let stored = object
     if (ensure) {
-      let stored = object
       if ((maxBytes !== undefined && stored.size === undefined) || (ensure.types?.length && !stored.contentType)) {
         const [headError, metadata] = await storage.head(object.pathname)
         if (headError) return [headError, undefined]
@@ -470,6 +474,7 @@ export async function handleBlobMultipartUpload(
         throw error
       }
     }
+    await emitBlobUpload(store, stored)
     return [undefined, { action, object }]
   }
   const [error] = await upload.abort()

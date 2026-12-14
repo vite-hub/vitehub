@@ -13,19 +13,13 @@ function withoutComarkPathKeywords(name: string): string {
   return last.replace(/^\d+\./, "").replace(/^index(\.draft)?$/, "").replace(/\.draft$/, "")
 }
 
-function restoreDroppedSegments(file: ContentFile, prefix?: string): void {
+function restoreSlugSegments(file: ContentFile, prefix?: string): void {
   const name = file.meta.kind === "media" ? `${file.meta.stem}${file.meta.extension}` : file.meta.stem
-  let restored = false
   const parts = name.split("/").map((part) => {
     const segment = withoutComarkPathKeywords(part)
-    const slug = slugify(segment)
-    if (slug) return slug
-    const fallback = segment.normalize().replace(droppedPathCharacters, "").replace(/^[\s-]+|[\s-]+$/g, "").replace(/[\s-]+/g, "-")
-    if (fallback) restored = true
-    return fallback
+    return slugify(segment) || segment.normalize().replace(droppedPathCharacters, "").replace(/^[\s-]+|[\s-]+$/g, "").replace(/[\s-]+/g, "-")
   })
-  if (!restored) return
-  const path = `/${parts.join("/")}`.replace(/\/$/, "")
+  const path = `/${parts.join("/").replace(/^\/+/, "")}`.replace(/\/$/, "")
   file.path = ((prefix ? posix.join(prefix, path) : path).replace(/\/$/, "") || "/").toLowerCase()
 }
 
@@ -77,7 +71,7 @@ const sourcePathRules: ContentPlugin = {
     const callHook = hooks.callHook
     hooks.callHook = (async (...args: ["file:parsed", FileParsedContext] | ["file:bulk:load", string, ContentFile[]]) => {
       if (args[0] === "file:parsed" && args[1].file && args[1].source) {
-        restoreDroppedSegments(args[1].file, args[1].source.prefix)
+        restoreSlugSegments(args[1].file, args[1].source.prefix)
       }
       if (args[0] === "file:bulk:load") {
         rejectSharedPaths(args[1], args[2])
