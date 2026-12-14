@@ -7,7 +7,6 @@ import { computed, ref } from "vue";
 import { consoleMcpAccount, consoleMcpAuthLabels, consoleMcpEndpoint, consoleMcpStatus, requestConsoleMcp } from "../client/mcp-client";
 import { useConsoleToast } from "../client/toast";
 import ConsoleMcpItems from "./console-mcp-items.vue";
-import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleState from "./console-state.vue";
 
 import type { ConsoleMcpConnection } from "../mcp-client";
@@ -24,7 +23,6 @@ import ConsoleTabs from "./console-tabs.vue";
 
 const props = defineProps<{
   connection: ConsoleMcpConnection;
-  readOnly: boolean;
   peers: readonly ConsoleMcpConnection[];
 }>();
 
@@ -136,8 +134,12 @@ async function disconnect(): Promise<void> {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <ConsolePageHeader :title="serverTitle" :description="consoleMcpEndpoint(connection.url)">
-      <template v-if="!readOnly" #right>
+    <header class="flex shrink-0 flex-wrap items-center gap-2 border-b border-default px-4 py-2.5">
+      <span class="flex min-w-0 flex-1 items-center gap-2">
+        <span class="truncate text-sm font-semibold text-highlighted">{{ serverTitle }}</span>
+        <span class="hidden truncate font-mono text-xs font-normal text-dimmed sm:inline">{{ consoleMcpEndpoint(connection.url) }}</span>
+      </span>
+      <div class="flex shrink-0 items-center gap-1.5">
         <Button
           v-if="needsSignIn"
           data-variant="solid"
@@ -156,8 +158,8 @@ async function disconnect(): Promise<void> {
         <ConsoleTooltip text="Disconnect">
           <Button aria-label="Disconnect" data-variant="ghost" data-size="sm" data-square :disabled="Boolean(busy)" @click="confirmOpen = true"><Icon name="i-lucide-unplug" data-slot="leadingIcon" /></Button>
         </ConsoleTooltip>
-      </template>
-    </ConsolePageHeader>
+      </div>
+    </header>
 
     <section class="shrink-0" aria-label="Connection">
       <div class="vitehub-console-page grid grid-cols-1 gap-4 !pb-4">
@@ -198,7 +200,6 @@ async function disconnect(): Promise<void> {
       v-model:selected="item"
       :connection="connection"
       :kind="activeTab"
-      :read-only="readOnly"
       :peers="peers"
       @connection="emit('connection', $event)"
       @failed="emit('changed')"

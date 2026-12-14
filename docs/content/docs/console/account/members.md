@@ -71,7 +71,7 @@ The MCP tools `update_member` and `invite_member` accept the same access fields.
 { "id": "<member id>", "projectIds": ["<docs-app-id>"], "projectSections": { "<docs-app-id>": ["comments:read", "site"] } }
 ```
 
-- The Console hosts the `mcp-client` section. Include at least one section from the linked app so the member can open the project. With `mcp-client:read` members can browse connections, prompts, tools and resources. Calling tools or changing connections requires full access.
+- App section limits do not apply to the [MCP client](/docs/console/mcp-client). Each person manages their own connections.
 - Each app in `projectSections` must be in `projectIds`. Pass `projectIds` with the limits when you are not sure of the current list.
 - An app in the list without an entry keeps the sections that the app gives the member.
 - `projectSections: {}`, or `--project-sections '{}'`, removes every limit and keeps the app list. `projectIds: null` gives every app again and removes the limits too.

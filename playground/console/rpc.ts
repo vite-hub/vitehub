@@ -137,7 +137,19 @@ export function consoleMockRPC(): Plugin {
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
         const path = request.url?.split("?")[0] ?? ""
-        const mcpPath = path === "/mcp-client" || path.endsWith("/mcp-client")
+        if (request.method === "GET" && path === "/api/account") {
+          response.setHeader("cache-control", "no-store")
+          response.setHeader("content-type", "application/json")
+          response.end(JSON.stringify({
+            hasEmail: true,
+            projects: [],
+            roles: [],
+            teams: [],
+            user: { email: "ada@example.com", id: "playground", name: "Ada" },
+          }))
+          return
+        }
+        const mcpPath = path === "/api/mcp-client"
         if (request.method !== "POST" || (path !== operationRpcPath && !mcpPath)) {
           next()
           return
@@ -151,7 +163,7 @@ export function consoleMockRPC(): Plugin {
             return
           }
           const payload = { operation: call.m, input: call.a[0] instanceof Object && !Array.isArray(call.a[0]) ? Object.fromEntries(Object.entries(call.a[0])) : {} }
-          const origin = payload.operation.startsWith("mcp-client.")
+          const origin = mcpPath
             ? consolePublicURL(new Request(new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`), { headers: Object.entries(request.headers).flatMap(([name, value]) => value === undefined ? [] : [[name, Array.isArray(value) ? value.join(", ") : value]]) })).origin
             : server.resolvedUrls?.local[0] ?? server.resolvedUrls?.network[0]
           if (!origin) throw new Error("Playground server is not listening")

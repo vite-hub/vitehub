@@ -1924,6 +1924,7 @@ describe("vitehub database migrate with D1 over HTTP", () => {
       "0011_member_apps.sql",
       "0012_invitation_apps.sql",
       "0013_member_app_sections.sql",
+      "0014_mcp_client_per_user.sql",
     ]
     const project = await createProject()
     const migrationsDir = project.database.migrationsDir
@@ -1949,6 +1950,9 @@ describe("vitehub database migrate with D1 over HTTP", () => {
       expect(columns).not.toContain("token_sealed")
       await expect(d1.rows("SELECT name FROM pragma_table_info('console_member_apps') WHERE name = 'project_sections'")).resolves.toEqual([["project_sections"]])
       await expect(d1.rows("SELECT name FROM pragma_table_info('console_invitation_apps') WHERE name = 'project_sections'")).resolves.toEqual([["project_sections"]])
+      const ownerColumns = (await d1.rows("SELECT name FROM pragma_table_info('console_mcp_connections')")).flat()
+      expect(ownerColumns).toContain("user_id")
+      expect(ownerColumns).not.toContain("project_id")
       await expect(project.run("migrate", ["--dry-run"], { ...process.env, ...d1Env })).resolves.toMatchObject({ exitCode: 0, stdout: expect.stringContaining("no pending migrations.") })
 
       const staged = join(project.rootDir, "staged")
