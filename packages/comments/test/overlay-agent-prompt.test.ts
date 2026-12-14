@@ -40,7 +40,7 @@ async function site(visitor: ViteHubSiteVisitor, openThreads: number, { resolved
   installViteHubSiteVisitor(async () => visitor)
   const subject = { kind: "drop", id: "42" }
   const server = await serveComments({
-    ...(authorize ? { authorize } : {}),
+    authorize,
     subjects: [defineCommentSubject({ kind: "drop", scope: id => `drop:${id}` })],
     page: ({ url }) => url.pathname === "/pricing" ? subject : undefined,
   })
