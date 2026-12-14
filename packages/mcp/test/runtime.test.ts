@@ -1,3 +1,5 @@
+import { runInNewContext } from "node:vm"
+
 import { HTTPError } from "h3"
 import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
@@ -482,10 +484,19 @@ describe("McpToolError", () => {
     expect(body.result).toEqual({ content: [{ text: "The export is still running.", type: "text" }], isError: true })
   })
 
-  it.each(["input", "output"] as const)("masks McpToolError thrown by the %s schema", async (phase) => {
+  it("shows the message from a handler error created in another realm", async () => {
+    const thrown: unknown = runInNewContext(`new (class McpToolError extends Error {
+      name = "McpToolError"
+    })("Retry in a few minutes.")`)
+    const tools = { busy: defineMcpTool({ description: "Busy.", handler: () => { throw thrown } }) }
+    const { body } = await rpc({ tools }, "tools/call", { name: "busy" })
+    expect(body.result).toEqual({ content: [{ text: "Retry in a few minutes.", type: "text" }], isError: true })
+  })
+
+  it.each(["input", "output"] as const)("masks McpToolError with a 4xx status thrown by the %s schema", async (phase) => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     try {
-      const thrown = new McpToolError("Internal validation details.")
+      const thrown = Object.assign(new McpToolError("Internal validation details."), { status: 400 })
       const schema = z.object({ label: z.string().transform(() => { throw thrown }) })
       const handler = vi.fn(() => ({ label: "Report" }))
       const onToolCall = vi.fn()
