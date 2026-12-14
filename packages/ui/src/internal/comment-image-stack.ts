@@ -29,6 +29,8 @@ export const CommentImageStack = defineComponent({
   props: {
     images: { required: true, type: Array as PropType<readonly CommentStackImage[]> },
     disabled: { default: false, type: Boolean },
+    // SAFETY: The click handler passes the image from the card and the name from its model.
+    previewImage: { type: Function as PropType<(image: HTMLImageElement, name: string) => void> },
     origin: { type: Function as PropType<() => Element | null | undefined> },
   },
   emits: ["remove"],
@@ -182,7 +184,11 @@ export const CommentImageStack = defineComponent({
                     {
                       "aria-label": `Preview ${image.name}`,
                       class: "vh-image-preview vh-image-preview--compact",
-                      onClick: () => zoom.open(index),
+                      onClick: () => {
+                        const thumbnail = thumbnails[index]?.querySelector("img");
+                        if (props.previewImage && thumbnail) props.previewImage(thumbnail, image.name);
+                        else zoom.open(index);
+                      },
                       ref: (element: unknown) => {
                         if (element instanceof HTMLElement) thumbnails[index] = element;
                       },
@@ -211,7 +217,7 @@ export const CommentImageStack = defineComponent({
           count > 1
             ? h(RollNumber, { value: count }, { render: ({ props: number, children }: MotionRenderProps) => h("span", { ...number, "aria-hidden": "true", "data-slot": "comment-image-stack-count" }, [children]) })
             : null,
-          zoom.dialog(),
+          props.previewImage ? null : zoom.dialog(),
         ],
       );
     };

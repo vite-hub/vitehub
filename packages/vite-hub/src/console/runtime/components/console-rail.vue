@@ -12,7 +12,7 @@ import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDet
 import { openConsoleAddPrimitive } from "../client/add-primitive";
 import { closeConsoleSidebarDrawer, consoleAddPrimitiveOpen, openConsoleSearch } from "../client/sidebar";
 import { decodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
-import { consoleGoToKey, consoleOverviewShortcut, consoleSectionGroupLabels, consoleSectionShortcut, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
+import { consoleGoToKey, consoleOverviewShortcut, consoleSectionGroupLabels, consoleSectionPageRouteName, consoleSectionShortcut, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
 import ConsoleProjectSwitcher from "./console-project-switcher.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 import ConsoleSidebar from "./console-sidebar.vue";
@@ -46,12 +46,35 @@ const sections = computed(() =>
   }),
 );
 const setup = computed(() => sections.value.find(section => section.id === "setup"));
-const groups = computed(() =>
-  groupConsoleSections(sections.value.filter(section => section.id !== "setup")).map(items => ({
-    label: consoleSectionGroupLabels[resolveConsoleSectionGroup(items[0]!.id)],
-    items,
-  })),
-);
+const groups = computed(() => {
+  const standard = [];
+  const apps = [];
+  const groups = [];
+  for (const section of sections.value) {
+    if (section.id === "setup") continue;
+    const details = navigation.value?.contributions[section.id];
+    const current = section.id === props.active;
+    if (details?.view.kind !== "console-app") standard.push({ ...section, current });
+    else if (!details.pages) apps.push({ ...section, current });
+    else groups.push({
+      key: `app-${section.id}`,
+      label: section.label,
+      items: details.pages.map(page => ({
+        ...section,
+        label: page.label,
+        icon: page.icon,
+        current: current && (page.index ? !route.meta.consolePage : route.meta.consolePage === page.id),
+        routeName: page.index ? section.routeName : consoleSectionPageRouteName(section.id, page.id),
+      })),
+    });
+  }
+  if (apps.length) groups.push({ key: "apps", label: "Apps", items: apps });
+  for (const items of groupConsoleSections(standard)) {
+    const key = resolveConsoleSectionGroup(items[0]!.id);
+    groups.push({ key, label: consoleSectionGroupLabels[key], items });
+  }
+  return groups;
+});
 
 const settingsOpen = computed(() => route.name === resolveConsoleRouteName(route.name, "vitehub-console-app-settings"));
 
@@ -186,13 +209,13 @@ onBeforeUnmount(() => {
     </template>
     <ConsoleSidebarItem v-if="navigationFailed && !navigation && !signedOut" label="Retry loading primitives" icon="i-lucide-refresh-cw" @click="loadNavigation" />
 
-    <div v-for="group in groups" :key="group.label" class="vitehub-sidebar__group" role="group" :aria-label="group.label">
+    <div v-for="group in groups" :key="group.key" class="vitehub-sidebar__group" role="group" :aria-label="group.label">
       <div class="vitehub-sidebar__group-label" aria-hidden="true">{{ group.label }}</div>
       <ConsoleSidebarItem
         v-for="section in group.items"
-        :key="section.id"
+        :key="section.routeName"
         :label="section.label"
-        :current="section.id === active"
+        :current="section.current"
         :shortcut="section.shortcut"
         :badge="openCounts[section.id]"
         badge-label="open"
