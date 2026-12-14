@@ -1,3 +1,4 @@
+export { EditorView } from "./editor/view.ts";
 export { typesetCss } from "comark-ui";
 export {
   blobUpload,

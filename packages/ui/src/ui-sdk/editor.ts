@@ -387,14 +387,16 @@ export const EditorSuggestionMenu = defineComponent({
     const groups = computed(() => groupsOf(props.items)
       .map(group => group.filter(item => matches.value.includes(item)).sort((a, b) => matches.value.indexOf(a) - matches.value.indexOf(b)))
       .filter(group => group.some(choosable)));
-    const triggers = computed(() => [{ char: props.char, filter: false as const }]);
+    const triggers = computed(() => [{ char: props.char, filter: false as const, spaces: props.char === "/" }]);
 
     const onSelect = (value: string, details: { match: { end: number, start: number }, preventDefault: () => void }) => {
       details.preventDefault();
       const item = flat.value[Number(value)];
-      if (!item?.kind) return;
+      if (!item?.kind || !props.editor.isEditable || item.disabled) return;
+      const handler = handlers.value[item.kind];
+      if (!handler) return;
       props.editor.chain().focus().deleteRange({ from: details.match.start, to: details.match.end }).run();
-      handlers.value[item.kind]?.execute(props.editor, item).run();
+      handler.execute(props.editor, item).run();
     };
 
     return () => h(SlashMenu, {
