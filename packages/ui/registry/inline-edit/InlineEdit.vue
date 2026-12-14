@@ -117,7 +117,7 @@ function readInput(event: Event) {
 }
 
 function onInput(event: Event) {
-  if (!composing.value && !(event as InputEvent).isComposing) readInput(event);
+  if (!composing.value && !("isComposing" in event && event.isComposing)) readInput(event);
 }
 
 function onCompositionStart() {

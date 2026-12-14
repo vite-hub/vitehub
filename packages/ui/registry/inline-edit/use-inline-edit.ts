@@ -53,11 +53,11 @@ export function createInlineEdit(options: UseInlineEditOptions, paused = () => f
     { flush: "sync" },
   );
 
-  watch([draft, paused], () => {
-    clearTimeout(timer);
+  watch([draft, paused], (_, __, onCleanup) => {
     const delay = autosave();
     if (paused() || !delay || !dirty.value || error.value) return;
     timer = setTimeout(() => void commit(), delay);
+    onCleanup(() => clearTimeout(timer));
   });
 
   function check(value: string): string | undefined {
@@ -128,7 +128,11 @@ export function createInlineEdit(options: UseInlineEditOptions, paused = () => f
     function fail(failure: unknown) {
       status.value = "error";
       error.value =
-        failure instanceof Error && failure.message
+        failure !== null &&
+        typeof failure === "object" &&
+        "message" in failure &&
+        typeof failure.message === "string" &&
+        failure.message
           ? failure.message
           : (toValue(options.errorLabel) ?? "Couldn't save");
       try {
@@ -140,7 +144,12 @@ export function createInlineEdit(options: UseInlineEditOptions, paused = () => f
 
     try {
       const result = options.save?.(next);
-      if (result != null && typeof (result as PromiseLike<unknown>).then === "function") {
+      if (
+        result !== null &&
+        (typeof result === "object" || typeof result === "function") &&
+        "then" in result &&
+        typeof result.then === "function"
+      ) {
         void Promise.resolve(result).then(succeed, fail);
         return pending.promise;
       }
