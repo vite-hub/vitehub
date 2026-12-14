@@ -7,7 +7,7 @@ navigation.group: Operate
 navigation.kind: Reference
 ---
 
-`status(context, { abortSignal })` on an Agent Definition tells you if its provider is signed in and has quota. The built-in Codex and Claude Code Drivers (model runners) reuse T3's account and quota probes. A check starts no Agent Invocation, prompt, or conversation.
+`status(context, { abortSignal })` on an Agent Definition tells you if its provider is signed in and has quota. The Codex and Claude Code Drivers use `ai-harnesses` to check the account and quota. A check starts no Agent Invocation, prompt, or conversation.
 
 The Console shows status on Usage, from the `status.get` operation of the Console endpoint. The optional `agent` input picks one Agent Definition. Console access rules protect it in production, also with a custom base path. Status works when `console.invoke` is off. Running tasks still needs that opt-in.
 

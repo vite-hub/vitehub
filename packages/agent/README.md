@@ -28,16 +28,16 @@ Apps turn Agents on with `vitehub({ agent })`. `@vite-hub/agent/vite` exports `h
 
 Add the AI SDK model provider you pass to `model`.
 
-The `codexDriver()` and `claudeCodeDriver()` drivers use ViteHub's pinned T3 provider runtime. Install only the provider packages an Agent uses:
+Provider Drivers use [ai-harnesses](https://github.com/onmax/ai-harnesses) for sessions, turns and events. The Agent package bundles this library and the ACP SDK. ViteHub stores the native session cursor in SQLite and reads existing provider sessions on upgrade. If you set Codex launch arguments in `driver.env`, use `VITEHUB_CODEX_LAUNCH_ARGS`.
+
+Install only the provider packages an Agent uses:
 
 ```sh
 pnpm add @openai/codex@0.169.0
 pnpm add @anthropic-ai/claude-agent-sdk@0.3.321
 ```
 
-ViteHub resolves those project dependencies directly. Production self-hosted Node builds on macOS and Linux copy only the build host's native payload, including the Linux libc variant, so build on the same host type used for deployment. Without `@openai/codex`, the Codex Driver keeps using `codex` from the host `PATH`. The Claude Code Driver requires the Agent SDK; when its native package is unavailable at runtime, ViteHub leaves T3's host `claude` command fallback unchanged. Claude Code credentials and Codex credentials without an explicit `driver.credentials` resolver must be available to the host process.
-
-The published Agent bundles ViteHub's pinned T3 provider runtime, so consumers do not need to install that runtime or change pnpm's exotic dependency settings.
+ViteHub resolves those project dependencies directly. Production self-hosted Node builds on macOS and Linux copy only the build host's native payload, including the Linux libc variant, so build on the same host type used for deployment. Without `@openai/codex`, the Codex Driver keeps using `codex` from the host `PATH`. For Claude Code, ViteHub uses the binary from the Agent SDK package or the host's `claude` command. Configure credentials on the host or pass a gateway. Codex also accepts a `driver.credentials` resolver.
 
 CLI discovery loads the application Vite config without registering the development invocation route. Middleware stages behave the same way. Normal `vite dev` keeps the development endpoint. The generated registry also handles the first SSR import cycle through Agent server internals.
 
@@ -688,7 +688,7 @@ A store that connects on first use can implement `open()`. The journal calls it 
 
 `@vite-hub/agent/sessions` reads Codex (`readCodexSession()`) and Claude Code (`readClaudeCodeSession()`) session files into a provider-neutral `AgentSession`: prompt, steps, usage, model, and status. Steps are messages with a `commentary`, `reasoning`, or `final` phase, and tool calls with input, output, exit code, duration, and file changes as unified diff hunks. Commands use the Console's `command_execution` shape and file edits its `fileChange` shape. `importAgentSession(store, session, { agentName, runId })` writes the session to an Agent Invocation store as a finished Invocation with the session's own timestamps and the id `agentInvocationId(runId, agentName)`. A second import of the same run replaces the record. `agentSessionInvocation()` returns the record without writing it.
 
-`readProviderRuntimeSession()` reads event logs for any T3 harness, including Gemini CLI, OpenCode, and other ACP agents. Save a log with `driver.sessionLog` or use an external T3 provider runtime build that supports `eventLogPath`. Use a fresh path for each Invocation or external session. Runtime logs do not include the original prompt, and unfinished turns import as failed. See [Import a session that ran elsewhere](../../docs/content/docs/agents/invocations.md#import-a-session-that-ran-elsewhere).
+`readProviderRuntimeSession()` reads event logs for each provider Driver, including Gemini CLI, OpenCode, and other ACP agents. Set `driver.sessionLog` to a fresh path for each Invocation. Runtime logs do not include the original prompt, and unfinished turns import as failed. See [Import a session that ran elsewhere](../../docs/content/docs/agents/invocations.md#import-a-session-that-ran-elsewhere).
 
 ## Invocation cancel
 
