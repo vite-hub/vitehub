@@ -476,6 +476,20 @@ describe("tool output schemas", () => {
     expect(body.result).toEqual({ content: [{ text: "{\"sum\":5,\"label\":\"OK\"}", type: "text" }], isError: false, structuredContent: { label: "OK", sum: 5 } })
   })
 
+  it("transforms raw results before serializing them", async () => {
+    const output = z.object({ count: z.bigint().transform(value => value.toString()).pipe(z.string()) })
+    const typed = defineMcpTool({ description: "Count.", output, handler: () => ({ count: 5n }) })
+    const { body } = await call({ typed })
+    expect(body.result).toEqual({ content: [{ text: '{"count":"5"}', type: "text" }], isError: false, structuredContent: { count: "5" } })
+  })
+
+  it("uses transformed JSON text when a raw object has a content array", async () => {
+    const output = z.object({ content: z.array(z.string().transform(value => value.toUpperCase())) })
+    const typed = defineMcpTool({ description: "Labels.", output, handler: () => ({ content: ["ok"] }) })
+    const { body } = await call({ typed })
+    expect(body.result).toEqual({ content: [{ text: '{"content":["OK"]}', type: "text" }], isError: false, structuredContent: { content: ["OK"] } })
+  })
+
   it("checks the structured content of a result with content blocks", async () => {
     const { body } = await call(typed(() => ({ content: [{ text: "Five", type: "text" }], structuredContent: { label: "ok", sum: 5 } })))
     expect(body.result).toEqual({ content: [{ text: "Five", type: "text" }], isError: false, structuredContent: { label: "OK", sum: 5 } })
@@ -510,6 +524,17 @@ describe("resolveTools", () => {
     expect(listed.body.result.tools).toEqual([expect.objectContaining({ name: "search" })])
     const called = await rpc({ hooks: { resolveTools }, tools, verify }, "tools/call", { name: "admin" })
     expect(called.body.error).toMatchObject({ code: -32602, message: expect.stringMatching(/^Unknown tool: admin/) })
+  })
+
+  it("serves only public resolved tools on the separate public route", async () => {
+    const info = defineMcpTool({ access: "public", description: "Info.", handler: () => "info" })
+    const preview = defineMcpTool({ description: "Preview.", handler: () => "preview" })
+    const resolveTools = () => ({ info, preview })
+    const options = { hooks: { resolveTools }, publicRoute: "/mcp/public", route: "/mcp/public", tools: { info } }
+    const listed = await rpc(options, "tools/list")
+    expect(listed.body.result.tools).toEqual([expect.objectContaining({ name: "info" })])
+    const called = await rpc(options, "tools/call", { name: "preview" })
+    expect(called.body.error).toMatchObject({ code: -32602 })
   })
 
   it("replaces an input schema for the request, and the call checks the new schema", async () => {
