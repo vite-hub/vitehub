@@ -127,6 +127,8 @@ describe("Cloudflare docs artifact", () => {
   });
 
   it.each([
+    ["/docs/capabilities/cost.md", "/raw/docs/agents/capabilities/budget.md", "# Budget"],
+    ["/docs/concepts/workspace-vs-source.md/", "/raw/docs/workspace/concepts.md", "# Workspace"],
     ["/forms.md", "/raw/docs/forms.md", "# Forms"],
     ["/docs/guides/codex-sdk.md", "/raw/docs/agents/codex-sdk.md", "# Run the Codex SDK in production with ViteHub"],
     ["/docs/workflows.md", "/raw/docs/workflow.md", "# Workflows"],

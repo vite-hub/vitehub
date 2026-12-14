@@ -352,6 +352,12 @@ export const workerRawMarkdownRedirects = new Map(
   Object.entries(docsPageRedirects).map(([from, to]) => [rawMarkdownPath(from), rawMarkdownPath(to)]),
 );
 
+export const workerMarkdownTwinRedirects = new Map(
+  Object.entries(docsPageRedirects)
+    .filter(([from]) => movedLearningPages.has(from) || from.startsWith("/docs/capabilities/"))
+    .map(([from, to]) => [`${from}.md`, rawMarkdownPath(to)]),
+);
+
 export function createDocsRedirectRouteRules(redirects: Record<string, string> = docsPageRedirects) {
   const routeRules: Record<string, { redirect: { status: 301, to: string } }> = {};
 
@@ -363,7 +369,7 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
     if (Object.hasOwn(movedAgentChannelPages, from) || Object.hasOwn(movedHostPages, from)) {
       routeRules[`${from}.md`] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
     }
-    if (Object.hasOwn(movedRuntimePages, from) || movedLearningPages.has(from) || from.startsWith("/docs/capabilities/")) {
+    if (Object.hasOwn(movedRuntimePages, from)) {
       routeRules[`${from}.md`] = { redirect: { status: 301, to: rawMarkdownPath(to) } };
     }
     if (Object.hasOwn(movedPrimitiveGuideRedirects, from) || to === "/docs/workflow" || to.startsWith("/docs/workflow/")) {
