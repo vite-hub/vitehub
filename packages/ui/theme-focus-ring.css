@@ -9,6 +9,11 @@
 [data-slot="comment-composer"][data-layout="row"] {
   & [data-slot="prompt-input-textarea"]:focus-visible {
     outline: none;
+
+    @media (forced-colors: active) {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
   }
 
   &:not([data-dragging="true"]) [data-slot="prompt-input-group"]:has([data-slot="prompt-input-textarea"]:focus-visible) {

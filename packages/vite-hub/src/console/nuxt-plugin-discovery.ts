@@ -20,5 +20,5 @@ export function nuxtConsolePluginDiscovery(builtIns: readonly Plugin[], refresh:
       },
     },
   }
-  return { plugin, get plugins() { return [...plugins] } }
+  return { plugin, get plugins() { return plugins.size ? [...plugins] : undefined } }
 }

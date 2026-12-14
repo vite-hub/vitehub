@@ -153,6 +153,11 @@
       "import": "./dist/dev-token.js",
       "default": "./dist/dev-token.js"
     },
+    "./host-packages": {
+      "types": "./dist/host-packages.d.ts",
+      "import": "./dist/host-packages.js",
+      "default": "./dist/host-packages.js"
+    },
     "./hosting": {
       "types": "./dist/hosting.d.ts",
       "import": "./dist/hosting.js",

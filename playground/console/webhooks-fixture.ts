@@ -7,7 +7,7 @@ const minute = 60_000
 const start = Date.now()
 
 const webhooks: WebhookInfo[] = [
-  { debounceMs: 30 * minute, host: "t3.example.com", name: "t3", secret: "T3_WEBHOOK_SECRET", secretSet: true, signature: "github", url: "T3_WEBHOOK_URL", urlSet: true },
+  { debounceMs: 30 * minute, host: "review.example.com", name: "review", secret: "REVIEW_WEBHOOK_SECRET", secretSet: true, signature: "github", url: "REVIEW_WEBHOOK_URL", urlSet: true },
   { debounceMs: 0, host: "hooks.slack.com", name: "slack-alerts", secret: "SLACK_ALERTS_SECRET", secretSet: false, signature: "github", url: "SLACK_ALERTS_URL", urlSet: true },
   { debounceMs: 5 * minute, host: null, name: "billing", secret: "BILLING_WEBHOOK_SECRET", secretSet: false, signature: "stripe", url: "BILLING_WEBHOOK_URL", urlSet: false },
 ]
@@ -33,15 +33,15 @@ function delivery(fields: Partial<WebhookDelivery> & Pick<WebhookDelivery, "even
 }
 
 const deliveries: WebhookDelivery[] = [
-  delivery({ count: 4, dueAt: start + 21 * minute, event: "comments.created", key: "page:/pricing", revision: 4, state: "pending", webhook: "t3" }, 9 * minute),
-  delivery({ count: 1, dueAt: start + 2 * minute + 30_000, event: "comments.created", key: "page:/docs/queue", state: "pending", webhook: "t3" }, 27 * minute),
+  delivery({ count: 4, dueAt: start + 21 * minute, event: "comments.created", key: "page:/pricing", revision: 4, state: "pending", webhook: "review" }, 9 * minute),
+  delivery({ count: 1, dueAt: start + 2 * minute + 30_000, event: "comments.created", key: "page:/docs/queue", state: "pending", webhook: "review" }, 27 * minute),
   delivery({ count: 2, dueAt: start + 4 * minute, event: "invoice.paid", key: "customer:cus_9f2", revision: 2, state: "pending", webhook: "billing" }, minute),
-  delivery({ attempts: 1, count: 6, event: "comments.created", key: "page:/blog/launch", lastStatus: 200, sentAt: start - 12 * minute, state: "sent", updatedAt: start - 12 * minute, webhook: "t3" }, 42 * minute),
+  delivery({ attempts: 1, count: 6, event: "comments.created", key: "page:/blog/launch", lastStatus: 200, sentAt: start - 12 * minute, state: "sent", updatedAt: start - 12 * minute, webhook: "review" }, 42 * minute),
   delivery({ attempts: 1, event: "forms.submitted", lastError: "SLACK_ALERTS_SECRET is not set on this server.", state: "dead", updatedAt: start - 40 * minute, webhook: "slack-alerts" }, 40 * minute),
-  delivery({ attempts: 4, event: "comments.resolved", key: "page:/changelog", lastStatus: 502, state: "dead", updatedAt: start - 2 * 60 * minute, webhook: "t3" }, 3 * 60 * minute),
-  delivery({ attempts: 1, body: { test: true, webhook: "t3" }, event: "webhooks.test", lastStatus: 204, sentAt: start - 3 * 60 * minute, state: "sent", updatedAt: start - 3 * 60 * minute, webhook: "t3" }, 3 * 60 * minute),
-  delivery({ count: 2, event: "comments.created", key: "page:/about", state: "cancelled", updatedAt: start - 5 * 60 * minute, webhook: "t3" }, 6 * 60 * minute),
-  delivery({ attempts: 2, count: 3, event: "comments.created", key: "page:/pricing", lastStatus: 200, sentAt: start - 26 * 60 * minute, state: "sent", updatedAt: start - 26 * 60 * minute, webhook: "t3" }, 27 * 60 * minute),
+  delivery({ attempts: 4, event: "comments.resolved", key: "page:/changelog", lastStatus: 502, state: "dead", updatedAt: start - 2 * 60 * minute, webhook: "review" }, 3 * 60 * minute),
+  delivery({ attempts: 1, body: { test: true, webhook: "review" }, event: "webhooks.test", lastStatus: 204, sentAt: start - 3 * 60 * minute, state: "sent", updatedAt: start - 3 * 60 * minute, webhook: "review" }, 3 * 60 * minute),
+  delivery({ count: 2, event: "comments.created", key: "page:/about", state: "cancelled", updatedAt: start - 5 * 60 * minute, webhook: "review" }, 6 * 60 * minute),
+  delivery({ attempts: 2, count: 3, event: "comments.created", key: "page:/pricing", lastStatus: 200, sentAt: start - 26 * 60 * minute, state: "sent", updatedAt: start - 26 * 60 * minute, webhook: "review" }, 27 * 60 * minute),
 ]
 
 const hour = 60 * minute
@@ -49,7 +49,7 @@ const endpoint = (fields: Pick<MemberEndpointRow, "id" | "owner" | "ownerName" |
   createdAt: start - 9 * 24 * hour,
   disabledAt: null,
   disabledBy: null,
-  host: fields.kind === "url" ? "relay.t3.codes" : null,
+  host: fields.kind === "url" ? "hooks.example.com" : null,
   last: null,
   mine: false,
   name: "Launch plan thread",
@@ -58,8 +58,8 @@ const endpoint = (fields: Pick<MemberEndpointRow, "id" | "owner" | "ownerName" |
 })
 
 const memberEndpoints: MemberEndpointRow[] = [
-  endpoint({ agent: "t3", id: "whe_ana", kind: "url", owner: "user_ana", ownerName: "Ana Ruiz", last: { at: start - 2 * minute, error: null, failures: 0, state: "sent", status: 202 } }),
-  endpoint({ agent: "t3", id: "whe_tom", kind: "url", mine: true, owner: "user_tom", ownerName: "Tom Becker", last: { at: start - 22 * minute, error: "HTTP 401", failures: 3, state: "dead", status: 401 } }),
+  endpoint({ agent: "review-agent", id: "whe_ana", kind: "url", owner: "user_ana", ownerName: "Ana Ruiz", last: { at: start - 2 * minute, error: null, failures: 0, state: "sent", status: 202 } }),
+  endpoint({ agent: "review-agent", id: "whe_tom", kind: "url", mine: true, owner: "user_tom", ownerName: "Tom Becker", last: { at: start - 22 * minute, error: "HTTP 401", failures: 3, state: "dead", status: 401 } }),
   endpoint({ agent: "claude-code", id: "whe_mei", kind: "inbox", owner: "user_mei", ownerName: "Mei Lin", last: { at: start - 40 * minute, error: null, failures: 0, state: "sent", status: null } }),
   endpoint({ agent: "codex", disabledAt: start - 26 * hour, disabledBy: "Ana", id: "whe_sam", kind: "inbox", owner: "user_sam", ownerName: "Sam Okafor" }),
 ]
@@ -67,7 +67,7 @@ const memberEndpoints: MemberEndpointRow[] = [
 deliveries.push(
   delivery({ attempts: 1, body: { drop: "Launch plan", threads: 3 }, count: 1, event: "comments.send", key: "thr_1:msg_8", lastStatus: 202, sentAt: start - 2 * minute, state: "sent", updatedAt: start - 2 * minute, webhook: "@whe_ana" }, 2 * minute),
   delivery({ attempts: 1, body: { drop: "Pricing FAQ", threads: 2 }, count: 1, event: "comments.send", key: "thr_4:msg_2", lastError: "HTTP 401", lastStatus: 401, state: "dead", updatedAt: start - 22 * minute, webhook: "@whe_tom" }, 22 * minute),
-  delivery({ attempts: 1, body: { drop: "Roadmap", threads: 4 }, count: 1, event: "comments.send", key: "thr_9:msg_1", lastError: "Webhooks does not send a signed body to this URL: its host is not relay.t3.codes.", state: "dead", updatedAt: start - 65 * minute, webhook: "@whe_tom" }, 65 * minute),
+  delivery({ attempts: 1, body: { drop: "Roadmap", threads: 4 }, count: 1, event: "comments.send", key: "thr_9:msg_1", lastError: "Webhooks does not send a signed body to this URL: its host is not hooks.example.com.", state: "dead", updatedAt: start - 65 * minute, webhook: "@whe_tom" }, 65 * minute),
   delivery({ attempts: 1, body: { drop: "Onboarding", threads: 1 }, count: 1, event: "comments.send", key: "thr_3:msg_5", sentAt: start - 40 * minute, state: "sent", updatedAt: start - 40 * minute, webhook: "@whe_mei" }, 40 * minute),
 )
 

@@ -195,14 +195,11 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     const header = element.querySelector("[data-slot='comment-panel-header']")
     const boxes = [...header.querySelectorAll("button, a")].map(item => item.getBoundingClientRect())
     const middle = boxes[0].top + boxes[0].height / 2
-    const t3 = header.querySelector("[data-action='open-in-t3-code']")
-    const label = t3?.querySelector("span")
     return {
       oneRow: boxes.every(box => box.top < middle && box.bottom > middle),
       apart: header.querySelector("[data-slot='comment-panel-filters']").getBoundingClientRect().right <= header.querySelector("[data-slot='comment-panel-actions']").getBoundingClientRect().left,
       fits: header.scrollWidth <= header.clientWidth,
       actions: [...header.querySelectorAll("[data-slot='comment-panel-actions'] [data-action]")].map(item => item.dataset.action),
-      t3Label: label ? getComputedStyle(label).display !== "none" : false,
       heading: Boolean(element.querySelector("h2")),
       composer: Boolean(element.querySelector("[data-slot='comment-panel-composer']")),
       list: element.querySelector("[data-slot='comment-panel-items']")?.getAttribute("aria-label"),
@@ -221,7 +218,7 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     await resize(600)
     await page.waitForTimeout(200)
     const wide = await layout()
-    assert.deepEqual({ ...wide, color: undefined }, { oneRow: true, apart: true, fits: true, actions: ["copy-page-prompt", "open-in-t3-code"], t3Label: true, heading: false, composer: false, list: "/", filters: ["Open 2", "Resolved 1"], color: undefined })
+    assert.deepEqual({ ...wide, color: undefined }, { oneRow: true, apart: true, fits: true, actions: ["copy-page-prompt"], heading: false, composer: false, list: "/", filters: ["Open 2", "Resolved 1"], color: undefined })
     assert.ok(luminance(wide.color) < 100, `light page, dark text: ${wide.color}`)
     assert.equal(await windowHost.evaluate(host => host.style.colorScheme), "light")
     await page.evaluate(() => navigator.clipboard.writeText(""))
@@ -232,7 +229,7 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     await resize(320)
     await page.waitForTimeout(200)
     const narrow = await layout()
-    assert.deepEqual([narrow.oneRow, narrow.apart, narrow.fits, narrow.t3Label], [true, true, true, false])
+    assert.deepEqual([narrow.oneRow, narrow.apart, narrow.fits], [true, true, true])
     if (evidence) await windowHost.screenshot({ path: `${evidence}/panel-light-320.png` })
     await resize(190)
     await page.waitForTimeout(200)
@@ -265,7 +262,6 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
     await panel.getByRole("radio", { name: /Open/ }).click({ trial: true, timeout: 5000 })
     await panel.getByRole("radio", { name: /Resolved/ }).click({ trial: true, timeout: 5000 })
     await panel.getByRole("button", { name: /Copy prompt|Copied/ }).click({ trial: true, timeout: 5000 })
-    await panel.getByRole("link", { name: "Open in T3 Code" }).click({ trial: true, timeout: 5000 })
     await windowHost.getByRole("button", { name: "Minimize window" }).click({ timeout: 5000 })
     await page.locator("vitehub-comments [data-slot='comment-page-island-trigger']").click({ timeout: 5000 })
     await page.locator("vitehub-comments textarea[aria-label='Comment']").click({ timeout: 5000 })
