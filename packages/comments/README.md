@@ -118,9 +118,9 @@ A failure in `onComment`, `onMention`, or the pull request sync never fails the 
 
 ## Hand comments to an agent
 
-Choose **Copy prompt** on an open thread, then paste the text into your coding agent. To copy all open threads on the page, use **Copy prompt** in the pill or in **All comments**. Each prompt includes the page URL, comments, replies, locations, versions and file links. <kbd>Shift</kbd> <kbd>C</kbd> hides or shows the pins.
+Choose **Copy prompt** on an open thread, then paste the text into your coding agent. To copy all open threads on the page, use **Copy prompt** in the pill or in **All comments**. The prompt identifies the page and the selected threads. <kbd>Shift</kbd> <kbd>C</kbd> hides or shows the pins.
 
-The agent can work from the text alone. For Console members with read access through the ViteHub MCP, `/session` supplies `agent: { mcp, project, resolve }`. The prompt includes instructions to check the team and app before reading the threads. It asks the agent to resolve them only when the member has write access.
+For Console members with read access, the prompt gives the Console host, team, app and thread IDs. Agents can fetch the latest replies and files with `comments.get`. Only members with resolve access get a request to close threads after the fix goes live. For guests, the prompt includes the feedback and file links so the agent can work offline.
 
 ## Deployment and security boundaries
 
