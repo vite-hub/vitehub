@@ -17,8 +17,8 @@ const privateEntryExports = new Set([
   "./server/workspace",
 ]);
 
-const bundledPreviewPackages = /^(?:@vite-hub\/internal|@t3tools\/(?:provider-runtime|contracts)|forges)(?:\/|$)/;
-const bundledPreviewImporters = /[\\/]node_modules[\\/](?:@t3tools[\\/](?:provider-runtime|contracts)|forges|effect)[\\/]/;
+const bundledPreviewPackages = /^(?:ai-harnesses|@vite-hub\/internal|@agentclientprotocol\/sdk|forges)(?:\/|$)/;
+const bundledPreviewImporters = /[\\/]node_modules[\\/](?:@agentclientprotocol[\\/]sdk|forges)[\\/]/;
 
 function alwaysBundle(id: string, importer: string | undefined): boolean {
   if (id === "@vite-hub/database/runtime/libsql-drizzle") return true;
@@ -41,6 +41,7 @@ export default defineConfig({
       alwaysBundle,
       neverBundle: [
         "vite",
+        "@cursor/sdk",
         "#vitehub/agent/registry",
         "#vitehub/agent/provider-agent",
         "#vitehub/env/server",

@@ -5933,12 +5933,12 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     { incomingNoExternals: undefined, inPlace: false },
     { incomingNoExternals: false, inPlace: false },
     { incomingNoExternals: true, inPlace: false },
-    { incomingNoExternals: ["effect"], inPlace: false },
+    { incomingNoExternals: ["consumer"], inPlace: false },
     { incomingNoExternals: false, inPlace: true },
     { incomingNoExternals: true, inPlace: true },
   ])("keeps replayed package lists in noExternals and an explicit boolean ($incomingNoExternals, inPlace: $inPlace)", async ({ incomingNoExternals, inPlace }) => {
     const matcher = /consumer-package/
-    const noExternals = ["effect", "@effect/platform-node", matcher]
+    const noExternals = ["consumer", "@consumer/server", matcher]
     mocks.vitehub.mockReturnValue([{
       name: "vite-hub/nitro-inlining",
       config: (config: { nitro?: Record<string, unknown> }) => {
@@ -5960,7 +5960,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     expect(nitroConfig.noExternals).toEqual(expected)
     await runNitroConfigHook(nitroConfig)
     expect(nitroConfig.noExternals).toEqual(expected)
-    expect(noExternals).toEqual(["effect", "@effect/platform-node", matcher])
+    expect(noExternals).toEqual(["consumer", "@consumer/server", matcher])
     expect(nitroConfig).not.toHaveProperty("externals")
   })
 
@@ -6002,7 +6002,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       await writePackage(resolve(builderRoot, "node_modules/nitro"), { name: "nitro", version: "3.0.261102-rc" })
       mocks.vitehub.mockReturnValue(!replayList ? [] : [{
         name: "consumer-nitro-inlining",
-        config: () => ({ nitro: { noExternals: ["effect", "@effect/platform-node"] } }),
+        config: () => ({ nitro: { noExternals: ["consumer", "@consumer/server"] } }),
       }])
       const { nuxt, runModulesDoneHook, runNitroConfigHook } = createNuxt()
       nuxt.options.rootDir = root

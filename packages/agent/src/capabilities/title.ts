@@ -3,6 +3,7 @@ import { withProviderCallbackMetadata } from "../internal/provider-callback-meta
 import { createTraceEventLog } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import { safeAgentTelemetryMetadata } from "../internal/agent-telemetry.ts"
+import { codexLaunchArgsEnv } from "../internal/provider-profiles.ts"
 import { codexLaunchArgs } from "../internal/codex-launch-args.ts"
 import { isRuntimeObject } from "../internal/runtime-type.ts"
 import { capabilityInvocationStartSymbol, defineCapability, promptRunInput } from "../capability-runtime.ts"
@@ -517,7 +518,7 @@ async function generateTitle(context: AgentCapabilityRuntimeContext, options: Ti
           const environment = await resolveRuntimeValue(inheritedDriver.env!, resolverContext)
           return {
             ...environment,
-            T3CODE_CODEX_LAUNCH_ARGS: [environment.T3CODE_CODEX_LAUNCH_ARGS, launchArgs].filter(Boolean).join(" "),
+            [codexLaunchArgsEnv]: [environment[codexLaunchArgsEnv], launchArgs].filter(Boolean).join(" "),
           }
         }
       }

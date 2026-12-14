@@ -28,25 +28,23 @@ export interface ProviderHarnessGateway {
   chatgpt: boolean
   /**
    * How the provider process receives the route: Codex `-c` launch arguments, the `ANTHROPIC_*` variables,
-   * Antigravity auth settings, an OpenCode config in `OPENCODE_CONFIG_CONTENT`, a Pi `models.json`, a Gemini CLI `settings.json`, or a Kimi Code `config.toml`.
+   * the Antigravity `GEMINI_API_KEY`, an OpenCode config in `OPENCODE_CONFIG_CONTENT`, a Pi `models.json`, a Gemini CLI `settings.json`, or a Kimi Code `config.toml`.
    */
-  delivery: "anthropic-env" | "antigravity-settings" | "codex-config" | "gemini-settings" | "kimi-config" | "opencode-config" | "pi-models"
+  delivery: "anthropic-env" | "antigravity-env" | "codex-config" | "gemini-settings" | "kimi-config" | "opencode-config" | "pi-models"
   /** The `driver.env` names that a gateway sets. */
   ownedEnv: readonly string[]
 }
 
-/** The `provider` values that the embedded provider runtime receives. */
+/** The provider kinds recorded in session logs. */
 export type ProviderRuntimeKind = "acp" | "antigravity" | "claude-code" | "codex" | "cursor" | "fx" | "kiro" | "muse" | "opencode" | "pi"
 
-/** What ViteHub must know to run a harness through the embedded provider runtime. */
+/** Driver metadata for launch, gateways, Skills, and pricing. */
 export type ProviderHarnessProfile = {
   /** The harness name in messages. */
   displayName: string
   /** The `vite-hub/agent` function that creates the Driver. */
   driverFactory: string
-  /** The driver kind in T3 Code, where the provider runtime comes from. */
-  t3DriverKind: string
-  /** The `provider` value that `@t3tools/provider-runtime` receives. */
+  /** The session log kind shared by Drivers that use the same registry. */
   runtimeKind: ProviderRuntimeKind
   /** The ACP registry agent that runs the harness when `runtimeKind` is `acp`. The generic `acp` harness takes it from the Driver. */
   agentId?: string
@@ -83,8 +81,6 @@ export type ProviderHarnessProfile = {
   }
   /** The npm packages that a self-hosted build bundles. Without them, the host must install the harness. */
   runtimePackage?: ProviderRuntimePackage
-  /** `cumulative-partitions`: usage events carry thread totals with per-response partitions, as Codex reports them. `per-turn`: each event is one turn. */
-  usage: "cumulative-partitions" | "per-turn"
   /** True when `VITEHUB_MODELS=emulate` can serve the harness. */
   modelEmulation: boolean
   /** True when the Driver accepts the Codex options: credentials, credentialProfile, isolated, reasoningEffort, reasoningSummary, and workspaceWrite. */
@@ -97,7 +93,10 @@ export type ProviderHarnessProfile = {
 
 export const antigravityHomeEnv: "USERPROFILE" | "HOME" = globalThis.process?.platform === "win32" ? "USERPROFILE" : "HOME"
 
-const per = { usage: "per-turn", modelEmulation: false, codexOptions: false } as const
+/** Existing Driver environments and Codex launchers share this override. */
+export const codexLaunchArgsEnv = "VITEHUB_CODEX_LAUNCH_ARGS"
+
+const per = { modelEmulation: false, codexOptions: false } as const
 
 /**
  * The profiles of every harness that a provider Driver runs. The keys are the harness IDs of
@@ -108,7 +107,6 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
   codex: {
     displayName: "Codex",
     driverFactory: "codexDriver",
-    t3DriverKind: "codex",
     runtimeKind: "codex",
     command: "codex",
     install: "npm install -g @openai/codex",
@@ -122,7 +120,7 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
     instructionFile: "AGENTS.md",
     homeInstructionFile: ".codex/AGENTS.md",
     signInOnly: false,
-    gateway: { chatgpt: true, delivery: "codex-config", ownedEnv: ["T3CODE_CODEX_LAUNCH_ARGS"] },
+    gateway: { chatgpt: true, delivery: "codex-config", ownedEnv: [codexLaunchArgsEnv] },
     pricing: { providers: ["codex", "openai"], requiresCacheReadTokens: true },
     runtimePackage: {
       displayName: "Codex",
@@ -138,14 +136,12 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
       allowMissingTarget: false,
       includePeerDependencies: false,
     },
-    usage: "cumulative-partitions",
     modelEmulation: true,
     codexOptions: true,
   },
   "claude-code": {
     displayName: "Claude Code",
     driverFactory: "claudeCodeDriver",
-    t3DriverKind: "claudeAgent",
     runtimeKind: "claude-code",
     command: "claude",
     install: "npm install -g @anthropic-ai/claude-code",
@@ -180,14 +176,12 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
       allowMissingTarget: true,
       includePeerDependencies: true,
     },
-    usage: "per-turn",
     modelEmulation: false,
     codexOptions: false,
   },
   gemini: {
     displayName: "Gemini CLI",
     driverFactory: "geminiDriver",
-    t3DriverKind: "acpRegistry",
     runtimeKind: "acp",
     agentId: "gemini",
     command: "gemini",
@@ -205,7 +199,6 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
   antigravity: {
     displayName: "Antigravity",
     driverFactory: "antigravityDriver",
-    t3DriverKind: "antigravity",
     runtimeKind: "antigravity",
     command: "agy",
     install: "Install the Antigravity CLI (agy) and sign in with Google, or pass gateway: google().",
@@ -214,14 +207,13 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
     skills: { workspace: [".gemini/skills", ".agents/skills", ".agent/skills"], home: ".gemini/config/skills", extra: { kind: "private-home", root: ".gemini/config/skills" } },
     instructionFile: "AGENTS.md",
     signInOnly: false,
-    gateway: { chatgpt: false, delivery: "antigravity-settings", ownedEnv: [antigravityHomeEnv, "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"] },
+    gateway: { chatgpt: false, delivery: "antigravity-env", ownedEnv: [antigravityHomeEnv, "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"] },
     pricing: { providers: ["google"], requiresCacheReadTokens: false },
     ...per,
   },
   opencode: {
     displayName: "OpenCode",
     driverFactory: "opencodeDriver",
-    t3DriverKind: "opencode",
     runtimeKind: "opencode",
     command: "opencode",
     install: "npm install -g opencode-ai",
@@ -238,7 +230,6 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
   cursor: {
     displayName: "Cursor",
     driverFactory: "cursorDriver",
-    t3DriverKind: "cursor",
     runtimeKind: "cursor",
     command: "cursor-agent",
     install: "Install @cursor/sdk next to vite-hub/agent and set CURSOR_API_KEY.",
@@ -252,7 +243,6 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
   pi: {
     displayName: "Pi",
     driverFactory: "piDriver",
-    t3DriverKind: "pi",
     runtimeKind: "pi",
     command: "pi",
     install: "npm install -g @earendil-works/pi-coding-agent",
@@ -269,7 +259,6 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
   kimi: {
     displayName: "Kimi Code",
     driverFactory: "kimiDriver",
-    t3DriverKind: "acpRegistry",
     runtimeKind: "acp",
     agentId: "kimi-code",
     command: "kimi",
@@ -286,7 +275,6 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
   kiro: {
     displayName: "Kiro",
     driverFactory: "kiroDriver",
-    t3DriverKind: "kiro",
     runtimeKind: "kiro",
     command: "kiro-cli",
     install: "Install the Kiro CLI (kiro-cli), then run kiro-cli login or set KIRO_API_KEY.",
@@ -299,7 +287,6 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
   fx: {
     displayName: "FX",
     driverFactory: "fxDriver",
-    t3DriverKind: "fx",
     runtimeKind: "fx",
     command: "fx",
     install: "Install the fx CLI, then run fx login.",
@@ -313,7 +300,6 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
   muse: {
     displayName: "Muse",
     driverFactory: "museDriver",
-    t3DriverKind: "muse",
     runtimeKind: "muse",
     command: "muse",
     install: "Install the muse CLI, then run muse login or set META_API_KEY.",
@@ -326,7 +312,6 @@ export const providerHarnessProfiles: Readonly<Record<AiGatewayHarness, Provider
   acp: {
     displayName: "ACP agent",
     driverFactory: "acpDriver",
-    t3DriverKind: "acpRegistry",
     runtimeKind: "acp",
     command: "",
     install: "acpDriver({ agentId }) installs the agent from the ACP registry. Set providerSettings.binaryPath to run an installed copy.",

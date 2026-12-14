@@ -93,13 +93,13 @@ it("keeps Effect out of provider and browser bundle graphs", async () => {
   }
 })
 
-it("bundles the preview-only provider runtime and forges into the published Agent build", async () => {
+it("bundles ai-harnesses, the ACP SDK and forges into the published Agent build", async () => {
   const dist = new URL("../dist/", import.meta.url)
   const files = (await readdir(dist, { recursive: true })).filter(path => /\.(?:[cm]?js|d\.ts)$/.test(path))
   const output = (await Promise.all(files.map(path => readFile(new URL(path, dist), "utf8")))).join("\n")
 
-  expect(output).toContain("function createProviderRuntime(")
-  expect(output).not.toMatch(/(?:\bfrom\s*|\bimport\s*\(\s*)["'](?:@t3tools\/|forges(?:\/|["']))/)
+  expect(output).toContain("function getHarness(")
+  expect(moduleSpecifiers(output).some(name => /^(?:ai-harnesses|@agentclientprotocol\/sdk|forges)(?:\/|$)/.test(name))).toBe(false)
 })
 
 it("keeps the generated Console runtime out of the base Agent bundle", async () => {

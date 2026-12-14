@@ -17,7 +17,7 @@ vi.mock("node:child_process", async (importOriginal) => {
 })
 
 const inspectProvider = vi.hoisted(() => vi.fn())
-vi.mock("@t3tools/provider-runtime", () => ({ inspectProvider, createProviderRuntime: vi.fn(), createSqliteProviderRuntimeSessionStore: vi.fn() }))
+vi.mock("ai-harnesses", () => ({ getHarness: () => ({ inspect: inspectProvider }) }))
 vi.mock("../src/internal/provider-runtime-packages.ts", () => ({ resolveInstalledProviderExecutable: () => "/fake/codex" }))
 
 import { inspectAgentProvider } from "../src/provider-agent.ts"

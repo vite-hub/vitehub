@@ -81,7 +81,7 @@ realCodex("keeps caller launch options from re-enabling namespace tools on the A
     driver: codexDriver({
       model: "gpt-5.5",
       cwd: await projectRoot(),
-      env: { T3CODE_CODEX_LAUNCH_ARGS: "-c hide_agent_reasoning=true --enable multi_agent" },
+      env: { VITEHUB_CODEX_LAUNCH_ARGS: "-c hide_agent_reasoning=true --enable multi_agent" },
       providerSettings: { launchArgs: "-c features.multi_agent_v2=true" },
     }),
   })

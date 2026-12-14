@@ -5,50 +5,15 @@ import { join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
 
-const providerRuntimes = vi.hoisted(() => [] as Array<Record<string, unknown>>)
-const durableProviderSessionCursors = vi.hoisted(() => new Map<string, Map<string, unknown>>())
-interface MockProviderSessionStore {
-  delete: (threadId: string) => Promise<void>
-  get: (threadId: string) => Promise<unknown | undefined>
-  set: (threadId: string, resumeCursor: unknown) => Promise<void>
-}
-const createProviderRuntime = vi.hoisted(() => vi.fn(async (_options: { cwd?: string, environment?: Record<string, string>, sessionStore?: MockProviderSessionStore, settings?: Record<string, unknown> }) => providerRuntimes.shift()))
-const createSqliteProviderRuntimeSessionStore = vi.hoisted(() => vi.fn(async (path: string) => {
-  let cursors = durableProviderSessionCursors.get(path)
-  if (!cursors) {
-    cursors = new Map()
-    durableProviderSessionCursors.set(path, cursors)
-  }
-  return {
-    close: vi.fn(),
-    delete: vi.fn(async (threadId: string) => {
-      cursors.delete(threadId)
-    }),
-    get: vi.fn(async (threadId: string) => cursors.get(threadId)),
-    path,
-    set: vi.fn(async (threadId: string, resumeCursor: unknown) => {
-      cursors.set(threadId, resumeCursor)
-    }),
-  }
-}))
+import { fixtureSession, type OpenFixtureOptions } from "../../agent/test/fixtures/harness-session.ts"
 
-function lastProviderSessionStore(): MockProviderSessionStore {
-  const store = createProviderRuntime.mock.lastCall?.[0].sessionStore
-  if (!store) throw new Error("Expected the provider runtime to receive a session store.")
-  return store
-}
-
-async function lastDurableProviderSessionStore() {
-  const result = createSqliteProviderRuntimeSessionStore.mock.results.at(-1)
-  if (!result) throw new Error("Expected a durable provider session store.")
-  return await result.value
-}
+const openSession = vi.hoisted(() => vi.fn<(options: OpenFixtureOptions) => Promise<ReturnType<typeof fixtureSession>>>())
 
 const resolveInstalledProviderExecutable = vi.hoisted(() => vi.fn<(provider: "claude-code" | "codex") => string | undefined>(provider => provider === "codex"
   ? "/app/node_modules/@openai/codex/bin/codex.js"
   : "/app/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude"))
 
-vi.mock("@t3tools/provider-runtime", () => ({ createProviderRuntime, createSqliteProviderRuntimeSessionStore }))
+vi.mock("../../agent/src/internal/driver-harness.ts", () => ({ driverHarness: () => ({ open: openSession }) }))
 vi.mock("../../agent/src/internal/provider-runtime-packages.ts", () => ({ resolveInstalledProviderExecutable }))
 const providerLaunchRetry = vi.hoisted(() => ({ delaysMs: [] as number[] }))
 vi.mock("../../agent/src/internal/provider-launch-retry.ts", async importOriginal => ({
@@ -57,60 +22,23 @@ vi.mock("../../agent/src/internal/provider-launch-retry.ts", async importOrigina
 }))
 
 import { createProviderAgentAdapter } from "../../agent/src/provider-agent.ts"
-import { chatgpt } from "@vite-hub/gateways"
 import { prepareGitHubPullRequestWorkspace } from "../src/github/checkout.ts"
 import { commitGitHubPullRequestWorkspace, prepareGitHubRepairBase } from "../src/github/repair.ts"
 
 function launchedCodexDeveloperInstructions(): string | undefined {
-  const [, value] = /-c "developer_instructions=((?:[^"\\]|\\.)*)"/.exec(String(createProviderRuntime.mock.lastCall?.[0].settings?.launchArgs)) ?? []
+  const [, value] = /-c "developer_instructions=((?:[^"\\]|\\.)*)"/.exec(String(openSession.mock.lastCall?.[0].settings?.launchArgs)) ?? []
   return value === undefined ? undefined : JSON.parse(value.replace(/\\(["\\$`])/g, "$1"))
 }
 
-function event(type: string, threadId: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}) {
-  return { payload, threadId, type, ...extra }
-}
-
-function runtime(threadId: string, events: unknown[], options: {
-  afterEvents?: () => Promise<void>
-  onSendTurn?: (mcp: { authorizationHeader: string, endpoint: string } | undefined) => Promise<void>
-  onStartSession?: (input: { mcp?: { authorizationHeader: string, endpoint: string } }) => Promise<void>
-  beforeEvent?: (index: number) => Promise<void>
-  resumeCursor?: unknown
-  turnResumeCursor?: unknown
-} = {}) {
-  let mcp: { authorizationHeader: string, endpoint: string } | undefined
-  const value = {
-    attachmentsDirectory: `/tmp/attachments-${crypto.randomUUID()}`,
-    close: vi.fn(async () => undefined),
-    events: {
-      async *[Symbol.asyncIterator]() {
-        for (const [index, event] of events.entries()) {
-          await options.beforeEvent?.(index)
-          yield event
-        }
-        await options.afterEvents?.()
-      },
-    },
-    interruptTurn: vi.fn(async () => undefined),
-    respondToRequest: vi.fn(async () => undefined),
-    respondToUserInput: vi.fn(async () => undefined),
-    sendTurn: vi.fn(async () => {
-      await options.onSendTurn?.(mcp)
-      return { resumeCursor: options.turnResumeCursor, threadId, turnId: "turn-1" }
-    }),
-    startSession: vi.fn(async (input: { mcp?: typeof mcp }) => {
-      mcp = input.mcp
-      await options.onStartSession?.(input)
-      if (mcp?.endpoint === "http://127.0.0.1/vitehub-chatgpt-configuration") {
-        const configuration = JSON.parse(mcp.authorizationHeader).mcp
-        mcp = configuration ? { endpoint: configuration.url, authorizationHeader: configuration.http_headers.Authorization } : undefined
-      }
-      return { resumeCursor: options.resumeCursor, threadId }
-    }),
-    stopSession: vi.fn(async () => undefined),
-  }
-  providerRuntimes.push(value)
-  return value
+function nextSession(options: { onStart?: () => Promise<void>, cursor?: string }) {
+  const start = vi.fn<ReturnType<typeof fixtureSession>["start"]>()
+  const open = vi.fn(async (input: OpenFixtureOptions) => {
+    const session = fixtureSession(input, options.onStart)
+    start.mockImplementation(session.start)
+    return { ...session, start, resumed: Boolean(input.cursor), cursor: options.cursor }
+  })
+  openSession.mockImplementationOnce(open)
+  return { open, start }
 }
 
 function context(threadId: string, overrides: Record<string, unknown> = {}) {
@@ -137,12 +65,6 @@ function context(threadId: string, overrides: Record<string, unknown> = {}) {
     },
     ...overrides,
   }
-}
-
-async function collect(value: unknown) {
-  const events = []
-  for await (const item of value as AsyncIterable<unknown>) events.push(item)
-  return events
 }
 
 describe("Provider Agent Driver with a host-prepared GitHub checkout", () => {
@@ -199,8 +121,8 @@ describe("Provider Agent Driver with a host-prepared GitHub checkout", () => {
         }),
       }
       const threadId = `thread-launch-checkout-${provider}-${merge}`
-      runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-        async onSendTurn() {
+      nextSession({
+        async onStart() {
           const repaired = merge ? "base edit\nPR edit\nrepaired" : "repaired"
           await writeFile(join(root, "file.txt"), `${repaired}\n`)
           const repairedHead = await commitGitHubPullRequestWorkspace(root, { message: "repair", paths: ["file.txt"] }, { expectedHead })
@@ -258,15 +180,15 @@ describe("Provider Agent Driver with a host-prepared GitHub checkout", () => {
       for (const name of ["AGENTS.md", "CLAUDE.md"]) await writeFile(join(root, name), "feature instructions\n")
       git("commit", "-qam", "feature")
       const head = git("rev-parse", "HEAD").trim()
-      const session = runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], {
-        async onSendTurn() {
+      const session = nextSession({
+        async onStart() {
           expect(git("diff", "--name-only", "--diff-filter=U")).toBe("AGENTS.md\nCLAUDE.md\n")
           for (const name of ["AGENTS.md", "CLAUDE.md"]) {
             expect(await readFile(join(root, name), "utf8")).toContain("<<<<<<<")
             await writeFile(join(root, name), "resolved source instructions\n")
           }
           if (provider === "codex" && instructions.length < 32768) expect(launchedCodexDeveloperInstructions()).toBe(instructions)
-          else if (provider === "codex") expect(session.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: expect.stringContaining(instructions) }))
+          else if (provider === "codex") expect(session.start).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining(instructions) }))
           else expect(await readFile(join(root, ".claude/vitehub-system-prompt.md"), "utf8")).toBe(instructions)
           if (nativeOverride) {
             expect(await readFile(join(root, "AGENTS.override.md"), "utf8")).toBe("native override\n")
@@ -332,18 +254,18 @@ describe("Provider Agent Driver with a host-prepared GitHub checkout", () => {
         provider: "codex",
         sessionStorePath: `.vitehub/${threadId}.sqlite`,
       }).generate(context(threadId, { messages, prompt: "continue" }) as never)
-      const turn = (cursor: string) => runtime(threadId, [event("turn.completed", threadId, { state: "completed" }, { turnId: "turn-1" })], { turnResumeCursor: cursor })
+      const turn = (cursor: string) => nextSession({ cursor })
       turn("cursor-1")
       await generate()
       const unchanged = turn("cursor-2")
       await generate()
-      expect(unchanged.startSession).toHaveBeenCalledWith(expect.objectContaining({ resumeCursor: "cursor-1" }))
+      expect(unchanged.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "cursor-1" }))
 
       await writeFile(join(root, file), "updated native instructions\n")
       const changed = turn("cursor-3")
       await generate()
-      expect(changed.startSession).toHaveBeenCalledWith(expect.not.objectContaining({ resumeCursor: expect.anything() }))
-      expect(changed.sendTurn).toHaveBeenCalledWith(expect.objectContaining({ input: expect.stringContaining("previous answer") }))
+      expect(changed.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
+      expect(changed.start).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining("previous answer") }))
       expect(await readFile(join(root, file), "utf8")).toBe("updated native instructions\n")
     } finally { await rm(root, { recursive: true, force: true }) }
   })

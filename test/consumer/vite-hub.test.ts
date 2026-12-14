@@ -103,7 +103,7 @@ async function assertProviderRuntimeLoads(appDir: string) {
     "const agentPackage = viteHubRequire.resolve(\"@vite-hub/agent/package.json\")",
     "const manifest = JSON.parse(readFileSync(agentPackage, \"utf8\"))",
     "const sections = [manifest.dependencies, manifest.optionalDependencies, manifest.peerDependencies]",
-    "for (const name of [\"@t3tools/provider-runtime\", \"effect\"]) {",
+    "for (const name of [\"ai-harnesses\", \"@agentclientprotocol/sdk\"]) {",
     "  if (sections.some(section => section && name in section)) throw new Error(`Agent must bundle ${name}`)",
     "}",
     "const entry = join(dirname(agentPackage), manifest.imports[\"#vitehub/agent/provider-agent\"].default)",
@@ -420,7 +420,7 @@ export default {
       await installApp(appDir, "--no-strict-peer-dependencies")
 
       const installed = await readdir(join(appDir, "node_modules/.pnpm"))
-      const featurePackages = ["@vite-hub+agent@", "@vite-hub+auth@", "@vite-hub+realtime@", "@vite-hub+shell@", "@vite-hub+ui@", "better-auth@", "@tiptap+core@", "drizzle-orm@", "drizzle-kit@", "@libsql+client@", "ssh2@", "shiki@", "workflow@", "just-bash@", "effect@"]
+      const featurePackages = ["@vite-hub+agent@", "@vite-hub+auth@", "@vite-hub+realtime@", "@vite-hub+shell@", "@vite-hub+ui@", "better-auth@", "@tiptap+core@", "drizzle-orm@", "drizzle-kit@", "@libsql+client@", "ssh2@", "shiki@", "workflow@", "just-bash@", "ai-harnesses@"]
       expect(installed.filter(entry => featurePackages.some(prefix => entry.startsWith(prefix)))).toEqual([])
       await run("pnpm", ["exec", "tsc", "--noEmit"], appDir)
       await run("pnpm", ["exec", "vite", "build"], appDir)
