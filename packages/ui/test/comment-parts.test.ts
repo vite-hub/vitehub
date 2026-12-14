@@ -89,7 +89,36 @@ function keep<T extends VueWrapper>(wrapper: T): T {
   return wrapper;
 }
 
-describe("CommentCardComposer paste", () => {
+function paste(field: Element, text: string, extra?: (data: DataTransfer) => void) {
+  const data = new DataTransfer();
+  data.setData("text/plain", text);
+  extra?.(data);
+  const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
+  field.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+describe("comment paste", () => {
+  it("leaves a paste handled by the host alone", async () => {
+    const wrapper = keep(mount(CommentCardComposer, {
+      attachTo: document.body,
+      global,
+      attrs: { onPasteCapture: (event: ClipboardEvent) => event.preventDefault() },
+    }));
+    paste(wrapper.get("textarea").element, "Already sent");
+    await flushPromises();
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+    expect(wrapper.emitted("submit")).toBeUndefined();
+  });
+
+  it("keeps edits and busy drafts manual", async () => {
+    const wrapper = keep(mount(CommentComposer, { attachTo: document.body, global, props: { variant: "edit" } }));
+    expect(paste(wrapper.get("textarea").element, "Revision")).toBe(false);
+    await wrapper.setProps({ variant: "reply", busy: true });
+    expect(paste(wrapper.get("textarea").element, "Another reply")).toBe(false);
+    expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+  });
+
   it("leaves links in the draft and submits replacement text without stale mentions", async () => {
     const wrapper = keep(mount(CommentCardComposer, {
       attachTo: document.body,
@@ -98,18 +127,10 @@ describe("CommentCardComposer paste", () => {
     }));
     const field = wrapper.get("textarea").element;
     field.select();
-    const paste = (text: string) => {
-      const data = new DataTransfer();
-      data.setData("text/plain", text);
-      const event = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data });
-      field.dispatchEvent(event);
-      return event.defaultPrevented;
-    };
-
-    expect(paste("mailto:help@example.org")).toBe(false);
-    expect(paste("[See the guide](/docs/guide)")).toBe(false);
+    expect(paste(field, "mailto:help@example.org")).toBe(false);
+    expect(paste(field, "[See the guide](/docs/guide)")).toBe(false);
     expect(wrapper.emitted("submit")).toBeUndefined();
-    expect(paste(" Replacement ")).toBe(true);
+    expect(paste(field, " Replacement ")).toBe(true);
     await flushPromises();
     expect(wrapper.emitted("submit")).toEqual([[{ body: "Replacement", files: [], mentions: [] }]]);
   });
@@ -903,6 +924,33 @@ describe("CommentPanel", () => {
     expect(wrapper.find("[data-slot=comment-thread]").exists()).toBe(true);
   });
 
+  it("sends a page comment and a reply once each on paste", async () => {
+    const { comments, wrapper } = await panel([]);
+    const field = wrapper.get("textarea");
+    await field.setValue("Before after");
+    field.element.setSelectionRange(6, 7);
+    expect(paste(field.element, " and ")).toBe(true);
+    await vi.waitFor(() => expect(comments.threads).toHaveLength(1));
+    expect(comments.threads[0]!.messages[0]!.body).toBe("Before and after");
+    await wrapper.get("[data-slot=comment-panel-item]").trigger("click");
+    expect(paste(wrapper.get("[data-variant=reply] textarea").element, "Reply")).toBe(true);
+    await vi.waitFor(() => expect(comments.threads[0]!.messages.map(message => message.body)).toEqual(["Before and after", "Reply"]));
+  });
+
+  it("keeps images, links and whitespace in the page draft", async () => {
+    const { comments, wrapper } = await panel([], { upload: async () => ["uploads/picture.png"] });
+    const field = wrapper.get("textarea").element;
+    expect(paste(field, "  ")).toBe(false);
+    expect(paste(field, "See https://example.org")).toBe(false);
+    expect(paste(field, "example.org/help")).toBe(false);
+    expect(paste(field, "Docs", data => data.setData("text/uri-list", "https://example.org"))).toBe(false);
+    expect(paste(field, "Docs", data => data.setData("text/html", '<a href="/docs">Docs</a>'))).toBe(false);
+    paste(field, "Caption", data => data.items.add(new File(["png"], "picture.png", { type: "image/png" })));
+    await flushPromises();
+    expect(comments.threads).toHaveLength(0);
+    expect(wrapper.getComponent(CommentComposer).emitted("update:files")).toHaveLength(1);
+  });
+
   it("comments on the whole page from the box at the bottom and clears it", async () => {
     const { comments, wrapper } = await panel([]);
     expect(wrapper.get("[data-slot=comment-panel-empty]").text()).toBe("No open comments.");
@@ -1646,6 +1694,14 @@ describe("page island", () => {
     expect(island().find("[data-slot=comment-page-island-faces]").exists()).toBe(false);
     expect(state.draft.value).toBeNull();
     expect(island().find("[data-slot=comment-page-island-item]").exists()).toBe(false);
+  });
+
+  it("starts and sends the whole-page draft on the first paste", async () => {
+    const { island, state } = await islandLayer();
+    state.enter();
+    await flushPromises();
+    expect(paste(island().get("textarea").element, "Whole page")).toBe(true);
+    await vi.waitFor(() => expect(state.pageThreads.value).toMatchObject([{ messages: [{ body: "Whole page" }] }]));
   });
 
   it("opens the island with a focused box for a whole-page comment, with no pin on the page", async () => {

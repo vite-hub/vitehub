@@ -1,17 +1,11 @@
 /*
  * A compact draft for a comment card. Sending and clearing the draft belong to the host.
- * Only plain text without links sends on paste. Files stay with CommentComposer.
  */
 import type { CommentUser } from "@vite-hub/comments/client";
-import { defineComponent, type ExtractPublicPropTypes, h, nextTick, type PropType, ref, type SlotsType } from "vue";
-import { commentPasteText, commentPlaceholder, type PlaceholderContext } from "../headless/comment-card.ts";
+import { defineComponent, type ExtractPublicPropTypes, h, type PropType, ref, type SlotsType } from "vue";
+import { commentPlaceholder, type PlaceholderContext } from "../headless/comment-card.ts";
 import { draftModel } from "../internal/comment-draft.ts";
 import { CommentComposer, type CommentComposerSize, type CommentComposerSlots, type CommentComposerSubmit } from "./comment-composer.ts";
-
-function containsLink(text: string) {
-  return /\b(?:[a-z][a-z\d+.-]*:\/\/|www\.|mailto:|tel:|sms:)\S/i.test(text)
-    || /\[[^\]\n]*\]\s*(?:\([^\n)]*\)|\[[^\]\n]*\])|<[^<>\s@]+@[^<>\s@]+>/u.test(text);
-}
 
 // SAFETY: Both mention models hold the string IDs emitted by CommentComposer.
 const mentionIds = Array as PropType<string[]>;
@@ -70,22 +64,6 @@ export const CommentCardComposer = defineComponent({
       body.value = value;
     }
 
-    function paste(event: ClipboardEvent) {
-      const field = event.target;
-      const data = event.clipboardData;
-      if (event.defaultPrevented || props.busy || !(field instanceof HTMLTextAreaElement) || field.closest("[data-suggestion]") || !data || data.files.length) return;
-      const pasted = data.getData("text/plain");
-      const form = field.form;
-      if (!form || !pasted.trim() || containsLink(pasted)) return;
-      const text = commentPasteText(field, pasted);
-      if (text === field.value) return;
-      event.preventDefault();
-      update(text);
-      void nextTick(() => {
-        if (form.isConnected && field.value === text) form.requestSubmit();
-      });
-    }
-
     expose({
       fail(reason?: string, text?: string) {
         if (text && !body.value) body.value = text;
@@ -100,7 +78,6 @@ export const CommentCardComposer = defineComponent({
         "data-slot": "comment-card-composer",
         "data-comment-editor": "",
         "data-expanded": count || context.suggesting ? "" : undefined,
-        onPasteCapture: paste,
       }, [
         h(CommentComposer, {
           accept: props.accept,
