@@ -288,6 +288,7 @@ export default defineConfig({
           "console-session.css",
           "console-usage.vue",
           "console-usage-chart.vue",
+          "console-usage-headline.vue",
           "console-usage-model-detail.vue",
           "console-usage-model.ts",
           "console-usage-share-bar.vue",

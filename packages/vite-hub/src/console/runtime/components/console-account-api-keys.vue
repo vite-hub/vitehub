@@ -115,8 +115,8 @@ function lifetime(key: ConsoleApiKey): string {
 </script>
 
 <template>
-  <ConsoleSettingsCard title="API keys" description="A key acts as you, for the CLI and for CI. A key that you make here acts in one team. The key of the CLI sign-in acts in every team that you are in." heading-id="vitehub-settings-api-keys">
-    <p v-if="keys && !keys.length" class="text-sm text-pretty text-muted">No API keys yet. Create one for CI, or sign the CLI in with the command below.</p>
+  <ConsoleSettingsCard title="API keys" description="Keys act as you. A key made here works in one team. The CLI sign-in key works in all your teams." heading-id="vitehub-settings-api-keys">
+    <p v-if="keys && !keys.length" class="text-sm text-pretty text-muted">No API keys yet. Create one for CI, or sign in the CLI below.</p>
     <ul v-else-if="!loadProblem || keys" class="vitehub-account-list">
       <template v-if="!keys && !loadProblem">
         <li class="vitehub-account-list__row" aria-hidden="true">
@@ -149,7 +149,7 @@ function lifetime(key: ConsoleApiKey): string {
       <Button data-variant="ghost" data-size="xs" @click="load()"><span data-slot="label">Retry</span></Button>
     </div>
     <div class="mt-5 grid gap-2">
-      <p class="text-sm text-pretty text-muted">The CLI makes its own key when it signs in.</p>
+      <h3 class="text-sm font-medium text-highlighted">Sign in the CLI</h3>
       <ConsoleCopyPrompt :prompt="loginPrompt">
         <CodeBlock size="sm">
           <CodeBlockHeader>

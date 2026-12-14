@@ -327,7 +327,6 @@ onBeforeUnmount(() => request?.abort());
               size="xs"
               icon="i-lucide-search"
               :title="`No match for “${search.trim()}”`"
-              description="Try another name."
               :actions="[{ label: 'Clear filter', variant: 'ghost', onClick: clearSearch }]"
              />
             <ConsoleTooltip v-for="entry in visibleEntries" :key="entry.id" :text="entry.id" side="right" :disabled="!collapsed">
@@ -347,14 +346,6 @@ onBeforeUnmount(() => request?.abort());
               </button>
             </ConsoleTooltip>
           </template>
-          <ConsoleEmpty
-            v-else-if="!collapsed && !loading && !error"
-            variant="naked"
-            size="xs"
-            :icon="sectionDetails.icon"
-            :title="`No ${sectionDetails.label} Definitions yet`"
-            :description="emptyPrompt ? undefined : 'Define one in the project, then reload the Console.'"
-           />
         </nav>
       </template>
     </ConsoleDashboardSidebar>
@@ -448,7 +439,6 @@ onBeforeUnmount(() => request?.abort());
               class="py-16"
               icon="i-lucide-search"
               :title="`No matching ${sectionDetails.label.toLowerCase()}`"
-              :description="search.trim() ? `Nothing matches “${search.trim()}”.` : 'Nothing matches this filter.'"
               :actions="[{ label: 'Clear filters', color: 'neutral', variant: 'outline', onClick: clearRecordFilters }]"
              />
             <section v-else class="overflow-x-auto rounded-lg border border-default" :aria-label="sectionDetails.label">
@@ -520,12 +510,20 @@ onBeforeUnmount(() => request?.abort());
           :docs="emptyDocs"
         />
         <ConsoleEmpty
+          v-else-if="!entries.length && !loading"
+          variant="naked"
+          class="flex-1 py-16"
+          :icon="sectionDetails.icon"
+          :title="`No ${sectionDetails.label} yet`"
+          description="Define one in the project, then reload the Console."
+         />
+        <ConsoleEmpty
           v-else-if="!selectedDefinition"
           variant="naked"
           class="flex-1 py-16"
           :icon="sectionDetails.icon"
           title="No definition selected"
-          :description="entries.length ? 'Choose one from the sidebar to see its metadata.' : 'Nothing to show yet.'"
+          description="Choose one from the sidebar to see its metadata."
          />
         <ConsoleWorkspaceBrowser
           v-else-if="workspaceBrowser && workspaceFilesBase"
