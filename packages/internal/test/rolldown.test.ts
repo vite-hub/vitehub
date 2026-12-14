@@ -655,6 +655,22 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     expect(await readFile(outfile, "utf8")).not.toContain("config-only")
   })
 
+  it("does not resolve a relative raw alias beside an unrelated absolute entry", async () => {
+    const rootDir = await createTempDir()
+    const entry = resolve(rootDir, "entry.mjs")
+    const outfile = resolve(rootDir, "output.mjs")
+    const replacement = resolve(rootDir, "replacement.mjs")
+    await writeFile(entry, 'export { default } from "./theme.css?raw"\n')
+    await writeFile(replacement, 'export default "custom theme"\n')
+    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
+    await bundleEsmEntry(entry, outfile, {
+      alias: { "./theme.css?raw": replacement },
+      platform: "node",
+    })
+
+    expect((await import(pathToFileURL(outfile).href)).default).toBe("custom theme")
+  })
+
   it("does not probe a synthetic package prefix for unrelated absolute imports", async () => {
     const rootDir = await createTempDir()
     const entry = resolve(rootDir, "entry.mjs")
