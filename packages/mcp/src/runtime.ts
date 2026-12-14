@@ -53,29 +53,35 @@ function isContentBlock(value: unknown): value is McpContentBlock {
   return isRecord(value) && typeof value.type === "string"
 }
 
+function hasResultContent(value: unknown): value is Record<string, unknown> & Pick<McpToolResult, "content"> {
+  return isRecord(value) && Array.isArray(value.content) && value.content.every(isContentBlock)
+}
+
+function contentResult(value: Record<string, unknown> & Pick<McpToolResult, "content">): McpToolResult {
+  return {
+    content: value.content,
+    ...(isRecord(value.structuredContent) ? { structuredContent: value.structuredContent } : {}),
+    isError: value.isError === true,
+    ...(isRecord(value._meta) ? { _meta: value._meta } : {}),
+  }
+}
+
 /** The MCP result of a handler's return value. */
 export function toMcpToolResult(value: unknown): McpToolResult {
   if (typeof value === "string") return { content: [{ type: "text", text: value }], isError: false }
-  if (isRecord(value) && Array.isArray(value.content) && value.content.every(isContentBlock)) {
-    return {
-      content: value.content,
-      ...(isRecord(value.structuredContent) ? { structuredContent: value.structuredContent } : {}),
-      isError: value.isError === true,
-      ...(isRecord(value._meta) ? { _meta: value._meta } : {}),
-    }
-  }
+  if (hasResultContent(value)) return contentResult(value)
   return { content: [{ type: "text", text: JSON.stringify(value ?? null) }], ...(isRecord(value) ? { structuredContent: value } : {}), isError: false }
 }
 
 async function checkedToolResult(name: string, output: McpToolInput, value: unknown): Promise<McpToolResult> {
-  const result = toMcpToolResult(value)
-  if (result.isError) return result
-  const checked = await output["~standard"].validate(result.structuredContent)
+  const envelope = hasResultContent(value) ? value : undefined
+  if (envelope?.isError === true) return contentResult(envelope)
+  const checked = await output["~standard"].validate(envelope ? envelope.structuredContent : value)
   if (checked.issues) throw mcpErrorDiagnostics.MCP_TOOL_OUTPUT_INVALID({ message: `The result of ${name} does not match its output schema: ${issueLines(checked.issues)}` })
   if (!isRecord(checked.value)) throw mcpErrorDiagnostics.MCP_TOOL_OUTPUT_INVALID({ message: `The result of ${name} is not an object after its output schema.` })
   const structuredContent = checked.value
-  const hasContent = isRecord(value) && Array.isArray(value.content)
-  return { ...result, content: hasContent ? result.content : [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent }
+  if (envelope) return { ...contentResult(envelope), structuredContent }
+  return { content: [{ type: "text", text: JSON.stringify(structuredContent) }], isError: false, structuredContent }
 }
 
 function toolError(text: string): McpToolResult {
@@ -401,6 +407,7 @@ interface McpServeAs {
  */
 export function createMcpHandler(options: McpHandlerOptions): McpHandler {
   const optional = Boolean(options.verify && options.optional)
+  const publicOnly = options.route === options.publicRoute
   if (!options.publicRoute && !optional) {
     const named = Object.entries(options.tools).filter(([, definition]) => definition.access !== undefined).map(([name]) => name)
     if (named.length) {
@@ -454,8 +461,8 @@ export function createMcpHandler(options: McpHandlerOptions): McpHandler {
       })(),
       ...(optional && !inProcess ? { refuse: (tool: string, definition: McpToolDefinition) => refusal(request, options.route, signedIn, tool, definition) } : {}),
     }
-    const visible = <T extends { definition: { access?: "public" } }>(entries: T[]) => anonymous ? entries.filter(entry => entry.definition.access === "public") : entries
-    const servedTools = (entries: typeof tools) => (inProcess ? visible(entries) : entries).map(tool => toMcpTool(tool.listed, tool.definition, scope))
+    const visible = <T extends { definition: { access?: "public" } }>(entries: T[]) => anonymous || publicOnly ? entries.filter(entry => entry.definition.access === "public") : entries
+    const servedTools = (entries: typeof tools) => (inProcess || publicOnly ? visible(entries) : entries).map(tool => toMcpTool(tool.listed, tool.definition, scope))
     const resolveTools = hooks?.resolveTools?.bind(hooks)
     const requestTools: McpToolsResolver | ReturnType<typeof servedTools> = resolveTools
       ? async (method) => {

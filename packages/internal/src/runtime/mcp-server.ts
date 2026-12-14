@@ -440,12 +440,20 @@ function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, 
     }
   }
   async function result(value: McpJsonRpcResult): Promise<Response> {
+    let response: Response
+    try {
+      response = await reply(id, value, acceptEncoding)
+    }
+    catch (cause) {
+      return await failed(cause)
+    }
     await seen({ result: value })
-    return await reply(id, value, acceptEncoding)
+    return response
   }
   async function error(code: number, message: string, status = 200, data?: unknown): Promise<Response> {
+    const response = rpcError(id, code, message, status, data)
     await seen({ error: { code, message } })
-    return rpcError(id, code, message, status, data)
+    return response
   }
   async function failed(cause: unknown): Promise<Response> {
     const rpcCode = mcpMethodRpcCode(cause)
@@ -624,20 +632,19 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
     }
   }
   const open = stream
+  async function sendFinal(outcome: McpOutcome): Promise<void> {
+    if (finished) return
+    const message = JSON.stringify({ jsonrpc: "2.0", id, ...outcome })
+    await out.seen(outcome)
+    if (!finished) open.send(message)
+  }
   void (async () => {
     try {
-      const value = await result
-      if (!finished) {
-        await out.seen({ result: value })
-        open.send(JSON.stringify({ jsonrpc: "2.0", id, result: value }))
-      }
+      await sendFinal({ result: await result })
     }
     catch (error) {
       console.error("[vitehub] MCP request failed:", error)
-      if (!finished) {
-        await out.seen({ error: { code: -32603, message: "The request failed on the server." } })
-        open.send(JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32603, message: "The request failed on the server." } }))
-      }
+      await sendFinal({ error: { code: -32603, message: "The request failed on the server." } })
     }
     finally {
       finish()
@@ -680,11 +687,12 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   if (!("method" in message) && ("result" in message || "error" in message)) return answerElicitation(request, server, id, message)
   const method = message.method
   if (typeof method !== "string" || !method) return rpcError(id, -32600, "A request needs a method, such as tools/list.", 400)
+  const params = record(message.params) ?? {}
+  const out = answerer(id, request.headers.get("accept-encoding"), method, params, id === null ? undefined : server.observe)
   const version = request.headers.get("mcp-protocol-version")
   if (method !== "initialize" && version !== null && !mcpProtocolVersions.includes(version)) {
-    return rpcError(id, -32600, `Unsupported MCP-Protocol-Version ${JSON.stringify(version)}. This server speaks ${mcpProtocolVersions.join(", ")}.`, 400)
+    return await out.error(-32600, `Unsupported MCP-Protocol-Version ${JSON.stringify(version)}. This server speaks ${mcpProtocolVersions.join(", ")}.`, 400)
   }
-  const params = record(message.params) ?? {}
   if (!("id" in message)) {
     if (method === "notifications/cancelled") {
       const session = request.headers.get("mcp-session-id")
@@ -695,7 +703,6 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     }
     return new Response(null, { headers, status: 202 })
   }
-  const out = answerer(id, request.headers.get("accept-encoding"), method, params, server.observe)
   let tools: readonly McpTool[] = []
   if (typeof server.tools !== "function") tools = server.tools
   else if (method === "tools/list" || method === "tools/call") {

@@ -93,7 +93,10 @@ export interface McpToolHandlerContext extends McpToolContext {
  */
 export type McpToolReturn<TOutput extends McpToolInput | undefined>
   = TOutput extends McpToolInput
-    ? StandardSchemaV1.InferInput<TOutput> | { content: McpContentBlock[], structuredContent?: StandardSchemaV1.InferInput<TOutput>, isError?: boolean, _meta?: McpMeta }
+    ? StandardSchemaV1.InferInput<TOutput> | ({ content: McpContentBlock[], _meta?: McpMeta } & (
+      | { structuredContent: StandardSchemaV1.InferInput<TOutput>, isError?: boolean }
+      | { structuredContent?: Record<string, unknown>, isError: true }
+    ))
     : unknown
 
 /** One tool of the app MCP server, the default export of a file in `server/mcp/tools/`. The file name is the tool name. */
@@ -107,8 +110,8 @@ export interface McpToolDefinition<TInput extends McpToolInput | undefined = Mcp
   /**
    * The shape of the result. `tools/list` shows its JSON Schema as `outputSchema`. The server checks the object that the
    * handler returns, or the `structuredContent` of a `{ content }` result, and sends the value that the schema outputs as
-   * `structuredContent`, with the same JSON as the text. A value that does not match is a server bug: the server logs it
-   * and the Agent reads that the tool failed. A result with `isError: true` is not checked.
+   * `structuredContent`, and uses the same JSON as text for a raw result. A value that does not match is a server bug:
+   * the server logs it and the Agent reads that the tool failed. A result with `isError: true` is not checked.
    */
   output?: TOutput
   annotations?: McpToolAnnotations
@@ -204,7 +207,7 @@ export interface McpToolCall<TCaller = McpCaller> {
 export type McpRequest<TCaller = McpCaller> = {
   /** The H3 event of the MCP request. */
   event: H3Event
-  /** The caller that this request already resolved. `undefined` when `resolveCaller` did not run, such as for `initialize`, or threw. */
+  /** The signed-in caller, or, with `resolveCaller`, its result for this request. If the configured hook did not run or threw, this is `undefined`. */
   caller: TCaller | undefined
   /** The JSON-RPC method, such as `tools/call`. */
   method: string

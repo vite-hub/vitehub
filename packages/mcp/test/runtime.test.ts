@@ -508,6 +508,20 @@ describe("tool output schemas", () => {
     expect(body.result).toEqual({ content: [{ text: "{\"sum\":5,\"label\":\"OK\"}", type: "text" }], isError: false, structuredContent: { label: "OK", sum: 5 } })
   })
 
+  it("transforms raw results before serializing them", async () => {
+    const output = z.object({ count: z.bigint().transform(value => value.toString()).pipe(z.string()) })
+    const typed = defineMcpTool({ description: "Count.", output, handler: () => ({ count: 5n }) })
+    const { body } = await call({ typed })
+    expect(body.result).toEqual({ content: [{ text: '{"count":"5"}', type: "text" }], isError: false, structuredContent: { count: "5" } })
+  })
+
+  it("uses transformed JSON text when a raw object has a content array", async () => {
+    const output = z.object({ content: z.array(z.string().transform(value => value.toUpperCase())) })
+    const typed = defineMcpTool({ description: "Labels.", output, handler: () => ({ content: ["ok"] }) })
+    const { body } = await call({ typed })
+    expect(body.result).toEqual({ content: [{ text: '{"content":["OK"]}', type: "text" }], isError: false, structuredContent: { content: ["OK"] } })
+  })
+
   it("checks the structured content of a result with content blocks", async () => {
     const { body } = await call(typed(() => ({ content: [{ text: "Five", type: "text" }], structuredContent: { label: "ok", sum: 5 } })))
     expect(body.result).toEqual({ content: [{ text: "Five", type: "text" }], isError: false, structuredContent: { label: "OK", sum: 5 } })
@@ -531,6 +545,29 @@ describe("tool output schemas", () => {
 
 describe("onRequest", () => {
   const seen = () => vi.fn<NonNullable<McpHooks<unknown>["onRequest"]>>()
+
+  it("sees only the JSON-RPC error when a resource reply cannot be serialized", async () => {
+    const onRequest = seen()
+    const uri = "docs://fixture"
+    const fixture = {
+      uri,
+      handler: () => ({ contents: [{ uri, text: "Fixture", _meta: { value: 1n } }] }),
+    } satisfies McpResourceDefinition
+    const { body } = await rpc({ hooks: { onRequest }, resources: { fixture } }, "resources/read", { uri })
+    expect(body.error).toMatchObject({ code: -32603 })
+    expect(onRequest.mock.calls.map(([request]) => request.error)).toEqual([body.error])
+  })
+
+  it("sees an ID-bearing request rejected for its protocol version", async () => {
+    const onRequest = seen()
+    const params = { example: true }
+    const headers = { "mcp-protocol-version": "unsupported" }
+    const { body, response } = await rpc({ hooks: { onRequest } }, "ping", params, headers)
+    expect(response.status).toBe(400)
+    expect(body.error).toMatchObject({ code: -32600 })
+    expect(onRequest).toHaveBeenCalledTimes(1)
+    expect(onRequest.mock.calls[0]?.[0]).toMatchObject({ method: "ping", params, error: body.error })
+  })
 
   it("sees initialize with its params and result, and no caller", async () => {
     const onRequest = seen()
@@ -652,6 +689,17 @@ describe("resolveTools", () => {
     expect(listed.body.result.tools).toEqual([expect.objectContaining({ name: "search" })])
     const called = await rpc({ hooks: { resolveTools }, tools, verify }, "tools/call", { name: "admin" })
     expect(called.body.error).toMatchObject({ code: -32602, message: expect.stringMatching(/^Unknown tool: admin/) })
+  })
+
+  it("serves only public resolved tools on the separate public route", async () => {
+    const info = defineMcpTool({ access: "public", description: "Info.", handler: () => "info" })
+    const preview = defineMcpTool({ description: "Preview.", handler: () => "preview" })
+    const resolveTools = () => ({ info, preview })
+    const options = { hooks: { resolveTools }, publicRoute: "/mcp/public", route: "/mcp/public", tools: { info } }
+    const listed = await rpc(options, "tools/list")
+    expect(listed.body.result.tools).toEqual([expect.objectContaining({ name: "info" })])
+    const called = await rpc(options, "tools/call", { name: "preview" })
+    expect(called.body.error).toMatchObject({ code: -32602 })
   })
 
   it("replaces an input schema for the request, and the call checks the new schema", async () => {
