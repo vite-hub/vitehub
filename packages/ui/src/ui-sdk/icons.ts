@@ -3,7 +3,6 @@ import type { IconShapes } from "../internal/icon-shapes.ts";
 
 export const uiSdkIcons: Readonly<Record<string, IconShapes>> = {
   "i-lucide-arrow-left": [["path",{"d":"m12 19l-7-7l7-7m7 7H5"}]],
-  "i-lucide-arrow-up": [["path",{"d":"m5 12l7-7l7 7m-7 7V5"}]],
   "i-lucide-bold": [["path",{"d":"M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8"}]],
   "i-lucide-check": [["path",{"d":"M20 6L9 17l-5-5"}]],
   "i-lucide-chevron-down": [["path",{"d":"m6 9l6 6l6-6"}]],
@@ -31,7 +30,6 @@ export const uiSdkIcons: Readonly<Record<string, IconShapes>> = {
   "i-lucide-panel-left": [["rect",{"width":"18","height":"18","x":"3","y":"3","rx":"2"}],["path",{"d":"M9 3v18"}]],
   "i-lucide-pencil": [["path",{"d":"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zM15 5l4 4"}]],
   "i-lucide-play": [["path",{"d":"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"}]],
-  "i-lucide-plus": [["path",{"d":"M5 12h14m-7-7v14"}]],
   "i-lucide-quote": [["path",{"d":"M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2a1 1 0 0 1 1 1v1a2 2 0 0 1-2 2a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1a6 6 0 0 0 6-6V5a2 2 0 0 0-2-2zM5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2a1 1 0 0 1 1 1v1a2 2 0 0 1-2 2a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1a6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"}]],
   "i-lucide-refresh-cw": [["path",{"d":"M3 12a9 9 0 0 1 9-9a9.75 9.75 0 0 1 6.74 2.74L21 8"}],["path",{"d":"M21 3v5h-5m5 4a9 9 0 0 1-9 9a9.75 9.75 0 0 1-6.74-2.74L3 16"}],["path",{"d":"M8 16H3v5"}]],
   "i-lucide-rotate-ccw": [["path",{"d":"M3 12a9 9 0 1 0 9-9a9.75 9.75 0 0 0-6.74 2.74L3 8"}],["path",{"d":"M3 3v5h5"}]],

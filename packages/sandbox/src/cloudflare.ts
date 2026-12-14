@@ -1,3 +1,4 @@
+import * as v from "valibot";
 import { listCommandFiles } from "./internal/file-listing.ts";
 import type { SandboxRuntime } from "./index.ts";
 import type { ExecutionAuthority } from "@vite-hub/runtime";
@@ -420,10 +421,10 @@ function exitedProcessLogs(logs: Promise<{ stderr: string; stdout: string }>) {
   };
 }
 
-interface CloudflareLogEvent {
-  data?: string;
-  type: string;
-}
+const cloudflareLogEventSchema = v.object({
+  data: v.optional(v.string()),
+  type: v.string(),
+});
 
 function processLogStreams(logs: Promise<ReadableStream<Uint8Array>>) {
   const bufferLimit = 1024 * 1024;
@@ -475,7 +476,8 @@ function processLogStreams(logs: Promise<ReadableStream<Uint8Array>>) {
             .map(line => line.slice(5).replace(/^ /, ""))
             .join("\n");
           if (!data) continue;
-          const log = JSON.parse(data) as CloudflareLogEvent;
+          const raw: unknown = JSON.parse(data);
+          const log = v.parse(cloudflareLogEventSchema, raw);
           if (log.type === "stdout" || log.type === "stderr") forward(log.type, log.data ?? "");
           else if (log.type === "exit") return;
           else if (log.type === "error")

@@ -363,6 +363,7 @@ const router = createRouter({
 
 const loadSections = createConsoleSectionLoader(sectionsBase);
 
+const ConsoleAppPage = () => import("../components/console-app-page.vue");
 const ConsoleDocuments = () => import("../components/console-documents.vue");
 
 const contributedRoutes = new Map();
@@ -392,7 +393,8 @@ function addContributedRoutes(navigation) {
       });
       continue;
     }
-    if (details.view.kind === "document-editor") {
+    const app = details.view.kind === "console-app";
+    if (app || details.view.kind === "document-editor") {
       const props = {
         agentsBase: "/_vitehub/api/agents",
         definitionsBase: "/_vitehub/api/definitions",
@@ -407,13 +409,13 @@ function addContributedRoutes(navigation) {
           addRoute({ name: route.name, path: route.path, redirect: route.redirect });
           continue;
         }
-        const page = details.pages?.find(entry => entry.id === route.page);
+        const page = details.pages?.find(entry => app && !route.page ? entry.index : entry.id === route.page);
         addRoute({
-          component: ConsoleDocuments,
+          component: app ? ConsoleAppPage : ConsoleDocuments,
           name: route.name,
           path: route.path,
           meta: { consolePage: route.page, consoleSection: section, title: `${page ? `${page.label} · ` : ""}${details.label} · ViteHub Console` },
-          props,
+          props: app ? { section, entry: page?.id ?? section, title: page?.label ?? details.label, sectionsBase } : props,
         });
       }
       continue;

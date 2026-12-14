@@ -1,7 +1,7 @@
-import { readFile, realpath, stat } from "node:fs/promises"
-import { dirname, join, relative, resolve } from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { dirname, relative } from "node:path"
+import { fileURLToPath } from "node:url"
 
+import { findPackage, findPluginVuePackage, importPackage } from "@vite-hub/internal/host-packages"
 import { isRecord } from "@vite-hub/internal/object"
 import { isPathInside } from "@vite-hub/internal/paths"
 
@@ -26,35 +26,6 @@ const hostPluginOptionKeys = ["compiler", "customElement", "exclude", "features"
 export const emailTemplateFileName = (name: string): string => encodeURIComponent(name).replaceAll("~", "%7E").replaceAll("%", "~").replace(/^\.\./, "~2E.")
 
 export const isVueEmailTemplate = (template: EmailTemplate): boolean => template.file.endsWith(".vue")
-
-async function findPackage(from: string, name: string): Promise<string | undefined> {
-  let directory = await realpath(from).catch(() => from)
-  while (true) {
-    const manifest = join(directory, "node_modules", name, "package.json")
-    if (await stat(manifest).then(entry => entry.isFile(), () => false)) return await realpath(manifest)
-    const parent = dirname(directory)
-    if (parent === directory) return
-    directory = parent
-  }
-}
-
-async function importPackage(packageJson: string): Promise<Record<string, unknown>> {
-  const manifest: unknown = JSON.parse(await readFile(packageJson, "utf8"))
-  const root = isRecord(manifest) && isRecord(manifest.exports) ? manifest.exports["."] : undefined
-  const conditions = isRecord(root) && isRecord(root.import) ? root.import : root
-  const entry = typeof conditions === "string" ? conditions : isRecord(conditions) && typeof conditions.default === "string" ? conditions.default : undefined
-  if (!entry) return {}
-  const module: unknown = await import(pathToFileURL(resolve(dirname(packageJson), entry)).href)
-  return isRecord(module) ? module : {}
-}
-
-async function findPluginVuePackage(projectRoot: string): Promise<string | undefined> {
-  const direct = await findPackage(projectRoot, "@vitejs/plugin-vue")
-  if (direct) return direct
-  const nuxt = await findPackage(projectRoot, "nuxt")
-  const viteBuilder = nuxt && await findPackage(dirname(nuxt), "@nuxt/vite-builder")
-  return viteBuilder && await findPackage(dirname(viteBuilder), "@vitejs/plugin-vue")
-}
 
 function resolveVueRenderImport(): string {
   const extension = import.meta.url.endsWith(".ts") ? "ts" : "js"

@@ -5,11 +5,22 @@ import { consoleProject } from "../client/project";
 import { requestConsoleOperation } from "../client/request";
 import ConsoleState from "./console-state.vue";
 
-const props = defineProps<{ entry: string; section: string; items: Record<string, unknown>[]; query: string }>();
+const props = defineProps<{ entry: string; section: string; items?: Record<string, unknown>[]; query?: string }>();
 const viewer = Vue.shallowRef<Vue.Component>();
 const failed = Vue.ref(false);
 const controller = new AbortController();
 const style = document.createElement("style");
+const project = consoleProject();
+
+if (!props.items) {
+  Vue.provide(Symbol.for("vitehub.console.app"), {
+    async call(operation: string, input: Record<string, unknown> = {}) {
+      if (project !== consoleProject()) controller.abort();
+      controller.signal.throwIfAborted();
+      return requestConsoleOperation(operation, input, { signal: controller.signal });
+    },
+  });
+}
 
 Vue.onBeforeUnmount(() => {
   controller.abort();
@@ -24,7 +35,6 @@ Vue.onErrorCaptured(() => {
 async function load() {
   failed.value = false;
   viewer.value = undefined;
-  const project = consoleProject();
   const { entry, section } = props;
   const { signal } = controller;
   try {
@@ -62,6 +72,10 @@ void load();
 
 <template>
   <ConsoleState v-if="failed" title="Couldn't load this view" :actions="[{ label: 'Try again', onClick: load }]" />
-  <component v-else-if="viewer" :is="viewer" :items="items" :query="query" />
+  <component v-else-if="viewer && items" :is="viewer" :items="items" :query="query" />
+  <Suspense v-else-if="viewer">
+    <component :is="viewer" />
+    <template #fallback><p role="status" class="text-sm text-muted">Loading page…</p></template>
+  </Suspense>
   <p v-else role="status" class="text-sm text-muted">Loading view…</p>
 </template>

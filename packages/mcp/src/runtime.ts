@@ -74,7 +74,7 @@ export function toMcpToolResult(value: unknown): McpToolResult {
 }
 
 async function checkedToolResult(name: string, output: McpToolInput, value: unknown): Promise<McpToolResult> {
-  const envelope = hasResultContent(value) ? value : undefined
+  const envelope = hasResultContent(value) && (Object.hasOwn(value, "structuredContent") || value.isError === true) ? value : undefined
   if (envelope?.isError === true) return contentResult(envelope)
   const checked = await output["~standard"].validate(envelope ? envelope.structuredContent : value)
   if (checked.issues) throw mcpErrorDiagnostics.MCP_TOOL_OUTPUT_INVALID({ message: `The result of ${name} does not match its output schema: ${issueLines(checked.issues)}` })

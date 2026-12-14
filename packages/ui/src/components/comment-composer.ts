@@ -3,6 +3,7 @@ import type { FileUIPart } from "ai";
 import {
   computed,
   defineComponent,
+  Fragment,
   h,
   nextTick,
   onBeforeUnmount,
@@ -63,6 +64,8 @@ export interface CommentMentionEmptyScope {
 export type CommentComposerSlots = {
   /** Above the text field, such as a field for a suggested change. */
   extra?: () => VNode[];
+  /** Actions after the send button, such as a close button. */
+  actions?: () => VNode[];
   /** One person of the mention menu. */
   "mention-item"?: (scope: CommentMentionItemScope) => VNode[];
   /** The line of the mention menu when it has no one to show. */
@@ -119,6 +122,16 @@ export const CommentComposer = defineComponent({
     // SAFETY: Vue's runtime constructor cannot express this string literal union.
     variant: { default: "comment", type: String as PropType<CommentComposerVariant> },
     placeholder: { type: String },
+    label: { type: String },
+    maxlength: { type: Number },
+    attachLabel: { type: String },
+    submitLabel: { type: String },
+    submitTitle: { type: String },
+    /** Open an attached picture in the parent's viewer. */
+    // SAFETY: Vue checks the function and the image stack supplies the thumbnail and file name.
+    previewImage: { type: Function as PropType<(image: HTMLImageElement, name: string) => void> },
+    /** Leave Escape to the parent after the mention menu closes. */
+    bubbleEscape: Boolean,
     /** A send is running. The box keeps its text and cannot send again. */
     busy: { default: false, type: Boolean },
     /** Why the last send failed. */
@@ -241,16 +254,24 @@ export const CommentComposer = defineComponent({
       return props.people.length > 0 ? async () => props.people : undefined;
     };
     const self = () => props.user?.id ?? comments?.user.value?.id;
-    const textarea = () => root.value?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
+    const textarea = () => root.value?.querySelector<HTMLTextAreaElement>("[data-slot=prompt-input-textarea]") ?? null;
     const hasText = () => props.modelValue.trim().length > 0;
     const hasContent = () => hasText() || files.value.length > 0;
-    const focus = () => textarea()?.focus();
+    const focus = (options?: FocusOptions) => textarea()?.focus(options);
 
     const multiline = ref(false);
+    const attachButton = () => root.value?.querySelector<HTMLButtonElement>("[data-slot=prompt-input-attach]");
+    watch(multiline, async () => {
+      const previous = attachButton();
+      if (!previous || !previous.matches(":focus")) return;
+      await nextTick();
+      const { activeElement, body } = previous.ownerDocument;
+      if (!previous.isConnected && (activeElement === body || activeElement === previous)) attachButton()?.focus({ preventScroll: true });
+    });
     let buttonsWidth = 0;
     function measureLines() {
       const field = textarea();
-      const group = field?.parentElement;
+      const group = field?.closest<HTMLElement>("[data-slot=prompt-input-group]");
       if (props.layout !== "row" || !field || !group || !props.modelValue) {
         multiline.value = false;
         return;
@@ -287,7 +308,7 @@ export const CommentComposer = defineComponent({
     };
     onMounted(() => {
       root.value?.addEventListener(shakeEventName, onShake);
-      const group = textarea()?.parentElement;
+      const group = textarea()?.closest("[data-slot=prompt-input-group]");
       if (group) lines?.observe(group);
       measureLines();
       if (props.autofocus) void nextTick(focus);
@@ -427,7 +448,7 @@ export const CommentComposer = defineComponent({
         choose(open.items[open.index]!);
         return;
       }
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || (!open && props.bubbleEscape)) return;
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat) return;
@@ -479,6 +500,7 @@ export const CommentComposer = defineComponent({
           images,
           onRemove: (key: string) => remove(list.findIndex((file) => file.url === key)),
           origin: takeOrigin,
+          previewImage: props.previewImage,
         }),
         others.length > 0
           ? h(AttachmentGroup, { "data-slot": "prompt-input-attachments" }, () =>
@@ -495,6 +517,11 @@ export const CommentComposer = defineComponent({
           : null,
       ];
     };
+
+    const field = () => h(PromptInputTextarea, { maxlength: props.maxlength });
+    const attach = () => attachmentsOn.value
+      ? h(PromptInputAttach, { disabled: props.busy, label: props.attachLabel, variant: props.layout === "row" ? "ghost" : "outline" }, () => h(ViteHubIcon, { name: icons.value.plus }))
+      : null;
 
     return () =>
       h(
@@ -550,7 +577,7 @@ export const CommentComposer = defineComponent({
             slots.extra ? h("div", { "data-slot": "comment-composer-extra" }, slots.extra()) : null,
             h(PromptInput, {
               accept: props.accept,
-              "aria-label": labels[props.variant],
+              "aria-label": props.label ?? labels[props.variant],
               files: fileParts.value,
               readonly: props.busy,
               filterFiles: (list: readonly File[]) => {
@@ -559,18 +586,19 @@ export const CommentComposer = defineComponent({
               },
               modelValue: props.modelValue,
               placeholder: props.placeholder ?? placeholders[props.variant],
-              submitLabel: sendLabels[props.variant],
+              submitLabel: props.submitLabel ?? sendLabels[props.variant],
               onSubmit: submit,
               "onUpdate:files": (next: readonly FileUIPart[]) => setFiles(files.value.filter((file) => next.includes(partOf(file)))),
               "onUpdate:modelValue": (value: string) => emit("update:modelValue", value),
             }, () => [
               attachmentsOn.value ? fileList({ files: fileParts.value, remove: removeFile }) : null,
-              h(PromptInputTextarea),
+              props.layout === "box" ? field() : null,
               h(PromptInputToolbar, () => [
-                attachmentsOn.value
-                  ? h(PromptInputAttach, { disabled: props.busy, variant: props.layout === "row" ? "ghost" : "outline" }, () => h(ViteHubIcon, { name: icons.value.plus }))
-                  : null,
-                h(PromptInputSubmit, null, () => h(ViteHubIcon, { name: icons.value.arrowUp })),
+                h(Fragment, multiline.value ? [] : [attach()]),
+                props.layout === "row" ? field() : null,
+                h(Fragment, multiline.value ? [attach()] : []),
+                h(PromptInputSubmit, { title: props.submitTitle }, () => h(ViteHubIcon, { name: icons.value.arrowUp })),
+                slots.actions?.(),
               ]),
             ]),
             menu.value && menu.value.items.length === 0

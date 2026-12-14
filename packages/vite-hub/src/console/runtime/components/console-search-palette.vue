@@ -389,7 +389,7 @@ function documentSectionItems(section: ConsoleSectionId): ConsoleCommand[] {
       label: page.label,
       suffix: details.label,
       onSelect: (event: Event) => void openLocation(page.index
-        ? { name: resolveConsoleRouteName(route.name, consoleSectionRouteName(section)), params: { collection: "", document: [] }, query: {} }
+        ? { name: resolveConsoleRouteName(route.name, consoleSectionRouteName(section)), params: page.view.kind === "console-app" ? {} : { collection: "", document: [] }, query: {} }
         : { name: resolveConsoleRouteName(route.name, consoleSectionPageRouteName(section, page.id)), query: {} }, event),
     })),
     ...(entry?.collections ?? []).map(collection => ({

@@ -490,6 +490,15 @@ describe("tool output schemas", () => {
     expect(body.result).toEqual({ content: [{ text: '{"content":["OK"]}', type: "text" }], isError: false, structuredContent: { content: ["OK"] } })
   })
 
+  it("keeps a raw content field even when it looks like MCP content blocks", async () => {
+    const output = z.object({ content: z.array(z.object({ type: z.string() })) })
+    for (const content of [[], [{ type: "summary" }]]) {
+      const typed = defineMcpTool({ description: "Summaries.", output, handler: () => ({ content }) })
+      const { body } = await call({ typed })
+      expect(body.result).toEqual({ content: [{ text: JSON.stringify({ content }), type: "text" }], isError: false, structuredContent: { content } })
+    }
+  })
+
   it("checks the structured content of a result with content blocks", async () => {
     const { body } = await call(typed(() => ({ content: [{ text: "Five", type: "text" }], structuredContent: { label: "ok", sum: 5 } })))
     expect(body.result).toEqual({ content: [{ text: "Five", type: "text" }], isError: false, structuredContent: { label: "OK", sum: 5 } })

@@ -14,6 +14,10 @@ export const consoleBootErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
 const incompatibleConsole = withFix("Update `vite-hub` in the app to the version of the Console and deploy the app again, so its Console route answers in the shape that the Console reads.")
 
 export const consoleClientErrorDefinitions = {
+  VITE_HUB_CONSOLE_APP_CONTEXT_MISSING: {
+    why: "The Console did not mount this Vue page, or the call is outside Vue setup.",
+    fix: "Call `useConsole()` in Vue setup in a page under the project's `console/` folder or in one of its child components.",
+  },
   VITE_HUB_CONSOLE_AUTH_PLUGIN_MISSING: {
     why: "This page needs a Better Auth plugin that the app has not enabled.",
     fix: "Open an Auth page that the Console lists, or add the Better Auth plugin of this page to the auth configuration of the app and deploy again.",
