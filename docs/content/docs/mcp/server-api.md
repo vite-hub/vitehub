@@ -96,7 +96,7 @@ export default defineMcpTool({
 })
 ```
 
-The Agent reads the message as a tool error with `isError: true`, and the server does not log it. `onToolCall` still gets the error as `error`, with its `cause`. Do not put secrets or internal details in the message: the Agent and the person read it. A result that does not match `output` stays hidden.
+The Agent reads the handler's message as a tool error with `isError: true`, and the server does not log it. `onToolCall` still gets the handler's error as `error`, with its `cause`. This behavior applies to errors from the handler, not input or output validation. Do not put secrets or internal details in the message: the Agent and the person read it. A result that does not match `output` stays hidden.
 
 ## Ask the person for values
 

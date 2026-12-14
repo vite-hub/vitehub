@@ -482,6 +482,31 @@ describe("McpToolError", () => {
     expect(body.result).toEqual({ content: [{ text: "The export is still running.", type: "text" }], isError: true })
   })
 
+  it.each(["input", "output"] as const)("masks McpToolError thrown by the %s schema", async (phase) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const thrown = new McpToolError("Internal validation details.")
+      const schema = z.object({ label: z.string().transform(() => { throw thrown }) })
+      const handler = vi.fn(() => ({ label: "Report" }))
+      const onToolCall = vi.fn()
+      const broken = defineMcpTool({ description: "Broken.", input: phase === "input" ? schema : undefined, output: phase === "output" ? schema : undefined, handler })
+      const { body } = await rpc({ hooks: { onToolCall }, tools: { broken } }, "tools/call", { arguments: { label: "Report" }, name: "broken" })
+      expect(body.result).toEqual({ content: [{ text: "broken failed on the server.", type: "text" }], isError: true })
+      expect(log).toHaveBeenCalledWith(expect.any(String), thrown)
+      if (phase === "input") {
+        expect(handler).not.toHaveBeenCalled()
+        expect(onToolCall).not.toHaveBeenCalled()
+      }
+      else {
+        expect(handler).toHaveBeenCalledOnce()
+        expect(onToolCall).toHaveBeenCalledWith(expect.objectContaining({ error: thrown }))
+      }
+    }
+    finally {
+      log.mockRestore()
+    }
+  })
+
   it("still masks a plain error", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {})
     const tools = { broken: defineMcpTool({ description: "Broken.", handler: () => { throw new Error("database password is wrong") } }) }
