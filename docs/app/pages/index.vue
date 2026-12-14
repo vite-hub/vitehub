@@ -54,7 +54,7 @@ useSchemaOrg([
   <UMain class="bg-default text-default">
     <LandingHero />
     <LandingPrimitives />
-    <LandingAgentStory />
+    <LazyLandingAgentStory :hydrate-on-visible="{ rootMargin: '200px' }" />
     <LandingClosing />
   </UMain>
 </template>

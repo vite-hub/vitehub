@@ -16,8 +16,7 @@ export interface ConsoleProject {
   remote?: boolean
   /**
    * The section list that an owner or admin gave the member in this project of an `account` Console, such as
-   * `["kv", "mcp-client:read"]`. Not set: no limit. The Console server keeps sections of its own, such as the MCP
-   * client, so the page reads their access here and not from the app.
+   * `["kv", "logs:read"]`. Not set: no limit.
    */
   memberSections?: readonly string[]
 }

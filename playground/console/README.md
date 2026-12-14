@@ -47,7 +47,7 @@ The check uses installed Playwright Chromium, the real Console components, and i
 CONSOLE_TEST_URL=http://127.0.0.1:3087 node --test packages/vite-hub/test/console-icon.browser.mjs
 ```
 
-`packages/vite-hub/test/console-account-shots.browser.mjs <out-dir> [name]` draws the account screens (team settings, members, API keys, account settings) with synthetic data, at 1280px and 390px, light and dark. The playground has no account mode, so the script serves the account page and the account API from the browser, over the same Console components. Run it against the server above: `CONSOLE_TEST_URL=http://127.0.0.1:3087 node packages/vite-hub/test/console-account-shots.browser.mjs .cache/ui-shots/run`.
+`packages/vite-hub/test/console-account-shots.browser.mjs <out-dir> [name]` draws the account screens (team settings, members, API keys, account settings) with synthetic data, at 1280px and 390px, light and dark. The script serves these additional account pages and their API from the browser, over the same Console components. Run it against the server above: `CONSOLE_TEST_URL=http://127.0.0.1:3087 node packages/vite-hub/test/console-account-shots.browser.mjs .cache/ui-shots/run`.
 
 To prove that a change does not move pixels, such as a token rename, capture every Console route on the base and on your branch, and compare the captures:
 
@@ -88,7 +88,9 @@ cloudflared tunnel --url http://127.0.0.1:5173
 Quick Tunnel URLs are public and have no uptime guarantee. Keep playground data
 synthetic.
 
-The MCP client section sends its calls to `/mcp-client`, as it does on the Console server, and `mcp-client-fixture.ts` answers them. The fixture keeps its connections in the playground process. Northwind Ledger, the app's own `/mcp`, has Maxi and Lucía through OAuth, Lucía's API key, and Sam, who is signed out. `docs.example.com/mcp` needs no sign-in. Run `get_finances` with the `household` scope as Maxi and Lucía to compare their accounts. **Connect** with OAuth goes through the real callback page, and **Sign in as someone else** finishes as Sam. Restart the playground to reset the connections.
+Open <http://localhost:5173/_vitehub/mcp-client> for the account MCP client. The app playground stays at `/_vitehub/`. The account page sends its calls to `/api/mcp-client`, and `mcp-client-fixture.ts` answers them. Northwind Ledger (`http://localhost:5173/mcp`) has Maxi and Lucía through OAuth, Lucía's API key, and Sam, who is signed out. `https://docs.example.com/mcp` needs no sign-in. Run `get_finances` with the `household` scope as Maxi and Lucía to compare their accounts. **Connect** with OAuth goes through the real callback page, and **Sign in as someone else** finishes as Sam. Restart the playground to reset the connections.
+
+With the playground running and Playwright Chromium installed, run `pnpm --dir packages/vite-hub exec node --test test/console-mcp-client.browser.mjs` to check the callback and selected connection in the browser.
 
 Auth serves 1,048 synthetic users from `auth-fixture.ts`. It covers Users, profile details, Sessions, Organizations, and Agents, with a plan field, a computed project count, read-only roles, and the OAuth provider's grant revocation limit. Ban, unban, field edits, removal, and session revocation change only this in-memory fixture. Impersonate is on: start it from a non-admin user, and the playground root returns to the Console, where the Auth section shows the banner and **Stop impersonating**. Admins and the banned user show Better Auth's refusal. Restart the playground to reset it. The real Better Auth fixture is `packages/auth/test/console.test.ts`.
 

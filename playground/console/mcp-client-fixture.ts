@@ -87,7 +87,6 @@ function initial(origin: string): FixtureConnection[] {
     identity: { ...people[person], subject: `user_${person}` },
     label: people[person].name,
     person,
-    sameOrigin: true,
     server: servers.ledger,
     serverId: "ledger",
     session: { lucia: "b2d7e4a0", maxi: "9f3a1c58", sam: "e61d0f37" }[person],
@@ -98,9 +97,9 @@ function initial(origin: string): FixtureConnection[] {
   return [
     oauth("maxi", 2),
     oauth("lucia", 6),
-    { auth: "bearer", createdAt: new Date(Date.UTC(2026, 9, 29, 9, 8)).toISOString(), grant: { hint: "4f2a", refreshable: false, scopes: [] }, id: "mcp_lucia_key", label: "Lucía (API key)", person: "lucia", sameOrigin: true, server: servers.ledger, serverId: "ledger", session: "c71e0b52", status: "connected", url: ledger },
+    { auth: "bearer", createdAt: new Date(Date.UTC(2026, 9, 29, 9, 8)).toISOString(), grant: { hint: "4f2a", refreshable: false, scopes: [] }, id: "mcp_lucia_key", label: "Lucía (API key)", person: "lucia", server: servers.ledger, serverId: "ledger", session: "c71e0b52", status: "connected", url: ledger },
     { ...oauth("sam", 10), error: "The server rejected the grant. Sign in again.", grant: { issuer, refreshable: false, scopes: ["openid", "profile", "email"] }, session: undefined, status: "signed-out" },
-    { auth: "none", createdAt: new Date(Date.UTC(2026, 9, 29, 9, 14)).toISOString(), id: "mcp_docs", label: "docs.example.com/mcp", sameOrigin: false, server: servers.docs, serverId: "docs", session: "0d4c2e19", status: "connected", url: "https://docs.example.com/mcp" },
+    { auth: "none", createdAt: new Date(Date.UTC(2026, 9, 29, 9, 14)).toISOString(), id: "mcp_docs", label: "docs.example.com/mcp", server: servers.docs, serverId: "docs", session: "0d4c2e19", status: "connected", url: "https://docs.example.com/mcp" },
   ]
 }
 
@@ -155,13 +154,14 @@ export function mcpClientFixture(serverUrl: string, payload: { input?: Record<st
     const candidates: ConsoleMcpCandidate[] = [
       { authorizationServer: `${origin}/api/auth`, label: "Northwind Ledger", url: `${origin}/mcp` },
     ]
-    return { ok: true, value: { connections: all.map(describe), servers: candidates, sharedSession: false } }
+    return { ok: true, value: { connections: all.map(describe), servers: candidates } }
   }
   if (operation === "connect") {
-    const url = new URL(String(input.server ?? ""), origin).href
-    const serverId: keyof typeof servers | undefined = url === `${origin}/mcp` ? "ledger" : url.includes("docs.example.com") ? "docs" : undefined
-    if (!serverId) return failure(502, "CONSOLE_MCP_UNREACHABLE", "The server cannot be reached. The playground knows /mcp and https://docs.example.com/mcp.")
-    const base = { createdAt: new Date().toISOString(), id: `mcp_new_${nextId++}`, sameOrigin: new URL(url).origin === origin, server: servers[serverId], serverId, url }
+    const url = URL.parse(String(input.server ?? ""))?.href
+    if (!url) return failure(400, "CONSOLE_REQUEST_INVALID", "Enter an absolute server URL.")
+    const serverId: keyof typeof servers | undefined = url === `${origin}/mcp` ? "ledger" : url === "https://docs.example.com/mcp" ? "docs" : undefined
+    if (!serverId) return failure(502, "CONSOLE_MCP_UNREACHABLE", `The server cannot be reached. The playground knows ${origin}/mcp and https://docs.example.com/mcp.`)
+    const base = { createdAt: new Date().toISOString(), id: `mcp_new_${nextId++}`, server: servers[serverId], serverId, url }
     if (typeof input.token === "string" && input.token) {
       const connection: FixtureConnection = { ...base, auth: "bearer", grant: { hint: input.token.slice(-4), refreshable: false, scopes: [] }, label: String(input.label ?? "API key"), person: "lucia", status: "connected" }
       all.push(connection)
@@ -182,7 +182,7 @@ export function mcpClientFixture(serverUrl: string, payload: { input?: Record<st
     if (!connection) return failure(404, "CONSOLE_MCP_AUTHORIZATION_FAILED", "This sign-in is not known. It expired, finished already, or was started by someone else. Start it again.")
     const person = connection.person ?? "maxi"
     Object.assign(connection, { error: undefined, grant: { expiresAt: new Date(Date.now() + 3_600_000).toISOString(), issuer: `${origin}/api/auth`, refreshable: true, scopes: ["openid", "profile", "email", "offline_access"] }, identity: { ...people[person], subject: `user_${person}` }, label: people[person].name, session: "5e8b20d4", state: undefined, status: "connected" })
-    return { ok: true, value: { connection: describe(connection), teamId: "playground" } }
+    return { ok: true, value: describe(connection) }
   }
   const connection = find()
   if (!connection) return failure(404, "CONSOLE_REQUEST_INVALID", "This MCP connection does not exist. It ends when the server restarts.")
