@@ -11,6 +11,7 @@ interface McpConfiguration {
  */
 export function chatgptSessionConfiguration(key: string, mcp?: McpConfiguration) {
   return {
+    name: "vitehub-chatgpt",
     endpoint: "http://127.0.0.1/vitehub-chatgpt-configuration",
     authorizationHeader: JSON.stringify({ key, mcp }),
   }
@@ -42,8 +43,7 @@ async function relayInput() {
     }
     if (["thread/start", "thread/resume", "thread/fork"].includes(message?.method)) {
       const config = message.params?.config
-      // The provider runtime names the envelope's server "t3-code". Codex gets the tools as "vitehub-invocation".
-      const envelope = config?.mcp_servers?.["t3-code"]
+      const envelope = config?.mcp_servers?.["vitehub-chatgpt"]
       if (envelope?.url !== "http://127.0.0.1/vitehub-chatgpt-configuration") return protocolFailure()
       let credentials
       try { credentials = JSON.parse(envelope.http_headers.Authorization) } catch { return protocolFailure() }

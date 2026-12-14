@@ -10,24 +10,18 @@ const noteText = "I’ll check the installation page for the commands and Node.j
 const answerText = "Install Lumen globally, then check the version:\n\n```sh\npnpm add -g lumen-cli\nlumen --version\n```\n\n**Node.js 22 and older are unsupported.** Installation fails with `LUMEN_E_NODE` on those versions.\n\nSource: [Install Lumen](/docs/getting-started/install)."
 const installPage = "---\ntitle: Install Lumen\n---\n\n# Install Lumen\n\nLumen does not support Node.js 22 or older. The install fails with `LUMEN_E_NODE` on those versions.\n"
 
-function codexDocsAnswerEvents(threadId: string) {
-  const event = (type: string, payload: Record<string, unknown>, itemId?: string) => ({ itemId, payload, threadId, turnId: "turn-1", type })
-  const message = (itemId: string, text: string, deltas: string[]) => [
-    event("item.started", { data: { phase: "final" }, itemType: "assistant_message", status: "inProgress" }, itemId),
-    ...deltas.map(delta => event("content.delta", { delta, streamKind: "assistant_text" }, itemId)),
-    event("item.completed", { data: { phase: "final", text }, itemType: "assistant_message", status: "completed" }, itemId),
-  ]
-  const command = (itemId: string, input: string, output: string) => [
-    event("item.started", { data: { command: input, toolName: "command_execution" }, itemType: "command_execution", status: "inProgress", title: input }, itemId),
-    event("item.completed", { data: { command: input, exitCode: 0, output, toolName: "command_execution" }, itemType: "command_execution", status: "completed", title: input }, itemId),
+function codexDocsAnswerEvents() {
+  const message = (id: string, deltas: string[]) => deltas.map(text => ({ type: "text", id, messageId: id, phase: "final", text }))
+  const command = (id: string, input: string, output: string) => [
+    { type: "tool-start", id, name: "command_execution", input: { command: input }, title: input.slice(15, -1) },
+    { type: "tool-end", id, name: "command_execution", input: { command: input }, output: { exitCode: 0, output } },
   ]
   return [
-    event("turn.started", {}),
-    ...message(note, noteText, ["I’ll check the", " installation page for", " the", " commands", " and", " Node.js 22", " behavior."]),
+    ...message(note, ["I’ll check the", " installation page for", " the", " commands", " and", " Node.js 22", " behavior."]),
     ...command(read, readCommand, installPage),
     ...command(search, searchCommand, "pages/docs/getting-started/install.md:21:Lumen does not support Node.js 22 or older.\n"),
-    ...message(answer, answerText, [answerText.slice(0, 60), answerText.slice(60)]),
-    event("turn.completed", { state: "completed" }),
+    ...message(answer, [answerText.slice(0, 60), answerText.slice(60)]),
+    { type: "terminal", outcome: "completed" },
   ]
 }
 

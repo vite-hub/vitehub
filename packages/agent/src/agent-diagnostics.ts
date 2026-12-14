@@ -930,7 +930,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0486: withFix("Set driver.model when you set driver.reasoningEffort or driver.reasoningSummary."),
     AGENT_R0487: withFix("Remove providerSettings.shadowHomePath when you set driver.credentials."),
     AGENT_R0488: withFix("Remove driver.env.CODEX_HOME when you set driver.credentials."),
-    AGENT_R0489: withFix("Remove driver.env.T3CODE_CODEX_LAUNCH_ARGS, or remove driver.reasoningEffort and driver.reasoningSummary."),
+    AGENT_R0489: withFix("Remove driver.env.VITEHUB_CODEX_LAUNCH_ARGS, or remove driver.reasoningEffort and driver.reasoningSummary."),
     AGENT_R0490: withFix("Set driver to a provider Driver such as codexDriver(), claudeCodeDriver(), or geminiDriver(), or a custom { model }, { run }, or { ask } driver object. The only string Driver is \"external\", for an Agent that runs outside the app."),
     AGENT_R0491: withFix("Set driver to a provider Driver such as codexDriver(), claudeCodeDriver(), or geminiDriver(), or a custom { model }, { run }, or { ask } driver object."),
     AGENT_R0492: withFix("Create the provider Driver with its factory from vite-hub/agent, such as codexDriver() or acpDriver({ agentId }), and do not set driver.kind yourself. Only acpDriver() takes agentId."),
@@ -1094,7 +1094,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0710: withFix("Remove the model-specific Provider Tools from this Agent. Use Capability tools with codexDriver() or claudeCodeDriver()."),
     AGENT_R0711: withFix("Set the Invocation timeout to 2147483647 milliseconds or less."),
     AGENT_R0713: withFix("Remove CODEX_HOME from the env of codexDriver(), because codexDriver({ credentials }) sets it."),
-    AGENT_R0714: withFix("Remove T3CODE_CODEX_LAUNCH_ARGS from the env of codexDriver(), or remove reasoningEffort and reasoningSummary."),
+    AGENT_R0714: withFix("Remove VITEHUB_CODEX_LAUNCH_ARGS from the env of codexDriver(), or remove reasoningEffort and reasoningSummary."),
     AGENT_R0715: withFix("Set driver.sessionStorePath to a non-empty directory path, or remove it."),
     AGENT_R0716: withFix("Set driver.providerSettings.binaryPath to the provider command as a string, such as \"codex\", or remove it."),
     AGENT_R0718: withFix("Send a prompt, a user message, or an image attachment to the Agent."),
@@ -1505,7 +1505,7 @@ const agentDiagnosticHandles = defineDiagnostics({
       why: ({ provider, known }: { provider: unknown, known?: boolean }) => known
         ? `[vitehub] The session file is not a provider runtime event log.`
         : `[vitehub] Unknown session provider ${JSON.stringify(provider)}. Use a harness id such as "codex", "claude-code", "gemini", or "opencode".`,
-      fix: 'Pass a log written by an external T3 provider runtime build that supports eventLogPath (such as commit 1ee7ef6dd80eba8b9678a8e9696728389f5ea8c2), or a native Codex or Claude Code session file with "codex" or "claude-code".',
+      fix: 'Pass a log written by a Driver with sessionLog, or a native Codex or Claude Code session file with "codex" or "claude-code".',
     },
     AGENT_R1041: {
       why: "[vitehub] importAgentSession() needs agentName and runId.",
@@ -2290,7 +2290,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_SESSION_LOG_MULTIPLE_SESSIONS: {
       why: "[vitehub] A provider runtime event log must contain one session per file.",
-      fix: "Set eventLogPath to a fresh path for each T3 session. If sessions were appended to one file, import one session's meta line and events at a time.",
+      fix: "Set sessionLog to a fresh path for each provider session. If sessions were appended to one file, import one session's meta line and events at a time.",
     },
     AGENT_SKILL_DELIVERY_UNSUPPORTED: {
       why: ({ provider }: { provider: string }) => `[vitehub] ${provider} cannot load Agent-owned Skills.`,

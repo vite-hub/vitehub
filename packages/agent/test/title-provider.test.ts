@@ -163,7 +163,7 @@ describe("title provider inheritance", () => {
       const environment = vi.fn(() => ({
         CODEX_HOME: "/agent/codex",
         ...(reasoningEffort === undefined
-          ? { T3CODE_CODEX_LAUNCH_ARGS: '--sandbox read-only -c model_reasoning_effort="high"' }
+          ? { VITEHUB_CODEX_LAUNCH_ARGS: '--sandbox read-only -c model_reasoning_effort="high"' }
           : {}),
       }));
       const finish = vi.fn();
@@ -218,10 +218,10 @@ describe("title provider inheritance", () => {
         const resolved = await resolveRuntimeValue(titleDriver?.env as AgentProviderEnvironmentResolver, resolverContext);
         expect(resolved).toEqual({
           ...environment(),
-          T3CODE_CODEX_LAUNCH_ARGS: [environment().T3CODE_CODEX_LAUNCH_ARGS, codexLaunchArgs({ reasoningEffort: "low" })].filter(Boolean).join(" "),
+          VITEHUB_CODEX_LAUNCH_ARGS: [environment().VITEHUB_CODEX_LAUNCH_ARGS, codexLaunchArgs({ reasoningEffort: "low" })].filter(Boolean).join(" "),
         });
         expect(environment).toHaveBeenCalledWith(resolverContext);
-        expect(environment().T3CODE_CODEX_LAUNCH_ARGS).toBe(reasoningEffort === undefined ? '--sandbox read-only -c model_reasoning_effort="high"' : undefined);
+        expect(environment().VITEHUB_CODEX_LAUNCH_ARGS).toBe(reasoningEffort === undefined ? '--sandbox read-only -c model_reasoning_effort="high"' : undefined);
       }
       expect(titleDriver?.launch).toBe(mainDriver?.launch);
       expect(finish.mock.calls[0]![0].extensions.get("title")).toEqual({

@@ -1,3 +1,4 @@
+import { fixtureSession, type OpenFixtureOptions } from "./fixtures/harness-session.ts"
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
@@ -6,10 +7,10 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("#vitehub/agent/registry", () => ({ default: {}, loadAgentHost: async () => {} }))
 
-const createProviderRuntime = vi.hoisted(() => vi.fn(async (_options: { cwd?: string, environment?: Record<string, string> }) => providerRuntime()))
+const openSession = vi.hoisted(() => vi.fn(async (options: OpenFixtureOptions) => fixtureSession(options)))
 const inspectProvider = vi.hoisted(() => vi.fn())
 const prepareHostToolchain = vi.hoisted(() => vi.fn())
-vi.mock("@t3tools/provider-runtime", () => ({ createProviderRuntime, createSqliteProviderRuntimeSessionStore: vi.fn(), inspectProvider }))
+vi.mock("ai-harnesses", () => ({ getHarness: () => ({ open: openSession, inspect: inspectProvider }) }))
 vi.mock("../src/internal/provider-runtime-packages.ts", () => ({ resolveInstalledProviderExecutable: () => "/fake/codex" }))
 vi.mock("@vite-hub/sandbox/internal/toolchain", () => ({ prepareHostToolchain }))
 
@@ -25,25 +26,6 @@ afterEach(async () => {
   vi.clearAllMocks()
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
 })
-
-function providerRuntime() {
-  const threadId = "thread-toolchain"
-  return {
-    attachmentsDirectory: join(tmpdir(), `attachments-${crypto.randomUUID()}`),
-    close: vi.fn(async () => undefined),
-    events: {
-      async *[Symbol.asyncIterator]() {
-        yield { payload: { state: "completed" }, threadId, turnId: "turn-1", type: "turn.completed" }
-      },
-    },
-    interruptTurn: vi.fn(async () => undefined),
-    respondToRequest: vi.fn(async () => undefined),
-    respondToUserInput: vi.fn(async () => undefined),
-    sendTurn: vi.fn(async () => ({ threadId, turnId: "turn-1" })),
-    startSession: vi.fn(async () => ({ threadId })),
-    stopSession: vi.fn(async () => undefined),
-  }
-}
 
 function context() {
   const values = new Map<string, unknown>()
@@ -94,14 +76,14 @@ describe("driver.toolchain", () => {
     }).generate(context() as never)
 
     expect(prepareHostToolchain).toHaveBeenCalledWith("project", checkout, expect.objectContaining({ abortSignal: undefined }))
-    expect(createProviderRuntime.mock.lastCall?.[0].environment?.PATH).toBe(`${bin}${delimiter}/caller/bin`)
+    expect(openSession.mock.lastCall?.[0].environment?.PATH).toBe(`${bin}${delimiter}/caller/bin`)
   })
 
   it("does not provision for providers without a toolchain", async () => {
     const { root } = await toolchainBin()
     await createProviderAgentAdapter({ cwd: root, env: { PATH: "/caller/bin" }, provider: "codex" }).generate(context() as never)
     expect(prepareHostToolchain).not.toHaveBeenCalled()
-    expect(createProviderRuntime.mock.lastCall?.[0].environment?.PATH).toBe("/caller/bin")
+    expect(openSession.mock.lastCall?.[0].environment?.PATH).toBe("/caller/bin")
   })
 
   it("runs Workspace commands with the toolchain before the host node", async () => {
@@ -139,15 +121,12 @@ describe("driver.toolchain", () => {
     }
     const runContext = { ...context(), workspace, workspaceDefinition: { mode: "write", name: "test" }, workspaceMode: "write" }
     provideBrowserRuntimeEnvironment(runContext.context as never, { PATH: managed, VITEHUB_BROWSER_ACTIVE: "1" })
-    const provider = providerRuntime()
-    provider.sendTurn.mockImplementation(async () => {
+    openSession.mockImplementationOnce(async options => fixtureSession(options, async () => {
       const result = await executeWorkspaceCommand(workspace, "agent-browser", [], {}, runContext.context as never)
       expect(result.stdout.trim()).toBe("managed")
       const node = await executeWorkspaceCommand(workspace, "node", ["-v"], {}, runContext.context as never)
       expect(node.stdout.trim()).toBe("v22.1.0-toolchain")
-      return { threadId: "thread-toolchain", turnId: "turn-1" }
-    })
-    createProviderRuntime.mockResolvedValueOnce(provider)
+    }))
     await createProviderAgentAdapter({ ...(inPlace ? { cwd: root } : {}), provider: "codex", toolchain: "project" }).generate(runContext as never)
   })
 
