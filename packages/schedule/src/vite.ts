@@ -1076,9 +1076,9 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
         })
       },
     },
-    async config(config, env) {
+    async config(config: UserConfig & { [VITEHUB_SERVER_DIRS]?: string[] }, env) {
       command = env.command
-      serverDirs = (config as typeof config & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS] ?? serverDirs
+      serverDirs = config[VITEHUB_SERVER_DIRS] ?? serverDirs
       const roots = resolveSchedulePluginRoots(config.root || process.cwd(), options)
       contributions = await collectPluginScheduleContributions(config.plugins, roots)
       if (command === "build") assertScheduleWorkflowPlugin(config.plugins, discoverStartableScheduleDefinitions({ contributions, timers: options.timers, rootDir: roots.viteRoot, serverDirs, serverRootDir: roots.projectRoot }))

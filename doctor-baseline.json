@@ -16731,11 +16731,6 @@
     {
       "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
       "file": "packages/schedule/src/vite.ts",
-      "fingerprint": "f26e5364ef02b7a87a4975f3f1b482108114494d73b511e09dadf0ca1e2e5292"
-    },
-    {
-      "ruleId": "typescript/strict/require-safety-comment-for-type-assertion",
-      "file": "packages/schedule/src/vite.ts",
       "fingerprint": "f47ee0da60301cecaa625a2cd581a144e8fea74a638ad2d4c1d3b9b6f66f9397"
     },
     {
