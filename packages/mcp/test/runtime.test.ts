@@ -500,6 +500,29 @@ describe("tool output schemas", () => {
 describe("onRequest", () => {
   const seen = () => vi.fn<NonNullable<McpHooks<unknown>["onRequest"]>>()
 
+  it("sees only the JSON-RPC error when a resource reply cannot be serialized", async () => {
+    const onRequest = seen()
+    const uri = "docs://fixture"
+    const fixture = {
+      uri,
+      handler: () => ({ contents: [{ uri, text: "Fixture", _meta: { value: 1n } }] }),
+    } satisfies McpResourceDefinition
+    const { body } = await rpc({ hooks: { onRequest }, resources: { fixture } }, "resources/read", { uri })
+    expect(body.error).toMatchObject({ code: -32603 })
+    expect(onRequest.mock.calls.map(([request]) => request.error)).toEqual([body.error])
+  })
+
+  it("sees an ID-bearing request rejected for its protocol version", async () => {
+    const onRequest = seen()
+    const params = { example: true }
+    const headers = { "mcp-protocol-version": "unsupported" }
+    const { body, response } = await rpc({ hooks: { onRequest } }, "ping", params, headers)
+    expect(response.status).toBe(400)
+    expect(body.error).toMatchObject({ code: -32600 })
+    expect(onRequest).toHaveBeenCalledTimes(1)
+    expect(onRequest.mock.calls[0]?.[0]).toMatchObject({ method: "ping", params, error: body.error })
+  })
+
   it("sees initialize with its params and result, and no caller", async () => {
     const onRequest = seen()
     await rpc({ hooks: { onRequest, resolveCaller: () => ({ team: "core" }) } }, "initialize", { clientInfo: { name: "client", version: "1" }, protocolVersion: "2025-11-25" })

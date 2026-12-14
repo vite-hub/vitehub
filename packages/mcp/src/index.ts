@@ -191,7 +191,7 @@ export interface McpToolCall<TCaller = McpCaller> {
 export type McpRequest<TCaller = McpCaller> = {
   /** The H3 event of the MCP request. */
   event: H3Event
-  /** The caller that this request already resolved. `undefined` when `resolveCaller` did not run, such as for `initialize`, or threw. */
+  /** The signed-in caller, or, with `resolveCaller`, its result for this request. If the configured hook did not run or threw, this is `undefined`. */
   caller: TCaller | undefined
   /** The JSON-RPC method, such as `tools/call`. */
   method: string
