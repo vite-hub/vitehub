@@ -229,6 +229,14 @@ export interface AgentActivityUpdate {
   agentName?: string
   error?: string
   links: readonly AgentActivityLink[]
+  /** Show a single status on the forge comment instead of the session history. */
+  notice?: {
+    title: string
+    revision?: string
+    /** Only edit a comment this identity already owns. */
+    updateOnly?: boolean
+    details?: { title: string, body: string, link?: AgentActivityLink }
+  }
   runId: string
   status: AgentActivityStatus
   summary?: string

@@ -1,5 +1,6 @@
 import * as buildRevisions from "../src/internal/build-revision.ts";
 import { createCheckWait } from "../src/babysitter/wait.ts";
+import { babysitterActivity } from "../src/babysitter/inbox/status-delivery.ts";
 import { babysitterBudgetWindows, resolveBabysitterAdmissionLimits, type BabysitterAdmissionResult } from "../src/babysitter/admission.ts";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { execFile } from "node:child_process";
@@ -1011,6 +1012,75 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(await f.runtime.inbox.meta("review-assessment:acme/app#12")).toBeNull();
       expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.kind).toBe("external");
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("reports the outstanding approval instead of repeating a completed review on a merge retry", async () => {
+    const f = await fixture(false, false, {
+      merge: { strategy: "direct" }, authorAssociation: "CONTRIBUTOR", verifyHostIdentity: true,
+      options: { filter: { author: { allow: ["developer"] } } },
+      result: { disposition: "park", text: "Ready to merge.", reviewedHead: "a".repeat(40) },
+    });
+    try {
+      await f.reconcile();
+      const current = await f.runtime.inbox.get("acme/app", 12);
+      const [first] = await f.runtime.inbox.pendingStatusDeliveries();
+      const activity = babysitterActivity(first!, current!);
+      expect(activity.summary).not.toContain("Ready to merge");
+      expect(activity.notice).toMatchObject({ title: "Needs maintainer approval", updateOnly: false });
+      const clock = vi.spyOn(Date, "now").mockReturnValue(current!.wait!.retryAt! + 1);
+      try {
+        await f.reconcile();
+        expect(f.passes).toHaveLength(1);
+        const [delivery] = await f.runtime.inbox.pendingStatusDeliveries();
+        expect(delivery?.activity.summary).toContain("a maintainer's approval of aaaaaaa");
+        expect(delivery?.activity.summary).not.toContain("Ready to merge");
+      } finally { clock.mockRestore(); }
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("opens an action notice when a reviewed source's required counterpart closes unmerged", async () => {
+    const f = await fixture(false, false, {
+      merge: { strategy: "direct", ready: () => true }, verifyHostIdentity: true,
+      repositories: babysitterRepositories({ repository: { allow: ["acme/app", "acme/library"] } }, async () => []),
+      options: { counterparts: { targets: { "acme/app": ["acme/library"] }, maintainers: [] } },
+    });
+    try {
+      const target = "acme/library";
+      const source = f.pr();
+      let state = "open";
+      const command = f.command.getMockImplementation()!;
+      f.command.mockImplementation((args, request) => args.includes(`repos/${target}/pulls/100`)
+        ? Promise.resolve({ stdout: JSON.stringify({ ...source, number: 100, state }), stderr: "" })
+        : args.includes("name=library") && args.some(arg => arg.includes("BabysitterOpenPullRequests"))
+        ? Promise.resolve({ stdout: JSON.stringify({ data: { repository: { pullRequests: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } } } } }), stderr: "" })
+        : args.some(arg => arg.startsWith(`repos/${target}/pulls?`))
+        ? Promise.resolve({ stdout: "", stderr: "" })
+        : command(args, request));
+      await f.runtime.inbox.setMeta(`counterpart:acme/app#12>${target}`, {
+        source: "acme/app", number: 12, target, branch: "babysitter/counterpart-test", head: source.head.sha,
+        at: Date.now(), title: "fix: repair value", brief: "Repair value.", wait: true, pullRequest: 100,
+      });
+      await f.reconcile();
+      const notice = async () => {
+        const snapshot = (await f.runtime.inbox.get("acme/app", 12))!;
+        const delivery = (await f.runtime.inbox.pendingStatusDeliveries()).find(item => item.repository === "acme/app" && item.number === 12)!;
+        return babysitterActivity(delivery, snapshot);
+      };
+      expect((await notice()).notice).toMatchObject({ title: `Waiting on ${target}#100`, updateOnly: true });
+      const reviewed = (await f.runtime.inbox.get("acme/app", 12))!;
+      await f.runtime.inbox.setMeta("review-assessment:acme/app#12", {
+        version: 2, head: source.head.sha, evidenceKey: mergeReviewEvidenceKey(reviewed), feedback: feedbackFingerprints(reviewed),
+      });
+      state = "closed";
+      await f.runtime.inbox.ingest("counterpart-closed", "pull_request", {
+        action: "closed", repository: { full_name: target }, pull_request: { ...source, number: 100, state },
+      });
+      await f.reconcile();
+      const blocked = await notice();
+      expect(blocked.notice).toMatchObject({ title: "Action needed to merge", updateOnly: false });
+      expect(blocked.summary).toContain(`counterpart ${target}#100 closed without merging`);
+      expect(f.passes).toHaveLength(0);
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -2085,7 +2155,7 @@ describe("Babysitter preset runtime", () => {
         try {
           await f.reconcile();
           expect(markReady(f)).toHaveLength(0);
-          expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ status: "waiting", lastResult: "Reviewed, but the pull request is a draft. It merges once it is marked ready for review." });
+          expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ status: "waiting", lastResult: "Mark this draft ready for review so Babysitter can recheck merge requirements." });
         } finally { await f.runtime.inbox.close(); }
       }
     });
@@ -3221,7 +3291,7 @@ describe("Babysitter preset runtime", () => {
         expect(f.passes).toHaveLength(0);
         expect(f.events).toHaveBeenCalledWith("babysitter.stack.folded", expect.objectContaining({ child: 12, parent: 7, branch: "feat/parent", head_sha: "a".repeat(40) }));
         expect(f.events).not.toHaveBeenCalledWith("babysitter.owner.merged", expect.anything());
-        expect((await f.runtime.inbox.get("acme/app", 12))?.status).toBe("terminal");
+        expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ status: "terminal", mergedHead: "a".repeat(40) });
         expect(await f.runtime.inbox.meta("stack-fold:acme/app:7")).toBeUndefined();
       } finally { await f.runtime.inbox.close(); }
     });

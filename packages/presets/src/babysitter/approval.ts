@@ -9,6 +9,7 @@ export interface HostHead {
 }
 
 const writeAccess = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+export const approvalRequirement = (head: string): string => `a maintainer's approval of ${head.slice(0, 7)}`;
 export const hasWriteAccess = (association: unknown): boolean => writeAccess.has(String(association ?? "").toUpperCase());
 
 export interface MaintainerApproval {

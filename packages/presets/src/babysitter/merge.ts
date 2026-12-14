@@ -8,7 +8,7 @@ import { newestCheckRun } from "./inbox/ci-evidence.ts";
 import { isBabysitterCheckRun } from "./check-run.ts";
 import { hasGitHubLogin } from "./pull-request-filter.ts";
 import { reviewerLabeledSevere } from "../github/index.ts";
-import { hasWriteAccess, maintainerApproval } from "./approval.ts";
+import { approvalRequirement, hasWriteAccess, maintainerApproval } from "./approval.ts";
 
 export type BabysitterMergeMethod = "squash" | "merge" | "rebase";
 
@@ -259,9 +259,8 @@ function approvedIfOutsideGate({ head, snapshot, writers }: BabysitterMergeReadi
   if (hasWriteAccess(pr?.author_association ?? pr?.authorAssociation)) return true;
   if (trustedAuthors.has(author)) return true;
   const approval = maintainerApproval(snapshot, head, writers);
-  const short = head.slice(0, 7);
-  if (approval.changesRequested.length) return `a maintainer's approval of ${short}: ${approval.changesRequested.join(", ")} requested changes`;
-  return approval.approved || `a maintainer's approval of ${short}`;
+  if (approval.changesRequested.length) return `${approvalRequirement(head)}: ${approval.changesRequested.join(", ")} requested changes`;
+  return approval.approved || approvalRequirement(head);
 }
 
 export function resolveBabysitterMerge(merge: unknown): ResolvedBabysitterMerge {
