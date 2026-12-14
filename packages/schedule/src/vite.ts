@@ -1034,8 +1034,8 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
     }
   }
 
-  async function collectPluginScheduleContributions(plugins: readonly unknown[] | undefined, roots: ReturnType<typeof resolveSchedulePluginRoots>) {
-    return await collectScheduleContributions(plugins, { projectRoot: roots.projectRoot, root: roots.viteRoot, serverDirs })
+  async function collectPluginScheduleContributions(plugins: readonly unknown[] | undefined, roots: ReturnType<typeof resolveSchedulePluginRoots>, dirs = serverDirs) {
+    return await collectScheduleContributions(plugins, { projectRoot: roots.projectRoot, root: roots.viteRoot, serverDirs: dirs })
   }
 
   function discoverRegistrySchedules() {
@@ -1064,13 +1064,17 @@ export function hubSchedule(options: ScheduleOptions = {}): ScheduleVitePlugin {
     name: SCHEDULE_VITE_PLUGIN_NAME,
     enforce: "pre",
     vitehub: {
-      workflows: async context => scheduleTimerWorkflowContributions({
-        timers: options.timers,
-        contributions: await collectScheduleContributions(context.plugins, context),
-        rootDir: context.root,
-        ...(context.serverDirs ? { serverDirs: [...context.serverDirs] } : {}),
-        serverRootDir: context.projectRoot,
-      }),
+      workflows: async (context) => {
+        const roots = resolveSchedulePluginRoots(context.root, options)
+        const dirs = context.serverDirs ? [...context.serverDirs] : serverDirs
+        return scheduleTimerWorkflowContributions({
+          timers: options.timers,
+          contributions: await collectPluginScheduleContributions(context.plugins, roots, dirs),
+          rootDir: roots.viteRoot,
+          serverDirs: dirs,
+          serverRootDir: roots.projectRoot,
+        })
+      },
     },
     async config(config, env) {
       command = env.command

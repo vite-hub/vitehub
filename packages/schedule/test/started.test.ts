@@ -68,6 +68,22 @@ describe("discovery of Definitions without cron", () => {
     expect(source).toContain("\"reminder\": () => import(")
   })
 
+  it.each(["server", "layer/server"])("uses the Schedule project root and its %s directory for timer discovery", async (dir) => {
+    const root = await createTempDir("vitehub-schedule-roots-")
+    const projectRoot = join(root, "jobs")
+    const server = join(projectRoot, dir)
+    const serverDirs = dir === "server" ? undefined : [server]
+    await mkdir(join(server, "schedules"), { recursive: true })
+    await writeFile(join(server, "schedules", "reminder.ts"), "export default defineSchedule({ run() {} })\n")
+    const schedules = vi.fn(() => [])
+    const plugins = [hubSchedule({ projectRoot: "jobs" }), { name: "extra", vitehub: { schedules } }]
+
+    const workflows = await collectWorkflowContributions(plugins, { root, projectRoot: root, serverDirs })
+
+    expect(workflows).toMatchObject([{ definition: { module: join(projectRoot, ".vitehub", "schedule-started", "timer.mjs") } }])
+    expect(schedules).toHaveBeenCalledWith(expect.objectContaining({ root, projectRoot, serverDirs }))
+  })
+
   it("contributes a timer Workflow that the Workflow build accepts on every provider", async () => {
     const rootDir = await createTempDir("vitehub-schedule-started-build-")
     const reminder = join(rootDir, "reminder.ts")
