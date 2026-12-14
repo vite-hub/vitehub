@@ -159,6 +159,7 @@
     "@ui-sdk/vue": "0.1.0-beta.25",
     "nostics": "catalog:runtime",
     "katex": "^0.19.1",
+    "linkifyjs": "4.3.3",
     "shiki": "^4.6.0",
     "comark": "catalog:markdown-ui",
     "valibot": "catalog:runtime",

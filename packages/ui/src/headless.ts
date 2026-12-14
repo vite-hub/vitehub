@@ -23,6 +23,7 @@ export {
   type CommentCardKind,
   type PlaceholderContext,
   commentImageCover,
+  commentPasteBody,
   commentPasteText,
   commentPlaceholder,
   placeCommentCard,
