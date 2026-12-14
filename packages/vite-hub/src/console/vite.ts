@@ -481,7 +481,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
   return plugin
 }
 
-function reloadGeneratedServerModule(server: ViteDevServer, file: string): void {
+export function reloadGeneratedServerModule(server: ViteDevServer, file: string): void {
   const path = normalizePath(file)
   for (const environment of Object.values(server.environments)) {
     if (environment.config.consumer !== "server") continue

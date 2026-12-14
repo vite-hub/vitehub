@@ -2,7 +2,7 @@ import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation
 import { Diagnostic } from "nostics"
 
 import { consoleRpcHeader } from "../rpc"
-import { projectFetch, projectUrl } from "./project"
+import { consoleProject, projectFetch, projectUrl } from "./project"
 
 import { consoleDiagnostic, consoleDiagnosticAction, consoleStatusDiagnosticCode, isConsoleDiagnosticCode, type ConsoleDiagnosticData } from "../diagnostics"
 import { consoleBootErrorDiagnostics } from "../../../console-client-diagnostics.ts"
@@ -375,6 +375,7 @@ export async function requestConsoleOperation(
   input: Record<string, unknown>,
   options: { force?: boolean, keepalive?: boolean, path?: string, signal?: AbortSignal } = {},
 ): Promise<unknown> {
+  const project = consoleProject()
   const rpcPath = options.path ?? operationRpcPath
   const readOnly = isReadOnlyConsoleOperation(operation, input)
   if (!readOnly) rpcEtagCache.clear()
@@ -382,6 +383,7 @@ export async function requestConsoleOperation(
   if (options.force && cacheKey) rpcEtagCache.delete(cacheKey)
   const cached = cacheKey && !options.force ? readRpcCache(cacheKey) : undefined
   const outcome = await callOperationRpc(operation, input, async (body) => {
+    if (consoleProject() !== project) throw new DOMException("The selected project changed.", "AbortError")
     const baseHeaders = { "content-type": "application/json", [consoleRpcHeader]: "1" }
     const headers = cached ? { ...baseHeaders, "if-none-match": cached.etag } : baseHeaders
     let response: Response

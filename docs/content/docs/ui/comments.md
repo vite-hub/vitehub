@@ -279,6 +279,12 @@ So inside a layer or panel, mentions work with no props. Pass `participants`, th
 
 A posted message shows `@Name` as a `comment-mention` chip for each id in `message.mentions`. The name comes from the part's `people` prop, or from people the comments state knows: the user, thread authors, and people that `users` found. The signed-in user's chip has `data-self="true"`. Code spans and code blocks keep `@` as text.
 
+## Composer controls
+
+Use `CommentComposer` in a panel or a floating card. A row puts the attach button, the field and the send button in tab order. Use `label`, `attach-label` and `submit-label` to name them, and `submit-title` for the send button tooltip. `maxlength` sets the native limit on the text field.
+
+If a panel keeps a draft while closed, set `bubble-escape` and handle Escape on the panel. The mention menu still takes Escape first. Set `:guard="false"` when the panel also handles outside clicks.
+
 ## Attachments
 
 A composer takes files from paste, drop, and the file button. It sends them as `File` objects in `submit`: `{ body, mentions, files }`. It does not upload them.
@@ -286,6 +292,7 @@ A composer takes files from paste, drop, and the file button. It sends them as `
 - `attachments: false` turns the file button off. An edit never has files.
 - `accept` limits the file types, such as `image/*`.
 - A new comment needs text unless you set `allowEmpty`. A reply can send files without text.
+- `preview-image` receives the thumbnail element and file name to open a picture in your own viewer.
 - `v-model:files` lets the parent clear the files after a send.
 - In the box, the pictures sit in one stack beside the text, with their count. Hover, focus, or a tap fans them out above the box, where each one opens full size and has a round Remove button. A new picture comes out of the text for a paste, the box for a drop, and the attach button for a pick. Other files show their name.
 
@@ -354,6 +361,7 @@ In read-only threads and previews, the slot receives the delivery state but no a
 | `CommentReply` | `attachments` | `{ message }` | Instead of the default attachments. |
 | `CommentReply` | `footer` | `{ message }` | Below the text and attachments, such as actions on the message. Hidden while editing and in previews. |
 | `CommentReply` | `status` | `{ message, delivery, retry, dismiss, edit }` | Below a message that waits in the outbox. Nothing renders without it. |
+| `CommentComposer` | `actions` | | After the send button. |
 | `CommentComposer` | `extra` | | Above the text field, such as a suggested-change field. |
 | `CommentComposer` | `mention-item` | `{ person, active }` | Each person of the mention menu. |
 | `CommentComposer` | `mention-empty` | `{ query, failed }` | The line of the mention menu when it has no one to show. |
@@ -753,6 +761,13 @@ Renders a `div` with `data-slot="comment-composer"`, `data-layout`, `data-size`,
 | `user` | `CommentUser` | | Who writes. They are not in the mention menu. |
 | `variant` | `"comment" \| "reply" \| "edit"` | `"comment"` | Sets the label and placeholder. |
 | `placeholder` | `string` | | Defaults to the variant placeholder. |
+| `label` | `string` | | Accessible name of the text field. |
+| `maxlength` | `number` | | Native text field limit. |
+| `attachLabel` | `string` | | Accessible name of the file picker. Defaults to “Add attachment”. |
+| `submitLabel` | `string` | | Accessible name of the send button. |
+| `submitTitle` | `string` | | Tooltip for the send button. |
+| `previewImage` | `(image: HTMLImageElement, name: string) => void` | | Opens the picture in the parent's viewer. |
+| `bubbleEscape` | `boolean` | `false` | Leave Escape to the parent when the mention menu is closed. |
 | `busy` | `boolean` | `false` | A send is running. The box keeps its text and cannot send again. |
 | `error` | `string` | | Why the last send failed. |
 | `autofocus` | `boolean` | `true` | Focus the box when it appears. |
