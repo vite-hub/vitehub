@@ -10,7 +10,7 @@ import { withEndpointRateLimits } from "./rate-limit-endpoints.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { authRequestEvent } from "./request.ts"
 
-import type { AuthRequestProvider, AuthRuntimeEnvResolver } from "./runtime-state.ts"
+import type { AuthRuntimeEnvResolver } from "./runtime-state.ts"
 import type { ViteHubContext } from "@vite-hub/runtime"
 import type {
   AuthBetterAuthRuntimeOptions,
@@ -92,29 +92,30 @@ export function requestProvider(
   const state = getAuthRuntimeState()
   state.providers ??= new WeakMap()
   let providers = state.providers.get(definition)
-  if (!providers) state.providers.set(definition, providers = new Map())
-  const cached = providers.get(key)
-  if (cached && (!cached.startedBy || cached.startedBy === request)) {
-    providers.delete(key)
-    providers.set(key, cached)
-    return cached.auth
+  if (!providers) state.providers.set(definition, providers = { ready: new Map(), pending: new WeakMap() })
+  const { ready, pending } = providers
+  const cached = ready.get(key)
+  if (cached) {
+    ready.delete(key)
+    ready.set(key, cached)
+    return cached
   }
+  let starting = pending.get(request)
+  if (!starting) pending.set(request, starting = new Map())
+  const started = starting.get(key)
+  if (started) return started
+
   const auth = createAuthenticationProvider<ViteHubAuth>(resolved.providerOptions)
-  const entry: AuthRequestProvider = { auth, startedBy: request }
-  providers.delete(key)
-  providers.set(key, entry)
-  if (providers.size > maxRequestProviders) providers.delete(providers.keys().next().value!)
-  const owner = providers
-  void (async () => {
-    try {
-      await auth.$context
-      entry.startedBy = undefined
-      if (owner.get(key)?.startedBy) owner.set(key, entry)
-    }
-    catch {
-      if (owner.get(key) === entry) owner.delete(key)
-    }
-  })()
+  starting.set(key, auth)
+  const owner = starting
+  void auth.$context.then(() => {
+    owner.delete(key)
+    if (ready.has(key)) return
+    ready.set(key, auth)
+    if (ready.size > maxRequestProviders) ready.delete(ready.keys().next().value!)
+  }, () => {
+    owner.delete(key)
+  })
   return auth
 }
 

@@ -178,11 +178,35 @@ describe("Auth request instances", () => {
     expect(useAuth(one)).toBe(first)
     const second = useAuth(request("https://app.example/two"))
     expect(second).not.toBe(first)
+    expect(useAuth(one)).toBe(first)
     await second.$context
     expect(useAuth(request("https://app.example/three"))).toBe(second)
     start()
     await first.$context
     expect(useAuth(one)).toBe(second)
+    expect(provider.betterAuth).toHaveBeenCalledTimes(2)
+  })
+
+  it("shares a successful instance after another request's startup fails", async () => {
+    const startup = Promise.withResolvers<object>()
+    const failure = Promise.withResolvers<object>()
+    provider.betterAuth.mockImplementationOnce(() => ({
+      $context: startup.promise,
+      api: { getSession: returnHeaders(provider.getSession) },
+      handler: provider.handler,
+    })).mockImplementationOnce(() => ({
+      $context: failure.promise,
+      api: { getSession: returnHeaders(provider.getSession) },
+      handler: provider.handler,
+    }))
+
+    const first = useAuth(request("https://app.example/one"))
+    const second = useAuth(request("https://app.example/two"))
+    failure.reject(new Error("setup failed"))
+    await expect(second.$context).rejects.toThrow("setup failed")
+    startup.resolve({})
+    await first.$context
+    expect(useAuth(request("https://app.example/three"))).toBe(first)
     expect(provider.betterAuth).toHaveBeenCalledTimes(2)
   })
 
