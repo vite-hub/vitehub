@@ -48,7 +48,7 @@ describe("provider inspection", () => {
     vi.stubEnv("GEMINI_API_KEY", undefined)
     vi.stubEnv("GOOGLE_GEMINI_BASE_URL", undefined)
     inspectProvider.mockImplementation(async options => {
-      expect(options.settings).toMatchObject({ authMethod: "gemini-api-key", apiKey: "probe-key" })
+      expect(JSON.stringify(options.settings)).not.toContain("probe-key")
       expect(options.environment.GEMINI_API_KEY).toBe("probe-key")
       expect(options.environment.GOOGLE_GEMINI_BASE_URL).toBe(baseURL)
       return { ...ready(), status: "error", message: ["Rejected", "probe-key", baseURL].filter(Boolean).join(" ") }
