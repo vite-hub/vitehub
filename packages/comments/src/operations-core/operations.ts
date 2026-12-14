@@ -11,6 +11,7 @@ import { isPagePath, pagePathOf } from "./path.ts"
 import { commentsRuntime } from "./server.ts"
 import { attachmentThread, base64, can, createThread, deniedError, earlierReply, earlierThread, editMessage, fail, maximumAttachmentBytes, maximumAttachments, maximumCommentBodyLength, maximumMentions, personOf, readAttachment, replyToThread, requestIdSchema, retried, retriedReply, storeAttachment, suggest, threadChanged } from "./service.ts"
 
+import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
 import type { AnyOperation, OperationContext } from "@vite-hub/internal/operations"
 import type { CommentAction, CommentsPolicyGate, CommentsUser } from "./define.ts"
 import type { CommentsAttachmentBody, CommentsRuntime } from "./service.ts"
@@ -128,8 +129,15 @@ async function caller(context: OperationContext): Promise<CommentsCaller> {
   const runtime = await commentsRuntime()
   const actor = actorOf(context.actor)
   const development = runtime.development ?? context.development === true
+  const signed = context.access.via === "console" ? context.access.user : undefined
+  const consoleUser: ConsoleCallerUser | undefined = signed && {
+    id: signed.id,
+    name: signed.name,
+    email: signed.email,
+    ...(signed.emailVerified === true ? { emailVerified: true } : {}),
+  }
   const identity = runtime.identify
-    ? { gate: { development }, user: context.event === undefined ? null : await runtime.identify(context.event) }
+    ? { gate: { development }, user: context.event === undefined ? null : await runtime.identify(context.event, consoleUser) }
     : { gate: { console: true, development }, user: context.user }
   return {
     ...identity,

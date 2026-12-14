@@ -255,10 +255,10 @@ A `comments:read` grant allows reading threads and joining page presence. Creati
 
 ### Use your own login
 
-To use your own login, return the user from `identify`, or `null` when anonymous. `identify` names the user, and `authorize` decides what they may do. Comments then ignores the Auth session and Console access, so members, guests, and share link readers can comment in an app with the Console. Comment operations from the Console, the CLI, and the ViteHub MCP also call `identify` with the call's request. An agent's call has no request, so it has no user.
+To use your own login, return the user from `identify`, or `null` when anonymous. `identify` names the user, and `authorize` decides what they may do. By default, Comments then ignores the Auth session and site cookie, so members, guests, and share link readers can comment in an app with the Console. Comment operations from the Console, the CLI, and the ViteHub MCP also call `identify` with the call's request. An agent's call has no request, so it has no user.
 
 ::warning
-Without `authorize`, a production build lets in nobody that `identify` names. Write the policy.
+Write an `authorize` policy for app users. A custom login alone gives them no access in production.
 ::
 
 ```ts [server/comments.ts] fragment
@@ -273,6 +273,10 @@ export const comments = defineComments({
   },
 })
 ```
+
+To let Console members comment on pages alongside your app users, add `siteAccess: 'members'` to `defineComments`. For each page action their signed roles allow, `authorize` gets `console: true`. Your policy can still deny the action. Site guests add no permissions. The app account keeps its own rights and authorship. A member without an app login writes as `site-access:<id>` and gets no member permissions on custom subjects.
+
+For signed operations from the Console or its MCP server, `identify({ event, consoleUser })` receives the Console account. Browser cookies and standalone CLI keys never set `consoleUser`. When matching a local author by email, check that both accounts verified the address.
 
 The user needs a string `id`. Comments shows `name`, else `email`, else "Someone", and a string `image`. `identify` also sets the person in the presence room, so nobody can pose as someone else.
 

@@ -2,9 +2,10 @@ import * as v from "valibot"
 
 import { logFailure } from "@vite-hub/internal/runtime/request-log"
 
+import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
 import type { SharedRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
 
-import { builtinCommentSubjects, commentsRoleAllows, defaultPolicy, deniedForMissingPolicy } from "./define.ts"
+import { builtinCommentSubjects, commentRolesAllow, commentsRoleAllows, defaultPolicy, deniedForMissingPolicy } from "./define.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
 import { isPagePath } from "./path.ts"
 import { foldName } from "../fold-name.ts"
@@ -76,7 +77,7 @@ export interface CommentsRuntime {
    * The app's `identify`, given the server event of a call. With it, the comment operations ask it for the user, as
    * the overlay API does, instead of taking the Console's user.
    */
-  identify?: (event: unknown) => Promise<CommentsUser | null>
+  identify?: (event: unknown, consoleUser?: ConsoleCallerUser) => Promise<CommentsUser | null>
   store: CommentsStore
   /** The Auth adapter. `people` wins over it. Without both, `@` finds the authors that the store knows. */
   users?: CommentsPeople
@@ -148,10 +149,13 @@ export async function can(runtime: Pick<CommentsRuntime, "definition" | "develop
   const { authorize } = runtime.definition
   const subject = context.subject ?? context.thread?.subject
   const checked = { ...gate, development: gate.development ?? runtime.development === true }
-  const member = gate.site === "member" && (!subject || subject.kind === "page")
-  const full = { ...context, ...(member ? { console: true } : {}), user: context.user ? { ...context.user } : null, ...(subject ? { subject } : {}), development: checked.development }
+  const member = gate.pageMember
+    ? subject?.kind === "page" && commentRolesAllow(gate.pageMember.roles, context.action)
+    : gate.site === "member" && (!subject || subject.kind === "page")
+  const user = gate.pageMember?.onlyIdentity && !member ? null : context.user
+  const full = { ...context, ...(member ? { console: true } : {}), user: user ? { ...user } : null, ...(subject ? { subject } : {}), development: checked.development }
   if (authorize) return await authorize(full) === true
-  if (defaultPolicy(full.user, checked, full.action)) return true
+  if (member || defaultPolicy(full.user, checked, full.action)) return true
   if (deniedForMissingPolicy(runtime.definition, full.user, checked)) warnMissingPolicy()
   return false
 }
@@ -178,7 +182,7 @@ async function mayMention(runtime: CommentsRuntime, user: CommentsUser | null, f
   const context = { person, user, ...(target.thread ? { thread: target.thread } : {}), ...(subject ? { subject } : {}) }
   try {
     if (runtime.definition.canMention) return await runtime.definition.canMention(context) === true
-    return await can(runtime, { action: "read", user: { ...person }, ...(target.thread ? { thread: target.thread } : {}), ...(subject ? { subject } : {}) }, target.gate?.site ? { development: target.gate.development } : target.gate)
+    return await can(runtime, { action: "read", user: { ...person }, ...(target.thread ? { thread: target.thread } : {}), ...(subject ? { subject } : {}) }, target.gate?.site || target.gate?.pageMember ? { development: target.gate.development } : target.gate)
   }
   catch {
     return false

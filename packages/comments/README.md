@@ -44,7 +44,9 @@ Comments is a ViteHub page tool. Open any page with `?vitehub` or `?vitehub=comm
 
 Single-page apps whose `index.html` Vite serves or builds receive a short inline check that loads the tools when the query or cookie is present, working even on static hosting. All paths (`/_vitehub/page/tools`, `/_vitehub/page/assets/loader.js`, `/_vitehub/comments/**`, and Realtime presence) honor Vite `base` or Nuxt `app.baseURL` automatically.
 
-A custom `identify` replaces the site cookie and Auth session as the source of the user. Without it, the toolbar and API check the signed roles before your policy. A policy can deny more.
+By default, a custom `identify` replaces the site cookie and Auth session. Set `siteAccess: "members"` to keep your app login and add the signed member’s page permissions. The app user stays the author. A member without an app login writes as `site-access:<id>`. Guests add no permissions, and your own subjects keep their app rules.
+
+For a signed Console operation, `identify({ event, consoleUser })` receives the Console caller. Match accounts by email only when both accounts have a verified email.
 
 `authorize` gets `console: true` for admitted Console operations and for a signed team member with a role for the requested page action. A guest never gets this flag from a site cookie. To include guests, check `commentsRoleAllows(user, action)`. This policy lets Console members and the app’s editors comment.
 

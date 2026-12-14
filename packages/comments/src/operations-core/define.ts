@@ -243,6 +243,8 @@ export const builtinCommentSubjects: readonly CommentSubjectDefinition[] = [
 export interface CommentsPolicyGate {
   /** A verified Site access session. Its signed Comments roles limit each action, even with a custom policy. */
   site?: "member" | "guest"
+  /** Signed page roles checked independently of the app user with siteAccess: "members". */
+  pageMember?: { roles: readonly string[], onlyIdentity: boolean }
   /** Vite's serve command. The generated Nitro plugin records it; it never comes from `NODE_ENV`. */
   development?: boolean
   /**
@@ -263,7 +265,10 @@ function rolesOf(user: CommentsUser | null): string[] {
  * `authorize: ({ user, action }) => commentsRoleAllows(user, action) || user?.role === "admin"`.
  */
 export function commentsRoleAllows(user: CommentsUser | null, action: CommentAction): boolean {
-  const roles = rolesOf(user)
+  return commentRolesAllow(rolesOf(user), action)
+}
+
+export function commentRolesAllow(roles: readonly string[], action: CommentAction): boolean {
   return roles.includes(`comments-${action}`) || (action === "read" && roles.some(role => role.startsWith("comments-")))
 }
 
@@ -295,5 +300,5 @@ export function defaultPolicy(user: CommentsUser | null, gate: CommentsPolicyGat
  * in a production build that neither GitHub nor the Console vetted. The diagnostics then name the missing policy.
  */
 export function deniedForMissingPolicy(definition: Pick<CommentsDefinition, "authorize">, user: CommentsUser | null, gate: CommentsPolicyGate = {}): boolean {
-  return !definition.authorize && !gate.site && user !== null && user.guest !== true && !user.github && gate.development !== true && gate.console !== true && !rolesOf(user).some(role => role.startsWith("comments-"))
+  return !definition.authorize && !gate.site && !gate.pageMember?.onlyIdentity && user !== null && user.guest !== true && !user.github && gate.development !== true && gate.console !== true && !rolesOf(user).some(role => role.startsWith("comments-"))
 }
