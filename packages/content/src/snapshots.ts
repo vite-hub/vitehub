@@ -143,7 +143,6 @@ const contentCommitSnapshotIndexSchema = v.object({
 const storedFileSchema = openJsonObject({
   bytes: v.optional(v.picklist(["utf8", "base64"])),
   key: v.string(),
-  meta: v.optional(jsonRecord(v.unknown())),
   text: v.optional(v.string()),
 })
 
