@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import { dirname, join, normalize } from 'node:path/posix'
+import { jsonRecord } from '@vite-hub/internal/valibot'
+import * as v from 'valibot'
 import {
   findCommonJSImportEqualsSpecifiers,
   findExecutableCommonJSModuleSpecifiers,
@@ -7,7 +9,7 @@ import {
   hasNonLiteralDynamicImport,
   rewriteRuntimeRelativeModuleSpecifiers,
 } from './shared/discovered-definition/ast'
-import { isWorkspacePackage, parsePnpmWorkspacePackages } from '../project'
+import { isWorkspacePackage, parsePackageManifest, parsePnpmWorkspacePackages } from '../project'
 import type { SandboxTaskProject } from '../project'
 import type ts from 'typescript'
 import { sandboxTaskErrorDiagnostics } from "../error-diagnostics.ts"
@@ -44,14 +46,20 @@ function projectFileSource(project: SandboxTaskProject, path: string) {
   return Buffer.from(file.contents, file.encoding).toString()
 }
 
-function parseRuntimeManifest(project: SandboxTaskProject, path: string) {
-  try {
-    return JSON.parse(projectFileSource(project, path)) as PackageRuntimeManifest
-  } catch (error) {
-    throw sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0016({ message: `[vitehub] Sandbox package manifest is invalid JSON: ${path}`, ...{
-      cause: error,
-    } })
-  }
+const packageRuntimeManifestSchema = v.object({
+  dependencies: v.optional(jsonRecord(v.string())),
+  devDependencies: v.optional(jsonRecord(v.string())),
+  exports: v.optional(v.unknown()),
+  imports: v.optional(v.unknown()),
+  main: v.optional(v.unknown()),
+  name: v.optional(v.unknown()),
+  optionalDependencies: v.optional(jsonRecord(v.string())),
+  peerDependencies: v.optional(jsonRecord(v.string())),
+  type: v.optional(v.unknown()),
+})
+
+function parseRuntimeManifest(project: SandboxTaskProject, path: string): PackageRuntimeManifest {
+  return parsePackageManifest(packageRuntimeManifestSchema, projectFileSource(project, path), path, options => sandboxTaskErrorDiagnostics.SANDBOX_TASK_R0016(options))
 }
 
 function selectedPackageManifest(project: SandboxTaskProject) {

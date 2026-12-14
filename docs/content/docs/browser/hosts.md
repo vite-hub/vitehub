@@ -134,4 +134,4 @@ export default defineEventHandler(async () => {
 
 Read [Cloudflare Browser Run](/docs/browser/cloudflare-browser) for binding setup and a rendered HTML check.
 
-[Tidepool](https://github.com/vite-hub/tidepool) takes Chromium screenshots on Browser Run, a CDP URL, a sidecar, or local Chromium.
+[vitehub.fyi](https://github.com/vite-hub/vitehub-fyi) takes Chromium screenshots on Browser Run, a CDP URL, a sidecar, or local Chromium.

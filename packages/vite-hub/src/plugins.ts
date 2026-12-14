@@ -571,6 +571,8 @@ export interface ViteHubOptions {
    * Default: `false`.
    */
   sameOriginWrites?: boolean | SameOriginWritesOptions
+  /** Add `Built-With: ViteHub` without a version to built responses and static files. Default: `true`. */
+  poweredBy?: boolean
   /**
    * Response headers and a request body limit for every route. By default, built output sends
    * `Strict-Transport-Security: max-age=31536000`, `X-Content-Type-Options: nosniff`, and
@@ -1733,7 +1735,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (!evlogRegistered || observabilityOptions.evlog?.enabled === false) plugins.push(errorLogVitePlugin(errorReport))
   plugins.push(resultErrorVitePlugin(errorReport))
   plugins.push(evlogBridgeVitePlugin())
-  const security = resolveSecurityPolicy(options.security)
+  const security = resolveSecurityPolicy(options.security, options.poweredBy)
   const compress = resolveCompressRequestPolicy(options.compress, plan.host)
   plugins.push(requestPolicyVitePlugin(host, options, security, compress))
   if (options.compress) {
