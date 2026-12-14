@@ -1,5 +1,6 @@
 import * as buildRevisions from "../src/internal/build-revision.ts";
 import { createCheckWait } from "../src/babysitter/wait.ts";
+import { babysitterActivity } from "../src/babysitter/inbox/status-delivery.ts";
 import { babysitterBudgetWindows, resolveBabysitterAdmissionLimits, type BabysitterAdmissionResult } from "../src/babysitter/admission.ts";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { execFile } from "node:child_process";
@@ -1011,6 +1012,30 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(await f.runtime.inbox.meta("review-assessment:acme/app#12")).toBeNull();
       expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.kind).toBe("external");
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("reports the outstanding approval instead of repeating a completed review on a merge retry", async () => {
+    const f = await fixture(false, false, {
+      merge: { strategy: "direct" }, authorAssociation: "CONTRIBUTOR", verifyHostIdentity: true,
+      options: { filter: { author: { allow: ["developer"] } } },
+      result: { disposition: "park", text: "Ready to merge.", reviewedHead: "a".repeat(40) },
+    });
+    try {
+      await f.reconcile();
+      const current = await f.runtime.inbox.get("acme/app", 12);
+      const [first] = await f.runtime.inbox.pendingStatusDeliveries();
+      const activity = babysitterActivity(first!, current!);
+      expect(activity.summary).not.toContain("Ready to merge");
+      expect(activity.notice).toMatchObject({ title: "Needs maintainer approval", updateOnly: false });
+      const clock = vi.spyOn(Date, "now").mockReturnValue(current!.wait!.retryAt! + 1);
+      try {
+        await f.reconcile();
+        expect(f.passes).toHaveLength(1);
+        const [delivery] = await f.runtime.inbox.pendingStatusDeliveries();
+        expect(delivery?.activity.summary).toContain("a maintainer's approval of aaaaaaa");
+        expect(delivery?.activity.summary).not.toContain("Ready to merge");
+      } finally { clock.mockRestore(); }
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -2085,7 +2110,7 @@ describe("Babysitter preset runtime", () => {
         try {
           await f.reconcile();
           expect(markReady(f)).toHaveLength(0);
-          expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ status: "waiting", lastResult: "Reviewed, but the pull request is a draft. It merges once it is marked ready for review." });
+          expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ status: "waiting", lastResult: "Mark this draft ready for review so Babysitter can recheck merge requirements." });
         } finally { await f.runtime.inbox.close(); }
       }
     });

@@ -897,6 +897,8 @@ Configure observability once with `vitehub({ observability })`. It exports invoc
 
 GitHub Channels with `activity: true` keep one managed comment per pull request. The comment shows the current run state, including Queued before a session link is ready. A single table lists current and recent session links, status, relative start times, and completed durations. Task checkboxes and the newest available session's final answer appear below; all session answers are collapsed in newest-first order with one link and one paragraph per answer. Full transcripts stay in the linked sessions.
 
+Schedulers can pass `activity.notice` to `publishAgentActivity()` to show a title, optional revision, summary and one optional collapsed detail in the managed comment. Set `notice.updateOnly` to update an existing comment without opening one. Repeating the same visible notice skips the edit.
+
 ### Process-owned agents
 
 For a single Node process that discovers background work, `createProcessAgentHost`

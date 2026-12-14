@@ -374,7 +374,9 @@ For other sources, use `install: false` and prepare dependencies in an isolated 
 
 ### Status on the pull request
 
-The host reports each PR's state in an activity comment and in a check run named `babysitter` on the current head. Both go through the same durable outbox, so a failed write retries.
+Follow routine work in the `babysitter` check on the current commit. The host opens a comment when someone needs to act or Babysitter pushes a repair. An approval request names the commit a maintainer needs to approve. When the blocker changes or the PR closes, the host edits the same comment. It skips edits that would leave the text unchanged.
+
+Expand **Last repair** to see what changed on this commit, what the worker verified and a link to the session when available. Both the check and the comment use the same durable outbox, so a failed write retries.
 
 | Babysitter state | Check run |
 | --- | --- |

@@ -8,7 +8,7 @@ import { agentForgeChannel } from "@vite-hub/agent/channels"
 ;
 import { publishAgentActivity } from "@vite-hub/agent";
 import { PullRequestInbox } from "../src/babysitter/inbox/store.ts";
-import type { StatusDelivery } from "../src/babysitter/inbox/status-delivery.ts";
+import { babysitterActivity, type StatusDelivery } from "../src/babysitter/inbox/status-delivery.ts";
 import { createBabysitterStatusRecovery } from "../src/babysitter/status-recovery.ts";
 
 function github(options: GitHubChannelOptions) {
@@ -70,7 +70,7 @@ test('status retries after restart and reconciles a comment accepted before a co
   }
   const publisher = () => {
     const channel = github({ activity: true, app: { token: 'test-token', fetch: fetcher, identity: { login: 'worker[bot]' } } })
-    return (pending: Awaited<ReturnType<PullRequestInbox["pendingStatusDeliveries"]>>[number]) => publishAgentActivity({ name: 'babysitter-worker', channels: { github: channel } }, { channelId: 'github', target: { repository, issue: 239 }, activity: pending.activity })
+    return (pending: StatusDelivery, abortSignal: AbortSignal, snapshot: typeof claim.snapshot) => publishAgentActivity({ name: 'babysitter-worker', channels: { github: channel } }, { channelId: 'github', target: { repository, issue: 239 }, activity: babysitterActivity(pending, snapshot), abortSignal })
   }
   await createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: publisher() }).flush()
   const [saved] = await inbox.metaEntries('status-outbox:v1:')
@@ -84,9 +84,89 @@ test('status retries after restart and reconciles a comment accepted before a co
   setClock(pendingValue.nextAt + 1)
   await createBabysitterStatusRecovery({ inbox: restored, revision: 'release-1', publish: publisher() }).flush()
   assert.equal(posts, 1, 'retry must find the already-created managed comment')
-  assert.equal(updates, 1)
+  assert.equal(updates, 0, 'the accepted comment already shows the same action')
   assert.equal((await restored.metaEntries('status-outbox:v1:')).length, 0)
-  assert.match(comments[0]!.body, /Cannot commit because \.git is read-only/)
+  assert.match(comments[0]!.body, /Provide writable \.git metadata/)
+  assert.doesNotMatch(comments[0]!.body, /Pending|Not started|Final answers|Cannot commit/)
+})
+
+test('only a verified repair opens a comment during routine work and the same comment follows the head to merge', async t => {
+  const { inbox, claim } = await fixture(t)
+  const comments: Array<{ id: number; body: string; user: { login: string } }> = []
+  const writes: string[] = []
+  const channel = github({ activity: true, app: {
+    token: 'test-token', identity: { login: 'worker[bot]' },
+    fetch: async (input, init) => {
+      if (String(input).endsWith('/user')) return Response.json({ login: 'worker[bot]' })
+      if (!init?.method || init.method === 'GET') return Response.json(comments)
+      writes.push(init.method)
+      const body = JSON.parse(String(init.body)).body
+      if (init.method === 'POST') comments.push({ id: 10, body, user: { login: 'worker[bot]' } })
+      else comments[0]!.body = body
+      return Response.json(comments[0])
+    },
+  } })
+  const recovery = createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: (pending, abortSignal, snapshot) =>
+    publishAgentActivity({ name: 'babysitter-worker', channels: { github: channel } }, {
+      channelId: 'github', target: { repository, issue: 239 }, activity: babysitterActivity(pending, snapshot), abortSignal,
+    }) })
+  const nextClaim = async () => {
+    await inbox.wake((await inbox.get(repository, 239))!, 'new-feedback')
+    return (await inbox.claim(1))[0]!
+  }
+  const checks = { headSha: head, reason: 'checks', evidenceKey: 'checks' }
+  claim.activity = { target: { repository, issue: 239 }, links: [{ label: 'Current session', url: 'https://console.test/review' }] }
+  await inbox.reportRunning(claim)
+  const [running] = await inbox.pendingStatusDeliveries()
+  assert.equal(running?.activity.status, 'running')
+  assert.deepEqual(running?.activity.links, claim.activity.links)
+  await recovery.flush()
+  await inbox.finish(claim, { text: 'Waiting for checks.', wait: checks })
+  await recovery.flush()
+  assert.deepEqual(writes, [])
+  const worker = await nextClaim()
+  const repaired = 'd'.repeat(40)
+  worker.activity = { target: { repository, issue: 239 }, links: [{ label: 'Current session', url: 'https://console.test/repair' }] }
+  await inbox.finish(worker, { text: 'Fixed the export. Unit tests passed.', progress: { kind: 'verified', evidence: `push:${repaired}` }, wait: { ...checks, headSha: repaired } })
+  const updated = { ...pr, head: { ...pr.head, sha: repaired } }
+  await inbox.seed(repository, updated)
+  await recovery.flush()
+  assert.deepEqual(writes, ['POST'])
+  assert.match(comments[0]!.body, /Repair pushed/)
+  const approval = { ...checks, headSha: repaired, reasonCode: 'merge', reason: "a maintainer's approval of ddddddd" }
+  await inbox.acknowledgeWait((await inbox.get(repository, 239))!, undefined, approval.reason)
+  await recovery.flush()
+  await inbox.finish(await nextClaim(), { text: 'Ready to merge.', wait: approval })
+  await recovery.flush()
+  assert.deepEqual(writes, ['POST', 'PATCH'])
+  const body = comments[0]!.body
+  assert.match(body, /Needs maintainer approval.*ddddddd/)
+  assert.match(body, /approve this commit.*recheck automatically/)
+  assert.equal(body.match(/Fixed the export\. Unit tests passed\./g)?.length, 1)
+  assert.match(body, /<summary>Last repair<\/summary>/)
+  assert.ok(body.includes('[View session](<https://console.test/repair>)'))
+  assert.doesNotMatch(body, /Ready to merge|Final answers|Not started|Pending/)
+  await inbox.seed(repository, { ...updated, state: 'closed', merged: true })
+  await recovery.flush()
+  assert.deepEqual(writes, ['POST', 'PATCH', 'PATCH'])
+  assert.match(comments[0]!.body, /Merged/)
+  assert.doesNotMatch(comments[0]!.body, /approval|filter/)
+})
+
+test('a dependency wait identifies the other PR and never reuses a previous head’s repair', async t => {
+  const { inbox, claim } = await fixture(t)
+  const reason = 'Merge the API change before bumping the client.'
+  await inbox.finish(claim, { text: 'Client tests passed.', wait: {
+    kind: 'external', reason, headSha: head, evidenceKey: 'dependency', wake: { kind: 'pull-request', repository: 'acme/api', number: 42 },
+  } })
+  const [pending] = await inbox.pendingStatusDeliveries()
+  const snapshot = (await inbox.get(repository, 239))!
+  snapshot.lastRepair = { head: 'f'.repeat(40), summary: 'Obsolete repair' }
+  const activity = babysitterActivity(pending!, snapshot)
+  assert.equal(activity.notice.title, 'Waiting on acme/api#42')
+  assert.equal(activity.notice.updateOnly, true)
+  assert.equal(activity.notice.details, undefined)
+  assert.equal(activity.summary, reason)
 })
 
 test('finishing an old delivery cannot erase a newer result saved during publication', async t => {
@@ -416,7 +496,7 @@ test('the publication deadline reaches GitHub credentials and stalled HTTP reque
   assert.equal((entries[0][1] as { attempts: number }).attempts, 1)
 })
 
-test('saved waiting activity publishes after the invocation has completed', async t => {
+test('a saved blocker replaces an existing session table in place', async t => {
   const { inbox, claim } = await fixture(t)
   claim.runId = 'completed-invocation'
   const comments: Array<{ id: number; body: string; user: { login: string } }> = []
@@ -432,9 +512,11 @@ test('saved waiting activity publishes after the invocation has completed', asyn
     runId: claim.runId!, status: 'completed', updatedAt: new Date().toISOString(), links: [], tasks: [], summary: 'Invocation completed.',
   } })
   await inbox.finish(claim, blocked())
-  await createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: (pending, abortSignal) =>
-    publishAgentActivity(agent, { channelId: 'github', target: { repository, issue: 239 }, activity: pending.activity, abortSignal }) }).flush()
-  assert.match(comments[0]!.body, /Cannot commit because \.git is read-only/)
+  await createBabysitterStatusRecovery({ inbox, revision: 'release-1', publish: (pending, abortSignal, snapshot) =>
+    publishAgentActivity(agent, { channelId: 'github', target: { repository, issue: 239 }, activity: babysitterActivity(pending, snapshot), abortSignal }) }).flush()
+  assert.equal(comments.length, 1)
+  assert.match(comments[0]!.body, /Provide writable \.git metadata/)
+  assert.doesNotMatch(comments[0]!.body, /Final answers|Invocation completed|\| Session/)
 })
 
 test('saved PR results show one row per invocation and stop historical durations', async t => {
