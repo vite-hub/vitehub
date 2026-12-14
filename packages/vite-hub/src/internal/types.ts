@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { readdir, realpath, rm, stat } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve } from "node:path"
 
@@ -7,7 +8,8 @@ import {
   VITEHUB_SERVER_DIRS,
   viteHubNestedGeneratedOwners,
 } from "@vite-hub/internal/build/vite"
-import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { typeModuleSpecifier, writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
+import { discoverOperationModules } from "@vite-hub/internal/operations-vite"
 import { prepareSourceGeneration } from "@vite-hub/source/vite"
 
 import type { ViteHubCliContributingPlugin } from "@vite-hub/internal/cli"
@@ -24,6 +26,7 @@ function isRetainedSourceDirectory(name: string): boolean {
 }
 
 interface ViteHubTypesOptions {
+  serverDirs?: readonly string[]
   additionalProjectRoots?: string[]
   projectRoot: string
 }
@@ -98,6 +101,16 @@ async function collectGeneratedTypeFiles(
   return files
 }
 
+function consoleOperationTypes(options: ViteHubTypesOptions, typesFile: string) {
+  if (!existsSync(join(options.projectRoot, "console"))) return ""
+  const operations = discoverOperationModules(options.serverDirs ?? [resolve(options.projectRoot, "server")])
+  const entries = operations.flatMap(({ module, path }) => path?.includes("/")
+    ? [`    ${JSON.stringify(path.replace("/", "."))}: typeof import(${JSON.stringify(typeModuleSpecifier(typesFile, module))}).default`]
+    : [])
+  if (!entries.length) return ""
+  return ["declare global {", "  interface ViteHubConsoleOperations {", ...entries, "  }", "}", ""].join("\n")
+}
+
 async function writeViteHubTypes(options: ViteHubTypesOptions): Promise<void> {
   const directory = resolve(options.projectRoot, ".vitehub")
   const roots = [options.projectRoot, ...(options.additionalProjectRoots ?? []).map(root => resolve(options.projectRoot, root))]
@@ -106,9 +119,10 @@ async function writeViteHubTypes(options: ViteHubTypesOptions): Promise<void> {
     return (await collectGeneratedTypeFiles(generatedDirectory)).map(file => relative(directory, join(generatedDirectory, file)).replaceAll("\\", "/"))
   }))).flat())].sort()
   const references = files.map(file => `/// <reference path="${isAbsolute(file) ? file : `./${file}`}" />`).join("\n")
+  const typesFile = resolve(options.projectRoot, viteHubTypesEntry)
   await writeFileIfChanged(
-    resolve(options.projectRoot, viteHubTypesEntry),
-    `${references}${references ? "\n\n" : ""}export {}\n`,
+    typesFile,
+    `${references}${references ? "\n\n" : ""}${consoleOperationTypes(options, typesFile)}export {}\n`,
   )
 }
 
@@ -125,7 +139,7 @@ export function viteHubTypesPlugin(options: ViteHubTypesPluginOptions = {}): Plu
   let serverDirs: string[] | undefined
   const prepareTypes: typeof writeViteHubTypes = async (typesOptions) => {
     await Promise.all((options.disabledTypeFiles ?? []).map(file => rm(resolve(typesOptions.projectRoot, ".vitehub", file), { force: true })))
-    await writeViteHubTypes(typesOptions)
+    await writeViteHubTypes({ serverDirs, ...typesOptions })
   }
   const refreshGeneratedTypes = async () => {
     if (!projectRoot) return

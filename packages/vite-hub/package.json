@@ -1090,6 +1090,11 @@
       "import": "./dist/console/ui.js",
       "default": "./dist/console/ui.js"
     },
+    "./console/vue": {
+      "types": "./dist/console/vue.d.ts",
+      "import": "./dist/console/vue.js",
+      "default": "./dist/console/vue.js"
+    },
     "./presets/babysitter": {
       "types": "./dist/presets/babysitter.d.ts",
       "import": "./dist/presets/babysitter.js",
@@ -1347,6 +1352,7 @@
     "@vite-hub/webhooks": "workspace:*",
     "@vite-hub/workflow": "workspace:*",
     "@vite-hub/workspace": "workspace:*",
+    "@vitejs/plugin-vue": "^6.0.11",
     "@vueuse/core": "^14.4.0 || ^15.0.0",
     "ai": "catalog:ai-compat",
     "better-auth": "catalog:auth",
@@ -1521,6 +1527,9 @@
       "optional": true
     },
     "@vite-hub/workspace": {
+      "optional": true
+    },
+    "@vitejs/plugin-vue": {
       "optional": true
     },
     "@vueuse/core": {
