@@ -22,9 +22,6 @@ export interface ConsoleAccessApp {
   hosted: boolean
 }
 
-/** These sections run on the Console server and do not appear in the linked app's section list. */
-export const consoleServerSectionIds = ["mcp-client"] as const
-
 const readSuffix = ":read"
 
 export function everyApp(): ConsoleMemberAccess {
@@ -61,9 +58,9 @@ export function sectionLabel(section: string): string {
 
 /** The sections that the editor offers for an app: what the app reports, then the sections that the limits already name. */
 export function offeredSections(app: Pick<ConsoleAccessApp, "hosted">, reported: readonly string[] | undefined, list: readonly string[]): string[] {
-  const named = sectionIdsOf(list)
+  const named = sectionIdsOf(list).filter(id => id !== "mcp-client")
   if (app.hosted) return [...new Set(["comments", ...named])]
-  return [...new Set([...(reported ?? []), ...consoleServerSectionIds, ...named])]
+  return [...new Set([...(reported ?? []), ...named])]
 }
 
 /** The apps of the access in the order of the team, then ids that the team no longer has. */
@@ -79,7 +76,7 @@ export function accessProblem(access: ConsoleMemberAccess, apps: readonly Consol
     if (!access.projectIds?.includes(id)) continue
     const name = apps.find(app => app.id === id)?.name ?? id
     if (!list.length) return `${name} has every section off. Turn one on, use the app's sections, or remove ${name}.`
-    if (sectionIdsOf(list).every(section => consoleServerSectionIds.some(id => id === section))) return `Select an app section to open ${name} and use the MCP client.`
+    if (sectionIdsOf(list).every(section => section === "mcp-client")) return `Select an app section to open ${name}.`
   }
   return undefined
 }

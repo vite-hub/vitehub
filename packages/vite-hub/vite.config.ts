@@ -348,7 +348,6 @@ export default defineConfig({
           "console-empty.vue",
           "console-code-text.vue",
           "console-mcp-client.vue",
-          "console-mcp-callback.vue",
           "console-mcp-connect.vue",
           "console-mcp-connection.vue",
           "console-mcp-content.vue",
