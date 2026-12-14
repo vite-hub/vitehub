@@ -194,6 +194,11 @@ async function applyPrefix(): Promise<void> {
   await loadEntries();
 }
 
+async function clearPrefix(): Promise<void> {
+  prefixDraft.value = "";
+  await applyPrefix();
+}
+
 async function confirmRemove(): Promise<void> {
   const target = removeTarget.value;
   if (!target || removing.value) return;
@@ -261,7 +266,7 @@ onBeforeUnmount(() => {
 
       <ConsoleState v-if="listError" :error="listError" title="Could not load the cache" :retry="() => loadEntries()" />
       <div v-else class="flex min-h-0 flex-1 flex-col md:flex-row">
-        <nav class="flex max-h-[40vh] min-h-0 shrink-0 flex-col overflow-y-auto border-b border-default p-2 md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Entries">
+        <nav v-if="listLoading || entries.length" class="flex max-h-[40vh] min-h-0 shrink-0 flex-col overflow-y-auto border-b border-default p-2 md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Entries">
           <template v-if="listLoading && !entries.length">
             <div v-for="index in 8" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-10 rounded-md" />
           </template>
@@ -287,14 +292,6 @@ onBeforeUnmount(() => {
             </button>
             <Button v-if="nextCursor" class="mt-1 self-start" data-variant="ghost" data-size="sm" :disabled="listLoading" :aria-busy="listLoading || undefined" @click="loadEntries({ append: true })"><Icon v-if="listLoading" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Load more</span></Button>
           </template>
-          <ConsoleEmpty
-            v-else
-            variant="naked"
-            size="xs"
-            icon="i-vitehub-cache"
-            :title="prefix ? `No entries start with “${prefix}”` : 'The cache is empty'"
-            :description="prefix ? 'Clear the prefix to see every entry.' : 'Entries show here when a cached function or handler runs.'"
-           />
         </nav>
 
         <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Entry">
@@ -340,7 +337,16 @@ onBeforeUnmount(() => {
             <pre class="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-5 text-toned"><code>{{ readableValue }}</code></pre>
           </template>
           <ConsoleEmpty
-            v-else-if="!listLoading && entries.length"
+            v-else-if="!listLoading && !entries.length"
+            variant="naked"
+            class="flex-1 py-16"
+            :icon="prefix ? 'i-lucide-search' : 'i-vitehub-cache'"
+            :title="prefix ? `No entries start with “${prefix}”` : 'The cache is empty'"
+            :description="prefix ? undefined : 'Entries show here when a cached function or handler runs.'"
+            :actions="prefix ? [{ label: 'Clear prefix', variant: 'ghost', onClick: clearPrefix }] : undefined"
+           />
+          <ConsoleEmpty
+            v-else-if="!listLoading"
             variant="naked"
             class="flex-1 py-16"
             icon="i-vitehub-cache"

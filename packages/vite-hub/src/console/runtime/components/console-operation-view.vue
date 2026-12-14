@@ -223,15 +223,14 @@ onBeforeUnmount(() => controller?.abort());
           <div v-else-if="loading && !items.length">
             <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="my-1 h-9 rounded-md" />
           </div>
-          <ConsoleState v-else-if="!items.length" :section="details.id" title="Nothing here yet" description="No item matches this filter." />
+          <ConsoleState v-else-if="!items.length" :section="details.id" :title="filterId ? `No ${details.label.toLowerCase()} match this filter` : 'Nothing here yet'" />
           <ConsolePluginComponent v-else-if="view.component && enabled" :key="JSON.stringify([access?.key, details.id, view.component])" :entry="view.component" :section="details.id" :items="items" :query="search" />
           <ConsoleEmpty
             v-else-if="!visibleItems.length"
             variant="naked"
             class="flex-1 py-12"
             icon="i-lucide-search"
-            title="No matching items"
-            :description="`Nothing matches “${search.trim()}”.`"
+            :title="`No items match “${search.trim()}”`"
             :actions="[{ label: 'Clear search', color: 'neutral', variant: 'outline', onClick: () => { search = '' } }]"
            />
           <div v-else-if="view.layout === 'entries'" class="@container">
