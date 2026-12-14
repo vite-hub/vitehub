@@ -102,16 +102,58 @@ describe.each([
       }
     })
 
-    it("returns event streams, images and untyped bodies untouched", async () => {
+    it("returns event streams untouched and leaves non-compressible bodies untouched when etag is false", async () => {
+      const sse = new Response(`data: ${text}\n\n`, { headers: { "content-type": "text/event-stream" } })
+      expect(await respond(request(all), sse)).toBe(sse)
+      expect(sse.headers.get("etag")).toBeNull()
+      expect(sse.headers.get("content-encoding")).toBeNull()
+      expect(sse.headers.get("vary")).toBeNull()
+
       for (const headers of [
-        { "content-type": "text/event-stream" },
         { "content-type": "image/png" },
         { "content-type": "application/octet-stream" },
         {},
       ]) {
         const response = new Response(new TextEncoder().encode(text), { headers })
-        expect(await respond(request(all), response)).toBe(response)
+        expect(await respond(request(all), response, { etag: false })).toBe(response)
       }
+    })
+
+    it("adds weak ETag and 304 to binary and non-compressible types without compressing or adding Vary", async () => {
+      const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, ...new TextEncoder().encode(text)])
+      for (const headers of [
+        { "content-type": "image/png" },
+        { "content-type": "image/jpeg" },
+        { "content-type": "application/pdf" },
+        { "content-type": "application/octet-stream" },
+        {},
+      ]) {
+        const out = await respond(request(all), new Response(bytes, { headers }))
+        expect(out.status).toBe(200)
+        expect(out.headers.get("content-encoding")).toBeNull()
+        expect(out.headers.get("vary")).toBeNull()
+        const tag = out.headers.get("etag") ?? ""
+        expect(tag).toMatch(etagFormat)
+        expect(new Uint8Array(await out.arrayBuffer())).toEqual(bytes)
+
+        const cached = await respond(
+          request({ ...all, "if-none-match": tag }),
+          new Response(bytes, { headers }),
+        )
+        expect(cached.status).toBe(304)
+        expect(cached.body).toBeNull()
+        expect(cached.headers.get("etag")).toBe(tag)
+        expect(cached.headers.get("content-encoding")).toBeNull()
+        expect(cached.headers.get("vary")).toBeNull()
+      }
+
+      const strongBinary = await respond(
+        request({ ...all, "if-none-match": '"png-v1"' }),
+        new Response(bytes, { headers: { "content-type": "image/png", etag: '"png-v1"' } }),
+      )
+      expect(strongBinary.status).toBe(304)
+      expect(strongBinary.headers.get("etag")).toBe('"png-v1"')
+      expect(strongBinary.headers.get("vary")).toBeNull()
     })
   })
 
@@ -421,6 +463,59 @@ describe.each([
       )
       expect(missing.headers.has("etag")).toBe(false)
       expect(missing.headers.get("content-encoding")).toBe("gzip")
+    })
+
+    it("only auto-generates ETags on GET and skips responses with Cache-Control: no-store", async () => {
+      const json = JSON.stringify({ data: text })
+      const post = await respond(
+        request(gzip, "POST"),
+        new Response(json, { headers: { "content-type": "application/json" } }),
+      )
+      expect(post.status).toBe(200)
+      expect(post.headers.has("etag")).toBe(false)
+      expect(post.headers.get("content-encoding")).toBe("gzip")
+      expect(await decode(post)).toBe(json)
+
+      const postBinary = await respond(
+        request(gzip, "POST"),
+        new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png" } }),
+      )
+      expect(postBinary.status).toBe(200)
+      expect(postBinary.headers.has("etag")).toBe(false)
+
+      for (const cacheControl of [
+        "no-store",
+        "private, no-store",
+        "private, NO-STORE, max-age=0",
+      ]) {
+        const res = await respond(
+          request(gzip),
+          new Response(json, { headers: { "content-type": "application/json", "cache-control": cacheControl } }),
+        )
+        expect(res.status, cacheControl).toBe(200)
+        expect(res.headers.has("etag"), cacheControl).toBe(false)
+        expect(res.headers.get("content-encoding"), cacheControl).toBe("gzip")
+        expect(await decode(res)).toBe(json)
+
+        const binaryRes = await respond(
+          request(gzip),
+          new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "image/png", "cache-control": cacheControl } }),
+        )
+        expect(binaryRes.status, cacheControl).toBe(200)
+        expect(binaryRes.headers.has("etag"), cacheControl).toBe(false)
+      }
+
+      const routeSupplied = await respond(
+        request({ "if-none-match": '"route-tag"' }),
+        new Response(json, {
+          headers: {
+            "content-type": "application/json",
+            "cache-control": "private, no-store",
+            etag: '"route-tag"',
+          },
+        }),
+      )
+      expect(routeSupplied.status).toBe(304)
     })
   })
 
