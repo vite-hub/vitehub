@@ -26,6 +26,10 @@ beforeEach(() => {
 
 describe("docs redirects registration", () => {
   it.each([
+    ["/docs/capabilities/cost", "/docs/agents/capabilities/budget"],
+    ["/docs/concepts/workspace-vs-source", "/docs/workspace/concepts"],
+    ["/docs/nuxt/database/runtime-api", "/docs/database/server-api"],
+    ["/docs/ui/code-views", "/docs/ui/code-view"],
     ["/docs/runtime", "/docs/reference/runtime"],
     ["/docs/runtime/context", "/docs/reference/context"],
     ["/docs/reference/runtime-context", "/docs/reference/context"],
