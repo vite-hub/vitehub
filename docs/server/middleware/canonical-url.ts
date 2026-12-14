@@ -1,5 +1,5 @@
 import { defineEventHandler, getRequestURL, redirect } from "h3";
-import { workerRawMarkdownRedirects } from "../../modules/vitehub-docs/redirects";
+import { workerMarkdownTwinRedirects, workerRawMarkdownRedirects } from "../../modules/vitehub-docs/redirects";
 
 const canonicalOrigin = "https://vitehub.dev";
 const renamedPages = new Map([
@@ -9,7 +9,7 @@ const renamedPages = new Map([
 
 export function getCanonicalRedirect(input: { method: string, url: URL }) {
   const barePath = input.url.pathname.length > 1 ? input.url.pathname.replace(/\/+$/, "") : input.url.pathname;
-  const rawTarget = workerRawMarkdownRedirects.get(barePath);
+  const rawTarget = workerRawMarkdownRedirects.get(barePath) ?? workerMarkdownTwinRedirects.get(barePath);
   if (input.method !== "GET" && input.method !== "HEAD") {
     return rawTarget === undefined ? undefined : `${rawTarget}${input.url.search}`;
   }

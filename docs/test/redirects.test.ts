@@ -1,7 +1,7 @@
 import type { Nuxt } from "nuxt/schema";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerDocsRedirects } from "../modules/vitehub-docs/index";
-import { createDocsRedirectRouteRules, workerRawMarkdownRedirects } from "../modules/vitehub-docs/redirects";
+import { createDocsRedirectRouteRules, workerMarkdownTwinRedirects, workerRawMarkdownRedirects } from "../modules/vitehub-docs/redirects";
 
 const navigateToMock = vi.fn((target: { path: string, hash: string }, options?: { replace?: boolean }) => ({ target, options }));
 let legacyFragmentsImports = 0;
@@ -25,6 +25,19 @@ beforeEach(() => {
 });
 
 describe("docs redirects registration", () => {
+  it.each([
+    ["/docs/capabilities/cost", "/docs/agents/capabilities/budget"],
+    ["/docs/concepts/workspace-vs-source", "/docs/workspace/concepts"],
+    ["/docs/nuxt/database/runtime-api", "/docs/database/server-api"],
+    ["/docs/ui/code-views", "/docs/ui/code-view"],
+  ])("keeps the HTML redirect for %s in route rules and serves its Markdown aliases in the Worker", (from, to) => {
+    const rules = createDocsRedirectRouteRules();
+    expect(rules[from]).toEqual({ redirect: { status: 301, to } });
+    expect(rules[`${from}.md`]).toBeUndefined();
+    expect(workerMarkdownTwinRedirects.get(`${from}.md`)).toBe(`/raw${to}.md`);
+    expect(workerRawMarkdownRedirects.get(`/raw${from}.md`)).toBe(`/raw${to}.md`);
+  });
+
   it.each([
     ["/docs/runtime", "/docs/reference/runtime"],
     ["/docs/runtime/context", "/docs/reference/context"],
