@@ -7,6 +7,7 @@ import { assertConsoleSectionOperations, collectOperationConsoleSections } from 
 import { requireOptionalOwner } from "../internal/optional-owners.ts"
 import { ownerModules } from "../internal/owner-modules.ts"
 import { consoleContributedSections, consoleDocumentEditorSectionIds, discoverConsoleEntrySections } from "./contributions.ts"
+import { buildConsoleApps } from "./local-apps.ts"
 import { buildConsoleViewer } from "./component-build.ts"
 import { isReservedConsoleSectionId } from "./plugin-sections.ts"
 import { insertConsoleSection } from "./runtime/sections.ts"
@@ -18,7 +19,7 @@ import type { CollectedConsoleSection } from "@vite-hub/internal/operation-conso
 import type { CollectedOperationContribution } from "@vite-hub/internal/operations"
 import type { OperationModuleResolution } from "@vite-hub/internal/operations-vite"
 import type { ConsoleSectionDiscoveryContext } from "./contributions.ts"
-import type { ConsoleSectionContent, ConsoleViewerBundle } from "./runtime/definitions.ts"
+import type { ConsoleContributedSection, ConsoleSectionContent, ConsoleViewerBundle } from "./runtime/definitions.ts"
 import type { ConsoleSectionId } from "./runtime/sections.ts"
 
 export type ConsoleAgentEntry = { handler: string; name: string }
@@ -56,7 +57,7 @@ export interface ConsoleBuildCatalog {
   /** Record table sections whose application module exists, such as Comments with `server/comments.ts`. */
   entries?: readonly ConsoleSectionId[]
   /** Per-app view descriptors when a contribution supports multiple entry forms. */
-  sectionOverrides?: Record<ConsoleSectionId, ReturnType<typeof describeViteHubConsoleSection>>
+  sectionOverrides?: Record<ConsoleSectionId, ConsoleContributedSection>
 }
 
 /**
@@ -203,6 +204,13 @@ export async function discoverConsoleBuildCatalog(options: ConsoleSectionDiscove
     sectionOverrides[section.id] = section
     if (!entries.includes(section.id)) entries.push(section.id)
   }
+  const apps = await buildConsoleApps(projectRoot, Object.keys(sectionOverrides))
+  for (const section of apps.sections) {
+    content[section.id] = { kind: "console-app" }
+    sectionOverrides[section.id] = section
+    entries.push(section.id)
+  }
+  viewers.push(...apps.viewers)
   const operations = contributed.filter(contribution => contribution.runtime !== false)
   return { agents, content, documents, entries, sectionOverrides, manualSchedules, operations, ...(pluginSections.length ? { pluginSections } : {}), ...(viewers.length ? { viewers } : {}) }
 }

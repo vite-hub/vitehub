@@ -19,8 +19,6 @@ const ConsoleHome = () => import("../components/console-home.vue");
 const ConsoleLogs = () => import("../components/console-logs.vue");
 const ConsoleKv = () => import("../components/console-kv.vue");
 const ConsoleSite = () => import("../components/console-site.vue");
-const ConsoleMcpClient = () => import("../components/console-mcp-client.vue");
-const ConsoleMcpCallback = () => import("../components/console-mcp-callback.vue");
 const ConsoleSkills = () => import("../components/console-skills.vue");
 const ConsoleSetup = () => import("../components/console-setup.vue");
 const ConsoleWebhooks = () => import("../components/console-webhooks.vue");
@@ -38,7 +36,7 @@ import { browserConsoleChunkHost, consoleProjectChunkHref, installConsoleRouterC
 import { consoleAppearanceKey, consoleDarkSchemeQuery, startConsoleAppearance } from "./appearance";
 import { addConsoleIcons, deferLucideIcons } from "./icons";
 import { loadConsolePageTools } from "./page-tools";
-import { consoleMcpCallbackPath, consoleProjectReady, openConsoleProject, openConsoleSite, startConsoleAccount, startConsoleProjects, useConsoleProjects } from "./project-session";
+import { consoleMcpClientPath, consoleProjectReady, finishConsoleMcpSignIn, openConsoleProject, openConsoleSite, startConsoleAccount, startConsoleProjects, useConsoleProjects } from "./project-session";
 import { memoryProjectStorage } from "./projects";
 import { consolePendingSectionRoute, consoleSectionsPath, createConsoleSectionLoader, isConsoleSectionRevoked, loadConsoleNavigation, resolveConsoleSectionDeepLink, subscribeConsoleNavigation } from "./sections";
 
@@ -66,6 +64,7 @@ if (account) {
         ...(/^\/team\/?$/.test(window.location.pathname) ? [view("team", () => import("../components/console-account-team.vue")), import("./account").then(module => module.earlyConsoleTeam.start(), () => undefined)] : []),
         ...(/^\/team-settings\/?$/.test(window.location.pathname) ? [view("teamSettings", () => import("../components/console-account-team-settings.vue"))] : []),
         ...(/^\/env-values\/?$/.test(window.location.pathname) ? [view("envValues", () => import("../components/console-account-env.vue"))] : []),
+        ...(window.location.pathname.replace(/\/+$/, "") === `${consoleBase.replace(/\/+$/, "")}${consoleMcpClientPath}` ? [view("mcpClient", () => import("../components/console-mcp-client.vue"))] : []),
         ...(/^\/settings\/?$/.test(window.location.pathname) ? [view("settings", () => import("../components/console-account-settings.vue")), import("./account").then(module => module.earlyConsoleSignInState.start(), () => undefined)] : []),
       ]
     : boot === "sign-in" || boot === "invite"
@@ -79,6 +78,7 @@ if (account) {
   ]);
   const projects = useConsoleProjects();
   if (projects.gate.value.kind === "site") void openConsoleSite();
+  else if (projects.gate.value.kind === "mcp-callback") void finishConsoleMcpSignIn();
   else if (projects.gate.value.kind === "opening") {
     const opening = openConsoleProject().catch(() => undefined);
     openedAtOnce = projects.gate.value.kind === "ready";
@@ -118,32 +118,6 @@ const router = createRouter({
     consolePendingSectionRoute,
     { component: ConsoleLogs, name: "vitehub-console-logs", path: "/logs", meta: { consoleSection: "logs", title: "Logs · ViteHub Console" }, props: { logsBase: "/_vitehub/api/logs", sectionsBase } },
     { component: ConsoleEnv, name: "vitehub-console-env", path: "/env", meta: { consoleSection: "env", title: "Env · ViteHub Console" }, props: { agentsBase: "/_vitehub/api/agents", definitionsBase: "/_vitehub/api/definitions", kvBase: "/_vitehub/api/kv", envBase: "/_vitehub/api/env", searchBase: "/_vitehub/api/search", sectionsBase } },
-    {
-      component: ConsoleMcpClient,
-      name: "vitehub-console-mcp-client",
-      path: "/mcp-client",
-      meta: { consoleSection: "mcp-client", title: "MCP client · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-      },
-    },
-    {
-      component: ConsoleMcpCallback,
-      name: "vitehub-console-mcp-client-callback",
-      path: consoleMcpCallbackPath,
-      meta: { consoleSection: "mcp-client", title: "MCP client · ViteHub Console" },
-      props: {
-        agentsBase: "/_vitehub/api/agents",
-        definitionsBase: "/_vitehub/api/definitions",
-        kvBase: "/_vitehub/api/kv",
-        searchBase: "/_vitehub/api/search",
-        sectionsBase,
-      },
-    },
     {
       component: ConsoleHome,
       name: "vitehub-console",
@@ -363,6 +337,7 @@ const router = createRouter({
 
 const loadSections = createConsoleSectionLoader(sectionsBase);
 
+const ConsoleAppPage = () => import("../components/console-app-page.vue");
 const ConsoleDocuments = () => import("../components/console-documents.vue");
 
 const contributedRoutes = new Map();
@@ -392,7 +367,8 @@ function addContributedRoutes(navigation) {
       });
       continue;
     }
-    if (details.view.kind === "document-editor") {
+    const app = details.view.kind === "console-app";
+    if (app || details.view.kind === "document-editor") {
       const props = {
         agentsBase: "/_vitehub/api/agents",
         definitionsBase: "/_vitehub/api/definitions",
@@ -407,13 +383,13 @@ function addContributedRoutes(navigation) {
           addRoute({ name: route.name, path: route.path, redirect: route.redirect });
           continue;
         }
-        const page = details.pages?.find(entry => entry.id === route.page);
+        const page = details.pages?.find(entry => app && !route.page ? entry.index : entry.id === route.page);
         addRoute({
-          component: ConsoleDocuments,
+          component: app ? ConsoleAppPage : ConsoleDocuments,
           name: route.name,
           path: route.path,
           meta: { consolePage: route.page, consoleSection: section, title: `${page ? `${page.label} · ` : ""}${details.label} · ViteHub Console` },
-          props,
+          props: app ? { section, entry: page?.id ?? section, title: page?.label ?? details.label, sectionsBase } : props,
         });
       }
       continue;

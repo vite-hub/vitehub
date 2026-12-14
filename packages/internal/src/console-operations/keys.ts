@@ -18,7 +18,7 @@ export interface ConsoleApiKey {
   lastUsedAt: number | null
 }
 
-/** An MCP client, such as T3 Code, that the person connected to the ViteHub MCP. */
+/** An MCP client that the person connected to the ViteHub MCP. */
 export interface ConsoleMcpConnection {
   clientId: string
   /** The name that the client gave when it registered. */

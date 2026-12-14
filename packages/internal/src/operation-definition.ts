@@ -85,7 +85,7 @@ export interface OperationContext {
 export type OperationSection<Input> = string | false | ((input: Input) => string | undefined)
 
 /** The fields of an operation that do not depend on where the file lives. */
-export interface OperationFields<Input, Output> {
+export interface OperationFields<Input, Output, CallerInput = unknown> {
   /** One sentence. Becomes the CLI help line and the MCP tool description. */
   description: string
   /**
@@ -97,7 +97,7 @@ export interface OperationFields<Input, Output> {
   /** `read` never changes state. `write` changes state. `destructive` deletes or publishes; the CLI asks for `--yes`, MCP marks `destructiveHint`, agents require approval by default. */
   kind: OperationKind
   /** Standard Schema (valibot in this repo). Its Standard JSON Schema builds CLI flags and the MCP input schema. */
-  input: StandardSchemaV1<unknown, Input>
+  input: StandardSchemaV1<CallerInput, Input>
   output?: StandardSchemaV1<unknown, Output>
   /** `false`: no `vitehub` command. The Console and MCP still call the operation. */
   cli?: false | {
@@ -138,7 +138,7 @@ export interface OperationFields<Input, Output> {
   run: (input: Input, context: OperationContext) => Output | Promise<Output>
 }
 
-export interface OperationDefinition<Input, Output> extends OperationFields<Input, Output> {
+export interface OperationDefinition<Input, Output, CallerInput = unknown> extends OperationFields<Input, Output, CallerInput> {
   /** `<section>.<verb>`, such as `content.publish`. Unique per app. */
   name: string
   /**
@@ -153,7 +153,7 @@ export interface OperationDefinition<Input, Output> extends OperationFields<Inpu
  * An operation in `server/operations/<section>/<verb>.ts`. Without `name`, the path gives `<section>.<verb>`, and
  * without `section`, the folder gives the section. The build fills both before anything calls the operation.
  */
-export interface AppOperationDefinition<Input, Output> extends OperationFields<Input, Output> {
+export interface AppOperationDefinition<Input, Output, CallerInput = unknown> extends OperationFields<Input, Output, CallerInput> {
   name?: undefined
   section?: OperationSection<Input>
 }
@@ -239,10 +239,10 @@ type OperationOptions = { flags?: readonly string[] }
  * is not a flag, so it may have one of these names. If `url` is not positional, `--url` after the command name is
  * the input. Otherwise `--url` always names the app. An operation with `cli: false` has no flags.
  */
-export function defineOperation<Input, Output>(definition: OperationFields<Input, Output> & { name: string, section?: OperationSection<Input> }, options?: OperationOptions): OperationDefinition<Input, Output>
+export function defineOperation<Input, Output, CallerInput = unknown>(definition: OperationFields<Input, Output, CallerInput> & { name: string, section?: OperationSection<Input> }, options?: OperationOptions): OperationDefinition<Input, Output, CallerInput>
 /** An operation in `server/operations/<section>/<verb>.ts` takes its name and section from the path. */
-export function defineOperation<Input, Output>(definition: AppOperationDefinition<Input, Output>, options?: OperationOptions): AppOperationDefinition<Input, Output>
-export function defineOperation<Input, Output>(definition: OperationFields<Input, Output> & { name?: string, section?: OperationSection<Input> }, options: OperationOptions = {}) {
+export function defineOperation<Input, Output, CallerInput = unknown>(definition: AppOperationDefinition<Input, Output, CallerInput>, options?: OperationOptions): AppOperationDefinition<Input, Output, CallerInput>
+export function defineOperation<Input, Output, CallerInput>(definition: OperationFields<Input, Output, CallerInput> & { name?: string, section?: OperationSection<Input> }, options: OperationOptions = {}) {
   const { flags = reservedOperationFlags } = options
   const named = typeof definition.name === "string" && definition.section === undefined ? { ...definition, section: definition.name.split(".")[0] } : definition
   checkDefinition(named, true)

@@ -48,7 +48,7 @@ export interface ConsoleDocumentEditorRegistration {
 }
 
 export interface ConsoleRegisteredSection {
-  readonly descriptor: ConsoleContributedSection
+  readonly descriptor: ReturnType<typeof describeViteHubConsoleSection>
   read(context: ConsoleSectionDiscoveryContext): Promise<ConsoleSectionContent>
   /** Request-time reader. The Console adds its records to the build-time content on each request. */
   readonly runtime?: ConsoleRuntimeReader
@@ -62,7 +62,7 @@ function registerConsoleSection<TOptions>(
   section: ViteHubConsoleSectionContribution<TOptions>,
   options: (context: ConsoleSectionDiscoveryContext) => TOptions | Promise<TOptions>,
 ): ConsoleRegisteredSection {
-  const descriptor: ConsoleContributedSection = describeViteHubConsoleSection(section)
+  const descriptor = describeViteHubConsoleSection(section)
   const runtime = describeViteHubConsoleRuntimeReader(section)
   const actions = describeViteHubConsoleDocumentActions(section)
   const registered: { -readonly [K in keyof ConsoleRegisteredSection]: ConsoleRegisteredSection[K] } = {

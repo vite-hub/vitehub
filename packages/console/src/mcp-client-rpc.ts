@@ -1,8 +1,7 @@
 import { answerOperationRpc, operationRpcRefusal, readOperationRpcCall } from "@vite-hub/internal/operation-rpc"
 import { z } from "zod"
 
-import { callConsoleMcpTool, completeConsoleMcp, consoleMcpError, consoleMcpStateProject, connectConsoleMcp, disconnectConsoleMcp, getConsoleMcpPrompt, isConsoleMcpError, listConsoleMcp, listConsoleMcpItems, readConsoleMcpResource, reconnectConsoleMcp } from "./mcp-client.ts"
-import { sectionModeIn } from "./member-apps.ts"
+import { callConsoleMcpTool, completeConsoleMcp, consoleMcpError, connectConsoleMcp, disconnectConsoleMcp, getConsoleMcpPrompt, isConsoleMcpError, listConsoleMcp, listConsoleMcpItems, readConsoleMcpResource, reconnectConsoleMcp } from "./mcp-client.ts"
 
 import type { ConsoleMcpResults } from "@vite-hub/internal/console-mcp"
 import type { OperationRpcReply } from "@vite-hub/internal/operation-rpc"
@@ -72,36 +71,7 @@ function failure(error: unknown): OperationRpcFailure {
   return { code: "CONSOLE_REQUEST_FAILED", message: "The MCP client of the Console failed. Try again.", status: 500 }
 }
 
-/**
- * The project of an `mcp-client.complete` call, from its OAuth `state`, or `undefined` for another call. A sign-in can
- * come back after the person opened another project or another team, so the Console finishes it on the project that
- * started it, through the person's membership of that project's team, and not on the project of the route.
- */
-export function consoleMcpCompletionProject(body: unknown): string | undefined {
-  const call = readOperationRpcCall(body)
-  if (call?.m !== "mcp-client.complete") return undefined
-  const input: unknown = call.a[0]
-  const state: unknown = input instanceof Object ? Reflect.get(input, "state") : undefined
-  return typeof state === "string" ? consoleMcpStateProject(state) ?? "" : ""
-}
-
-const readOperations: ReadonlySet<string> = new Set(["mcp-client.items", "mcp-client.list", "mcp-client.prompt", "mcp-client.read"])
-
-/**
- * Why the member's section list for the project refuses this call, or `undefined` when it allows it. The MCP client is a
- * section of the Console, so no app gives it: no list is no limit, a list without `mcp-client` refuses every call, and
- * `mcp-client:read` runs only the operations that read.
- */
-export function consoleMcpSectionRefusal(body: unknown, sections: readonly string[] | null | undefined): string | undefined {
-  const mode = sectionModeIn(sections, "mcp-client")
-  if (mode === "write") return undefined
-  if (!mode) return "Your access to this app does not include the MCP client. Ask an owner or admin of the team to add it in Members."
-  const name = readOperationRpcCall(body)?.m
-  if (name !== undefined && readOperations.has(name)) return undefined
-  return "You have read-only access to the MCP client. Changing connections and calling tools require full access."
-}
-
-/** Answer one birpc call of the MCP client section with the operations of the Console server. */
+/** Answer one birpc call of the MCP client with the operations of the Console server. */
 export async function answerConsoleMcpCall(body: unknown, scope: ConsoleMcpScope): Promise<OperationRpcReply> {
   const call = readOperationRpcCall(body)
   if (!call) return operationRpcRefusal({ code: "CONSOLE_REQUEST_INVALID", message: "The request is not one operation call.", status: 400 })

@@ -2,7 +2,7 @@ import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation
 import { Diagnostic } from "nostics"
 
 import { consoleRpcHeader } from "../rpc"
-import { projectFetch, projectUrl } from "./project"
+import { consoleProject, projectFetch, projectUrl } from "./project"
 
 import { consoleDiagnostic, consoleDiagnosticAction, consoleStatusDiagnosticCode, isConsoleDiagnosticCode, type ConsoleDiagnosticData } from "../diagnostics"
 import { consoleBootErrorDiagnostics } from "../../../console-client-diagnostics.ts"
@@ -369,31 +369,34 @@ export async function requestConsole(
   return requestConsoleOperation(call.operation, call.input, options)
 }
 
-/** Call one named operation over the Console RPC of the project. */
+/** Call one named operation over the Console RPC of the project. With `account`, the call goes to `path` on the Console server itself. */
 export async function requestConsoleOperation(
   operation: string,
   input: Record<string, unknown>,
-  options: { force?: boolean, keepalive?: boolean, path?: string, signal?: AbortSignal } = {},
+  options: { account?: boolean, force?: boolean, keepalive?: boolean, path?: string, signal?: AbortSignal } = {},
 ): Promise<unknown> {
+  const project = consoleProject()
   const rpcPath = options.path ?? operationRpcPath
   const readOnly = isReadOnlyConsoleOperation(operation, input)
   if (!readOnly) rpcEtagCache.clear()
-  const cacheKey = readOnly ? rpcCacheKey(projectUrl(rpcPath), operation, input) : undefined
+  const cacheKey = readOnly ? rpcCacheKey(options.account ? rpcPath : projectUrl(rpcPath), operation, input) : undefined
   if (options.force && cacheKey) rpcEtagCache.delete(cacheKey)
   const cached = cacheKey && !options.force ? readRpcCache(cacheKey) : undefined
   const outcome = await callOperationRpc(operation, input, async (body) => {
+    if (consoleProject() !== project) throw new DOMException("The selected project changed.", "AbortError")
     const baseHeaders = { "content-type": "application/json", [consoleRpcHeader]: "1" }
     const headers = cached ? { ...baseHeaders, "if-none-match": cached.etag } : baseHeaders
     let response: Response
     try {
-      response = await projectFetch(rpcPath, {
+      const init = {
         body,
         cache: "no-store",
         headers,
         ...(options.keepalive ? { keepalive: true } : {}),
         method: "POST",
         signal: options.signal,
-      })
+      } as const
+      response = options.account ? await fetch(rpcPath, { ...init, credentials: "same-origin" }) : await projectFetch(rpcPath, init)
     }
     catch (error) {
       if (error instanceof Error && error.name === "AbortError") throw error
