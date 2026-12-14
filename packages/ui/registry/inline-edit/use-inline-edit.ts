@@ -4,6 +4,12 @@ import type { InlineEditStatus, UseInlineEditOptions, UseInlineEditReturn } from
 const defaultAutosave = 500;
 
 export function useInlineEdit(options: UseInlineEditOptions): UseInlineEditReturn {
+  const { dispose, ...edit } = createInlineEdit(options);
+  onScopeDispose(dispose);
+  return edit;
+}
+
+export function createInlineEdit(options: UseInlineEditOptions, paused = () => false) {
   const base = ref(toValue(options.value));
   const draft = ref(base.value);
   const status = ref<InlineEditStatus>("idle");
@@ -11,10 +17,15 @@ export function useInlineEdit(options: UseInlineEditOptions): UseInlineEditRetur
   let timer: ReturnType<typeof setTimeout> | undefined;
   let settle: ReturnType<typeof setTimeout> | undefined;
   let running: Promise<boolean> | undefined;
-  let again = false;
+  let queued: Promise<boolean> | undefined;
+  let disposed = false;
+  const inFlight = ref<string>();
+  const cancelled = ref(false);
 
   const normalize = (value: string) => (toValue(options.trim) === false ? value : value.trim());
-  const dirty = computed(() => normalize(draft.value) !== base.value);
+  const dirty = computed(
+    () => !cancelled.value && normalize(draft.value) !== normalize(inFlight.value ?? base.value),
+  );
   const autosave = () => {
     const value = toValue(options.autosave);
     return value === true ? defaultAutosave : value || 0;
@@ -24,21 +35,29 @@ export function useInlineEdit(options: UseInlineEditOptions): UseInlineEditRetur
     () => toValue(options.value),
     (value) => {
       if (value === base.value) return;
-      const adopt = !dirty.value;
+      const adopt = inFlight.value === undefined && !dirty.value;
       base.value = value;
       if (adopt) draft.value = value;
     },
   );
 
-  watch(draft, (_value, _previous, onCleanup) => {
-    if (status.value === "invalid" || status.value === "error") {
-      error.value = check(normalize(draft.value));
-      status.value = error.value ? "invalid" : "idle";
-    }
+  watch(
+    draft,
+    () => {
+      cancelled.value = false;
+      if (status.value === "invalid" || status.value === "error") {
+        error.value = check(normalize(draft.value));
+        status.value = error.value ? "invalid" : "idle";
+      }
+    },
+    { flush: "sync" },
+  );
+
+  watch([draft, paused], () => {
+    clearTimeout(timer);
     const delay = autosave();
-    if (!delay || !dirty.value || error.value) return;
+    if (paused() || !delay || !dirty.value || error.value) return;
     timer = setTimeout(() => void commit(), delay);
-    onCleanup(() => clearTimeout(timer));
   });
 
   function check(value: string): string | undefined {
@@ -47,13 +66,19 @@ export function useInlineEdit(options: UseInlineEditOptions): UseInlineEditRetur
 
   function commit(): Promise<boolean> {
     clearTimeout(timer);
+    if (paused()) return Promise.resolve(false);
     if (running) {
-      again = true;
-      return running;
+      if (queued) return queued;
+      if (!dirty.value) return running;
+      queued = running.then(() => {
+        queued = undefined;
+        return commit();
+      });
+      return queued;
     }
     const next = normalize(draft.value);
-    if (next === base.value) {
-      if (draft.value !== next) draft.value = next;
+    if (!dirty.value) {
+      draft.value = base.value;
       return Promise.resolve(true);
     }
     if (toValue(options.required) && !next) {
@@ -66,53 +91,83 @@ export function useInlineEdit(options: UseInlineEditOptions): UseInlineEditRetur
       status.value = "invalid";
       return Promise.resolve(false);
     }
-    running = save(next).finally(() => {
-      running = undefined;
-      if (!again) return;
-      again = false;
-      if (dirty.value && status.value === "saved") void commit();
-    });
-    return running;
+    return save(next);
   }
 
-  async function save(next: string): Promise<boolean> {
+  function save(next: string): Promise<boolean> {
+    const pending = Promise.withResolvers<boolean>();
+    running = pending.promise;
+    inFlight.value = next;
     clearTimeout(settle);
     status.value = "saving";
     error.value = undefined;
-    try {
-      await options.save?.(next);
-    } catch (failure) {
+
+    function finish(ok: boolean) {
+      running = undefined;
+      inFlight.value = undefined;
+      cancelled.value = false;
+      pending.resolve(ok);
+    }
+
+    function succeed() {
+      base.value = next;
+      if (cancelled.value || normalize(draft.value) === next) draft.value = next;
+      status.value = "saved";
+      try {
+        options.onSaved?.(next);
+      } finally {
+        finish(true);
+      }
+      if (!disposed) {
+        settle = setTimeout(() => {
+          if (status.value === "saved") status.value = "idle";
+        }, 2_000);
+      }
+    }
+
+    function fail(failure: unknown) {
       status.value = "error";
       error.value =
         failure instanceof Error && failure.message
           ? failure.message
           : (toValue(options.errorLabel) ?? "Couldn't save");
-      options.onError?.(failure);
-      return false;
+      try {
+        options.onError?.(failure);
+      } finally {
+        finish(false);
+      }
     }
-    base.value = next;
-    if (normalize(draft.value) === next) draft.value = next;
-    status.value = "saved";
-    options.onSaved?.(next);
-    settle = setTimeout(() => {
-      if (status.value === "saved") status.value = "idle";
-    }, 2_000);
-    return true;
+
+    try {
+      const result = options.save?.(next);
+      if (result != null && typeof (result as PromiseLike<unknown>).then === "function") {
+        void Promise.resolve(result).then(succeed, fail);
+        return pending.promise;
+      }
+    } catch (failure) {
+      fail(failure);
+      return pending.promise;
+    }
+    succeed();
+    return pending.promise;
   }
 
   function cancel(): void {
     clearTimeout(timer);
     draft.value = base.value;
+    cancelled.value = inFlight.value !== undefined;
     if (status.value === "invalid" || status.value === "error") {
       status.value = "idle";
       error.value = undefined;
     }
   }
 
-  onScopeDispose(() => {
+  function dispose() {
+    disposed = true;
+    clearTimeout(timer);
     clearTimeout(settle);
     if (dirty.value) void commit();
-  });
+  }
 
   return {
     draft,
@@ -122,5 +177,6 @@ export function useInlineEdit(options: UseInlineEditOptions): UseInlineEditRetur
     dirty,
     commit,
     cancel,
+    dispose,
   };
 }

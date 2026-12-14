@@ -73,7 +73,9 @@ A second save waits for the first, then saves the last draft. A value that arriv
 
 ### Save while typing
 
-`autosave` saves after a pause in typing: `true` waits 500 ms, or pass a number of ms. The field also saves on blur, so the last keys are not lost. A field that unmounts with unsaved edits saves them.
+`autosave` saves after a pause in typing: `true` waits 500 ms, or pass a number of ms. The field also saves on blur. Both wait for IME composition to finish.
+
+On unmount, a field with unsaved, finalized text attempts a save. Without a `save` callback, it updates `v-model` before removal. An async `save` can finish after removal, but the field won't emit model updates, `save`, or `error` after unmount. If you need those events, wait for the exposed `commit()` before removing the field.
 
 ```vue
 <template>
@@ -119,7 +121,7 @@ Call `body.commit()` before the page leaves, so a draft from the last pause is s
 
 - Always a real `input` or `textarea`: native undo, spell check, IME, autofill, and mobile keyboards work.
 - No edit mode: a hover shows that the text is editable, and the focus shows a field.
-- Enter, blur, or a pause saves. Escape cancels. Enter does nothing while an IME composes text.
+- Enter, blur, or a pause saves. Escape cancels an unsaved draft, but cannot undo a write already in progress. Saves don't start while an IME composes text.
 - One save at a time, and the last draft wins.
 - A failed save keeps the draft and offers Retry.
 - `data-status` on the root is `idle`, `saving`, `saved`, `invalid`, or `error`, for your own styles.
@@ -194,7 +196,7 @@ Name the field with `label`, because it has no visible label. An error sets `ari
 | `value`  | `Readonly<Ref<string>>`             | The last saved value. |
 | `status` | `Readonly<Ref<InlineEditStatus>>`   | `idle`, `saving`, `saved`, `invalid`, or `error`. |
 | `error`  | `Readonly<Ref<string \| undefined>>` | The message of `invalid` or `error`. |
-| `dirty`  | `ComputedRef<boolean>`              | `true` when the draft differs from the saved value. |
+| `dirty`  | `ComputedRef<boolean>`              | `true` when the draft has edits beyond the saved or in-flight value. |
 | `commit` | `() => Promise<boolean>`            | Validates and saves the draft. |
 | `cancel` | `() => void`                        | Puts the saved value back. |
 

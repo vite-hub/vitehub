@@ -16,23 +16,27 @@ type Listeners = {
 
 function mountEdit(props: InlineEditProps & Listeners & { modelValue: string }) {
   const model = ref(props.modelValue);
+  const visible = ref(true);
   const wrapper = mount(
     defineComponent(
       () => () =>
-        h(InlineEdit, {
-          ...props,
-          modelValue: model.value,
-          "onUpdate:modelValue": (value: string) => {
-            model.value = value;
-            props["onUpdate:modelValue"]?.(value);
-          },
-        }),
+        visible.value
+          ? h(InlineEdit, {
+              ...props,
+              modelValue: model.value,
+              "onUpdate:modelValue": (value: string) => {
+                model.value = value;
+                props["onUpdate:modelValue"]?.(value);
+              },
+            })
+          : null,
     ),
     { attachTo: document.body },
   );
   return {
     wrapper,
     model,
+    visible,
     field: () => wrapper.get<HTMLInputElement>("[data-slot=inline-edit-field]"),
   };
 }
@@ -98,6 +102,66 @@ describe("InlineEdit", () => {
     await field().trigger("keydown", { key: "Enter", isComposing: true });
     await flushPromises();
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it("pauses an existing autosave timer until composition ends", async () => {
+    vi.useFakeTimers();
+    const save = vi.fn();
+    const { field } = mountEdit({ modelValue: "Old", save, autosave: true });
+    await field().setValue("New ");
+    await field().trigger("compositionstart");
+    field().element.value = "New n";
+    await field().trigger("input", { isComposing: true });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(save).not.toHaveBeenCalled();
+    expect(field().element.value).toBe("New n");
+
+    field().element.value = "New 名";
+    await field().trigger("compositionend");
+    await vi.advanceTimersByTimeAsync(499);
+    expect(save).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(save).toHaveBeenCalledExactlyOnceWith("New 名");
+  });
+
+  it("defers blur saves until composition has finalized", async () => {
+    const save = vi.fn();
+    const { field } = mountEdit({ modelValue: "Old", save });
+    await field().trigger("compositionstart");
+    field().element.value = "n";
+    await field().trigger("input", { isComposing: true });
+    await field().trigger("blur");
+    expect(save).not.toHaveBeenCalled();
+    field().element.value = "名";
+    await field().trigger("compositionend");
+    expect(save).toHaveBeenCalledExactlyOnceWith("名");
+  });
+
+  it("updates the parent model when removed before autosave, then remounts with that value", async () => {
+    vi.useFakeTimers();
+    const { field, model, visible } = mountEdit({ modelValue: "Old", autosave: true });
+    await field().setValue("New");
+    visible.value = false;
+    await nextTick();
+    expect(model.value).toBe("New");
+    visible.value = true;
+    await nextTick();
+    expect(field().element.value).toBe("New");
+  });
+
+  it("flushes to an async save callback on removal without emitting a late model update", async () => {
+    const pending = Promise.withResolvers<void>();
+    const save = vi.fn(() => pending.promise);
+    const onSave = vi.fn();
+    const { field, model, visible } = mountEdit({ modelValue: "Old", save, onSave });
+    await field().setValue("New");
+    visible.value = false;
+    await nextTick();
+    expect(save).toHaveBeenCalledExactlyOnceWith("New");
+    pending.resolve();
+    await flushPromises();
+    expect(model.value).toBe("Old");
+    expect(onSave).not.toHaveBeenCalled();
   });
 
   it("shows saving, keeps the draft when the save fails, and retries", async () => {
@@ -289,6 +353,78 @@ describe("useInlineEdit", () => {
     scope.stop();
     await flushPromises();
     expect(save).toHaveBeenCalledWith("b");
+  });
+
+  it("reports validation failure for the queued draft even after a successful write", async () => {
+    const pending = Promise.withResolvers<void>();
+    const save = vi.fn(() => pending.promise);
+    const scope = effectScope();
+    const edit = scope.run(() =>
+      useInlineEdit({ value: "Old", save, validate: (value) => value === "Invalid" && "Invalid" }),
+    )!;
+    edit.draft.value = "First";
+    const first = edit.commit();
+    edit.draft.value = "Invalid";
+    const second = edit.commit();
+    pending.resolve();
+    expect(await first).toBe(true);
+    expect(await second).toBe(false);
+    expect(save).toHaveBeenCalledExactlyOnceWith("First");
+    expect(edit.status.value).toBe("invalid");
+    edit.cancel();
+    scope.stop();
+  });
+
+  it("still attempts the queued draft if the first write fails", async () => {
+    const pending = Promise.withResolvers<void>();
+    const save = vi.fn((value: string) => (value === "First" ? pending.promise : undefined));
+    const scope = effectScope();
+    const edit = scope.run(() => useInlineEdit({ value: "Old", save }))!;
+    edit.draft.value = "First";
+    const first = edit.commit();
+    edit.draft.value = "Second";
+    const second = edit.commit();
+    pending.reject(new Error("Write failed"));
+    expect(await first).toBe(false);
+    expect(await second).toBe(true);
+    expect(save.mock.calls).toEqual([["First"], ["Second"]]);
+    expect(edit.value.value).toBe("Second");
+    scope.stop();
+  });
+
+  it("queues the original value when typed again during an autosave", async () => {
+    vi.useFakeTimers();
+    const pending = Promise.withResolvers<void>();
+    const save = vi.fn((value: string) => (value === "New" ? pending.promise : undefined));
+    const scope = effectScope();
+    const edit = scope.run(() => useInlineEdit({ value: "Old", save, autosave: true }))!;
+    edit.draft.value = "New";
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(save).toHaveBeenCalledExactlyOnceWith("New");
+    edit.draft.value = "Old";
+    expect(edit.dirty.value).toBe(true);
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(500);
+    pending.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(save.mock.calls).toEqual([["New"], ["Old"]]);
+    expect(edit.value.value).toBe("Old");
+    scope.stop();
+  });
+
+  it("does not write untouched or cancelled padded text on commit or disposal", async () => {
+    const save = vi.fn();
+    const scope = effectScope();
+    const edit = scope.run(() => useInlineEdit({ value: "  Old  ", save }))!;
+    expect(edit.dirty.value).toBe(false);
+    expect(await edit.commit()).toBe(true);
+    expect(edit.draft.value).toBe("  Old  ");
+    edit.draft.value = "New";
+    edit.cancel();
+    scope.stop();
+    expect(edit.draft.value).toBe("  Old  ");
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("keeps spaces with trim: false", async () => {

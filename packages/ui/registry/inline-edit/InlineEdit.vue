@@ -3,7 +3,7 @@ import "../core/vitehub.css";
 import "./inline-edit.css";
 import { shake } from "@vite-hub/ui/motion";
 import { LoaderCircle, RotateCw } from "@lucide/vue";
-import { nextTick, onMounted, ref, useId, useTemplateRef, watch } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch } from "vue";
 import { announce, prepareAnnouncer } from "../core/announce.ts";
 import type {
   InlineEditEmits,
@@ -11,7 +11,7 @@ import type {
   InlineEditProps,
   InlineEditSlots,
 } from "./types.ts";
-import { useInlineEdit } from "./use-inline-edit.ts";
+import { createInlineEdit } from "./use-inline-edit.ts";
 
 const props = withDefaults(defineProps<InlineEditProps>(), {
   modelValue: undefined,
@@ -28,23 +28,38 @@ const uncontrolled = ref(props.defaultValue);
 
 const field = useTemplateRef<HTMLInputElement | HTMLTextAreaElement>("field");
 const messageId = useId();
-const edit = useInlineEdit({
-  value: () => props.modelValue ?? uncontrolled.value,
-  save: async (value) => {
-    await props.save?.(value);
-    uncontrolled.value = value;
-    emit("update:modelValue", value);
-    emit("save", { value });
+const composing = ref(false);
+let blurredDuringComposition = false;
+let unmounting = false;
+let finishRequest = 0;
+const edit = createInlineEdit(
+  {
+    value: () => props.modelValue ?? uncontrolled.value,
+    save: (value) => props.save?.(value),
+    validate: (value) => props.validate?.(value),
+    autosave: () => props.autosave,
+    trim: () => !props.keepSpaces,
+    required: () => props.required,
+    errorLabel: () => props.errorLabel,
+    onSaved: (value) => {
+      if (unmounting) return;
+      uncontrolled.value = value;
+      emit("update:modelValue", value);
+      emit("save", { value });
+      announce(field.value, props.savedLabel);
+    },
+    onError: (error) => {
+      if (!unmounting) emit("error", { error });
+    },
   },
-  validate: (value) => props.validate?.(value),
-  autosave: () => props.autosave,
-  trim: () => !props.keepSpaces,
-  required: () => props.required,
-  errorLabel: () => props.errorLabel,
-  onSaved: () => announce(field.value, props.savedLabel),
-  onError: (error) => emit("error", { error }),
-});
+  () => composing.value,
+);
 const { draft, status, error } = edit;
+
+onBeforeUnmount(() => {
+  edit.dispose();
+  unmounting = true;
+});
 
 onMounted(() => {
   prepareAnnouncer(field.value);
@@ -68,16 +83,19 @@ async function commit(): Promise<boolean> {
 }
 
 function cancel() {
+  finishRequest++;
   edit.cancel();
   emit("cancel");
 }
 
 async function finish() {
-  if (await commit()) field.value?.blur();
+  const request = ++finishRequest;
+  if ((await commit()) && request === finishRequest && !edit.dirty.value && !composing.value)
+    field.value?.blur();
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.isComposing) return;
+  if (event.isComposing || composing.value) return;
   if (event.key === "Escape") {
     event.preventDefault();
     cancel();
@@ -92,17 +110,40 @@ function onKeydown(event: KeyboardEvent) {
   void finish();
 }
 
-function onInput(event: Event) {
+function readInput(event: Event) {
   const target = event.target;
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)
     draft.value = target.value;
 }
 
+function onInput(event: Event) {
+  if (!composing.value && !(event as InputEvent).isComposing) readInput(event);
+}
+
+function onCompositionStart() {
+  composing.value = true;
+}
+
+function onCompositionEnd(event: Event) {
+  if (!composing.value) return;
+  composing.value = false;
+  readInput(event);
+  if (blurredDuringComposition) {
+    blurredDuringComposition = false;
+    onBlur();
+  }
+}
+
 function onFocus() {
+  blurredDuringComposition = false;
   if (props.selectOnFocus) field.value?.select();
 }
 
 function onBlur() {
+  if (composing.value) {
+    blurredDuringComposition = true;
+    return;
+  }
   if (edit.dirty.value) void edit.commit();
 }
 
@@ -125,7 +166,7 @@ defineExpose<InlineEditExposed>({
     <component
       :is="multiline ? 'textarea' : 'input'"
       ref="field"
-      :value="draft"
+      :value="composing && field ? field.value : draft"
       data-slot="inline-edit-field"
       :type="multiline ? undefined : 'text'"
       :rows="multiline ? 1 : undefined"
@@ -138,6 +179,9 @@ defineExpose<InlineEditExposed>({
       :aria-describedby="error ? messageId : undefined"
       :aria-busy="status === 'saving' ? 'true' : undefined"
       @input="onInput"
+      @compositionstart="onCompositionStart"
+      @compositionend="onCompositionEnd"
+      @change="onCompositionEnd"
       @keydown="onKeydown"
       @focus="onFocus"
       @blur="onBlur"
