@@ -267,7 +267,7 @@ onBeforeUnmount(() => controller?.abort());
               </li>
             </ol>
           </div>
-          <div v-else class="@container -mx-4 overflow-x-auto px-4" :class="{ '-mt-4': inlineFilter }">
+          <div v-else class="@container -mx-4 overflow-x-auto px-4">
             <table class="w-full text-left text-sm" :class="hasActions ? '@max-2xl:block' : 'min-w-xl'">
               <thead class="text-xs text-muted" :class="{ '@max-2xl:sr-only': hasActions }">
                 <tr>
@@ -281,7 +281,7 @@ onBeforeUnmount(() => controller?.abort());
                   v-for="item in visibleItems"
                   :key="itemId(item)"
                   class="border-t border-default"
-                  :class="{ 'relative hover:bg-elevated': detail, '@max-2xl:flex @max-2xl:flex-wrap @max-2xl:items-center @max-2xl:gap-x-2 @max-2xl:py-3 @max-2xl:first:border-t-0': hasActions }"
+                  :class="{ 'relative hover:bg-elevated': detail, '@max-2xl:flex @max-2xl:flex-wrap @max-2xl:items-center @max-2xl:gap-x-2 @max-2xl:py-3 @max-2xl:first:border-t-0 @max-2xl:first:pt-1': hasActions }"
                 >
                   <td
                     v-for="column in view.columns"

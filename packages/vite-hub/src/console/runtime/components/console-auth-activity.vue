@@ -97,7 +97,7 @@ onBeforeUnmount(() => controller?.abort());
 </script>
 
 <template>
-  <ConsoleAuthEventSetup v-if="!enabled" class="overflow-y-auto" />
+  <ConsoleAuthEventSetup v-if="!enabled" class="vitehub-console-page overflow-y-auto" />
   <div v-else class="flex min-h-0 flex-1 flex-col">
     <ConsolePageToolbar width="page">
       <form class="contents" @submit.prevent="filter(group, userInput)">

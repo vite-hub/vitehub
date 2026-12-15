@@ -139,8 +139,8 @@ async function disconnect(): Promise<void> {
       </div>
     </header>
 
-    <section class="shrink-0" aria-label="Connection">
-      <div class="vitehub-console-page grid grid-cols-1 gap-4 !pb-0 [&>*]:max-w-3xl">
+    <div class="vitehub-console-page grid shrink-0 grid-cols-1 gap-4 sm:gap-6 [&>*]:max-w-3xl">
+      <section class="grid grid-cols-1 gap-4" aria-label="Connection">
         <div class="flex min-w-0 items-center gap-3">
           <ConsoleAvatar :src="connection.identity?.picture" :alt="account.primary" :text="consoleInitials(account.primary)" size="lg" />
           <div class="min-w-0 flex-1">
@@ -157,15 +157,15 @@ async function disconnect(): Promise<void> {
           <Icon name="i-lucide-circle-alert" class="size-4 shrink-0 text-warning" aria-hidden="true" />
           <span class="min-w-0 flex-1 text-pretty text-muted">{{ connection.error }}</span>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <div class="vitehub-console-page grid grid-cols-1 gap-6 [&>*]:max-w-3xl">
-      <ConsoleSection v-if="connection.server?.instructions" :level="3" title="Instructions">
-        <p class="vitehub-mcp-text">{{ connection.server.instructions }}</p>
-      </ConsoleSection>
-      <ConsolePropertyList title="Server" :items="serverRows" />
-      <p class="text-pretty text-xs text-muted">The Console keeps your tokens on the server.</p>
+      <div class="grid grid-cols-1 gap-6">
+        <ConsoleSection v-if="connection.server?.instructions" :level="3" title="Instructions">
+          <p class="vitehub-mcp-text">{{ connection.server.instructions }}</p>
+        </ConsoleSection>
+        <ConsolePropertyList title="Server" :items="serverRows" />
+        <p class="text-pretty text-xs text-muted">The Console keeps your tokens on the server.</p>
+      </div>
     </div>
 
     <ConsoleConfirm v-model:open="confirmOpen" :title="`Disconnect ${account.primary}?`" confirm-label="Disconnect" destructive :loading="busy === 'disconnect'" @confirm="disconnect">

@@ -96,6 +96,8 @@ Use the ViteHub set (`i-vitehub-*`) for Server Primitives and docs areas, and Lu
 
 ## Console parts
 
+Use `vitehub-console-page` once below the page header or toolbar. It leaves 8px above the content and 16px at each side, or 24px at each side on wider screens. Use gaps between sections. Full-width pages that need the same top spacing can use `--vh-console-page-top`.
+
 The Console builds its pages from a few parts in `packages/vite-hub/src/console/runtime/components`. Use them before you write markup:
 
 ```

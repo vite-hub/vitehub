@@ -355,7 +355,7 @@ onBeforeUnmount(() => {
             title="No stored Auth data"
             :description="description.storage.reason"
           />
-          <p v-else-if="loading" role="status" class="p-4 text-sm text-muted">
+          <p v-else-if="loading" role="status" class="vitehub-console-page text-sm text-muted">
             Loading {{ labels[page].toLowerCase() }}…
           </p>
           <div v-else class="min-h-0 flex-1 overflow-auto">
