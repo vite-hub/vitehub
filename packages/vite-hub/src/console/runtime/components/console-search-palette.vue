@@ -115,7 +115,7 @@ const definitionItems = ref<ConsoleDefinitionSearchItem[]>([])
 const kvItems = ref<ConsoleKVSearchItem[]>([])
 const kvSearchTruncated = ref(false)
 const navigationLoading = ref(true)
-const navigationError = ref<unknown>()
+const navigationError = shallowRef<{ error: unknown, retry: () => Promise<void> }>()
 const sessionSearchEnabled = ref(false)
 let navigationRequest: AbortController | undefined
 let sessionRequest: AbortController | undefined
@@ -189,7 +189,7 @@ const kvSearchItems = computed<ConsoleCommand[]>(() =>
 )
 const paletteError = computed(() => {
   if (navigationError.value && !navigationLoading.value)
-    return { title: "Some Console results are unavailable", error: navigationError.value, retry: loadSearch }
+    return { title: "Some Console results are unavailable", ...navigationError.value }
   if (documentSearchError.value)
     return { title: "Document search unavailable", error: documentSearchError.value, retry: () => searchDocuments(searchTerm.value.trim()) }
   if (agentsEnabled.value && sessionSearch.error.value && !sessionSearch.pending.value)
@@ -544,7 +544,7 @@ async function loadDocumentSections(installed: ConsoleSectionId[], signal: Abort
     const details = installedNavigation.value?.contributions[section]
     return details?.view.kind === "document-editor" ? [details] : []
   })
-  documentSections.value = await Promise.all(sections.map(async (details): Promise<ConsoleDocumentSearchSection> => {
+  const loaded = await Promise.all(sections.map(async (details): Promise<ConsoleDocumentSearchSection> => {
     const client = createConsoleDocumentsClient(documentsBase, details.id)
     const [content, overview] = await Promise.all([
       requestConsole(props.definitionsBase, { query: { section: details.id }, signal }).then(value => parseConsoleSectionContent(value, details.id)),
@@ -554,6 +554,9 @@ async function loadDocumentSections(installed: ConsoleSectionId[], signal: Abort
     if (overview) entry.overview = overview
     return entry
   }))
+  if (signal.aborted) return
+  documentSections.value = loaded
+  if (debouncedSearchTerm.value) void searchDocuments(debouncedSearchTerm.value)
 }
 
 async function searchDocuments(term: string): Promise<void> {
@@ -588,8 +591,7 @@ async function searchDocuments(term: string): Promise<void> {
   }
 }
 
-async function loadContent(installed: ConsoleSectionId[], signal: AbortSignal): Promise<void> {
-  await loadDocumentSections(installed, signal)
+async function loadDefinitions(installed: ConsoleSectionId[], signal: AbortSignal): Promise<void> {
   const definitionSections = installed.flatMap((section) => {
     const details = resolveConsoleSectionDetails(installedNavigation.value, section)
     const catalog = section === "databases"
@@ -604,6 +606,7 @@ async function loadContent(installed: ConsoleSectionId[], signal: AbortSignal): 
       signal,
     })),
   })))
+  if (signal.aborted) return
   definitionItems.value = catalogs.flatMap(({ details, section, value }) =>
     Array.isArray(value?.definitions)
       ? value.definitions.flatMap((entry) => {
@@ -616,62 +619,47 @@ async function loadContent(installed: ConsoleSectionId[], signal: AbortSignal): 
         })
       : [],
   )
-
-  if (installed.includes("kv")) {
-    const query = { limit: 50 }
-    const first = record(await requestConsole(props.kvBase, { query, signal }))
-    const firstStore = typeof first?.store === "string" ? first.store : "default"
-    const stores = strings(first?.stores)
-    const remainingStores = stores.filter(store => store !== firstStore)
-    const storesWithFirstPage = [firstStore, ...remainingStores]
-    const results = await Promise.all(storesWithFirstPage.map((store, index) =>
-      loadConsoleKVPages(props.kvBase, store, signal, index === 0 ? first : undefined, {
-        limit: query.limit,
-        maxPages: 10,
-      }),
-    ))
-    kvItems.value = results.flatMap(({ pages }, index) =>
-      pages.flatMap(value => strings(value.keys).map(key => ({ key, store: storesWithFirstPage[index]! }))),
-    )
-    kvSearchTruncated.value = results.some(result => result.truncated)
-  }
-  else kvSearchTruncated.value = false
 }
 
-async function loadNavigation(): Promise<void> {
-  navigationRequest?.abort()
-  const controller = new AbortController()
-  navigationRequest = controller
-  navigationLoading.value = true
-  try {
-    const navigation = await loadConsoleNavigation(props.sectionsBase)
-    if (!navigation) throw consoleNavigationError(props.sectionsBase)
-    const installed = navigation.sections
-    controller.signal.throwIfAborted()
-    if (navigationRequest !== controller) return
-    installedNavigation.value = navigation
-    sections.value = [...new Set(installed)]
+async function loadKeys(installed: ConsoleSectionId[], signal: AbortSignal): Promise<void> {
+  if (!installed.includes("kv")) return
+  const query = { limit: 50 }
+  const first = record(await requestConsole(props.kvBase, { query, signal }))
+  const firstStore = typeof first?.store === "string" ? first.store : "default"
+  const stores = strings(first?.stores)
+  const remainingStores = stores.filter(store => store !== firstStore)
+  const storesWithFirstPage = [firstStore, ...remainingStores]
+  const results = await Promise.all(storesWithFirstPage.map((store, index) =>
+    loadConsoleKVPages(props.kvBase, store, signal, index === 0 ? first : undefined, {
+      limit: query.limit,
+      maxPages: 10,
+    }),
+  ))
+  if (signal.aborted) return
+  kvItems.value = results.flatMap(({ pages }, index) =>
+    pages.flatMap(value => strings(value.keys).map(key => ({ key, store: storesWithFirstPage[index]! }))),
+  )
+  kvSearchTruncated.value = results.some(result => result.truncated)
+}
 
-    if (props.agentNames === undefined && installed.includes("agents")) {
-      const agentsValue = record(await requestConsole(props.agentsBase, { signal: controller.signal }))
-      const catalog = resolveConsoleAgentCatalog(agentsValue)
-      if (navigationRequest !== controller) return;
-      discoveredAgentNames.value = catalog.agents;
-      discoveredHistoricalAgentNames.value = catalog.historicalAgents;
-    }
-    await loadContent(installed, controller.signal)
-    navigationError.value = undefined
-  }
-  catch (error) {
-    if (error instanceof Object && "name" in error && error.name === "AbortError") return
-    if (navigationRequest === controller) navigationError.value = error
-  }
-  finally {
-    if (navigationRequest === controller) {
-      navigationRequest = undefined;
-      navigationLoading.value = false;
-    }
-  }
+async function loadAgentNames(installed: ConsoleSectionId[], signal: AbortSignal) {
+  if (props.agentNames !== undefined || !installed.includes("agents")) return
+  const catalog = resolveConsoleAgentCatalog(record(await requestConsole(props.agentsBase, { signal })))
+  if (signal.aborted) return
+  discoveredAgentNames.value = catalog.agents
+  discoveredHistoricalAgentNames.value = catalog.historicalAgents
+}
+
+async function loadSources(sources: (typeof loadDefinitions)[], signal: AbortSignal) {
+  navigationLoading.value = true
+  const results = await Promise.allSettled(sources.map(load => load(sections.value, signal)))
+  if (signal.aborted) return
+  const failure = results.find(result => result.status === "rejected")
+  navigationError.value = failure ? {
+    error: failure.reason,
+    retry: () => loadSources(sources.filter((_, index) => results[index]?.status === "rejected"), signal),
+  } : undefined
+  navigationLoading.value = false
 }
 
 async function selectPage(routeName: string): Promise<void> {
@@ -743,13 +731,26 @@ watch(open, (value) => {
   kvItems.value = []
   kvSearchTruncated.value = false
   documentSections.value = []
+  documentResults.value = []
+  documentSearchError.value = undefined
   void loadSearch()
 }, { immediate: true });
 
 async function loadSearch() {
-  await loadNavigation();
-  if (open.value && debouncedSearchTerm.value) void searchDocuments(debouncedSearchTerm.value)
-  if (!open.value) return
+  navigationRequest?.abort()
+  navigationRequest = new AbortController()
+  const { signal } = navigationRequest
+  navigationLoading.value = true
+  const navigation = await loadConsoleNavigation(props.sectionsBase)
+  if (signal.aborted) return
+  if (!navigation) {
+    navigationError.value = { error: consoleNavigationError(props.sectionsBase), retry: loadSearch }
+    navigationLoading.value = false
+    return
+  }
+  installedNavigation.value = navigation
+  sections.value = [...new Set(navigation.sections)]
+  void loadSources([loadAgentNames, loadDocumentSections, loadDefinitions, loadKeys], signal)
   if (!agentsEnabled.value) return;
   const nextSearchTerm = searchTerm.value.trim()
   const searchChanged = debouncedSearchTerm.value !== nextSearchTerm
