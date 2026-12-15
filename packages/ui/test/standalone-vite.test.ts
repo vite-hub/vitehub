@@ -28,7 +28,7 @@ describe("standaloneUI()", () => {
 
   it.each(["", "?inline"])("drops the Chat and terminal styles from the stylesheet imported as %j", (query) => {
     const css = transform(`${stylesheet}${query}`);
-    expect(css).not.toContain("comark-chat/style.css");
+    expect(css).not.toContain("comark-ui/chat/style.css");
     expect(css).not.toContain("@xterm/xterm/css/xterm.css");
     expect(css).toContain("@import \"./registry/comments/comments.css\";");
   });

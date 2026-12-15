@@ -59,7 +59,7 @@ export function comarkStylesheets(fromUrl: string = import.meta.url): ComarkStyl
   const dependencyNames = typeof parsed === "object" && parsed !== null && "dependencies" in parsed && typeof parsed.dependencies === "object" && parsed.dependencies !== null
     ? Object.keys(parsed.dependencies)
     : []
-  const packageNames = dependencyNames.filter(name => name.startsWith("comark-") && name !== "comark-time").map(name => name.slice("comark-".length))
+  const packageNames = dependencyNames.filter(name => name.startsWith("comark-") && name !== "comark-time" && name !== "comark-chat").map(name => name.slice("comark-".length))
   const allNames = [...packageNames, "mermaid", "issues"]
   const rawCss = readFileSync(require.resolve("comark-ui/style.css"), "utf8")
   const fullCss = `${layerOrder}\n${rawCss}`

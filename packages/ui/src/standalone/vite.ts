@@ -15,7 +15,7 @@ const standalonePrefix = `${normalizePath(here)}/`;
 const uiSdkPrefix = `${normalizePath(resolve(source, "ui-sdk"))}/`;
 const virtualIcons = "virtual:vitehub-ui-icons";
 const standInSet = "\0vitehub-ui-standalone-components";
-const unusedStyles = /@import\s+["'](?:katex\/dist\/katex\.min\.css|comark-chat\/style\.css|@xterm\/xterm\/css\/xterm\.css)["']/;
+const unusedStyles = /@import\s+["'](?:katex\/dist\/katex\.min\.css|comark-ui\/chat\/style\.css|@xterm\/xterm\/css\/xterm\.css)["']/;
 
 const lucideIconSetSchema = v.object({
   aliases: v.optional(v.record(v.string(), v.object({ parent: v.string() }))),
