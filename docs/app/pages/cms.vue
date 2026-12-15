@@ -18,8 +18,12 @@ const hosts = [
   { name: "Docker", icon: "i-simple-icons-docker" },
   { name: "Node.js", icon: "i-simple-icons-nodedotjs" },
 ];
-const suggestion = "At dawn we slipped past the lighthouse. By noon, even the gulls had turned back.";
-const demo = useTemplateRef("demo");
+const problems = [
+  { icon: "i-lucide-ticket", title: "A ticket for every edit", text: "The store closes early today. Only a developer can change the hours." },
+  { icon: "i-lucide-panels-top-left", title: "A preview you can’t trust", text: "The headline fits in the editor. On the page, it covers the photo." },
+  { icon: "i-lucide-messages-square", title: "Feedback in three places", text: "Someone asks you to change “the second paragraph.” Which version did they read?" },
+  { icon: "i-lucide-hourglass", title: "A queue to go live", text: "The post is ready, but a failed build is holding up the whole site." },
+];
 </script>
 
 <template>
@@ -34,7 +38,7 @@ const demo = useTemplateRef("demo");
         <NuxtLink to="/docs/cms/hosts" class="hover:underline">Hosting</NuxtLink>
       </nav>
     </header>
-    <div class="mx-auto px-4 pt-4 text-center sm:pt-6 lg:pb-12">
+    <div class="mx-auto px-4 pt-8 text-center sm:pt-12 lg:pt-16 lg:pb-20">
       <h1 class="headline text-balance">
         Edit a post. See it live.
       </h1>
@@ -43,17 +47,17 @@ const demo = useTemplateRef("demo");
         and <span class="whitespace-nowrap"><UIcon name="i-simple-icons-nuxt" /> Nuxt</span>.
         Run it on your own host and publish without rebuilding your site.
       </p>
-      <div class="mt-6 flex flex-wrap items-center justify-center gap-3">
-        <div class="flex min-w-0 items-center gap-2 rounded-lg border border-accented bg-default py-1 pr-1 pl-3">
-          <code class="min-w-0 text-left text-xs sm:text-sm">{{ command }}</code>
+      <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+        <div class="flex min-h-12 min-w-0 items-center gap-3 rounded-lg border border-accented bg-default py-2 pr-2 pl-4">
+          <code class="min-w-0 text-left text-xs sm:text-base">{{ command }}</code>
           <CopyButton :value="command" aria-label="Copy setup command" />
         </div>
-        <UButton to="/docs/content/get-started" trailing-icon="i-lucide-arrow-up-right">Create a CMS</UButton>
+        <UButton size="xl" class="min-h-12 px-5 text-base" to="/docs/content/get-started" trailing-icon="i-lucide-arrow-up-right">Create a CMS</UButton>
       </div>
     </div>
 
     <LandingCmsScene :scene="coast" hero class="coast relative -z-10 aspect-video w-full dark:invert dark:hue-rotate-180 lg:absolute lg:top-0" />
-    <LandingCmsDemo ref="demo" :covers="covers">
+    <LandingCmsDemo :covers="covers">
       <NuxtLink to="/docs/cms/hosts" class="group relative mx-auto block max-w-2xl px-3 text-center" aria-label="Explore CMS hosting options">
         <svg viewBox="0 0 400 48" class="w-full text-muted" stroke="currentColor" fill="none" aria-hidden="true">
           <path d="M200 0 C200 26 50 12 50 46 M200 0 C200 26 150 12 150 46 M200 0 C200 26 250 12 250 46 M200 0 C200 26 350 12 350 46" stroke-width=".65" />
@@ -65,25 +69,22 @@ const demo = useTemplateRef("demo");
         </span>
       </NuxtLink>
 
-      <h2 class="mx-auto mt-20 max-w-6xl border-y border-default px-5 py-14 text-center font-serif text-4xl text-balance tracking-tight sm:py-16 sm:text-6xl lg:text-7xl">
-        A typo shouldn’t need a deploy.
-      </h2>
+      <section class="mx-auto my-24 max-w-6xl px-6 sm:my-32">
+        <h2 class="mx-auto max-w-4xl text-center font-serif text-4xl text-balance tracking-tight sm:text-6xl">
+          Why does a small edit need a developer?
+        </h2>
+        <p class="mx-auto mt-5 max-w-xl text-center text-lg text-balance">
+          When the words live in code, even a one-line change can take a writer, a reviewer and a release.
+        </p>
+        <div class="mt-14 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
+          <div v-for="problem in problems" :key="problem.title">
+            <UIcon :name="problem.icon" class="mb-3 size-6" />
+            <h3 class="font-medium">{{ problem.title }}</h3>
+            <p class="mt-2 text-pretty text-muted">{{ problem.text }}</p>
+          </div>
+        </div>
+      </section>
     </LandingCmsDemo>
-    <section class="story">
-      <div class="md:order-last">
-        <h2 class="font-serif text-4xl tracking-tight">Draft with an agent.</h2>
-        <p class="mt-4 text-pretty">Use ViteHub MCP to save and preview a draft. You confirm before it goes live.</p>
-        <NuxtLink to="/docs/console/mcp#connect-an-agent" class="mt-4 inline-flex items-center gap-1 text-sm font-medium hover:underline">
-          Connect an agent <UIcon name="i-lucide-arrow-right" />
-        </NuxtLink>
-      </div>
-      <div class="rounded-lg border border-default bg-default p-5">
-        <p class="text-sm">“Mention the lighthouse in <code>crossing.md</code>.”</p>
-        <p class="mt-5 flex items-center gap-2 text-xs text-muted"><UIcon name="i-lucide-sparkles" /> content.save · Draft</p>
-        <blockquote class="mt-2 mb-4 font-serif text-xl">{{ suggestion }}</blockquote>
-        <UButton to="#editor" variant="outline" trailing-icon="i-lucide-arrow-up" @click="demo?.applySuggestion(suggestion)">Try this excerpt</UButton>
-      </div>
-    </section>
     <section class="mx-auto max-w-4xl px-6 pb-20">
       <h2 class="mb-6 font-serif text-4xl tracking-tight">Before you publish</h2>
       <details class="border-t border-default py-4">
@@ -110,17 +111,6 @@ const demo = useTemplateRef("demo");
 </template>
 
 <style scoped>
-.story,
-:deep(.review) {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
-  align-items: center;
-  gap: clamp(2rem, 5vw, 4rem);
-  max-width: 58rem;
-  margin: clamp(3rem, 6vw, 5rem) auto;
-  padding-inline: 1.5rem;
-}
-
 .headline {
   font: 500 clamp(2.5rem, 10vw, 4rem)/1.04 Georgia, serif;
   letter-spacing: -0.055em;
