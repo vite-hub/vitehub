@@ -6,6 +6,24 @@ import type { CommentsUser, CommentUser } from "./types.ts"
  */
 export const guestIdPrefix = "guest:"
 
+export function isGuestId(id: string): boolean {
+  return id.startsWith(guestIdPrefix)
+}
+
+/**
+ * Public identity for stored comments and notifications; policies keep the full user. A guest id gets the `guest:`
+ * prefix, so a guest stays a guest in the Database and never owns the messages of a person with the same id.
+ */
+export function personOf(user: CommentUser): CommentUser {
+  const guest = user.guest === true || isGuestId(user.id)
+  return {
+    id: guest && !isGuestId(user.id) ? `${guestIdPrefix}${user.id}` : user.id,
+    ...(user.name ? { name: user.name } : {}),
+    ...(user.image ? { image: user.image } : {}),
+    ...(guest ? { guest: true } : {}),
+  }
+}
+
 /** A non-empty string, or undefined. User records come from apps and Auth, so their fields are untrusted. */
 export function text(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined

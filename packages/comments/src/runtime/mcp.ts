@@ -227,8 +227,10 @@ export function commentsMcpTools(comments: Comments, options: CommentsMcpToolsOp
         if (!("thread" in found)) return found
         const { thread, grant } = found
         spend(grant, "resolve", thread.id)
-        const author = identity.user ? authorOf(identity.user) : guestFor(context) ?? { id: "anonymous", name: "Someone" }
-        const [error, updated] = input.resolved === false ? await comments.reopen(thread.id) : await comments.resolve(thread.id, { by: author })
+        const author = identity.user ? authorOf(identity.user) : guestFor(context)
+        const [error, updated] = input.resolved === false
+          ? await comments.reopen(thread.id, author && { by: author })
+          : await comments.resolve(thread.id, { by: author ?? { id: "anonymous", name: "Someone" } })
         if (error) return failure(error.why)
         await finishWrite(context)
         return { text: `Thread ${updated.id} is ${updated.status}.`, structured: { thread: { ...summary(updated) } } }

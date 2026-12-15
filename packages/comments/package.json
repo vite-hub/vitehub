@@ -116,6 +116,7 @@
     "@standard-schema/spec": "catalog:runtime",
     "@valibot/to-json-schema": "catalog:runtime",
     "nostics": "catalog:runtime",
+    "whoacted": "catalog:runtime",
     "valibot": "catalog:runtime",
     "@vite-hub/auth": "workspace:*",
     "@vite-hub/forge": "workspace:*",

@@ -180,7 +180,7 @@ function describe(cell: SupportMatrixCell) {
       @focusout="leave"
     >
       <table
-        class="support-matrix interlaced-matrix w-full border-separate border-spacing-0 pr-14 lg:w-max lg:pr-16"
+        class="support-matrix interlaced-matrix w-full border-separate border-spacing-0 pr-16 lg:w-max"
         :style="{ '--matrix-columns': hosts.length }"
       >
         <caption class="sr-only">

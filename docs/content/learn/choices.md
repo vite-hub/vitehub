@@ -1,6 +1,7 @@
 ---
 title: Turn a sentence into filters
-description: Build a filter box that reads "nord parts except vak supply" and fills your own chips. It runs offline, with no API key.
+description: Build a filter box that reads "nord parts except vak supply" and fills your own chips. Start offline. The last step uses a model API key and may cost money.
+tagline: Pick suppliers to include or exclude. Try it offline before you connect a model.
 layout: learn
 fixture: choices
 lesson: /docs/choices/get-started

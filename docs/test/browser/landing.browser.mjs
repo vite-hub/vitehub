@@ -153,6 +153,10 @@ test("the CMS demo keeps drafts and page comments with their post", async (t) =>
   assert.equal(await title.inputValue(), "The crossing");
   assert.equal(await review.locator("blockquote").innerText(), "The crossing");
   assert.ok(await button("Publish").isDisabled());
+
+  await page.setViewportSize({ width: 320, height: 800 });
+  assert.ok(await page.locator("header").getByRole("link", { name: "Docs", exact: true }).isVisible());
+  assert.ok(await demo.getByText(/stay in this tab/).isVisible());
 });
 
 test("the CMS terminal shows a complete transcript with reduced motion and can replay on demand", async (t) => {

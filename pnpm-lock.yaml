@@ -502,6 +502,9 @@ catalogs:
     valibot:
       specifier: ^1.6.0
       version: 1.6.0
+    whoacted:
+      specifier: 0.1.0
+      version: 0.1.0
     zod:
       specifier: ^4.6.7
       version: 4.6.7
@@ -2057,6 +2060,9 @@ importers:
       valibot:
         specifier: catalog:runtime
         version: 1.6.0(typescript@6.0.3)
+      whoacted:
+        specifier: catalog:runtime
+        version: 0.1.0
     devDependencies:
       '@electric-sql/pglite':
         specifier: catalog:database
@@ -20369,6 +20375,9 @@ packages:
     resolution: {integrity: sha512-oGLe46MIrCRqX7ytPUf66EAYvdeMIZYn3WaocqqKZAxrBpkqHfL/qvTyJ/bTk5+AqHCjXmrv3CEWgy368zhRUg==}
     engines: {node: ^20.17.0 || >=22.9.0}
     hasBin: true
+
+  whoacted@0.1.0:
+    resolution: {integrity: sha512-I85lCkGKw8UWkvagBrEKMa/7EvGFtuvFqzpsf84I1d7INTW3O8J0nKfvSi4iKzz0H11qSo9cSVX4++UG5zh+Ww==}
 
   whoasks@0.1.0:
     resolution: {integrity: sha512-xvAKA3/U9Wyydr9U2TAU1Q/qGOmS7oXemZX4RdzhHFi+fEm7zXCzLndupUBA9z+m91YjI1J7e9a8X9cKucCV7Q==}
@@ -49315,6 +49324,8 @@ snapshots:
     dependencies:
       isexe: 4.0.0
     optional: true
+
+  whoacted@0.1.0: {}
 
   whoasks@0.1.0(h3@2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)):
     dependencies:
