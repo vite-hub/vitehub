@@ -86,34 +86,6 @@ function isOnly(root: ParentNode, selector: string, element: Element): boolean {
   return found.length === 1 && found[0] === element
 }
 
-const autoIds = [
-  /^:[\w-]+:$/,
-  /^«[^»]*»$/,
-  /^_r_[\w-]+_$/,
-  /^radix-/,
-  /^headlessui-/,
-  /^reka-/,
-  /^v-\d/,
-  /^data-v-/,
-  /^ember\d/,
-  /^[\da-f-]{8,}$/i,
-]
-
-function isAutoId(id: string): boolean {
-  if (autoIds.some(pattern => pattern.test(id))) return true
-  const digits = id.replace(/\D/g, "").length
-  return id.length >= 6 && digits / id.length > 0.5
-}
-
-function stableSelector(element: Element, root: ParentNode): string | undefined {
-  const candidates: string[] = []
-  const id = element.getAttribute("id")
-  if (id && !isAutoId(id)) candidates.push(/^[A-Za-z][\w-]*$/.test(id) ? `#${id}` : `[id=${targets.attr(id)}]`)
-  const testId = element.getAttribute("data-testid")
-  if (testId) candidates.push(`[data-testid=${targets.attr(testId)}]`)
-  return candidates.find(candidate => isOnly(root, candidate, element))
-}
-
 /**
  * The shortest selector that names the element: a stable attribute, else a path from the nearest stable
  * ancestor or from the top of the page, cut as soon as it is unique.
@@ -122,12 +94,12 @@ export function selectorFor(element: Element, root: ParentNode = defaultRoot(ele
   if (element === root) return selectorForRoot(element)
   const view = targets.viewSelector(element, root)
   if (view) return view
-  const own = stableSelector(element, root)
+  const own = targets.stableSelector(element, root)
   if (own) return own
   const parts: string[] = []
   let node: Element | null = element
   while (node && node !== root) {
-    const stable = node === element ? undefined : stableSelector(node, root)
+    const stable = node === element ? undefined : targets.stableSelector(node, root)
     parts.unshift(stable ?? targets.segment(node))
     const path = parts.join(" > ")
     if (stable || isOnly(root, path, element)) return path

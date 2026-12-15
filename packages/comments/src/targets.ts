@@ -43,6 +43,39 @@ export function createCommentTargets() {
     return same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(element) + 1})` : tag
   }
 
+  function unique(root: ParentNode, selector: string): Element | null {
+    const found = root.querySelectorAll(selector)
+    return found.length === 1 ? found[0]! : null
+  }
+
+  const autoIds = [
+    /^:[\w-]+:$/,
+    /^«[^»]*»$/,
+    /^_r_[\w-]+_$/,
+    /^radix-/,
+    /^headlessui-/,
+    /^reka-/,
+    /^v-\d/,
+    /^data-v-/,
+    /^ember\d/,
+    /^[\da-f-]{8,}$/i,
+  ]
+
+  function isAutoId(id: string): boolean {
+    if (autoIds.some(pattern => pattern.test(id))) return true
+    const digits = id.replace(/\D/g, "").length
+    return id.length >= 6 && digits / id.length > 0.5
+  }
+
+  function stableSelector(element: Element, root: ParentNode): string | undefined {
+    const candidates: string[] = []
+    const id = element.getAttribute("id")
+    if (id && !isAutoId(id)) candidates.push(/^[A-Za-z][\w-]*$/.test(id) ? `#${id}` : `[id=${attr(id)}]`)
+    const testId = element.getAttribute("data-testid")
+    if (testId) candidates.push(`[data-testid=${attr(testId)}]`)
+    return candidates.find(candidate => unique(root, candidate) === element)
+  }
+
   function viewSelector(element: Element, root: ParentNode): string | undefined {
     const view = element.closest("[data-comment-id]")
     const id = view?.getAttribute("data-comment-id")
@@ -53,8 +86,9 @@ export function createCommentTargets() {
     if (view === element) return scope
     const parts: string[] = []
     for (let node: Element | null = element; node && node !== view; node = node.parentElement) {
-      if (/^[a-z][\w-]*$/i.test(node.id) && view.querySelectorAll(`#${node.id}`).length === 1) {
-        parts.unshift(`#${node.id}`)
+      const stable = stableSelector(node, view)
+      if (stable) {
+        parts.unshift(stable)
         return `${scope} ${parts.join(" > ")}`
       }
       parts.unshift(segment(node))
@@ -67,8 +101,9 @@ export function createCommentTargets() {
     if (view) return view
     const parts: string[] = []
     for (let node: Element | null = element; node && node !== element.ownerDocument.documentElement && parts.length < 10; node = node.parentElement) {
-      if (node.id) {
-        parts.unshift(/^[a-z][\w-]*$/i.test(node.id) ? `#${node.id}` : `[id=${attr(node.id)}]`)
+      const stable = stableSelector(node, element.ownerDocument)
+      if (stable) {
+        parts.unshift(stable)
         break
       }
       const field = fieldAttribute && node.getAttribute(fieldAttribute)
@@ -95,9 +130,7 @@ export function createCommentTargets() {
   function query(selector: string): Element | null {
     if (!selector) return null
     try {
-      if (!scoped(selector)) return document.querySelector(selector)
-      const found = document.querySelectorAll(selector)
-      return found.length === 1 ? found[0]! : null
+      return scoped(selector) ? unique(document, selector) : document.querySelector(selector)
     } catch {
       return null
     }
@@ -162,7 +195,7 @@ export function createCommentTargets() {
     return shown
   }
 
-  return { areaTarget, attr, attributes, findTarget, imageKey, labelOf, matchesImage, pathOf, pinnedOf, query, scoped, segment, viewSelector }
+  return { areaTarget, attr, attributes, findTarget, imageKey, labelOf, matchesImage, pathOf, pinnedOf, query, scoped, segment, stableSelector, viewSelector }
 }
 
 export const targets = createCommentTargets()

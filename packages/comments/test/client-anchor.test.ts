@@ -438,6 +438,21 @@ describe("changing views", () => {
     expect(resolved(resolveAnchor(anchor, root)).element).toBe(root)
   })
 
+  it("keeps a control in its view when the framework generates new IDs", () => {
+    function show(view: string, id: number) {
+      page(`<section data-comment-id="${view}"><button id="v-${id}" data-testid="save"><span>Save</span></button></section>`)
+      const label = document.querySelector("span")!
+      place(label, { left: 0, top: 0, width: 100, height: 40 })
+      return label
+    }
+    const anchor = createAnchor(show("monthly", 1))
+    expect(anchor).toMatchObject({ selector: '[data-comment-id="monthly"] [data-testid="save"] > span' })
+    show("yearly", 2)
+    expect(resolveAnchor(anchor)).toEqual({ detached: true })
+    const restored = show("monthly", 3)
+    expect(resolved(resolveAnchor(anchor)).element).toBe(restored)
+  })
+
   it("scopes even a unique control to the view that names it", () => {
     page('<section data-comment-id="first"><button id="save">Save</button></section>')
     const button = document.querySelector("button")!
