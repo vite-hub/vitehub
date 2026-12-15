@@ -8,11 +8,11 @@ navigation.order: 3
 icon: i-lucide-server-cog
 ---
 
-Save a theme setting with KV and read it back in a server route. KV stores each value under a key. This tutorial uses local files, so you need no provider account or credentials.
+Save a theme setting in local KV and read it back from one route. Server Primitives are direct server APIs that work with no Agent. On Node, KV writes local files, so you need no provider account or credentials.
 
 ## Before you start
 
-Complete [Installation](/docs/getting-started/installation), check `/api/health`, and continue in that app with Node.js 24.15 or newer and pnpm.
+Finish [Installation](/docs/getting-started/installation), check `GET /api/health`, and continue in that app with Node.js 24.15 or newer and pnpm.
 
 ::run-tutorial{to="/learn/first-server-primitive"}
 ::
@@ -20,13 +20,13 @@ Complete [Installation](/docs/getting-started/installation), check `/api/health`
 ::tutorial-step{title="Enable local KV"}
 ## Enable local KV
 
-Install the KV package:
+Install the KV package.
 
 ```bash [commands/install-kv]
 pnpm add @vite-hub/kv
 ```
 
-Add `kv: true` and keep your other options. On the `node` host, KV stores values in files under `.vitehub/data/kv`.
+Add `kv: true` and keep your other options. On `node`, KV stores values in `.vitehub/data/kv`.
 
 :::tabs{sync="framework"}
 ::::tabs-item{label="Nuxt"}
@@ -61,9 +61,7 @@ export default defineConfig({
 ::tutorial-step{title="Write and read one value"}
 ## Write and read one value
 
-Create `server/api/settings.post.ts`. Nitro and Nuxt serve it at `POST /api/settings`. It saves the request body under the key `settings`, reads it back, and returns it.
-
-KV calls return `[error, value]`. Check the error before you use the value. `kv.set()` returns no value, so the route only checks `writeError`.
+Create `server/api/settings.post.ts` for `POST /api/settings`. It saves the JSON body under `settings`, reads it back, and returns it.
 
 ```ts [server/api/settings.post.ts]
 import { defineEventHandler, readBody } from "vite-hub/server"
@@ -81,20 +79,21 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-Explicit H3 imports make the example work without Nuxt auto-imports.
+- KV methods return `[error, value]`. Check `error` before reading the value. `kv.set()` returns no data, so only check `writeError`.
+- Explicit `vite-hub/server` imports work without Nuxt auto-imports.
 
 ::
 
 ::tutorial-step{title="Check the stored setting"}
 ## Check the stored setting
 
-Restart your app to load the new configuration:
+Restart the dev server to load `kv: true`.
 
 ```bash [commands/dev]
 pnpm dev
 ```
 
-In another terminal, send the setting:
+In another terminal, send a setting. Replace `http://localhost:3000` with the URL your dev server prints.
 
 ```bash [commands/request]
 curl -X POST http://localhost:3000/api/settings \
@@ -102,15 +101,21 @@ curl -X POST http://localhost:3000/api/settings \
   -d '{"theme":"system"}'
 ```
 
-You should receive:
+Expected response.
 
 ```json [output/response.json]
 {"settings":{"theme":"system"}}
 ```
 
-Returning the result of `kv.get()` proves both the write and read worked. Send `"theme":"dark"` to replace the stored value.
+Returning `kv.get()` proves both write and read worked. Send `"theme":"dark"` to replace the stored value.
 
-To check the production server of the Vite app, stop `pnpm dev`, build and start the server, and repeat the request:
+If the request fails, check these items.
+
+- **`404` response** means `server/api/settings.post.ts` was not loaded or the request was not `POST`. Check the filename and restart `pnpm dev`.
+- **Missing package error** means `@vite-hub/kv` is not installed. Run `pnpm add @vite-hub/kv` and restart.
+- **If `settings` has the JSON text as a key instead of `theme`**, repeat the request with `-H 'content-type: application/json'`. Without that header, `curl -d` sends the body as form data.
+
+To verify the Vite production build, stop `pnpm dev`, build and start the server, and repeat the request.
 
 ```bash [commands/build]
 pnpm build
@@ -123,6 +128,8 @@ In Nuxt, run `pnpm build` and `node .output/server/index.mjs` instead.
 
 ## Continue with storage
 
-Values survive a restart as long as `.vitehub/data/kv` exists on disk. Do not commit `.vitehub`. A deployed server needs persistent storage or a hosted KV provider. Changing the driver does not move existing data.
+Values survive restarts while `.vitehub/data/kv` exists on disk. Do not commit `.vitehub`. Deployed servers need persistent storage or a hosted KV provider, and changing drivers does not migrate existing data.
 
-Read [KV configuration](/docs/kv/configure) to pick a hosted store or add a named store. The [KV server API](/docs/kv/server-api) lists method results and errors. For other data, try the [Database tutorial](/docs/database/get-started) or [Blob tutorial](/docs/blob/get-started).
+- Continue with [First Agent](/docs/getting-started/first-agent) in this same app, or read [How ViteHub works](/docs/getting-started/how-vitehub-works) to see how KV and Agents fit together.
+- Read [KV configuration](/docs/kv/configure) for hosted or named stores, and [KV server API](/docs/kv/server-api) for methods and errors.
+- For other data or features, try [Database](/docs/database/get-started), [Blob](/docs/blob/get-started), or [Server Primitives](/docs/getting-started/server-primitives).

@@ -13,7 +13,7 @@ icon: i-lucide-bot
   :landing-demo{name="agents"}
 ::
 
-Demo: [Codex](/docs/agents/codex-sdk) and [GitHub App](/docs/agents/github-pull-requests).
+The demo uses [Codex](/docs/agents/codex-sdk) and a [GitHub App](/docs/agents/github-pull-requests).
 
 ## Use it when
 
@@ -32,17 +32,17 @@ See [Process hosts](/docs/agents/process-hosts) and [Provider status](/docs/agen
 
 ## What you get
 
-- [Drivers](/docs/agents/agent-drivers): choose a model, Codex, Claude Code, or a function.
-- [Capabilities](/docs/agents/capabilities): add tools for search, memory, or MCP.
-- [Workspaces](/docs/agents/workspace-context): mount project or GitHub files.
-- [Channels](/docs/channels/agent-channels): connect chat, GitHub, or Gmail.
-- [Invocation storage](/docs/agents/invocation-storage): store runs, traces, and usage.
+- [Drivers](/docs/agents/agent-drivers) run a model, coding CLI, typed questions, or function.
+- [Capabilities](/docs/agents/capabilities) add search, memory, storage, or MCP tools.
+- [Workspaces](/docs/agents/workspace-context) mount project or GitHub files.
+- [Channels](/docs/channels/agent-channels) connect chat, GitHub, or Gmail.
+- [Invocation storage](/docs/agents/invocation-storage) keeps runs, traces, and usage.
 
 ## Limits
 
-- Codex and Claude Code Drivers spawn local processes on Node.js. Worker builds reject them with `AGENT_B0019`.
-- Default D1 and Postgres journals keep 10,000 terminal records for 30 days. D1 and the named Database adapter on SQLite or libSQL cap observations at 1,000,000 bytes. Standalone SQLite and libSQL journals default to 16 MiB.
-- Provider status probes cache for 30 seconds and abort after 15 seconds.
+- Codex and Claude Code spawn Node.js processes. Worker builds fail with `AGENT_B0019`.
+- D1 and Postgres keep 10,000 terminal records for 30 days. D1 and Database SQLite or libSQL cap observations at 1,000,000 bytes. Standalone SQLite and libSQL default to 16 MiB.
+- Status probes cache for 30 seconds and abort after 15 seconds.
 
 See [Invocation storage](/docs/agents/invocation-storage) and [Invocations](/docs/agents/invocations).
 
@@ -54,6 +54,7 @@ Add a greeting Agent, call it from a route, and verify its Invocation in Console
 
 - [Run your first Agent](/docs/getting-started/first-agent)
 - [Follow the learning path](/docs/agents/get-started)
+- [Choose an Agent Driver](/docs/agents/agent-drivers)
 - [Build a chat app](/docs/agents/build-a-chat-app)
 
 ::agent-only

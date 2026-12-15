@@ -28,16 +28,16 @@ Apps turn Agents on with `vitehub({ agent })`. `@vite-hub/agent/vite` exports `h
 
 Add the AI SDK model provider you pass to `model`.
 
-The `codexDriver()` and `claudeCodeDriver()` drivers use ViteHub's pinned T3 provider runtime. Install only the provider packages an Agent uses:
+Provider Drivers use [ai-harnesses](https://github.com/onmax/ai-harnesses) for sessions, turns and events. The Agent package bundles this library and the ACP SDK. ViteHub stores the native session cursor in SQLite and reads existing provider sessions on upgrade. If you set Codex launch arguments in `driver.env`, use `VITEHUB_CODEX_LAUNCH_ARGS`.
+
+Install only the provider packages an Agent uses:
 
 ```sh
 pnpm add @openai/codex@0.169.0
 pnpm add @anthropic-ai/claude-agent-sdk@0.3.321
 ```
 
-ViteHub resolves those project dependencies directly. Production self-hosted Node builds on macOS and Linux copy only the build host's native payload, including the Linux libc variant, so build on the same host type used for deployment. Without `@openai/codex`, the Codex Driver keeps using `codex` from the host `PATH`. The Claude Code Driver requires the Agent SDK; when its native package is unavailable at runtime, ViteHub leaves T3's host `claude` command fallback unchanged. Claude Code credentials and Codex credentials without an explicit `driver.credentials` resolver must be available to the host process.
-
-The published Agent bundles ViteHub's pinned T3 provider runtime, so consumers do not need to install that runtime or change pnpm's exotic dependency settings.
+ViteHub resolves those project dependencies directly. Production self-hosted Node builds on macOS and Linux copy only the build host's native payload, including the Linux libc variant, so build on the same host type used for deployment. Without `@openai/codex`, the Codex Driver keeps using `codex` from the host `PATH`. For Claude Code, ViteHub uses the binary from the Agent SDK package or the host's `claude` command. Configure credentials on the host or pass a gateway. Codex also accepts a `driver.credentials` resolver.
 
 CLI discovery loads the application Vite config without registering the development invocation route. Middleware stages behave the same way. Normal `vite dev` keeps the development endpoint. The generated registry also handles the first SSR import cycle through Agent server internals.
 
@@ -688,11 +688,13 @@ A store that connects on first use can implement `open()`. The journal calls it 
 
 `@vite-hub/agent/sessions` reads Codex (`readCodexSession()`) and Claude Code (`readClaudeCodeSession()`) session files into a provider-neutral `AgentSession`: prompt, steps, usage, model, and status. Steps are messages with a `commentary`, `reasoning`, or `final` phase, and tool calls with input, output, exit code, duration, and file changes as unified diff hunks. Commands use the Console's `command_execution` shape and file edits its `fileChange` shape. `importAgentSession(store, session, { agentName, runId })` writes the session to an Agent Invocation store as a finished Invocation with the session's own timestamps and the id `agentInvocationId(runId, agentName)`. A second import of the same run replaces the record. `agentSessionInvocation()` returns the record without writing it.
 
-`readProviderRuntimeSession()` reads event logs for any T3 harness, including Gemini CLI, OpenCode, and other ACP agents. Save a log with `driver.sessionLog` or use an external T3 provider runtime build that supports `eventLogPath`. Use a fresh path for each Invocation or external session. Runtime logs do not include the original prompt, and unfinished turns import as failed. See [Import a session that ran elsewhere](../../docs/content/docs/agents/invocations.md#import-a-session-that-ran-elsewhere).
+`readProviderRuntimeSession()` reads event logs for each provider Driver, including Gemini CLI, OpenCode, and other ACP agents. Set `driver.sessionLog` to a fresh path for each Invocation. Runtime logs do not include the original prompt, and unfinished turns import as failed. See [Import a session that ran elsewhere](../../docs/content/docs/agents/invocations.md#import-a-session-that-ran-elsewhere).
 
 ## Invocation cancel
 
 `invocations.cancel(id)` records `cancelRequestedAt` on a pending or running Invocation and returns an `AgentInvocationCancelResult`. A run in the same process aborts its Invocation abort signal at once. The `requested` outcome confirms a recorded or locally sent request, not that execution stopped. If the journal record is missing but a local run received the request, the result still reports `requested` with `delivery: "local"` and any Driver warning. Before setup, active runs check the flag. With `enforcement: "strict"`, a rejected or missing read, or a check that exceeds `storeTimeoutMs`, fails startup with `AGENT_R0973`; in best-effort mode the run starts and reads the flag again at the next poll. After startup, active runs read the flag every 10 seconds, including after a lost lease stops claim renewal. Orphaned records remain pending or running until an execution owner recovers and observes the request. Cancellation does not take over expired leases or recover orphaned work. Read the final journal status to confirm cancellation. Model-backed and provider-backed Drivers stop on cancel. Cancellation before Driver dispatch stops startup without a warning. `cancelWarningPending` and its `cancelWarningOwnerId` are persisted when a custom Driver record is created and identifies dispatch that is not yet verified; warning writes retry after dispatch. A remote caller waits up to five seconds to verify a pending state, then throws `AGENT_R0974` if verification fails, while keeping the recorded request. A custom `run` Driver that has started receives the aborted signal but ViteHub cannot stop it, so the result reports `notEnforcedBy: "run"` and the record stays `running`. A terminal journal does not prove every stale local Driver stopped; cancelling it still signals local runs and returns durable or local `notEnforcedBy` warnings without changing the terminal record. Durable warnings describe Driver enforcement and do not prove work is still active. Custom stores keep the new fields through `applyAgentInvocationStoreUpdate()`. `vitehub agent invocations cancel <id>` sends the same request into the Nitro runtime of a Vite + Nitro Development Server, so it reaches the application's own journal and abort handles. Nuxt and plain Vite return `501`. With `--url https://app.example.com`, the command sends the request to the Console route of the deployment instead, signed with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`. See [Agent Invocations](../../docs/content/docs/agents/invocations.md#cancel-an-invocation).
+
+If a provider turn is cancelled or fails, the terminal observation keeps the last measured token counts in `usage.record` and marks them with `usage.partial: true`. Usage reports count this snapshot once. Missing measurements stay unknown, and overlapping snapshots do not contribute a cost estimate. A fatal provider cleanup error records `agent.provider.cleanup.error` separately, with `provider.turn.completed` indicating whether the turn finished before cleanup failed.
 
 ## GitHub pull request Workspaces
 
@@ -896,6 +898,8 @@ Configure observability once with `vitehub({ observability })`. It exports invoc
 `createPapercutReporter()` from `@vite-hub/agent/capabilities` journals reports in persistent Agent Invocations before delivery and replays pending reports after restart. See [observability](../../docs/content/docs/agents/observability.md) for delivery, privacy and shutdown contracts.
 
 GitHub Channels with `activity: true` keep one managed comment per pull request. The comment shows the current run state, including Queued before a session link is ready. A single table lists current and recent session links, status, relative start times, and completed durations. Task checkboxes and the newest available session's final answer appear below; all session answers are collapsed in newest-first order with one link and one paragraph per answer. Full transcripts stay in the linked sessions.
+
+Schedulers can pass `activity.notice` to `publishAgentActivity()` to show a title, optional revision, summary and one optional collapsed detail in the managed comment. Set `notice.updateOnly` to update an existing comment without opening one. Repeating the same visible notice skips the edit.
 
 ### Process-owned agents
 

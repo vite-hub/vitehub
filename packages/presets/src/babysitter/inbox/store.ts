@@ -22,6 +22,8 @@ export type Snapshot = {
   generation: number; handled: number; dirtyAt: number; nextAt: number; revision?: number
   status: 'ready' | 'working' | 'waiting' | 'terminal'
   wait?: PullRequestWait
+  lastRepair?: { head: string; summary: string; session?: string }
+  mergedHead?: string
   lease: string | null; leaseUntil: number; attempts: number
   progressBudget?: ProgressBudget
   /** Review-driven pushes on this PR. Set when `budgets.reviewPushes` is configured. */
@@ -70,7 +72,7 @@ export type Claim = {
 export type DirectMergeAttempt = { token: string; generation: number; revision: number; head: string; startedAt: number; asynchronous?: boolean; enqueued?: boolean; foldInto?: number }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const statusContentKey = (snapshot: Snapshot, head = snapshot.wait?.headSha ?? snapshot.pr?.head?.sha) =>
-  digest([head, snapshot.generation, snapshot.status, snapshot.lastResult])
+  digest([head, snapshot.generation, snapshot.status, snapshot.lastResult, snapshot.wait?.reasonCode, snapshot.wait?.reason, snapshot.wait?.wake, snapshot.mergedHead])
 const stamp = (value: GitHubEvidence) => Date.parse(value.updated_at ?? value.updatedAt ?? value.submitted_at ?? value.completed_at ?? value.started_at ?? value.created_at ?? '') || 0
 /** Normalize REST and discovery records once, before they enter the inbox. */
 export const normalizePullRequest: typeof parsePullRequest = parsePullRequest
@@ -112,6 +114,8 @@ function parseSnapshot(value: unknown): Snapshot {
   if (input.ciEvidence !== undefined) v.parse(v.array(v.record(v.string(), v.unknown())), input.ciEvidence)
   if (input.ownedReviewCommentIds !== undefined) v.parse(v.array(v.string()), input.ownedReviewCommentIds)
   if (input.wait !== undefined) parseWait(input.wait)
+  if (input.lastRepair !== undefined) v.parse(v.object({ head: v.string(), summary: v.string(), session: v.optional(v.string()) }), input.lastRepair)
+  if (input.mergedHead !== undefined) v.parse(v.string(), input.mergedHead)
   if (input.progressBudget !== undefined) parseProgressBudget(input.progressBudget)
   if (input.reviewPushBudget !== undefined) parseReviewPushBudget(input.reviewPushBudget)
   if (input.dailyPassBudget !== undefined) parseDailyPassBudget(input.dailyPassBudget)
@@ -570,7 +574,16 @@ export class PullRequestInbox {
     else await tx.execute(`DELETE FROM ${this.tables.meta} WHERE scope=? AND key=?`, [this.scope, `${statusWriterPrefix}${target}`])
     return remaining
   }
-  private async enqueueStatusProjectionIn(tx: PullRequestInboxExecutor, current: Snapshot): Promise<void> {
+  /** Queue the worker session for the check run only while it still owns this head. */
+  async reportRunning(claim: Claim): Promise<void> {
+    await this.transaction(async tx => {
+      const current = await this.getIn(tx, claim.snapshot.repository, claim.snapshot.number)
+      if (current?.status === 'working' && current.lease === claim.token && current.leaseUntil > this.clock() && current.pr?.head?.sha === claim.snapshot.pr?.head?.sha) {
+        await this.enqueueStatusProjectionIn(tx, current, claim.activity?.links)
+      }
+    })
+  }
+  private async enqueueStatusProjectionIn(tx: PullRequestInboxExecutor, current: Snapshot, links: AgentRunActivity['links'] = []): Promise<void> {
     const target = statusTargetKey(current)
     const key = `${statusOutboxPrefix}${target}`
     const surviving = v.safeParse(statusDeliverySchema, await this.metaIn(tx, key))
@@ -587,7 +600,7 @@ export class PullRequestInbox {
       text, attempts: 0, nextAt: now,
       activity: { runId: `saved:${target}:${contentKey}:${version}`,
         status: current.status === 'terminal' ? 'completed' : current.status === 'working' && current.lease ? 'running' : 'queued',
-        updatedAt: new Date(now).toISOString(), links: [], tasks: [], summary: text },
+        updatedAt: new Date(now).toISOString(), links: [...links], tasks: [], summary: text },
     }
     if (surviving.success && surviving.output.lease && (surviving.output.leaseUntil ?? 0) > now) {
       delivery.lease = surviving.output.lease
@@ -964,6 +977,7 @@ export class PullRequestInbox {
     if (pr.state === 'closed') s.status = 'terminal'
     else if (s.status === 'terminal') {
       delete s.wait
+      delete s.mergedHead
       s.lease = null; s.leaseUntil = 0
       s.status = 'ready'
     }
@@ -1411,7 +1425,7 @@ export class PullRequestInbox {
    * unchanged evidence. A wait with `headSha`, such as the head of a repair push, keeps later events
    * unhandled, so `waitsToEvaluate()` returns the PR and the host decides whether they need work.
    */
-  async finish(claim: Claim, result: { text: string; retry?: boolean; terminal?: boolean; progress?: ProgressOutcome; verifiedPushHeads?: readonly string[]; wait?: Omit<PullRequestWait, 'headSha'> & { headSha?: string } }): Promise<boolean> {
+  async finish(claim: Claim, result: { text: string; retry?: boolean; terminal?: boolean; mergedHead?: string; progress?: ProgressOutcome; verifiedPushHeads?: readonly string[]; wait?: Omit<PullRequestWait, 'headSha'> & { headSha?: string } }): Promise<boolean> {
     return await this.transaction(async tx => {
       const s = await this.getIn(tx, claim.snapshot.repository, claim.snapshot.number)
       if (!s || s.lease !== claim.token || s.leaseUntil <= this.clock()) return false
@@ -1432,8 +1446,13 @@ export class PullRequestInbox {
           return false
         }
         s.wait = parseWait({ ...result.wait, headSha: pinnedHead })
+        if (result.progress?.kind === 'verified' && result.progress.evidence === `push:${pinnedHead}`) {
+          s.lastRepair = { head: pinnedHead, summary: result.text.slice(0, 2_000), session: claim.activity?.links?.[0]?.url }
+        }
         s.lease = null; s.leaseUntil = 0; s.lastResult = result.text
         this.recordProgress(s, claim, result.progress)
+        if (s.wait.kind === 'external' && !s.wait.wake && s.wait.retryAt !== undefined && s.progressBudget?.exhausted && s.progressBudget.head === pinnedHead)
+          s.wait.retryAt = Math.max(s.wait.retryAt, (s.progressBudget.exhaustedAt ?? this.clock()) + progressCooldownMs)
         s.status = 'waiting'; s.handled = Math.max(s.handled, claim.generation); s.reasons = s.generation > claim.generation ? s.reasons : []
         s.revision = (s.revision ?? 0) + 1
         await this.put(tx, s)
@@ -1468,6 +1487,7 @@ export class PullRequestInbox {
         s.status = 'ready'; s.nextAt = this.clock() + Math.min(30 * 60_000, 60_000 * 2 ** Math.min(s.attempts, 5))
       }
       else { s.status = 'waiting'; s.handled = s.generation; s.reasons = [] }
+      if (s.status === 'terminal' && result.mergedHead === head && head) s.mergedHead = head
       if (s.status !== 'terminal' && s.progressBudget?.exhausted && s.progressBudget.head === head) {
         s.status = 'waiting'; s.nextAt = 0; s.reasons = ['no-progress-budget-exhausted']
         const due = (s.progressBudget.exhaustedAt ?? this.clock()) + progressCooldownMs
@@ -1528,11 +1548,24 @@ export class PullRequestInbox {
     return rows.flatMap(row => this.parseRow(row, value => this.cleanSnapshot(parseSnapshot(value))) ?? []).filter(snapshot => snapshot.generation > snapshot.handled || includeExternal && (snapshot.wait?.wake || snapshot.wait?.retryAt !== undefined) || includeIdle && !snapshot.wait?.wake)
   }
   /** Records that the host evaluated a wait's new events and the wait still holds. */
-  async acknowledgeWait(observed: Snapshot, signal?: AbortSignal): Promise<boolean> {
+  async acknowledgeWait(observed: Snapshot, signal?: AbortSignal, mergeBlocker?: string, diagnosis?: { retryAt: number; action?: string }): Promise<boolean> {
     return await this.transaction(async tx => {
       const s = await this.getIn(tx, observed.repository, observed.number)
       if (!s?.wait || s.lease || s.status === 'terminal' || s.generation !== observed.generation
         || (s.revision ?? 0) !== (observed.revision ?? 0)) return false
+      if (diagnosis && s.wait.diagnosis) {
+        s.wait.retryAt = diagnosis.retryAt
+        if (diagnosis.action) {
+          s.wait.reasonCode = 'action'
+          s.wait.reason = diagnosis.action
+          s.lastResult = diagnosis.action
+        }
+        s.revision = (s.revision ?? 0) + 1
+      }
+      if (mergeBlocker && (s.wait.reason === 'checks' || s.wait.reasonCode?.startsWith('merge'))) {
+        s.wait.reasonCode = 'merge'
+        s.wait.reason = mergeBlocker
+      }
       s.handled = s.generation; s.reasons = []
       await this.put(tx, s)
       await this.enqueueStatusResult(tx, s, undefined, s.wait.headSha)

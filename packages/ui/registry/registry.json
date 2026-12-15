@@ -244,6 +244,12 @@
       "description": "A button that deletes on a long press and offers Undo before the real delete."
     },
     {
+      "name": "inline-edit",
+      "type": "registry:component",
+      "title": "Inline edit",
+      "description": "Text that a click edits in place, with no edit mode: it saves on Enter, blur, or a pause, and Escape puts the old text back."
+    },
+    {
       "name": "avatar-stack",
       "type": "registry:component",
       "title": "Avatar stack",
@@ -572,6 +578,12 @@
       "type": "registry:block",
       "title": "Hold to delete example",
       "description": "A row that hold to delete removes, and an icon button."
+    },
+    {
+      "name": "example-inline-edit",
+      "type": "registry:block",
+      "title": "Inline edit example",
+      "description": "A title that saves to a slow server and a summary that saves as you type."
     },
     {
       "name": "example-avatar-stack",

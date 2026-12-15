@@ -7,6 +7,8 @@ import { passkeyClient } from "@better-auth/passkey/client"
 import { createAuthClient } from "better-auth/client"
 import { organizationClient } from "better-auth/client/plugins"
 
+import { siteAccessOperation } from "@vite-hub/internal/site-token"
+
 import { consoleDiagnostic, consoleStatusDiagnosticCode } from "../diagnostics.ts"
 import { consoleProjectBuildOf, consoleProjectCommentsOf, consoleProjectFailure, consoleProjectNeedsKey } from "./project-link.ts"
 import { accessInput, memberAccessOf } from "./member-access.ts"
@@ -27,8 +29,8 @@ export interface ConsoleAccountProject {
   /** The variable of the app that keeps `publicKey`, such as `VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC`. */
   keyVariable: string | null
   /**
-   * The sections that an owner or admin gave the member in this project, such as `["kv", "mcp-client:read"]`. Not set:
-   * the sections that the app gives. Sections of the Console, such as the MCP client, follow this list too.
+   * The sections that an owner or admin gave the member in this project, such as `["kv", "logs:read"]`. Not set:
+   * the sections that the app gives.
    */
   memberSections?: string[]
 }
@@ -278,9 +280,9 @@ export async function updateConsoleMemberAccess(memberId: string, access: Consol
 }
 
 /** Give a pending invitation a new expiry. The answer has the link to send again. */
-export async function resendConsoleInvitation(invitationId: string): Promise<string> {
+export async function resendConsoleInvitation(invitationId: string): ReturnType<typeof inviteConsoleMember> {
   const { invitation } = await consoleOperation("invitations.resend", { team: shownTeam(), id: invitationId })
-  return invitation.link
+  return { access: memberAccessOf(invitation), created: false, link: invitation.link }
 }
 
 /** Move an app of the active team to another team of the person. */
@@ -406,6 +408,10 @@ export interface ConsoleAccountCheck {
   comments?: { open?: number }
   /** The Console sections that the app gives the caller, from its `project.get` answer. */
   sections?: string[]
+  /** The section limits this app understands. Older apps omit this list. */
+  supportedSectionLimits?: string[]
+  /** The linked app can sign in visitors through the Console. */
+  siteAccess?: boolean
   /** The Console stores Env values independently of the app's Server Env section. */
   consoleEnvValues?: boolean
 }
@@ -420,7 +426,11 @@ export async function checkConsoleAccountProject(id: string, team: string | unde
     const sections: unknown = Reflect.get(answer, "sections")
     const comments = consoleProjectCommentsOf(Reflect.get(answer, "comments")) ?? (Array.isArray(sections) && sections.includes("comments") ? {} : undefined)
     const ids = Array.isArray(sections) ? sections.filter((section): section is string => typeof section === "string") : undefined
-    return { status: "connected", code: result.status, ...(String(name) === name && name.trim() ? { name: name.trim() } : {}), ...(build ? { build } : {}), ...(comments ? { comments } : {}), ...(ids ? { sections: ids } : {}), ...(result.consoleEnvValues === true ? { consoleEnvValues: true } : {}) }
+    const limits: unknown = Reflect.get(answer, "supportedSectionLimits")
+    const supportedSectionLimits = Array.isArray(limits) ? limits.filter((limit): limit is string => typeof limit === "string") : undefined
+    const operations: unknown = Reflect.get(answer, "operations")
+    const siteAccess = Array.isArray(operations) && operations.includes(siteAccessOperation)
+    return { status: "connected", code: result.status, ...(String(name) === name && name.trim() ? { name: name.trim() } : {}), ...(build ? { build } : {}), ...(comments ? { comments } : {}), ...(ids ? { sections: ids } : {}), ...(supportedSectionLimits ? { supportedSectionLimits } : {}), ...(siteAccess ? { siteAccess } : {}), ...(result.consoleEnvValues === true ? { consoleEnvValues: true } : {}) }
   }
   const fields = consoleErrorFields(result.answer)
   const probe = consoleProjectFailure(result.status, fields)

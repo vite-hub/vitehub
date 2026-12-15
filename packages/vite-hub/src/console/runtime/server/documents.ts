@@ -1,7 +1,7 @@
 import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 
 import { consoleState } from "../../internal.ts"
-import { readConsoleAccessUser, withConsoleAccess, type ConsoleAccess, type ConsoleAccessRoute } from "./access.ts"
+import { consoleAccessWrites, readConsoleOperationUser, withConsoleAccess, type ConsoleAccess, type ConsoleAccessRoute } from "./access.ts"
 import { assertConsoleRequest, consoleRequestError, consoleRequestJSON, consoleRequestURL } from "./request.ts"
 import { getConsoleSections } from "./sections.ts"
 
@@ -113,7 +113,7 @@ export async function loadConsoleDocumentActions(section: string): Promise<Conso
 
 /** The owner action context of a checked Console access. */
 export async function consoleDocumentActionContext(access: ConsoleAccess): Promise<ConsoleDocumentActionContext> {
-  return { user: await readConsoleAccessUser(access) ?? null }
+  return { user: await readConsoleOperationUser(access) ?? null }
 }
 
 /** Runs an owner action and returns its failures with their status, code, and details. */
@@ -141,7 +141,15 @@ export async function readConsoleDocumentSection(section: string, access: Consol
     actions.setup ? runConsoleDocumentAction(() => actions.setup!(user)) : undefined,
   ])
   const setup = parseConsoleDocumentSetup({ ...built, ...runtime })
-  return setup ? { collections: [...collections], setup } : { collections: [...collections] }
+  const full = !access.readOnly && consoleAccessWrites(access, section)
+  const edit = section === "content" && !access.readOnly && consoleAccessWrites(access, "content:edit")
+  return {
+    collections: full ? [...collections] : collections.map(collection => ({
+      ...collection,
+      access: { ...collection.access, write: edit && collection.access.write, publish: false },
+    })),
+    ...(setup ? { setup } : {}),
+  }
 }
 
 function isActionName(value: unknown): value is ConsoleDocumentActionName {

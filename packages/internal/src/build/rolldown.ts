@@ -241,7 +241,7 @@ export function createResolvedAliasPlugin(aliases: Record<string, string> | unde
       if (!match && (resolveEntryPackageAliases || !extra.isEntry) && isAbsolute(source)) {
         const candidates: Array<{ alias: typeof aliases[number], resolution: Promise<ResolvedBareAliasPaths | undefined> }> = []
         for (const alias of aliases) {
-          if (isAbsolute(alias.specifier) || (alias.prefix && alias.specifier.startsWith("#"))) continue
+          if (isAbsolute(alias.specifier) || parseViteRawRequest(alias.specifier) || (alias.prefix && alias.specifier.startsWith("#"))) continue
           const packageAlias = alias.prefix ? alias.specifier.replace(/\/$/, "") : alias.specifier
           const aliasSegments = packageAlias.split("/")
           if (!alias.prefix && aliasSegments.length === 1 && packageAlias.startsWith("@")) continue

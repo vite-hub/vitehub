@@ -8,7 +8,7 @@ import { useCopy } from "@vite-hub/ui";
 import type { ConsoleAccountAppStatus, ConsoleAccountCheck, ConsoleAccountProject } from "../client/account";
 import { accountAppStatusLabels, loadConsoleTeam } from "../client/account";
 import { consoleAppIdentity } from "../client/app-identity";
-import { consoleAuthorAvatarUrl, consoleCommentsSiteUrl } from "../client/project-link";
+import { consoleAuthorAvatarUrl, consoleCommentsSiteUrl, consoleSiteAccessUrl } from "../client/project-link";
 import { accountProjectPath, canManageConsoleProjects, consoleProjectDisplayName, linkAccountProject, openAccountProject, showConsoleAccountPage, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost, consoleProjectTarget } from "../client/projects";
 import { consoleLinkPrompt } from "../client/prompts/link";
@@ -50,12 +50,14 @@ const rows = computed(() => apps.value.map((app) => {
   const login = build?.commit?.login;
   const deploy = build && { author: build.commit?.author ?? login, avatar: login && consoleAuthorAvatarUrl(login), message: build.commit?.message, sha: build.commit?.sha.slice(0, 7), time: build.time };
   const site = `${consoleProjectTarget(app).url}/`;
+  const siteAccess = check?.siteAccess ? app : undefined;
   return {
     app,
     identity: consoleAppIdentity(app, name(app)),
     deploy,
     site,
-    comments: check?.comments && { ...check.comments, url: consoleCommentsSiteUrl(site) },
+    visit: siteAccess ? consoleSiteAccessUrl(siteAccess) : siteEntry(app),
+    comments: check?.comments && { ...check.comments, url: consoleCommentsSiteUrl(site, siteAccess) },
   };
 }));
 const shownRows = computed(() => {
@@ -114,7 +116,7 @@ function appActions(row: AppRow): ConsoleMenuItem[][] {
   const copy: ConsoleMenuItem = { icon: "i-lucide-copy", label: app.publicKey === null ? "Copy site URL" : "Copy the /_vitehub link", onSelect: () => void copySiteEntry(app) };
   const open: ConsoleMenuItem[] = phone.value
     ? [
-        { icon: "i-lucide-external-link", label: "Visit", to: siteEntry(app), target: "_blank" },
+        { icon: "i-lucide-external-link", label: "Visit", to: row.visit, target: "_blank" },
         ...(comments ? [{ icon: "i-lucide-message-square-plus", label: comments.open ? `Comment (${comments.open} open)` : "Comment", to: comments.url, target: "_blank" }] : []),
       ]
     : [];
@@ -261,7 +263,7 @@ async function link(): Promise<void> {
                         <span v-if="commentsOf(row)?.open" class="vitehub-apps__count">{{ commentsOf(row)?.open }}</span>
                       </a>
                     </ConsoleTooltip>
-                    <a data-slot="button" data-size="sm" data-variant="ghost" :href="siteEntry(row.app)" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
+                    <a data-slot="button" data-size="sm" data-variant="ghost" :href="row.visit" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
                   </span>
                   <ConsoleMenu :items="appActions(row)" :content="{ align: 'end' }">
                     <Button data-variant="ghost" data-size="sm" class="justify-center pointer-coarse:size-11" :aria-label="`More actions for ${row.identity.name}`"><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>

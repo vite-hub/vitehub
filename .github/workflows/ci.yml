@@ -46,6 +46,7 @@ jobs:
       - dev-start
       - docs
       - docs-snippets
+      - docs-release-gate
       - docs-deploy
       - docs-demo
       - docs-demo-deploy
@@ -84,8 +85,10 @@ jobs:
             "prepublish-contracts",
             "verify-providers",
           ])
-          // Deploys run only on a push to main.
-          const deployJobs = new Set(["docs-deploy", "docs-demo-deploy", "console-deploy"])
+          // Deploys and the docs release gate run only on a push to main.
+          const deployJobs = new Set(["docs-release-gate", "docs-deploy", "docs-demo-deploy", "console-deploy"])
+          // The docs deploy waits for the next release when the registry code examples need packages that are not on npm.
+          const docsDeployHeld = results["docs-release-gate"]?.outputs?.deploy === "false"
           // Doctor checks the lines that a pull request changes, so it runs only on pull requests.
           const pullRequestOnlyJobs = new Set(["doctor"])
           // OS timer checks run only when schedule-os-select says the change can affect them.
@@ -99,6 +102,7 @@ jobs:
           const failures = Object.entries(results).filter(([name, job]) => {
             const maySkip = (process.env.FULL_SUITE !== "true" && skippedPullRequestJobs.has(name))
               || (process.env.GITHUB_EVENT_NAME !== "push" && deployJobs.has(name))
+              || (docsDeployHeld && name === "docs-deploy")
               || (process.env.GITHUB_EVENT_NAME !== "pull_request" && pullRequestOnlyJobs.has(name))
               || (!scheduleOsSelected && scheduleOsJobs.has(name))
               || (!formalSelected && name === "formal")
@@ -639,7 +643,7 @@ jobs:
             echo "::error::Expected codex-cli $CODEX_VERSION on PATH, found: $actual"
             exit 1
           fi
-          vp test run test/emulate-codex.test.ts
+          vp test run test/emulate-codex.test.ts test/native-codex.test.ts --maxWorkers=1
 
   # Consumer contracts run on push, and on pull requests that change the Nuxt
   # primitives harness or a package that it packs. Shard 1/3 took a median of
@@ -951,10 +955,40 @@ jobs:
           key: vp-task-cache-${{ runner.os }}-${{ github.sha }}
       - run: vp run --filter vitehub-docs test:snippets
 
-  # The docs site deploys from the verified bundle on every push to main. The Production environment holds the Cloudflare token.
+  # Developers install the registry items with the @vite-hub packages that are on npm. This job builds the code
+  # examples against those packages. The registry job builds the same examples against this checkout, so a failure
+  # here means that main is ahead of the last release, and the docs deploy waits for the next one.
+  docs-release-gate:
+    name: docs release gate
+    needs: registry
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      deploy: ${{ steps.published.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Build registry code examples with published npm dependencies
+        id: published
+        continue-on-error: true
+        env:
+          REGISTRY_PUBLISHED: "1"
+        run: node --test --test-timeout=600000 test/registry-install/install.mjs
+      - name: Report the held deploy
+        if: ${{ steps.published.outcome == 'failure' }}
+        run: |
+          message="The registry code examples do not build with the @vite-hub packages on npm. vitehub.dev keeps its last deploy until a push to main after the next release."
+          echo "::warning title=Docs deploy held::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+
+  # The docs site deploys from the verified bundle on every push to main that the release gate accepts. The Production environment holds the Cloudflare token.
   docs-deploy:
     name: docs deploy
     needs:
+      - docs-release-gate
       - checks
       - workflow-lint
       - contracts-examples
@@ -967,7 +1001,7 @@ jobs:
       - docs
       - docs-snippets
       - verify-providers
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.docs-release-gate.outputs.deploy == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -988,11 +1022,6 @@ jobs:
         with:
           name: vitehub-docs-output
           path: docs/.output
-
-      - name: Build registry code examples with published npm dependencies
-        env:
-          REGISTRY_PUBLISHED: "1"
-        run: node --test --test-timeout=600000 test/registry-install/install.mjs
 
       - name: Deploy vitehub.dev
         shell: bash

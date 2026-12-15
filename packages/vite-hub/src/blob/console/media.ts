@@ -1,4 +1,4 @@
-import { consoleAccessAllows, type ConsoleAccess } from "../../console/runtime/server/access.ts"
+import { consoleAccessAllows, consoleAccessWrites, type ConsoleAccess } from "../../console/runtime/server/access.ts"
 import { getConsoleBlob } from "../../console/runtime/server/blob.ts"
 import { consoleActionError, consoleDocumentActionContext, loadConsoleDocumentActions, runConsoleDocumentAction, type ConsoleMediaAccess } from "../../console/runtime/server/documents.ts"
 import { consoleRequestError } from "../../console/runtime/server/request.ts"
@@ -204,7 +204,8 @@ async function mediaContext(section: string, access: ConsoleAccess): Promise<Med
   const actions = await loadConsoleDocumentActions(section)
   const context = await consoleDocumentActionContext(access)
   const granted = await runConsoleDocumentAction(() => actions.mediaAccess(context))
-  const mediaAccess: ConsoleMediaAccess = { manage: granted.manage === true, read: granted.read === true, write: granted.write === true }
+  const writable = !access.readOnly && consoleAccessWrites(access, section)
+  const mediaAccess: ConsoleMediaAccess = { manage: writable && granted.manage === true, read: granted.read === true, write: writable && granted.write === true }
   if (!mediaAccess.read) throw failure(403, "MEDIA_FORBIDDEN", "You cannot open the media library.")
   return { ...await mediaStore(), access: mediaAccess, section }
 }

@@ -137,6 +137,52 @@ describe("vitehub init", () => {
     expect(existsSync(join(parent, "app"))).toBe(false)
   })
 
+  it.each(["--yes=false", "--yes=", "--dry-run=false", "--no-install=true", "--nuxt-nightly=false", "--help=false", "--json=false", "-y=false", "-h=false"])("rejects %s before confirmation or writes", async (flag) => {
+    const parent = await createProject()
+    const result = await init(["app", "--host=node", "--features=kv", "--no-install", flag], parent)
+    expect(result.exitCode).toBe(1)
+    expect(result.json).toMatchObject({ schemaVersion: 1, error: { code: "CLI_R0003", message: expect.stringContaining(flag) } })
+    expect(await readdir(parent)).toEqual([])
+  })
+
+  it.each(["kv,--yes", "kv,--yes=false", "-kv", "unknown-feature"])("rejects invalid feature list %s even when another list follows", async (features) => {
+    const parent = await createProject()
+    const result = await init(["app", "--host", "node", `--features=${features}`, "--features", "kv", "--yes", "--no-install"], parent)
+    expect(result.exitCode).toBe(1)
+    expect(result.json.error?.code).toBe("CLI_R0003")
+    expect(await readdir(parent)).toEqual([])
+  })
+
+  it("accepts inline option values and a bare confirmation", async () => {
+    const parent = await createProject()
+    const args = ["my app", "--host=vercel", "--features=kv,kv", "--option=kv.driver=upstash", "--pm=pnpm", "--no-install", "-y"]
+    const plan = await init([...args, "--dry-run"], parent)
+    expect(plan.json).toMatchObject({ features: ["kv"], packageManager: "pnpm", status: "planned" })
+    expect(await readdir(parent)).toEqual([])
+    const applied = await init(args, parent)
+    expect(applied.json.status).toBe("applied")
+    expect(await readFile(join(parent, "my app", "vite.config.ts"), "utf8")).toContain("upstash")
+  })
+
+  it.each([
+    { args: ["--host", "node", "--features", "kv"], flags: "--host node --features kv" },
+    { args: ["--template", "agent"], flags: "--template agent" },
+  ])("keeps the explicit manager in the $flags confirmation command", async ({ args, flags }) => {
+    const parent = await createProject({ "package-lock.json": "{}" })
+    const result = await init(["my app", ...args, "--pm", "pnpm", "--no-install"], parent)
+    expect(result.exitCode).toBe(2)
+    expect(result.json).toMatchObject({ packageManager: "pnpm", rerun: `pnpm dlx vite-hub init 'my app' ${flags} --pm pnpm --no-install --yes --json` })
+    const detected = await init(["my app", ...args], parent)
+    expect(detected.json).toMatchObject({ packageManager: "npm", rerun: `pnpm dlx vite-hub init 'my app' ${flags} --pm npm --yes --json` })
+    expect(await readdir(parent)).toEqual(["package-lock.json"])
+  })
+
+  it("keeps an explicit pnpm when the host is missing", async () => {
+    const result = await init(["app", "--features", "kv", "--pm=pnpm"], await createProject())
+    expect(result.exitCode).toBe(2)
+    expect(result.json.rerun).toBe("pnpm dlx vite-hub init app --host '<host>' --features kv --pm pnpm --yes --json")
+  })
+
   it("names the flag and its choices without a terminal", async () => {
     const parent = await createProject()
     const json = await init(["app", "--features", "kv", "--yes"], parent)

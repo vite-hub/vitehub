@@ -1,30 +1,25 @@
 ---
 title: Open your app in the Console
-description: Turn on the Console endpoint of your app, deploy it, and link it in console.vitehub.dev with one public key.
+description: Inspect your local app in the browser, then link a deployment to console.vitehub.dev with one public key.
 navigation.title: Get started
 navigation.order: 2
 navigation.group: Start
 icon: i-lucide-rocket
 ---
 
-Turn on the Console endpoint of your app, deploy it, and link it in [console.vitehub.dev](https://console.vitehub.dev) with the public key that the Console gives you.
+Run your Vite or Nuxt app with `pnpm dev`. Open the **Console** link in the terminal. The [local Console](/docs/console/development) runs on your app's dev server at `/_vitehub/console/` without a ViteHub account.
 
 ## Choose the console option
 
 | `console` | Development server | Production build |
 | --- | --- | --- |
-| Not set | The [Operations endpoint](/docs/console/development), for this machine only. | Nothing under `/_vitehub`. |
-| `false` | Nothing under `/_vitehub`, so `vitehub kv`, `vitehub schedule run`, and the other commands cannot reach it. | Nothing under `/_vitehub`. |
-| `true` or an object | The Console endpoint, with your access policy. | The same. `auth: false` is refused. |
+| Not set | Local Console and Operations endpoint on this machine only. | No Console endpoint. |
+| `false` | No local page or Operations endpoint. | No Console endpoint. |
+| `true` or an object | Your access policy applies. The local page requires unsigned access. | Signed Operations endpoint. The build rejects `auth: false`. |
 
 ## In development
 
-```bash [Terminal]
-pnpm vitehub project get
-pnpm vitehub kv list
-```
-
-The Console calls each app from its own server, so it cannot reach a `vite dev` server on your machine. Until you deploy, the [`vitehub` commands](/docs/cli) call the dev server's Operations endpoint instead.
+The [CLI](/docs/cli) and local Console call the same Operations endpoint. For example, with KV enabled, compare the keys in **KV** with the output of `pnpm vitehub kv list`.
 
 ## Link a deployed app
 
@@ -32,7 +27,7 @@ The Console calls each app from its own server, so it cannot reach a `vite dev` 
 Set `console: true` only if the Console is off; keep existing options, configure the linked origin on Node, and deploy with `vitehub deploy`. Follow https://vitehub.dev/docs/console/get-started#link-a-deployed-app
 ::
 
-If the Console is off, set `console: true` in your app. If it is already on, keep its options, including `authorize`:
+Set `console: true` to enable the Operations endpoint in production. Keep any existing options, including `authorize`.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}

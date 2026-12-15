@@ -5,8 +5,20 @@ import { join } from "node:path"
 import { createServer, normalizePath } from "vite"
 import { expect, it, vi } from "vitest"
 
-import { checkBudget, formatBudget, measureRouteUpdate } from "../scripts/bench/dev-start.mjs"
+import { checkBudget, formatBudget, generateApp, measureRouteUpdate } from "../scripts/bench/dev-start.mjs"
 import { summarize } from "../scripts/bench/lib.mjs"
+
+it.each([false, true])("keeps the fallback AI emulator out of startup with configFile=%s", async (configFile) => {
+  const root = await mkdtemp(join(tmpdir(), "vitehub-dev-start-"))
+  try {
+    generateApp(root, 10, { configFile })
+    const config = await readFile(join(root, configFile ? "vitehub.config.ts" : "vite.config.ts"), "utf8")
+    expect(config).toContain("agent: { models: { emulate: false } }")
+  }
+  finally {
+    await rm(root, { force: true, recursive: true })
+  }
+})
 
 it("samples only the edited route after the last environment's hot update hooks", async () => {
   const root = await mkdtemp(join(tmpdir(), "vitehub-dev-start-"))

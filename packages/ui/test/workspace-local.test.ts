@@ -15,7 +15,10 @@ const ButtonStub = defineComponent({
 type Item = { label: string, onSelect?: () => void };
 const DropdownMenuStub = defineComponent({
   props: { items: { required: true, type: Array as PropType<Item[][]> } },
-  setup: (_props, { slots }) => () => h("div", slots.default?.()),
+  setup: (props, { slots }) => () => h("div", [
+    slots.default?.(),
+    ...props.items.flat().map(item => h("button", { role: "menuitem", onClick: item.onSelect }, item.label)),
+  ]),
 });
 const ModalStub = defineComponent({
   props: { open: Boolean, title: { default: undefined, type: String } },
@@ -128,13 +131,18 @@ describe("Workspace local", () => {
     const files = { ...demoFiles, "a.txt": "shared edit" };
     const code = await encodePlaygroundLink({ files, template: demo.id }, demoFiles);
     history.replaceState(null, "", `/play#code=${code}`);
-    const wrapper = mount(Workspace, { global, props: { examples: [demo], local: true, runner: { ...runner(), desktop: true } } });
+    const wrapper = mount(Workspace, {
+      global,
+      props: { examples: [{ ...demo, id: "first", label: "First" }, demo], local: true, runner: { ...runner(), desktop: true } },
+      slots: { intro: ({ example }: { example: WorkspaceExample }) => h("h1", example.label) },
+    });
     await flushPromises();
     await button(wrapper, "Run locally")!.trigger("click");
     await vi.waitFor(() => expect(command(wrapper)).toContain("#code="));
     const url = /'([^']+)'/.exec(command(wrapper))![1]!;
     const restored = await decodePlaygroundLink(readPlaygroundHash(new URL(url).hash)!, [{ files: demoFiles, id: demo.id }]);
     expect(restored).toEqual({ files, template: demo.id });
+    expect(wrapper.get("h1").text()).toBe(demo.label);
     wrapper.unmount();
   });
 

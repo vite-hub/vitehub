@@ -147,6 +147,33 @@ describe("access.policy", () => {
     expect(allow).toHaveBeenCalledTimes(2)
   })
 
+  it("reads the session once in a request for a session allowed within `recheck`", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const { db, definition } = createPolicyAuth(() => true, "1m")
+    const cookie = cookieHeader(await signUp(definition))
+    let reads = 0
+    db.session = new Proxy(db.session!, { get: (rows, key, receiver) => {
+      if (key === "filter" || key === "find") reads++
+      return Reflect.get(rows, key, receiver)
+    } })
+    const readsOf = async () => {
+      reads = 0
+      expect((await getSession(definition, cookie)).status).toBe(200)
+      return reads
+    }
+    const allowed = await readsOf()
+    vi.advanceTimersByTime(60_001)
+    expect([allowed, await readsOf(), await readsOf()]).toEqual([1, 2, 1])
+  })
+
+  it("ends a deleted session within `recheck` when the cookie cache is on", async () => {
+    const { db, definition } = createPolicyAuth(() => true, "1m", true)
+    const cookie = cookieHeader(await signUp(definition))
+    expect(await (await getSession(definition, cookie)).json()).toMatchObject({ user: { email: "ada@example.com" } })
+    db.session!.length = 0
+    expect(await (await getSession(definition, cookie)).json()).toBeNull()
+  })
+
   it("fails the request and keeps the session when `allow` throws", async () => {
     let fail = false
     const { db, definition } = createPolicyAuth(() => {

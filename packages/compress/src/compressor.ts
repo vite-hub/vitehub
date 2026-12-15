@@ -4,39 +4,15 @@
  * and compresses settled or streamable responses.
  * When `encodings` is empty (`[]`), negotiation, `Vary: Accept-Encoding`, 406, and compression are skipped
  * while weak ETag generation and 304 validation still run (for edge hosts that own compression).
- * Live bodies are stream-compressed only when the selected codec sets `canFlush: true`; codecs with
- * `canFlush: false` (such as Web `CompressionStream`) serve live bodies as identity rather than withholding chunks.
- * Codec failures fall back to identity bytes so `respond()` never throws on compression errors.
+ * Live bodies need a codec that can flush each chunk. If compression cannot start or encode the body,
+ * fall back to identity or return 406 for a negotiated non-HEAD 2xx response when the client refuses identity.
  * Does not import `node:*`.
  */
 import type { Codec, CodecRegistry } from "./codecs.ts"
 import { DEFAULT_ENCODINGS, DEFAULT_MAX_BUFFER, DEFAULT_THRESHOLD } from "./defaults.ts"
 import { bodyTag, matches, weaken } from "./etag.ts"
 import { negotiate } from "./negotiate.ts"
-import type { CompressPolicy, Compressor, CompressorOptions, Encoding } from "./types.ts"
-
-/** Decision recorded by `respondWithDecision` for dev `Server-Timing` observability. */
-export type CompressDecision =
-  | Encoding
-  | "identity:threshold"
-  | "identity:type"
-  | "identity:no-transform"
-  | "identity:incompressible"
-  | "identity:negotiated"
-  | "identity:live"
-  | "identity:host"
-  | "identity:dev"
-  | "identity:off"
-  | "not-modified"
-  | "not-acceptable"
-  | "passthrough"
-
-/** Result of `respondWithDecision`, pairing the final response with its decision and elapsed time. */
-export interface CompressResult {
-  response: Response
-  decision: CompressDecision
-  durationMs: number
-}
+import type { CompressDecision, CompressPolicy, CompressResult, Compressor, CompressorOptions, Encoding } from "./types.ts"
 
 /** Internal options extending public `CompressorOptions` with buffer, level, and decision-label tuning. */
 export interface InternalCompressorOptions extends CompressorOptions {
@@ -44,11 +20,6 @@ export interface InternalCompressorOptions extends CompressorOptions {
   dev?: boolean
   level?: Partial<Record<Encoding, number>>
   maxBuffer?: number
-}
-
-/** Internal compressor interface exposing `respondWithDecision` for runtime instrumentation. */
-export interface InternalCompressor extends Compressor {
-  respondWithDecision(request: Request, response: Response): Promise<CompressResult>
 }
 
 const DEFAULT_ETAG = true
@@ -92,7 +63,7 @@ const REPRESENTATION_HEADERS = [
 export function createCompressorInternal(
   codecs: CodecRegistry,
   options: InternalCompressorOptions = {},
-): InternalCompressor {
+): Compressor {
   const {
     compressor,
     dev = false,
@@ -119,7 +90,9 @@ export function createCompressorInternal(
     })
 
     if (untransformable(response)) return finish(response, "passthrough")
-    if (!compressible(response.headers.get("content-type"))) return finish(response, "identity:type")
+    const contentType = mediaType(response.headers.get("content-type"))
+    if (contentType === "text/event-stream") return finish(response, "identity:type")
+    const typeCompressible = compressible(contentType)
 
     const { status } = response
     const headers = new Headers(response.headers)
@@ -138,55 +111,65 @@ export function createCompressorInternal(
     let identityRefused = false
     let noTransform = false
 
-    if (!codingSkipped) {
+    if (!codingSkipped && typeCompressible) {
       vary(headers)
       noTransform = /(?:^|,)\s*no-transform\s*(?:,|$)/i.test(headers.get("cache-control") ?? "")
       const accept = clientAcceptEncoding(request)
       const negotiation = negotiate(accept, noTransform ? [] : offered)
       identityRefused = negotiation.identityRefused
-      if (!head && status >= 200 && status < 300 && identityRefused && !negotiation.encoding) {
-        void response.body?.cancel().catch(() => {})
-        return finish(
-          new Response(null, { status: 406, headers: { vary: headers.get("vary") ?? "" } }),
-          "not-acceptable",
-        )
-      }
       encoding = head ? undefined : negotiation.encoding
     }
 
-    if (etag) {
-      const existing = notModified(request, status, headers, encoding)
-      if (existing) {
-        void response.body?.cancel().catch(() => {})
-        return finish(existing, "not-modified")
-      }
+    const mustEncode = !head && response.ok && identityRefused
+    const notAcceptable = (body: Response["body"]): CompressResult => {
+      void body?.cancel().catch(() => {})
+      return finish(
+        new Response(null, { status: 406, headers: { vary: headers.get("vary") ?? "" } }),
+        "not-acceptable",
+      )
+    }
+    if (mustEncode && !encoding) return notAcceptable(response.body)
+
+    const validate = (body: Response["body"], coding?: Encoding): CompressResult | undefined => {
+      if (!etag) return
+      const cached = notModified(request, status, headers, coding)
+      if (!cached) return
+      void body?.cancel().catch(() => {})
+      return finish(cached, "not-modified")
+    }
+    if (!mustEncode) {
+      const cached = validate(response.body, encoding)
+      if (cached) return cached
     }
 
-    const tagged = etag && !head && status === 200 && !headers.has("etag")
+    const noStore = /(?:^|,)\s*no-store\s*(?:,|$)/i.test(headers.get("cache-control") ?? "")
+    const tagged = etag && request.method === "GET" && status === 200 && !noStore && !headers.has("etag")
     const candidateCodec = encoding ? codecs[encoding] : undefined
     const selected = encoding && candidateCodec ? { encoding, codec: candidateCodec } : undefined
 
+    const identityDecision = (): CompressDecision =>
+      !typeCompressible
+        ? "identity:type"
+        : codingSkipped
+          ? skipDecision
+          : noTransform
+            ? "identity:no-transform"
+            : "identity:negotiated"
+
     if (!selected && !tagged) {
+      if (!typeCompressible) return finish(response, "identity:type")
       if (codingSkipped) return finish(response, skipDecision)
-      const decision: CompressDecision = head
-        ? "passthrough"
-        : noTransform
-          ? "identity:no-transform"
-          : "identity:negotiated"
+      const decision: CompressDecision = head ? "passthrough" : identityDecision()
       return finish(reply(response.body), decision)
     }
 
     const settled = await settle(response, maxBuffer)
     if (settled.kind !== "buffered") {
       if (!selected) {
-        const decision: CompressDecision = codingSkipped
-          ? skipDecision
-          : noTransform
-            ? "identity:no-transform"
-            : "identity:negotiated"
-        return finish(reply(settled.stream), decision)
+        return finish(reply(settled.stream), identityDecision())
       }
       if (settled.kind === "live" && !selected.codec.canFlush) {
+        if (mustEncode) return notAcceptable(settled.stream)
         return finish(reply(settled.stream), "identity:live")
       }
       let transform: ReturnType<Codec["stream"]>
@@ -194,7 +177,12 @@ export function createCompressorInternal(
         transform = selected.codec.stream(level[selected.encoding])
       }
       catch {
-        return finish(reply(settled.stream), "passthrough")
+        if (mustEncode) return notAcceptable(settled.stream)
+        return finish(reply(settled.stream), "identity:error")
+      }
+      if (mustEncode) {
+        const cached = validate(settled.stream, selected.encoding)
+        if (cached) return cached
       }
       encoded(headers, selected.encoding)
       headers.delete("content-length")
@@ -204,19 +192,16 @@ export function createCompressorInternal(
     const { bytes } = settled
     if (tagged) {
       headers.set("etag", await bodyTag(bytes))
-      const generated = notModified(request, status, headers, undefined)
-      if (generated) return finish(generated, "not-modified")
+      if (!mustEncode) {
+        const cached = validate(null)
+        if (cached) return cached
+      }
     }
     headers.delete("transfer-encoding")
     headers.set("content-length", String(bytes.byteLength))
 
     if (!selected) {
-      const decision: CompressDecision = codingSkipped
-        ? skipDecision
-        : noTransform
-          ? "identity:no-transform"
-          : "identity:negotiated"
-      return finish(reply(bytes), decision)
+      return finish(reply(bytes), identityDecision())
     }
     if (!identityRefused && bytes.byteLength < threshold) {
       return finish(reply(bytes), "identity:threshold")
@@ -227,9 +212,14 @@ export function createCompressorInternal(
       compressed = await selected.codec.encode(bytes, level[selected.encoding])
     }
     catch {
-      return finish(reply(bytes), "passthrough")
+      if (mustEncode) return notAcceptable(null)
+      return finish(reply(bytes), "identity:error")
     }
 
+    if (mustEncode) {
+      const cached = validate(null, selected.encoding)
+      if (cached) return cached
+    }
     if (!identityRefused && compressed.byteLength >= bytes.byteLength) {
       return finish(reply(bytes), "identity:incompressible")
     }
@@ -270,8 +260,11 @@ function untransformable(response: Response): boolean {
   )
 }
 
-function compressible(contentType: string | null): boolean {
-  const type = contentType?.split(";")[0]?.trim().toLowerCase() ?? ""
+function mediaType(contentType: string | null): string {
+  return contentType?.split(";")[0]?.trim().toLowerCase() ?? ""
+}
+
+function compressible(type: string): boolean {
   if (type.startsWith("text/")) return type !== "text/event-stream"
   return MEDIA.has(type) || /\+(?:json|xml)$/.test(type)
 }

@@ -6,37 +6,47 @@ navigation.order: 6
 icon: i-lucide-map
 ---
 
-ViteHub connects your server code to your host's resources. You choose features in your configuration and call their server APIs. The build prepares the routes, bindings, and files your host needs.
+ViteHub connects your server routes to your host's resources through one config. Enable features in `vite.config.ts` or `nuxt.config.ts`, import their `vite-hub/*` APIs, and the build prepares the routes, types, and host bindings.
+
+| Layer | Role | Tutorial |
+| --- | --- | --- |
+| Config and host | Select the features and where they run | [Installation](/docs/getting-started/installation) |
+| Server Primitives | Give your routes APIs for work such as saving a setting | [First Server Primitive](/docs/getting-started/first-server-primitive) |
+| Agents and Capabilities | Run a function or model with the tools you allow | [First Agent](/docs/getting-started/first-agent) |
 
 ## Server features belong to your application
 
-A Server Primitive is an API for one server feature, like KV, Database, Blob, or Queue. Call it directly from a route without needing an Agent.
+A Server Primitive is a portable API for one server feature, such as KV. Call it directly from any route without an Agent.
 
-For example, a settings route reads a value with `kv.get()`. Locally, KV can use a local store. On Cloudflare, the same route can use a Workers KV binding. Your configuration selects the provider, and the import stays the same. Provider limits still apply, and each package lists them on its host and error pages.
+In [First Server Primitive](/docs/getting-started/first-server-primitive), the route imports `kv` from `vite-hub/kv` and checks `[error, value]`. On Node, KV writes local files under `.vitehub/data/kv`. On Cloudflare, the same route can target a Workers KV binding. Configuration changes the provider while the import stays fixed. Provider limits still apply and live on each feature's host and error pages.
 
-Try this in [your first Server Primitive](/docs/getting-started/first-server-primitive).
+Pick features by intent in [Server Primitives](/docs/getting-started/server-primitives).
 
 ## Definitions give state and work a name
 
-Some features need a Definition file. A Queue Definition declares a background job handler. An Agent Definition declares what an Agent can do. ViteHub finds these files and names them by path.
+Some features need a Definition file. `server/agents/greeting.ts` declares an Agent named `greeting`, and `server/queues/` files declare background handlers. ViteHub discovers these files by path, enables their features, and writes their types to `.vitehub`.
 
-Your code calls the named feature rather than generated provider files. Read [Definition discovery](/docs/development/definition-discovery) when you add a Definition or check its name.
+Your routes call the named feature instead of generated provider files. Read [Definition discovery](/docs/development/definition-discovery) to check naming rules.
 
 ## Agents use the same server features
 
-An Agent is a named actor that runs instructions through a model, a coding provider, or your code. An Invocation is one run of that Agent.
+An Agent runs a function, a model, or a coding tool. An Invocation is one run of that Agent.
 
-A Capability gives an Agent one selected operation. A KV Capability can let a support Agent read settings while your app still calls KV directly. Add only the operations the Agent needs. Your server decides who can invoke it and which resources it can access.
+In [First Agent](/docs/getting-started/first-agent), a route calls `greeting` and checks `[error, result]`. The Agent runs a local function, so you can test the route without an API key. To use a model later, change the Driver in the Agent file.
 
-Follow [your first Agent](/docs/getting-started/first-agent), then read [Capabilities](/docs/agents/capabilities) and [Invocations](/docs/agents/invocations) as you add behavior.
+Agents do not inherit server access automatically. A Capability grants one selected operation. The [KV capability](/docs/kv/agent-capability) lets an Agent read settings while your routes still call `kv` directly. Grant only what the Agent needs. Your server decides who can invoke it and what resources it can reach.
+
+Follow [your first Agent](/docs/getting-started/first-agent), then read [Capabilities](/docs/agents/capabilities) and [Invocations](/docs/agents/invocations).
 
 ## Choose the next page by your task
 
-Each product has a tutorial, task guides, and an API reference. Deeper topics live with the feature that owns them:
+Each feature owns its tutorial, task guides, host notes, and API reference.
 
+- [Server Primitives](/docs/getting-started/server-primitives) maps every primitive by user intent.
+- [Build and deploy](/docs/getting-started/build-and-deploy) connects local setup to deployment.
 - [Workspaces and Sources](/docs/workspace/concepts) cover writable files and read-only mounts.
 - [Invoker identity](/docs/agents/invokers) covers the trusted caller of an Agent run.
 - [Runtime policy](/docs/agents/runtime-policy) covers approval decisions and recorded events.
 - [Frameworks](/docs/frameworks) and [Hosts](/docs/hosts) cover setup and deployment configuration.
 
-Browse [Learn](/learn) to pick a result to build, or use the [documentation catalog](/docs) to find an API.
+Browse [Learn](/learn) to pick a result to build, or open the [documentation catalog](/docs) to find an API.

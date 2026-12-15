@@ -35,8 +35,8 @@ export const consoleSignatureVersion = "vitehub-signature-v1"
 export const consoleSectionsSignatureVersion = "vitehub-signature-v2"
 /** The most sections that one signed caller can name. */
 export const consoleCallerSectionsLimit = 64
-/** One section that a signed caller can name: a section id, or `<section>:read` to only read it. */
-export const consoleCallerSectionPattern: RegExp = /^[a-z0-9][a-z0-9_-]{0,63}(?::read)?$/
+/** One section that a signed caller can name: a section id, `<section>:read` to only read it, or `content:edit` for drafts. */
+export const consoleCallerSectionPattern: RegExp = /^(?:[a-z0-9][a-z0-9_-]{0,63}(?::read)?|content:edit)$/
 /** The app refuses a signature that is older or newer than this many seconds. */
 export const consoleSignatureWindowSeconds = 300
 /** The app reads the public key of the caller `<NAME>` from `VITEHUB_CONSOLE_KEY_<NAME>`. */
@@ -76,6 +76,10 @@ export interface ConsoleCallerUser {
 export type ConsoleCaller =
   | { via: "console", user: ConsoleCallerUser, team?: { id: string, role?: string }, surface?: "mcp" | "cli", confirmed?: true, readOnly?: true, sections?: readonly string[] }
   | { via: "cli" }
+
+export function isVerifiedConsoleOwner(role: string | undefined, emailVerified: unknown): boolean {
+  return emailVerified === true && Boolean(role?.split(",").includes("owner"))
+}
 
 /** A private key and the name that the app knows its public key by. */
 export interface ConsoleSigningKey {

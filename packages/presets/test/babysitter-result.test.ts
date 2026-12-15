@@ -13,6 +13,20 @@ describe("Babysitter provider result", () => {
     expect(validate({ disposition: "park", text: "Assessed", automatedReview: "high" })).toEqual({ value: { disposition: "park", text: "Assessed" } });
   });
 
+  it("accepts an explicit human action only without a dependency and rejects a conflicting assessment", () => {
+    const { validate } = babysitterPassResultSchema["~standard"];
+    const result = { disposition: "park", text: "Waiting" };
+    const external = { kind: "external", reason: "Verify the screenshots" };
+    const manual = { ...external, requiresHuman: true };
+    const wake = { kind: "checks", repository: "acme/app", headSha: "a".repeat(40) };
+    expect(validate({ ...result, wait: manual, reviewedHead: wake.headSha })).toEqual({ value: { ...result, wait: manual } });
+    for (const requiresHuman of ["true", 1, false, null]) {
+      expect(validate({ ...result, wait: { ...external, requiresHuman } })).toEqual({ value: { ...result, wait: external } });
+    }
+    expect(validate({ ...result, wait: { ...manual, wake } })).toEqual({ value: { ...result, wait: { ...external, wake } } });
+    expect(validate({ ...result, wait: { ...manual, wake: {} } })).toEqual({ value: { ...result, wait: external } });
+  });
+
   it("reports malformed supplied coordination fields without rejecting useful output", () => {
     const diagnostics: BabysitterResultDiagnostic[] = [];
     const schema = createBabysitterPassResultSchema((value) => diagnostics.push(value));

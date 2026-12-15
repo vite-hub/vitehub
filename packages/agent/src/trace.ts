@@ -17,6 +17,7 @@ import type {
   AgentRunInput,
   AgentRunMetadata,
   AgentRuntimeConfig,
+  AgentUsageRecord,
   ResolvedAgentRuntimeContext,
 } from "./types.ts"
 import type { Telemetry } from "ai"
@@ -493,11 +494,22 @@ export async function traceAgentInvocationFinish<TRuntimeConfig extends AgentRun
   })
 }
 
+const providerSnapshots = new WeakMap<AgentInvocationContextStore, Record<string, unknown>>()
+
+/** Keep the latest normalized turn totals for an interrupted Invocation. Provider snapshots overlap. */
+export function rememberProviderUsage(context: AgentInvocationContextStore, { model, provider, usage }: AgentUsageRecord): void {
+  if (!usage || !Number.isFinite(usage.totalTokens)) return
+  providerSnapshots.set(context, {
+    "usage.partial": true,
+    "usage.record": safeUsageMetadata({ model, provider, usage }),
+  })
+}
+
 export async function traceAgentInvocationCancelled<TRuntimeConfig extends AgentRuntimeConfig>(
   context: AgentTraceContext<TRuntimeConfig>,
 ): Promise<void> {
   await traceAgentEvent(context, {
-    attributes: invocationAttributes(context),
+    attributes: invocationAttributes(context, providerSnapshots.get(context.context)),
     name: "agent.invocation.cancelled",
     type: "run",
   })
@@ -512,6 +524,7 @@ export async function traceAgentInvocationError<TRuntimeConfig extends AgentRunt
   await traceAgentEvent(context, {
     ...(activity ? { activity } : {}),
     attributes: invocationAttributes(context, {
+      ...providerSnapshots.get(context.context),
       "error.message": details.message,
       "error.name": details.name,
     }),

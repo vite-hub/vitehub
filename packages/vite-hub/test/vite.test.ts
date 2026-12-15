@@ -577,7 +577,7 @@ describe("vitehub", () => {
     }
   })
 
-  it("keeps local operation runtime installers with Setup-only navigation", async () => {
+  it("shows the local sections whose operation runtimes are installed", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-setup-operations-"))
     try {
       await writeFile(join(root, "package.json"), '{"type":"module"}\n')
@@ -596,7 +596,7 @@ describe("vitehub", () => {
       expect(generated).toContain(`installConsoleBlob(${JSON.stringify(root)}, vitehubConsoleBlob, ["default"])`)
       expect(generated).toContain(`installConsoleDatabase(${JSON.stringify(root)}, vitehubConsoleDatabases, ["default"], vitehubConsoleMigrationStatus)`)
       expect(generated).toContain(`installConsoleDocuments(${JSON.stringify(root)}, { "content":`)
-      expect(generated).toMatch(/installConsoleSections\([^\n]+"blob"[^\n]+\["setup"\]\)/)
+      expect(generated).toContain(`installConsoleSections(${JSON.stringify(root)}, ["content","setup","env","workspaces","blob","databases"])`)
     }
     finally {
       await rm(root, { force: true, recursive: true })
@@ -1447,6 +1447,9 @@ describe("vitehub", () => {
 
     expect(aliases["vite-hub/ui/styles.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\.css$/)
     expect(aliases["vite-hub/ui/styles/core.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/core\.css$/)
+    expect(aliases["vite-hub/ui/styles/primitive-rail.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/primitive-rail\.css$/)
+    expect(aliases["vite-hub/ui/primitive-rail"]).toMatch(/packages\/vite-hub\/dist\/ui\/primitive-rail\.js$/)
+    expect(aliases["vite-hub/ui/styles/review.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/review\.css$/)
     expect(aliases["vite-hub/ui/styles/comments.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/comments\.css$/)
     expect(aliases["vite-hub/ui/styles/chat.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/chat\.css$/)
     expect(aliases["vite-hub/ui/styles/workspace.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/workspace\.css$/)

@@ -121,7 +121,7 @@ export function generateApp(directory, count, { configFile = false } = {}) {
   mkdirSync(join(server, "api"), { recursive: true })
   writeFileSync(join(server, "api/bench-health.get.ts"), "export default () => ({ ok: true })\n")
   writeFileSync(join(directory, "package.json"), `${JSON.stringify({ name: `bench-dev-start-${count}`, private: true, type: "module" }, null, 2)}\n`)
-  const options = `{ host: "node", kv: true, rateLimit: true }`
+  const options = `{ host: "node", kv: true, rateLimit: true, agent: { models: { emulate: false } } }`
   if (configFile) writeFileSync(join(directory, "vitehub.config.ts"), `import { defineVitehubConfig } from "vite-hub"\n\nexport default defineVitehubConfig(${options})\n`)
   writeFileSync(join(directory, "vite.config.ts"), `import { defineConfig } from "vite"\nimport { vitehub } from "vite-hub"\n\nexport default defineConfig({\n  plugins: [vitehub(${configFile ? "" : options})],\n})\n`)
 }

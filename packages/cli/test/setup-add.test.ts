@@ -79,6 +79,24 @@ const fixtures: ReadonlyArray<readonly [string, ViteHubHost, string]> = [
 ]
 
 describe("vitehub add", () => {
+  it.each(["--yes=false", "--dry-run=false", "--no-install=true", "--help=false", "--json=false"])("rejects %s without changing an app", async (flag) => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "node" }') })
+    const before = await snapshot(root)
+    const manager = fakePackageManager(root)
+    const result = await add(["kv", flag], root, manager.spawn)
+    expect(result.exitCode).toBe(1)
+    expect(result.json).toMatchObject({ schemaVersion: 1, error: { code: "CLI_R0003", message: expect.stringContaining(flag) } })
+    expect(manager.calls).toEqual([])
+    expect(await snapshot(root)).toEqual(before)
+  })
+
+  it("accepts an inline option and a bare confirmation", async () => {
+    const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig('{ host: "vercel" }') })
+    const result = await add(["kv", "--option=kv.driver=upstash", "--no-install", "-y"], root)
+    expect(result.json.status).toBe("applied")
+    expect(await readFile(join(root, "vite.config.ts"), "utf8")).toContain("upstash")
+  })
+
   it.each([
     ['{ host: "netlify", agent: true }', ["observability", "--option", "observability.service=api"]],
     ['{ host: "netlify" }', ["agent", "observability", "--option", "observability.service=api"]],

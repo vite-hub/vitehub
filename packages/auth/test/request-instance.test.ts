@@ -2,6 +2,7 @@ import { H3 } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineAuth } from "../src/index.ts"
+import { authForRequest } from "../src/auth-instance.ts"
 import { createAuthAccessHandler, handleAuthRequest, requireAuth, resetAuth, setAuthRuntimeEnvResolver, useAuth, withAnonymousAuthorization, withAuth, withAuthorization } from "../src/internal/server.ts"
 import { requestEvent } from "./request-event.ts"
 import { returnHeaders } from "./session-result.ts"
@@ -12,7 +13,7 @@ const provider = vi.hoisted(() => ({
   handler: vi.fn(),
 }))
 
-vi.mock("better-auth", () => ({ betterAuth: provider.betterAuth }))
+vi.mock("better-auth", () => ({ betterAuth: provider.betterAuth, getBaseURL: () => "https://app.example" }))
 
 vi.mock("#vitehub/auth/definition", async () => {
   const { defineAuth } = await import("../src/index.ts")
@@ -157,11 +158,65 @@ describe("Auth request instances", () => {
     expect(provider.betterAuth).toHaveBeenCalledTimes(2)
   })
 
-  it("reuses the instance of the discovered Definition in useAuth()", () => {
+  it("reuses the instance of the discovered Definition in useAuth()", async () => {
     const first = useAuth(requestEvent(request("https://app.example/one")))
+    await first.$context
     expect(useAuth(request("https://app.example/two"))).toBe(first)
     expect(provider.betterAuth).toHaveBeenCalledOnce()
     expect(useAuth(request("https://other.example/one"))).not.toBe(first)
+    expect(provider.betterAuth).toHaveBeenCalledTimes(2)
+  })
+
+  it("keeps an instance that is still starting with the request that started it", async () => {
+    let start = (): void => undefined
+    provider.betterAuth.mockImplementationOnce(() => ({
+      $context: new Promise<object>((resolve) => { start = () => resolve({}) }),
+      api: { getSession: returnHeaders(provider.getSession) },
+      handler: provider.handler,
+    }))
+    const one = request("https://app.example/one")
+    const first = useAuth(one)
+    expect(useAuth(one)).toBe(first)
+    const second = useAuth(request("https://app.example/two"))
+    expect(second).not.toBe(first)
+    expect(useAuth(one)).toBe(first)
+    await second.$context
+    expect(useAuth(request("https://app.example/three"))).toBe(second)
+    start()
+    await first.$context
+    expect(useAuth(one)).toBe(second)
+    expect(provider.betterAuth).toHaveBeenCalledTimes(2)
+  })
+
+  it("shares static providers across requests only after startup", async () => {
+    const definition = defineAuth({ appName: "ViteHub" })
+    const one = request("https://app.example/one")
+    const first = authForRequest(one, undefined, definition)
+    expect(authForRequest(one, undefined, definition)).toBe(first)
+    expect(authForRequest(request("https://app.example/two"), undefined, definition)).not.toBe(first)
+    await first.$context
+    expect(authForRequest(request("https://app.example/three"), undefined, definition)).toBe(first)
+    expect(provider.betterAuth).toHaveBeenCalledTimes(2)
+  })
+
+  it("shares a successful instance after another request's startup fails", async () => {
+    let start = (): void => undefined
+    provider.betterAuth.mockImplementationOnce(() => ({
+      $context: new Promise<object>((resolve) => { start = () => resolve({}) }),
+      api: { getSession: returnHeaders(provider.getSession) },
+      handler: provider.handler,
+    })).mockImplementationOnce(() => ({
+      $context: Promise.reject(new Error("setup failed")),
+      api: { getSession: returnHeaders(provider.getSession) },
+      handler: provider.handler,
+    }))
+
+    const first = useAuth(request("https://app.example/one"))
+    const second = useAuth(request("https://app.example/two"))
+    await expect(second.$context).rejects.toThrow("setup failed")
+    start()
+    await first.$context
+    expect(useAuth(request("https://app.example/three"))).toBe(first)
     expect(provider.betterAuth).toHaveBeenCalledTimes(2)
   })
 

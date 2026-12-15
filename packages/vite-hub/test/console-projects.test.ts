@@ -208,6 +208,12 @@ describe("project.get probe", () => {
     expect((await checkConsoleAccountProject("p-1")).comments).toEqual(comments)
   })
 
+  it("uses the Site access operation, not the Comments section, to detect support for signed visits", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, value: { answer: { sections: ["comments", "site"], operations: ["site.access"] }, linked: true, status: 200 } })))
+    const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
+    expect(await checkConsoleAccountProject("p-1")).toMatchObject({ siteAccess: true })
+  })
+
   it("reads the open comments of a project, and drops a count that is not a whole number", async () => {
     const counted = await probeConsoleProject(target, { fetch: json(200, { ok: true, value: { ...projectGet.value, comments: { open: 4 } } }) })
     expect(counted).toMatchObject({ kind: "ready", info: { comments: { open: 4 } } })
@@ -576,7 +582,7 @@ describe("account Console", () => {
     await module.openConsoleProject()
     expect(state.gate.value).toEqual({ kind: "ready" })
     const sections = await import("../src/console/runtime/client/sections.ts")
-    expect((await sections.loadConsoleNavigation(sections.consoleSectionsPath))?.sections).toEqual(["kv", "mcp-client"])
+    expect((await sections.loadConsoleNavigation(sections.consoleSectionsPath))?.sections).toEqual(["kv"])
     expect(sent.filter(call => !call.startsWith("account"))).toEqual(["project.get /p/p-1/_vitehub/rpc"])
   })
 
@@ -596,17 +602,17 @@ describe("account Console", () => {
     await module.openConsoleProject()
     expect(module.useConsoleProjects().gate.value).toEqual({ kind: "ready" })
     const sections = await import("../src/console/runtime/client/sections.ts")
-    expect((await sections.loadConsoleNavigation(sections.consoleSectionsPath))?.sections).toEqual(["mcp-client", "logs"])
+    expect((await sections.loadConsoleNavigation(sections.consoleSectionsPath))?.sections).toEqual(["logs"])
     expect(sent).toEqual(["project.get /p/p-1/_vitehub/rpc", "sections.list /p/p-1/_vitehub/rpc"])
     expect(stored.get("vitehub-console:account-project:t")).toBe("p-1")
   })
 
   it.each([
-    ["no section list", undefined, ["kv", "mcp-client", "logs"], []],
-    ["mcp-client", ["kv", "mcp-client"], ["kv", "mcp-client", "logs"], []],
-    ["mcp-client:read", ["kv", "mcp-client:read"], ["kv", "mcp-client", "logs"], ["mcp-client"]],
+    ["no section list", undefined, ["kv", "logs"], []],
+    ["mcp-client", ["kv", "mcp-client"], ["kv", "logs"], []],
+    ["mcp-client:read", ["kv", "mcp-client:read"], ["kv", "logs"], []],
     ["no mcp-client", ["kv", "logs"], ["kv", "logs"], []],
-  ])("shows the MCP client of a member with %s by the project's section list in the account", async (_name, memberSections, shown, readOnly) => {
+  ])("keeps the account MCP client out of project navigation with %s", async (_name, memberSections, shown, readOnly) => {
     const project = { ...linked, ...(memberSections ? { memberSections } : {}) }
     const session = { user: { id: "u", name: "Ada", email: "ada@example.com", image: null }, hasEmail: true, teams: [], teamId: "t", roles: ["member"], projects: [project] }
     vi.stubGlobal("fetch", vi.fn(operationRpcFetch(async (url: string) => {
@@ -909,10 +915,9 @@ describe("account Console", () => {
 })
 
 describe("MCP sign-in callback of an account Console", () => {
-  const appA = { id: "p-a", url: "https://a.example.com", label: null, publicKey: "a".repeat(43), keyVariable: "VITEHUB_CONSOLE_KEY_CONSOLE_PA" }
   const appB = { id: "p-b", url: "https://b.example.com", label: null, publicKey: "b".repeat(43), keyVariable: "VITEHUB_CONSOLE_KEY_CONSOLE_PB" }
-  const search = `?code=abc&state=p-a.random&iss=${encodeURIComponent("https://auth.example.com")}`
-  const connected = { ok: true, value: { connection: { id: "mcp_1", auth: "oauth", status: "connected" }, teamId: "t-a" } }
+  const search = `?code=abc&state=random&iss=${encodeURIComponent("https://auth.example.com")}`
+  const connected = { ok: true, value: { id: "mcp_1", auth: "oauth", status: "connected" } }
 
   afterEach(() => {
     vi.doUnmock("../src/console/runtime/client/account.ts")
@@ -937,22 +942,15 @@ describe("MCP sign-in callback of an account Console", () => {
   it.each([
     ["a team with a ready app", [appB]],
     ["a team without apps", []],
-  ])("finishes a sign-in of team A after a switch to %s, then opens the connection in team A", async (_, projects) => {
+  ])("finishes a sign-in in %s without a project, then opens the connection", async (_, projects) => {
     const { address, calls, module, navigate, switchConsoleTeam } = await boot({ teamId: "t-b", projects }, connected)
     expect(address).toBe("/mcp-client/callback")
     expect(module.useConsoleProjects().gate.value).toEqual({ kind: "mcp-callback", search })
 
     await module.finishConsoleMcpSignIn()
-    expect(calls).toEqual([{ url: "/p/p-a/mcp-client", operation: "mcp-client.complete", input: { code: "abc", iss: "https://auth.example.com", state: "p-a.random" } }])
-    expect(switchConsoleTeam).toHaveBeenCalledWith("t-a")
-    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith("/mcp-client?connection=mcp_1&app=p-a"))
-  })
-
-  it("opens the connection without a team switch when the team of the sign-in is active", async () => {
-    const { module, navigate, switchConsoleTeam } = await boot({ teamId: "t-a", projects: [appA] }, connected)
-    await module.finishConsoleMcpSignIn()
+    expect(calls).toEqual([{ url: "/api/mcp-client", operation: "mcp-client.complete", input: { code: "abc", iss: "https://auth.example.com", state: "random" } }])
     expect(switchConsoleTeam).not.toHaveBeenCalled()
-    expect(navigate).toHaveBeenCalledWith("/mcp-client?connection=mcp_1&app=p-a")
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith("/mcp-client?connection=mcp_1"))
   })
 
   it("says why the sign-in did not finish, with the way back", async () => {
@@ -961,13 +959,6 @@ describe("MCP sign-in callback of an account Console", () => {
     await module.finishConsoleMcpSignIn()
     expect(module.useConsoleProjects().gate.value).toMatchObject({ kind: "mcp-callback", problem: { title: "Couldn't finish the sign-in", message: expect.stringContaining("This sign-in is not known.") } })
     expect(navigate).not.toHaveBeenCalled()
-  })
-
-  it("sends nothing for a state that names no project", async () => {
-    const { calls, module } = await boot({ teamId: "t-b", projects: [appB] }, connected, "?code=abc&state=random")
-    await module.finishConsoleMcpSignIn()
-    expect(calls).toEqual([])
-    expect(module.useConsoleProjects().gate.value).toMatchObject({ kind: "mcp-callback", problem: { title: "Couldn't finish the sign-in" } })
   })
 })
 

@@ -11,137 +11,102 @@ const description = "Build your first ViteHub app in the browser, then add one p
 useSeoMeta({ title, ogTitle: title, description, ogDescription: description });
 
 const manifest = useDocsManifest();
-const workspacePages = manifest.pages.filter(page => page.layout === "learn" || page.layout === "playground").sort((a, b) => a.order - b.order);
-const { data: workspaces } = await useAsyncData("learn:workspaces", () => Promise.all(workspacePages.map(page => $fetch<DocsPageResponse>(`/api/_docs/page${page.path}.json`))));
-const pages = (workspaces.value ?? []).map(response => response.page);
-const lessons = pages.flatMap(page => page.layout === "learn" ? [{ path: page.path, lesson: page.workspace?.lesson ?? page.path }] : []);
-const playground = pages.find(page => page.layout === "playground");
-const examples = playground?.workspace?.examples ?? [];
-const exampleLink = (id: string) => playground && `${playground.path}?example=${encodeURIComponent(id)}`;
-
-const catalog = buildLearnCatalog({ sections: manifest.sections, runnable: lessons, facts: learnFacts });
-const first = catalog.browser[0];
+const workspacePages = manifest.pages
+  .filter(page => page.layout === "learn" || page.path === "/playground")
+  .sort((a, b) => a.order - b.order);
+const { data: workspaces } = await useAsyncData("learn:workspaces", async () => {
+  const pages = await Promise.all(workspacePages.map(async ({ path }) => {
+    const { page } = await $fetch<DocsPageResponse>(`/api/_docs/page${path}.json`);
+    return page;
+  }));
+  return {
+    lessons: pages.flatMap(page => page.layout === "learn" ? [{ path: page.path, lesson: page.workspace?.lesson ?? page.path }] : []),
+    examples: pages.find(page => page.layout === "playground")?.workspace?.examples ?? [],
+  };
+});
+const examples = workspaces.value?.examples ?? [];
+const catalog = buildLearnCatalog({ sections: manifest.sections, runnable: workspaces.value?.lessons ?? [], facts: learnFacts });
 
 const search = ref("");
+const searchInput = useTemplateRef("searchInput");
 const quickstarts = computed(() => filterQuickstarts(catalog.quickstarts, search.value));
 const quickstartCount = computed(() => quickstarts.value.reduce((count, group) => count + group.entries.length, 0));
+
+function clearSearch() {
+  search.value = "";
+  searchInput.value?.inputRef?.focus();
+}
 </script>
 
 <template>
-  <main class="vh-learn">
-    <!-- Hero: what you build, and one way to start. -->
-    <section class="vh-learn-hero" aria-labelledby="learn-title">
-      <div class="vh-learn-hero-copy">
-        <p class="text-sm font-medium text-muted">Learn</p>
-        <h1 id="learn-title" class="mt-3 text-balance text-4xl font-semibold tracking-tight text-highlighted sm:text-5xl">
-          Build your first ViteHub app in the browser
-        </h1>
-        <p class="mt-5 max-w-xl text-pretty text-lg leading-8 text-muted">
-          Follow a short lesson next to a live editor. Each step runs a real Vite server in this tab, so you install nothing.
-        </p>
-        <div v-if="first" class="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3">
-          <UButton :to="first.to" trailing-icon="i-lucide-arrow-right" label="Start the KV tutorial" />
-        </div>
-        <p v-if="first" class="mt-4 text-sm text-dimmed">
-          {{ learnMeta(first) }} · Chrome, Edge, or Firefox on a desktop
-        </p>
-      </div>
+  <div class="mx-auto w-full max-w-4xl space-y-10 px-4 py-8 wrap-anywhere sm:px-6 sm:py-12 lg:px-8">
+    <h1 id="learn-title" class="text-3xl font-semibold tracking-tight text-highlighted sm:text-4xl">{{ title }}</h1>
 
-      <figure class="vh-learn-shot">
-        <img src="/images/learn-workspace-light.webp" width="1440" height="856" alt="The First Server Primitive tutorial: the lesson on the left, and the editor with a running preview on the right." class="dark:hidden" fetchpriority="high">
-        <img src="/images/learn-workspace-dark.webp" width="1440" height="856" alt="" aria-hidden="true" class="hidden dark:block" loading="lazy">
-      </figure>
+    <section v-if="catalog.browser.length" aria-labelledby="learn-browser">
+      <h2 id="learn-browser" class="text-xl font-semibold text-highlighted">Start in your browser</h2>
+      <p class="mt-1 text-pretty text-sm leading-6 text-muted">
+        Use Chrome, Edge, or Firefox on a desktop. No setup required.
+      </p>
+      <ol class="mt-3 list-decimal divide-y divide-default pl-5 marker:text-muted">
+        <li v-for="entry in catalog.browser" :key="entry.to">
+          <NuxtLink :to="entry.to" external class="group flex flex-col gap-1 rounded-md px-2 py-3 hover:bg-elevated sm:flex-row sm:items-baseline sm:justify-between sm:gap-6">
+            <span class="min-w-0">
+              <span class="font-medium text-highlighted underline decoration-default underline-offset-4 group-hover:decoration-current">{{ entry.title }}</span>
+              <span class="mt-1 block max-w-prose text-pretty text-sm leading-6 text-muted">{{ entry.description }}</span>
+            </span>
+            <span class="shrink-0 text-sm text-muted tabular-nums">{{ learnMeta(entry) }}</span>
+          </NuxtLink>
+        </li>
+      </ol>
     </section>
 
-    <!-- Runnable tutorials, in the order to take them. -->
-    <section class="vh-learn-section" aria-labelledby="learn-browser">
-      <header class="vh-learn-section-header">
-        <h2 id="learn-browser" class="vh-learn-h2">Start in your browser</h2>
-        <p class="vh-learn-lead">Each lesson runs beside an editor and a live preview. Check every step before you go on.</p>
-      </header>
-      <UPageGrid as="ol">
-        <UPageCard
-          v-for="(entry, index) in catalog.browser"
-          :key="entry.to"
-          as="li"
-          :to="entry.to"
-          :icon="entry.icon"
-          :title="entry.title"
-          :description="entry.description"
-        >
-          <template #footer>
-            <p class="text-xs text-dimmed tabular-nums">
-              Lesson {{ index + 1 }} · {{ learnMeta(entry) }} · Runs in your browser
-            </p>
-          </template>
-        </UPageCard>
-      </UPageGrid>
+    <section v-if="catalog.projects.length" aria-labelledby="learn-projects">
+      <h2 id="learn-projects" class="text-xl font-semibold text-highlighted">Build an app locally</h2>
+      <ul class="mt-3 divide-y divide-default">
+        <li v-for="entry in catalog.projects" :key="entry.to">
+          <NuxtLink :to="entry.to" class="group -mx-2 block rounded-md px-2 py-3 hover:bg-elevated">
+            <span class="font-medium text-highlighted underline decoration-default underline-offset-4 group-hover:decoration-current">{{ entry.title }}</span>
+            <span class="mt-1 block max-w-prose text-pretty text-sm leading-6 text-muted">{{ entry.description }}</span>
+            <span class="mt-1 block text-sm text-muted tabular-nums">{{ entry.product }} · {{ learnMeta(entry) }}</span>
+          </NuxtLink>
+        </li>
+      </ul>
     </section>
 
-    <!-- Complete projects. -->
-    <section v-if="catalog.projects.length" class="vh-learn-section" aria-labelledby="learn-projects">
-      <header class="vh-learn-section-header">
-        <h2 id="learn-projects" class="vh-learn-h2">Build a full app</h2>
-        <p class="vh-learn-lead">A complete project on your machine. Each step adds a feature and shows how to check it.</p>
-      </header>
-      <div class="grid gap-3">
-        <UPageCard
-          v-for="entry in catalog.projects"
-          :key="entry.to"
-          :to="entry.to"
-          :icon="entry.icon"
-          :title="entry.title"
-          :description="entry.description"
-        >
-          <template #footer>
-            <p class="text-xs text-dimmed tabular-nums">
-              {{ entry.product }} · {{ learnMeta(entry) }} · On your machine
-            </p>
-          </template>
-        </UPageCard>
-      </div>
+    <section v-if="examples.length" aria-labelledby="learn-playground">
+      <h2 id="learn-playground" class="text-xl font-semibold text-highlighted">Playground examples</h2>
+      <ul class="mt-3 grid gap-x-8 sm:grid-cols-2">
+        <li v-for="example in examples" :key="example.id">
+          <NuxtLink
+            :to="`/playground?example=${encodeURIComponent(example.id)}`"
+            external
+            class="group -mx-2 grid min-h-11 grid-cols-[5rem_1fr] items-baseline gap-3 rounded-md px-2 py-2.5 text-sm hover:bg-elevated"
+          >
+            <span class="font-medium text-highlighted underline decoration-default underline-offset-4 group-hover:decoration-current">{{ example.label }}</span>
+            <span class="text-muted">{{ example.description }}</span>
+          </NuxtLink>
+        </li>
+      </ul>
     </section>
 
-    <!-- Playground examples: one primitive each, running at once. -->
-    <section v-if="examples.length" class="vh-learn-section" aria-labelledby="learn-playground">
-      <header class="vh-learn-section-header">
-        <h2 id="learn-playground" class="vh-learn-h2">Try a primitive in the playground</h2>
-        <p class="vh-learn-lead">Open a small app that uses one primitive, change the code, and see the result. No lesson, no setup.</p>
-      </header>
-      <UPageGrid as="ul">
-        <UPageCard
-          v-for="example in examples"
-          :key="example.id"
-          as="li"
-          :to="exampleLink(example.id)"
-          :title="example.label"
-          :description="example.description"
-        />
-      </UPageGrid>
-    </section>
-
-    <!-- Quickstarts from the docs, by primitive. -->
-    <section class="vh-learn-section" aria-labelledby="learn-quickstarts">
-      <header class="vh-learn-section-header sm:flex sm:items-end sm:justify-between sm:gap-6">
-        <div>
-          <h2 id="learn-quickstarts" class="vh-learn-h2">Add one primitive to your app</h2>
-          <p class="vh-learn-lead">Short quickstarts from the docs. Each one adds a single primitive to an app you already have.</p>
-        </div>
-        <UInput v-model="search" icon="i-lucide-search" placeholder="Search quickstarts" aria-label="Search quickstarts" class="mt-4 w-full sm:mt-0 sm:w-64" />
+    <section aria-labelledby="learn-quickstarts">
+      <header class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h2 id="learn-quickstarts" class="text-xl font-semibold text-highlighted">Quickstarts</h2>
+        <UInput ref="searchInput" v-model="search" icon="i-lucide-search" placeholder="Search quickstarts" aria-label="Search quickstarts" class="w-full sm:w-64" />
       </header>
       <p class="sr-only" role="status">{{ quickstartCount }} quickstarts match.</p>
 
-      <div v-if="quickstarts.length" class="vh-learn-groups">
-        <section v-for="group in quickstarts" :key="group.product" :aria-label="group.product" class="vh-learn-group">
+      <div v-if="quickstarts.length" class="grid gap-x-8 gap-y-6 sm:grid-cols-2">
+        <section v-for="group in quickstarts" :key="group.product" :aria-label="group.product" class="border-t border-default pt-4">
           <h3 class="flex items-center gap-2 text-sm font-semibold text-highlighted">
             <UIcon v-if="group.icon" :name="group.icon" class="size-4 text-muted" aria-hidden="true" />
             {{ group.product }}
           </h3>
-          <ul class="mt-2">
+          <ul class="mt-1">
             <li v-for="entry in group.entries" :key="entry.to">
-              <NuxtLink :to="entry.to" class="vh-learn-row">
-                <span class="min-w-0 truncate">{{ entry.title }}</span>
-                <span class="shrink-0 tabular-nums text-dimmed">{{ entry.minutes }} min</span>
+              <NuxtLink :to="entry.to" class="-mx-2 flex min-h-11 items-baseline justify-between gap-3 rounded-md px-2 py-3 text-sm hover:bg-elevated hover:text-highlighted">
+                <span>{{ entry.title }}</span>
+                <span class="shrink-0 text-muted tabular-nums">{{ entry.minutes }} min</span>
               </NuxtLink>
             </li>
           </ul>
@@ -149,144 +114,15 @@ const quickstartCount = computed(() => quickstarts.value.reduce((count, group) =
       </div>
       <UEmpty
         v-else
-        icon="i-lucide-search"
-        :title="`No quickstart matches “${search}”`"
-        description="Try the name of a primitive, such as Queue or Blob."
-        :actions="[{ label: 'Clear search', variant: 'outline', onClick: () => { search = '' } }]"
+        title="No matching quickstarts"
+        description="Try a primitive name, such as Queue or Blob."
+        :actions="[{ label: 'Clear search', variant: 'outline', onClick: clearSearch }]"
       />
     </section>
 
-    <!-- Coding agents write most ViteHub apps, so they get their own way in. -->
-    <section class="vh-learn-agents" aria-labelledby="learn-agents">
-      <div class="min-w-0 flex-1">
-        <h2 id="learn-agents" class="text-base font-semibold text-highlighted">Learning with a coding agent?</h2>
-        <p class="mt-1 text-pretty text-sm leading-6 text-muted">Connect the docs MCP server, so the code it writes matches these lessons.</p>
-      </div>
-      <div class="flex flex-wrap gap-2">
-        <UButton variant="outline" to="/docs/console/mcp" icon="i-lucide-plug" label="Connect the MCP server" />
-      </div>
-    </section>
-  </main>
+    <p id="learn-agents" class="border-t border-default pt-6 text-sm leading-6 text-muted">
+      <NuxtLink to="/docs/console/mcp" class="text-highlighted underline underline-offset-4">Connect the ViteHub MCP server</NuxtLink>
+      to give your coding agent access to the docs.
+    </p>
+  </div>
 </template>
-
-<style scoped>
-.vh-learn {
-  width: 100%;
-  max-width: 76rem;
-  margin-inline: auto;
-  padding: 2.5rem 1rem 5rem;
-}
-
-@media (min-width: 40rem) {
-  .vh-learn {
-    padding-inline: 1.5rem;
-  }
-}
-
-@media (min-width: 64rem) {
-  .vh-learn {
-    padding: 3.5rem 2rem 6rem;
-  }
-}
-
-/* The copy, then the screenshot at the full width, so its code stays readable. */
-.vh-learn-hero {
-  display: grid;
-  gap: 3rem;
-}
-
-.vh-learn-hero-copy {
-  max-width: 44rem;
-}
-
-/* The screenshot sits in a hairline frame, like every other framed box. */
-.vh-learn-shot {
-  overflow: hidden;
-  margin: 0;
-  border: 1px solid var(--ui-border);
-  border-radius: calc(var(--ui-radius) * 2);
-  background: var(--ui-bg-muted);
-}
-
-.vh-learn-shot img {
-  width: 100%;
-  height: auto;
-}
-
-.vh-learn-section {
-  margin-top: 5rem;
-}
-
-.vh-learn-section-header {
-  margin-bottom: 1.5rem;
-}
-
-.vh-learn-h2 {
-  color: var(--ui-text-highlighted);
-  font-size: 1.375rem;
-  font-weight: 600;
-  text-wrap: balance;
-}
-
-.vh-learn-lead {
-  max-width: 42rem;
-  margin-top: 0.375rem;
-  color: var(--ui-text-muted);
-  font-size: 0.9375rem;
-  line-height: 1.6;
-  text-wrap: pretty;
-}
-
-.vh-learn-groups {
-  display: grid;
-  gap: 2rem 2.5rem;
-}
-
-@media (min-width: 40rem) {
-  .vh-learn-groups {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 64rem) {
-  .vh-learn-groups {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-.vh-learn-group {
-  border-top: 1px solid var(--ui-border);
-  padding-top: 1rem;
-}
-
-.vh-learn-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-inline: -0.5rem;
-  border-radius: calc(var(--ui-radius) * 1.5);
-  padding: 0.375rem 0.5rem;
-  color: var(--ui-text);
-  font-size: 0.875rem;
-}
-
-@media (hover: hover) {
-  .vh-learn-row:hover {
-    background: var(--ui-bg-elevated);
-    color: var(--ui-text-highlighted);
-  }
-}
-
-.vh-learn-agents {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 1.25rem 2rem;
-  margin-top: 5rem;
-  border: 1px solid var(--ui-border);
-  border-radius: calc(var(--ui-radius) * 2);
-  background: var(--ui-bg-muted);
-  padding: 1.5rem;
-}
-</style>

@@ -77,16 +77,18 @@ export async function run(command: string, args: string[], cwd: string, env: Nod
   }
 }
 
-export async function availablePort() {
-  const server = createServer()
+export async function withReservedPort<T>(usePort: (port: number) => Promise<T>) {
+  await using server = createServer()
   server.listen(0, "127.0.0.1")
   await once(server, "listening")
   const address = server.address()
   const port = typeof address === "object" && address ? address.port : undefined
-  server.close()
-  await once(server, "close")
   if (!port) throw new Error("Failed to reserve a consumer test port.")
-  return port
+  return await usePort(port)
+}
+
+export function availablePort() {
+  return withReservedPort(async port => port)
 }
 
 export async function startNodeServer(entry: string, cwd: string, env: NodeJS.ProcessEnv): Promise<{ code?: number | null, output: string, status?: number }> {

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { runViteHubCli } from "@vite-hub/cli"
@@ -214,6 +214,17 @@ export default defineAuth({ database: "memory" })` } : {},
     const generate = await runDb(root, plugins, ["database", "generate"])
     expect(generate.exitCode).toBe(1)
     expect(generate.stderr).toBe(`[vitehub] Database is disabled, so ViteHub ignores the discovered Database Definitions. ${enableExplicitly}\n`)
+  })
+
+  it("registers event commands and their dev server operations without a console option", async () => {
+    const root = await createProject({ "package.json": "{}\n", "server/databases/default.ts": databaseDefinition })
+    const plugins = vitehub({ host: "node", database: true, env: false })
+    const result = await runDb(root, plugins, ["events", "retry", "--help"])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toContain("vitehub events retry <id>")
+    const app = await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
+    expect(app).toContain("eventDeliveryOperations")
   })
 
   it("adds no database commands when the project defines no Database", async () => {

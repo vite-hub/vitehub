@@ -67,6 +67,22 @@ describe("Vite schedule integration", () => {
     await expect(config({ root }, { command: "serve", mode: "development" })).resolves.not.toThrow()
   })
 
+  it("keeps cron Definitions when a host opts out of timers", async () => {
+    const root = await temporaryDirectory("vitehub-schedule-cron-only-")
+    const schedules = join(root, "server", "schedules")
+    await mkdir(schedules, { recursive: true })
+    await writeFile(join(schedules, "reminder.ts"), "export default defineSchedule({ run() {} })\n")
+    await writeFile(join(schedules, "daily.ts"), 'export default defineSchedule({ cron: "0 8 * * *", run() {} })\n')
+    const plugin = hubSchedule({ timers: false })
+    const config = hookHandler<(config: object, env: object) => Promise<unknown>>(plugin.config)
+    await config({ root }, { command: "build", mode: "production" })
+
+    const types = await readFile(join(root, ".vitehub/schedule.d.ts"), "utf8")
+    expect(types).toContain('"daily"')
+    expect(types).not.toContain('"reminder"')
+    expect(existsSync(join(root, ".vitehub/nitro/schedule/started-registry.js"))).toBe(false)
+  })
+
   it("uses current Definitions to explain unavailable manual runs", async () => {
     const root = await temporaryDirectory("vitehub-schedule-run-diagnostic-")
     const schedules = join(root, "server", "schedules")

@@ -1,4 +1,4 @@
-import { allowedConsoleSections, consoleAccessWrites, type ConsoleAccess } from "./access.ts"
+import { allowedConsoleSections, consoleAccessAllows, consoleAccessWrites, type ConsoleAccess } from "./access.ts"
 import { getConsoleContributedSections } from "./definitions.ts"
 import { consoleState } from "../../internal.ts"
 import { consoleSetupRoute } from "./development.ts"
@@ -47,9 +47,13 @@ export async function listConsoleSections(access: ConsoleAccess): Promise<Consol
   const allowed = allowedConsoleSections(access, consoleState().navigationSections ?? getConsoleSections())
   const empty = await emptySections(allowed)
   const sections = allowed.filter(section => !empty.has(section))
-  const contributions = getConsoleContributedSections().filter(section => sections.includes(section.id))
+  const contributions = getConsoleContributedSections().filter(section => sections.includes(section.id)).map((section) => {
+    if (section.view.kind !== "webhooks" || consoleAccessWrites(access, "webhooks")) return section
+    const personalOnly = !consoleAccessAllows(access, "webhooks")
+    return { ...section, view: { ...section.view, personalOnly, personalReadOnly: !consoleAccessWrites(access, "webhooks:personal") } }
+  })
   const result: ConsoleSectionsResponse = { sections }
-  const readOnly = sections.filter(section => !consoleAccessWrites(access, section))
+  const readOnly = sections.filter(section => !consoleAccessWrites(access, section === "content" ? "content:edit" : section))
   if (readOnly.length) result.readOnly = readOnly
   if (access.sections !== "all") result.scoped = true
   if (contributions.length) result.contributions = contributions

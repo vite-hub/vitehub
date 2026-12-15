@@ -23,7 +23,7 @@ import { addConsoleRpcHandler } from "./nitro.ts"
 import { resolveConsoleHostedComments, resolveConsoleSiteAccess, type ConsoleSiteComments } from "./site-access.ts"
 import { consoleOperationFeaturesFilter, transformConsoleOperationFeatures } from "./operation-features.ts"
 import { consoleDocumentEditorSectionIds } from "./contributions.ts"
-import { consoleDevAccessNotice } from "./dev-access-notice.ts"
+import { consoleDevAccessNotice, consoleDevLink } from "./dev-access-notice.ts"
 import { viteHubErrorDiagnostics } from "../error-diagnostics.ts"
 
 const generatedConsoleApp = ".vitehub/nitro/console/app.mjs"
@@ -49,13 +49,13 @@ type ConsoleNitroConfig = {
 
 /**
  * The Console options. `console: true` is the same as `console: {}`.
- * The app serves one Console route, `POST /_vitehub/rpc`. It takes only requests that the ViteHub Console or the CLI
- * signed with an Ed25519 key whose public key is in a `VITEHUB_CONSOLE_KEY_<NAME>` runtime env var.
+ * In development the app serves the local Console at `/_vitehub/console/` until you set a signing key.
+ * In production, `POST /_vitehub/rpc` requires a signature from a key in `VITEHUB_CONSOLE_KEY_<NAME>`.
  */
 export interface ConsoleOptions {
   /**
-   * `false` takes calls without a signature, from this machine only, for `vite dev`. A production build fails. Leave it
-   * out to take only signed calls.
+   * `false` accepts unsigned calls from this machine in development even with a signing key.
+   * A production build fails with this option.
    */
   auth?: false
   /**
@@ -98,8 +98,9 @@ export function resolveConsoleUrl(configured: ConsoleOptions | undefined): strin
 /**
  * Validate the `console` option at the ViteHub boundary. Returns `undefined` when the Console is off.
  */
-export function resolveConsoleOptions(value: unknown): ConsoleOptions | undefined {
-  if (value === undefined || value === false) return undefined
+export function resolveConsoleOptions(value: unknown, development = false): ConsoleOptions | undefined {
+  if (value === undefined) return development ? localDevelopmentConsole : undefined
+  if (value === false) return undefined
   if (value === true) return {}
   if (!(value instanceof Object) || Array.isArray(value)) {
     throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: '[vitehub] console must be true, false, or an options object, such as console: { authorize: "./server/console-authorize.ts" }.' })
@@ -129,8 +130,6 @@ export interface ConsoleVitePluginOptions {
   name?: string
   /** The host that `vitehub()` builds for, which `project.get` reports with the build. */
   host?: NonNullable<ConsoleAppModuleOptions["target"]>["host"]
-  /** Serve the development RPC and Setup without the full Console. */
-  rpcOnly?: boolean
   /**
    * The `comments` option of `vitehub()`. With the Comments pill, from this option or `server/comments.ts`, the app
    * serves Site access at `/_vitehub/site`, sends `/_vitehub` to the page of the app with the pill, and has the `site`
@@ -151,8 +150,6 @@ export interface ConsoleVitePluginOptions {
   /** Whether the effective KV configuration enables the section, including a standalone KV plugin. */
   resolveKV?: (kv: unknown, plugins?: readonly Plugin[]) => boolean
   invocationRootState?: ConsoleInvocationRootState
-  /** Enabled operation owners when the development RPC has no navigation sections. */
-  operationSections?: readonly ConsoleSectionId[]
   sections?: readonly ConsoleSectionId[]
   scheduleDiscoveryRoot?: string
   workspaceDiscoveryRoot?: string
@@ -238,7 +235,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
   let baseURL = "/"
   let applicationBase = "/"
   const siteAccess = () => projectRoot !== undefined && resolveConsoleSiteAccess(options.comments, { projectRoot, serverDirs })
-  const pill = () => ({ siteAccess: siteAccess(), hostedComments: !options.rpcOnly && projectRoot !== undefined && resolveConsoleHostedComments(options.comments, { projectRoot, serverDirs }) })
+  const pill = () => ({ siteAccess: siteAccess(), hostedComments: options.console !== undefined && projectRoot !== undefined && resolveConsoleHostedComments(options.comments, { projectRoot, serverDirs }) })
 
   function consoleAccess(): ConsoleAccessBuild | undefined {
     if (!resolvedConsoleConfiguration || !root) return
@@ -254,12 +251,10 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       development,
       invoke,
       name: options.name,
-      operationSections: options.operationSections,
       runtimeCapabilityImports: resolveConsoleRuntimeCapabilityImports(options.runtimeCapabilityImports, resolvedPlugins),
       sections,
       ...(development ? {} : { target: { ...(options.host ? { host: options.host } : {}), framework: { name: "nitro" as const, ...(nitroVersion ? { version: nitroVersion } : {}) } } }),
-      navigationSections: options.rpcOnly ? sections.filter(section => section === "setup") : undefined,
-      ...(options.rpcOnly || !siteAccess() ? {} : { site: true }),
+      ...(!options.console || !siteAccess() ? {} : { site: true }),
     }
   }
 
@@ -321,7 +316,7 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       handler(code) {
         const catalog = projectRoot ? consoleBuildCatalogs.get(projectRoot) : undefined
         const documents = development ? consoleDocumentEditorSectionIds.length > 0 : catalog ? consoleAppModuleHasDocumentEditors({ ...consoleAppModuleOptions(), catalog }) : undefined
-        const transformed = transformConsoleOperationFeatures(code, options.operationSections ?? sections, documents, development)
+        const transformed = transformConsoleOperationFeatures(code, sections, documents, development)
         return transformed === undefined ? undefined : { code: transformed, map: null }
       },
     },
@@ -330,9 +325,8 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       nitroVersion = undefined
       if (development) sections = insertConsoleSection(sections, "setup")
       root = resolve(config.root || process.cwd())
-      const configured: ConsoleOptions | undefined = resolveConsoleOptions(options.console) ?? (environment.command === "serve" ? localDevelopmentConsole : undefined)
-      if (!configured && options.rpcOnly) return
-      if (!configured) throw viteHubErrorDiagnostics.VITE_HUB_B0004({ message: "[vitehub] The Console plugin needs Console options. Set console: true in vitehub()." })
+      const configured = resolveConsoleOptions(options.console, development)
+      if (!configured) return
       resolvedConsoleConfiguration = configured
       // SAFETY: Server discovery and the CLI extend Vite's user config with these private keys.
       const viteConfig = config as typeof config & {
@@ -452,6 +446,12 @@ export function consoleVitePlugin(options: ConsoleVitePluginOptions): Plugin {
       publishViteHubDevServer(server)
       if (server.httpServer) addViteHubDevPeerUpgradeSigner(server.httpServer)
       if (resolvedConsoleConfiguration && server.httpServer) {
+        const printUrls = server.printUrls
+        server.printUrls = () => {
+          printUrls()
+          const link = consoleDevLink(consoleAccess()?.mode, server.resolvedUrls?.local[0])
+          if (link) server.config.logger.info(link)
+        }
         const http = server.httpServer
         http.once("listening", () => {
           const notice = consoleDevAccessNotice(consoleAccess()?.mode, http.address())

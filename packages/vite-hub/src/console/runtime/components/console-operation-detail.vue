@@ -46,7 +46,7 @@ watch([() => props.id, () => props.detail, revision], async ([id, detail], _, on
       <ConsoleState v-else-if="result.kind === 'error'" :error="result.error" title="Couldn't load details" :retry="refresh" />
       <ConsoleState v-else-if="result.kind === 'unavailable'" title="Item unavailable" description="This item was removed, or you may not read it." />
       <ConsoleState v-else-if="result.kind === 'invalid'" title="Detail view unavailable" />
-      <ConsoleState v-else-if="result.kind === 'empty'" title="No details" description="This item has nothing to show." />
+      <ConsoleState v-else-if="result.kind === 'empty'" title="No details" />
       <JSONUIProvider v-else-if="result.kind === 'ready'" :registry="consoleViewRegistry" :initial-state="result.state">
         <Renderer :spec="detail.spec" :registry="consoleViewRegistry" />
       </JSONUIProvider>

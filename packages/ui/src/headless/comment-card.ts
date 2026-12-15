@@ -2,6 +2,7 @@
  * Comment cards use viewport coordinates. Hosts supply the anchor and preferred card size.
  * The nearest corner is chosen only after the card fits inside the viewport margins.
  */
+import { find } from "linkifyjs";
 import type { TravelBox } from "../motion/helpers/travel.ts";
 
 export interface CommentCardAnchor {
@@ -27,6 +28,20 @@ export function commentPlaceholder(context: PlaceholderContext) {
   if (context.pin) return "Comment, ↵ to send";
   if (context.quote) return "Add a comment";
   return context.area ? "Comment on this area" : "Comment on this spot";
+}
+
+function containsLink(text: string) {
+  return /\b(?:[a-z][a-z\d+.-]*:\/\/|www\.|mailto:|tel:|sms:)\S/i.test(text)
+    || /\[[^\]\n]*\]\s*(?:\([^\n)]*\)|\[[^\]\n]*\])|<[^<>\s@]+@[^<>\s@]+>/u.test(text)
+    || find(text, "url").length > 0;
+}
+
+/** Text that can send a comment immediately. Links and pictures stay in the draft. */
+export function commentPasteBody(data: DataTransfer) {
+  const text = data.getData("text/plain");
+  if (!text.trim() || data.files.length || data.getData("text/uri-list") || containsLink(text)) return;
+  if (/<(?:a\s[^>]*\bhref\s*=|img\b)/i.test(data.getData("text/html"))) return;
+  return text;
 }
 
 /** Replace the selection as the textarea would, respecting its limit without splitting a surrogate pair. */

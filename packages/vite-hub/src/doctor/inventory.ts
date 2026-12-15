@@ -83,7 +83,12 @@ const discoverers: Record<DefinitionKind, Discover> = {
   queue: async (root, serverDirs) => (await importOptionalOwner("@vite-hub/queue", () => import("@vite-hub/queue/vite")))?.discoverQueueDefinitions({ rootDir: root, serverDirs }) ?? [],
   realtime: async (root, serverDirs) => (await importOptionalOwner("@vite-hub/realtime", () => import("@vite-hub/realtime/vite")))?.discoverRealtimeDefinitions(root, serverDirs) ?? [],
   sandboxTask: async root => (await importOptionalOwner("@vite-hub/sandbox", () => import("@vite-hub/sandbox/task/vite")))?.discoverSandboxTaskDefinitions({ rootDir: root }) ?? [],
-  schedule: async (root, serverDirs) => (await importOptionalOwner("@vite-hub/schedule", () => import("@vite-hub/schedule/vite")))?.discoverScheduleDefinitions({ rootDir: root, serverDirs }) ?? [],
+  schedule: async (root, serverDirs) => {
+    const schedule = await importOptionalOwner("@vite-hub/schedule", () => import("@vite-hub/schedule/vite"))
+    if (!schedule) return []
+    const options = { rootDir: root, serverDirs }
+    return [...schedule.discoverScheduleDefinitions(options), ...schedule.discoverStartableScheduleDefinitions(options)]
+  },
   workflow: async (root, serverDirs) => (await importOptionalOwner("@vite-hub/workflow", () => import("@vite-hub/workflow/vite")))?.discoverWorkflowDefinitions({ rootDir: root, serverDirs }) ?? [],
 }
 

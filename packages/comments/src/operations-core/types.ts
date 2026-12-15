@@ -19,6 +19,8 @@ export interface CommentActor {
   image?: string
   /** The client the agent signed in through, such as `Executor` for Claude Code that replies through Executor. */
   via?: string
+  /** The model the agent says it runs, such as `claude-opus-5-5`. */
+  model?: string
   /** A link to the agent's session. Interfaces link it only when it is `http:` or `https:`. */
   url?: string
 }
@@ -74,6 +76,8 @@ export interface AreaAnchor {
 
 /** A point on an image, or an area when `width` and `height` are set. */
 export interface ImageAnchor {
+  /** Identifies the image shown when the comment was written. */
+  imageKey?: string
   kind: "image"
   selector: string
   x: number

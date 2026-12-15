@@ -1,6 +1,9 @@
+import { toStandardJsonSchema } from "@valibot/to-json-schema"
+import * as v from "valibot"
+
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
 import type { FormSource, FormSubmitError } from "@vite-hub/forms"
-import type { McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
+import type { McpContentBlock, McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
 import type { H3Event } from "h3"
 
 export type { McpContentBlock, McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
@@ -71,6 +74,11 @@ export type McpElicitResult<TSchema extends StandardSchemaV1>
 /** The second argument of a tool handler. */
 export interface McpToolHandlerContext extends McpToolContext {
   /**
+   * The `_meta` of the `tools/call` request, when the client sent an object, else `undefined`. Clients put data there,
+   * such as a progress token or the id of a conversation. Do not trust it: the client chooses every value.
+   */
+  meta?: McpMeta
+  /**
    * Asks the person for the fields of a form in the middle of the call, through the MCP client (MCP elicitation). The
    * form is a `defineForm()` form or a Standard Schema of a flat object. The answer to the `tools/call` becomes an SSE
    * stream until the call ends. The person has 10 minutes to answer, then the answer is `cancel`.
@@ -82,14 +90,33 @@ export interface McpToolHandlerContext extends McpToolContext {
   elicit: <TSchema extends StandardSchemaV1>(form: FormSource<TSchema>, options: { message: string }) => Promise<McpElicitResult<TSchema>>
 }
 
+/**
+ * What a handler of a tool with `output` returns: a value of the input type of `output`, or a `{ content }` result whose
+ * `structuredContent` has that type. A result with `isError: true` needs no `structuredContent`.
+ */
+export type McpToolReturn<TOutput extends McpToolInput | undefined>
+  = TOutput extends McpToolInput
+    ? StandardSchemaV1.InferInput<TOutput> | ({ content: McpContentBlock[], _meta?: McpMeta } & (
+      | { structuredContent: StandardSchemaV1.InferInput<TOutput>, isError?: boolean }
+      | { structuredContent?: Record<string, unknown>, isError: true }
+    ))
+    : unknown
+
 /** One tool of the app MCP server, the default export of a file in `server/mcp/tools/`. The file name is the tool name. */
-export interface McpToolDefinition<TInput extends McpToolInput | undefined = McpToolInput | undefined> {
+export interface McpToolDefinition<TInput extends McpToolInput | undefined = McpToolInput | undefined, TOutput extends McpToolInput | undefined = McpToolInput | undefined> {
   /** A short name for people, such as "List drops". */
   title?: string
   /** What the tool does and when an Agent calls it. Agents read it to pick the tool. */
   description: string
   /** The arguments. The server checks them before the handler runs and lists their JSON Schema in `tools/list`. */
   input?: TInput
+  /**
+   * The shape of the result. `tools/list` shows its JSON Schema as `outputSchema`. The server checks the object that the
+   * handler returns, or the `structuredContent` of a `{ content }` result, and sends the value that the schema outputs as
+   * `structuredContent`, and uses the same JSON as text for a raw result. A value that does not match is a server bug:
+   * the server logs it and the Agent reads that the tool failed. A result with `isError: true` is not checked.
+   */
+  output?: TOutput
   annotations?: McpToolAnnotations
   /**
    * What `tools/list` shows in the `_meta` of the tool. With MCP Apps, `{ ui: { resourceUri: "ui://…" } }` names the
@@ -112,12 +139,13 @@ export interface McpToolDefinition<TInput extends McpToolInput | undefined = Mcp
   /**
    * Runs the call. A string becomes one text block. Another value becomes JSON text, and an object is also the
    * `structuredContent`. An object with a `content` array of blocks, such as `{ content: [{ type: "image", ... }] }`, is
-   * sent as the MCP tool result, with its `structuredContent`, `isError`, and `_meta`.
+   * sent as the MCP tool result, with its `structuredContent`, `isError`, and `_meta`. With `output`, the return type
+   * follows the schema.
    */
   handler: (
     input: TInput extends McpToolInput ? StandardSchemaV1.InferOutput<TInput> : Record<string, never>,
     context: McpToolHandlerContext,
-  ) => unknown
+  ) => McpToolReturn<TOutput> | Promise<McpToolReturn<TOutput>>
 }
 
 /**
@@ -135,11 +163,69 @@ export interface McpToolDefinition<TInput extends McpToolInput | undefined = Mcp
  * })
  * ```
  *
- * A thrown error with a 4xx `status`, such as H3's `HTTPError`, is a tool error with its message, so the Agent can fix
- * the call. Other errors are logged and the Agent reads only that the tool failed.
+ * A thrown {@link McpToolError}, or an error with a 4xx `status` such as H3's `HTTPError`, is a tool error with its
+ * message, so the Agent can fix the call. Other errors are logged and the Agent reads only that the tool failed.
  */
-export function defineMcpTool<TInput extends McpToolInput | undefined = undefined>(definition: McpToolDefinition<TInput>): McpToolDefinition<TInput> {
+export function defineMcpTool<TInput extends McpToolInput | undefined = undefined, TOutput extends McpToolInput | undefined = undefined>(definition: McpToolDefinition<TInput, TOutput>): McpToolDefinition<TInput, TOutput> {
   return definition
+}
+
+const feedbackTypes = ["missing_capability", "issue", "praise", "other"] as const
+const feedbackGuidance = "Report each distinct problem once, even after a workaround. Omit secrets, personal information, and customer data. If reporting fails, continue the task without retrying or reporting that failure."
+
+/** Add this text to `mcp.instructions` to ask agents for feedback when they connect. Pass the tool name if you renamed the file. */
+export function mcpFeedbackInstructions(toolName = "report_limitation") {
+  return `If ${toolName} is listed, call it for missing capabilities, slow or failed tool calls, misleading results, or unnecessary workarounds on this server. ${feedbackGuidance}`
+}
+
+/** Feedback from an MCP client about the app's tools. */
+export type McpFeedbackReport = {
+  feedback_type: typeof feedbackTypes[number]
+  summary: string
+  details?: string
+  tool_name?: string
+  task_completed?: boolean
+}
+
+export interface McpFeedbackToolOptions extends Pick<McpToolDefinition, "title" | "access" | "scopes" | "annotations"> {
+  description?: string
+  /** Save or forward the report. Return a string to replace the acknowledgement, or throw if delivery fails. */
+  handler: (report: McpFeedbackReport, context: McpToolHandlerContext) => void | string | Promise<void | string>
+}
+
+type McpFeedbackInput = StandardSchemaV1<McpFeedbackReport> & StandardJSONSchemaV1<McpFeedbackReport>
+
+/** Define a feedback tool in server/mcp/tools/report_limitation.ts. The app chooses where to send reports. */
+export function defineMcpFeedbackTool({ handler, description, annotations, ...options }: McpFeedbackToolOptions): McpToolDefinition<McpFeedbackInput, undefined> {
+  const text = (max: number) => v.pipe(v.string(), v.maxLength(max), v.regex(/\S/, "Enter non-blank text."))
+  return defineMcpTool({
+    ...options,
+    description: description ?? `Send feedback to the developers. Use missing_capability for a missing tool, filter, or data. Use issue for a slow or failing tool or a misleading result. Describe what you needed and what happened. ${feedbackGuidance}`,
+    annotations: { readOnlyHint: false, destructiveHint: false, ...annotations },
+    input: toStandardJsonSchema(v.strictObject({
+      feedback_type: v.picklist(feedbackTypes),
+      summary: text(2048),
+      details: v.optional(text(2048)),
+      tool_name: v.optional(text(256)),
+      task_completed: v.optional(v.boolean()),
+    })),
+    async handler(report, context) {
+      return await handler(report, context) ?? "Feedback received."
+    },
+  })
+}
+
+/**
+ * An error whose message the Agent may read, such as "Retry in a few minutes.". Throw it anywhere under a tool handler,
+ * with any `status`: the call answers with a tool error (`isError: true`) that has this message, and the server does
+ * not log it. `onToolCall` still gets it as `error`, with its `cause`. Any other error without a 4xx `status` stays
+ * hidden: the Agent reads only that the tool failed.
+ */
+export class McpToolError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = "McpToolError"
+  }
 }
 
 /** One tool call, as `onToolCall` of `server/mcp.ts` sees it after the handler ran. */
@@ -152,12 +238,46 @@ export interface McpToolCall<TCaller = McpCaller> {
   caller: TCaller | undefined
   /** The H3 event of the MCP request. */
   event: H3Event
+  /** The `_meta` of the `tools/call` request, when the client sent an object. It is data of the client: do not trust it. */
+  meta?: McpMeta
   /** How long the handler ran, in milliseconds. */
   durationMs: number
   /** The result that the Agent reads. A failed call has `isError: true`. */
   result: McpToolResult
   /** What the handler or `resolveCaller` threw. Absent when nothing threw. */
   error?: unknown
+}
+
+/**
+ * One answered JSON-RPC request, as `onRequest` of `server/mcp.ts` sees it. It has `result`, or `error` when the server
+ * answered with a JSON-RPC error.
+ */
+export type McpRequest<TCaller = McpCaller> = {
+  /** The H3 event of the MCP request. */
+  event: H3Event
+  /** The signed-in caller, or, with `resolveCaller`, its result for this request. If the configured hook did not run or threw, this is `undefined`. */
+  caller: TCaller | undefined
+  /** The JSON-RPC method, such as `tools/call`. */
+  method: string
+  /** The `params` of the request, as the client sent them. */
+  params: Readonly<Record<string, unknown>>
+  /** The time from the start of the request to the answer, in milliseconds. A tool call that asks the person includes the wait. */
+  durationMs: number
+} & (
+  | { result: Readonly<Record<string, unknown>>, error?: never }
+  | { result?: never, error: { code: number, message: string } }
+)
+
+/** What `resolveTools` of `server/mcp.ts` gets. */
+export interface McpResolveToolsContext<TCaller = McpToolCaller | undefined> {
+  /** The H3 event of the MCP request. */
+  event: H3Event
+  /** What `resolveCaller` returns, else the signed-in caller. */
+  caller: TCaller
+  /** The method of the request. */
+  method: "tools/list" | "tools/call"
+  /** The tools of the server by name, from the files in `server/mcp/tools/`. */
+  tools: Record<string, McpToolDefinition>
 }
 
 /** The default export of `server/mcp.ts`: functions that the app MCP server calls for each request. */
@@ -175,8 +295,29 @@ export interface McpHooks<TCaller = McpToolCaller | undefined> {
    * its message.
    */
   resolveCaller?(context: { event: H3Event, caller: McpToolCaller | undefined }): TCaller | Promise<TCaller>
+  /**
+   * Gives the tools of one request, such as to hide a tool from a person or to change an input schema for an account.
+   * It runs once for a `tools/list` or a `tools/call`, after the token check and after `resolveCaller`, and not for
+   * `initialize`, prompts, or resources. Return the tools of the request by name: leave one out to hide it, return a
+   * changed definition to replace it, or add one. `tools/list`, scopes, and `access` use the result, and a call to a name
+   * that it leaves out gets the answer for an unknown tool. Throw an error with a 4xx `status` to refuse the request with
+   * its message. Other errors are logged and fail the request.
+   */
+  resolveTools?(context: McpResolveToolsContext<TCaller>): Record<string, McpToolDefinition> | Promise<Record<string, McpToolDefinition>>
   /** Runs after each tool call whose arguments passed the input schema, such as to log the call. Its errors are logged. */
   onToolCall?(call: McpToolCall<TCaller>): void | Promise<void>
+  /**
+   * Runs once for each JSON-RPC request that the server answered, with the answer: `initialize`, `ping`, `tools/list`,
+   * `tools/call`, prompts, resources, and unknown methods, also the requests of `appMcp()`. It does not run for
+   * notifications, for the answers of the client to an elicitation, for a body that is not a JSON-RPC request, or for a
+   * request that failed authentication. It never calls `resolveCaller` or `resolveTools`. Its errors are logged and do
+   * not change the answer.
+   *
+   * A failed tool is a `result` with `isError: true`. Arguments that fail `input` are such a result on protocol
+   * `2025-11-25`, and an `error` with code `-32602` on older revisions. `result` is the object that the server sends, not
+   * a copy. Use `onRequest` to count requests and `onToolCall` for the typed view of one validated tool call.
+   */
+  onRequest?(request: McpRequest<TCaller>): void | Promise<void>
 }
 
 /**

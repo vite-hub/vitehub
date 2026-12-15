@@ -3,7 +3,7 @@ import { join, matchesGlob, resolve } from "node:path"
 
 import { contentSource, defineContent } from "@vite-hub/content"
 import { glob, useSource } from "@vite-hub/source"
-import { parseFrontmatter } from "comark/parse"
+import { parseFrontmatter } from "comark/plugins/frontmatter"
 import yaml from "comark-content/plugins/yaml"
 
 import { docsErrorDiagnostics } from "./error-diagnostics.ts"

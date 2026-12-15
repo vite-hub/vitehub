@@ -4,17 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { getPayloadFromClientToken } from "@vercel/blob/client"
+import { installHubEventEmitter } from "@vite-hub/runtime/internal/hub-events"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-
-const vercel = vi.hoisted(() => ({
-  del: vi.fn(async () => {}),
-  head: vi.fn(),
-}))
-
-vi.mock("@vercel/blob", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@vercel/blob")>()
-  return { ...actual, del: vercel.del, head: vercel.head }
-})
 
 import { uploadFiles } from "../src/client.ts"
 import { createDriver as createR2Driver } from "../src/drivers/cloudflare-native.ts"
@@ -42,6 +33,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  installHubEventEmitter(undefined)
   vi.unstubAllEnvs()
   vi.clearAllMocks()
   setBlobRuntimeConfig(undefined)
@@ -92,6 +84,8 @@ describe("direct uploads on the fs driver", () => {
   })
 
   it("signs, takes the PUT on the signed route, and completes with onCompleted", async () => {
+    const emit = vi.fn()
+    installHubEventEmitter({ listens: () => true, emit, stage: async () => ({ statements: [] }) })
     const onCompleted = vi.fn()
     const onBeforeUpload = vi.fn(({ pathname }: { pathname: string }) => ({ pathname: `avatars/${pathname}` }))
     const options = { ensure: { maxSize: "1KB", types: ["text"] }, onBeforeUpload, onCompleted } satisfies BlobUploadOptions
@@ -103,10 +97,12 @@ describe("direct uploads on the fs driver", () => {
 
     const put = await handleSignedBlobRequest(new Request(new URL(signed.request.url, origin), { body: "hello", headers: signed.request.headers, method: "PUT" }))
     expect(put.status).toBe(200)
+    expect(emit).not.toHaveBeenCalled()
 
     const [object] = await complete(blob, signed.ticket, options) as BlobObject[]
     expect(object).toMatchObject({ contentType: "text/plain", pathname: "avatars/notes.txt", size: 5 })
     expect(onCompleted).toHaveBeenCalledWith(expect.objectContaining({ pathname: "avatars/notes.txt" }), expect.any(Request))
+    expect(emit).toHaveBeenCalledExactlyOnceWith("blob.upload", { store: "default", pathname: "avatars/notes.txt", size: 5, contentType: "text/plain" }, { key: expect.any(String) })
   })
 
   it("rejects a file at sign time from its declared type and size", async () => {
@@ -218,18 +214,26 @@ describe("direct uploads on Vercel Blob", () => {
   })
 
   it("completes from the Vercel metadata and deletes a file of the wrong type", async () => {
-    const storage = vercelStorage()
+    const driver = createBundledVercelBlobDriver({ access: "private", driver: "vercel", token })
+    const head = vi.spyOn(driver, "head")
+    const remove = vi.spyOn(driver, "delete").mockResolvedValue(undefined)
+    vi.spyOn(driver, "list").mockResolvedValue({ items: [], folders: [], cursor: null })
+    const storage = createBlobStorage(driver, "reports")
+    const emit = vi.fn()
+    installHubEventEmitter({ listens: () => true, emit, stage: async () => ({ statements: [] }) })
     const onCompleted = vi.fn()
     const options = { ensure: { types: ["image"] }, onCompleted } satisfies BlobUploadOptions
     const signed = await sign(storage, { contentType: "image/png", name: "cat.png", size: 3 }, options)
 
-    vercel.head.mockResolvedValueOnce({ contentType: "image/png", pathname: "cat.png", size: 3, uploadedAt: new Date(), url: "https://store123.private.blob.vercel-storage.com/cat.png" })
+    const object = { contentType: "image/png", pathname: "cat.png", size: 3, etag: undefined, metadata: {}, uploadedAt: new Date(), url: "https://store123.private.blob.vercel-storage.com/cat.png" }
+    head.mockResolvedValueOnce(object)
     expect(await complete(storage, signed.ticket, options)).toMatchObject([{ contentType: "image/png", pathname: "cat.png", size: 3 }])
     expect(onCompleted).toHaveBeenCalledOnce()
 
-    vercel.head.mockResolvedValueOnce({ contentType: "text/html", pathname: "cat.png", size: 3, uploadedAt: new Date(), url: "https://store123.private.blob.vercel-storage.com/cat.png" })
+    head.mockResolvedValueOnce({ ...object, contentType: "text/html" })
     await expect(complete(storage, signed.ticket, options)).rejects.toMatchObject({ statusCode: 400 })
-    expect(vercel.del).toHaveBeenCalledWith(["cat.png"], { token })
+    expect(remove).toHaveBeenCalledWith(["cat.png"])
+    expect(emit).toHaveBeenCalledExactlyOnceWith("blob.upload", { store: "reports", pathname: "cat.png", size: 3, contentType: "image/png" }, { key: expect.any(String) })
   })
 
   it("cannot sign a GET or without a read-write token", async () => {

@@ -243,6 +243,23 @@ finish before a merge, and a failing GitHub Actions check outside
 same check. A pass that assessed the current head and all its feedback lets
 failing `reviewChecks` alone merge.
 
+An external wait without a dependency retries after two hours, or after the
+three-hour cooldown if the head spent its no-progress budget. A service can
+recover without a GitHub event. Only set `wait.requiresHuman: true` when a
+person must act. Omit `wait.wake` and `reviewedHead` in that case. Once checks
+have settled without failures or conflicts, the host waits for feedback, a
+change to the head or base, or a new failure. A human action never records a
+review. A head already reviewed can still merge when its gates open.
+
+With `ciRecovery: false`, the host can also retain a diagnosis after a pass
+parks on a failed GitHub Actions job. This applies to a single failure showing
+an npm 404 for an unscoped public tarball. The repository must be public, the PR
+must leave dependency files unchanged, and the base pnpm catalog must list that
+version or allow the patch update. Every three hours the host checks the same
+tarball with an unauthenticated HEAD request to the npm registry. A 200 updates
+the PR status once to suggest a manual rerun. The check remains failed until
+GitHub reports otherwise. New job evidence or feedback reopens the work.
+
 `deferWhilePending` (default `true`) holds a pass while required checks or
 review checks run, unless a failure or conflict already needs repair; the PR
 wakes once the gates stop. `noProgressBudget` (default `3`, `false` disables it)
@@ -304,12 +321,20 @@ A fold and the parent's own merge never run at the same time. Other stacked PRs
 wait: a stacked PR whose parent merged into the default branch is retargeted to the
 default branch. With `merge: "direct"`, `repairStackChildren: true` (default `false`)
 repairs a child's checks, conflicts and feedback alongside its open parent, and the
-child waits for it once its reviewed head has nothing left to repair. A provider rate limit is retried `providerRetries` times (default `3`); after that, model
-dispatch waits for `providerCooldownMs` (five minutes by default), doubling per
-consecutive cooldown up to an hour. The pass waits for the cooldown instead of
-failing and spends no no-progress budget. `modelConcurrency` caps model passes.
-Each owner rechecks the durable deadline before dispatch, including after
-workspace setup. Host merges and stack retargets continue during the cooldown.
+child waits for it once its reviewed head has nothing left to repair.
+
+A regular pass retries a provider rate limit `providerRetries` times (default `3`).
+Then model dispatch waits for `providerCooldownMs` (five minutes by default),
+doubling per consecutive cooldown up to an hour. The first pass after a cooldown
+tests the provider alone. A new rate limit starts another cooldown immediately.
+A success restores reduced capacity within `modelConcurrency`. A rate-limited
+pass that waits for the cooldown spends no `noProgressBudget`.
+Each owner checks the durable deadline before dispatch. Direct merges and stack
+retargets continue. If provider inspection reports that a local model is incompatible,
+the host waits one minute before checking it again, without spending a daily pass.
+A placement can return `sharesHostProvider: true` to include a Sandbox that routes
+model calls through the host provider and shares its model catalog.
+
 A failed dependency install continues the pass without dependencies unless
 `install.required` is set; `install.concurrency` sets the install slots.
 `warmWorkspaces` (default `false`) keeps one workspace per open PR in
@@ -358,6 +383,11 @@ names to installation IDs. Other owners resolve their own installation. An
 installation ID without an owner fails at startup with `FORGE_INVALID_ENV`.
 A delivery without a configured webhook secret is rejected. Only the commit
 author and committer identity pass to the worker; credentials do not.
+
+Follow routine work in the `babysitter` check. A verified repair or a request for
+human action opens a managed PR comment. The host updates it when the blocker
+changes or the PR closes. **Last repair** shows the repair report and any session
+link for the current commit. The worker leaves status publication to the host.
 
 Pass results and their GitHub status deliveries commit in one inbox transaction.
 The host publishes the saved result through its verified GitHub identity, retries
@@ -430,6 +460,11 @@ closes during a provider retry.
 When a candidate becomes the PR head, earlier unpublished candidates stop accepting
 CI evidence. Later pending candidates and separately verified push receipts remain valid.
 
+On interruption, `babysitter.owner.cancelled` reports `repair_pushed` and lists
+changed evidence in `evidence_changes` when available. After a verified push,
+both this event and `babysitter.owner.finished` include the last `pushed_head`.
+A review that arrives during the push remains pending on that head.
+
 A pass can resolve several addressed review threads without cancelling itself
 when its own resolution webhooks arrive. New comments and external thread reopens
 still revoke further repair operations.
@@ -449,7 +484,7 @@ For a provider that materializes a separate working directory, call `checkout.pr
 
 `access()` and `forge()` accept the same `signal` and `timeout` controls. Pass them whenever the operation belongs to an Agent Invocation so credential resolution and token refresh stop on cancellation. `forge({ repository })` returns a `forges` GitHub provider with that repository's credentials, with every Forge verb and `graphql()`. Create one for each operation, because installation tokens expire after one hour. Import `forges` errors such as `RateLimitedError` from `@vite-hub/forge`, so that `instanceof` matches the bundled classes. `rateLimit()` returns the most constrained GitHub rate limit that recent Forge responses reported, or undefined before the first response. Set `timeout` on `createGitHubHost()` to change the 60-second Forge request limit. Providers from `forge()` revalidate repeated GETs with `If-None-Match`; an unchanged response comes back as a `304` that GitHub does not count against the rate limit. Entries are kept per App installation, so they outlast token rotation. Set `conditionalRequests: false` on `createGitHubHost()` to turn this off. The `credentials` callback receives the target `repository` and scoped `signal`. Select that repository's App installation in the callback and pass the signal to secret-manager or network requests. `host.channel()` also resolves credentials for each activity or delivery target repository. Unscoped `access()` calls omit `repository`, so the callback should supply its default credentials. `access({ minLifetime })` mints a new App installation token when the cached one expires within that many milliseconds. `host.channel()` passes it for Provider Driver runs. `access({ repository })` returns Git credentials for that repository only, in `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`. An unscoped `env` has `GH_TOKEN` but no Git credentials.
 
-`host.channel({ activity: true })` is a github() Channel whose `app.token` comes from `host.access({ repository })`. It shares the host's credentials, login, and immutable App ID, and it gives its Agent forge access. App-owned activity keeps the original managed comment across App renames and process restarts. Each publication edits that comment once; historical duplicates are left alone.
+`host.channel({ activity: true })` is a github() Channel whose `app.token` comes from `host.access({ repository })`. It shares the host's credentials, login, and immutable App ID, and it gives its Agent forge access. App-owned activity keeps the original managed comment across App renames and process restarts. Babysitter skips edits that leave the visible text unchanged. Historical duplicates are left alone.
 A provider `env` resolver can call `host.environment()` inside
 `withPullRequestCheckout()`. The environment binds to that callback's checkout,
 including concurrent callbacks. Await the entire agent run before returning.

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { deferred } from "./fixtures/deferred.ts";
 import { createForgeQuota, createProviderQuota, providerBlockedKey, providerStrikesKey, type QuotaStore } from "../src/babysitter/provider-quota.ts";
 
 function store(): QuotaStore & { values: Map<string, unknown> } {
@@ -65,6 +66,65 @@ describe("Babysitter provider quota", () => {
     meta.values.set(providerStrikesKey, 5);
     expect(await quota.modelLimit(16, Number.POSITIVE_INFINITY)).toBe(2);
     expect(await quota.modelLimit(1, Number.POSITIVE_INFINITY)).toBe(1);
+  });
+
+  it("keeps the probe exclusive after a late success, cancellation and restart", async () => {
+    const meta = store();
+    let now = 0;
+    const quota = createProviderQuota(meta, 60_000, () => now);
+    const pass = (owner: string) => ({ owner, signal: new AbortController().signal, ownerLimit: 16, cap: 6, retries: 3, retryDelayMs: 1 });
+    const beforeBlock = deferred<string>();
+    const started = deferred<void>();
+    const previous = quota.run(pass("previous"), () => { started.resolve(); return beforeBlock.promise; });
+    await started.promise;
+    await quota.block();
+    now = await quota.blockedUntil();
+    await quota.block();
+    now = await quota.blockedUntil();
+    const probe = deferred<void>();
+    const checking = deferred<void>();
+    const current = quota.run(pass("probe"), async () => { checking.resolve(); await probe.promise; throw new DOMException("cancelled", "AbortError"); });
+    await checking.promise;
+    beforeBlock.resolve("late");
+    await previous;
+    expect(await quota.run(pass("other"), async () => "unexpected")).toBeUndefined();
+    probe.resolve();
+    await expect(current).rejects.toMatchObject({ name: "AbortError" });
+    expect(quota.active).toBe(0);
+    const restarted = createProviderQuota(meta, 60_000, () => now);
+    const finish = deferred<string>();
+    let starts = 0;
+    const jobs = Array.from({ length: 6 }, (_, index) => restarted.run(pass(String(index)), () => {
+      starts++;
+      return finish.promise;
+    }));
+    await new Promise(resolve => setImmediate(resolve));
+    expect(starts).toBe(1);
+    finish.resolve("ok");
+    expect((await Promise.all(jobs)).filter(Boolean)).toHaveLength(1);
+    expect(await restarted.modelLimit(16, 6)).toBe(4);
+    now += 31 * 60_000;
+    await restarted.run(pass("next"), async () => "ok");
+    expect(await restarted.strikes()).toBe(1);
+    expect(await restarted.modelLimit(16, 6)).toBe(6);
+  });
+
+  it("reserves each free slot after reading the limit, including concurrent wakeups", async () => {
+    const quota = createProviderQuota(store(), 60_000);
+    const gates = Array.from({ length: 6 }, () => deferred<void>());
+    const starts: number[] = [];
+    const jobs = gates.map((gate, index) => quota.run({
+      owner: String(index), signal: new AbortController().signal, ownerLimit: 6, cap: 2, retries: 0, retryDelayMs: 1,
+    }, () => { starts.push(index); return gate.promise; }));
+    await new Promise(resolve => setImmediate(resolve));
+    expect(starts).toHaveLength(2);
+    for (const index of starts) gates[index]!.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(starts).toHaveLength(4);
+    for (const gate of gates) gate.resolve();
+    await Promise.all(jobs);
+    expect(starts).toHaveLength(6);
+    expect(quota.active).toBe(0);
   });
 
   it("blocks forge requests for five minutes and doubles only while blocks repeat", async () => {

@@ -1,34 +1,47 @@
 ---
 title: Copy a page for an LLM
-description: Copy, view, or open any ViteHub docs page as Markdown in ChatGPT, Claude, or another tool.
+description: Copy a ViteHub docs page as Markdown, share its URL, or open it in ChatGPT or Claude.
 navigation.title: Markdown pages
 navigation.order: 10
 icon: i-vscode-icons-file-type-markdown
 ---
 
-Every docs page has a raw Markdown version without the site shell. Use it to give one page to a chat tool or a coding agent.
+Select **Copy page** next to the page title. Paste the Markdown into your chat or editor with your question. The text and code examples come without the site navigation.
+
+If the browser blocks the copy, select **View as Markdown** in the message. Copy the text from the new tab.
 
 ## Use the page actions
 
-**Copy page** sits next to each page title, and its arrow opens more actions.
+Select the arrow next to **Copy page**. With a keyboard, focus **More page actions** and press Enter.
 
 | Action | Result |
 | --- | --- |
-| Copy page | Copies the page Markdown to the clipboard. |
 | View as Markdown | Opens the raw page in a new tab. |
-| Copy Markdown URL | Copies the raw URL, for example `https://vitehub.dev/raw/docs/kv.md`. |
-| Open in ChatGPT | Opens ChatGPT with a prompt that references the raw URL. |
-| Open in Claude | Opens Claude with the same prompt. |
-| Copy MCP server URL | Copies `https://vitehub.dev/mcp`. |
-| Add MCP server to Cursor or VS Code | Opens the editor prompt to install the [docs MCP server](/docs/console/mcp). |
+| Copy Markdown URL | Copies the published URL, such as `https://vitehub.dev/raw/docs/kv.md`. |
+| Open in ChatGPT | Starts a chat with a prompt that links to the published page. |
+| Open in Claude | Starts a chat with the same prompt. |
+| Set up MCP | Opens the [setup menu](#set-up-mcp) for coding agents. |
 
-**Open in ChatGPT** and **Open in Claude** start a new chat with this prompt:
+For example, both chat tools get this prompt for the KV overview.
 
 ```txt [Prompt]
 Read https://vitehub.dev/raw/docs/kv.md from the ViteHub documentation. Use it as context to answer my questions and to help me apply it in my project.
 ```
 
-The chat tool fetches the published page from `vitehub.dev`. On a local or preview copy of the docs, **Copy page** and **View as Markdown** use the raw page of that copy.
+On a local or preview site, **Copy page** and **View as Markdown** use the version you see. **Copy Markdown URL** and both chat tools use the published version on `vitehub.dev`.
+
+## Set up MCP
+
+The [ViteHub MCP server](/docs/console/mcp) lets your coding agent search and read the docs. Open **More page actions** and select **Set up MCP**. With a keyboard, press Right Arrow on **Set up MCP** to open the submenu. Press Left Arrow to return.
+
+| Action | Result |
+| --- | --- |
+| Copy MCP server URL | Copies `https://vitehub.dev/mcp` for manual setup. |
+| Add to Cursor | Opens the install prompt in Cursor. |
+| Add to VS Code | Opens the install prompt in VS Code. |
+| Set up other AI tools | Opens the setup guide for Claude Code, Codex, and other tools. |
+
+If the browser blocks a URL copy, select the URL in the message and copy it manually.
 
 ## Build a raw URL
 

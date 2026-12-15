@@ -25,33 +25,29 @@ export interface CommentsIdentity {
   commentsAgent?: ViteHubSiteVisitor["commentsAgent"]
 }
 
-async function siteUser(event: CommentsRequestEvent): Promise<CommentsIdentity | null> {
-  const read = viteHubSiteVisitorReader()
-  if (!read) return null
-  const visitor = await read(getStandardContext(event).req).catch(() => undefined)
-  if (!visitor) return null
-  return {
-    user: { id: visitor.id, name: visitor.name, ...(visitor.email ? { email: visitor.email } : {}), ...(visitor.image ? { image: visitor.image } : {}), role: visitor.roles.join(",") },
-    gate: {},
-    ...(visitor.kind === "member" && visitor.commentsAgent ? { commentsAgent: visitor.commentsAgent } : {}),
-  }
-}
-
-/**
- * The user of a request, shared by the overlay API, Realtime presence, the MCP tools, and the comment operations.
- * With `identify`, the app decides: `identify` names the user, `null` is anonymous, and `authorize` decides what they may do. Without
- * `identify`, it is the person of the Site access cookie. Then, when there is none, the user of `session`, the ViteHub
- * Auth user, and last the person signed in with GitHub.
- */
+/** Resolve the author and the signed page grants separately when the app keeps its own login. */
 export async function resolveCommentsIdentity(comments: Comments, event: CommentsRequestEvent, options: CommentsSessionOptions = {}): Promise<CommentsIdentity> {
-  if (comments.options.identify) {
-    getStandardContext(event)
-    return { user: await comments.options.identify({ event }) ?? null, gate: {} }
+  const { identify, siteAccess } = comments.options
+  const read = !identify || siteAccess ? viteHubSiteVisitorReader() : undefined
+  const visitor = await read?.(getStandardContext(event).req).catch(() => undefined)
+  const commentsAgent = visitor?.kind === "member" && visitor.commentsAgent ? { commentsAgent: visitor.commentsAgent } : {}
+  if (visitor && !siteAccess) {
+    return {
+      user: { id: visitor.id, name: visitor.name, ...(visitor.email ? { email: visitor.email } : {}), ...(visitor.image ? { image: visitor.image } : {}), role: visitor.roles.join(",") },
+      gate: { site: visitor.kind },
+      ...commentsAgent,
+    }
   }
-  const site = await siteUser(event)
-  if (site) return site
-  const user = await options.session?.(event).catch(() => null)
+  if (identify && !read) getStandardContext(event)
+  const user = identify ? await identify({ event }) : await options.session?.(event).catch(() => null)
     ?? await options.githubLogin?.user(event).catch(() => null)
+  if (visitor?.kind === "member") {
+    return {
+      user: user ?? { id: `site-access:${visitor.id}`, name: visitor.name, ...(visitor.image ? { image: visitor.image } : {}) },
+      gate: { pageMember: { roles: visitor.roles, onlyIdentity: !user } },
+      ...commentsAgent,
+    }
+  }
   return { user: user ?? null, gate: {} }
 }
 

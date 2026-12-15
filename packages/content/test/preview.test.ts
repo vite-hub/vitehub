@@ -7,6 +7,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { H3, redirect } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
+import sqliteFullTextSearch from "comark-content/plugins/sqlite-full-text-search"
 
 import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
@@ -18,7 +19,8 @@ import { shouldBypassCache } from "@vite-hub/internal/runtime/cache-bypass"
 
 import { contentDraftTag } from "../src/client.ts"
 import { documents } from "../src/collections.ts"
-import { contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContent, defineContentHandler, defineContentPreviewPlugin } from "../src/index.ts"
+import { sqlite } from "../src/sqlite.ts"
+import { contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContent, defineContentChangesHandler, defineContentHandler, defineContentPreviewPlugin } from "../src/index.ts"
 
 const migration = await readFile(new URL("../../workspace/test/fixtures/history.sql", import.meta.url), "utf8")
 const cleanup: Array<() => Promise<void> | void> = []
@@ -85,6 +87,42 @@ function frameForm(token: string, title = "On screen"): string {
 }
 
 describe("content preview", { timeout: 30_000 }, () => {
+  it("refreshes public and preview streams only on their own changes, and stops on disconnect", async () => {
+    const { content, posts } = await setup()
+    const stream = defineContentChangesHandler(content)
+    const url = "https://site.test/changes"
+    const controller = new AbortController()
+    const response = await stream.fetch(new Request(url + "?ref=draft", { signal: controller.signal }))
+    expect(response.headers.get("content-type")).toBe("text/event-stream")
+    expect(response.headers.get("cache-control")).toBe("private, no-store")
+    const visitor = response.body!.getReader()
+    const cookie = await previewCookie(content)
+    const preview = (await stream.fetch(new Request(url, { headers: { cookie } }))).body!.getReader()
+    const refresh = { done: false, value: new TextEncoder().encode("data: refresh\n\n") }
+    expect(await visitor.read()).toEqual(refresh)
+    expect(await preview.read()).toEqual(refresh)
+    const received = vi.fn()
+    const next = visitor.read().then(received)
+    await posts.save("hello", { data: { title: "Private" }, body: "Secret" })
+    expect(await preview.read()).toEqual(refresh)
+    expect(received).not.toHaveBeenCalled()
+    await content.publish()
+    await next
+    expect(received).toHaveBeenCalledWith(refresh)
+    await preview.cancel()
+    controller.abort()
+    expect(await visitor.read()).toMatchObject({ done: true })
+  })
+
+  it("checks the Content read policy before opening a change stream", async () => {
+    const { content } = await setup()
+    const request = new Request("https://site.test/changes")
+    const restricted = { ...content, hasPolicy: true, can: async () => false }
+    expect((await defineContentChangesHandler(restricted).fetch(request)).status).toBe(401)
+    expect((await defineContentChangesHandler(restricted, { user: () => ({ id: "ada" }) }).fetch(request)).status).toBe(403)
+    expect((await defineContentChangesHandler({ ...content, route: false }).fetch(request)).status).toBe(404)
+  })
+
   it("serves drafts from /api/content only with a valid preview cookie, privately", async () => {
     const { content } = await setup()
     const app = contentApp(content)
@@ -499,6 +537,7 @@ describe("content preview", { timeout: 30_000 }, () => {
     const workspace = await historyWorkspace()
     const content = defineContent({
       workspace,
+      plugins: [sqliteFullTextSearch({ database: sqlite() })],
       collections: {
         posts: documents({ path: "posts/**/*.md", fields: { title: z.string() } }),
         pages: documents({ path: "pages/**/*.md", fields: { title: z.string() } }),

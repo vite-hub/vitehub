@@ -283,6 +283,8 @@ A posted message shows `@Name` as a `comment-mention` chip for each id in `messa
 
 Use `CommentComposer` in a panel or a floating card. A row puts the attach button, the field and the send button in tab order. Use `label`, `attach-label` and `submit-label` to name them, and `submit-title` for the send button tooltip. `maxlength` sets the native limit on the text field.
 
+Pasting plain text sends a new comment or reply immediately, including a comment on the whole page. The text replaces the current selection. Pasting a link or image leaves the draft open so you can add context. When you edit a posted comment, paste never saves the edit.
+
 If a panel keeps a draft while closed, set `bubble-escape` and handle Escape on the panel. The mention menu still takes Escape first. Set `:guard="false"` when the panel also handles outside clicks.
 
 ## Attachments
@@ -569,7 +571,7 @@ The thread of one pin, as a card. With `preview`, it is the read-only hover card
 
 Handlers may return a promise, and the thread waits for it. The reply box clears only after `onReply` succeeds. On failure, the text stays and the error shows. While a reply is sending, the box cannot send again.
 
-The reply draft is the thread's own until you bind it. Use `v-model:reply`, `v-model:mentions`, and `v-model:files` when your app writes or clears the draft, for example to send a pasted comment at once. Clear the models in `onReply` to empty the box before the send finishes. The thread still clears the box after success, but only if the draft did not change while it was sending. Without a model, `defaultReply`, `defaultMentions`, and `defaultFiles` set the first draft.
+The reply draft is the thread's own until you bind it. Use `v-model:reply`, `v-model:mentions`, and `v-model:files` when your app writes or clears the draft. Clear the models in `onReply` to empty the box before the send finishes. The thread still clears the box after success, but only if the draft did not change while it was sending. Without a model, `defaultReply`, `defaultMentions`, and `defaultFiles` set the first draft.
 
 ```vue
 <script setup lang="ts">

@@ -16,7 +16,8 @@ ENV VITEHUB_HOST=node VITEHUB_DATA_DIR=/data
 WORKDIR /repo/packages/console
 RUN pnpm exec vp run -t vite-hub#build \
   && pnpm exec vp run --filter vite-hub build:console-account \
-  && pnpm exec vp build
+  && pnpm exec vp build \
+  && node scripts/build-upgrade-check.mjs
 # Nitro traces the JavaScript of libSQL, not the native module of this platform.
 RUN mkdir -p .output/server/node_modules/@libsql \
   && cp -rL /repo/node_modules/.pnpm/@libsql+linux-*/node_modules/@libsql/linux-* .output/server/node_modules/@libsql/
@@ -27,6 +28,7 @@ LABEL org.opencontainers.image.description="The self-hosted ViteHub Console"
 LABEL org.opencontainers.image.licenses="Apache-2.0"
 WORKDIR /app
 COPY --from=build /repo/packages/console/.output ./.output
+COPY --from=build /repo/packages/console/upgrade-check.mjs ./upgrade-check.mjs
 RUN mkdir /data && chown node:node /data
 USER node
 ARG VITEHUB_BUILD_COMMIT

@@ -26,6 +26,8 @@ describe("landing page", () => {
     expect(installOptions.prompt.label).toBe("Prompt");
     expect(installOptions.prompt.text.length).toBeLessThanOrEqual(agentPromptMaxLength);
     expect(installOptions.prompt.text.match(/https?:\/\/[^\s,]+/g)).toEqual(["https://vitehub.dev"]);
+    expect(installOptions.prompt.text).toMatch(/new project/);
+    expect(installOptions.prompt.text).toMatch(/existing app/);
     expect(installOptions.prompt.text).toContain("show me the plan before editing code");
     expect(installOptions.packages.map((option) => option.value)).toEqual(["pnpm", "npm", "bun", "yarn"]);
 
@@ -157,7 +159,8 @@ describe("landing page", () => {
       "mcp",
     ]);
     for (const primitive of landingPrimitives) {
-      expect(primitive.to).toMatch(/^\/docs\//);
+      if (primitive.id === "cms") expect(primitive.to).toBe("/cms");
+      else expect(primitive.to).toMatch(/^\/docs\//);
       expect(primitive.icon).toMatch(/^i-vitehub-/);
       expect(primitive.text.length).toBeGreaterThan(0);
     }
@@ -171,6 +174,7 @@ describe("landing page", () => {
       homeHero.title,
       homeHero.description,
       installOptions.prompt.text,
+      ...installOptions.packages.map((option) => option.command),
       homeHero.start.label,
       homeHero.docs.label,
       homeHero.nuxthub.label,
@@ -181,6 +185,8 @@ describe("landing page", () => {
       closing.release,
       ...closing.links.map((link) => link.label),
       ...landingPrimitiveGroups.map((group) => group.label),
+      ...landingPrimitives.map((primitive) => `[${primitive.name}](${primitive.to})`),
+      ...agentStory.notes.map(({ doc }) => `[${doc.label}](${doc.to})`),
     ];
     for (const text of words) expect(homeMarkdown, text).toContain(text);
   });

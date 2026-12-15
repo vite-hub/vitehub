@@ -4,8 +4,18 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 
-import { consoleDevAccessNotice } from "../src/console/dev-access-notice.ts"
+import { consoleDevAccessNotice, consoleDevLink } from "../src/console/dev-access-notice.ts"
 import { consoleVitePlugin } from "../src/console/vite.ts"
+
+it("links only to usable local Consoles", () => {
+  const local = "https://[::1]:5181/portal"
+  expect(consoleDevLink("local", local)).toContain(`${local}/_vitehub/console/`)
+  expect(consoleDevLink("token", local, {})).toContain(`${local}/_vitehub/console/`)
+  expect(consoleDevLink("token", local, { VITEHUB_CONSOLE_KEY_CI: "invalid" })).toBeUndefined()
+  expect(consoleDevLink("token", local, { VITEHUB_CONSOLE_KEY_CI: "a".repeat(43) })).toBeUndefined()
+  expect(consoleDevLink("open", "http://192.168.0.38:3000/")).toBeUndefined()
+  expect(consoleDevLink(undefined, local)).toBeUndefined()
+})
 
 describe("the startup warning of a development Console without signed calls", () => {
   it("says nothing when the server listens on loopback only, as a plain vite dev", () => {
@@ -49,11 +59,18 @@ describe("the startup warning of a development Console without signed calls", ()
       if (!config || !configure) throw new Error("Missing Console hooks")
       await Reflect.apply(typeof config === "function" ? config : config.handler, {}, [{ root }, { command: "serve", mode: "development" }])
       const logger = { info: vi.fn(), warn: vi.fn() }
-      await Reflect.apply(typeof configure === "function" ? configure : configure.handler, {}, [{
-        httpServer: http, config: { root, server: {}, logger }, watcher: new EventEmitter(),
-      }])
+      const host = warns ? "localhost" : "127.0.0.1"
+      const printUrls = vi.fn()
+      const server = {
+        httpServer: http, config: { root, base: "/portal/", server: {}, logger }, watcher: new EventEmitter(),
+        printUrls, resolvedUrls: { local: [`http://${host}:3000/portal/`] },
+      }
+      await Reflect.apply(typeof configure === "function" ? configure : configure.handler, {}, [server])
       http.emit("listening")
-      expect(logger.info).not.toHaveBeenCalled()
+      server.printUrls()
+      expect(printUrls).toHaveBeenCalledTimes(1)
+      expect(logger.info).toHaveBeenCalledTimes(1)
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining(`http://${host}:3000/portal/_vitehub/console/`))
       if (warns) expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Remove console.auth"))
       else expect(logger.warn).not.toHaveBeenCalled()
     }

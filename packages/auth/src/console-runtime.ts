@@ -1,10 +1,11 @@
 import type { AuthContext, BetterAuthOptions, DBAdapter, User, Where } from "better-auth";
-import { defineErrors, type Result, type ResultError } from "@vite-hub/runtime";
+import type { Result } from "@vite-hub/runtime";
+import { authConsoleError, isAuthConsoleRequestError, result, type AuthConsoleErrorCode } from "./console-errors.ts";
 import { defineGrant } from "@vite-hub/runtime/internal/grant";
 import { userAgentDevice } from "@vite-hub/internal/runtime/user-agent";
-import { adminClaimPluginId } from "./admin-claim.ts";
+import { adminClaimPluginId, adminClaimUsed, claimAdminOnce } from "./admin-claim.ts";
 import { adminClaimVariable } from "./admin-claim-code.ts";
-import { adminsPluginId, adminsVariable } from "./admins.ts";
+import { adminRoleGrant, adminsPluginId, adminsVariable } from "./admins.ts";
 import { accessPolicyPluginId } from "./access-policy.ts";
 import { membersVariable } from "./members.ts";
 import { authConsoleActionNames, authConsoleEventGroups } from "./console-types.ts";
@@ -36,9 +37,11 @@ import type {
   AuthConsoleValue,
 } from "./console-types.ts";
 
+export type { AuthConsoleErrorCode } from "./console-errors.ts";
 export type * from "./console-types.ts";
 
 export interface AuthConsole {
+  canAppointFirstAdmin(request: Request): Promise<Result<boolean, AuthConsoleErrorCode>>;
   describe(request?: Request): Promise<Result<AuthConsoleDescription, AuthConsoleErrorCode>>;
   overview(): Promise<Result<AuthConsoleOverview, AuthConsoleErrorCode>>;
   activity(
@@ -130,6 +133,14 @@ function adminPlugin(options: BetterAuthOptions) {
     userIds: strings(settings.adminUserIds),
   };
 }
+function adminRoleFilter(roles: string[]): Where[] {
+  return roles.flatMap((role) => [
+    { field: "role", value: role, connector: "OR" },
+    { field: "role", value: `${role},`, operator: "starts_with", connector: "OR" },
+    { field: "role", value: `,${role}`, operator: "ends_with", connector: "OR" },
+    { field: "role", value: `,${role},`, operator: "contains", connector: "OR" },
+  ]);
+}
 const isAdmin = (admin: ReturnType<typeof adminPlugin>, id: string, role: string): boolean =>
   (role || string(admin.settings.defaultRole) || "user")
     .split(",")
@@ -154,60 +165,6 @@ const permissions: Record<Exclude<AuthConsoleAction, "revokeConsent">, Record<st
   editField: { user: ["update"] },
   impersonate: { user: ["impersonate"] },
 };
-
-const errors = defineErrors({
-  docs: "https://vitehub.dev/docs/auth/diagnostics",
-  codes: {
-    AUTH_CONSOLE_INVALID_REQUEST: {
-      why: ({ detail }: { detail?: string }) => detail ?? "The Auth Console request does not match its field or pagination contract.",
-      fix: "Use a declared field value and a limit from 1 to 100.",
-    },
-    AUTH_CONSOLE_FORBIDDEN: {
-      why: ({ detail }: { detail?: string }) => detail ?? "The app policy or Better Auth session does not permit this action.",
-      fix: "Check describe(request) for the disabled action reason and use an app admin session.",
-    },
-    AUTH_CONSOLE_NOT_FOUND: {
-      why: ({ detail }: { detail?: string }) => detail ?? "The requested Auth record or plugin is not available.",
-      fix: "Refresh the list and check the Auth Definition's plugins.",
-    },
-    AUTH_CONSOLE_UNAVAILABLE: {
-      why: ({ detail }: { detail?: string }) => detail ?? "Auth does not have the database or plugin API needed for this operation.",
-      fix: "Configure a database adapter and the required Better Auth plugin.",
-    },
-    AUTH_CONSOLE_PROVIDER_FAILED: {
-      why: "Better Auth or an app column reader could not complete the operation.",
-      fix: "Inspect the server-side cause and check the provider configuration.",
-    },
-  },
-});
-export type AuthConsoleErrorCode =
-  | "AUTH_CONSOLE_INVALID_REQUEST"
-  | "AUTH_CONSOLE_FORBIDDEN"
-  | "AUTH_CONSOLE_NOT_FOUND"
-  | "AUTH_CONSOLE_UNAVAILABLE"
-  | "AUTH_CONSOLE_PROVIDER_FAILED";
-function authConsoleError(status: number, detail: string): ResultError<AuthConsoleErrorCode> {
-  const code =
-    status === 400
-      ? "AUTH_CONSOLE_INVALID_REQUEST"
-      : status === 401 || status === 403
-        ? "AUTH_CONSOLE_FORBIDDEN"
-        : status === 404
-          ? "AUTH_CONSOLE_NOT_FOUND"
-          : status === 409
-            ? "AUTH_CONSOLE_UNAVAILABLE"
-            : undefined;
-  return code ? errors[code]({ detail }) : errors.AUTH_CONSOLE_PROVIDER_FAILED({ cause: detail });
-}
-
-async function result<T>(run: () => Promise<T>): Promise<Result<T, AuthConsoleErrorCode>> {
-  try {
-    return [undefined, await run()];
-  } catch (cause) {
-    if (errors.is(cause)) return [cause, undefined];
-    return [errors.AUTH_CONSOLE_PROVIDER_FAILED({ cause }), undefined];
-  }
-}
 
 function pagination(query: AuthConsoleQuery): { offset: number; limit: number } {
   const offset = query.offset ?? 0;
@@ -320,13 +277,10 @@ function adminClaimAccess(plugins: BetterAuthOptions["plugins"]): string[] {
   return typeof role === "string" ? [`${adminClaimVariable} gives the ${role} role to the first signed-in user who enters its code.`] : [];
 }
 
-export function createAuthConsole(
+export function createAuthConsole<Options extends BetterAuthOptions>(
   auth: {
     api: object;
-    $context: Promise<
-      { adapter: ConsoleAdapter; options: BetterAuthOptions } &
-      Partial<Pick<AuthContext, "authCookies" | "internalAdapter" | "secret" | "sessionConfig">>
-    >;
+    $context: Promise<AuthContext<Options>>;
   },
   policy: AuthConsoleOptions = {},
   events?: AuthEventStore,
@@ -339,11 +293,7 @@ export function createAuthConsole(
   async function context() {
     return await auth.$context;
   }
-  /**
-   * The request that runs Auth changes. Without `host.bearer` or `host.actor` it is the request itself, with the
-   * browser's app session. Otherwise Better Auth gets a stored session of the acting user, only inside this API. Its
-   * cookie never goes back to the caller.
-   */
+  /** Use the browser session or attach a stored actor session whose cookie stays inside this API. */
   async function actingRequest(request: Request): Promise<Request> {
     if (host.actor) return await sessionRequest(request, await actorSession(host.actor.email));
     if (!host.bearer) return request;
@@ -401,7 +351,7 @@ export function createAuthConsole(
     try {
       return await actingRequest(request);
     } catch (cause) {
-      if (host.actor && errors.is(cause) && cause.code !== "AUTH_CONSOLE_PROVIDER_FAILED") return undefined;
+      if (host.actor && isAuthConsoleRequestError(cause)) return undefined;
       throw cause;
     }
   }
@@ -473,6 +423,21 @@ export function createAuthConsole(
       mcp: ids.has("mcp"),
     };
   }
+  const firstAdminKey = "console-first-admin";
+  async function firstAdminRole() {
+    if (!host.actor?.canAppointFirstAdmin || policyReason(policy.roles) || policyReason(policy.actions?.setRole))
+      return;
+    const ctx = await context();
+    const plugins = ctx.options.plugins ?? [];
+    if (!ctx.options.database || !plugins.some(plugin => plugin.id === "admin") ||
+        plugins.some(plugin => plugin.id === adminsPluginId || plugin.id === adminClaimPluginId)) return;
+    const owner = await find("user", equality("email", host.actor.email.trim().toLowerCase()));
+    if (owner?.emailVerified !== true || owner.banned === true) return;
+    const admin = adminPlugin(ctx.options);
+    if (!admin.roles.length || admin.userIds.length || await adminClaimUsed(ctx, firstAdminKey)) return;
+    if (await find("user", adminRoleFilter(admin.roles))) return;
+    return adminRoleGrant(plugins, firstAdminKey).role;
+  }
   /** `noSession` is why the actions are off when there is no acting request, such as no live session of the actor. */
   async function describe(request?: Request, noSession?: string): Promise<AuthConsoleDescription> {
     const { ctx, organization, oauth, mcp } = await features();
@@ -528,6 +493,7 @@ export function createAuthConsole(
       edit: field.edit.enabled && !actions.editField.enabled ? actions.editField : field.edit,
     }));
     return {
+      firstAdminRole: request ? await firstAdminRole() : undefined,
       access: [...(policy.access ?? []), ...membersAccess(ctx.options.plugins), ...adminsAccess(ctx.options.plugins), ...adminClaimAccess(ctx.options.plugins)],
       actions,
       fields,
@@ -769,12 +735,7 @@ export function createAuthConsole(
       matches = matches ? matches.filter((id) => adminIds.has(id)) : [...adminIds].sort();
     } else if (query.filter === "admins") {
       const admin = adminPlugin(ctx.options);
-      const matchesRole: Where[] = admin.roles.flatMap((role) => [
-        { field: "role", value: role, connector: "OR" },
-        { field: "role", value: `${role},`, operator: "starts_with", connector: "OR" },
-        { field: "role", value: `,${role}`, operator: "ends_with", connector: "OR" },
-        { field: "role", value: `,${role},`, operator: "contains", connector: "OR" },
-      ]);
+      const matchesRole = adminRoleFilter(admin.roles);
       const adminIds = new Set([
         ...(matchesRole.length ? await ids("user", "id", matchesRole) : []),
         ...admin.userIds,
@@ -1001,6 +962,7 @@ export function createAuthConsole(
     ]);
     return {
       ...(target ? { impersonation: target } : {}),
+      emailVerified: row.emailVerified === true,
       user: enriched[0]!,
       sessions: sessionRows,
       accountsTotal: accounts.total,
@@ -1033,6 +995,11 @@ export function createAuthConsole(
     if (input.action === "impersonate" && host.actor)
       throw authConsoleError(403, "Impersonation needs the browser's app session. Start it from the Console.");
     const description = await describe(request);
+    if (input.action === "setRole" && input.firstAdmin) {
+      if (!description.firstAdminRole || input.role !== description.firstAdminRole)
+        throw authConsoleError(403, "First admin setup is unavailable for this account or app.");
+      return actionGrant.issue(input.action);
+    }
     if (!description.actions[input.action]?.enabled)
       throw authConsoleError(
         403,
@@ -1097,8 +1064,38 @@ export function createAuthConsole(
     }
     const actor = await appSession(request);
     const actorId = string(actor?.user.id);
-    if (!actorId)
+    if (!actor || !actorId)
       throw authConsoleError(401, "Sign in with an app session to run this action.");
+    if (host.actor && input.action === "setRole") {
+      const current = await find("user", equality("id", actorId));
+      if (!current || actor.session.userId !== actorId || current.email !== host.actor.email.trim().toLowerCase())
+        throw authConsoleError(403, "Your app account must match your Console email to change roles.");
+      if (current.banned === true)
+        throw authConsoleError(403, "A banned app account cannot change roles.");
+      if (current.emailVerified !== true)
+        throw authConsoleError(403, "Verify your app email before changing roles from the Console.");
+      if (string(current.role) !== string(actor.user.role))
+        throw authConsoleError(403, "Your app role changed. Sign in to the app again before changing roles.");
+    }
+    if (input.action === "setRole" && input.firstAdmin) {
+      const ctx = await context();
+      const target = await find("user", equality("id", input.userId));
+      if (!target || target.banned === true || target.emailVerified !== true)
+        throw authConsoleError(403, "Choose a verified app user who is not banned.");
+      const grant = adminRoleGrant(ctx.options.plugins ?? [], firstAdminKey);
+      const event = {
+        id: crypto.randomUUID(), time: new Date().toISOString(), type: "user.role_changed",
+        actor: `user:${actorId}`, userId: input.userId, metadata: { role: grant.role, method: "console-first-admin" },
+      } as const;
+      if (!await claimAdminOnce(ctx, firstAdminKey, input.userId, grant, JSON.stringify(event)))
+        throw authConsoleError(409, "The first admin was already appointed.");
+      try {
+        await events?.append(event);
+      } catch {
+        ctx.logger.warn("AUTH_EVENT_WRITE_FAILED: First admin saved, but Activity could not record the change.");
+      }
+      return Response.json({ action: input.action, actor: event.actor, target: input.userId, ok: true }, { headers: { "cache-control": "no-store" } });
+    }
     const result = await call(name, request, body, true);
     if (!(result instanceof Response))
       throw authConsoleError(502, "Better Auth returned an invalid action response.");
@@ -1152,6 +1149,8 @@ export function createAuthConsole(
     return Response.json({ action: "stopImpersonating", ok: true }, { headers });
   }
   return {
+    canAppointFirstAdmin: (request) =>
+      result(async () => Boolean(await firstAdminRole() && await readingRequest(request))),
     describe: (request) =>
       result(async () => {
         if (!request) return await describe();
@@ -1159,7 +1158,7 @@ export function createAuthConsole(
         try {
           acting = await actingRequest(request);
         } catch (cause) {
-          if (host.actor && errors.is(cause) && cause.code !== "AUTH_CONSOLE_PROVIDER_FAILED")
+          if (host.actor && isAuthConsoleRequestError(cause))
             return await describe(undefined, cause.message);
           throw cause;
         }

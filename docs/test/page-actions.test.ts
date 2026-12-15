@@ -20,9 +20,6 @@ describe("docs page actions", () => {
   });
 
   it("shows the page actions on article and landing pages", () => {
-    const component = read("../packages/docs/runtime/app/components/DocsPageHeaderLinks.vue");
-
-    expect(component).toContain("docsMarkdownLinks(site, route.path, appBase)");
     for (const page of [
       "../packages/docs/runtime/app/components/DocsArticle.vue",
       "../packages/docs/runtime/app/components/DocsLanding.vue",
@@ -31,19 +28,23 @@ describe("docs page actions", () => {
     }
   });
 
-  it("documents every page action that the header renders", () => {
-    const component = read("../packages/docs/runtime/app/components/DocsPageHeaderLinks.vue");
+  it("documents the page actions and the separate MCP setup menu", () => {
     const guide = read("content/docs/getting-started/markdown-pages.md");
-    const labels = [...component.matchAll(/label: "([^"]+)"/g)].map((match) => match[1]!);
-    const pageLabels = ["View as Markdown", "Copy Markdown URL", "Open in ChatGPT", "Open in Claude"];
-    const mcpLabels = ["Copy MCP server URL", "Add MCP server to Cursor", "Add MCP server to VS Code", "Set up other AI tools"];
+    const [actions, setup] = guide.split("## Set up MCP");
+    const page = docsMarkdownLinks(site, "/docs/kv");
 
-    expect([...labels].sort()).toEqual([...pageLabels, ...mcpLabels].sort());
-    expect(guide).toContain("| Copy page |");
-    for (const label of [...pageLabels, "Copy MCP server URL"]) expect(guide).toContain(`| ${label} |`);
-    expect(guide).toContain("| Add MCP server to Cursor or VS Code |");
-    expect(component).toContain("server.guide ? [{ label: \"Set up other AI tools\"");
-    expect(guide).toContain(docsMarkdownLinks(site, "/docs/kv").prompt);
+    expect(actions).toContain("**Copy page**");
+    for (const label of ["View as Markdown", "Copy Markdown URL", "Open in ChatGPT", "Open in Claude", "Set up MCP"]) {
+      expect(actions).toContain(`| ${label} |`);
+    }
+    for (const label of ["Copy MCP server URL", "Add to Cursor", "Add to VS Code", "Set up other AI tools"]) {
+      expect(setup).toContain(`| ${label} |`);
+      expect(actions).not.toContain(`| ${label} |`);
+    }
+    expect(actions).toContain(page.markdownUrl);
+    expect(actions).toContain(page.prompt);
+    expect(setup).toContain(docsMcpUrl);
+    expect(setup).toContain("](/docs/console/mcp)");
   });
 
   it("uses the generated MCP endpoint and server name in every setup snippet", () => {

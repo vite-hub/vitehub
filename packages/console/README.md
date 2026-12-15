@@ -6,6 +6,30 @@ This package is private and in progress. `vitehub console deploy` comes next.
 
 To run the Console from the published Docker image, follow [Self-host the Console](https://vitehub.dev/docs/console/self-host).
 
+## Check an upgrade
+
+Run the candidate image against the existing SQLite volume with a read-only mount. Set `IMAGE` to the candidate image with its SHA-256 digest and `VOLUME` to the Docker volume mounted at `/data`. The command runs without Console secrets and never starts the server.
+
+```sh
+docker run --rm --mount "type=volume,source=$VOLUME,target=/data,readonly" "$IMAGE" node upgrade-check.mjs
+```
+
+If the Console service already sets `VITEHUB_DATABASE_ALLOW_DATA_LOSS`, add `--env "VITEHUB_DATABASE_ALLOW_DATA_LOSS=$APPROVED"` before `"$IMAGE"`. Set `APPROVED` to the exact value the service uses at startup. The Compose upgrade script passes the service's setting to both checks automatically. Approved migrations still appear in `destructive` and count toward reconnections.
+
+The command prints one JSON object. Exit code 0 means the SQLite history matches the candidate and startup permits every pending migration. Review `pending`, the migrations that remove data in `destructive`, and the counts in `reconnect.apps` and `reconnect.mcp`. Those app links and MCP connections must be set up again after the upgrade. A migration can remove data even when the check passes.
+
+Exit code 1 means stop. `blocked` lists migrations that would remove data without the Console's approval. An `error` means the file is missing, unreadable, corrupt or has an incompatible migration history. Check the volume and the image digest. If SQLite needs to recover a journal, stop writes and check a consistent backup. Run the check again with writes stopped before you replace the container. Always back up the volume separately.
+
+### Upgrade a Compose service
+
+Follow [Upgrade with Compose](https://vitehub.dev/docs/console/self-host#upgrade-with-compose). Run on the Docker host with Node.js 24, Compose with `start --wait`, and this package's `compose.yaml`. Keep the original secrets. Drain traffic and stop other writers until you verify the result. The Console stops while the script backs up and replaces the service.
+
+```sh
+node scripts/upgrade.mjs "$IMAGE" "$BACKUP" --drained
+```
+
+Use a new private backup directory outside the volume. The script checks the candidate before and after the backup, verifies the image and health commit, and restores the data and previous image on a failed start. Save the printed `VITEHUB_CONSOLE_IMAGE` in `.env` before the next Compose command. To undo the upgrade while the candidate still exists, drain traffic and run `node scripts/upgrade.mjs --rollback "$BACKUP" --drained`. This replaces the volume contents and discards all writes since the backup.
+
 ## How it works
 
 1. A person signs in with GitHub or a passkey. A new account gets a personal team. People can make more teams and invite others.
@@ -115,7 +139,7 @@ The account tools act on the team that the person opened last in the Console, el
 
 ## MCP client
 
-The **MCP** section of an app opened in the Console connects to MCP servers from the Console server, not from the app. The page sends each call to `POST /p/<id>/mcp-client` with the same `mcp-client.*` operation names as the app's own section. Each connection belongs to one person on one project. The Console seals it with `VITEHUB_CONSOLE_SECRET`, bound to that person, project, and id, in `console_mcp_connections`. OAuth client registrations are in `console_mcp_clients`, below a SHA-256 of the server and redirect URL. The OAuth callback is `<console origin>/mcp-client/callback`, so register that URL when a server needs a fixed callback. API keys cannot use the connections.
+The **MCP client** page of the account area connects to MCP servers from the Console server, not from the app. The page sends each call to `POST /api/mcp-client` with the same `mcp-client.*` operation names as the app's own section. Each connection belongs to one person and works in every project. The Console seals it with `VITEHUB_CONSOLE_SECRET`, bound to that person and id, in `console_mcp_connections`. A person can keep 20 connections. The page suggests the MCP servers that the projects of the active team announce. OAuth client registrations are in `console_mcp_clients`, below a SHA-256 of the server and redirect URL. The OAuth callback is `<console origin>/mcp-client/callback`, so register that URL when a server needs a fixed callback. API keys cannot use the connections.
 
 The Console refuses private MCP addresses, such as `localhost` and `10.0.0.8`, as it does for project links. To use an MCP server that only listens on your computer:
 
@@ -128,7 +152,7 @@ The Console serves the Console tool of the page tools pill (`page-tool.js`) and 
 
 The contract with an app's page tools loader:
 
-- The app decides who sees the pill. Its session route `<base>/_vitehub/page/tools` reads the app's Site access cookie and gives the Console tool only to a token with the `console` role. Apps on the same origin use separate cookies for each base path. The Console never reads a cookie for these files: browsers block third-party cookies.
+- The app reads its Site access cookie at `<base>/_vitehub/page/tools`. Only members get the `console` role. The Console limits signed Comments roles to the member’s sections and the app’s policy. A member can use Comments without permission to manage guest invites. Site cookies last up to 12 hours. Hosted Comments checks access on each request.
 - The `script` of the Console tool is `<console origin>/page/<vite-hub version>/page-tool.js?base=<app base>`. The tool reads the app base from `base` and opens the Console that served it. It adds the item **Open in the Console** to the menu of the pill and draws no button in the bar.
 - The menu of the pill, with the person who is signed in, is `<console origin>/page/<vite-hub version>/account.js`. Its default export is `mountViteHubPageAccount` from `@vite-hub/internal/runtime/page-account`.
 - An app with a Content Security Policy adds the Console origin to `script-src`, for example `script-src 'self' https://console.vitehub.dev`. A policy with `'strict-dynamic'` ignores origins, so the app must then serve the same files itself.
@@ -182,8 +206,8 @@ The `/api/projects` routes and the forward need a session or an API key. They ac
 | `/p/<id>/_vitehub/**` | The forward to the project's data routes. |
 | `POST /mcp`, `POST /mcp/account` | The ViteHub MCP. `/mcp` needs no session; `/mcp/account` needs an OAuth access token instead of a session. |
 | `GET /oauth` | The sign-in and consent page of MCP clients. It needs no session. |
-| `POST /p/<id>/mcp-client` | With a session: one `mcp-client.*` operation of the MCP section, run by the Console server. |
-| `GET /mcp-client/callback` | The OAuth callback of the MCP section. The page completes the sign-in. |
+| `POST /api/mcp-client` | With a session: one `mcp-client.*` operation of the MCP client page, run by the Console server. |
+| `GET /mcp-client/callback` | The OAuth callback of the MCP client page. The page completes the sign-in. |
 | `GET /page/<version>/<file>` | `page-tool.js` and `account.js` for the page tools pill of apps. No session. |
 | `GET /api/sign-in-methods` | `{ "github": true, "passkeySignUp": true }`. `github` is `true` when GitHub sign-in is configured. `passkeySignUp` is `false` when `VITEHUB_MEMBERS` is set. |
 | `GET /api/whoami` | With an API key: the person, the team, the roles, the projects of the key, and its expiry. `vitehub whoami` calls it. |

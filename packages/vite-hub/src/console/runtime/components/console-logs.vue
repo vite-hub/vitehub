@@ -347,7 +347,7 @@ onBeforeUnmount(() => {
             size="sm"
             icon="i-lucide-search"
             :title="text || level !== 'all' ? 'No events match these filters' : 'No events yet'"
-            :description="text || level !== 'all' ? 'Change the search or the level.' : 'Events show here when the application logs them.'"
+            :description="text || level !== 'all' ? undefined : 'Events show here when the application logs them.'"
             :actions="text || level !== 'all' ? [{ label: 'Clear filters', variant: 'ghost', onClick: clearFilters }] : undefined"
            />
           <div v-bind="containerProps" class="min-h-0 flex-1 overflow-auto">
@@ -439,7 +439,7 @@ onBeforeUnmount(() => {
               <pre class="whitespace-pre-wrap break-all font-mono text-xs leading-4.5">{{ structuredData }}</pre>
             </ConsoleSection>
           </div>
-          <ConsoleEmpty v-else variant="naked" size="sm" icon="i-lucide-mouse-pointer-click" title="No event selected" description="Select an event to inspect its data." />
+          <ConsoleEmpty v-else-if="entries.length" variant="naked" size="sm" icon="i-lucide-mouse-pointer-click" title="No event selected" description="Select an event to inspect its data." />
         </DefineDetails>
         <aside
           aria-label="Event details"

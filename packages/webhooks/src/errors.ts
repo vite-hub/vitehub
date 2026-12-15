@@ -108,6 +108,22 @@ export const webhooksErrors = /*#__PURE__*/ defineErrors({
       why: ({ action }: { action: string }) => `Webhooks could not ${action} in the Database.`,
       fix: "Apply the Webhooks table with `vitehub database generate` and `vitehub database migrate`. `error.cause` holds the Database error.",
     },
+    WEBHOOKS_SUBSCRIPTIONS_CONFIG_INVALID: {
+      why: ({ problem }: { problem: string }) => `\`configureUserSubscriptions()\` cannot use this policy: ${problem}.`,
+      fix: "Pass `events` as exact names without `*.failed`, and `trustedHosts` as bare host names such as `hooks.example.com`.",
+    },
+    WEBHOOKS_SUBSCRIPTIONS_OFF: {
+      why: "This app does not let users subscribe to events.",
+      fix: "Call `configureUserSubscriptions({ events, trustedHosts, authorize })` from a server plugin, and set `vitehub.webhooks: { memberEndpoints: true, events: true, reason }` on its Vite plugin.",
+    },
+    WEBHOOKS_SUBSCRIPTION_INVALID: {
+      why: ({ problem }: { problem: string }) => `The subscription cannot do this: ${problem}.`,
+      fix: "Check the allowed events and hosts that `webhooks.subscriptions` lists, verify the URL with a challenge proof before you activate it, and stay inside your limit.",
+    },
+    WEBHOOKS_SUBSCRIPTION_NO_OWNER: {
+      why: "No verified app user is behind this call, so there is no owner for a subscription.",
+      fix: "Sign in to the Console with the verified email of your app account. The CLI and request input never name an owner.",
+    },
     WEBHOOKS_URL_INVALID: {
       why: ({ name, webhook }: { name: string, webhook: string }) => `The webhook ${webhook} reads its URL from \`${name}\`, but the value is not an http or https URL.`,
       fix: "Set the variable to the full URL of the receiver, such as `https://example.com/hooks/vitehub`.",

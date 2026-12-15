@@ -25,6 +25,7 @@ const versions = {
   typescript: "^6.0.0",
   nuxt: "npm:nuxt-nightly@5.0.0-2611222336-0ed8910",
   nuxtUI: "4.13.0",
+  unimport: "7.0.3",
   vueVirtual: "3.13.52",
 };
 
@@ -131,7 +132,7 @@ const nuxtFiles = (modules = []) => ({
     },
     devDependencies: { typescript: versions.typescript },
     ...(modules.includes("@nuxt/ui") ? {
-      overrides: { "@nuxt/ui": { "@tanstack/vue-virtual": versions.vueVirtual } },
+      overrides: { "@nuxt/ui": { "@tanstack/vue-virtual": versions.vueVirtual }, "unimport@7": versions.unimport },
     } : {}),
   }, null, 2),
   "nuxt.config.ts": modules.includes("@nuxt/ui")

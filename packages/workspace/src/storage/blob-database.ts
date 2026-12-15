@@ -346,7 +346,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
       const [headError, object] = await blob.head(key)
       if (headError && headError.code !== "BLOB_NOT_FOUND") throw headError
       if (!object) {
-        const [uploadError] = await blob.put(key, contents.get(digest)!, { addRandomSuffix: false, contentType: "application/octet-stream" })
+        const [uploadError] = await blob.put(key, contents.get(digest)!, { addRandomSuffix: false, contentType: "application/octet-stream", events: false })
         if (!await index.hasObject(workspace, generation) || await this.#isDeleted()) {
           await this.#removeObject(key)
           await this.#assertActive()

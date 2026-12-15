@@ -395,10 +395,10 @@ export interface KVStorage {
   set<T = unknown>(key: string, value: T, options?: KVWriteOptions): Promise<Result<void, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED" | "KV_VALUE_TOO_LARGE">>
   /**
    * Writes many keys in one call. `options` works as in `set()` and applies to every entry. When a key is in `entries`
-   * more than once, the last entry wins. A `value` of `undefined` deletes the key, as `set()` does. The writes are not
-   * atomic: when the call fails, some entries can be written. Redis sends one pipeline and the `database` driver runs one
-   * statement. Other stores write the entries one by one, 16 at a time. A Cloudflare KV store checks every entry against
-   * the Workers KV limits before it writes any.
+   * more than once, the last entry wins. A `value` of `undefined` deletes the key after all writes succeed.
+   * On failure, KV waits for active calls before returning the error. Completed changes stay in the store.
+   * Redis sends one pipeline. The `database` driver writes in batches. Other stores write up to 16 keys at a time.
+   * Cloudflare KV checks every entry against the Workers KV limits before the first write.
    */
   setMany<T = unknown>(entries: readonly KVEntry<T>[], options?: KVWriteOptions): Promise<Result<void, "KV_INVALID_KEY" | "KV_INVALID_OPTION" | "KV_INVALID_TTL" | "KV_INVALID_VALUE" | "KV_KEY_TOO_LONG" | "KV_OPERATION_FAILED" | "KV_OPERATION_UNSUPPORTED" | "KV_VALUE_TOO_LARGE">>
   /**

@@ -129,7 +129,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   comments: { ignoreDependencies: ["@vite-hub/ui"] },
   compress: { ignoreDependencies: ["nitro"] },
   console: {
-    entry: viteHubAppEntries,
+    entry: [...viteHubAppEntries, "scripts/build-upgrade-check.mjs", "scripts/upgrade.mjs", "src/upgrade-check.ts"],
     vite: false,
   },
   docs: {
@@ -150,12 +150,11 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
       "rolldown",
     ],
   },
-  presets: { ignoreDependencies: ["@t3tools/provider-runtime"] },
   realtime: { ignoreDependencies: ["prosemirror-transform"] },
   sandbox: { ignoreDependencies: ["@cloudflare/sandbox"] },
   schedule: { ignoreBinaries: ["systemd-analyze"] },
   ui: {
-    entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts", "styles/{chat,comments,core,primitive-rail,workspace}.css", "test/trace-run-consumer.vue"],
+    entry: ["registry/example-*/*.vue", "registry/hold-to-delete/frame.ts", "registry/chat-app/index.ts", "styles/{chat,comments,core,primitive-rail,review,workspace}.css", "test/trace-run-consumer.vue"],
     ignoreBinaries: ["ffmpeg", "ffprobe"],
     ignoreUnresolved: ["/@uploads-today"],
     ignoreDependencies: [

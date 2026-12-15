@@ -24,11 +24,12 @@ import {
   issueHostedCommentsCode,
   redeemHostedCommentsCode,
 } from "./hosted-comments-session.ts"
-import { memberReaches, sectionModeIn } from "./member-apps.ts"
+import { consoleMemberApps, memberReaches, sectionModeIn } from "./member-apps.ts"
 import { consoleProjects } from "./projects.ts"
-import { consoleSiteGrants, createConsoleSiteStore, siteMember, sitePassCookie, sitePassSetCookie } from "./site-access.ts"
+import { consoleSiteGrants, createConsoleSiteStore, siteMemberAccess, sitePassCookie, sitePassSetCookie } from "./site-access.ts"
 
 import type { Diagnostic } from "nostics"
+import type { ConsoleProjectSections } from "@vite-hub/internal/console-operations"
 import type { CommentAction, CommentsUser, CommentSubject, CommentThread } from "vite-hub/comments"
 import type { CommentsCaller, CommentsDatabase } from "vite-hub/comments/server"
 import type { RealtimeAuthorizeContext, RealtimePresenceDefinition, RealtimeUser } from "vite-hub/realtime"
@@ -148,7 +149,8 @@ function readCookie(request: Request, name: string): string | undefined {
 
 async function grantPerson(db: ConsoleDatabase, project: HostedProject, grant: ConsoleSiteGrantRow, now: number): Promise<HostedCommentsPerson | undefined> {
   if (grant.kind !== "comments" || grant.projectId !== project.id || grant.revokedAt !== null || grant.expiresAt <= now) return undefined
-  if (!await siteMember(db, project, grant.createdBy)) return undefined
+  const inviter = await siteMemberAccess(db, project, grant.createdBy)
+  if (!inviter || hostedMode(inviter, project.id) !== "write") return undefined
   const roles = hostedRolesOfGrant(grant.roles)
   return roles.length ? { id: `guest:${grant.id}`, name: grant.name, roles, guest: true } : undefined
 }
@@ -157,13 +159,24 @@ function hostedRolesOfGrant(roles: readonly string[]): string[] {
   return hostedCommentsRoles.filter(role => roles.includes(role))
 }
 
+function hostedMode(member: { role: string | null, sections: ConsoleProjectSections | null }, projectId: string) {
+  return sectionModeIn(member.role?.trim() === "member" ? member.sections?.[projectId] : undefined, "comments")
+}
+
+async function hostedMember(db: ConsoleDatabase, project: HostedProject, userId: string): Promise<HostedCommentsPerson | undefined> {
+  const member = await siteMemberAccess(db, project, userId)
+  if (!member) return undefined
+  const mode = hostedMode(member, project.id)
+  if (!mode) return undefined
+  return { ...member.person, roles: mode === "read" ? ["comments-read"] : hostedCommentsRoles }
+}
+
 async function holderPerson(db: ConsoleDatabase, project: HostedProject, holder: HostedCommentsHolder, now: number): Promise<HostedCommentsPerson | undefined> {
   if (holder.grantId) {
     const [grant] = await db.select().from(consoleSiteGrants).where(eq(consoleSiteGrants.id, holder.grantId)).limit(1)
     return grant && await grantPerson(db, project, grant, now)
   }
-  const member = holder.userId ? await siteMember(db, project, holder.userId) : undefined
-  return member && { ...member, roles: hostedCommentsRoles }
+  return holder.userId ? hostedMember(db, project, holder.userId) : undefined
 }
 
 function fixedCodeDestination(project: HostedProject, value: string | null): URL | undefined {
@@ -205,7 +218,7 @@ export async function authorizeHostedComments(request: Request, options: { db: C
   if (!target) return pageProblem(400, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_RETURN_INVALID({ site: project.url }))
   const headers = new Headers(noStore)
   let holder: HostedCommentsHolder | undefined
-  if (options.userId && await siteMember(db, project, options.userId)) holder = { userId: options.userId, grantId: null }
+  if (options.userId && await hostedMember(db, project, options.userId)) holder = { userId: options.userId, grantId: null }
   else {
     const secure = url.protocol === "https:"
     const pass = readCookie(request, sitePassCookie(project.id, secure, "comments"))
@@ -394,9 +407,9 @@ export async function runHostedCommentsOperation(db: ConsoleDatabase, project: H
   if (readsOnly && operation.kind !== "read") {
     return { error: { code: "CONSOLE_ACCESS_DENIED", message: `${operation.name} is a ${operation.kind} operation, and this caller may only read.` }, ok: false, status: 403 }
   }
-  const member = await siteMember(db, project, input.userId)
+  const member = await hostedMember(db, project, input.userId)
   if (!member) return failure(403, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_ACCESS_ENDED())
-  const who: CommentsCaller = { runtime: hostedComments(db, project).runtime, user: userOf({ ...member, roles: hostedCommentsRoles }), gate: {}, console: true }
+  const who: CommentsCaller = { runtime: hostedComments(db, project).runtime, user: userOf(member), gate: {}, console: true }
   try {
     return { ok: true, status: 200, value: await runSiteOperation(operation.name, await parseOperationInput(operation, input.input), who) ?? null }
   }
@@ -427,19 +440,21 @@ function hostedNoticeSessions(db: ConsoleDatabase, projectId: string) {
   const session = consoleCommentSessions
   const grant = consoleSiteGrants
   const accessUser = sql`case when ${session.grantId} is null then ${session.userId} else ${grant.createdBy} end`
-  const membership = db.select({ id: member.id }).from(member)
-    .innerJoin(user, eq(user.id, member.userId))
-    .where(and(eq(member.organizationId, consoleProjects.teamId), eq(member.userId, accessUser), memberReaches(consoleProjects.id)))
   return db.select({
     id: session.id,
     expiresAt: session.expiresAt,
     hasGrant: isNotNull(session.grantId).mapWith(Boolean),
     grantExpiresAt: grant.expiresAt,
     grantRoles: grant.roles,
-    member: sql`exists ${membership}`.mapWith(Boolean),
+    member: user.id,
+    role: member.role,
+    sections: consoleMemberApps.projectSections,
   }).from(session)
     .innerJoin(consoleProjects, eq(consoleProjects.id, session.projectId))
     .leftJoin(grant, and(eq(grant.id, session.grantId), eq(grant.projectId, session.projectId), eq(grant.kind, "comments"), isNull(grant.revokedAt)))
+    .leftJoin(member, and(eq(member.organizationId, consoleProjects.teamId), eq(member.userId, accessUser), memberReaches(consoleProjects.id)))
+    .leftJoin(user, eq(user.id, member.userId))
+    .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
     .where(and(eq(session.projectId, projectId), isNotNull(session.tokenHash)))
 }
 
@@ -449,7 +464,9 @@ async function notifyHostedSessions(db: ConsoleDatabase, projectId: string, thre
   const readers: string[] = []
   for (const session of await hostedNoticeSessions(db, projectId)) {
     const expiresAt = Math.min(session.expiresAt, session.hasGrant ? session.grantExpiresAt ?? 0 : Infinity)
-    if (!session.member || expiresAt <= Date.now() || (session.hasGrant && !hostedRolesOfGrant(session.grantRoles ?? []).length)) {
+    const mode = hostedMode(session, projectId)
+    const readable = session.hasGrant ? mode === "write" && hostedRolesOfGrant(session.grantRoles ?? []).length : mode
+    if (!session.member || expiresAt <= Date.now() || !readable) {
       ended.push(session.id)
     }
     else {

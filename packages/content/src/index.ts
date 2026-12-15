@@ -1,8 +1,10 @@
+import { isPlainRecord } from "@vite-hub/internal/object"
+import { readConsoleContentAccess } from "@vite-hub/internal/console"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { warnDiagnostic } from "./diagnostic-log.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
-import { buildArtifact, contentHub } from "comark-content"
+import { buildArtifact } from "comark-content"
 import comarkUi from "comark-ui/html"
 import json from "comark-content/plugins/json"
 import yaml from "comark-content/plugins/yaml"
@@ -10,7 +12,6 @@ import yaml from "comark-content/plugins/yaml"
 import type {
   Cache,
   CacheArtifactOptions,
-  ContentHub,
   ContentFile,
   ComarkContent,
   ContentOptions,
@@ -18,6 +19,8 @@ import type {
   Source as ComarkContentSource,
 } from "comark-content"
 import type { ContentListFile, ContentRegistry, RegistryData, SourceData } from "comark-content"
+import { contentHub } from "./content-hub.ts"
+import type { ContentHub } from "./content-hub.ts"
 import { checkContentDocuments, contentCheckResult, parseContentFiles } from "./check.ts"
 import { checkContentCollections } from "./check-collections.ts"
 import type { ContentCheckFinding, ContentCheckInput, ContentCheckOptions, ContentCheckResult } from "./check.ts"
@@ -52,7 +55,6 @@ import type { ContentLlmsOptions } from "./llms.ts"
 import type {
   AnyContentCollection,
   ContentCollection,
-  ContentDocument,
   ContentPublishPreview,
   ContentDocumentState,
   ContentDocumentStatus,
@@ -103,6 +105,7 @@ export { buildContentSnapshots, registerContentSnapshots } from "./snapshots.ts"
 export type { BuiltContentCommit, BuiltContentSnapshot, ContentCommitSnapshotIndex, ContentSnapshot, ContentSnapshotIndex, ContentSnapshotLoader } from "./snapshots.ts"
 export { renderContentHtml } from "./html.ts"
 export type { ContentHtmlOptions } from "./html.ts"
+export { defineContentChangesHandler } from "./changes.ts"
 export type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
 export { contentKeyVariable, contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContentPreviewPlugin } from "./preview.ts"
 export type { ContentPreview, ContentPreviewCookie, ContentPreviewDocument, ContentPreviewEvent, ContentPreviewFrame, ContentPreviewFrameOptions, ContentPreviewHost, ContentPreviewHostLoader, ContentPreviewOptions, ContentPreviewToken } from "./preview.ts"
@@ -300,6 +303,12 @@ export type ContentCanContext<TCollection extends string = string> = ContentActi
 export type ContentAuthorize<TCollection extends string = string> =
   (context: ContentAuthorizeContext<TCollection>) => boolean | Promise<boolean>
 
+export const authorizeConsoleContent: ContentAuthorize = ({ user, actor, action }) => {
+  if (!user || actor) return false
+  const access = readConsoleContentAccess(user)
+  return access === "write" || (access === "edit" && action !== "publish") || (access === "read" && (action === "read" || action === "read-draft"))
+}
+
 type ContentCollections = Record<string, ContentCollectionDefinition<any>>
 type CollectionName<TCollections> = Extract<keyof TCollections, string>
 type CollectionOf<TDefinition> =
@@ -350,11 +359,14 @@ export type DefineContentOptions<
    * serves the `published` ref.
    */
   collections?: TCollections
+  /** Initial published files by collection path. Applied once when neither draft nor published history exists. */
+  seed?: Readonly<Record<string, string>>
   /**
-   * Policy for Content surfaces, such as `cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles. Without
+   * Set "console" to use the Content permissions of a signed member or the local developer on a development server.
+   * For app users or Agents, pass a function such as `cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles. Without
    * it, `content.can()` denies every action.
    */
-  authorize?: ContentAuthorize<CollectionName<TCollections>>
+  authorize?: "console" | ContentAuthorize<CollectionName<TCollections>>
   /** Opt in to `content.render` for callers allowed to see every draft, even those denied by document-level policy. */
   authorizeDraftRender?: (caller: Pick<ContentAuthorizeContext, "user" | "actor">) => boolean | Promise<boolean>
   /**
@@ -397,6 +409,8 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
   collections(): AnyContentCollection[]
   /** The revision id at the head of a ref, or null before the first revision. It changes with every save and publish. */
   head(ref: ContentRef): Promise<string | null>
+  /** Watch new revisions on one ref in this runtime. Returns a function that stops the notifications. */
+  onChange(ref: ContentRef, listener: (revision: string) => void): () => void
   /** Open one collection or singleton to list, read, save, remove, restore, and compare documents. */
   collection<TName extends CollectionName<TCollections>>(name: TName): CollectionOf<TCollections[TName]>
   /** Copy draft documents to the `published` ref in one revision. Pass `expect` to publish exactly what was reviewed. */
@@ -564,7 +578,7 @@ export function defineContent<
   if (options.store !== undefined && options.workspace !== undefined) {
     throw contentErrorDiagnostics.CONTENT_STORE_WORKSPACE_CONFLICT()
   }
-  const { source, sources, collections, store, authorize, authorizeDraftRender, seo: seoOptions, check: checkOptions = {}, live = "auto", route = true, access, previews = false, ...sharedOptions } = options
+  const { source, sources, collections, seed, store, authorize, authorizeDraftRender, seo: seoOptions, check: checkOptions = {}, live = "auto", route = true, access, previews = false, ...sharedOptions } = options
   if (previews !== true && previews !== false && (Object(previews) !== previews || typeof previews.source !== "string")) {
     throw contentErrorDiagnostics.CONTENT_R0045({ message: "[vitehub] defineContent({ previews }) must be true, false, or { source: \"<github() Source name>\" }." })
   }
@@ -580,12 +594,16 @@ export function defineContent<
   sharedOptions.logger = contentRouteLogger(sharedOptions.logger)
   const seo = normalizeSeoOptions(seoOptions)
   const hasCollections = Object.keys(collections ?? {}).length > 0
+  if (seed !== undefined) {
+    if (!hasCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
+    if (!isPlainRecord(seed)) throw contentErrorDiagnostics.CONTENT_SEED_INVALID({ problem: "Expected an object of collection paths and file text." })
+  }
   const defaultStore = options.workspace === undefined && (hasCollections || store !== undefined) ? contentStoreDefaults(store) : undefined
   const workspace = options.workspace ?? defaultStore?.workspace
-  if (authorize !== undefined && typeof authorize !== "function") {
+  if (authorize !== undefined && authorize !== "console" && typeof authorize !== "function") {
     throw contentErrorDiagnostics.CONTENT_AUTHORIZE_INVALID()
   }
-  const policy = authorize
+  const policy = authorize === "console" ? authorizeConsoleContent : authorize
   for (const plugin of options.plugins ?? []) {
     if (isComarkParsePlugin(plugin)) {
       throw contentErrorDiagnostics.CONTENT_PLUGINS_PARSE_PLUGIN({ name: plugin.name })
@@ -698,6 +716,7 @@ export function defineContent<
     ? createCollections({
         workspace: workspace!,
         collections: Object.fromEntries(collectionEntries),
+        seed,
         defaultRef: () => preview.active() ? "draft" : "published",
         previewFrame: () => preview.frame(),
         live,
@@ -769,7 +788,7 @@ export function defineContent<
     }
     await pending
   }
-  documentsRuntime?.onPublish(async (names) => {
+  documentsRuntime?.events.onPublish(async (names) => {
     const refreshes: Array<Promise<unknown>> = []
     for (const { instance } of collectionInstances) {
       if (names.includes(instance.name) && instance.status !== "created" && instance.status !== "disposed") refreshes.push(instance.refresh())
@@ -1013,6 +1032,7 @@ export function defineContent<
     },
     collections: () => documentsRuntime ? [...documentsRuntime.collections.values()] : [],
     head: async ref => documentsRuntime ? await documentsRuntime.head(ref) : null,
+    onChange: (ref, listener) => requireDocuments().events.onChange(ref, listener),
     // SAFETY: Each method forwards its arguments unchanged, so the overloads of ContentSessions hold.
     sessions: {
       report: (...args: unknown[]) => Reflect.apply(requireDocuments().sessions.report, undefined, args),

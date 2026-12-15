@@ -655,6 +655,22 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     expect(await readFile(outfile, "utf8")).not.toContain("config-only")
   })
 
+  it("does not resolve a relative raw alias beside an unrelated absolute entry", async () => {
+    const rootDir = await createTempDir()
+    const entry = resolve(rootDir, "entry.mjs")
+    const outfile = resolve(rootDir, "output.mjs")
+    const replacement = resolve(rootDir, "replacement.mjs")
+    await writeFile(entry, 'export { default } from "./theme.css?raw"\n')
+    await writeFile(replacement, 'export default "custom theme"\n')
+    const { bundleEsmEntry } = await import("../src/build/rolldown.ts")
+    await bundleEsmEntry(entry, outfile, {
+      alias: { "./theme.css?raw": replacement },
+      platform: "node",
+    })
+
+    expect((await import(pathToFileURL(outfile).href)).default).toBe("custom theme")
+  })
+
   it("does not probe a synthetic package prefix for unrelated absolute imports", async () => {
     const rootDir = await createTempDir()
     const entry = resolve(rootDir, "entry.mjs")
@@ -1340,7 +1356,7 @@ export const url = consoleInvocationUrl(resolvePublicUrl() ?? "https://fallback.
     await Promise.all([rm(template), rm(partial)])
 
     const bundled = await import(`${pathToFileURL(outfile).href}?t=${Date.now()}`) as { default: () => Promise<string> }
-    await expect(bundled.default()).resolves.toBe("Review PR 42.\n\n[Policy](@./missing.md)\n\n`@./missing.md`\n\n`multiline @./missing.md code`\n\n> ```md\n> @./missing.md\n> ```\n\n```\n@./missing.md\n```\n\n- Example\n\n  @./missing.md\n- Fenced example\n  ```md\n    @./missing.md\n  ```\n- Context\n@./missing.md\n\n\\> Waiting")
+    await expect(bundled.default()).resolves.toBe("Review PR 42.\n\n[Policy](@./missing.md)\n\n`@./missing.md`\n\n`multiline @./missing.md code`\n\n> ```md\n> @./missing.md\n> ```\n\n```\n@./missing.md\n```\n\n- Example\n\n  @./missing.md\n- Fenced example\n\n  ```md\n    @./missing.md\n  ```\n- Context\n@./missing.md\n\n\\> Waiting")
   })
 
   it("keeps tsconfig paths of other folders when the app tsconfig.json references files that do not exist yet", async () => {

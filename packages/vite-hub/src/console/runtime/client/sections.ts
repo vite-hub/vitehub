@@ -3,9 +3,7 @@ import type { ConsoleSectionDetails, ConsoleSectionId } from "../sections"
 import type { RouteLocationNormalized, RouteLocationRaw, RouteRecordRaw, Router } from "vue-router"
 
 import { parseConsoleContributedSection } from "../definitions"
-import { consoleSectionDetails, consoleSectionRouteName, insertConsoleSection, isConsoleBuiltinSectionId, isConsoleSectionId } from "../sections"
-import { consoleServerSectionIds, sectionModeOf } from "./member-access"
-import { consoleProject } from "./project"
+import { consoleSectionDetails, consoleSectionRouteName, isConsoleBuiltinSectionId, isConsoleSectionId } from "../sections"
 import { requestConsole } from "./request"
 
 export interface ConsoleNavigation {
@@ -69,26 +67,13 @@ export function resolveConsoleSectionDetails(
     : undefined
 }
 
-function withConsoleServerSections(navigation: ConsoleNavigation): ConsoleNavigation {
-  const project = consoleProject()
-  if (!project.remote) return navigation
-  let { readOnly, sections } = navigation
-  for (const section of consoleServerSectionIds) {
-    const mode = project.memberSections ? sectionModeOf(project.memberSections, section) : "full"
-    if (mode === "off") continue
-    sections = insertConsoleSection(sections, section)
-    if (mode === "read" && !readOnly.includes(section)) readOnly = [...readOnly, section]
-  }
-  return { ...navigation, readOnly, sections }
-}
-
 export async function loadConsoleNavigation(base: string): Promise<ConsoleNavigation | undefined> {
   let request = navigationRequests.get(base)
   if (!request) {
     request = requestConsole(base)
       .then((value) => {
         navigationErrors.delete(base)
-        const navigation = withConsoleServerSections(parseConsoleNavigation(value))
+        const navigation = parseConsoleNavigation(value)
         navigationValues.set(base, navigation)
         for (const subscriber of navigationSubscribers.get(base) || []) subscriber(navigation)
         return navigation
@@ -108,8 +93,7 @@ export async function loadConsoleNavigation(base: string): Promise<ConsoleNaviga
  * `sections.list` call. A newer answer, such as the answer of this visit after a stored one, replaces it, and the
  * subscribers get it when it changed.
  */
-export function seedConsoleNavigation(base: string, answer: ConsoleNavigation): void {
-  const navigation = withConsoleServerSections(answer)
+export function seedConsoleNavigation(base: string, navigation: ConsoleNavigation): void {
   const known = navigationValues.get(base)
   navigationErrors.delete(base)
   navigationRequests.set(base, Promise.resolve(navigation))

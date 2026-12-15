@@ -2,12 +2,13 @@ import { readFileSync } from "node:fs"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { installViteHubPageTools, registerViteHubPageTool, respondViteHubPageSession, viteHubSiteVisitorReader } from "@vite-hub/internal/runtime/page-tools"
+import { registerViteHubPageTool, respondViteHubPageSession } from "@vite-hub/internal/runtime/page-tools"
 import { readViteHubPageSession } from "@vite-hub/internal/runtime/page-tools-shared"
 import { isSiteIntent, signSiteHandoff, siteStateHash, signSiteToken } from "@vite-hub/internal/site-token"
 
 import { defineComments } from "../../comments/dist/index.js"
 import { createCommentsHandler, defineCommentsPlugin } from "../../comments/dist/runtime/index.js"
+import { consoleSiteAccessUrl } from "../src/console/runtime/client/project-link.ts"
 import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleDevelopment } from "../src/console/runtime/server/development.ts"
 import { consoleOperationRegistry, installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
@@ -138,6 +139,24 @@ describe("GET /_vitehub/site?return=", () => {
     expect(setCookies(response)["__Host-vitehub-site-state"]).toBe(`__Host-vitehub-site-state=${state}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax`)
     expect(`${location.origin}${location.pathname}`).toBe("https://console.vitehub.dev/visit")
     expect(Object.fromEntries(location.searchParams)).toEqual({ app: origin, state: await siteStateHash(state), return: "/docs?tab=1" })
+  })
+
+  it.each([false, true])("signs in for a Console thread link with an existing app cookie: %s", async (existing) => {
+    const project = { id: "project-a", url: origin }
+    const path = "/docs?comment=7"
+    const cookie = existing ? await signIn() : ""
+    const response = await siteAccessRoute.fetch(new Request(consoleSiteAccessUrl(project, path), { headers: { cookie } }))
+    expect(response.status).toBe(303)
+    const location = new URL(response.headers.get("location")!)
+    expect(location.pathname).toBe("/visit")
+    expect(location.searchParams.get("return")).toBe(path)
+    expect(location.searchParams.get("project")).toBe(project.id)
+    const state = cookieValue(setCookies(response)["__Host-vitehub-site-state"])
+    const signed = await finish(await token(state, { path, roles: ["console", "comments-read"] }), state)
+    expect(signed.headers.get("location")).toBe(`${origin}${path}&vitehub`)
+    const session = signed.headers.getSetCookie().find(line => line.startsWith("__Host-vitehub-site="))?.split(";")[0] ?? ""
+    const visitor = await readConsoleSiteVisitor(new Request(`${origin}${path}`, { headers: { cookie: session } }))
+    expect(visitor?.roles).toEqual(["console", "comments-read"])
   })
 
   it("sends a draft link to the Console visit in one hop, with its own intent and the target of the preview", async () => {
@@ -299,17 +318,30 @@ describe("the site cookie", () => {
     expect(await readConsoleSiteVisitor(new Request(`${origin}/docs`, { headers: { cookie: guest } }))).toMatchObject({ id: "guest-1", roles: ["comments-write"], kind: "guest" })
   })
 
-  it("gives a member only new grants from the request app's current tools", async () => {
-    const member = await signIn({ roles: ["console"] })
-    const app = { async fetch(request: Request) { return Response.json((await viteHubSiteVisitorReader()?.(request))?.roles) } }
-    installViteHubPageTools(app)
-    installConsolePill(app, { version: "0.4.0", useCurrentGrants: true })
-    const tool = { id: "review", label: "Review", icon: "i-lucide-eye", script: "/review.js", allowed: async () => true }
-    registerViteHubPageTool(app, { ...tool, grants: [{ id: "review-read", label: "Read reviews" }] })
-    registerViteHubPageTool(app, { ...tool, grants: [{ id: "review-write", label: "Write reviews" }] })
-    registerViteHubPageTool({}, { ...tool, grants: [{ id: "other-app", label: "Other app" }] })
-    const request = new Request(`${origin}/docs`, { headers: { cookie: member } })
-    expect(await (await app.fetch(request)).json()).toEqual(["console", "review-write"])
+  it.each([
+    { roles: ["console"], read: false, write: false, notice: "Members" },
+    { roles: ["console", "comments-write"], read: false, write: false, notice: "server/comments.ts", blocked: true },
+    { roles: ["console", "comments-read"], read: true, write: false },
+    { roles: ["console", "comments-write"], read: true, write: true },
+    { roles: ["comments-read"], read: true, write: false },
+  ])("keeps the signed roles $roles in the toolbar and the Comments API", async ({ roles, read, write, notice, blocked }) => {
+    const cookie = await signIn({ roles })
+    const comments = defineComments(blocked ? { authorize: () => false } : {})
+    const app = createCommentsHandler({ comments, realtime: false })
+    defineCommentsPlugin({
+      comments,
+      overlay: "/comments.js",
+      database: () => undefined,
+      pillSegments: [app => installConsolePill(app, { version: "0.4.0" })],
+    })(app)
+    const request = (path: string) => new Request(origin + path, { headers: { cookie } })
+    const session = await respondViteHubPageSession(app, request("/_vitehub/page/tools?page=/docs"))
+    const { tools, account } = readViteHubPageSession(await session.json())
+    if (notice) expect(account?.notice).toContain(notice)
+    else expect(account?.notice).toBeUndefined()
+    expect(tools.some(tool => tool.id === "comments")).toBe(read)
+    const response = await app.fetch(request("/_vitehub/comments/session?page=/docs"))
+    expect(await response.json()).toMatchObject({ data: { can: { read, comment: write, resolve: false, delete: false } } })
   })
 
   it("keeps signed Comments API permissions when only the overlay is disabled", async () => {
@@ -322,25 +354,11 @@ describe("the site cookie", () => {
         comments,
         overlay,
         database: () => undefined,
-        ...(overlay ? { pillSegments: [app => installConsolePill(app, { version: "0.4.0", useCurrentGrants: true })] } : { siteVisitor: readConsoleSiteVisitor }),
+        ...(overlay ? { pillSegments: [app => installConsolePill(app, { version: "0.4.0" })] } : { siteVisitor: readConsoleSiteVisitor }),
       })(app)
       const response = await app.fetch(new Request(`${origin}/_vitehub/comments/session`, { headers: { cookie } }))
       expect(response.status).toBe(200)
       expect(await response.json()).toMatchObject({ data: { can: { read: true, comment: true, resolve: true, delete: true } } })
-    }
-  })
-
-  it("keeps the signed roles of a member and a guest when console.authorize may limit the grants", async () => {
-    installConsoleAccess({ mode: "token", authorize: () => ({ sections: ["site:read"], grants: ["comments-read"] }) })
-    const member = await signIn({ roles: ["console", "comments-read"] })
-    const guest = await signIn({ sub: "guest-1", name: "Ana", email: undefined, roles: ["comments-write"] })
-    for (const useCurrentGrants of [false, true]) {
-      const app = { async fetch(request: Request) { return Response.json((await viteHubSiteVisitorReader()?.(request))?.roles) } }
-      installViteHubPageTools(app)
-      installConsolePill(app, { version: "0.4.0", useCurrentGrants })
-      registerViteHubPageTool(app, { id: "review", label: "Review", icon: "i-lucide-eye", script: "/review.js", allowed: async () => true, grants: [{ id: "review-write", label: "Write reviews" }] })
-      if (!useCurrentGrants) expect(await (await app.fetch(new Request(`${origin}/docs`, { headers: { cookie: member } }))).json()).toEqual(["console", "comments-read"])
-      expect(await (await app.fetch(new Request(`${origin}/docs`, { headers: { cookie: guest } }))).json()).toEqual(["comments-write"])
     }
   })
 
@@ -610,14 +628,22 @@ describe("site.access", () => {
   it("is listed in project.get, and gives the page tool roles of the app", async () => {
     expect(Reflect.get(Object((await call("project.get")).value), "operations")).toContain("site.access")
     expect((await call("site.access")).value).toEqual({
+      signedRoles: true,
       write: true,
       roles: [{ id: "comments-read", label: "Read comments" }, { id: "comments-write", label: "Write comments", description: "Write and reply." }],
     })
   })
 
   it("gives only the roles that console.authorize grants, read-only without site write", async () => {
-    installConsoleAccess({ mode: "token", authorize: () => ({ sections: ["site:read"], grants: ["comments-read"] }) })
-    expect((await call("site.access")).value).toEqual({ write: false, roles: [{ id: "comments-read", label: "Read comments" }] })
+    installConsoleAccess({ mode: "token", authorize: () => ({ sections: ["site:read", "comments"], grants: ["comments-read"] }) })
+    expect((await call("site.access")).value).toEqual({ signedRoles: true, write: false, roles: [{ id: "comments-read", label: "Read comments" }] })
+  })
+
+  it("caps page roles at the app's Comments section even with Site access", async () => {
+    installConsoleAccess({ mode: "token", authorize: () => ({ sections: ["site", "comments:read"] }) })
+    expect((await call("site.access")).value).toMatchObject({ write: true, roles: [{ id: "comments-read" }] })
+    installConsoleAccess({ mode: "token", authorize: () => ({ sections: ["site"] }) })
+    expect((await call("site.access")).value).toMatchObject({ write: true, roles: [] })
   })
 
   it("is not registered in an app without Comments, so Agent operations() and the RPC do not have it", async () => {

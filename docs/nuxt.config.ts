@@ -123,7 +123,7 @@ export default defineNuxtConfig({
     github: { repo: "vite-hub/vitehub", dir: "docs/content" },
     icons: docsIcons,
     mcp: { name: "vitehub", guide: "/docs/console/mcp" },
-    sitemap: ["/learn", "/examples", "/projects", "/templates", "/releases"],
+    sitemap: ["/cms", "/learn", "/examples", "/projects", "/templates", "/releases"],
     seoAudit: "error",
     rawMarkdown: async (markdown: string) => expandCapabilityTools(expandLandingDemos(markdown), await capabilityReferences()),
     llms: {
@@ -307,7 +307,7 @@ export default defineNuxtConfig({
     },
     prerender: {
       failOnError: true,
-      routes: ["/openapi.json", "/robots.txt", "/releases"],
+      routes: ["/cms", "/openapi.json", "/robots.txt", "/releases"],
     },
   },
   compatibilityDate: "2026-05-30",

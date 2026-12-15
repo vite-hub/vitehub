@@ -23,7 +23,7 @@ export interface BabysitterStatusRecovery {
 export function createBabysitterStatusRecovery(options: {
   inbox: PullRequestInbox;
   revision: string;
-  publish?: (pending: StatusDelivery, signal: AbortSignal) => Promise<unknown>;
+  publish?: (pending: StatusDelivery, signal: AbortSignal, snapshot: Snapshot) => Promise<unknown>;
   publishTimeoutMs?: number;
   deliveryLeaseMs?: number;
   event?: (name: string, properties: Record<string, unknown>) => void;
@@ -49,7 +49,7 @@ export function createBabysitterStatusRecovery(options: {
     };
     try {
       const snapshot = await inbox.get(pending.repository, pending.number);
-      if (!isStatusDeliveryCurrent(pending, snapshot)) {
+      if (!snapshot || !isStatusDeliveryCurrent(pending, snapshot)) {
         await inbox.finishStatusDelivery(pending, "discarded");
         return;
       }
@@ -62,7 +62,7 @@ export function createBabysitterStatusRecovery(options: {
           if (!owned) controller.abort(new DOMException("Status delivery ownership lost.", "AbortError"));
         }).catch(failure => { controller.abort(failure); }).finally(() => { renewing = undefined; });
       }, Math.floor(deliveryLeaseMs / 3));
-      await publish!(pending, controller.signal);
+      await publish!(pending, controller.signal, snapshot);
       await stopTimers();
       controller.signal.throwIfAborted();
       if (await inbox.finishStatusDelivery(pending, "delivered")) {

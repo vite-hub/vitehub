@@ -1,14 +1,14 @@
 import { requestConsoleOperation } from "./request"
 
-import type { ConsoleMcpAuth, ConsoleMcpCandidate, ConsoleMcpConnection, ConsoleMcpOverview, ConsoleMcpResults, ConsoleMcpStatus } from "../mcp-client"
+import type { ConsoleMcpAuth, ConsoleMcpConnection, ConsoleMcpResults, ConsoleMcpStatus } from "../mcp-client"
 
 /**
- * Call one operation of the MCP client section. The Console server, such as console.vitehub.dev, runs the MCP client,
- * so the calls go to `/p/<project>/mcp-client` on that server and not to the app.
+ * Call one operation of the MCP client. The Console server, such as console.vitehub.dev, runs the MCP client for the
+ * person who signed in, so the calls go to `/api/mcp-client` on that server, whatever project is open.
  */
 export async function requestConsoleMcp<Operation extends keyof ConsoleMcpResults>(operation: Operation, input: Record<string, unknown> = {}, signal?: AbortSignal): Promise<ConsoleMcpResults[Operation]> {
   // SAFETY: The server operation of this name returns this shape. @vite-hub/console answers with these types.
-  return await requestConsoleOperation(operation, input, { path: "/mcp-client", ...(signal ? { signal } : {}) }) as ConsoleMcpResults[Operation]
+  return await requestConsoleOperation(operation, input, { account: true, path: "/api/mcp-client", ...(signal ? { signal } : {}) }) as ConsoleMcpResults[Operation]
 }
 
 /** Status words and colors. The word always comes with the color, so the status never depends on color alone. */
@@ -41,63 +41,4 @@ export function consoleMcpAccount(connection: ConsoleMcpConnection): { primary: 
 export function consoleMcpEndpoint(url: string): string {
   const parsed = new URL(url)
   return `${parsed.host}${parsed.pathname === "/" ? "" : parsed.pathname}`
-}
-
-export interface ConsoleMcpServerGroup {
-  /** The server that the app announces, when it has one at this URL. */
-  candidate?: ConsoleMcpCandidate
-  connections: ConsoleMcpConnection[]
-  sameOrigin: boolean
-  title: string
-  url: string
-}
-
-/**
- * Connections grouped by their MCP endpoint, in the order they were made. A server that the app announces comes first,
- * also when no one has connected to it yet.
- */
-export function groupConsoleMcpConnections(overview: ConsoleMcpOverview, origin: string): ConsoleMcpServerGroup[] {
-  const groups = new Map<string, ConsoleMcpServerGroup>()
-  for (const candidate of overview.servers) {
-    groups.set(candidate.url, { candidate, connections: [], sameOrigin: new URL(candidate.url).origin === origin, title: candidate.label, url: candidate.url })
-  }
-  for (const connection of overview.connections) {
-    const group = groups.get(connection.url)
-    if (group) {
-      group.connections.push(connection)
-      if (!group.candidate && connection.server) group.title = connection.server.title ?? connection.server.name
-      continue
-    }
-    groups.set(connection.url, {
-      connections: [connection],
-      sameOrigin: connection.sameOrigin,
-      title: connection.server?.title ?? connection.server?.name ?? consoleMcpEndpoint(connection.url),
-      url: connection.url,
-    })
-  }
-  return [...groups.values()]
-}
-
-/** Behavior hints of a tool, as short labels. A server can set them wrongly, so the Console treats them as hints. */
-export function consoleMcpToolHints(tool: Record<string, unknown>): { label: string, tone: "error" | "neutral" }[] {
-  const annotations = tool.annotations instanceof Object ? tool.annotations as Record<string, unknown> : {}
-  const hints: { label: string, tone: "error" | "neutral" }[] = []
-  if (annotations.readOnlyHint === true) hints.push({ label: "Read-only", tone: "neutral" })
-  else if (annotations.destructiveHint === true) hints.push({ label: "Destructive", tone: "error" })
-  if (annotations.openWorldHint === true) hints.push({ label: "Open world", tone: "neutral" })
-  return hints
-}
-
-/** The JSON Schema of the arguments of a prompt, so the schema form can render them. */
-export function consoleMcpPromptSchema(prompt: Record<string, unknown>): Record<string, unknown> {
-  const properties: Record<string, unknown> = {}
-  const required: string[] = []
-  for (const argument of Array.isArray(prompt.arguments) ? prompt.arguments : []) {
-    if (!(argument instanceof Object)) continue
-    const { description, name, required: isRequired } = argument as Record<string, unknown>
-    if (typeof name !== "string" || !name) continue
-    properties[name] = { type: "string", ...(typeof description === "string" ? { description } : {}) }
-    if (isRequired === true) required.push(name)
-  }
-  return { properties, required, type: "object" }
 }

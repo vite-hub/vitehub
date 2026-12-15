@@ -14,6 +14,7 @@ import { insertConsoleSection } from "./runtime/sections.ts"
 import { servedSkillsConsoleSection } from "../skills/console.ts"
 import { findServedSkillsEntry } from "../skills/vite.ts"
 
+import type { DBVitePlugin } from "@vite-hub/database/vite"
 import type { ViteHubDefinitionSummary } from "@vite-hub/internal/inspect"
 import type { CollectedConsoleSection } from "@vite-hub/internal/operation-console-sections"
 import type { CollectedOperationContribution } from "@vite-hub/internal/operations"
@@ -27,13 +28,19 @@ type ConsoleScheduleEntry = { handler: string; name: string }
 
 type DatabaseDiscovery = ConsoleSectionDiscoveryContext & { databaseDiscoveryRoot?: string, databaseImplicitDefault?: boolean }
 
-export function consoleDatabaseDefinitions(options: DatabaseDiscovery): Promise<ViteHubDefinitionSummary[]> {
-  return requireOptionalOwner(ownerModules.databaseVite, "database").inspectDatabaseDefinitions({
+export async function consoleDatabaseDefinitions(options: DatabaseDiscovery): Promise<ViteHubDefinitionSummary[]> {
+  const owner = requireOptionalOwner(ownerModules.databaseVite, "database")
+  const plugins = await flattenPluginOptions(options.plugins)
+  const plugin = plugins.find((plugin): plugin is DBVitePlugin => Reflect.get(plugin, "name") === owner.DB_VITE_PLUGIN_NAME)
+  const scope = plugin?.api.getDiscoveryScope(options.discoveryRoot)
+  return owner.inspectDatabaseDefinitions({
+    appDiscovery: { projectRoot: options.projectRoot, serverDirs: options.serverDirs },
     implicitDefault: options.databaseImplicitDefault,
-    plugins: options.plugins,
+    options: scope?.database,
+    plugins,
     projectRoot: options.projectRoot,
-    rootDir: options.databaseDiscoveryRoot ?? options.discoveryRoot,
-    serverDirs: options.databaseDiscoveryRoot ? undefined : options.serverDirs,
+    rootDir: scope?.rootDir ?? options.databaseDiscoveryRoot ?? options.discoveryRoot,
+    serverDirs: scope?.serverDirs ?? (options.databaseDiscoveryRoot ? undefined : options.serverDirs),
     viteRoot: options.discoveryRoot,
   })
 }

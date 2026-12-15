@@ -69,7 +69,7 @@ Use each primitive alone, or use them together in one app.
   <tr>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/rate-limit"><img src=".github/assets/primitives/rate-limit.svg" alt="" height="24"><br><b>Rate Limit</b></a><br>Request budgets</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/compress"><img src=".github/assets/primitives/compress.svg" alt="" height="24"><br><b>Compress</b></a><br>Smaller responses</td>
-    <td width="25%" valign="top"><a href="https://vitehub.dev/docs/cms"><img src=".github/assets/primitives/cms.svg" alt="" height="24"><br><b>CMS</b></a><br>Editable documents</td>
+    <td width="25%" valign="top"><a href="https://vitehub.dev/cms"><img src=".github/assets/primitives/cms.svg" alt="" height="24"><br><b>CMS</b></a><br>Editable documents</td>
     <td width="25%" valign="top"><a href="https://vitehub.dev/docs/i18n"><img src=".github/assets/primitives/i18n.svg" alt="" height="24"><br><b>i18n</b></a><br>App translation</td>
   </tr>
   <tr>

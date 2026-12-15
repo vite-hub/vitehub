@@ -142,8 +142,6 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/ui/editor",
   "@vite-hub/ui/markdown",
   "@vite-hub/ui/message-parts",
-  "@vite-hub/ui/primitive-rail",
-  "@vite-hub/ui/styles/primitive-rail.css",
   "@vite-hub/web-container/vue",
   "@vite-hub/workspace/source-metadata",
 ]);
@@ -750,11 +748,11 @@ describe("framework package contract", () => {
     );
     expect(consoleSearch).not.toContain("prefix: debouncedSearchTerm.value");
     expect(consoleSearch).not.toContain("watch(debouncedSearchTerm");
-    expect(consoleSearch).toContain("if (discoverContent) {");
-    expect(consoleSearch).toContain("discoveredAgentNames.value = []");
-    expect(consoleSearch).toContain("definitionItems.value = []");
-    expect(consoleSearch).toContain("kvItems.value = []");
-    expect(consoleSearch).toContain("kvSearchTruncated.value = false");
+    const onOpen = consoleSearch.slice(consoleSearch.indexOf("watch(open,"), consoleSearch.indexOf("void loadSearch()"));
+    expect(onOpen).toContain("discoveredAgentNames.value = []");
+    expect(onOpen).toContain("definitionItems.value = []");
+    expect(onOpen).toContain("kvItems.value = []");
+    expect(onOpen).toContain("kvSearchTruncated.value = false");
     expect(consoleSearch).toContain(`if (!value) {
     if (searchTimer) clearTimeout(searchTimer)
     searchTimer = undefined

@@ -1,10 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
 import { titleCase } from "./title-case.ts"
-
+import { createContentEvents, type ContentEvents } from "./publish-event.ts"
 import { array, defineCollection } from "@vite-hub/source"
 import { ViteHubError } from "@vite-hub/runtime"
-import { isWorkspaceConflict, registerWorkspaceKV, registerWorkspacePlugin, resolveWorkspaceStoreTarget, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
+import { isWorkspaceConflict, registerWorkspacePlugin, resolveWorkspaceStoreTarget, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { lineageDigest, readDerivedFrom } from "@vite-hub/workspace/lineage"
 
 import {
@@ -26,7 +26,7 @@ import {
 } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { prepareDocumentSave } from "./frontmatter.ts"
-import { contentKV } from "./kv.ts"
+import { createCollectionHistory } from "./collection-history.ts"
 import { contentScheduleCancelled, contentScheduleKey, createContentSchedules } from "./schedules.ts"
 import { isContentSeoField } from "./seo.ts"
 import { contentLive, contentLiveRoom, contentLiveSession } from "./live.ts"
@@ -684,6 +684,7 @@ export interface ContentCollectionsOptions {
   /** The app set no `workspace`, so the Workspace comes from the default store that `@vite-hub/cms` adds. */
   defaultStore?: boolean
   collections: Record<string, ContentCollectionDefinition>
+  seed?: Readonly<Record<string, string>>
   /** The ref that `get()` and `list()` read without `ref`: `draft` inside a preview request, otherwise `published`. */
   defaultRef?: () => ContentRef
   /**
@@ -720,8 +721,7 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
   history(options?: ContentRevisionsOptions): Promise<ContentRevisionsResult>
   /** A Comark Source over the `published` ref of one collection. `withRef("draft")` pins the draft. */
   comarkSource(name: string): ContentHistorySource
-  /** Called after `publish()` changes the `published` ref, with the affected collection names. */
-  onPublish(listener: (collections: string[]) => Promise<void> | void): void
+  readonly events: ContentEvents
   /** The revision a Comark Source of `ref` reads: its head, or the `published` head for an empty draft. Null before any. */
   head(ref: ContentRef): Promise<string | null>
   /** Every document of one collection on a revision, with its text and its field issues, for `content.check()`. */
@@ -838,32 +838,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const lineages = new BoundedCache<Promise<{ digest: string, derivedFrom?: ContentDerivedFrom }>>(10_000)
   const revisions = new BoundedCache<Promise<OpenedRevision>>(16)
   const revisionViews = new BoundedCache<Promise<WorkspaceRevisionView>>(16)
-  const publishListeners: Array<(collections: string[]) => Promise<void> | void> = []
-  let historyPromise: Promise<WorkspaceRetainedHistory> | undefined
-
-  function history(): Promise<WorkspaceRetainedHistory> {
-    historyPromise ??= (async () => {
-      registerWorkspaceKV(contentKV())
-      // SAFETY: Content accepts any Workspace name; the registry rejects unknown names when the facade resolves.
-      const workspace = openWorkspaceFiles(workspaceName as never, { mode: "write" })
-      const capabilities = await workspace.capabilities().catch((error: unknown) => {
-        if (options.defaultStore && error instanceof ViteHubError && error.code === "WORKSPACE_NOT_FOUND" && error.message.includes("is not registered")) {
-          throw contentErrorDiagnostics.CONTENT_COLLECTIONS_WORKSPACE_MISSING({ workspace: workspaceName })
-        }
-        throw error
-      })
-      if (!capabilities.retainedHistory) {
-        throw contentErrorDiagnostics.CONTENT_R0007({
-          message: `[vitehub] Content collections need retained history, but Workspace ${JSON.stringify(workspaceName)} has none. Use the Blob + Database Store for this Workspace.`,
-        })
-      }
-      return workspace.history
-    })()
-    historyPromise.catch(() => {
-      historyPromise = undefined
-    })
-    return historyPromise
-  }
+  const events = createContentEvents()
+  const history = createCollectionHistory(options, isDocumentPath)
 
   /** The digest of a document's text, as the Store of the Workspace reports digests: SHA-256, or the Git blob sha on GitHub. */
   async function sha256(text: string): Promise<string> {
@@ -1213,7 +1189,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
       const content = { action: "sync", synced: publishedHead.id }
       try {
-        await contentWrites.run("write", () => merge({
+        const revision = await contentWrites.run("write", () => merge({
           from: publishedRef,
           into: "draft",
           message: "Bring published content into the draft",
@@ -1248,6 +1224,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             }
           },
         }))
+        if (revision && revision.id !== draftHead.id) events.notify("draft", revision.id)
       }
       catch (error) {
         if (!isWorkspaceConflict(error)) throw error
@@ -1821,6 +1798,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         }
         finally { release() }
         if (!revision) continue
+        events.notify("draft", revision.id)
         if (!translation) {
           if (writeOptions.session !== undefined) await sessions.renew(sessionCollection, id, writeOptions.session)
           await refreshLiveRoom(id, writeOptions.session)
@@ -2364,8 +2342,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             message: commitMessage,
             metadata: commitMetadata,
           }))
-          const affected = [...new Set(documents.map(document => document.collection))]
-          for (const listener of publishListeners) await listener(affected)
           return { revision, documents }
         }
         if (!retained.openPullRequest) {
@@ -2412,25 +2388,23 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         return { revision, documents, pullRequest: { number: pullRequest.number, url: pullRequest.url }, pending: true }
       }
       const release = await acquireMutation()
+      let result: ContentPublishResult
       try {
         const latestDraftHead = await retained.head({ ref: "draft" })
         let draftExpectation: { draft: string } | undefined = draftHead ? { draft: draftHead.id } : undefined
         if ((latestDraftHead?.id ?? null) !== (draftHead?.id ?? null)) {
           const latestDraft = latestDraftHead ? await openRevision(latestDraftHead) : undefined
           const moved = expectations?.some(({ path, digest }) => (latestDraft?.files.get(path) ?? null) !== (digest ?? null)) ?? true
-          if (!moved) {}
-          else {
-          throw contentConflict("[vitehub] The draft Content changed before publish().", {
+          if (moved) throw contentConflict("[vitehub] The draft Content changed before publish().", {
             ref: "draft", expected: draftHead?.id ?? null, actual: latestDraftHead?.id ?? null,
             ...(expectations ? { documents: expectations.map(({ collection, id, path, digest }) => ({
               collection: collection.name, id, expected: digest ?? null, actual: latestDraft?.files.get(path) ?? null,
             })) } : {}),
           })
-          }
           draftExpectation = undefined
         }
         if (beforeCommit && !await beforeCommit()) throw contentScheduleCancelled()
-        return await land(draftExpectation)
+        result = await land(draftExpectation)
       }
       catch (error) {
         if (expectations && isWorkspaceConflict(error) && conflictRef(error) === "draft") {
@@ -2439,18 +2413,20 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           const moved = expectations.some(({ path, digest }) => (actualDraft?.files.get(path) ?? null) !== (digest ?? null))
           if (!moved) {
             if (beforeCommit && !await beforeCommit()) throw contentScheduleCancelled()
-            return await land(undefined)
+            result = await land(undefined)
           }
-          throw contentConflict("[vitehub] The draft Content changed before publish().", {
+          else throw contentConflict("[vitehub] The draft Content changed before publish().", {
             ref: "draft", documents: expectations.map(({ collection, id, path, digest }) => ({
               collection: collection.name, id, expected: digest ?? null, actual: actualDraft?.files.get(path) ?? null,
             })),
           })
         }
-        if (isWorkspaceConflict(error) && conflictRef(error) === "published" && publishOptions.ifHead === undefined && attempt < maxCommitAttempts) continue
-        throw error
+        else if (isWorkspaceConflict(error) && conflictRef(error) === "published" && publishOptions.ifHead === undefined && attempt < maxCommitAttempts) continue
+        else throw error
       }
       finally { release() }
+      if (options.publish !== "pr") await events.published(result, ({ collection, id, locale }) => requireCollection(collection).pathFor(id, locale))
+      return result
     }
   }
 
@@ -2670,9 +2646,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     revisions: documentRevisions,
     history: contentHistory,
     comarkSource: name => comarkSource(name),
-    onPublish: listener => {
-      publishListeners.push(listener)
-    },
+    events,
     head: async (ref) => {
       const retained = await history()
       return (await retained.head({ ref }) ?? (ref === "draft" ? await retained.head({ ref: "published" }) : null))?.id ?? null
@@ -2695,6 +2669,9 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       release: sessions.release,
       list: sessions.list,
     },
-    dispose: plugin,
+    dispose() {
+      events.clear()
+      plugin()
+    },
   }
 }

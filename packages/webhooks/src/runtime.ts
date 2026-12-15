@@ -5,6 +5,7 @@ import { isWebhookDefinition, resolveWebhooksRetention } from "./define.ts"
 import { webhooksErrors } from "./errors.ts"
 import { memberBodyLabel, sealedMemberBodyPrefix, unsealEndpoint, unsealWebhooksText } from "./sealing.ts"
 import { readTrimmedString, serverEnv } from "./server-env.ts"
+import { subscriptionAgent } from "./database.ts"
 import { gateMemberClaim, memberSubscriptionPolicy, registerWebhooksEventListener } from "./subscriptions.ts"
 import { resolveWebhookUrl } from "./url-guard.ts"
 
@@ -451,7 +452,16 @@ function postResult(status: number, retryAfter: string | null | undefined): Post
   return { ...failure, retryAt }
 }
 
-async function postWithCheckedAddresses(url: URL, addresses: LookupAddress[], body: string, headers: Record<string, string>, signal: AbortSignal): Promise<PostResult> {
+/** The proof that a receiver signs with the subscription secret. */
+export const webhookProofHeader = "x-vitehub-proof"
+
+interface WebhookResponse {
+  status: number
+  proof?: string
+  retryAfter?: string
+}
+
+async function postWithCheckedAddresses(url: URL, addresses: LookupAddress[], body: string, headers: Record<string, string>, signal: AbortSignal): Promise<WebhookResponse> {
   const { request } = await import("node:https")
   return new Promise((resolve, reject) => {
     const outgoing = request(url, {
@@ -468,12 +478,21 @@ async function postWithCheckedAddresses(url: URL, addresses: LookupAddress[], bo
       },
     }, (response) => {
       const status = response.statusCode ?? 0
+      const proof = response.headers[webhookProofHeader]
       response.destroy()
-      resolve(postResult(status, response.headers["retry-after"]))
+      resolve({ status, retryAfter: response.headers["retry-after"], proof: typeof proof === "string" ? proof : undefined })
     })
     outgoing.on("error", reject)
     outgoing.end(body)
   })
+}
+
+/** Posts `body` once to a URL that the guard checked, with no redirect, and reads the status, proof and retry delay. */
+export async function postOnce(checked: ResolvedWebhookUrl, body: string, headers: Record<string, string>, signal: AbortSignal): Promise<WebhookResponse> {
+  if (checked.addresses) return await postWithCheckedAddresses(checked.url, checked.addresses, body, headers, signal)
+  const response = await fetch(checked.url, { method: "POST", body, headers, redirect: "manual", signal })
+  await response.body?.cancel().catch(() => {})
+  return { status: response.status, retryAfter: response.headers.get("retry-after") ?? undefined, proof: response.headers.get(webhookProofHeader) ?? undefined }
 }
 
 /** Posts a claimed delivery once, signed, with a 10 second timeout and no redirects. */
@@ -502,10 +521,8 @@ export async function postDelivery(claim: WebhookDelivery, target: Target, devel
       "x-vitehub-events": String(claim.count),
     }
     const signal = AbortSignal.timeout(webhookTimeoutMs)
-    if (checked?.addresses) return await postWithCheckedAddresses(checked.url, checked.addresses, body, headers, signal)
-    const response = await fetch(checked?.url ?? target.url, { method: "POST", body, headers, redirect: "manual", signal })
-    await response.body?.cancel().catch(() => {})
-    return postResult(response.status, response.headers.get("retry-after"))
+    const { status, retryAfter } = await postOnce(checked ?? { url: new URL(target.url) }, body, headers, signal)
+    return postResult(status, retryAfter)
   }
   catch (error) {
     return { ok: false, status: null, failure: describeFailure(error), final: false }
@@ -619,7 +636,7 @@ export function flushWebhookDelivery(id: string, options: WebhookDeliveryActionO
     if (current.webhook.startsWith(memberWebhookPrefix)) {
       const endpoint = await ownedMemberEndpoint(installed, current, options)
       if (endpoint.disabledAt !== null) throw webhooksErrors.WEBHOOKS_ENDPOINT_DISABLED({ id: endpoint.id })
-      if (memberSubscriptionPolicy()?.authorize) {
+      if (endpoint.agent === subscriptionAgent || memberSubscriptionPolicy()?.authorize) {
         const target = await openMemberTarget(installed, endpoint)
         const claim = await installed.store.claim(id, current.revision, Date.now(), 0, "flush")
         if (!claim) throw webhooksErrors.WEBHOOKS_DELIVERY_NOT_PENDING({ id: JSON.stringify(id), state: (await findDelivery(installed, id)).state })
@@ -658,10 +675,13 @@ export function cancelWebhookDelivery(id: string): Promise<Result<WebhookDeliver
  * A delivery to a member endpoint goes out again only for the owner of the endpoint, so pass `caller`. Anyone else gets
  * `WEBHOOKS_DELIVERY_NOT_OWNER`. It posts in the request, as `sendToMemberEndpoint()` does, and returns its status.
  */
-export function redeliverWebhookDelivery(id: string, options: WebhookDeliveryActionOptions = {}): Promise<Result<SendWebhookResult | SendToMemberEndpointResult, WebhookDeliveryErrorCode>> {
+export function redeliverWebhookDelivery(id: string, options: WebhookDeliveryActionOptions & { subscriptionId?: string } = {}): Promise<Result<SendWebhookResult | SendToMemberEndpointResult, WebhookDeliveryErrorCode>> {
   return attempt(async (installed): Promise<SendWebhookResult | SendToMemberEndpointResult> => {
     const source = await findDelivery(installed, id)
     const endpoint = source.webhook.startsWith(memberWebhookPrefix) ? await ownedMemberEndpoint(installed, source, options) : undefined
+    if (options.subscriptionId !== undefined && (endpoint?.agent !== subscriptionAgent || endpoint.id !== options.subscriptionId)) {
+      throw webhooksErrors.WEBHOOKS_DELIVERY_NOT_FOUND({ id: JSON.stringify(id) })
+    }
     if (source.state === "pending" || source.state === "sending") throw webhooksErrors.WEBHOOKS_DELIVERY_ACTIVE({ id: JSON.stringify(id), state: source.state })
     if (endpoint) return await redeliverToMember(installed, source, endpoint)
     if (!installed.webhooks.has(source.webhook)) throw webhooksErrors.WEBHOOKS_NOT_FOUND({ name: JSON.stringify(source.webhook) })

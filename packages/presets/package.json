@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/presets",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Ready-made Agents built from ViteHub primitives: Babysitter, Labeller, and the workspace preset.",
   "keywords": [
     "agent",
@@ -79,7 +79,6 @@
   "devDependencies": {
     "@libsql/client": "catalog:database",
     "@modelcontextprotocol/sdk": "catalog:ai",
-    "@t3tools/provider-runtime": "catalog:",
     "@types/node": "catalog:tooling",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/internal": "workspace:*",

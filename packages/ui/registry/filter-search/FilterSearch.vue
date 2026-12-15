@@ -3,7 +3,7 @@ import "../core/vitehub.css";
 import "./filter-search.css";
 import { LoaderCircle, X } from "@lucide/vue";
 import { ChoicesInput, ChoicesInputClear, ChoicesInputError, ChoicesInputField, ChoicesInputStatus } from "../../src/headless/choices-input.ts";
-import { computed, useSlots } from "vue";
+import { computed, useSlots, useTemplateRef } from "vue";
 import type { FilterSearchProps, FilterSearchSlots } from "./types.ts";
 
 const { choices, label = "Search", clearLabel = "Clear", placeholder, size = "md" } = defineProps<FilterSearchProps>();
@@ -11,6 +11,12 @@ defineSlots<FilterSearchSlots>();
 const slots = useSlots();
 const loading = computed(() => choices.status.value === "thinking");
 const empty = computed(() => choices.text.value === "");
+const input = useTemplateRef<HTMLInputElement>("input");
+
+function retry() {
+  input.value?.focus();
+  void choices.submit();
+}
 </script>
 
 <template>
@@ -21,7 +27,7 @@ const empty = computed(() => choices.text.value === "");
     <div data-slot="filter-search-control" :data-leading="slots.leading ? '' : undefined">
       <ChoicesInputField :label="label">
         <template #render="{ props: part }">
-          <input v-bind="part" data-slot="filter-search-input" :placeholder="placeholder">
+          <input ref="input" v-bind="part" data-slot="filter-search-input" :placeholder="placeholder">
         </template>
       </ChoicesInputField>
       <span v-if="slots.leading" data-slot="filter-search-leading"><slot name="leading" /></span>
@@ -43,10 +49,13 @@ const empty = computed(() => choices.text.value === "");
     </ChoicesInputStatus>
     <ChoicesInputError>
       <template #render="{ props: part, children }">
-        <p v-bind="part" data-slot="filter-search-error"><component :is="children" /></p>
+        <div data-slot="filter-search-recovery">
+          <p v-bind="part" data-slot="filter-search-error"><component :is="children" /></p>
+          <button v-if="!slots.error" type="button" @click="retry">Retry search</button>
+        </div>
       </template>
-      <template #default="{ error }">
-        <slot name="error" :error="error">{{ error?.message ?? "Something went wrong" }}</slot>
+      <template v-if="slots.error" #default="{ error }">
+        <slot name="error" :error="error" />
       </template>
     </ChoicesInputError>
   </ChoicesInput>

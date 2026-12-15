@@ -3714,6 +3714,119 @@
       "types": []
     },
     {
+      "name": "EditorView",
+      "entries": [
+        "./editor"
+      ],
+      "source": "src/editor/view.ts",
+      "props": [
+        {
+          "name": "editor",
+          "type": "Editor",
+          "required": true
+        },
+        {
+          "name": "menu",
+          "type": "MenuOptions",
+          "required": true
+        },
+        {
+          "name": "toolbar",
+          "type": "ToolbarOptions",
+          "required": true
+        },
+        {
+          "name": "typeset",
+          "type": "boolean | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [
+        "handle",
+        "item"
+      ],
+      "dataSlots": [
+        "markdown-editor-content"
+      ],
+      "rootDataSlots": [],
+      "dataAttributes": [
+        "data-comark-typeset"
+      ],
+      "types": []
+    },
+    {
+      "name": "Empty",
+      "entries": [
+        "."
+      ],
+      "source": "registry/empty/Empty.vue",
+      "props": [
+        {
+          "name": "description",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "EmptySize | undefined",
+          "required": false,
+          "values": [
+            "md",
+            "sm",
+            "xs"
+          ],
+          "default": "\"md\""
+        },
+        {
+          "name": "title",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "tone",
+          "type": "\"neutral\" | \"error\" | undefined",
+          "required": false,
+          "values": [
+            "error",
+            "neutral"
+          ],
+          "default": "\"neutral\""
+        },
+        {
+          "name": "variant",
+          "type": "EmptyVariant | undefined",
+          "required": false,
+          "values": [
+            "ghost",
+            "outline"
+          ],
+          "default": "\"ghost\""
+        }
+      ],
+      "events": [],
+      "slots": [
+        "actions",
+        "default",
+        "icon"
+      ],
+      "dataSlots": [
+        "empty"
+      ],
+      "rootDataSlots": [
+        "empty"
+      ],
+      "dataAttributes": [
+        "data-size",
+        "data-tone",
+        "data-variant"
+      ],
+      "types": [
+        "EmptyProps",
+        "EmptySlots"
+      ]
+    },
+    {
       "name": "FileDiff",
       "entries": [
         "."
@@ -3921,6 +4034,7 @@
         "filter-search-error",
         "filter-search-input",
         "filter-search-leading",
+        "filter-search-recovery",
         "filter-search-spinner",
         "filter-search-status",
         "filter-search-trailing"
@@ -4014,6 +4128,161 @@
         "HoldToDeleteProps",
         "HoldToDeleteEmits",
         "HoldToDeleteSlots"
+      ]
+    },
+    {
+      "name": "InlineEdit",
+      "entries": [
+        "."
+      ],
+      "source": "registry/inline-edit/InlineEdit.vue",
+      "props": [
+        {
+          "name": "autosave",
+          "type": "number | boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "defaultValue",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"\""
+        },
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "errorLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Couldn't save\""
+        },
+        {
+          "name": "keepSpaces",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "maxlength",
+          "type": "number | undefined",
+          "required": false
+        },
+        {
+          "name": "modelValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "multiline",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "placeholder",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "readonly",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "required",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "retryLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Retry\""
+        },
+        {
+          "name": "save",
+          "type": "((value: string) => unknown) | undefined",
+          "required": false
+        },
+        {
+          "name": "savedLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Saved\""
+        },
+        {
+          "name": "savingLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Saving…\""
+        },
+        {
+          "name": "selectOnFocus",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "submitOnEnter",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "validate",
+          "type": "((value: string) => string | false | null | undefined) | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "cancel",
+          "type": "[]"
+        },
+        {
+          "name": "error",
+          "type": "[event: { error: unknown; }]"
+        },
+        {
+          "name": "save",
+          "type": "[event: { value: string; }]"
+        },
+        {
+          "name": "update:modelValue",
+          "type": "[value: string]"
+        }
+      ],
+      "slots": [
+        "status"
+      ],
+      "dataSlots": [
+        "inline-edit",
+        "inline-edit-error",
+        "inline-edit-field",
+        "inline-edit-retry",
+        "inline-edit-spinner",
+        "inline-edit-sr",
+        "inline-edit-status"
+      ],
+      "rootDataSlots": [
+        "inline-edit"
+      ],
+      "dataAttributes": [
+        "data-dirty",
+        "data-disabled",
+        "data-multiline",
+        "data-readonly",
+        "data-status"
+      ],
+      "types": [
+        "InlineEditProps",
+        "InlineEditEmits",
+        "InlineEditSlots"
       ]
     },
     {
@@ -4120,15 +4389,12 @@
         "default"
       ],
       "dataSlots": [
-        "markdown-editor",
-        "markdown-editor-content"
+        "markdown-editor"
       ],
       "rootDataSlots": [
         "markdown-editor"
       ],
-      "dataAttributes": [
-        "data-comark-typeset"
-      ],
+      "dataAttributes": [],
       "types": [
         "MarkdownEditorProps",
         "MarkdownEditorEmits",
@@ -5069,12 +5335,38 @@
       "source": "src/components/primitive-rail.ts",
       "props": [
         {
+          "name": "closeLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Close\""
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "drawer",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
           "name": "label",
           "type": "string",
           "required": true
+        },
+        {
+          "name": "open",
+          "type": "boolean | undefined",
+          "required": false
         }
       ],
-      "events": [],
+      "events": [
+        {
+          "name": "update:open",
+          "type": "[open: boolean]"
+        }
+      ],
       "slots": [
         "default",
         "footer",
@@ -5094,6 +5386,7 @@
       ],
       "types": [
         "PrimitiveRailProps",
+        "PrimitiveRailEmits",
         "PrimitiveRailSlots"
       ]
     },
@@ -5365,7 +5658,7 @@
         },
         {
           "name": "variant",
-          "type": "\"outline\" | \"ghost\" | undefined",
+          "type": "\"ghost\" | \"outline\" | undefined",
           "required": false,
           "values": [
             "ghost",
@@ -6309,6 +6602,7 @@
         "bar-lead",
         "connect",
         "fallback",
+        "files-footer",
         "guide",
         "intro",
         "preview",

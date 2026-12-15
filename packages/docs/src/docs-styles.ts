@@ -2,7 +2,8 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 
-import { createMarkdownParser, parseFrontmatter } from "comark/parse"
+import { createMarkdownParser } from "comark/parse"
+import { parseFrontmatter } from "comark/plugins/frontmatter"
 import { textContent } from "comark/utils"
 
 import type { Node as ComarkNode } from "comark"
@@ -58,7 +59,7 @@ export function comarkStylesheets(fromUrl: string = import.meta.url): ComarkStyl
   const dependencyNames = typeof parsed === "object" && parsed !== null && "dependencies" in parsed && typeof parsed.dependencies === "object" && parsed.dependencies !== null
     ? Object.keys(parsed.dependencies)
     : []
-  const packageNames = dependencyNames.filter(name => name.startsWith("comark-") && name !== "comark-time").map(name => name.slice("comark-".length))
+  const packageNames = dependencyNames.filter(name => name.startsWith("comark-") && name !== "comark-time" && name !== "comark-chat").map(name => name.slice("comark-".length))
   const allNames = [...packageNames, "mermaid", "issues"]
   const rawCss = readFileSync(require.resolve("comark-ui/style.css"), "utf8")
   const fullCss = `${layerOrder}\n${rawCss}`

@@ -2,15 +2,17 @@
 
 One row for each component family of `api.json`: the API today, the API after its plan unit applies `CONTRACT.md`, and what breaks. The unit column names the plan unit that owns the change. Each break is also a row in `migrations.ts`, so the migration page lists it. `test/contract.test.ts` fails when a component of `api.json` is missing from this file.
 
-The registry ships the base items (button, icon, input, field, tooltip, skeleton, empty, alert, badge, card, kbd, sidebar) separately. The report covers package exports, including the registry-backed Status family and CopyButton. PromptInput is still a pilot for the contract.
+The registry ships the base items (button, icon, input, field, tooltip, skeleton, alert, badge, card, kbd, sidebar) separately. The report covers package exports, including the registry-backed Status family and CopyButton. PromptInput is still a pilot for the contract.
 
 ## U4: small parts
 
 | Family | Today | Redesigned | Breaks | Unit |
 | --- | --- | --- | --- | --- |
 | `PrimitiveRailLayout`, `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem` | Section navigation, sidebar and page slots | Use the render slot for links and the default slot for icons | none | U4 |
+| `Empty` | `title`, `description`, `tone`, `size`, `variant` | Keep the default slot and add icon and action slots | none | U4 |
 | `Status`, `StatusIndicator`, `StatusLabel` | `StatusProps { tone, size: "sm" \| "md", colored, pulse, label }`; `#default` on Status and StatusLabel | Export props types for both parts and a slots type for StatusLabel | none | U2 pilot |
 | `CopyButton` | `value`, `label`, `copyLabel`, `copiedLabel`, `failedLabel`, `variant: "ghost" \| "outline" \| "solid"`, `size: "xs" \| "sm" \| "md"`, `duration`, `preload`, `disabled`; slots `#default`, `#icon`, `#copied-icon`; emits `copy`, `error` | Keep the shipped registry API | From the old button: `icon` to `#icon`, `ariaLabel` to `aria-label`, `variant="subtle"` to `"outline"`, `size="xl"` to `"md"` | U2 pilot |
+| `InlineEdit` | new | `v-model`, `defaultValue`, `label`, `multiline`, `submitOnEnter`, `save`, `validate`, `autosave`, `keepSpaces`, `required`, `selectOnFocus`; slot `#status`; emits `save`, `cancel`, `error`; `useInlineEdit` for custom fields | none | U4 |
 | `SyncStatus`, `SyncStatusIndicator`, `SyncStatusLabel` | `status` on the root, parts read it from context; no exported types | Same shape with `SyncStatusProps`, `SyncStatusSlots`, and the types of each part | none | U4 |
 | `ConnectionStatus`, `ConnectionStatusIndicator`, `ConnectionStatusLabel` | `status`, `delay`; parts read the status from context; no exported types | Same shape with exported `<Name>Props` and `<Name>Slots` | none | U4 |
 | `DropField` | `accept`, `multiple`, `disabled`, `label`, `description`; emits `files`; `DropFieldSlots` | Same props; emits `select: [{ files }]` | event `files` to `select` | U4 |
@@ -35,7 +37,7 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 | `Markdown` | `value`, `components`, `plugins`, `options`, `streaming`; `components` is `Record<string, any>` | Same props with `Record<string, Component>`; root `data-slot="markdown"` | none | U5 |
 | `MarkdownEditor` | `v-model`, `editor`, `extensions`, `plugins`, `upload`, `accept`; emits `uploadError` with two arguments | Same props with `v-model` and `defaultValue`; emits `error: [{ error, file }]` | event `uploadError` to `error` | U5 |
 | `MarkdownRenderer` | Comark renderer on `./markdown`, without the Markdown item's wrapper | Engine for the `markdown` item | none | U5 |
-| `EditorDragHandle`, `EditorSuggestionMenu`, `EditorToolbar` | Nuxt UI-compatible adapters on `./editor` | Engines for the `markdown-editor` item | none | U5 |
+| `EditorDragHandle`, `EditorSuggestionMenu`, `EditorToolbar`, `EditorView` | Shared Tiptap view and controls on `./editor` | Engines for the `markdown-editor` item | none | U5 |
 
 ## U6: chat
 

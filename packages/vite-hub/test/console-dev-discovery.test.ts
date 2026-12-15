@@ -8,7 +8,7 @@ describe("Console dev-server discovery", () => {
   it("publishes the listening address before Vite assigns resolvedUrls and removes it on close", async () => {
     const root = await mkdtemp(join(import.meta.dirname, ".dev-discovery-"))
     const http = Object.assign(new EventEmitter(), { listening: false, address: () => ({ address: "127.0.0.1", port: 5179, family: "IPv4" }) })
-    const plugin = consoleVitePlugin({ rpcOnly: true })
+    const plugin = consoleVitePlugin({})
     const hook = plugin.configureServer
     const configure = typeof hook === "function" ? hook : hook?.handler
     if (!configure) throw new Error("Missing configureServer hook")
@@ -27,7 +27,7 @@ describe("Console dev-server discovery", () => {
   it("leaves discovery to the host when Vite runs in middleware mode, as in Nuxt", async () => {
     const root = await mkdtemp(join(import.meta.dirname, ".dev-discovery-"))
     const http = Object.assign(new EventEmitter(), { listening: true, address: () => ({ address: "::1", port: 3000, family: "IPv6" }) })
-    const plugin = consoleVitePlugin({ rpcOnly: true })
+    const plugin = consoleVitePlugin({})
     const hook = plugin.configureServer
     const configure = typeof hook === "function" ? hook : hook?.handler
     if (!configure) throw new Error("Missing configureServer hook")

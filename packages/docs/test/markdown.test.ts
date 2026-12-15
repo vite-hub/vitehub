@@ -300,7 +300,7 @@ describe("HTML-only blocks", () => {
     const diff = "::diff\n```ts\nconst a = 1\n```\n```ts\nconst a = 2\n```\n::\n"
     const quiz = "::question{#callback}\nWhich callback runs first?\n\n- [x] A promise\n- [ ] A timer\n::\n"
     const source = `${diff}\n:::example\n\`\`\`\`md\n${diff}\`\`\`\`\n:::\n\n${quiz}\n${quiz.replace("callback", "next-callback")}\nRun :suggestion[npm]{to="pnpm" mark="pen"} and :suggestion[yarn]{to="pnpm" mark="pen"}.\n`
-    const htmlOf = (nodes: ComarkNode[]): string => nodes.map(node => typeof node === "string" ? "" : node[0] === "comark-html" ? String(node[1].html) : htmlOf(node.slice(2) as ComarkNode[])).join("")
+    const htmlOf = (nodes: ComarkNode[]): string => nodes.map(node => typeof node === "string" ? "" : node[0] === "comark-html" ? String(node[1].rendered) : htmlOf(node.slice(2) as ComarkNode[])).join("")
 
     for (const { nodes } of await Promise.all([parse(source), parse(source)])) {
       const html = htmlOf(nodes)
@@ -318,7 +318,7 @@ describe("HTML-only blocks", () => {
 
     expect(find(nodes, "diff")).toBeUndefined()
     expect(node?.[1]).toMatchObject({ block: "diff" })
-    expect(node?.[1].html).toContain("class=\"cd")
+    expect(node?.[1].rendered).toContain("class=\"cd")
   })
 
   it("draws a block inside a paragraph inline", async () => {
@@ -333,8 +333,8 @@ describe("HTML-only blocks", () => {
 
     expect(find(nodes, "chart")).toBeUndefined()
     expect(node?.[1]).toMatchObject({ block: "chart" })
-    expect(node?.[1].html).toContain("cch-marked")
-    expect(node?.[1].html).toContain("Release day.")
+    expect(node?.[1].rendered).toContain("cch-marked")
+    expect(node?.[1].rendered).toContain("Release day.")
   })
 
   it("leaves a chart without notes to the Vue component", async () => {

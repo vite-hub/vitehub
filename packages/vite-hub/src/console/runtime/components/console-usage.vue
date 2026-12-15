@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { RollNumber } from "@vite-hub/ui";
+import { useMediaQuery } from "@vueuse/core";
 import { consoleNumber } from "../client/format";
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import * as v from "valibot";
@@ -12,6 +12,7 @@ import ConsoleEmpty from "./console-empty.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleUsageChart from "./console-usage-chart.vue";
+import ConsoleUsageHeadline from "./console-usage-headline.vue";
 import ConsoleUsageModelDetail from "./console-usage-model-detail.vue";
 import ConsoleUsageShareBar from "./console-usage-share-bar.vue";
 import Icon from "./console-icon.vue";
@@ -212,20 +213,23 @@ const status = computed({
   set: (value: string) => setFilter("status", value === "all" ? "" : value),
 });
 const search = computed(() => String(route.query.search || "").trim());
-const filtered = computed(() => Boolean(agent.value || search.value || status.value !== "all"));
+const activeFilters = computed(() => [agent.value, search.value, status.value !== "all"].filter(Boolean).length);
+const filtered = computed(() => activeFilters.value > 0);
+const narrow = useMediaQuery("(max-width: 64rem)");
+const filtersOpen = ref(false);
 const emptyState = computed(() =>
   filtered.value
     ? {
         "data-usage-empty": "no-match",
         icon: "i-lucide-search-x",
         title: "No sessions match these filters",
-        description: `No session from the last ${windowOptions.find(option => option.value === window.value)?.label ?? "period"} matches the search, Agent, and status filters.`,
+        description: `Checked the last ${windowLabels[window.value]}.`,
         actions: [{ label: "Clear filters", icon: "i-lucide-x", color: "neutral" as const, variant: "outline" as const, onClick: clearFilters }],
       }
     : {
         icon: "i-lucide-inbox",
         title: "No sessions in this period",
-        description: "Finished Agent sessions appear here with their token and cost evidence.",
+        description: "Finished Agent sessions appear here.",
       },
 );
 function clearFilters() {
@@ -336,14 +340,19 @@ const metricOptions = computed<Array<{ label: string; value: UsageMetric }>>(() 
 const headline = computed(() => {
   const value = summary.value;
   if (!value) return [];
-  return metricOptions.value.map(option => ({
-    ...option,
-    note: option.value === "cost" && value.totals.costEstimated ? "models.dev prices" : undefined,
-    count: option.value === "sessions" ? value.sessionCount : consoleUsageMetricValue(value.totals, option.value),
-    text: option.value === "sessions"
+  return metricOptions.value.map((option) => {
+    const text = option.value === "sessions"
       ? `${consoleNumber(value.sessionCount)}${value.totals.invocationsAvailable ? "" : " recorded"}`
-      : formatConsoleUsageValue(value.totals, option.value).replace(/^~/, ""),
-  }));
+      : formatConsoleUsageValue(value.totals, option.value).replace(/^~/, "");
+    const recorded = text.endsWith(" recorded");
+    const estimated = option.value === "cost" && value.totals.costEstimated && text !== "Unavailable";
+    return {
+      ...option,
+      count: option.value === "sessions" ? value.sessionCount : consoleUsageMetricValue(value.totals, option.value),
+      note: [recorded ? "recorded" : "", estimated ? "models.dev prices" : ""].filter(Boolean).join(" · "),
+      text: text.replace(/ recorded$/, ""),
+    };
+  });
 });
 const shareColors = [100, 72, 52, 36, 24, 16].map(percent => `color-mix(in oklab, var(--foreground) ${percent}%, var(--background))`);
 const modelSegments = computed(() => breakdownModels.value
@@ -525,40 +534,20 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
             <div class="usage-toggles" role="group" aria-label="Usage period">
               <button v-for="option in windowOptions" :key="option.value" type="button" :aria-pressed="window === option.value" @click="window = option.value">{{ option.label }}</button>
             </div>
+            <Button class="usage-page__filters-toggle" data-variant="ghost" data-size="sm" aria-controls="usage-filters" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen"><Icon name="i-lucide-list-filter" data-slot="leadingIcon" /><span data-slot="label">Filters</span><ConsoleBadge v-if="filtered" size="sm" :label="activeFilters" /></Button>
           </div>
+          <div id="usage-filters-narrow" class="contents" />
           <ConsoleState v-if="error" compact :error="error" title="Could not load usage" :retry="load" />
           <p v-if="summary?.partial && !keptSummary" class="flex items-start gap-2 text-xs text-muted" role="status">
             <Icon name="i-lucide-info" class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-            Some usage is unavailable. Recorded totals include only the evidence received.
+            Some usage is unavailable. Totals include only what was recorded.
           </p>
-          <!-- The skeleton has the height of the numbers, so they do not push the page down when they arrive. -->
-          <div v-if="loading && (!summary || (keptSummary && (section === 'sessions' || !summary.available)))" class="usage-headline" role="status" aria-label="Loading usage">
-            <div v-for="index in 3" :key="index" class="grid gap-1.5">
-              <div data-slot="skeleton" aria-hidden="true" class="h-3.5 w-16" />
-              <div data-slot="skeleton" aria-hidden="true" class="h-10 w-28" />
-              <div data-slot="skeleton" aria-hidden="true" class="h-3 w-20" />
-            </div>
-          </div>
+          <ConsoleUsageHeadline v-if="loading && (!summary || (keptSummary && (section === 'sessions' || !summary.available)))" />
 
           <template v-if="section === 'overview'">
             <ConsoleEmpty v-if="summary && !keptSummary && !summary.available && summary.totals.invocationsAvailable" v-bind="emptyState" variant="naked" />
             <template v-if="summary?.available">
-              <!-- Big numbers with small labels. Each one picks the metric of the chart and the ranking below. -->
-              <div class="usage-headline" role="group" aria-label="Usage metric">
-                <button
-                  v-for="item in headline"
-                  :key="item.value"
-                  type="button"
-                  class="usage-headline__item"
-                  :aria-pressed="metric === item.value"
-                  @click="metric = item.value"
-                >
-                  <span class="usage-headline__label">{{ item.label }}</span>
-                  <!-- The digits that change roll, up when the total grows. -->
-                  <RollNumber class="usage-headline__value" :value="item.count" :text="item.text.replace(/ recorded$/, '')" />
-                  <span class="usage-headline__note">{{ item.text.endsWith(" recorded") ? "recorded" : item.note ?? "" }}&nbsp;</span>
-                </button>
-              </div>
+              <ConsoleUsageHeadline v-model="metric" :items="headline" />
               <p class="usage-page__caption">
                 <span v-if="keptSummary">Previous results · </span>{{ windowLabels[summaryWindow] }} · {{ formatPeriod(summary.from, summary.resolution) }} to {{ formatPeriod(summary.to, summary.resolution) }} UTC
                 <span v-if="partialChart && !keptSummary" class="ms-2 inline-flex items-center gap-1.5 text-default">
@@ -570,7 +559,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
             <template v-if="summary?.available && !keptSummary">
               <section v-if="metric !== 'sessions' && modelSegments.length > 1" aria-label="Share by model" class="usage-share">
                 <div role="img" :aria-label="`Share of ${metric === 'cost' ? 'spend' : metric} by model: ${breakdownModels.map(model => `${model.model} ${modelShare(model)}`).join(', ')}`" class="usage-share__bar">
-                  <span v-for="segment in modelSegments" :key="segment.key" :style="{ flex: `${segment.value} 1 0`, backgroundColor: segment.color }" :title="`${segment.label} · ${formatMetricNumber(segment.value)}`" />
+                  <span v-for="segment in modelSegments" :key="segment.key" :style="{ '--share-value': segment.value, '--share-color': segment.color }" :title="`${segment.label} · ${formatMetricNumber(segment.value)}`" />
                 </div>
               </section>
 
@@ -709,7 +698,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
           <template v-else>
             <section aria-labelledby="usage-accounts-heading">
               <h2 id="usage-accounts-heading" class="text-sm font-semibold">Provider accounts</h2>
-              <p class="mt-0.5 mb-3 text-xs text-muted">Provider limits apply to the shared account or credential. Recorded session tokens and API cost estimates are shown separately.</p>
+              <p class="mt-0.5 mb-3 text-xs text-muted">Limits count the whole shared account or credential, not only the sessions in Overview.</p>
 
               <p v-if="statusError" class="flex items-start gap-2 p-3 text-sm" role="status">
                 <Icon name="i-lucide-triangle-alert" class="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
@@ -805,39 +794,40 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
         </ConsoleDialog>
         </main>
 
-        <!-- A quiet column for filters, like the sidebar of a usage dashboard. -->
-        <aside class="usage-filters" aria-label="Usage filters">
-          <ConsoleInput v-model="searchInput" type="search" icon="i-lucide-search" placeholder="Search sessions" aria-label="Search sessions" size="sm" variant="ghost" class="w-full" input-class="text-base sm:text-sm md:text-sm/4" />
-          <section aria-labelledby="usage-filter-agents">
-            <h2 id="usage-filter-agents"><span>Agents</span><small v-if="!keptSummary && agentRows.length">{{ agentRows.length }}</small></h2>
-            <ul>
-              <li>
-                <button type="button" :aria-pressed="selectedAgent === 'all'" @click="selectedAgent = 'all'">
-                  <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name">All agents</span>
-                  <span class="usage-filters__count">{{ keptSummary ? "" : summary?.sessionCount ?? "" }}</span>
-                </button>
-              </li>
-              <li v-for="row in agentRows" :key="row.agent">
-                <button type="button" :aria-pressed="selectedAgent === `agent:${row.agent}`" @click="selectedAgent = `agent:${row.agent}`">
-                  <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name" :title="row.agent">{{ row.agent }}</span>
-                  <span class="usage-filters__count">{{ keptSummary ? "" : row.count }}</span>
-                </button>
-              </li>
-            </ul>
-          </section>
-          <section aria-labelledby="usage-filter-status">
-            <h2 id="usage-filter-status"><span>Status</span></h2>
-            <ul>
-              <li v-for="option in statusOptions" :key="option.value">
-                <button type="button" :aria-pressed="status === option.value" @click="status = option.value">
-                  <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name">{{ option.label }}</span>
-                </button>
-              </li>
-            </ul>
-          </section>
-          <button v-if="filtered" type="button" class="usage-filters__clear" @click="clearFilters">Clear filters</button>
-          <p class="usage-filters__note">Filters apply to every view. Est. spend adds the cost that each session recorded, estimated or reported. <code>vitehub agent usage</code> reads the same data.</p>
-        </aside>
+        <Teleport defer to="#usage-filters-narrow" :disabled="!narrow">
+          <aside id="usage-filters" class="usage-filters" aria-label="Usage filters" :data-open="filtersOpen || undefined">
+            <ConsoleInput v-model="searchInput" type="search" icon="i-lucide-search" placeholder="Search sessions" aria-label="Search sessions" size="sm" variant="ghost" class="w-full" input-class="text-base sm:text-sm md:text-sm/4" />
+            <section aria-labelledby="usage-filter-agents">
+              <h2 id="usage-filter-agents"><span>Agents</span><small v-if="!keptSummary && agentRows.length">{{ agentRows.length }}</small></h2>
+              <ul>
+                <li>
+                  <button type="button" :aria-pressed="selectedAgent === 'all'" @click="selectedAgent = 'all'">
+                    <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name">All agents</span>
+                    <span class="usage-filters__count">{{ keptSummary ? "" : summary?.sessionCount ?? "" }}</span>
+                  </button>
+                </li>
+                <li v-for="row in agentRows" :key="row.agent">
+                  <button type="button" :aria-pressed="selectedAgent === `agent:${row.agent}`" @click="selectedAgent = `agent:${row.agent}`">
+                    <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name" :title="row.agent">{{ row.agent }}</span>
+                    <span class="usage-filters__count">{{ keptSummary ? "" : row.count }}</span>
+                  </button>
+                </li>
+              </ul>
+            </section>
+            <section aria-labelledby="usage-filter-status">
+              <h2 id="usage-filter-status"><span>Status</span></h2>
+              <ul>
+                <li v-for="option in statusOptions" :key="option.value">
+                  <button type="button" :aria-pressed="status === option.value" @click="status = option.value">
+                    <span class="usage-filters__check" aria-hidden="true" /><span class="usage-filters__name">{{ option.label }}</span>
+                  </button>
+                </li>
+              </ul>
+            </section>
+            <button v-if="filtered" type="button" class="usage-filters__clear" @click="clearFilters">Clear filters</button>
+            <p class="usage-filters__note">Filters apply to every view.<template v-if="costSupported"> Spend adds the cost each session reported or estimated.</template> <code>vitehub agent usage</code> reads the same data.</p>
+          </aside>
+        </Teleport>
       </div>
     </template>
   </ConsoleDashboardPanel>
@@ -861,6 +851,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
   overflow-y: auto;
   padding: 1.5rem 1.5rem 4rem;
   width: 100%;
+  container: usage-main / inline-size;
 }
 
 .usage-page__controls {
@@ -910,48 +901,6 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
   width: 1px;
 }
 
-.usage-headline {
-  display: grid;
-  gap: 1.5rem;
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-}
-
-.usage-headline__item {
-  display: grid;
-  gap: 0.25rem;
-  justify-items: start;
-  text-align: start;
-}
-
-.usage-headline__label {
-  color: var(--muted-foreground);
-  font-size: 0.75rem;
-}
-
-.usage-headline__value {
-  color: var(--ui-text-dimmed);
-  font-size: 2.25rem;
-  font-variant-numeric: tabular-nums;
-  font-weight: 400;
-  letter-spacing: -0.02em;
-  line-height: 2.5rem;
-  transition: color 150ms ease;
-}
-
-.usage-headline__item:hover .usage-headline__value,
-.usage-headline__item[aria-pressed="true"] .usage-headline__value {
-  color: var(--foreground);
-}
-
-.usage-headline__item[aria-pressed="true"] .usage-headline__label {
-  color: var(--foreground);
-}
-
-.usage-headline__note {
-  color: var(--ui-text-dimmed);
-  font-size: 0.6875rem;
-}
-
 .usage-page__caption {
   color: var(--ui-text-dimmed);
   font-size: 0.75rem;
@@ -965,6 +914,8 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 }
 
 .usage-share__bar > span {
+  background-color: var(--share-color);
+  flex: var(--share-value) 1 0;
   min-width: 0.25rem;
   user-select: none;
 }
@@ -1152,7 +1103,6 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
   line-height: 1.5;
 }
 
-/* A narrow screen stacks the filters under the numbers, and the whole page scrolls. */
 @media (max-width: 64rem) {
   .usage-page {
     display: block;
@@ -1165,14 +1115,35 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
   }
 
   .usage-filters {
-    border-block-start: 1px solid var(--border);
+    border-block-end: 1px solid var(--border);
     border-inline-start: 0;
+    padding: 0 0 1.25rem;
+  }
+
+  .usage-filters:not([data-open]) {
+    display: none;
+  }
+
+  .usage-page__filters-toggle {
+    margin-inline-start: auto;
+  }
+}
+
+@media (width > 64rem) {
+  .usage-page__filters-toggle {
+    display: none;
+  }
+}
+
+@media (max-width: 40rem) {
+  .usage-page__main {
+    gap: 1.25rem;
+    padding: 1rem 1rem 3rem;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .usage-toggles button,
-  .usage-headline__value,
   .usage-filters li button {
     transition: none;
   }

@@ -20,12 +20,21 @@ const bands = landingPrimitiveGroups.map((group, bandIndex) => {
 });
 const order = new Map<PrimitiveId, number>(landingPrimitives.map((primitive, index) => [primitive.id, index]));
 
-const grid = useTemplateRef<HTMLElement>("grid");
-const visible = ref(false);
+const fields = useTemplateRef<HTMLElement[]>("fields");
+const visible = reactive(new Set<string>());
 const activeId = ref<PrimitiveId | null>(null);
+let entranceStart = 0;
 
-useIntersectionObserver(grid, ([entry]) => {
-  visible.value = entry?.isIntersecting ?? false;
+useIntersectionObserver(() => fields.value ?? [], (entries) => {
+  for (const entry of entries) {
+    const id = entry.target.getAttribute("data-primitive")!;
+    if (entry.isIntersecting) {
+      entranceStart ||= entry.time;
+      visible.add(id);
+    } else {
+      visible.delete(id);
+    }
+  }
 });
 </script>
 
@@ -33,7 +42,7 @@ useIntersectionObserver(grid, ([entry]) => {
   <section id="primitives" class="border-b border-default bg-default" aria-labelledby="primitives-title">
     <div class="mx-auto max-w-[78rem] px-4 pt-8 pb-16 sm:px-8 lg:pb-20">
       <h2 id="primitives-title" class="mb-3 font-mono text-xs/5 text-muted">Primitives</h2>
-      <div ref="grid" class="primitive-grid" data-motion-select @pointerleave="activeId = null">
+      <div class="primitive-grid" data-motion-select @pointerleave="activeId = null">
         <div v-for="band in bands" :key="band.id" class="contents" role="group" :aria-labelledby="band.id">
           <h3
             :id="band.id"
@@ -53,13 +62,14 @@ useIntersectionObserver(grid, ([entry]) => {
             @pointerenter="activeId = primitive.id"
           >
             <div v-if="activeId === primitive.id" data-motion-indicator class="primitive-focus" aria-hidden="true" />
-            <LandingPrimitiveLines
-              :icon="primitive.icon"
-              :active="activeId === primitive.id"
-              :play="visible"
-              :delay="240 + (order.get(primitive.id) ?? 0) * 35"
-              class="primitive-lines"
-            />
+            <div ref="fields" class="primitive-lines pointer-events-none absolute inset-0" :data-primitive="primitive.id" aria-hidden="true" data-motion="none">
+              <LandingPrimitiveLines
+                v-if="visible.has(primitive.id)"
+                :icon="primitive.icon"
+                :active="activeId === primitive.id"
+                :start="entranceStart + 240 + (order.get(primitive.id) ?? 0) * 35"
+              />
+            </div>
             <span class="relative text-sm font-medium text-highlighted text-balance">{{ primitive.name }}</span>
             <span class="relative text-xs/[1.45] text-muted text-balance">{{ primitive.text }}</span>
           </NuxtLink>
@@ -162,7 +172,6 @@ useIntersectionObserver(grid, ([entry]) => {
   }
 }
 
-/* On phones the band label takes its own row and the tiles show names only. */
 @media (max-width: 39.9375rem) {
   .primitive-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -178,8 +187,9 @@ useIntersectionObserver(grid, ([entry]) => {
   .primitive-tile.row-start-six,
   .primitive-tile.row-start-three {
     grid-column: auto;
-    min-height: 6.5rem;
-    padding: 0.75rem;
+    min-height: 0;
+    justify-content: flex-start;
+    padding: 0.625rem 0.75rem;
     border-left: 0;
   }
 

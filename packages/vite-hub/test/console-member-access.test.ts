@@ -8,11 +8,11 @@ import ConsoleCheckbox from "../src/console/runtime/components/console-checkbox.
 import ConsoleMemberAccess from "../src/console/runtime/components/console-member-access.vue"
 import ConsoleRadioGroup from "../src/console/runtime/components/console-radio-group.vue"
 
-import type { ConsoleAccessApp, ConsoleMemberAccess as Access } from "../src/console/runtime/client/member-access"
+import type { ConsoleAccessApp, ConsoleAccessReport, ConsoleMemberAccess as Access } from "../src/console/runtime/client/member-access"
 
 const apps: ConsoleAccessApp[] = [{ id: "p1", name: "Docs", hosted: false }, { id: "h1", name: "Notes", hosted: true }]
 
-function render(access: Access, loadSections = vi.fn(async () => ["env", "comments", "site"])) {
+function render(access: Access, loadSections = vi.fn(async (): Promise<ConsoleAccessReport> => ({ sections: ["env", "comments", "site"], supportedSectionLimits: ["comments:read", "comments", "site:read", "site", "env:read", "env"] }))) {
   const selected = shallowRef(access)
   const wrapper = mount({
     render: () => h(ConsoleMemberAccess, { apps, loadSections, modelValue: selected.value, "onUpdate:modelValue": (value: Access) => { selected.value = value } }),
@@ -43,8 +43,8 @@ describe("member access values", () => {
 
   it("offers only Comments in a Hosted Comments app, and keeps sections that the limits already name", () => {
     expect(offeredSections({ hosted: true }, ["env"], [])).toEqual(["comments"])
-    expect(offeredSections({ hosted: false }, ["env", "site"], ["legacy:read"])).toEqual(["env", "site", "mcp-client", "legacy"])
-    expect(offeredSections({ hosted: false }, undefined, ["site:read"])).toEqual(["mcp-client", "site"])
+    expect(offeredSections({ hosted: false }, ["env", "site"], ["legacy:read"])).toEqual(["env", "site", "legacy"])
+    expect(offeredSections({ hosted: false }, undefined, ["site:read", "mcp-client:read"])).toEqual(["site"])
   })
 
   it("refuses an app with every section off, and compares access without order", () => {
@@ -97,6 +97,55 @@ describe("the member access editor", () => {
     kept.wrapper.unmount()
   })
 
+  it("offers Edit only on Content and replaces the grant when an admin changes access", async () => {
+    const { wrapper, model } = render({ projectIds: ["p1"], projectSections: { p1: ["comments", "content:edit"] } }, vi.fn(async () => ({ sections: ["content", "comments"], supportedSectionLimits: ["content:read", "content:edit", "content", "comments:read", "comments"] })))
+    await flushPromises()
+    const groups = wrapper.findAllComponents(ConsoleRadioGroup)
+    const content = groups.find(group => String(group.vm.$attrs["aria-labelledby"]).endsWith("-p1-content"))!
+    expect(content.props()).toMatchObject({ modelValue: "edit" })
+    expect(groups.filter(group => group.text().includes("Edit"))).toHaveLength(1)
+    content.vm.$emit("update:modelValue", "full")
+    await flushPromises()
+    expect(model().projectSections.p1).toEqual(["comments", "content"])
+    content.vm.$emit("update:modelValue", "edit")
+    await flushPromises()
+    expect(model().projectSections.p1).toEqual(["comments", "content:edit"])
+    wrapper.unmount()
+  })
+
+  it("keeps a saved Edit limit on an older app and prevents a new one until support is known", async () => {
+    const { wrapper, model } = render({ projectIds: ["p1"], projectSections: { p1: ["content:edit"] } }, vi.fn(async () => ({ sections: ["content"] })))
+    await flushPromises()
+    expect(wrapper.text()).toContain("Docs does not report which limits it supports")
+    const content = wrapper.findAllComponents(ConsoleRadioGroup).find(group => String(group.vm.$attrs["aria-labelledby"]).endsWith("-p1-content"))!
+    expect(content.props()).toMatchObject({ modelValue: "edit" })
+    expect(content.props()).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ value: "edit", disabled: true })]) })
+    expect(model().projectSections.p1).toEqual(["content:edit"])
+    content.vm.$emit("update:modelValue", "read")
+    await flushPromises()
+    content.vm.$emit("update:modelValue", "edit")
+    await flushPromises()
+    expect(model().projectSections.p1).toEqual(["content:read"])
+    wrapper.unmount()
+  })
+
+  it("keeps the existing limits while the app is offline and checks them again on retry", async () => {
+    const load = vi.fn(async () => ({ sections: ["comments"], supportedSectionLimits: ["comments:read"] })).mockRejectedValueOnce(new Error("Docs is offline."))
+    const { wrapper, model } = render({ projectIds: ["p1"], projectSections: { p1: ["comments"] } }, load)
+    await flushPromises()
+    expect(wrapper.text()).toContain("Docs is offline.")
+    expect(wrapper.text()).not.toContain("reports no sections")
+    expect(wrapper.text()).not.toContain("does not report")
+    const comments = wrapper.findAllComponents(ConsoleRadioGroup).find(group => String(group.vm.$attrs["aria-labelledby"]).endsWith("-p1-comments"))!
+    expect(comments.props()).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ value: "read", disabled: true })]) })
+    await wrapper.get("[role=alert] button").trigger("click")
+    await flushPromises()
+    expect(wrapper.text()).toContain("Docs does not support Full for Comments")
+    expect(comments.props()).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ value: "read", disabled: false })]) })
+    expect(model().projectSections.p1).toEqual(["comments"])
+    wrapper.unmount()
+  })
+
   it("offers a Hosted Comments app only Comments, without asking it", async () => {
     const { wrapper, radio, loadSections } = render({ projectIds: ["h1"], projectSections: {} })
     radio("Sections of Notes")!.vm.$emit("update:modelValue", "pick")
@@ -108,11 +157,12 @@ describe("the member access editor", () => {
     wrapper.unmount()
   })
 
-  it("says that apps can give less, that old apps refuse limits, and that page-tool roles are separate", () => {
+  it("explains how Comments limits apply on the site and who controls guest invites", () => {
     const { wrapper } = render({ projectIds: null, projectSections: {} })
     expect(wrapper.text()).toContain("Each app can give a member less access")
     expect(wrapper.text()).toContain("Older apps block members with section limits")
-    expect(wrapper.text()).toContain("commenting in Site access")
+    expect(wrapper.text()).toContain("The Comments setting also applies on the site")
+    expect(wrapper.text()).toContain("Site access controls guest invites")
     wrapper.unmount()
   })
 })

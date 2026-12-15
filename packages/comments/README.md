@@ -28,18 +28,15 @@ Create a GitHub App, install it on the repository, and list `https://<site>/_vit
 
 [`vite-hub`](https://www.npmjs.com/package/vite-hub) wires the package for you, with any ViteHub Database, presence over Realtime, Content edits in place, the Console, and MCP tools.
 
+For a team, use `vitehub({ console: true, comments: true })`. Link the app and open the site from the Console. In **Members**, choose **Off**, **Read**, or **Full** for Comments per app. The MCP tools `invite_member` and `update_member` take the same limits in `projectSections`. No app user list is needed.
+
+Add `server/comments.ts` to set app rules or hooks. Without the file, `vitehub({ comments: true })` turns Comments on with `defineComments()`, and so does an object such as `{ database: "team" }`. The Console does not turn it on. `comments: false` turns it off. Docs sites of `@vite-hub/docs` on `vite-hub/nuxt` set it by default; `docs: { comments: false }` turns it off.
+
 ```ts [server/comments.ts]
-// server/comments.ts
 import { defineComments } from "vite-hub/comments"
 
-export const comments = defineComments({
-  // Who may read, comment, and resolve. Without it, a production build lets in only people signed in with GitHub who
-  // can push to the repository, and people that the Console admits to Comments; everyone may on the dev server.
-  authorize: ({ user }) => user?.role === "editor",
-})
+export const comments = defineComments()
 ```
-
-Without the file, `vitehub({ comments: true })` turns Comments on with `defineComments()`, and so does an object such as `{ database: "team" }`. The Console does not turn it on. `comments: false` turns it off. Docs sites of `@vite-hub/docs` on `vite-hub/nuxt` set it by default; `docs: { comments: false }` turns it off.
 
 ViteHub then adds the `vitehub_comment_threads`, `vitehub_comment_messages`, `vitehub_comment_counters`, and `vitehub_comment_forge` tables to the default Database (or the only one, or `defineComments({ database: "name" })`; without a Database Definition, the implicit `default` Database of `@vite-hub/database`), serves `/_vitehub/comments/**`, and adds a Comments section to the Console. Apply the tables with `vitehub database generate` and `vitehub database migrate`. A production build fails with `DATABASE_CONTRIBUTED_TABLES_NOT_GENERATED` while the migrations lack a Comments table or column, such as one that a new version of Comments added.
 
@@ -47,9 +44,11 @@ Comments is a ViteHub page tool. Open any page with `?vitehub` or `?vitehub=comm
 
 Single-page apps whose `index.html` Vite serves or builds receive a short inline check that loads the tools when the query or cookie is present, working even on static hosting. All paths (`/_vitehub/page/tools`, `/_vitehub/page/assets/loader.js`, `/_vitehub/comments/**`, and Realtime presence) honor Vite `base` or Nuxt `app.baseURL` automatically.
 
-Custom `identify` names the user of every surface, and `authorize` decides; Comments then reads neither the Auth session nor the Console's access. Without `identify`, when the app has the Console, its Comments section controls access, and opening the Console enables the toolbar on the app's pages. Otherwise Comments reads the Auth session.
+By default, a custom `identify` replaces the site cookie and Auth session. Set `siteAccess: "members"` to keep your app login and add the signed member’s page permissions. The app user stays the author. A member without an app login writes as `site-access:<id>`. Guests add no permissions, and your own subjects keep their app rules.
 
-`authorize` gets `console: true` when the Console admitted the caller to its Comments section: the comment operations of the Console, the CLI, and ViteHub MCP, and `commentsMcpTools(comments, { console: true })`. With `identify`, these calls have no app user, so `authorize` must allow them itself:
+For a signed Console operation, `identify({ event, consoleUser })` receives the Console caller. Match accounts by email only when both accounts have a verified email.
+
+`authorize` gets `console: true` for admitted Console operations and for a signed team member with a role for the requested page action. A guest never gets this flag from a site cookie. To include guests, check `commentsRoleAllows(user, action)`. This policy lets Console members and the app’s editors comment.
 
 ```ts fragment
 // Console callers, and the app's editors on the page.
@@ -102,9 +101,18 @@ import { comments } from "~/server/comments"
 
 const [error, threads] = await comments.list({ page: "/pricing", status: "open" })
 // threads[0].messages[0].body, threads[0].subject: { kind: "page", id: "/pricing" }
-await comments.reply(threadId, { body: "Fixed in the draft", author: { id: "agent", name: "Docs Agent" } })
-await comments.resolve(threadId, { by: { id: "agent", name: "Docs Agent" } })
+const author = { id: user.id, name: user.name }
+const actor = { id: "codex", name: "Codex", model: "example-model" }
+const session = { harness: "T3 Code", thread: "t3-thread://v2/env/thread" }
+await comments.reply(threadId, { body: "Fixed in the draft", author, actor, session })
+await comments.resolve(threadId, { by: author, actor, session })
 ```
+
+Use the signed-in account as the author. Pass the executing agent and its current session on each write. Comments displays `Codex (Ada)`. A human writing directly omits `actor` and `session`.
+
+Use `defineComments({ onAction })` to save [whoacted](https://github.com/words-with-agents/whoacted) events on your server. Each event identifies the thread, the affected thread or message in `subject`, the writer and the time. Operations supply the caller. In trusted server code, pass `{ by, actor, session }` as the last argument to `edit`, `reopen`, `removeMessage`, `remove` and `removeScope`. Calls without a known writer skip the hook. The hook runs after the change commits and its errors are logged.
+
+Keep `session.thread` private to the signed-in writer. It goes to the hook only. The optional `actor.url` is visible to every thread reader and should only contain a shareable URL.
 
 To close only the thread you reviewed, call `comments.resolve(thread.id, { by, ifUpdatedAt: thread.updatedAt })`. If a reply, edit, deletion of a reply, or status change wins the race, the call returns `COMMENTS_THREAD_CHANGED` and leaves the thread alone. Read it again before you retry. If the thread itself was deleted, the call returns `COMMENTS_NOT_FOUND`. Omit `ifUpdatedAt` to resolve unconditionally.
 
@@ -222,6 +230,10 @@ document.addEventListener("click", (event) => {
 | `image` | an `img`, with a point or `options.area` | The same as `element` or `area`, on an image. |
 
 The selector uses the first of these that names exactly one element: `data-comment-id`, `id`, `data-testid`. Else it is a short path such as `#plans > div > p:nth-of-type(2)`. Ids that a framework makes up, such as React's `:r1:`, `radix-…`, `headlessui-…`, or Vue's `v-1`, and ids that are mostly digits or hashes, are skipped. Add `data-comment-id` to an element that must keep its comments when the markup changes.
+
+For a carousel or a before/after comparison, give each view its own `data-comment-id`. The ID scopes comments on children too, even if a button has the same ID in every view. An image without its own `data-comment-id` gets an `imageKey` derived from its `src`, `srcset` and `alt` attributes. Changing the image detaches the pin until the original returns. Old anchors without a key still work by selector.
+
+Scripts embedded in a frame can use `createCommentTargets()` from `@vite-hub/comments/anchor` to capture a structural path with `pathOf(element)` and a key with `imageKey(element)`. Call `matchesImage(element, key)` before placing a mark. The factory has no imports so it can also run inside a standalone script.
 
 `resolveAnchor()` never guesses. A selector that names more than one element is ambiguous, so the anchor is detached. A text anchor tries every match and takes the one that holds the quote. A quote that occurs more than once needs enough text around it to match, else the anchor is detached. A resolved anchor has `clipped: true` when a scroll container or an `overflow: hidden` ancestor cuts the spot off. Hide the pin then.
 

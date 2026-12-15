@@ -64,3 +64,53 @@ test("the usage headline rolls its digits when the period changes", async () => 
     await browser.close();
   }
 });
+
+test("on a phone the usage filters open above the results and stay put while usage loads", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    let release;
+    const released = new Promise((resolve) => { release = resolve; });
+    await page.route("**/_vitehub/rpc", async (route) => {
+      const { m, i } = route.request().postDataJSON();
+      if (m !== "invocations.usage") return route.continue();
+      const fixture = await (await route.fetch()).json();
+      await released;
+      const [model] = fixture.r.models;
+      const models = Array.from({ length: 40 }, (_, index) => ({ ...model, model: `${model.model}-${index + 1}` }));
+      return route.fulfill({ json: { t: "s", i, r: { ...fixture.r, costSupported: false, models } } });
+    });
+    await page.goto(`${origin}/_vitehub/usage`);
+    const loading = await page.getByRole("status", { name: "Loading usage" }).boundingBox();
+
+    const search = page.getByRole("searchbox", { name: "Search sessions" });
+    assert.equal(await search.count(), 0, "the filters start closed, so the chart stays in view");
+    const toggle = page.getByRole("button", { name: /^Filters/ });
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+    await page.keyboard.press("Tab");
+    assert.ok(await search.evaluate(element => element === document.activeElement), "Tab goes from Filters to the search field");
+    const before = await search.boundingBox();
+    assert.ok(before && before.y >= 0 && before.y + before.height <= 844, `the search field is in view while usage loads: ${JSON.stringify(before)}`);
+
+    release();
+    await page.locator("[data-slot=usage-model-breakdown] li").nth(40).waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.ok(await page.evaluate(() => document.querySelector(".usage-page").scrollHeight > innerHeight), "the results are taller than one screen");
+    const metrics = page.getByRole("group", { name: "Usage metric" });
+    assert.equal(await metrics.getByRole("button").count(), 2);
+    assert.equal((await metrics.boundingBox()).height, loading.height, "the headline keeps its height when spend is unavailable");
+    const after = await search.boundingBox();
+    assert.ok(Math.abs(after.y - before.y) < 0.5, `the search field moved from ${before.y} to ${after.y}`);
+    assert.ok(await search.evaluate(element => element === document.activeElement), "the search field keeps focus");
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await search.waitFor();
+    assert.equal(await toggle.count(), 0, "the desktop has no Filters button");
+    assert.equal(await page.locator("main #usage-filters").count(), 0, "the desktop filters stay in the side column");
+  }
+  finally {
+    await browser.close();
+  }
+});

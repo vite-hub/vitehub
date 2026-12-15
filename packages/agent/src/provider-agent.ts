@@ -11,14 +11,14 @@ import { copyProviderCallbackMetadata, providerCallbackMetadata, withProviderCal
 import { protectGeneratedProviderGitFiles, unmergedProviderGitFiles } from "./internal/generated-provider-git-files.ts"
 import { preparedProviderCheckoutHead } from "./internal/prepared-provider-checkout.ts"
 import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs, withCodexIsolation } from "./internal/codex-launch-args.ts"
-import { agentDriverGatewayReplacesHome, agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayEnvironment, withAgentDriverGatewayModel } from "./internal/agent-gateway.ts"
+import { agentDriverGatewayReplacesHome, agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayEnvironment } from "./internal/agent-gateway.ts"
 import type { ResolvedAgentDriverGateway } from "./internal/agent-gateway.ts"
 import { emulatedGateway, resolveModelEmulation } from "./internal/agent-emulation.ts"
 import { assertProviderEmulationSupported, emulatedCodexGateway, emulatedProviderStatus } from "./internal/codex-emulation.ts"
 import { resolveAgentInstructions } from "./agent-instructions.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
-import { isProviderSessionCursorRecord, providerNativeThreadId, providerSessionCursorRecordKey } from "./internal/provider-session-cursor.ts"
-import type { ProviderSessionCursorRecord } from "./internal/provider-session-cursor.ts"
+import { providerNativeThreadId } from "./internal/provider-session-cursor.ts"
+import { openProviderSessionStore } from "./internal/provider-session-store.ts"
 export { providerNativeThreadId } from "./internal/provider-session-cursor.ts"
 import { browserRuntimeEnvironment } from "./internal/browser-runtime.ts"
 import { forgeGitEnvironment, forgeGitScope, readForgeAccess } from "./internal/forge-access.ts"
@@ -36,7 +36,7 @@ import { isViteHubBearerSecretEqual } from "@vite-hub/internal/secret"
 import { formatRuntimeDiagnosticError, getViteHubErrorShape, normalizeExecutionAuthority, ViteHubError } from "@vite-hub/runtime"
 import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context"
 import { normalizeWorkspaceSourcesMetadata } from "@vite-hub/workspace/source-metadata"
-import { createProviderRuntime, createSqliteProviderRuntimeSessionStore, inspectProvider } from "@t3tools/provider-runtime"
+import { driverHarness } from "./internal/driver-harness.ts"
 
 import { trustedWorkspaceAccessScope } from "./access-runtime.ts"
 import { setActiveAgentWorkspaceCommands, setActiveAgentWorkspaceFiles } from "./agent-workspace-runtime.ts"
@@ -48,7 +48,7 @@ import { addProviderSandboxSkills, assertProviderSkillDelivery, materializeProvi
 import { sourceSkillMounts } from "./internal/source-skills.ts"
 import { assertProviderExecutionOptions, defaultAgentProviderPermissions } from "./internal/agent-driver.ts"
 import { resolveInstalledProviderExecutable } from "./internal/provider-runtime-packages.ts"
-import { providerHarnessProfile, providerHarnessProfiles } from "./internal/provider-profiles.ts"
+import { codexLaunchArgsEnv, providerHarnessProfile, providerHarnessProfiles } from "./internal/provider-profiles.ts"
 import type { ProviderHarness } from "./internal/provider-profiles.ts"
 import { providerLaunchRetryDelaysMs, retryProviderLaunch } from "./internal/provider-launch-retry.ts"
 import { getAgentTelemetryConfiguration, observeAgentWorkspaceRevision, updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
@@ -63,20 +63,11 @@ import { attachmentStringBytes, currentInputAttachments, isArrayBufferValue, isA
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 export { isArrayBufferValue, isBlobValue, isUint8ArrayValue } from "./messages.ts"
 import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget } from "./tool-runtime.ts"
-import { agentInvocationTraceIdContextKey, createAgentStreamEventTracer, traceAgentEvent, traceAgentInputAttachments } from "./trace.ts"
+import { agentInvocationTraceIdContextKey, createAgentStreamEventTracer, rememberProviderUsage, traceAgentEvent, traceAgentInputAttachments } from "./trace.ts"
 import { attachmentFetchFailure, inputAttachmentEntry, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
 import type { InputAttachmentOrigin, InputAttachmentsReport } from "./internal/input-attachments.ts"
 
-import type {
-  ProviderApprovalDecision,
-  ProviderRuntime,
-  ProviderRuntimeEvent,
-  ProviderRuntimeSessionStore,
-  ProviderUserInputAnswers,
-  RuntimeMode,
-  ThreadId,
-  TurnId,
-} from "@t3tools/provider-runtime"
+import type { HarnessEvent, Session, Turn } from "ai-harnesses"
 import type {
   AgentAdapter,
   AgentAdapterInstructions,
@@ -115,8 +106,8 @@ import type {
 } from "@vite-hub/workspace"
 import { codexWorkspaceWritePolicy } from "./internal/codex-workspace-write.ts"
 import { sandboxSharesHostNetwork, setActiveProviderSandbox, openProviderSandbox, providerSandboxEnvironment, startProviderSandboxRelay } from "./internal/provider-sandbox.ts"
-import { cleanupRoot, codexRuntimeCleanupFailure, createProviderRunState, deferRuntimeCleanup, deferSessionConsume, deferWorkspaceSessionCleanup, finalizeDeferredRuntime, finalizeLateRuntimeCreation, finishProviderRun, observeLateCleanup, providerCleanupTimeoutMs, providerPassEnvironmentKey, releaseCodexCredentialHome, removeProviderRoot, restoreGeneratedProviderFile, waitForProviderOperation } from "./internal/provider-run-cleanup.ts"
-import type { CodexCredentialHome, GeneratedProviderFile, PartitionedProviderSessionStore, ProviderResumeState, ProviderRunState } from "./internal/provider-run-cleanup.ts"
+import { cleanupRoot, createProviderRunState, deferRuntimeCleanup, deferSessionConsume, deferWorkspaceSessionCleanup, finalizeDeferredRuntime, finishProviderRun, observeLateCleanup, providerCleanupTimeoutMs, providerPassEnvironmentKey, releaseCodexCredentialHome, removeProviderRoot, restoreGeneratedProviderFile, waitForProviderOperation } from "./internal/provider-run-cleanup.ts"
+import type { CodexCredentialHome, GeneratedProviderFile, ProviderResumeState, ProviderRunState } from "./internal/provider-run-cleanup.ts"
 import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"
 import { redactCredentialText } from "./internal/credential-redaction.ts"
 import { createWorkspaceSetupObservers } from "./internal/workspace-observability.ts"
@@ -212,85 +203,11 @@ const imageExtensions: Record<string, string> = {
   "image/webp": ".webp",
 }
 
-const providerRuntimeMode: Record<AgentProviderPermissions, RuntimeMode> = {
+const providerRuntimeMode: Record<AgentProviderPermissions, "approval-required" | "auto-accept-edits" | "full-access"> = {
   "allow-all": "full-access",
   "allow-edits": "auto-accept-edits",
   "allow-edits-unattended": "auto-accept-edits",
   ask: "approval-required",
-}
-
-const providerSessionStores = new Map<string, Promise<ProviderRuntimeSessionStore>>()
-const invalidatedProviderSessions = new WeakMap<ProviderRuntimeSessionStore, Set<ThreadId>>()
-
-function providerSessionCursorRecord(state: ProviderResumeState, provider: string): ProviderSessionCursorRecord {
-  return { [providerSessionCursorRecordKey]: "ready", provider, ...(state.instructions === undefined ? {} : { instructions: state.instructions }), value: state.cursor }
-}
-
-
-function providerSessionStore(
-  path: string,
-  create: (path: string) => Promise<ProviderRuntimeSessionStore>,
-): Promise<ProviderRuntimeSessionStore> {
-  const resolvedPath = resolve(path)
-  let store = providerSessionStores.get(resolvedPath)
-  if (!store) {
-    store = create(resolvedPath).catch((error) => {
-      providerSessionStores.delete(resolvedPath)
-      throw error
-    })
-    providerSessionStores.set(resolvedPath, store)
-  }
-  return store
-}
-
-function partitionProviderSessionStore(
-  store: ProviderRuntimeSessionStore,
-  sessionKey: string,
-  provider: string,
-): PartitionedProviderSessionStore {
-  // SAFETY: The provider runtime treats thread IDs as opaque non-empty storage keys.
-  const persistedThreadId = sessionKey as ThreadId
-  let invalidatedSessions = invalidatedProviderSessions.get(store)
-  if (!invalidatedSessions) {
-    invalidatedSessions = new Set()
-    invalidatedProviderSessions.set(store, invalidatedSessions)
-  }
-  const invalidate = async () => {
-    invalidatedSessions.add(persistedThreadId)
-    await store.set(persistedThreadId, { [providerSessionCursorRecordKey]: "invalidated" })
-    await store.delete(persistedThreadId)
-    invalidatedSessions.delete(persistedThreadId)
-  }
-  const consume = async (): Promise<ProviderResumeState | undefined> => {
-    if (invalidatedSessions.has(persistedThreadId)) {
-      await invalidate()
-      return undefined
-    }
-    const storedCursor = await store.get(persistedThreadId)
-    if (isProviderSessionCursorRecord(storedCursor) && storedCursor[providerSessionCursorRecordKey] === "invalidated") {
-      await invalidate()
-      return undefined
-    }
-    const resumeCursor = isProviderSessionCursorRecord(storedCursor) ? storedCursor.value : storedCursor
-    if (resumeCursor === undefined) return undefined
-    await invalidate()
-    if (isProviderSessionCursorRecord(storedCursor) && storedCursor.provider !== undefined && storedCursor.provider !== provider) return undefined
-    const instructions = isProviderSessionCursorRecord(storedCursor) && typeof storedCursor.instructions === "string" ? storedCursor.instructions : undefined
-    return { cursor: resumeCursor, ...(instructions === undefined ? {} : { instructions }) }
-  }
-  return {
-    async commit(state) {
-      await store.set(persistedThreadId, providerSessionCursorRecord(state, provider))
-      invalidatedSessions.delete(persistedThreadId)
-    },
-    consume,
-    invalidate,
-    runtime: {
-      async delete() {},
-      get: async () => (await consume())?.cursor,
-      async set() {},
-    },
-  }
 }
 
 const providerHostEnvironmentKeys = [
@@ -320,22 +237,12 @@ function inheritedHomeEnvironment(provider: ProviderHarness): Record<string, str
   return home?.inheritHost ? { [home.env]: process.env[home.env] } : {}
 }
 
-/**
- * Settings for the provider runtime. The harnesses beyond Codex and Claude Code are off until enabled. An ACP harness runs
- * its registry agent, and `providerSettings.binaryPath` names an installed copy that keeps the registry arguments.
- */
+/** Select the ACP registry entry for Gemini, Kimi or a generic ACP agent. A local command can replace its executable. */
 export function providerRuntimeSettings(provider: ProviderHarness, agentId: string | undefined, settings: Record<string, unknown>): Record<string, unknown> {
-  if (provider === "codex" || provider === "claude-code") return settings
   const profile = providerHarnessProfile(provider)
-  if (profile.runtimeKind !== "acp") return { enabled: true, ...settings }
-  const { binaryPath } = settings
-  return {
-    enabled: true,
-    ...Object.fromEntries(Object.entries(settings).filter(([key]) => !["binaryPath", "homePath", "launchArgs", "shadowHomePath"].includes(key))),
-    source: "registry",
-    agentId: profile.agentId ?? agentId,
-    ...(typeof binaryPath === "string" && binaryPath.trim() ? { commandPath: binaryPath } : {}),
-  }
+  if (profile.runtimeKind !== "acp") return settings
+  const { homePath: _homePath, shadowHomePath: _shadowHomePath, ...registrySettings } = settings
+  return { ...registrySettings, source: "registry", agentId: profile.agentId ?? agentId }
 }
 
 function providerEnvironment(env: Record<string, string | undefined> | undefined): Record<string, string> {
@@ -1297,10 +1204,8 @@ function providerReadinessCheck(value: unknown): AgentProviderReadinessCheck | u
   }
 }
 
-function providerModelCompatibility(snapshot: unknown, configuredModel: string | undefined, allowCatalog = true): AgentProviderReadinessCheck | undefined {
+function providerModelCompatibility(value: ProviderReadinessSnapshot, configuredModel: string | undefined, allowCatalog = true): AgentProviderReadinessCheck | undefined {
   if (!configuredModel) return undefined
-  // SAFETY: provider-runtime snapshots are structurally extended with optional readiness evidence.
-  const value = snapshot as ProviderReadinessSnapshot
   const explicit = providerReadinessCheck(value.modelCompatibility)
   if (explicit) return explicit
   if (!allowCatalog) return { status: "unknown", reason: "Provider does not report configured model compatibility." }
@@ -1384,7 +1289,7 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       ...(!home ? inheritedHomeEnvironment(options.provider) : {}),
       ...overrides,
     })
-    if (options.provider === "antigravity" && gateway?.home && options.launch === undefined) preserveAntigravityInstallPath(environment)
+    if (options.provider === "antigravity" && options.launch === undefined) preserveAntigravityInstallPath(environment)
     const launchSecretEnvironmentKeys = providerSecretEnvironmentKeys(overrides, [])
     const credentialSecrets = await codexCredentialSecrets(home?.homePath)
     const launchArgs = [options.providerSettings?.launchArgs, gateway?.launchArgs, ...(home ? ['-c "cli_auth_credentials_store=\\"file\\""'] : [])].filter(Boolean).join(" ")
@@ -1432,9 +1337,9 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
       : undefined
     signal?.throwIfAborted()
     const sessionModel = agentDriverSessionModel(gateway, options.model)
-    const snapshot = await inspectProvider({
-      provider: providerHarnessProfiles[options.provider].runtimeKind, environment, signal,
-      settings: providerRuntimeSettings(options.provider, options.agentId, withAgentDriverGatewayModel(options.provider, gateway, options.model, { ...options.providerSettings, ...(binaryPath ? { binaryPath } : {}), ...(home ? { homePath: home.homePath } : {}), ...(launchArgs ? { launchArgs } : {}), ...(sessionModel ? { model: sessionModel } : {}) })),
+    const snapshot = await driverHarness(options.provider).inspect({
+      environment, signal,
+      settings: providerRuntimeSettings(options.provider, options.agentId, { ...options.providerSettings, ...(binaryPath ? { binaryPath } : {}), ...(home ? { homePath: home.homePath } : {}), ...(launchArgs ? { launchArgs } : {}), ...(sessionModel ? { model: sessionModel } : {}) }),
     })
     const launchFailure = snapshot.status === "error"
       ? await providerLaunchFailure(launchDiagnosticPath, environment, launchSecretEnvironmentKeys, launchDiagnosticSecrets, undefined)
@@ -1449,8 +1354,7 @@ export async function inspectAgentProvider<TRuntimeConfig extends AgentRuntimeCo
     const authenticated = snapshot.auth.status === "unknown" ? undefined : snapshot.auth.status === "authenticated"
     const exhausted = snapshot.usageLimits?.windows.some(window => window.usedPercent >= 100)
     const modelCompatibility = providerModelCompatibility(snapshot, options.model, options.gateway === undefined)
-    // SAFETY: provider-runtime snapshots may expose the optional workspace-capacity evidence.
-    const workspaceCapacity = providerReadinessCheck((snapshot as ProviderReadinessSnapshot).workspaceCapacity)
+    const workspaceCapacity = providerReadinessCheck(snapshot.workspaceCapacity)
     const signalUnavailable = modelCompatibility?.status === "unavailable" || workspaceCapacity?.status === "unavailable"
     const signalUnknown = modelCompatibility?.status === "unknown" || modelCompatibility?.status === "unsupported"
       || workspaceCapacity?.status === "unknown" || workspaceCapacity?.status === "unsupported"
@@ -2085,7 +1989,7 @@ async function attachmentBytes(part: AttachmentPart, maxBytes: number): Promise<
   return bytes
 }
 
-async function prepareAttachments(runtime: ProviderRuntime, context: AgentAdapterRunContext, threadId: ThreadId, maxBytes: number, resumed: boolean, includeHistory: boolean, provider: ProviderAgentAdapterOptions["provider"]) {
+async function prepareAttachments(runtime: Session, context: AgentAdapterRunContext, threadId: string, maxBytes: number, resumed: boolean, includeHistory: boolean, provider: ProviderAgentAdapterOptions["provider"]) {
   const owners = new Map<AttachmentPart, Message>(context.messages.flatMap(message => message.parts.filter(isAttachmentPart).map(part => [part, message] as const)))
   const entry = (part: AttachmentPart, origin: InputAttachmentOrigin) => inputAttachmentEntry(part, owners.get(part), origin)
   const current = providerInputAttachments(context.messages, context.runtime.run?.messageId)
@@ -2155,11 +2059,7 @@ async function prepareAttachments(runtime: ProviderRuntime, context: AgentAdapte
   return attachments.length ? { attachments, report } : { report }
 }
 
-function approvalDecision(approved: boolean): ProviderApprovalDecision {
-  return approved ? "accept" : "decline"
-}
-
-async function respondToInput(runtime: ProviderRuntime, threadId: ThreadId, messages: Message[], approvals: Map<string, (approved: boolean) => boolean>, capabilityApprovalIds: Set<string>): Promise<boolean> {
+async function respondToInput(turn: Turn, messages: Message[], approvals: Map<string, (approved: boolean) => boolean>, capabilityApprovalIds: Set<string>): Promise<boolean> {
   let responded = false
   for (const part of latestUserMessages(messages).flatMap(message => message.parts)) {
     if (part.type === "approval-decision") {
@@ -2169,14 +2069,14 @@ async function respondToInput(runtime: ProviderRuntime, threadId: ThreadId, mess
       }
       else if (!capabilityApprovalIds.has(part.id)) {
         responded = true
-        await runtime.respondToRequest(threadId, part.id as never, approvalDecision(part.approved))
+        await turn.respond(part.id, { approved: part.approved })
       }
     }
     if (part.type === "data-agent-input" && part.data && typeof part.data === "object") {
       const data = part.data as { answers?: unknown, requestId?: unknown }
       if (typeof data.requestId === "string" && data.answers && typeof data.answers === "object") {
         responded = true
-        await runtime.respondToUserInput(threadId, data.requestId as never, data.answers as ProviderUserInputAnswers)
+        await turn.respond(data.requestId, { answers: data.answers })
       }
     }
   }
@@ -2201,20 +2101,18 @@ interface ProviderInvocationUsageAccumulator {
   observedPartition: boolean
 }
 
-function usageEvent(event: Extract<ProviderRuntimeEvent, { type: "thread.token-usage.updated" }>, options: {
+function usageEvent(event: Extract<HarnessEvent, { type: "usage" }>, options: {
   accumulator: ProviderInvocationUsageAccumulator
   model?: string
   provider: ProviderHarness
   resumed: boolean
   transport?: "gateway"
 }): StreamEvent {
-  const partitionedUsage = providerHarnessProfile(options.provider).usage === "cumulative-partitions"
-  const usage = event.payload.usage
-  const usedTokens = usage.usedTokens ?? usage.lastUsedTokens
-  const inputTokens = usage.inputTokens ?? usage.lastInputTokens
-  const outputTokens = usage.outputTokens ?? usage.lastOutputTokens
+  const partitionedUsage = event.scope === "response"
+  const usage = event.tokens
+  const { usedTokens, inputTokens, outputTokens } = usage
   const partitionTotal = inputTokens !== undefined && outputTokens !== undefined ? inputTokens + outputTokens : undefined
-  const responseIdentity = event.itemId
+  const responseIdentity = event.responseId
   const signature = responseIdentity === undefined
     ? JSON.stringify([inputTokens, outputTokens, usage.cachedInputTokens, usage.reasoningOutputTokens, usedTokens])
     : JSON.stringify([responseIdentity, inputTokens, outputTokens, usage.cachedInputTokens, usage.reasoningOutputTokens, usedTokens])
@@ -2239,7 +2137,7 @@ function usageEvent(event: Extract<ProviderRuntimeEvent, { type: "thread.token-u
       options.accumulator.partitionComplete = false
       options.accumulator.identityAmbiguous = true
     }
-    const snapshot = { ...(options.model ? { model: options.model } : {}), provider: options.provider, ...(options.transport ? { transport: options.transport } : {}), raw: usage }
+    const snapshot = { ...(options.model ? { model: options.model } : {}), provider: options.provider, ...(options.transport ? { transport: options.transport } : {}), raw: event.raw }
     if (options.accumulator.lastUsageEvent && options.accumulator.lastResponseIdentity === undefined && options.accumulator.previousTotalProcessedTokens === undefined) {
       options.accumulator.calls[options.accumulator.calls.length - 1] = snapshot
     }
@@ -2263,7 +2161,7 @@ function usageEvent(event: Extract<ProviderRuntimeEvent, { type: "thread.token-u
       ...(options.model ? { model: options.model } : {}),
       provider: options.provider,
       ...(options.transport ? { transport: options.transport } : {}),
-      raw: usage,
+      raw: event.raw,
     })
   }
   if (countPartition) {
@@ -2278,7 +2176,7 @@ function usageEvent(event: Extract<ProviderRuntimeEvent, { type: "thread.token-u
       ...(options.model ? { model: options.model } : {}),
       provider: options.provider,
       ...(options.transport ? { transport: options.transport } : {}),
-      raw: usage,
+      raw: event.raw,
       usage: {
         details: {
           ...(usage.cachedInputTokens === undefined ? {} : { cachedInputTokens: usage.cachedInputTokens }),
@@ -2317,7 +2215,7 @@ function usageEvent(event: Extract<ProviderRuntimeEvent, { type: "thread.token-u
     const partitionUsage = partitionTotal === undefined ? {} : { inputTokens, outputTokens, totalTokens: partitionTotal }
     options.accumulator.calls[options.accumulator.calls.length - 1] = {
       ...previousCall,
-      raw: usage,
+      raw: event.raw,
       usage: {
         ...previousCall.usage,
         ...partitionUsage,
@@ -2363,7 +2261,7 @@ function usageEvent(event: Extract<ProviderRuntimeEvent, { type: "thread.token-u
       provider: options.provider,
       ...(options.transport ? { transport: options.transport } : {}),
       ...(usage.durationMs === undefined ? {} : { latency: { durationMs: usage.durationMs } }),
-      raw: usage,
+      raw: event.raw,
       usage: {
         details: {
           ...(!includePartition || !cachedInputTokensComplete || cachedInputTokens === undefined ? {} : { cachedInputTokens }),
@@ -2379,12 +2277,12 @@ function usageEvent(event: Extract<ProviderRuntimeEvent, { type: "thread.token-u
   }
 }
 
-function terminalUsageEvent(event: Extract<ProviderRuntimeEvent, { type: "turn.completed" | "turn.aborted" }>, options: {
+function terminalUsageEvent(event: Extract<HarnessEvent, { type: "terminal" }>, options: {
   model?: string
   provider: ProviderHarness
   transport?: "gateway"
 }): StreamEvent | undefined {
-  const usage = event.payload.tokenUsage
+  const usage = event.usage
   if (!usage || usage.usageStatus === "unavailable"
     || usage.inputTokens === undefined || usage.outputTokens === undefined
     || !Number.isFinite(usage.inputTokens) || !Number.isFinite(usage.outputTokens)) return
@@ -2403,135 +2301,14 @@ function terminalUsageEvent(event: Extract<ProviderRuntimeEvent, { type: "turn.c
           ...(usage.cachedInputTokens === undefined ? {} : { cacheReadTokens: usage.cachedInputTokens }),
           ...(usage.cacheCreationTokens === undefined ? {} : { cacheWriteTokens: usage.cacheCreationTokens }),
         },
-        outputTokenDetails: { ...(usage.reasoningTokens === undefined ? {} : { reasoningTokens: usage.reasoningTokens }) },
+        outputTokenDetails: usage.reasoningTokens === undefined ? {} : { reasoningTokens: usage.reasoningTokens },
         details: { usageStatus: usage.usageStatus, usageScope: usage.usageScope, hasSubagents: usage.hasSubagents },
       },
     },
   }
 }
 
-function providerDataEvent(event: ProviderRuntimeEvent): StreamEvent {
-  const payload = event.payload as Record<string, unknown>
-  const id = event.itemId
-    || (typeof payload.toolUseId === "string" ? payload.toolUseId : undefined)
-    || (typeof payload.taskId === "string" ? payload.taskId : undefined)
-    || event.requestId
-    || event.turnId
-    || event.eventId
-  return { data: { kind: event.type, value: event.payload }, id, type: "data-agent-event" }
-}
-
-const providerDataItemTypes = new Set(["user_message", "assistant_message", "reasoning", "plan", "review_entered", "review_exited", "context_compaction", "error", "unknown"])
-
-function isProviderToolItem(itemId: string | undefined, itemType: string): itemId is string {
-  return Boolean(itemId) && !providerDataItemTypes.has(itemType)
-}
-
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined
-}
-
-function providerResultError(value: unknown): string | undefined {
-  const content = record(value)?.content
-  if (typeof content === "string") return content || undefined
-  if (!Array.isArray(content)) return
-  const text = content.flatMap((part) => {
-    const block = record(part)
-    return typeof block?.text === "string" && block.text ? [block.text] : []
-  }).join("\n")
-  return text || undefined
-}
-
-function providerToolName(event: Extract<ProviderRuntimeEvent, { type: "item.completed" | "item.started" }>): string | undefined {
-  const data = record(event.payload.data)
-  const item = record(data?.item)
-  return typeof data?.toolName === "string"
-    ? data.toolName
-    : typeof item?.tool === "string"
-      ? item.tool
-      : undefined
-}
-
-function providerToolDetails(event: Extract<ProviderRuntimeEvent, { type: "item.completed" | "item.started" }>) {
-  const data = record(event.payload.data)
-  const item = record(data?.item)
-  const error = record(item?.error)
-  const errorMessage = typeof error?.message === "string" ? error.message : providerResultError(data?.result)
-  const isMcpTool = event.payload.itemType === "mcp_tool_call"
-  const isCodexMcpTool = isMcpTool && item?.type === "mcpToolCall"
-  const title = event.payload.title
-  const failed = event.payload.status === "failed"
-    || event.payload.status === "declined"
-    || item?.status === "failed"
-    || item?.status === "declined"
-  return {
-    durationMs: typeof item?.durationMs === "number" ? item.durationMs : undefined,
-    error: failed
-      ? errorMessage || event.payload.detail || "Provider tool failed."
-      : undefined,
-    input: isCodexMcpTool ? item.arguments : isMcpTool && data?.input !== undefined ? data.input : event.payload.data,
-    output: isCodexMcpTool ? item.result : isMcpTool && data?.result !== undefined ? data.result : event.payload.data ?? event.payload.detail,
-    title: isMcpTool && typeof title === "string" && title !== "MCP tool call" && title.trim()
-      ? title
-      : event.payload.itemType === "command_execution" ? commandTitle(data?.command) : undefined,
-  }
-}
-
-const shellWrapper = /^(?:\/(?:usr\/)?bin\/)?(?:ba|z)?sh -l?c (?:'([\s\S]*)'|"([\s\S]*)")$/
-
-function commandTitle(command: unknown): string | undefined {
-  if (typeof command !== "string" || !command.trim()) return
-  const wrapped = shellWrapper.exec(command.trim())
-  if (!wrapped) return command.trim()
-  const [, single, double = ""] = wrapped
-  return single !== undefined ? single.replaceAll("'\\''", "'") : double.replaceAll(/\\(["\\$`])/g, "$1")
-}
-
-function providerToolActivity(
-  event: Extract<ProviderRuntimeEvent, { type: "item.completed" | "item.started" }>,
-  tools: AgentToolSet | undefined,
-) {
-  const name = providerToolName(event)
-  return name && tools?.[name]?.activity ? tools[name].activity : { kind: "tool" as const }
-}
-
-function providerToolTitle(
-  event: Extract<ProviderRuntimeEvent, { type: "item.completed" | "item.started" }>,
-  tools: AgentToolSet | undefined,
-  title: string | undefined,
-  titles: Map<string, string>,
-) {
-  const name = providerToolName(event)
-  if (title && event.itemId) titles.set(event.itemId, title)
-  const resolved = title ?? (event.itemId ? titles.get(event.itemId) : undefined) ?? (name ? tools?.[name]?.title : undefined)
-  if (event.type === "item.completed" && event.itemId) titles.delete(event.itemId)
-  return resolved?.trim() ? resolved : undefined
-}
-
-function providerMessagePhase(event: Extract<ProviderRuntimeEvent, { type: "item.started" }>) {
-  const data = record(event.payload.data)
-  const item = record(data?.item)
-  const phase = item?.phase ?? data?.phase
-  if (phase === "commentary") return "commentary"
-  if (phase === "final" || phase === "final_answer") return "final"
-}
-
-function isSubAgentText(event: Extract<ProviderRuntimeEvent, { type: "content.delta" }>): boolean {
-  const rawTurnId = record(record(event.raw)?.payload)?.turnId
-  return typeof rawTurnId === "string" && event.turnId !== undefined && rawTurnId !== event.turnId
-}
-
-function providerTextDeltaId(event: Extract<ProviderRuntimeEvent, { type: "content.delta" }>): string {
-  const payload = record(event.payload)
-  const segment = typeof payload?.summaryIndex === "number"
-    ? payload.summaryIndex
-    : typeof payload?.contentIndex === "number"
-      ? payload.contentIndex
-      : 0
-  return [event.payload.streamKind, event.itemId ?? event.turnId ?? "provider", segment].join(":")
-}
-
-function providerEvent(event: ProviderRuntimeEvent, tools: AgentToolSet | undefined, messagePhases: ReadonlyMap<string, "commentary" | "final">, options: {
+function providerEvent(event: HarnessEvent, tools: AgentToolSet | undefined, options: {
   accumulator: ProviderInvocationUsageAccumulator
   model?: string
   provider: ProviderHarness
@@ -2540,82 +2317,55 @@ function providerEvent(event: ProviderRuntimeEvent, tools: AgentToolSet | undefi
   toolTitles: Map<string, string>
 }): StreamEvent[] {
   switch (event.type) {
-    case "content.delta":
-      if (event.payload.streamKind === "assistant_text") return [{ id: providerTextDeltaId(event), messageId: event.itemId ?? event.turnId ?? "provider", phase: isSubAgentText(event) ? "commentary" : event.itemId ? messagePhases.get(event.itemId) ?? "final" : "final", text: event.payload.delta, type: "text-delta" }]
-      if (event.payload.streamKind === "command_output") return [providerDataEvent(event)]
-      if (event.payload.streamKind === "reasoning_text" || event.payload.streamKind === "reasoning_summary_text") return [{ id: providerTextDeltaId(event), text: event.payload.delta, type: "reasoning-delta" }]
-      return [{ id: providerTextDeltaId(event), phase: "commentary", text: event.payload.delta, type: "text-delta" }]
-    case "item.started": {
-      const details = providerToolDetails(event)
-      return isProviderToolItem(event.itemId, event.payload.itemType)
-        ? [{ activity: providerToolActivity(event, tools), id: event.itemId, input: details.input, name: providerToolName(event) || event.payload.title || event.payload.itemType, title: providerToolTitle(event, tools, details.title, options.toolTitles), type: "tool-call" }]
-        : [providerDataEvent(event)]
+    case "text":
+      return [{ id: event.id, messageId: event.messageId, phase: event.phase, text: event.text, type: "text-delta" }]
+    case "reasoning":
+      return [{ id: event.id, text: event.text, type: "reasoning-delta" }]
+    case "tool-start":
+    case "tool-end": {
+      const { id, name, input, output, error, durationMs } = event
+      const activity = tools?.[name]?.activity ?? { kind: "tool" as const }
+      const title = event.title?.trim() && event.title !== "MCP tool call" ? event.title : options.toolTitles.get(id) ?? tools?.[name]?.title
+      const details = { activity, id, name, input, title: title?.trim() ? title : undefined }
+      if (event.type === "tool-start") {
+        if (title) options.toolTitles.set(id, title)
+        return [{ ...details, type: "tool-call" }]
+      }
+      options.toolTitles.delete(id)
+      return [{ ...details, type: "tool-result", output, error, durationMs }]
     }
-    case "item.completed": {
-      const details = providerToolDetails(event)
-      return isProviderToolItem(event.itemId, event.payload.itemType)
-        ? [{
-            activity: providerToolActivity(event, tools),
-            ...details,
-            id: event.itemId,
-            name: providerToolName(event) || event.payload.title || event.payload.itemType,
-            title: providerToolTitle(event, tools, details.title, options.toolTitles),
-            type: "tool-result",
-          }]
-        : event.payload.itemType === "error" && event.payload.detail
-          ? [{ error: event.payload.detail, type: "error" }]
-          : [providerDataEvent(event)]
-    }
-    case "request.opened":
-      return event.requestId ? [{ id: event.requestId, input: event.payload.args, name: event.payload.requestType, reason: event.payload.detail, type: "approval-request" }] : [providerDataEvent(event)]
-    case "request.resolved":
-      return event.requestId ? [{ approved: event.payload.decision === "accept" || event.payload.decision === "acceptForSession", id: event.requestId, reason: event.payload.decision, type: "approval-decision" }] : [providerDataEvent(event)]
-    case "user-input.requested":
-      return event.requestId ? [{ data: { questions: event.payload.questions, requestId: event.requestId, status: "requested" }, type: "data-agent-input" }] : [providerDataEvent(event)]
-    case "user-input.resolved":
-      return event.requestId ? [{ data: { answers: event.payload.answers, requestId: event.requestId, status: "resolved" }, type: "data-agent-input" }] : [providerDataEvent(event)]
-    case "thread.token-usage.updated":
+    case "approval":
+      return [{ id: event.id, input: event.input, name: event.name, reason: event.reason, type: "approval-request" }]
+    case "decision":
+      return [{ approved: event.approved, id: event.id, reason: event.reason, type: "approval-decision" }]
+    case "input":
+      return [{ data: { questions: event.questions, requestId: event.id, status: "requested" }, type: "data-agent-input" }]
+    case "answered":
+      return [{ data: { answers: event.answers, requestId: event.id, status: "resolved" }, type: "data-agent-input" }]
+    case "usage":
       return [usageEvent(event, options)]
-    case "runtime.error":
-      return [{ error: event.payload.message, type: "error" }]
-    case "runtime.warning":
-    case "config.warning":
-    case "deprecation.notice":
-      return [{ error: "message" in event.payload ? event.payload.message : event.payload.summary, recoverable: true, type: "error" }]
-    case "thread.realtime.error":
-      return [{ error: event.payload.message, recoverable: true, type: "error" }]
-    case "session.exited":
-      return event.payload.exitKind === "error" ? [{ error: event.payload.reason || "Provider session exited.", recoverable: event.payload.recoverable, type: "error" }] : [providerDataEvent(event)]
-    case "turn.completed":
-      const error = event.payload.errorMessage || (event.payload.state === "completed" ? undefined : `Provider turn ${event.payload.state}.`)
-      const completedUsage = terminalUsageEvent(event, options)
-      const completedEvents: StreamEvent[] = error
-        ? [{ error, type: "error" }]
-        : [{ reason: event.payload.stopReason || event.payload.state, type: "finish" }]
-      return completedUsage ? [completedUsage, ...completedEvents] : completedEvents
-    case "turn.aborted":
-      const abortedUsage = terminalUsageEvent(event, options)
-      const abortedEvents: StreamEvent[] = [{ error: `Provider turn aborted${event.payload.reason ? `: ${event.payload.reason}` : "."}`, type: "error" }]
-      return abortedUsage ? [abortedUsage, ...abortedEvents] : abortedEvents
-    case "turn.plan.updated":
-      return [{ data: event.payload, id: event.turnId ? `plan:${event.turnId}` : undefined, type: "data-agent-plan" }]
-    case "turn.diff.updated":
-      return [{ data: event.payload, id: event.turnId ? `change:${event.turnId}` : undefined, type: "data-agent-diff" }]
-    case "item.updated":
-    case "tool.progress":
-    case "tool.summary":
-    case "task.started":
-    case "task.progress":
-    case "task.updated":
-    case "task.completed":
-      return [providerDataEvent(event)]
-    default:
-      return [providerDataEvent(event)]
+    case "failure":
+      return [{ error: event.message, type: "error" }]
+    case "warning":
+      return [{ error: event.message, recoverable: true, type: "error" }]
+    case "exit":
+      return event.failed ? [{ error: event.reason || "Provider session exited.", recoverable: event.recoverable, type: "error" }]
+        : [{ data: { kind: "session.exited", value: event.value }, id: event.id, type: "data-agent-event" }]
+    case "terminal": {
+      const usage = terminalUsageEvent(event, options)
+      const result: StreamEvent = event.outcome === "completed"
+        ? { reason: event.reason || "completed", type: "finish" }
+        : { error: event.outcome === "aborted" ? `Provider turn aborted${event.reason ? `: ${event.reason}` : "."}` : event.reason || "Provider turn failed.", type: "error" }
+      return usage ? [usage, result] : [result]
+    }
+    case "plan":
+      return [{ data: event.value, id: event.id ? `plan:${event.id}` : undefined, type: "data-agent-plan" }]
+    case "diff":
+      return [{ data: event.value, id: event.id ? `change:${event.id}` : undefined, type: "data-agent-diff" }]
+    case "task":
+    case "data":
+      return [{ data: { kind: event.kind, value: event.value }, id: event.id, type: "data-agent-event" }]
   }
-}
-
-function isTerminalEvent(event: ProviderRuntimeEvent, turnId: TurnId): boolean {
-  return event.turnId === turnId && (event.type === "turn.completed" || event.type === "turn.aborted")
 }
 
 function assertProviderSandboxInvocation<CALL_OPTIONS, TRuntimeConfig extends AgentRuntimeConfig>(
@@ -2701,8 +2451,7 @@ async function* runProvider<
   const sessionKey = sessionId
     ? JSON.stringify([context.runtime.run?.origin || "unknown", context.invoker.kind, context.invoker.id, sessionId])
     : undefined
-  // SAFETY: The provider runtime accepts the transport thread ID or a generated non-empty UUID.
-  const threadId = (transportSessionId || crypto.randomUUID()) as ThreadId
+  const threadId = transportSessionId || crypto.randomUUID()
   const auxiliary = isAuxiliaryAgentAdapterContext(context)
   const preservesProviderSession = !auxiliary && !options.sandbox && !chatgptExpiry && !emulated && !(options.gateway && agentDriverGatewayReplacesHome(options.provider)) && (options.provider !== "codex"
     || options.credentials === undefined
@@ -2773,11 +2522,9 @@ async function* runProvider<
   let unregister: (() => void) | undefined
   try {
     const started = await startProviderDriver(state, { auxiliary, capabilityApprovalIds, capabilityApprovals, chatgptExpiry, context, emitToolEvent, emulated, keyAttempt, options, resumeInstructions: memoryResumeState?.instructions, sessionLog, threadId })
-    const { attachmentReport, attachments, events, gateway, prompt, resumed, runtime, turnInstructions } = started
-    let { nextEvent } = started
-    const activeRuntime = runtime
+    const { attachmentReport, attachments, gateway, prompt, resumed, session, turnInstructions } = started
     const invocationId = ownedAgentInvocationControlId(context.runtime)
-    let activeTurnId: string | undefined
+    let activeTurn: Turn | undefined
     let drainingSteering = false
     const pendingSteering = new Set<Promise<void>>()
     if (invocationId && !isAuxiliaryAgentAdapterContext(context)) {
@@ -2787,16 +2534,13 @@ async function* runProvider<
             const steering = agentSteeringInput(input)
             if ("issue" in steering) return { outcome: "unsupported", reason: steering.issue }
             const text = steering.text
-            if (!acceptingSteering || drainingSteering || !activeTurnId) return "unsupported"
+            if (!acceptingSteering || drainingSteering || !activeTurn || !session.capabilities.steer) return "unsupported"
             let finishSteering!: () => void
             const pending = new Promise<void>((resolve) => { finishSteering = resolve })
             pendingSteering.add(pending)
             try {
-              const steered = await activeRuntime.sendTurn({ threadId, input: text })
-              if (steered.turnId !== activeTurnId) {
-                await activeRuntime.interruptTurn(threadId, steered.turnId).catch(() => undefined)
-                return "unsupported"
-              }
+              const result = await activeTurn.steer(text)
+              if (result !== "accepted") return result
               if (!acceptingSteering) return "unavailable"
               const id = crypto.randomUUID()
               emitToolEvent({ type: "data-agent-event", id, data: { kind: "input.message", value: { message: text, mode: "steer" } } })
@@ -2811,33 +2555,31 @@ async function* runProvider<
           if (inputOptions.mode !== "respond") return "unsupported"
           try {
             const messages = input.messages || (typeof input.message === "object" ? [input.message] : Array.isArray(input.prompt) ? input.prompt : [])
-            return await respondToInput(activeRuntime, threadId, messages, capabilityApprovals, capabilityApprovalIds) ? "accepted" : "unsupported"
+            return activeTurn && await respondToInput(activeTurn, messages, capabilityApprovals, capabilityApprovalIds) ? "accepted" : "unsupported"
           }
           catch {
             return "unavailable"
           }
         },
-        get support() { return { respond: true, steer: activeTurnId !== undefined && acceptingSteering && !drainingSteering } },
+        get support() { return { respond: true, steer: session.capabilities.steer && activeTurn !== undefined && acceptingSteering && !drainingSteering } },
       })
     }
     const turn = await waitForProviderOperation(
-      runtime.sendTurn({ attachments, input: turnInstructions ? `${turnInstructions}\n\n${prompt}` : prompt, threadId }),
+      session.start({ attachments, text: turnInstructions ? `${turnInstructions}\n\n${prompt}` : prompt }),
       effectiveSignal,
-      lateTurn => finalizeDeferredRuntime(state, threadId, lateTurn.turnId),
+      lateTurn => finalizeDeferredRuntime(state, lateTurn),
       cleanup => deferRuntimeCleanup(state, cleanup),
-      () => finalizeDeferredRuntime(state, threadId),
+      () => finalizeDeferredRuntime(state),
     )
-    activeTurnId = turn.turnId
-    if (turn.resumeCursor !== undefined) state.pendingResumeCursor = turn.resumeCursor
+    activeTurn = turn
     let rejectAbort: ((reason: unknown) => void) | undefined
     const aborted = new Promise<never>((_resolve, reject) => {
       rejectAbort = reject
     })
     abort = () => {
-      void activeRuntime.interruptTurn(threadId, turn.turnId).catch(() => undefined)
+      void turn.interrupt().catch(() => undefined)
       rejectAbort?.(effectiveSignal?.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError"))
     }
-    const messagePhases = new Map<string, "commentary" | "final">()
     const toolTitles = new Map<string, string>()
     const usageAccumulator: ProviderInvocationUsageAccumulator = {
       cachedInputTokens: 0,
@@ -2860,6 +2602,8 @@ async function* runProvider<
       run: context.runtime.run,
       runtime: context.runtime,
     }, attachmentReport), aborted])
+    const events = turn.events[Symbol.asyncIterator]()
+    let nextEvent = events.next()
     for (;;) {
       if (pendingToolEvents.length) {
         yield pendingToolEvents.shift()!
@@ -2875,25 +2619,19 @@ async function* runProvider<
         continue
       }
       const current = raced.provider
-      if (!current.done && state.eventLog) await state.eventLog.appendFile(`${JSON.stringify(current.value)}\n`)
       if (current.done) throw agentDiagnostics.AGENT_R0719({ message: "[vitehub] Provider Agent Driver event stream ended before the turn completed." })
-      if (current.value.threadId && current.value.threadId !== threadId) {
-        nextEvent = events.next()
-        continue
+      if (state.eventLog) {
+        const { observedPartition, partitionComplete, identityAmbiguous, inputTokens, outputTokens, cachedInputTokens, reasoningOutputTokens } = usageAccumulator
+        const tokenUsage = current.value.type === "terminal" && observedPartition && partitionComplete && !identityAmbiguous
+          ? { inputTokens, outputTokens, cachedInputTokens, reasoningTokens: reasoningOutputTokens }
+          : undefined
+        const line = { ...current.value, turnId: turn.id, tokenUsage, createdAt: new Date().toISOString() }
+        await state.eventLog.appendFile(`${JSON.stringify(line)}\n`)
       }
-      if (current.value.turnId && current.value.turnId !== turn.turnId) {
-        nextEvent = events.next()
-        continue
+      if ((!invocationId || isAuxiliaryAgentAdapterContext(context)) && current.value.type === "approval") {
+        await turn.respond(current.value.id, { approved: false })
       }
-      if ((!invocationId || isAuxiliaryAgentAdapterContext(context)) && current.value.type === "request.opened" && current.value.requestId) {
-        // SAFETY: A request.opened event always carries the provider approval request identifier expected by respondToRequest.
-        await activeRuntime.respondToRequest(threadId, current.value.requestId as never, "decline")
-      }
-      if (current.value.type === "item.started" && current.value.itemId) {
-        const phase = providerMessagePhase(current.value)
-        if (phase) messagePhases.set(current.value.itemId, phase)
-      }
-      const normalized = providerEvent(current.value, context.tools, messagePhases, {
+      const normalized = providerEvent(current.value, context.tools, {
         accumulator: usageAccumulator,
         model: options.model,
         provider: options.provider,
@@ -2903,7 +2641,9 @@ async function* runProvider<
       }).map(event => event.type === "usage" && gateway?.keyLabel
         ? { ...event, usageRecord: { ...event.usageRecord, credentialSource: { label: gateway.keyLabel, source: "explicit" } } }
         : event)
-      if (current.value.type === "item.completed" && current.value.itemId) messagePhases.delete(current.value.itemId)
+      if (!auxiliary) for (const event of normalized) {
+        if (event.type === "usage") rememberProviderUsage(context.context, event.usageRecord)
+      }
       const failure = normalized.find(event => event.type === "error" && !event.recoverable)
       if (failure?.type === "error") {
         state.caught = chatgptExpiry ? chatgptProviderError(JSON.stringify(current.value), isChatGPTGateway(options.gateway) ? options.gateway.connection : undefined) ?? agentDiagnostics.AGENT_R1023() : agentDiagnostics.AGENT_R0726({ message: failure.error })
@@ -2913,15 +2653,15 @@ async function* runProvider<
           recentProviderQuotaFailures.set(state.codexCredentialHome.scope, { message: failure.error, expiresAt: Date.now() + 30_000 })
         }
       }
-      if (current.value.type === "session.exited") {
-        const { exitKind, reason } = current.value.payload
-        const cause = exitKind === "error" && reason ? agentDiagnostics.AGENT_R0726({ message: reason }) : undefined
+      if (current.value.type === "exit") {
+        const { failed, reason } = current.value
+        const cause = failed && reason ? agentDiagnostics.AGENT_R0726({ message: reason }) : undefined
         state.caught = agentDiagnostics.AGENT_R0721({ cause, message: `[vitehub] Provider Agent Driver session exited before the turn completed${reason ? `: ${reason}` : "."}` })
       }
-      if (current.value.turnId === turn.turnId && current.value.type === "turn.aborted") {
+      if (current.value.type === "terminal" && current.value.outcome === "aborted") {
         state.caught = effectiveSignal?.aborted
           ? effectiveSignal.reason ?? new DOMException("[vitehub] Provider Agent Driver invocation aborted.", "AbortError")
-          : agentDiagnostics.AGENT_R0722({ message: `[vitehub] Provider Agent Driver turn aborted${current.value.payload.reason ? `: ${current.value.payload.reason}` : "."}` })
+          : agentDiagnostics.AGENT_R0722({ message: `[vitehub] Provider Agent Driver turn aborted${current.value.reason ? `: ${current.value.reason}` : "."}` })
         if (effectiveSignal?.aborted) {
           for (const event of normalized) {
             if (event.type === "usage") yield event
@@ -2929,9 +2669,10 @@ async function* runProvider<
           throw state.caught
         }
       }
-      if (isTerminalEvent(current.value, turn.turnId) && !state.caught) state.completed = true
       while (pendingToolEvents.length) yield pendingToolEvents.shift()!
-      if (isTerminalEvent(current.value, turn.turnId) && !state.caught) {
+      if (current.value.type === "terminal" && !state.caught) {
+        state.completed = true
+        state.pendingResumeCursor = session.cursor
         drainingSteering = true
         let timeout: ReturnType<typeof setTimeout> | undefined
         try {
@@ -2953,7 +2694,7 @@ async function* runProvider<
       if (chatgptExpiry && state.caught) throw state.caught
       for (const event of normalized) yield event
       if (state.caught) throw state.caught
-      if (isTerminalEvent(current.value, turn.turnId)) break
+      if (current.value.type === "terminal") break
       nextEvent = events.next()
     }
   }
@@ -3007,7 +2748,7 @@ async function startProviderDriver<
   options: ProviderAgentAdapterOptions<TRuntimeConfig, CALL_OPTIONS>
   resumeInstructions: string | undefined
   sessionLog: ProviderSessionLog | undefined
-  threadId: ThreadId
+  threadId: string
 }) {
   const { auxiliary, capabilityApprovalIds, capabilityApprovals, chatgptExpiry, context, emitToolEvent, emulated, keyAttempt, options, sessionLog, threadId } = input
   const isolated = options.provider === "codex" && options.isolated
@@ -3192,21 +2933,14 @@ async function startProviderDriver<
     throw agentDiagnostics.AGENT_R0713({ message: "[vitehub] driver.credentials owns CODEX_HOME and cannot be combined with resolved driver.env.CODEX_HOME." })
   }
   if ((options.reasoningEffort !== undefined || options.reasoningSummary !== undefined)
-    && providerEnvironmentOverrides?.T3CODE_CODEX_LAUNCH_ARGS !== undefined) {
-    throw agentDiagnostics.AGENT_R0714({ message: "[vitehub] Codex reasoning options cannot be combined with resolved driver.env.T3CODE_CODEX_LAUNCH_ARGS." })
+    && providerEnvironmentOverrides?.[codexLaunchArgsEnv] !== undefined) {
+    throw agentDiagnostics.AGENT_R0714({ message: "[vitehub] Codex reasoning options cannot be combined with resolved driver.env.VITEHUB_CODEX_LAUNCH_ARGS." })
   }
   if (options.sessionStorePath !== undefined && (typeof options.sessionStorePath !== "string" || !options.sessionStorePath.trim())) {
     throw agentDiagnostics.AGENT_R0715({ message: "[vitehub] driver.sessionStorePath must be a non-empty string." })
   }
   state.sessionStore = options.sessionStorePath && preservesProviderSession && sessionKey
-    ? partitionProviderSessionStore(
-        await waitForProviderOperation(
-          providerSessionStore(options.sessionStorePath, createSqliteProviderRuntimeSessionStore),
-          effectiveSignal,
-        ),
-        sessionKey,
-        options.provider,
-      )
+    ? await waitForProviderOperation(openProviderSessionStore(options.sessionStorePath, sessionKey, options.provider), effectiveSignal)
     : undefined
   const durableResumeState = state.sessionStore
     ? await waitForProviderOperation(
@@ -3247,13 +2981,14 @@ async function startProviderDriver<
       ? { PATH: `${[capabilityEnvironment?.PATH, ...toolchainPath].filter(Boolean).join(delimiter)}${delimiter}${providerEnvironmentOverrides?.PATH || process.env.PATH || ""}` }
       : {}),
   })
-  if (options.provider === "antigravity" && gateway?.home && options.launch === undefined) preserveAntigravityInstallPath(state.providerRuntimeEnvironment)
+  if (options.provider === "antigravity" && options.launch === undefined) preserveAntigravityInstallPath(state.providerRuntimeEnvironment)
   if (emulatedCodexHome) state.providerRuntimeEnvironment.CODEX_HOME = emulatedCodexHome
-  const nativeUnattendedTools = options.provider === "codex" && options.permissions === "allow-edits-unattended" && Object.keys(context.tools || {}).length > 0
-  const providerAgentTools = context.tools ? withAgentToolExecutionBudget(context.tools, context.executionBudget) : context.tools
+  const providerAgentTools = withAgentToolExecutionBudget(context.tools ?? {}, context.executionBudget)
+  const toolNames = Object.keys(providerAgentTools)
+  const nativeUnattendedTools = options.provider === "codex" && options.permissions === "allow-edits-unattended" && toolNames.length > 0
   if (nativeUnattendedTools) {
     state.toolServer = await waitForProviderOperation(
-      startToolServer(providerAgentTools!, effectiveSignal, emitToolEvent, capabilityApprovals, capabilityApprovalIds),
+      startToolServer(providerAgentTools, effectiveSignal, emitToolEvent, capabilityApprovals, capabilityApprovalIds),
       effectiveSignal,
       lateToolServer => lateToolServer.close(),
       cleanup => observeLateCleanup(state, cleanup),
@@ -3286,7 +3021,7 @@ async function startProviderDriver<
       "VITEHUB_BROWSER_ACTIVE",
       ...(state.codexCredentialHome || emulatedCodexHome || isolatedCodexHome ? ["CODEX_HOME"] : []),
       ...(isolatedHome ? ["HOME"] : []),
-      ...(Object.keys(context.tools || {}).length ? ["VITEHUB_MCP_BEARER_TOKEN"] : []),
+      ...(toolNames.length ? ["VITEHUB_MCP_BEARER_TOKEN"] : []),
       ...Object.keys(gateway?.environment || {}),
     ])
     state.providerLaunchSecretEnvironmentKeys = providerSecretEnvironmentKeys(providerEnvironmentOverrides, requiredEnvironment)
@@ -3356,7 +3091,7 @@ async function startProviderDriver<
   const generatedCodexInstructionsArg = instructions === undefined
     ? undefined
     : codexDeveloperInstructionsArg(instructions)
-  const hasCallerDeveloperInstructions = [options.providerSettings?.launchArgs, state.providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS]
+  const hasCallerDeveloperInstructions = [options.providerSettings?.launchArgs, state.providerRuntimeEnvironment[codexLaunchArgsEnv]]
     .some(args => typeof args === "string" && args.includes("developer_instructions")
       && !(auxiliary && args.includes(generatedCodexInstructionsArg ?? "\u0000")))
   const codexDeveloperInstructions = options.provider === "codex"
@@ -3365,7 +3100,7 @@ async function startProviderDriver<
     && materializeInstructions
     && !preserveNativeInstructions
     && Buffer.byteLength(instructions) <= codexDeveloperInstructionsMaxBytes
-    && (auxiliary || state.providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS === undefined)
+    && (auxiliary || state.providerRuntimeEnvironment[codexLaunchArgsEnv] === undefined)
     && !hasCallerDeveloperInstructions
     ? instructions
     : undefined
@@ -3373,7 +3108,7 @@ async function startProviderDriver<
   if (options.provider === "codex") {
     const fallbackInstructions = effectiveCodexInstructions ?? await readFile(join(state.providerCwd, "AGENTS.md"), "utf8").catch(() => "")
     let digestInput = codexDeveloperInstructions === undefined
-      ? JSON.stringify([fallbackInstructions, options.providerSettings?.launchArgs, state.providerRuntimeEnvironment?.T3CODE_CODEX_LAUNCH_ARGS])
+      ? JSON.stringify([fallbackInstructions, options.providerSettings?.launchArgs, state.providerRuntimeEnvironment?.[codexLaunchArgsEnv]])
       : codexDeveloperInstructions
     if (unmergedInstructions.has("AGENTS.md")) {
       const nativeInstructions = await Promise.all(["AGENTS.md", "AGENTS.override.md"].map(name =>
@@ -3477,7 +3212,7 @@ async function startProviderDriver<
     if (claudeSandboxPromptFile) claudePromptFile = posix.join(state.providerSandbox.home, claudeSandboxPromptFile)
     const explicitEnvironment = Object.keys(providerEnvironmentOverrides || {})
     const preparedEnvironment = { ...state.providerRuntimeEnvironment }
-    state.providerLaunchSecretEnvironmentKeys = providerSecretEnvironmentKeys(providerEnvironmentOverrides, Object.keys(context.tools || {}).length ? ["VITEHUB_MCP_BEARER_TOKEN"] : [])
+    state.providerLaunchSecretEnvironmentKeys = providerSecretEnvironmentKeys(providerEnvironmentOverrides, toolNames.length ? ["VITEHUB_MCP_BEARER_TOKEN"] : [])
     state.providerLaunchDiagnosticPath = join(launchRoot, "sandbox-diagnostic.json")
     state.providerSandboxRelay = await startProviderSandboxRelay({
       sandbox: state.providerSandbox,
@@ -3491,7 +3226,7 @@ async function startProviderDriver<
     })
     providerLauncher = state.providerSandboxRelay.launcher
   }
-  const environmentLaunchArgs = state.providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS
+  const environmentLaunchArgs = state.providerRuntimeEnvironment[codexLaunchArgsEnv]
   const composeEnvironmentLaunchArgs = options.provider === "codex" && (auxiliary || emulated)
   const overrideLaunchArgs = isolated && !composeEnvironmentLaunchArgs && environmentLaunchArgs?.trim() ? environmentLaunchArgs : undefined
   const generatedLaunchArgs = options.provider === "codex" ? codexLaunchArgs(options) : undefined
@@ -3517,7 +3252,7 @@ async function startProviderDriver<
         ...(state.toolServer ? [`-c 'mcp_servers.vitehub-invocation.url=${JSON.stringify(state.toolServer.mcp.endpoint)}'`] : []),
         '-c \'mcp_servers.vitehub-invocation.bearer_token_env_var="VITEHUB_MCP_BEARER_TOKEN"\'',
         '-c \'shell_environment_policy.set.VITEHUB_MCP_BEARER_TOKEN=""\'',
-        `-c '${(`mcp_servers.vitehub-invocation.tools={${Object.keys(context.tools ?? {}).map(name => `${JSON.stringify(name)}={approval_mode="approve"}`).join(",")}}`).replaceAll("'", "'\\''")}'`,
+        `-c '${(`mcp_servers.vitehub-invocation.tools={${toolNames.map(name => `${JSON.stringify(name)}={approval_mode="approve"}`).join(",")}}`).replaceAll("'", "'\\''")}'`,
       ]
       : []),
     ...(options.provider === "codex" && (options.launch !== undefined || capabilityEnvironment?.PATH || toolchainPath.length || providerEnvironmentOverrides?.PATH)
@@ -3533,7 +3268,7 @@ async function startProviderDriver<
     throw agentDiagnostics.AGENT_R0924({ message: "[vitehub] Claude launchArgs cannot include --append-system-prompt-file when instructions are materialized. Compose the caller prompt file contents into driver.instructions and remove the flag." })
   }
   if (environmentLaunchArgs !== undefined && (isolated || composeEnvironmentLaunchArgs) && launchArgs !== undefined) {
-    state.providerRuntimeEnvironment.T3CODE_CODEX_LAUNCH_ARGS = launchArgs
+    state.providerRuntimeEnvironment[codexLaunchArgsEnv] = launchArgs
   }
   const settings = Object.fromEntries(Object.entries({
     ...options.providerSettings,
@@ -3544,45 +3279,8 @@ async function startProviderDriver<
     ...(emulatedCodexHome ? { homePath: emulatedCodexHome, shadowHomePath: undefined } : {}),
     ...(launchArgs === undefined ? {} : { launchArgs }),
   }).filter(([, value]) => value !== undefined))
-  const runtimeSettings = providerRuntimeSettings(options.provider, options.agentId, withAgentDriverGatewayModel(options.provider, gateway, options.model, settings))
+  const runtimeSettings = providerRuntimeSettings(options.provider, options.agentId, settings)
   const eventLogRoot = temporaryRoot?.root ?? launchRoot
-  const runtimeOptions: Parameters<typeof createProviderRuntime>[0] = {
-    cwd: state.providerCwd,
-    environment: state.providerRuntimeEnvironment,
-    provider: providerHarnessProfiles[options.provider].runtimeKind,
-    ...(state.sessionStore ? { sessionStore: state.sessionStore.runtime } : {}),
-    ...(Object.keys(runtimeSettings).length ? { settings: runtimeSettings } : {}),
-  }
-  state.runtime = await waitForProviderOperation(
-    createProviderRuntime(runtimeOptions),
-    effectiveSignal,
-    async lateRuntime => {
-      try {
-        await lateRuntime.close()
-      }
-      catch (error) {
-        state.deferredRuntimeFailure = codexRuntimeCleanupFailure(error)
-        throw error
-      }
-      finally {
-        await finalizeLateRuntimeCreation(state)
-      }
-    },
-    cleanup => deferRuntimeCleanup(state, cleanup),
-    () => finalizeLateRuntimeCreation(state),
-  )
-  effectiveSignal?.throwIfAborted()
-  if (!state.toolServer && Object.keys(context.tools || {}).length) {
-    state.toolServer = await waitForProviderOperation(
-      startToolServer(providerAgentTools!, effectiveSignal, emitToolEvent, capabilityApprovals, capabilityApprovalIds),
-      effectiveSignal,
-      lateToolServer => lateToolServer.close(),
-      cleanup => observeLateCleanup(state, cleanup),
-    )
-  }
-  const events = state.runtime.events[Symbol.asyncIterator]()
-  let nextEvent = events.next()
-  effectiveSignal?.throwIfAborted()
   const permissions = options.permissions ?? defaultAgentProviderPermissions
   const sandboxPolicy = options.provider === "codex" && (permissions === "allow-edits" || permissions === "allow-edits-unattended")
     ? await codexWorkspaceWritePolicy(options.workspaceWrite, state.providerSandbox
@@ -3590,21 +3288,44 @@ async function startProviderDriver<
       : { environment: state.providerRuntimeEnvironment })
     : undefined
   effectiveSignal?.throwIfAborted()
-  const session = await waitForProviderOperation(state.runtime.startSession({
+  const session = await waitForProviderOperation(driverHarness(options.provider).open({
+    environment: state.providerRuntimeEnvironment,
+    settings: runtimeSettings,
+    signal: effectiveSignal,
+    onConnect(runtime) { state.runtime = runtime },
     cwd: state.providerCwd,
-    mcp: state.chatgptTransport ? chatgptSessionConfiguration(state.chatgptTransport.key, state.toolServer ? {
-      url: state.toolServer.mcp.endpoint,
-      http_headers: { Authorization: state.toolServer.mcp.authorizationHeader },
-      ...(nativeUnattendedTools ? { tools: Object.fromEntries(Object.keys(context.tools ?? {}).map(name => [name, { approval_mode: "approve" as const }])) } : {}),
-    } : undefined) : nativeUnattendedTools ? undefined : state.toolServer?.mcp,
+    async mcp() {
+      if (!state.toolServer && toolNames.length) {
+        state.toolServer = await waitForProviderOperation(
+          startToolServer(providerAgentTools, effectiveSignal, emitToolEvent, capabilityApprovals, capabilityApprovalIds),
+          effectiveSignal,
+          lateToolServer => lateToolServer.close(),
+          cleanup => observeLateCleanup(state, cleanup),
+        )
+      }
+      effectiveSignal?.throwIfAborted()
+      if (state.chatgptTransport) {
+        return chatgptSessionConfiguration(state.chatgptTransport.key, state.toolServer ? {
+          url: state.toolServer.mcp.endpoint,
+          http_headers: { Authorization: state.toolServer.mcp.authorizationHeader },
+          ...(nativeUnattendedTools ? { tools: Object.fromEntries(toolNames.map(name => [name, { approval_mode: "approve" as const }])) } : {}),
+        } : undefined)
+      }
+      if (nativeUnattendedTools || !state.toolServer) return
+      return {
+        name: "vitehub-invocation",
+        ...state.toolServer.mcp,
+        ...(options.provider === "claude-code" ? { preapprovedTools: toolNames } : {}),
+      }
+    },
     model: agentDriverSessionModel(gateway, options.model),
-    resumeCursor,
+    cursor: resumeCursor,
     runtimeMode: providerRuntimeMode[permissions],
     ...(providerSkillDirectory && providerHarnessProfile(options.provider).skills?.extra.kind === "skill-root" ? { skillRoots: [providerSkillDirectory] } : {}),
     ...(permissions === "allow-edits-unattended" ? { approvalPolicy: "never" as const } : {}),
     ...(sandboxPolicy ? { sandboxPolicy } : {}),
     threadId,
-  }), effectiveSignal, session => finalizeDeferredRuntime(state, session.threadId), cleanup => deferRuntimeCleanup(state, cleanup), () => finalizeDeferredRuntime(state))
+  }), effectiveSignal, () => finalizeDeferredRuntime(state), cleanup => deferRuntimeCleanup(state, cleanup), () => finalizeDeferredRuntime(state))
   const eventLogPath = sessionLog ? await sessionLog.path : eventLogRoot && join(eventLogRoot, providerEventLogFile)
   if (eventLogPath) {
     await mkdir(dirname(eventLogPath), { mode: 0o700, recursive: true })
@@ -3612,7 +3333,8 @@ async function startProviderDriver<
     if (!sessionLog?.wroteMetadata) {
       await state.eventLog.appendFile(`${JSON.stringify({
         type: "meta",
-        kind: runtimeOptions.provider,
+        kind: providerHarnessProfiles[options.provider].runtimeKind,
+        agentId: providerHarnessProfiles[options.provider].agentId ?? options.agentId,
         cwd: session.cwd ?? state.providerCwd,
         model: session.model,
         threadId,
@@ -3621,12 +3343,8 @@ async function startProviderDriver<
       if (sessionLog) sessionLog.wroteMetadata = true
     }
   }
-  if (session.resumeCursor !== undefined) state.pendingResumeCursor = session.resumeCursor
-  const requestedNativeThreadId = providerNativeThreadId(resumeCursor)
-  const startedNativeThreadId = providerNativeThreadId(session.resumeCursor)
-31
-  const resumeFailed = requestedNativeThreadId !== undefined && requestedNativeThreadId !== startedNativeThreadId
-  const resumed = resumeCursor !== undefined && !resumeFailed
+  const resumed = session.resumed
+  const resumeFailed = resumeCursor !== undefined && !resumed
   if (resumeFailed) {
     await traceAgentEvent({
       context: context.context,
@@ -3638,25 +3356,25 @@ async function startProviderDriver<
     }, {
       attributes: {
         "gen_ai.provider.name": options.provider,
-        "vitehub.provider.requested_thread.id": requestedNativeThreadId,
-        "vitehub.provider.started_thread.id": startedNativeThreadId,
+        "vitehub.provider.requested_thread.id": providerNativeThreadId(resumeCursor),
+        "vitehub.provider.started_thread.id": providerNativeThreadId(session.cursor),
       },
       name: "agent.provider.session.resume-failed",
       type: "run",
     })
   }
   const { attachments, report: attachmentReport } = await waitForProviderOperation(
-    prepareAttachments(state.runtime, context, threadId, options.execution?.attachments?.maxBytes ?? defaultProviderAttachmentMaxBytes, resumed, !options.sandbox, options.provider),
+    prepareAttachments(session, context, threadId, options.execution?.attachments?.maxBytes ?? defaultProviderAttachmentMaxBytes, resumed, !options.sandbox, options.provider),
     effectiveSignal,
-    () => finalizeDeferredRuntime(state, threadId),
+    () => finalizeDeferredRuntime(state),
     cleanup => deferRuntimeCleanup(state, cleanup),
-    () => finalizeDeferredRuntime(state, threadId),
+    () => finalizeDeferredRuntime(state),
   )
   const replayAttachments = (!preservesProviderSession || resumeFailed) && context.messages.length > 1
   const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? "Inspect the attached image." : undefined)
   if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or image attachment." })
   effectiveSignal?.throwIfAborted()
-  return { attachmentReport, attachments, events, gateway, nextEvent, prompt, resumed, runtime: state.runtime, turnInstructions }
+  return { attachmentReport, attachments, gateway, prompt, resumed, session, turnInstructions }
 }
 
 function shellArgTokens(input: string): string[] {

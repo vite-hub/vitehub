@@ -2,7 +2,6 @@
 import releases from "#vitehub-releases";
 import { CopyButton } from "@vite-hub/ui";
 import { buildReleasesQuery, filterRelease, formatReleaseDate, parseReleasesQuery } from "~/utils/releases-filter";
-import type { ReleaseBreakingEntry } from "#vitehub-releases";
 
 useSeoMeta({
   title: "Releases",
@@ -21,13 +20,7 @@ const availablePrimitives = computed(() => {
   return [...set].sort();
 });
 
-const primitiveItems = computed(() =>
-  availablePrimitives.value.map(primitive => ({
-    label: primitive,
-    value: primitive,
-  })),
-);
-
+const primitiveFilter = useTemplateRef("primitiveFilter");
 const initial = parseReleasesQuery(route.query, availablePrimitives.value);
 const selectedPrimitives = ref<string[]>(initial.primitives);
 const breakingOnly = ref<boolean>(initial.breakingOnly);
@@ -65,22 +58,16 @@ watch([selectedPrimitives, breakingOnly], ([primitives, breaking]) => {
 function clearFilters() {
   selectedPrimitives.value = [];
   breakingOnly.value = false;
+  primitiveFilter.value?.triggerRef?.focus();
 }
 
 function removePrimitive(primitive: string) {
   selectedPrimitives.value = selectedPrimitives.value.filter(item => item !== primitive);
+  primitiveFilter.value?.triggerRef?.focus();
 }
 
-function actionLabel(action: ReleaseBreakingEntry["action"]): string {
-  if (action === "codemod") return "Codemod";
-  if (action === "manual") return "Manual";
-  return "No action";
-}
-
-function actionColor(action: ReleaseBreakingEntry["action"]): "info" | "warning" | "neutral" {
-  if (action === "codemod") return "info";
-  if (action === "manual") return "warning";
-  return "neutral";
+function formatChangeCount(count: number, breaking: boolean): string {
+  return `${count} ${breaking ? "breaking " : ""}${count === 1 ? "change" : "changes"}`;
 }
 
 function releaseTagUrl(version: string): string {
@@ -100,36 +87,26 @@ const sectionMeta = [
 </script>
 
 <template>
-  <main class="mx-auto w-full max-w-4xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
-    <header class="flex flex-wrap items-center justify-between gap-3">
+  <div class="mx-auto w-full max-w-4xl px-4 pt-6 pb-10 sm:px-6 sm:pt-10 sm:pb-14 lg:px-8">
+    <header class="flex items-center justify-between gap-3">
       <h1 class="text-3xl font-semibold tracking-tight text-highlighted sm:text-4xl">
         Releases
       </h1>
-      <p class="text-sm text-muted">Explore a release or pick the primitives you use.</p>
+      <UButton v-if="hasActiveFilters && filteredReleases.length" variant="ghost" label="Clear filters" @click="clearFilters" />
     </header>
 
-    <section aria-label="Release filters" class="mt-5 space-y-3">
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div class="min-w-0 flex-1">
-          <USelectMenu
-            v-model="selectedPrimitives"
-            :items="primitiveItems"
-            multiple
-            value-key="value"
-            placeholder="Filter by primitive..."
-            aria-label="Filter releases by primitive"
-            class="w-full"
-          />
-        </div>
-        <div class="flex shrink-0 items-center justify-between gap-4 sm:justify-end">
-          <USwitch v-model="breakingOnly" label="Breaking only" />
-          <UButton
-            v-if="hasActiveFilters"
-            variant="ghost"
-            label="Clear"
-            @click="clearFilters"
-          />
-        </div>
+    <section aria-label="Release filters" class="mt-4 space-y-3">
+      <div class="flex flex-wrap items-center gap-3">
+        <USelectMenu
+          ref="primitiveFilter"
+          v-model="selectedPrimitives"
+          :items="availablePrimitives"
+          multiple
+          placeholder="All primitives"
+          aria-label="Filter releases by primitive"
+          class="min-w-48 flex-1"
+        />
+        <USwitch v-model="breakingOnly" label="Breaking only" />
       </div>
 
       <div v-if="selectedPrimitives.length" class="flex flex-wrap items-center gap-1.5">
@@ -146,7 +123,7 @@ const sectionMeta = [
       </div>
     </section>
 
-    <div v-if="filteredReleases.length" class="mt-10 ml-1 sm:ml-36">
+    <div v-if="filteredReleases.length" class="mt-6 ml-1 sm:mt-8 sm:ml-36">
       <article
         v-for="item in filteredReleases"
         :id="item.release.version"
@@ -171,72 +148,55 @@ const sectionMeta = [
           {{ item.example.primitive }}
         </NuxtLink>
         <h2 class="mt-1 mb-2 text-balance text-xl font-semibold tracking-tight text-highlighted sm:text-2xl">
-          {{ !hasActiveFilters || item.example ? item.release.title : `${item.totalVisible} ${item.totalVisible === 1 ? 'change' : 'changes'} in ${item.release.version}` }}
+          {{ !hasActiveFilters || item.example ? item.release.title : `${formatChangeCount(item.totalVisible, breakingOnly)} in ${item.release.version}` }}
         </h2>
         <p v-if="!hasActiveFilters" class="max-w-prose text-pretty leading-7 text-muted">{{ item.release.highlights[0] }}</p>
-        <ReleaseExample v-if="item.example" :demo="item.example.demo" :code="item.example.code" :language="item.example.language" :result="item.example.result" />
-        <details v-if="!hasActiveFilters && item.release.highlights.length > 1" class="mt-4">
-          <summary class="w-fit cursor-pointer py-1 text-sm font-medium text-muted hover:text-highlighted">More in {{ item.release.version }}</summary>
-          <ul class="mt-2 list-disc space-y-1.5 pl-5 text-pretty text-sm leading-6 text-default marker:text-dimmed">
-            <li v-for="highlight in item.release.highlights.slice(1)" :key="highlight">{{ highlight }}</li>
-          </ul>
-        </details>
-        <p v-if="item.upgrade" class="mt-4 text-pretty text-sm leading-6 text-muted">
-          <strong class="mb-1 block font-medium text-highlighted">Before upgrading</strong>
-          {{ item.upgrade }}
-          <NuxtLink v-if="!breakingOnly" :to="{ query: migrationQuery, hash: `#${item.release.version}` }" class="underline underline-offset-4 hover:text-highlighted">
-            Migration details
+
+        <div class="flex flex-wrap items-center gap-x-4 text-xs text-muted sm:text-sm">
+          <NuxtLink
+            v-if="item.breaking.length && !breakingOnly"
+            :to="{ query: migrationQuery, hash: `#${item.release.version}` }"
+            class="inline-flex min-h-11 items-center gap-1 font-medium text-highlighted underline-offset-4 hover:underline"
+          >
+            {{ formatChangeCount(item.breaking.length, true) }}
+            <UIcon name="i-lucide-arrow-right" class="size-3.5 max-[375px]:hidden" />
           </NuxtLink>
-        </p>
-        <div class="mt-4 flex flex-wrap items-center gap-x-5 text-sm text-muted">
           <ULink
             :to="releaseTagUrl(item.release.version)"
             class="inline-flex min-h-11 items-center gap-1 hover:text-highlighted"
           >
-            GitHub release <UIcon name="i-lucide-arrow-up-right" class="size-3.5" />
+            <span>GitHub<span class="max-sm:sr-only"> release</span></span>
+            <UIcon name="i-lucide-arrow-up-right" class="size-3.5 max-[375px]:hidden" />
           </ULink>
           <ULink
             v-if="item.release.pullRequest"
             :to="pullRequestUrl(item.release.pullRequest)"
             class="inline-flex min-h-11 items-center gap-1 hover:text-highlighted"
           >
-            Full changelog in #{{ item.release.pullRequest }} <UIcon name="i-lucide-arrow-up-right" class="size-3.5" />
+            Changelog <UIcon name="i-lucide-arrow-up-right" class="size-3.5 max-[375px]:hidden" />
           </ULink>
         </div>
 
-        <section v-if="hasActiveFilters && item.breaking.length" class="mt-6 space-y-3" :aria-label="`${item.release.version} breaking changes`">
-          <div class="flex items-center justify-between gap-2">
-            <h3 class="text-sm font-semibold text-highlighted">
-              Breaking changes
-            </h3>
-            <span class="font-mono text-xs text-error tabular-nums">
-              {{ item.breaking.length }}
-            </span>
-          </div>
-          <ul class="divide-y divide-default rounded-lg border border-default">
-            <li
-              v-for="(entry, entryIndex) in item.breaking"
-              :key="`${entry.primitive}-${entryIndex}`"
-              class="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-start sm:justify-between"
-            >
-              <div class="min-w-0 space-y-1.5">
-                <div class="flex flex-wrap items-center gap-2">
-                  <UBadge :label="entry.primitive" />
-                  <span class="text-sm text-default">{{ entry.summary }}</span>
-                </div>
-                <div v-if="entry.codemod" class="flex items-center gap-1.5">
-                  <code class="rounded-md bg-muted px-2 py-0.5 font-mono text-xs text-muted">{{ entry.codemod }}</code>
-                  <CopyButton :value="entry.codemod" size="xs" aria-label="Copy codemod command" />
-                </div>
-              </div>
-              <UBadge
-                :color="actionColor(entry.action)"
-                :label="actionLabel(entry.action)"
-                class="shrink-0 self-start"
-              />
-            </li>
-          </ul>
-        </section>
+        <ReleaseExample v-if="item.example" :example="item.example" />
+
+        <ul v-if="hasActiveFilters && item.breaking.length" class="mt-2 divide-y divide-default border-y border-default text-sm">
+          <li
+            v-for="(entry, entryIndex) in item.breaking"
+            :key="`${entry.primitive}-${entryIndex}`"
+            class="space-y-1.5 py-3 wrap-anywhere"
+          >
+            <div class="flex items-baseline gap-3 text-xs text-muted">
+              <span class="font-mono">{{ entry.primitive }}</span>
+              <span v-if="entry.action === 'none'">No action needed</span>
+              <NuxtLink v-if="entry.docs" :to="entry.docs" class="underline underline-offset-4">Docs</NuxtLink>
+            </div>
+            <p class="max-w-prose text-pretty leading-relaxed text-default">{{ entry.summary }}</p>
+            <div v-if="entry.codemod" class="flex items-center gap-1.5">
+              <code class="rounded-md bg-muted px-2 py-0.5 font-mono text-xs text-muted">{{ entry.codemod }}</code>
+              <CopyButton :value="entry.codemod" size="xs" aria-label="Copy codemod command" />
+            </div>
+          </li>
+        </ul>
 
         <div v-if="hasActiveFilters && !breakingOnly" class="mt-6 space-y-3">
           <template v-for="section in sectionMeta" :key="section.key">
@@ -280,12 +240,11 @@ const sectionMeta = [
       <UEmpty
         icon="i-lucide-filter-x"
         title="No matching releases"
-        description="No release entries match the selected primitive and breaking-change filters."
       >
         <template #actions>
           <UButton variant="outline" label="Clear filters" @click="clearFilters" />
         </template>
       </UEmpty>
     </div>
-  </main>
+  </div>
 </template>

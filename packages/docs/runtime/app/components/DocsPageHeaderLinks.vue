@@ -23,24 +23,54 @@ function openPendingMenu(event: MouseEvent | KeyboardEvent) {
   menuOpen.value = true
 }
 
-async function copyText(text: string, title: string) {
-  if (await copy(text)) toast.add({ title, icon: "i-lucide-check" })
+async function copyUrl(url: string, title: string) {
+  if (await copy(url)) {
+    toast.add({ title, icon: "i-lucide-check" })
+    return
+  }
+  toast.add({
+    title: "Copy failed. Select the URL below.",
+    icon: "i-lucide-circle-alert",
+    description: url,
+    ui: { description: "mt-2 cursor-text select-all rounded-md bg-elevated px-2 py-1.5 font-mono text-xs text-default wrap-anywhere" },
+    duration: 0,
+    color: "error",
+  })
 }
 
 const pageMarkdown = () => $fetch<string>(links.value?.markdownPath ?? "", { responseType: "text" })
+const viewMarkdown = computed(() => ({
+  label: "View as Markdown",
+  icon: "i-simple-icons-markdown",
+  to: links.value?.markdownPath,
+  target: "_blank",
+  external: true,
+}))
 
 function copyPageFailed() {
-  toast.add({ title: "Could not copy the page", description: "Open the Markdown view instead.", icon: "i-lucide-x" })
+  toast.add({
+    title: "Could not copy the page",
+    icon: "i-lucide-circle-alert",
+    description: "Open the Markdown to copy the text.",
+    actions: [{ ...viewMarkdown.value, color: "neutral", variant: "outline", size: "sm", class: "min-h-10 pointer-coarse:min-h-11" }],
+    duration: 0,
+    color: "error",
+  })
 }
 
-function mcpItems(server: { name: string, url: string, guide: string | null }) {
+function mcpMenu(server: { name: string, url: string, guide: string | null }) {
   const install = docsMcpInstallLinks(server)
-  return [
-    { label: "Copy MCP server URL", icon: "i-lucide-plug", onSelect: () => copyText(server.url, "MCP server URL copied") },
-    { label: "Add MCP server to Cursor", icon: "i-simple-icons-cursor", to: install.cursor, external: true },
-    { label: "Add MCP server to VS Code", icon: "i-simple-icons-visualstudiocode", to: install.vscode, external: true },
-    ...server.guide ? [{ label: "Set up other AI tools", icon: "i-lucide-book-open", to: server.guide }] : [],
-  ]
+  return {
+    label: "Set up MCP",
+    icon: "i-lucide-plug",
+    content: { collisionPadding: 8, sideOffset: 6 },
+    children: [
+      { label: "Copy MCP server URL", icon: "i-lucide-link", onSelect: () => copyUrl(server.url, "MCP server URL copied") },
+      { label: "Add to Cursor", icon: "i-simple-icons-cursor", to: install.cursor, external: true },
+      { label: "Add to VS Code", icon: "i-simple-icons-visualstudiocode", to: install.vscode, external: true },
+      ...server.guide ? [{ label: "Set up other AI tools", icon: "i-lucide-book-open", to: server.guide }] : [],
+    ],
+  }
 }
 
 const items = computed(() => {
@@ -49,16 +79,14 @@ const items = computed(() => {
 
   return [
     [
-      { label: "View as Markdown", icon: "i-simple-icons-markdown", to: page.markdownPath, target: "_blank", external: true },
-      {
-        label: "Copy Markdown URL",
-        icon: "i-lucide-link",
-        onSelect: () => copyText(page.markdownUrl, "Markdown URL copied"),
-      },
+      viewMarkdown.value,
+      { label: "Copy Markdown URL", icon: "i-lucide-link", onSelect: () => copyUrl(page.markdownUrl, "Markdown URL copied") },
+    ],
+    [
       { label: "Open in ChatGPT", icon: "i-simple-icons-openai", to: page.chatGptUrl, target: "_blank" },
       { label: "Open in Claude", icon: "i-simple-icons-anthropic", to: page.claudeUrl, target: "_blank" },
     ],
-    ...mcp ? [mcpItems(mcp)] : [],
+    ...mcp ? [[mcpMenu(mcp)]] : [],
   ]
 })
 </script>
@@ -72,7 +100,7 @@ const items = computed(() => {
         label="Copy page"
         variant="outline"
         aria-label="Copy page as Markdown"
-        class="vh-page-action"
+        class="vh-page-action min-w-28 justify-center"
         @error="copyPageFailed"
       />
 
@@ -80,17 +108,25 @@ const items = computed(() => {
       <LazyUDropdownMenu
         v-model:open="menuOpen"
         hydrate-on-idle
-        size="sm"
+        size="md"
         :items="items"
         :content="{ align: 'end', side: 'bottom', sideOffset: 8 }"
-        :ui="withDocsTheme('dropdownMenu', { item: 'pointer-coarse:min-h-11 pointer-coarse:items-center' })"
+        :ui="withDocsTheme('dropdownMenu', {
+          content: 'w-46 sm:w-56',
+          item: 'min-h-10 items-center gap-2 px-2 text-[0.8125rem] sm:gap-2.5 sm:px-2.5 pointer-coarse:min-h-11',
+          itemLeadingIcon: 'size-4 text-muted',
+          itemLabel: 'flex items-center gap-1.5 whitespace-normal',
+          itemTrailing: 'empty:hidden',
+          itemLabelExternalIcon: 'ms-auto size-3.5 shrink-0 text-muted',
+          itemTrailingIcon: 'size-3.5 text-muted',
+        })"
         @hydrated="menuHydrated = true"
       >
         <UButton
           icon="i-lucide-chevron-down"
           variant="outline"
           aria-label="More page actions"
-          class="vh-page-action vh-page-action-more"
+          class="vh-page-action vh-page-action-more size-8 justify-center data-[state=open]:bg-elevated"
         />
       </LazyUDropdownMenu>
     </UFieldGroup>
@@ -98,21 +134,29 @@ const items = computed(() => {
 </template>
 
 <style scoped>
-/* On touch screens the 28px buttons take taps from a 44px area. The visible buttons keep their size. */
+/* Keep the split button compact. Only the outer edges can grow without sharing a hit area. */
+.vh-page-action {
+  position: relative;
+  height: 2rem;
+}
+
+.vh-page-action::before {
+  position: absolute;
+  inset: -4px 0;
+  content: "";
+}
+
+.vh-page-action-more::before {
+  inset-inline-end: -8px;
+}
+
 @media (pointer: coarse) {
-  .vh-page-action {
-    position: relative;
-  }
-
   .vh-page-action::before {
-    position: absolute;
-    inset: -8px 0;
-    content: "";
+    inset-block: -6px;
   }
 
-  /* The menu button is 29px wide, and nothing sits to its right. */
   .vh-page-action-more::before {
-    inset: -8px -15px -8px 0;
+    inset-inline-end: -12px;
   }
 }
 </style>

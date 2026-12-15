@@ -58,7 +58,7 @@ describe("DocsMarkdown", () => {
     ["Keep {++this++}{>>Review note<<}.", "ccm-comment", false, true],
     ['::div{as="CardTitle"}\nTitle\n::', "ccr-title", true, false],
     ["```mermaid\ngraph TD; A-->B;\n```", 'class="cmm"', false, true],
-    ["::file-tree\n```text\nindex.ts\n```\n::", 'class="ci', true, true],
+    ["::file-tree\n```text\nindex.ts\n```\n::", "/icons/file.svg", true, true],
   ])("selects the first-render stylesheet links for %j", async (markdown, markup, base, extra) => {
     const manifest = comarkStylesheets()
     const useHead = vi.fn<(links: ReturnType<typeof comarkCssLinks>) => void>()
@@ -66,7 +66,7 @@ describe("DocsMarkdown", () => {
       useHead(comarkCssLinks("/", manifest, comarkCssTiers(nodes.value, overrides.value, blocks)))
     }
     const parseWithFileIcons = createDocsParser({ comarkUi: { fileTree: { iconResolver: {
-      resolve: async names => new Map([...names].map(name => [name, { name, src: "/icons/file.svg", ratio: 1, mask: true }])),
+      resolve: async names => new Map([...names].map(name => [name, { name, image: "/icons/file.svg", ratio: 1, mask: true }])),
     } } } })
     const document = await parseWithFileIcons(markdown)
     const html = await renderToString(vue.createSSRApp(renderer({}, {}, lazyBlocks, useStyles), { document }))
@@ -146,8 +146,8 @@ describe("DocsMarkdown", () => {
   it("keeps nested HTML fallbacks and shared assets when a quiz is overridden", async () => {
     const document = await parseMarkdown('::question{#callback}\nWhich :suggestion[callback]{to="function"} runs first?\n\n- [x] A promise\n- [ ] A timer\n::\n\n::poll{#pick}\nPick an option.\n\n- First\n- Second\n::\n')
     const fallback = vue.defineComponent({
-      props: ["html", "block", "blockProps", "inline"],
-      setup: props => () => vue.h(props.inline ? "span" : "div", { "data-block": props.block, innerHTML: props.html }),
+      props: ["rendered", "block", "blockProps", "inline"],
+      setup: props => () => vue.h(props.inline ? "span" : "div", { "data-block": props.block, innerHTML: props.rendered }),
     })
     const html = await renderToString(vue.createSSRApp(renderer({}, { Question: block("custom"), ComarkHtml: fallback }), { document }))
 
@@ -164,8 +164,8 @@ describe("DocsMarkdown", () => {
     const shot = (name: string) => `:::screenshot{src="/${name}.png" alt="${name} toolbar" viewport="900x360"}\n::::annotation{x=10 y=20 w=30 h=10}\nThe ${name} toolbar.\n::::\n:::\n`
     const document = await parseMarkdown(`::compare\n${shot("before")}\n${shot("after")}::\n`)
     const fallback = vue.defineComponent({
-      props: ["html", "block"],
-      setup: props => () => vue.h("div", { "data-block": props.block, innerHTML: props.html }),
+      props: ["rendered", "block"],
+      setup: props => () => vue.h("div", { "data-block": props.block, innerHTML: props.rendered }),
     })
     const html = await renderToString(vue.createSSRApp(renderer({}, { ComarkHtml: fallback }), { document }))
     const compare = html.slice(html.indexOf('data-block="compare"'))
@@ -178,8 +178,8 @@ describe("DocsMarkdown", () => {
   it("keeps the HTML of a chart with a note, whose Vue component draws no marks", async () => {
     const document = await parseMarkdown("::chart{title=\"Deploys\"}\n| day | deploys |\n| --- | --: |\n| mon | 3 |\n| tue | 5 |\n:::annotation{at=\"tue\" mark=\"circle\"}\nRelease day.\n:::\n::\n")
     const fallback = vue.defineComponent({
-      props: ["html", "block"],
-      setup: props => () => vue.h("div", { "data-block": props.block, innerHTML: props.html }),
+      props: ["rendered", "block"],
+      setup: props => () => vue.h("div", { "data-block": props.block, innerHTML: props.rendered }),
     })
     const html = await renderToString(vue.createSSRApp(renderer({}, { ComarkHtml: fallback }), { document }))
 

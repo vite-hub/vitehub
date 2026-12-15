@@ -4,6 +4,18 @@ import { checkConsoleViewSpec, type ConsoleViewSpec } from "./console-view-spec.
 
 import type { ViteHubDefinitionField, ViteHubDefinitionSummary } from "./inspect.ts"
 
+const consoleContentAccess = Symbol.for("vitehub.console.content-access")
+
+/** Bind the checked Content section to this request's Console user. Copies and serialized users carry no access. */
+export function bindConsoleContentAccess(user: object, access: "read" | "edit" | "write"): void {
+  Object.defineProperty(user, consoleContentAccess, { value: access })
+}
+
+export function readConsoleContentAccess(user: object): "read" | "edit" | "write" | undefined {
+  const access: unknown = Object.getOwnPropertyDescriptor(user, consoleContentAccess)?.value
+  return access === "read" || access === "edit" || access === "write" ? access : undefined
+}
+
 type MaybePromise<T> = T | Promise<T>
 
 /** Lists discovered Definitions in a sidebar and shows the selected Definition's fields. */

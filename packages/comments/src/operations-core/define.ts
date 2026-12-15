@@ -1,3 +1,4 @@
+import type { CommentActionHook } from "./actions.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
 import type { CommentActor, CommentMessage, CommentMetadata, CommentSubject, CommentThread, CommentUser } from "./types.ts"
 
@@ -49,8 +50,9 @@ export interface CommentsAuthorizeContext {
    */
   subject?: CommentSubject
   /**
-   * The Console admitted the caller to its Comments section before Comments ran: the comment operations of the
-   * Console, the CLI, and ViteHub MCP, and `commentsMcpTools(comments, { console: true })`. Not set for the overlay.
+   * The Console admitted this operation, or a signed team member has a role for this page action.
+   * A site cookie does not set this flag for a custom subject.
+   * A Site access guest never gets this flag. The app can still deny the action for a page or thread.
    * With `identify`, such a call often has no app user, so allow it here:
    * `authorize: ({ console, user }) => console === true || user?.role === "editor"`.
    */
@@ -189,6 +191,8 @@ export interface CommentsDefinition {
    * answer does not wait for it. Errors are logged, not returned.
    */
   onComment?: (event: CommentMessageEvent) => void | Promise<void>
+  /** Receives each committed thread or message change with a known writer. Keep the session private. Failures are logged. */
+  onAction?: CommentActionHook
   /**
    * Stores an uploaded file and returns its key, which messages keep in `attachments`. Without it, Comments stores the
    * file in the Blob store of the app under `comments/`.
@@ -240,6 +244,10 @@ export const builtinCommentSubjects: readonly CommentSubjectDefinition[] = [
 
 /** What the server checked about a request before the policy runs. */
 export interface CommentsPolicyGate {
+  /** A verified Site access session. Its signed Comments roles limit each action, even with a custom policy. */
+  site?: "member" | "guest"
+  /** Signed page roles checked independently of the app user with siteAccess: "members". */
+  pageMember?: { roles: readonly string[], onlyIdentity: boolean }
   /** Vite's serve command. The generated Nitro plugin records it; it never comes from `NODE_ENV`. */
   development?: boolean
   /**
@@ -260,7 +268,10 @@ function rolesOf(user: CommentsUser | null): string[] {
  * `authorize: ({ user, action }) => commentsRoleAllows(user, action) || user?.role === "admin"`.
  */
 export function commentsRoleAllows(user: CommentsUser | null, action: CommentAction): boolean {
-  const roles = rolesOf(user)
+  return commentRolesAllow(rolesOf(user), action)
+}
+
+export function commentRolesAllow(roles: readonly string[], action: CommentAction): boolean {
   return roles.includes(`comments-${action}`) || (action === "read" && roles.some(role => role.startsWith("comments-")))
 }
 
@@ -278,7 +289,7 @@ export const commentsRoleGrants: readonly { id: string, label: string, descripti
  * push to the repository of the build, or a person that the Console admitted to its Comments section through the
  * comment operations or the Console MCP tools, and a user whose roles allow the action, which Site access in the Console
  * gives (see `commentsRoleAllows()`). Other users of ViteHub Auth or `identify` get nothing until `authorize` says
- * who may, because any visitor may be able to sign up. On the page, only people signed in with GitHub get in.
+ * who may, because any visitor may be able to sign up. On the page, Site access and GitHub can both sign people in.
  */
 export function defaultPolicy(user: CommentsUser | null, gate: CommentsPolicyGate = {}, action?: CommentAction): boolean {
   if (action && commentsRoleAllows(user, action)) return true
@@ -292,5 +303,5 @@ export function defaultPolicy(user: CommentsUser | null, gate: CommentsPolicyGat
  * in a production build that neither GitHub nor the Console vetted. The diagnostics then name the missing policy.
  */
 export function deniedForMissingPolicy(definition: Pick<CommentsDefinition, "authorize">, user: CommentsUser | null, gate: CommentsPolicyGate = {}): boolean {
-  return !definition.authorize && user !== null && user.guest !== true && !user.github && gate.development !== true && gate.console !== true && !rolesOf(user).some(role => role.startsWith("comments-"))
+  return !definition.authorize && !gate.site && !gate.pageMember?.onlyIdentity && user !== null && user.guest !== true && !user.github && gate.development !== true && gate.console !== true && !rolesOf(user).some(role => role.startsWith("comments-"))
 }

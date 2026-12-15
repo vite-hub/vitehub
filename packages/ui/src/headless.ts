@@ -23,6 +23,7 @@ export {
   type CommentCardKind,
   type PlaceholderContext,
   commentImageCover,
+  commentPasteBody,
   commentPasteText,
   commentPlaceholder,
   placeCommentCard,
@@ -30,3 +31,5 @@ export {
 export * from "./headless/comment-visibility.ts";
 export * from "./headless/choices-input.ts";
 export * from "./headless/relative-time.ts";
+export { useInlineEdit } from "../registry/inline-edit/use-inline-edit.ts";
+export type { InlineEditStatus, UseInlineEditOptions, UseInlineEditReturn } from "../registry/inline-edit/types.ts";

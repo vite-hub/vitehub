@@ -4,6 +4,7 @@ import { render, webContainer, Workspace, type WorkspaceExample, type WorkspaceR
 import { fetchSnapshot } from "@vite-hub/web-container"
 import { defineConnect, type ConnectConfig } from "@vite-hub/web-container/connect"
 import { docsAppPath } from "#docs/navigation"
+import { docsFilesFooterKey } from "../composables/headerActions"
 import { docsPlaygroundExampleQuery } from "../utils/docs-playground"
 
 import type { DocsWorkspaceData } from "#docs/runnable"
@@ -38,6 +39,7 @@ const tabItems = tabs.map(({ value, label }) => ({ value, label }))
 
 const example = computed(() => [route.query.example, route.query.template].find((value): value is string => typeof value === "string" && examples.some(example => example.id === value)))
 const open = ref(false)
+const filesFooter = inject(docsFilesFooterKey, shallowRef(null))
 
 function keep(id: string) {
   void router.replace({ query: { ...route.query, example: docsPlaygroundExampleQuery(examples, id), template: undefined }, hash: "" })
@@ -66,24 +68,31 @@ function exampleHref(id: string) {
         <component :is="tab.component" />
       </template>
 
-      <template #intro>
-        <h1 class="text-balance text-3xl font-semibold text-highlighted">{{ page.sourceTitle }}</h1>
-        <p v-if="page.description" class="mt-3 text-muted">{{ page.description }}</p>
+      <template #files-footer>
+        <div ref="filesFooter" class="hidden shrink-0 lg:block" />
       </template>
 
-      <!-- Without the workspace, such as on a phone, the page shows its own text and the examples. -->
-      <template #fallback>
+      <template #intro="{ example: current }">
+        <h1 class="text-balance text-3xl font-semibold text-highlighted">{{ page.sourceTitle }}</h1>
+        <p v-if="page.tagline" class="mt-3 text-muted">{{ page.tagline }}</p>
+        <p v-if="examples.length > 1" class="mt-3 font-medium text-highlighted">{{ current.label }} example</p>
+        <p v-else-if="current.description" class="mt-3 text-muted">{{ current.description }}</p>
+      </template>
+
+      <template #fallback="{ example: current }">
+        <template v-if="examples.length > 1">
+          <h2 class="mt-8 text-lg font-semibold text-highlighted">Examples</h2>
+          <ul class="vh-docs-playground-list">
+            <li v-for="item in examples" :key="item.id">
+              <!-- A new document boots the example, as a link from another page does. -->
+              <a :href="exampleHref(item.id)" :aria-current="item.id === current.id ? 'true' : undefined" class="font-medium text-highlighted underline underline-offset-4 aria-current:font-bold">{{ item.label }}</a>
+              <span v-if="item.description" class="text-muted">: {{ item.description }}</span>
+            </li>
+          </ul>
+        </template>
         <div class="docs-content mt-8">
           <DocsMarkdown :document="response.document" />
         </div>
-        <h2 class="mt-10 text-lg font-semibold text-highlighted">Examples</h2>
-        <ul class="vh-docs-playground-list">
-          <li v-for="item in examples" :key="item.id">
-            <!-- A new document boots the example, as a link from another page does. -->
-            <a :href="exampleHref(item.id)" class="font-medium text-highlighted">{{ item.label }}</a>
-            <span v-if="item.description" class="text-muted">: {{ item.description }}</span>
-          </li>
-        </ul>
       </template>
     </Workspace>
   </div>
@@ -108,7 +117,7 @@ function exampleHref(id: string) {
   width: 100%;
   max-width: calc(65ch + 2rem);
   margin-inline: auto;
-  padding: 2.5rem 1rem 4rem;
+  padding: 1.5rem 1rem 4rem;
 }
 
 .vh-docs-playground-list {

@@ -1,3 +1,4 @@
+import { bindConsoleContentAccess } from "@vite-hub/internal/console"
 import { operationAccessAllows, operationListed } from "@vite-hub/internal/operations"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { defineGrant } from "@vite-hub/runtime/internal/grant"
@@ -87,6 +88,7 @@ export type ConsoleAccessRoute<THandler extends (event: never, access: ConsoleAc
 
 const consoleAccessGrant = defineGrant("vitehub.console.access", (mode: ConsoleAccessMode) => mode)
 const checkedRequests = new WeakMap<Request, ConsoleAccess>()
+const localDevelopers = new WeakMap<ConsoleAccess, ConsoleUser>()
 const routeScopes = new WeakMap<object, ConsoleRouteScope>()
 
 function rejection(status: number, code: ConsoleDiagnosticCode, message?: string): Response {
@@ -185,7 +187,17 @@ async function checkConsoleAccess(event: ConsoleRequestEvent): Promise<ConsoleAc
     sections = narrowConsoleSections(sections, requested)
     if (!sections.length) return rejection(403, "CONSOLE_ACCESS_DENIED", "The sections that the Console asked for do not overlap the sections that this app gives the person.")
   }
-  return consoleAccessGrant.issue(mode, { mode, sections, ...(grants ? { grants } : {}), ...(user ? { user } : {}), ...(via ? { via } : {}), ...(team ? { team } : {}), ...(surface ? { surface } : {}), ...(confirmed ? { confirmed } : {}), ...(readOnly ? { readOnly } : {}), ...(signature ? { signature } : {}) })
+  const access = consoleAccessGrant.issue(mode, { mode, sections, ...(grants ? { grants } : {}), ...(user ? { user } : {}), ...(via ? { via } : {}), ...(team ? { team } : {}), ...(surface ? { surface } : {}), ...(confirmed ? { confirmed } : {}), ...(readOnly ? { readOnly } : {}), ...(signature ? { signature } : {}) })
+  if ((mode === "local" || mode === "open") && isConsoleDevelopmentRuntime()) {
+    // SAFETY: The loopback check above verified this developer request. In-process Agent grants skip this path.
+    user = { id: "local", name: "You" } as ConsoleUser
+    localDevelopers.set(access, user)
+  }
+  if (user && consoleAccessAllows(access, "content")) {
+    const edit = !readOnly && consoleAccessWrites(access, "content:edit")
+    bindConsoleContentAccess(user, !edit ? "read" : consoleAccessWrites(access, "content") ? "write" : "edit")
+  }
+  return access
 }
 
 /** The page tool roles of a checked access, from `grants` of `console.authorize`, or `undefined` for every role. */
@@ -217,10 +229,7 @@ export function consolePerson(access: ConsoleAccess): { id: string, email?: stri
  * Production servers never invent a user.
  */
 export async function readConsoleOperationUser(access: ConsoleAccess): Promise<ConsoleUser | undefined> {
-  const user = readConsoleAccessUser(access)
-  if (user) return user
-  // SAFETY: The local developer has the id and name that a Console user needs.
-  return (access.mode === "local" || access.mode === "open") && isConsoleDevelopmentRuntime() ? { id: "local", name: "You" } as ConsoleUser : undefined
+  return readConsoleAccessUser(access) ?? localDevelopers.get(access)
 }
 
 /** Whether the access includes the section, with a read-only grant (`"<section>:read"`) too. */
@@ -244,7 +253,7 @@ export function consoleOperationGranted(access: ConsoleAccess, operation: AnyOpe
 }
 
 export function allowedConsoleSections(access: ConsoleAccess, available: readonly ConsoleSectionId[]): ConsoleSectionId[] {
-  return available.filter(section => consoleAccessAllows(access, section))
+  return available.filter(section => consoleAccessAllows(access, section) || (section === "webhooks" && consoleAccessAllows(access, "webhooks:personal")))
 }
 
 /** Map the verified Console user to the Agent Invoker used by invocations and replay. */
@@ -316,11 +325,11 @@ export function consoleRealtimeAccess(section: ConsoleSectionId): ConsoleRealtim
     },
     async authorize({ event, mode }) {
       const allowed = await access(event)
-      return Boolean(allowed && (mode === "read" || consoleAccessWrites(allowed, section)))
+      return Boolean(allowed && (mode === "read" || (!allowed.readOnly && consoleAccessWrites(allowed, section === "content" ? "content:edit" : section))))
     },
     async user({ event }) {
       const allowed = await access(event)
-      return allowed ? readConsoleAccessUser(allowed) ?? null : null
+      return allowed ? await readConsoleOperationUser(allowed) ?? null : null
     },
   }
 }

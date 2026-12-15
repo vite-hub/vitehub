@@ -1,5 +1,6 @@
 import { clientRateLimitIssue } from "@vite-hub/internal/runtime/client-rate-limit"
 
+import { reportAction } from "./operations-core/actions.ts"
 import { markCommentsDefinition } from "./operations-core/define.ts"
 import { commentsErrorDiagnostics } from "./operations-core/errors.ts"
 import { can, createThread, earlierReply, earlierThread, editMessage, replyToThread, scopeOf, suggest, threadChanged } from "./operations-core/service.ts"
@@ -11,11 +12,11 @@ import type { Result } from "@vite-hub/runtime"
 import type { CommentAction, CommentsPolicyGate, CommentsUser } from "./operations-core/define.ts"
 import type { CommentsRuntime } from "./operations-core/service.ts"
 import type {
-  CommentActor,
   CommentMessage,
   CommentSubject,
   CommentThread,
   CommentUser,
+  CommentWriter,
   CreateCommentThreadInput,
   CommentsErrorCode,
   DefineCommentsOptions,
@@ -56,17 +57,17 @@ export interface Comments {
   /** Adds a message to an open thread. Runs `onComment`. */
   reply(threadId: string, input: ReplyInput, options?: ReplyOptions): Promise<Result<CommentMessage, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_INVALID_INPUT" | "COMMENTS_RESOLVED">>>
   /** Pass the thread's `updatedAt` as `ifUpdatedAt` to resolve only the version you read. */
-  resolve(threadId: string, options: { by: CommentUser, actor?: CommentActor, ifUpdatedAt?: number }): Promise<Result<CommentThread, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_THREAD_CHANGED">>>
+  resolve(threadId: string, options: CommentWriter & { ifUpdatedAt?: number }): Promise<Result<CommentThread, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_THREAD_CHANGED">>>
   /** Opens a resolved thread again. */
-  reopen(threadId: string): Promise<Result<CommentThread, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
+  reopen(threadId: string, writer?: CommentWriter): Promise<Result<CommentThread, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
   /** Deletes a thread and all its messages. */
-  remove(threadId: string): Promise<Result<void, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
+  remove(threadId: string, writer?: CommentWriter): Promise<Result<void, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
   /** Deletes one message. Deleting the first message deletes the thread. */
-  removeMessage(messageId: string): Promise<Result<void, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
+  removeMessage(messageId: string, writer?: CommentWriter): Promise<Result<void, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND">>>
   /** Changes the text of a message and sets `editedAt`. */
-  edit(messageId: string, input: EditCommentInput): Promise<Result<CommentMessage, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_INVALID_INPUT">>>
+  edit(messageId: string, input: EditCommentInput, writer?: CommentWriter): Promise<Result<CommentMessage, Codes<"COMMENTS_NOT_INSTALLED" | "COMMENTS_NOT_FOUND" | "COMMENTS_INVALID_INPUT">>>
   /** Deletes every thread of a numbering scope, such as when app code deletes the document that the scope names. */
-  removeScope(scope: string): Promise<Result<{ removed: number }, Codes<"COMMENTS_NOT_INSTALLED">>>
+  removeScope(scope: string, writer?: CommentWriter): Promise<Result<{ removed: number }, Codes<"COMMENTS_NOT_INSTALLED">>>
   /**
    * Whether the `authorize` policy allows an action. Without a policy, see `defaultPolicy()`. `gate` says what your
    * server checked before, such as Console section access; a route of your own usually passes nothing.
@@ -176,33 +177,33 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
         return [invalidInput(error), undefined]
       }
     },
-    async create({ page, subject, ...input }) {
+    async create({ page, subject, session, ...input }) {
       const current = await runtime()
       if (!current) return notInstalled()
       const target = subject ?? (page === undefined ? undefined : { id: normalizeCommentPage(page), kind: "page" })
       if (!target) return [commentsErrors.COMMENTS_INVALID_INPUT({ issue: "subject: Give a subject, or a page." }), undefined]
       try {
-        return [undefined, await createThread(current, { ...input, subject: target })]
+        return [undefined, await createThread(current, { ...input, subject: target }, { writer: { by: input.author, actor: input.actor, session } })]
       }
       catch (error) {
         const failure = resultError(error, target.id)
         return [failure.code === "COMMENTS_NOT_FOUND" ? commentsErrors.COMMENTS_INVALID_INPUT({ issue: failure.why }) : failure, undefined] as [ReturnType<typeof commentsErrors.COMMENTS_INVALID_INPUT>, undefined]
       }
     },
-    async reply(threadId, input, replyOptions = {}) {
+    async reply(threadId, { session, ...input }, replyOptions = {}) {
       const current = await runtime()
       if (!current) return notInstalled()
       const found = await current.store.getById(threadId)
       if (!found) return notFound(threadId)
       try {
-        const { message } = await replyToThread(current, found, input, { allowResolved: replyOptions.allowResolved === true })
+        const { message } = await replyToThread(current, found, input, { allowResolved: replyOptions.allowResolved === true, writer: { by: input.author, actor: input.actor, session } })
         return [undefined, message]
       }
       catch (error) {
         return [resultError(error, threadId), undefined]
       }
     },
-    async resolve(threadId, { by, actor, ifUpdatedAt }) {
+    async resolve(threadId, { by, actor, session, ifUpdatedAt }) {
       const current = await runtime()
       if (!current) return notInstalled()
       if (!await current.store.getById(threadId)) return notFound(threadId)
@@ -215,45 +216,46 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
         gone(error)
         return notFound(threadId)
       }
-      await threadChanged(current, thread)
+      await threadChanged(current, thread, "thread.resolved", { by, actor, session })
       return [undefined, thread]
     },
-    async reopen(threadId) {
+    async reopen(threadId, writer) {
       const current = await runtime()
       if (!current) return notInstalled()
       if (!await current.store.getById(threadId)) return notFound(threadId)
       const thread = await current.store.setStatus(threadId, "open", { id: "" }, Date.now()).catch(gone)
       if (!thread) return notFound(threadId)
-      await threadChanged(current, thread)
+      await threadChanged(current, thread, "thread.reopened", writer)
       return [undefined, thread]
     },
-    async remove(threadId) {
+    async remove(threadId, writer) {
       const current = await runtime()
       if (!current) return notInstalled()
       const found = await current.store.getById(threadId)
       if (!found) return notFound(threadId)
       await current.store.deleteThread(threadId)
-      await threadChanged(current, found)
+      await threadChanged(current, found, "thread.deleted", writer)
       return [undefined, undefined]
     },
-    async removeMessage(messageId) {
+    async removeMessage(messageId, writer) {
       const current = await runtime()
       if (!current) return notInstalled()
       const thread = await current.store.getByMessage(messageId)
       if (!thread) return notFound(messageId)
-      if (thread.messages[0]?.id === messageId) await current.store.deleteThread(thread.id)
-      else await current.store.deleteMessage(thread.id, messageId, Date.now()).catch(gone)
-      await threadChanged(current, thread)
+      if (thread.messages[0]?.id === messageId) return comments.remove(thread.id, writer)
+      const next = await current.store.deleteMessage(thread.id, messageId, Date.now()).catch(gone)
+      if (!next) return notFound(messageId)
+      await threadChanged(current, next, "message.deleted", writer, messageId)
       return [undefined, undefined]
     },
-    async edit(messageId, input) {
+    async edit(messageId, input, writer) {
       const current = await runtime()
       if (!current) return notInstalled()
       const thread = await current.store.getByMessage(messageId)
       if (!thread) return notFound(messageId)
       const author = thread.messages.find(message => message.id === messageId)!.author
       try {
-        const next = await editMessage(current, thread, messageId, input, { user: author.guest ? null : { ...author } })
+        const next = await editMessage(current, thread, messageId, input, { writer, user: author.guest ? null : { ...author } })
         return [undefined, next.messages.find(message => message.id === messageId)!]
       }
       catch (error) {
@@ -261,12 +263,16 @@ export function defineComments(options: DefineCommentsOptions = {}): Comments {
         return [failure.code === "COMMENTS_RESOLVED" ? commentsErrors.COMMENTS_INVALID_INPUT({ issue: failure.why }) : failure, undefined]
       }
     },
-    async removeScope(scope) {
+    async removeScope(scope, writer) {
       const current = await runtime()
       if (!current) return notInstalled()
       if (!scope || scope.length > 256) return [undefined, { removed: 0 }]
       const removed = await current.store.deleteScope(scope)
-      for (const threadId of removed) current.forge?.changed(threadId)
+      const at = Date.now()
+      for (const threadId of removed) {
+        current.forge?.changed(threadId)
+        if (writer) await reportAction(current.definition.onAction, { threadId, writer, action: "thread.deleted", at })
+      }
       return [undefined, { removed: removed.length }]
     },
     async can(context, gate) {

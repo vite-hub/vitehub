@@ -1,7 +1,7 @@
 /**
  * The app access of a team member or a pending invitation on the Members page: the apps that the person reaches
  * (`projectIds`, `null` for every app), and in some of them the Console sections (`projectSections`). A section entry
- * is a section id for full use, or `<section>:read` to only read it. The app's own rules stay the maximum: these limits
+ * is a section id for full use, `<section>:read` for reads, or `content:edit` for drafts. The app's own rules stay the maximum: these limits
  * only take access away. Only the role `member` has limits; owners and admins reach every app.
  */
 import { consoleSectionDetails, isConsoleBuiltinSectionId } from "../sections"
@@ -12,8 +12,8 @@ export interface ConsoleMemberAccess {
   projectSections: Record<string, string[]>
 }
 
-/** What a member may do in one section of one app: nothing, read, or everything that the app gives. */
-export type ConsoleSectionMode = "off" | "read" | "full"
+/** What a member may do in one section of one app: nothing, read, edit drafts, or everything that the app gives. */
+export type ConsoleSectionMode = "off" | "read" | "edit" | "full"
 
 /** An app of the team, as the access editor shows it. A Hosted Comments app has no key and only has Comments. */
 export interface ConsoleAccessApp {
@@ -22,8 +22,11 @@ export interface ConsoleAccessApp {
   hosted: boolean
 }
 
-/** These sections run on the Console server and do not appear in the linked app's section list. */
-export const consoleServerSectionIds = ["mcp-client"] as const
+/** What an app tells the access editor about section limits. An empty list means no limits are supported. */
+export interface ConsoleAccessReport {
+  sections: string[]
+  supportedSectionLimits?: string[]
+}
 
 const readSuffix = ":read"
 
@@ -38,19 +41,24 @@ export function memberAccessOf(entry: { projectIds: string[] | null, projectSect
 
 export function sectionModeOf(list: readonly string[], section: string): ConsoleSectionMode {
   if (list.includes(`${section}${readSuffix}`)) return "read"
+  if (section === "content" && list.includes("content:edit")) return "edit"
   return list.includes(section) ? "full" : "off"
 }
 
-/** The section ids that a list names, without `:read`, in list order. */
+/** The section ids that a list names, without the access suffix, in list order. */
 export function sectionIdsOf(list: readonly string[]): string[] {
-  return [...new Set(list.map(entry => entry.endsWith(readSuffix) ? entry.slice(0, -readSuffix.length) : entry))]
+  return [...new Set(list.map(entry => entry.split(":")[0]!))]
+}
+
+export function sectionLimit(section: string, mode: Exclude<ConsoleSectionMode, "off">): string {
+  return mode === "full" ? section : `${section}:${mode}`
 }
 
 /** Set the mode of one section in a list, and keep the other sections. */
 export function withSectionMode(list: readonly string[], section: string, mode: ConsoleSectionMode): string[] {
-  const rest = list.filter(entry => entry !== section && entry !== `${section}${readSuffix}`)
+  const rest = list.filter(entry => entry.split(":")[0] !== section)
   if (mode === "off") return rest
-  return [...rest, mode === "read" ? `${section}${readSuffix}` : section]
+  return [...rest, sectionLimit(section, mode)]
 }
 
 export function sectionLabel(section: string): string {
@@ -61,9 +69,9 @@ export function sectionLabel(section: string): string {
 
 /** The sections that the editor offers for an app: what the app reports, then the sections that the limits already name. */
 export function offeredSections(app: Pick<ConsoleAccessApp, "hosted">, reported: readonly string[] | undefined, list: readonly string[]): string[] {
-  const named = sectionIdsOf(list)
+  const named = sectionIdsOf(list).filter(id => id !== "mcp-client")
   if (app.hosted) return [...new Set(["comments", ...named])]
-  return [...new Set([...(reported ?? []), ...consoleServerSectionIds, ...named])]
+  return [...new Set([...(reported ?? []), ...named])]
 }
 
 /** The apps of the access in the order of the team, then ids that the team no longer has. */
@@ -79,7 +87,7 @@ export function accessProblem(access: ConsoleMemberAccess, apps: readonly Consol
     if (!access.projectIds?.includes(id)) continue
     const name = apps.find(app => app.id === id)?.name ?? id
     if (!list.length) return `${name} has every section off. Turn one on, use the app's sections, or remove ${name}.`
-    if (sectionIdsOf(list).every(section => consoleServerSectionIds.some(id => id === section))) return `Select an app section to open ${name} and use the MCP client.`
+    if (sectionIdsOf(list).every(section => section === "mcp-client")) return `Select an app section to open ${name}.`
   }
   return undefined
 }
