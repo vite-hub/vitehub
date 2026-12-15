@@ -131,13 +131,18 @@ describe("Workspace local", () => {
     const files = { ...demoFiles, "a.txt": "shared edit" };
     const code = await encodePlaygroundLink({ files, template: demo.id }, demoFiles);
     history.replaceState(null, "", `/play#code=${code}`);
-    const wrapper = mount(Workspace, { global, props: { examples: [demo], local: true, runner: { ...runner(), desktop: true } } });
+    const wrapper = mount(Workspace, {
+      global,
+      props: { examples: [{ ...demo, id: "first", label: "First" }, demo], local: true, runner: { ...runner(), desktop: true } },
+      slots: { intro: ({ example }: { example: WorkspaceExample }) => h("h1", example.label) },
+    });
     await flushPromises();
     await button(wrapper, "Run locally")!.trigger("click");
     await vi.waitFor(() => expect(command(wrapper)).toContain("#code="));
     const url = /'([^']+)'/.exec(command(wrapper))![1]!;
     const restored = await decodePlaygroundLink(readPlaygroundHash(new URL(url).hash)!, [{ files: demoFiles, id: demo.id }]);
     expect(restored).toEqual({ files, template: demo.id });
+    expect(wrapper.get("h1").text()).toBe(demo.label);
     wrapper.unmount();
   });
 
