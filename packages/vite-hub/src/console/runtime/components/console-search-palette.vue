@@ -892,7 +892,8 @@ onBeforeUnmount(() => {
       <DialogContent
         :final-focus="finalFocus"
         initial-focus="input"
-        class="fixed top-1/2 left-1/2 m-0 flex h-full max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-0 overflow-hidden rounded-xl border-0 bg-default p-0 text-sm/6 text-default shadow-(--vh-shadow-dialog) sm:h-[28rem] sm:max-h-[calc(100dvh-4rem)] sm:max-w-3xl"
+        class="fixed top-4 left-1/2 m-0 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 flex-col gap-0 overflow-hidden rounded-xl border-0 bg-default p-0 text-sm/6 text-default shadow-(--vh-shadow-dialog) sm:top-[max(2rem,calc(50dvh-14rem))] sm:max-h-[calc(100dvh-4rem)] sm:max-w-3xl"
+        :class="shownGroups.length ? 'h-full sm:h-[28rem]' : 'h-fit'"
       >
         <DialogTitle class="sr-only">Search console</DialogTitle>
         <DialogDescription class="sr-only">Run actions and search pages, documents, Agents, definitions, KV keys, and sessions.</DialogDescription>
@@ -928,14 +929,10 @@ onBeforeUnmount(() => {
               </DialogClose>
             </span>
           </div>
-          <div class="relative flex flex-1 flex-col overflow-hidden">
-            <ConsoleState
-              v-if="paletteError"
-              compact
-              :title="paletteError.title"
-              :error="paletteError.error"
-              :retry="retrySearch"
-            />
+          <div class="relative flex flex-1 flex-col overflow-y-auto">
+            <div v-if="paletteError" class="shrink-0 p-2">
+              <ConsoleState compact :title="paletteError.title" :error="paletteError.error" :retry="retrySearch" />
+            </div>
             <CommandList v-show="shownGroups.length" aria-label="Results" class="relative max-h-none flex-1 scroll-py-1 overflow-y-auto p-0">
               <CommandPage :key="pages.at(-1) ?? ''" :value="pages.at(-1)">
                 <CommandGroup v-for="group in shownGroups" :key="group.id" class="isolate p-1">
@@ -988,7 +985,7 @@ onBeforeUnmount(() => {
               </Empty>
             </template>
           </div>
-          <div class="vitehub-console__search-footer px-3 py-2">
+          <div v-if="shownGroups.length" class="vitehub-console__search-footer px-3 py-2">
             <span><kbd :class="footerKbdClass">↑</kbd><kbd :class="footerKbdClass">↓</kbd> Navigate</span>
             <span><kbd :class="footerKbdClass">↵</kbd> Select</span>
             <span><kbd :class="footerKbdClass">{{ modKey }}</kbd><kbd :class="footerKbdClass">↵</kbd> New tab</span>
@@ -1011,6 +1008,12 @@ onBeforeUnmount(() => {
   font-size: 0.75rem;
   gap: 1rem;
   width: 100%;
+}
+
+@media (pointer: coarse) {
+  .vitehub-console__search-footer {
+    display: none;
+  }
 }
 
 .vitehub-console__search-footer > span {
