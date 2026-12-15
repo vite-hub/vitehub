@@ -77,6 +77,8 @@ export type SkillList<TSkill extends Skill = Skill> = readonly TSkill[] | (() =>
 const skillFile = "SKILL.md"
 const namePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+const markdownDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
 
 const mimeTypes: Readonly<Record<string, string>> = {
   css: "text/css",
@@ -122,7 +124,7 @@ function toFile(path: string, content: string | Uint8Array): SkillFile {
   const bytes = typeof content === "string" ? encoder.encode(content) : new Uint8Array(content)
   if (text === undefined && (path === skillFile || path.endsWith(`/${skillFile}`))) {
     try {
-      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes)
+      text = markdownDecoder.decode(bytes)
     }
     catch (error) {
       throw skillErrors.SKILL_INVALID_FRONTMATTER({ cause: error, problem: "`SKILL.md` must be valid UTF-8 text." })
@@ -152,7 +154,7 @@ function createSkill(files: SkillFiles, folder: string | undefined, path?: strin
   const entries = Object.entries(files).map(([path, content]) => toFile(path, content))
   const main = entries.find(entry => entry.path === skillFile)
   if (!main) throw skillErrors.SKILL_FILE_MISSING({ root: folder ?? "" })
-  const frontmatter = frontmatterOf(main.text ?? new TextDecoder().decode(main.bytes))
+  const frontmatter = frontmatterOf(main.text ?? decoder.decode(main.bytes))
   const { compatibility, description, metadata, name } = frontmatter
   if (typeof name !== "string" || name.length > 64 || !namePattern.test(name)) {
     throw skillErrors.SKILL_INVALID_FRONTMATTER({ problem: `\`name\` must be lowercase letters, digits, and single hyphens, at most 64 characters. It is ${JSON.stringify(name)}.` })
@@ -350,7 +352,10 @@ export function skillArchive(skill: Skill): Promise<Uint8Array<ArrayBuffer>> {
 
 /** `sha256:<hex>` of what Discovery v0.2.0 serves for the skill: the `SKILL.md` of a one-file skill, else its archive. */
 export function skillDigest(skill: Skill): Promise<string> {
-  if (skill.files.length === 1) return fileDigest(skill.files[0]!)
+  return skill.files.length === 1 ? fileDigest(skill.files[0]!) : archiveDigest(skill)
+}
+
+function archiveDigest(skill: Skill): Promise<string> {
   let digest = digests.get(skill)
   if (!digest) digests.set(skill, digest = skillArchive(skill).then(sha256))
   return digest
@@ -385,6 +390,11 @@ export interface SkillCatalog {
   list(): MaybePromise<readonly SkillIndexEntry[]>
   /** Return the current skill, or `undefined` if it is missing or hidden. */
   get(name: string): MaybePromise<Skill | undefined>
+  /**
+   * Read only the `sha256:<hex>` digest for HEAD and conditional requests. Without a path, use the published gzip
+   * bytes. With a path, use that file's bytes. Return `undefined` for a missing or hidden archive or file.
+   */
+  digest?(name: string, path?: string): MaybePromise<string | undefined>
   /** Return the published gzip bytes matching the index digest, or `undefined` for a missing or hidden skill. */
   archive(name: string): MaybePromise<Uint8Array<ArrayBuffer> | undefined>
 }
@@ -423,7 +433,13 @@ export async function serveSkills(request: Request, skills: SkillList | SkillCat
 
   const headers = { "cache-control": options.cacheControl ?? "public, max-age=60", "content-security-policy": "default-src 'none'; sandbox", "x-content-type-options": "nosniff" }
   const head = request.method === "HEAD"
-  const respond = (body: string | Uint8Array<ArrayBuffer>, type: string) => new Response(head ? null : body, { headers: { ...headers, "content-type": type } })
+  const condition = request.headers.get("if-none-match")
+  function respond(digest: string, type: string, body?: string | Uint8Array<ArrayBuffer>) {
+    const etag = `"${digest}"`
+    const matches = condition === "*" || condition?.split(",").some(tag => tag.trim().replace(/^W\//, "") === etag)
+    if (!matches && !head && body === undefined) return
+    return new Response(matches || head ? null : body, { headers: { ...headers, "content-type": type, etag }, status: matches ? 304 : 200 })
+  }
   if (request.method !== "GET" && !head) return new Response(null, { headers: { ...headers, allow: "GET, HEAD" }, status: 405 })
 
   let path: string
@@ -442,6 +458,10 @@ export async function serveSkills(request: Request, skills: SkillList | SkillCat
           files: skill.files.map(file => file.path),
           name: skill.name,
         })))
+    const versions = list.map(({ name, digest }) => `${name}:${digest}`).sort().join("\n")
+    const digest = await sha256(encoder.encode(versions))
+    const cached = respond(digest, "application/json")
+    if (cached) return cached
     const root = `${base}${discoveryV2}`
     const index = v2
       ? {
@@ -462,23 +482,35 @@ export async function serveSkills(request: Request, skills: SkillList | SkillCat
             version: digest.slice("sha256:".length, "sha256:".length + 12),
           })),
         }
-    return respond(`${JSON.stringify(index, null, 2)}\n`, "application/json")
+    return respond(digest, "application/json", `${JSON.stringify(index, null, 2)}\n`)
   }
 
   const archive = v2 ? /^([^/]+)\.tar\.gz$/.exec(path)?.[1] : undefined
   const slash = path.indexOf("/")
   const name = archive ?? (slash > 0 ? path.slice(0, slash) : "")
   if (!name) return new Response(null, { headers, status: 404 })
-  if (archive && !head && "archive" in skills) {
+  const filePath = archive ? undefined : path.slice(slash + 1)
+  const type = filePath === undefined ? "application/gzip" : fileContentType(mimeTypeOf(filePath, true))
+  if ("get" in skills && skills.digest && (head || condition)) {
+    const digest = archive ? await skills.digest(name) : await skills.digest(name, filePath)
+    if (!digest) return new Response(null, { headers, status: 404 })
+    const cached = respond(digest, type)
+    if (cached) return cached
+  }
+  if (archive && "archive" in skills) {
     const bytes = await skills.archive(name)
-    return bytes ? respond(bytes, "application/gzip") : new Response(null, { headers, status: 404 })
+    return bytes ? respond(await sha256(bytes), type, bytes) : new Response(null, { headers, status: 404 })
   }
   const skill = "get" in skills ? await skills.get(name) : (await resolveSkills(skills)).find(entry => entry.name === name)
   if (skill?.name !== name) return new Response(null, { headers, status: 404 })
-  if (archive) return respond(head ? "" : await skillArchive(skill), "application/gzip")
-  const file = skill.files.find(entry => entry.path === path.slice(slash + 1))
+  if (archive) return respond(await archiveDigest(skill), type, await skillArchive(skill))
+  const file = skill.files.find(entry => entry.path === filePath)
   if (!file) return new Response(null, { headers, status: 404 })
-  return respond(file.bytes, file.mimeType === "text/markdown" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8")
+  return respond(await fileDigest(file), fileContentType(file.mimeType), file.bytes)
+}
+
+function fileContentType(mimeType: string): string {
+  return mimeType === "text/markdown" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8"
 }
 
 /** A skill in `skills/list` and `skills/get` of the MCP Skills extension. */
@@ -536,7 +568,8 @@ async function mcpSkill(skill: Skill): Promise<McpSkill> {
   }
 }
 
-function base64(bytes: Uint8Array): string {
+function base64(bytes: Uint8Array & { toBase64?(): string }): string {
+  if (bytes.toBase64) return bytes.toBase64()
   let binary = ""
   for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000))
   return btoa(binary)
