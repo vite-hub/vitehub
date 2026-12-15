@@ -15,6 +15,7 @@ const staticContentTypes = new Map([
   [".mjs", "text/javascript"],
   [".png", "image/png"],
   [".svg", "image/svg+xml"],
+  [".webp", "image/webp"],
   [".woff2", "font/woff2"],
 ])
 const queueFunctionEnv = "VITEHUB_VERCEL_QUEUE_FUNCTION"
