@@ -308,6 +308,17 @@ describe("WebContainer lifecycle", () => {
     await expect(app.preview.ready).resolves.toEqual({ port: 3001, url: "https://start.example" })
   })
 
+  it("tracks a hoisted pnpm install as an install step", async () => {
+    const { container, exited } = fixture()
+    const app = await bootWebContainer()
+    const install = await app.run("pnpm-install")
+    expect(container.spawn).toHaveBeenCalledWith("pnpm", ["install", "--config.node-linker=hoisted", "--network-concurrency=48"], expect.anything())
+    expect(app.status.stage).toBe("installing")
+    exited.resolve(0)
+    await install.exit
+    expect(app.status.steps.at(-1)?.ms).toEqual(expect.any(Number))
+  })
+
   it("does not preview the default port after install exits and dev overrides PORT", async () => {
     const { container, events, process, exited } = fixture()
     const app = await bootWebContainer()

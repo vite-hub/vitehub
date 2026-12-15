@@ -15,7 +15,10 @@ const ButtonStub = defineComponent({
 type Item = { label: string, onSelect?: () => void };
 const DropdownMenuStub = defineComponent({
   props: { items: { required: true, type: Array as PropType<Item[][]> } },
-  setup: (_props, { slots }) => () => h("div", slots.default?.()),
+  setup: (props, { slots }) => () => h("div", [
+    slots.default?.(),
+    ...props.items.flat().map(item => h("button", { role: "menuitem", onClick: item.onSelect }, item.label)),
+  ]),
 });
 const ModalStub = defineComponent({
   props: { open: Boolean, title: { default: undefined, type: String } },

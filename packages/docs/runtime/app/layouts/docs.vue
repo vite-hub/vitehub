@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { isDocsWorkspaceLayout } from "#docs/navigation"
+import { docsFilesFooterKey } from "../composables/headerActions"
+
+provide(docsFilesFooterKey, shallowRef(null))
 
 const { banner } = useDocsConfig()
 const found = useDocsPage()
