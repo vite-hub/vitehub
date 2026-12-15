@@ -2,15 +2,19 @@
 import { AvatarStack, Bubble, BubbleContent, CopyButton, Message, MessageContent, MessageHeader } from "@vite-hub/ui";
 import { ring } from "@vite-hub/ui/motion";
 import { Markdown } from "@comark/vue";
+import { parseFrontmatter } from "comark/plugins/frontmatter";
 import { useDocumentVisibility, useElementVisibility, useIntervalFn, useMounted, usePreferredReducedMotion } from "@vueuse/core";
+import seed from "../../../../templates/nuxt/cms/server/seed.json";
+import { type cmsAvailability, cmsCli } from "./cms-availability";
 
 const MarkdownEditor = defineAsyncComponent(() => import("@vite-hub/ui/markdown-editor").then(module => module.MarkdownEditor));
 
-defineProps<{ covers: { background: string; foreground: string; src: string; alt: string }[] }>();
+const props = defineProps<{ availability: ReturnType<typeof cmsAvailability>; covers: { background: string; foreground: string; src: string; alt: string }[] }>();
 
 useDocsKitCss();
 const mounted = useMounted();
 const editor = useTemplateRef("editor");
+const walkthrough = useTemplateRef("walkthrough");
 const visible = useElementVisibility(editor);
 const visibility = useDocumentVisibility();
 const reduced = usePreferredReducedMotion();
@@ -23,14 +27,10 @@ const writers = [
   { id: "leo", name: "Leo", color: "var(--ui-info)" },
   { id: "mia", name: "Mia", color: "var(--ui-error)" },
 ];
-const opening = "Field Notes records routes, weather, and engine hours ";
-const phrase = "wherever you sail";
-const details = "Export clean PDF logs for marinas, insurers, and crew handovers.";
-const pages = [
-  { slug: "home", title: "Log every mile at sea", text: `${opening}${phrase}.\n\n${details}`, cover: 0 },
-  { slug: "product", title: "Automatic passage logs", text: "Record GPS tracks, wind readings, and crew watches offline from any phone or tablet.\n\nAttach fuel stops, engine checks, and photos to every leg.", cover: 1 },
-  { slug: "pricing", title: "Pay per boat, not crew", text: "Plans start at $12 a month per boat with unlimited crew and offline storage.\n\nEvery plan includes a 14-day free trial and annual fleet discounts.", cover: 2 },
-];
+const posts = (["crossing", "islands", "keeper"] as const).map(slug => {
+  const { data, content } = parseFrontmatter(seed[`posts/${slug}.md`]);
+  return { slug, title: String(data.title), text: content.trim(), cover: props.covers.findIndex(cover => cover.src === data.cover) };
+});
 
 interface Feedback {
   quote: string;
@@ -43,7 +43,7 @@ function emptyNote() {
 }
 
 function journal() {
-  return pages.map(({ slug, ...published }) => ({
+  return posts.map(({ slug, ...published }) => ({
     slug, key: Symbol(slug), published, draft: { ...published }, comments: Array<Feedback>(), previewNote: emptyNote(), reviewNote: emptyNote(),
   }));
 }
@@ -65,6 +65,29 @@ watch(draft, () => {
   showPublished.value = false;
 }, { deep: true });
 
+const commands = props.availability === "checkout" ? "node packages/create-vitehub/src/index.ts journal --from cms.zip --yes" : [
+  `${cmsCli} --from cms.zip --yes`,
+  "cd journal",
+  "pnpm install",
+  "pnpm dev",
+].join("\n");
+const downloading = ref(false);
+const downloadFailed = ref(false);
+
+async function download() {
+  const publishedPosts = entries.value.map(({ slug, published }) => ({ slug, ...published, cover: props.covers[published.cover]! }));
+  downloading.value = true;
+  downloadFailed.value = false;
+  try {
+    const { downloadJournal } = await import("./cms-archive");
+    await downloadJournal(publishedPosts);
+  } catch {
+    downloadFailed.value = true;
+  } finally {
+    downloading.value = false;
+  }
+}
+
 function publish() {
   showPublished.value = false;
   post.value.published = { ...draft.value };
@@ -74,10 +97,12 @@ function publish() {
 const frame = ref(0);
 const playing = ref(true);
 const manual = ref(false);
-const ending = "offline on deck and syncs in port.";
-const feedback = "Where does it save data, and when does it sync?";
+const [opening = "", ...paragraphs] = posts[0]!.text.split("\n\n");
+const phrase = opening.slice(opening.lastIndexOf(". ") + 2);
+const reply = "We left at six as the tide turned.";
+const feedback = "When did we leave?";
 const timeline = { select: 9, comment: 20, send: 75, edit: 90, check: 129, resolve: 138, publish: 145, live: 156 };
-const typed = computed(() => !manual.value && frame.value >= timeline.edit ? ending.slice(0, frame.value - timeline.edit + 1) : "");
+const typed = computed(() => !manual.value && frame.value >= timeline.edit ? reply.slice(0, frame.value - timeline.edit + 1) : "");
 const showing = computed(() => !manual.value && frame.value > 0 && frame.value < timeline.live);
 const reviewing = computed(() => showing.value && frame.value < timeline.send);
 const pressing = computed(() => [timeline.comment, timeline.send, timeline.resolve, timeline.live].some(tick => frame.value >= tick - 2 && frame.value < tick));
@@ -106,8 +131,8 @@ function comment(quote: string, body: string) {
 
 const playback = useIntervalFn(() => {
   const tick = ++frame.value;
-  if (tick >= timeline.edit && tick < timeline.edit + ending.length) {
-    draft.value.text = `${opening}${typed.value}\n\n${details}`;
+  if (tick >= timeline.edit && tick < timeline.edit + reply.length) {
+    draft.value.text = post.value.published.text.replace("\n", ` ${typed.value}\n`);
   }
   if (tick === timeline.send) comment(phrase, feedback);
   if (tick === timeline.resolve) post.value.comments[0]!.resolved = true;
@@ -122,7 +147,7 @@ watch(reduced, preference => {
 });
 onMounted(() => {
   if (reduced.value === "reduce") {
-    draft.value.title = "One log for your boat";
+    draft.value.title = "Against the tide";
     takeOver();
   }
 });
@@ -170,8 +195,8 @@ const agents = [
   { label: "MCP", value: "MCP", icon: "i-simple-icons-modelcontextprotocol" },
 ];
 const agent = ref("ChatGPT");
-const prompt = "Tailor home.md for charter fleets. Add offline GPS and our 14-day free trial.";
-const suggestion = "Field Notes logs GPS routes, weather, and engine checks offline across every charter boat. Start a 14-day free trial with no card required.";
+const prompt = "Can you rewrite the opening of crossing.md to mention the lighthouse?";
+const suggestion = "At dawn we slipped past the lighthouse. Ruth waved from the steps, a red cardigan over her arm.";
 
 function applySuggestion() {
   navigate(0);
@@ -217,7 +242,7 @@ function applySuggestion() {
         </div>
         <div class="px-5 pt-3 pb-6 sm:px-6" @focusin="takeOver" @input="takeOver">
           <UTextarea v-model="draft.title" aria-label="Title" variant="none" autoresize :rows="1" maxlength="70" class="w-full" :ui="{ base: 'p-0 text-3xl md:text-3xl font-semibold tracking-tight' }" placeholder="Untitled" />
-          <div ref="paragraph" class="ui-sdk mt-3 text-base/6" :class="{ playback: !manual, writing: showing && frame >= timeline.edit && frame < timeline.check }">
+          <div ref="paragraph" class="ui-sdk mt-3 max-h-64 min-h-28 flex-auto overflow-y-auto pe-2 text-base/6" :class="{ playback: !manual, writing: showing && frame >= timeline.edit && frame < timeline.check }">
             <MarkdownEditor v-if="mounted" :key="post.slug" v-model="draft.text" v-slot="{ editor }">
               <button
                 type="button"
@@ -280,19 +305,19 @@ function applySuggestion() {
             @interact="takeOver" @comment="comment"
           >
             <h2 class="font-serif text-4xl tracking-tight lg:text-5xl">{{ preview.title || "Untitled" }}</h2>
-            <div class="vh-typeset mt-5 font-serif text-lg/7 [&_p+p]:mt-4">
-              <template v-if="typed || preview.text === pages[0]!.text">
+            <div class="vh-typeset mt-5 max-h-60 overflow-y-auto pe-2 font-serif text-lg/7 [&_p+p]:mt-4">
+              <template v-if="typed || preview.text === posts[0]!.text">
                 <p class="grid">
-                  <span v-if="!manual" aria-hidden="true" class="invisible col-start-1 row-start-1 select-none">{{ opening }}{{ ending }}</span>
+                  <span v-if="!manual" aria-hidden="true" class="invisible col-start-1 row-start-1 select-none">{{ opening }} {{ reply }}</span>
                   <span v-if="!typed" class="col-start-1 row-start-1">
-                    {{ opening }}<span ref="previewPhrase" :class="{ 'bg-warning/20': reviewing && frame >= timeline.select }">{{ phrase }}</span>.
+                    {{ opening.slice(0, -phrase.length) }}<span ref="previewPhrase" :class="{ 'bg-warning/20': reviewing && frame >= timeline.select }">{{ phrase }}</span>
                   </span>
                   <span v-else-if="showing" class="col-start-1 row-start-1">
-                    {{ opening }}<mark class="bg-amber-100 text-inherit dark:bg-amber-900">{{ typed }}</mark>
+                    {{ opening }} <mark class="bg-amber-100 text-inherit dark:bg-amber-900">{{ typed }}</mark>
                   </span>
-                  <span v-else class="col-start-1 row-start-1">{{ opening }}{{ typed }}</span>
+                  <span v-else class="col-start-1 row-start-1">{{ opening }} {{ typed }}</span>
                 </p>
-                <p>{{ details }}</p>
+                <p v-for="paragraphText in paragraphs" :key="paragraphText">{{ paragraphText }}</p>
               </template>
               <Suspense v-else><Markdown :value="preview.text" /></Suspense>
             </div>
@@ -382,7 +407,7 @@ function applySuggestion() {
               <MessageHeader>
                 <span class="flex items-center gap-1.5 text-xs text-muted"><UIcon name="i-lucide-check" /> ViteHub CMS</span>
               </MessageHeader>
-              <p class="text-base/6">I’d lead with offline tracking in <code class="rounded bg-elevated px-1 text-sm">home.md</code>.</p>
+              <p class="text-base/6">I’d lead with the lighthouse in <code class="rounded bg-elevated px-1 text-sm">crossing.md</code>.</p>
               <p class="text-base/6">{{ suggestion }}</p>
             </MessageContent>
           </Message>
@@ -390,9 +415,9 @@ function applySuggestion() {
         <div class="agent-view bg-stone-100 dark:bg-stone-900" :class="{ invisible: agent !== 'Claude' }" :inert="agent !== 'Claude'">
           <div class="flex items-center gap-2 font-serif text-xl"><UIcon name="i-simple-icons-claude" class="size-6 text-orange-700 dark:text-orange-400" /> Claude</div>
           <p class="mt-5 ml-auto max-w-[85%] rounded-xl bg-stone-200 px-4 py-3 text-sm dark:bg-stone-800">{{ prompt }}</p>
-          <p class="mt-5 font-serif text-lg">Here’s a new opening for the fleet page.</p>
+          <p class="mt-5 font-serif text-lg">Here’s a new opening for the journal entry.</p>
           <div class="mt-3 overflow-hidden rounded-xl border border-accented bg-default">
-            <div class="flex items-center gap-2 border-b border-default px-4 py-2 text-sm"><UIcon name="i-lucide-file-text" /> home.md <span class="ml-auto text-xs text-muted">Suggestion</span></div>
+            <div class="flex items-center gap-2 border-b border-default px-4 py-2 text-sm"><UIcon name="i-lucide-file-text" /> crossing.md <span class="ml-auto text-xs text-muted">Suggestion</span></div>
             <p class="p-4 font-serif text-lg/6">{{ suggestion }}</p>
           </div>
         </div>
@@ -400,7 +425,7 @@ function applySuggestion() {
           <div class="flex items-center gap-2 border-b border-neutral-700 pb-3 text-sm"><UIcon name="i-simple-icons-modelcontextprotocol" class="size-5" /> ViteHub MCP</div>
           <p class="mt-5 text-neutral-300">&gt; {{ prompt }}</p>
           <p class="mt-5">Proposed run_operation <span class="text-sky-300">content.save</span></p>
-          <p class="mb-2 text-neutral-400">home.md</p>
+          <p class="mb-2 text-neutral-400">crossing.md</p>
           <del class="line-clamp-2 bg-red-950 px-3 py-1 text-red-200 no-underline">- {{ entries[0]!.draft.text.split("\n")[0] }}</del>
           <ins class="block bg-emerald-950 px-3 py-1 text-emerald-200 no-underline">+ {{ suggestion }}</ins>
           <p class="mt-4 text-emerald-300">Ready to apply</p>
@@ -413,6 +438,41 @@ function applySuggestion() {
         <UButton data-motion-press to="#editor" variant="outline" trailing-icon="i-lucide-arrow-up" @click="applySuggestion">Apply to draft</UButton>
         <CopyButton :value="suggestion" aria-label="Copy response" title="Copy response" />
       </div>
+    </div>
+  </section>
+
+  <section id="local" class="feature scroll-mt-12">
+    <div class="min-w-0 md:order-last">
+      <template v-if="availability === 'preview'">
+        <h2 class="font-serif text-4xl tracking-tight text-balance">From CLI to Console.</h2>
+        <p class="mt-4 text-pretty">Start Field Notes and its editor on one dev server. The Agent can save a draft. You decide when to publish it.</p>
+        <p class="mt-3 text-sm text-muted">The starter will be available in an upcoming ViteHub release. Try the editor above in the meantime.</p>
+      </template>
+      <template v-else>
+        <h2 class="font-serif text-4xl tracking-tight text-balance">Run Field Notes locally.</h2>
+        <p class="mt-4 text-pretty">Download the Nuxt site with the posts and covers you published in this tab. Drafts and comments stay here.</p>
+        <p v-if="availability === 'checkout'" class="mt-3 text-sm text-muted">Local checkout preview. The npm release lacks the CMS runtime. Link the packages from this checkout before starting the site.</p>
+        <UButton class="mt-5 min-h-11 px-4" size="lg" icon="i-lucide-download" :loading="downloading" :disabled="!mounted" @click="download">Download cms.zip</UButton>
+        <p v-if="downloadFailed" role="alert" class="mt-2 text-sm text-error">The download failed. Your edits are still here. Try again.</p>
+        <p v-if="availability === 'checkout'" class="mt-5 text-sm">Place <code>cms.zip</code> in the ViteHub repository root and run this command there.</p>
+        <p v-else class="mt-5 text-sm">Run these commands in the folder with <code>cms.zip</code>.</p>
+        <div class="mt-2 flex items-start gap-1 rounded-lg border border-accented py-3 pr-2 pl-4">
+          <pre class="min-w-0 flex-1 text-xs/5 whitespace-pre-wrap sm:leading-6"><code>{{ commands }}</code></pre>
+          <CopyButton :value="commands" aria-label="Copy setup commands" />
+        </div>
+        <p v-if="availability === 'released'" class="mt-3 text-sm text-muted">In a second terminal in <code>journal</code>, run <code>pnpm vitehub editor draft crossing "Against the tide"</code>. Open <code>/admin</code> on the dev server to review and publish the Agent’s draft.</p>
+      </template>
+    </div>
+    <div class="min-w-0">
+      <LandingCmsTerminal :released="availability === 'released'" />
+      <details class="mt-2" @toggle="walkthrough?.pause()">
+        <summary class="cursor-pointer py-3 text-sm font-medium">Watch the full walkthrough (51s)</summary>
+        <video ref="walkthrough" class="site aspect-video w-full" controls playsinline preload="none"
+          aria-label="Create a site, start the dev server and publish an Agent draft in Console"
+          poster="/images/cms/walkthrough.webp" src="/images/cms/walkthrough.mp4">
+          <track kind="captions" label="English" srclang="en" src="/images/cms/walkthrough.vtt" default>
+        </video>
+      </details>
     </div>
   </section>
 </template>
@@ -446,7 +506,8 @@ function applySuggestion() {
     grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   }
 
-  #review {
+  #review,
+  #local {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
 }

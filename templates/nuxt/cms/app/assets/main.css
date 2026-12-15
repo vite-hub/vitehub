@@ -1,0 +1,43 @@
+@import "tailwindcss";
+@import "@vite-hub/kit/styles/tokens.css";
+@import "@vite-hub/kit/styles/tailwind.css";
+
+:root {
+  --sun: oklch(60% 0.19 35);
+}
+
+body {
+  background: color-mix(in oklch, var(--background), var(--sun) 2%);
+  color: var(--foreground);
+  font-family: Georgia, ui-serif, serif;
+  overflow-wrap: anywhere;
+}
+
+a:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 5px;
+}
+
+nav a, footer a, .story a {
+  text-underline-offset: 0.22em;
+}
+
+nav a:hover, footer a:hover, .story a {
+  text-decoration: underline;
+}
+
+.story {
+  --comark-font: Georgia, ui-serif, serif;
+  --comark-grain: none;
+  max-width: 62ch;
+  font-size: clamp(1.2rem, 2vw, 1.4rem);
+  line-height: 1.6;
+  text-wrap: pretty;
+
+  > * + * { margin-top: 1.4em; }
+  :is(h2, h3) { font-size: 1.5em; line-height: 1.2; }
+  ul { list-style: disc; padding-left: 1em; }
+  ol { list-style: decimal; padding-left: 1em; }
+  blockquote { border-inline-start: 2px solid var(--sun); padding-inline-start: 1em; }
+  pre { font-size: 0.8em; overflow-x: auto; }
+}

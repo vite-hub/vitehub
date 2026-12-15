@@ -70,7 +70,7 @@ async function createConsoleAuth() {
         } },
       },
       session: { create: { async before(session: { userId: string }, context: GenericEndpointContext | null) {
-        return { data: { ...session, activeOrganizationId: await sessionTeam(session.userId, context) ?? null } }
+        return { data: { ...session, activeOrganizationId: await sessionTeam(session.userId, context, db) ?? null } }
       } } },
     },
     plugins: [organization({ creatorRole: "owner" }), passkey({ rpName: "ViteHub Console", registration: passkeySignUp })],
@@ -220,7 +220,7 @@ describe("an invitation to a GitHub login that had not signed in", () => {
     const row = { createdAt: now, email: githubInvitationEmail(githubId), expiresAt: new Date(Date.now() + 3_600_000), id: "gh.octocat.waiting", inviterId: inviter.id, organizationId: team!.id, role: "member", status: "pending" }
     await adapter.create({ model: "invitation", data: row, forceAllowId: true })
     const stored = () => adapter.findOne<{ email: string }>({ model: "invitation", where: [{ field: "id", value: row.id }] })
-    return { id: row.id, stored }
+    return { id: row.id, teamId: row.organizationId, stored }
   }
 
   const accept = (auth: ConsoleAuth, cookie: string, invitationId: string) => auth.handler(new Request(`${origin}/api/auth/organization/accept-invitation`, {
@@ -239,6 +239,18 @@ describe("an invitation to a GitHub login that had not signed in", () => {
     expect(signIn.error).toBeNull()
     expect((await stored())?.email).toBe("octo@example.com")
     expect((await accept(auth(), signIn.cookie, id)).status).toBe(200)
+  })
+
+  it("opens the invited team on the next sign-in when Personal is empty", async () => {
+    stubGitHub({ id: 204, email: "octo@example.com", membership: 200 })
+    const { auth } = await createConsoleAuth()
+    const { id, teamId } = await waitingInvitation(auth(), 204)
+    const first = await githubSignIn(auth())
+    expect((await accept(auth(), first.cookie, id)).status).toBe(200)
+
+    const { cookie } = await githubSignIn(auth())
+    const response = await auth().handler(new Request(`${origin}/api/auth/get-session`, { headers: { cookie } }))
+    expect(await response.json()).toMatchObject({ session: { activeOrganizationId: teamId } })
   })
 
   it("does not give it to a GitHub account with another id, even with the same login", async () => {
