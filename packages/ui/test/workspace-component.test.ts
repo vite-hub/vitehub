@@ -342,16 +342,14 @@ describe("Workspace with webContainer()", () => {
   });
 
   it.each([
-    [{ dependencies: { vue: "3.5.47" } }, {}, "pnpm-install"],
-    [{ dependencies: { vue: "3.5.47" } }, { "package-lock.json": "{}" }, "install"],
-    [{ name: "kv" }, { "package-lock.json": "{}" }, "install"],
-    [{ packageManager: "npm@11" }, {}, "install"],
-    [{ overrides: { vue: "3.5.47" } }, {}, "install"],
-  ] as const)("installs a changed project without downloading the example snapshot (%j, %j)", async (manifest, extra, command) => {
+    [{ dependencies: { vue: "3.5.47" } }, {}],
+    [{ name: "kv" }, { "package-lock.json": "{}" }],
+    [{ scripts: { preinstall: "node -e \"if (!process.env.npm_config_user_agent?.startsWith('npm/')) process.exit(1)\"" } }, {}],
+  ] as const)("installs a changed project with npm without downloading the example snapshot (%j, %j)", async (manifest, extra) => {
     const next = { ...kv.files, ...extra, "package.json": JSON.stringify(manifest) };
     history.replaceState(null, "", playgroundUrl("/play", await encodePlaygroundLink({ template: "kv", files: next }, files(kv))));
     const wrapper = mount(Workspace, { global, props: { examples: [kv], runner: runner() } });
-    await vi.waitFor(() => expect(fake.runs).toEqual([command]));
+    await vi.waitFor(() => expect(fake.runs).toEqual(["install"]));
     expect(fake.boots).toEqual([{ files: next, snapshot: false }]);
     wrapper.unmount();
   });

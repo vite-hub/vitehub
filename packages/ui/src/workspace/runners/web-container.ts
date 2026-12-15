@@ -21,7 +21,7 @@ export interface WebContainerRunnerOptions {
   port?: number;
   /**
    * The `node_modules` snapshot of an example. Give examples with the same dependencies the same function,
-   * so the runner opens them without a new boot. A share link that changes dependencies installs from scratch.
+   * so the runner opens them without a new boot. If the snapshot does not match, the runner uses `npm install`.
    */
   snapshot?: (example: WorkspaceExample) => WorkspaceSnapshot | undefined;
   /**
@@ -85,7 +85,6 @@ export function webContainer(options: WebContainerRunnerOptions = {}): WebContai
     const manifest = sameManifest ? undefined : installInputs(files["package.json"]);
     const matches = sameManifest || (sameConfig && manifest && JSON.stringify(manifest) === JSON.stringify(installInputs(bootManifest)));
     const snapshot = matches ? options.snapshot?.(booted) : undefined;
-    const usePnpm = manifest && !manifest.packageManager && !manifest.overrides && !manifest.workspaces && !npmFiles.some(path => path in files);
     const store = useConnectStore();
     const { copy } = useCopy();
     const connected = options.connect && store.env(options.connect);
@@ -98,7 +97,7 @@ export function webContainer(options: WebContainerRunnerOptions = {}): WebContai
       previewScript: workspacePreviewScript,
       env,
       snapshot,
-      install: snapshot ? false : usePnpm ? "pnpm-install" : "install",
+      install: snapshot ? false : "install",
     });
     current.value = workspace;
 

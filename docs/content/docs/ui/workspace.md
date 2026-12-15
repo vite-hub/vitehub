@@ -197,7 +197,7 @@ The workspace is a region named by `label`. The bar, the editor, the tabs, and t
 | Option | Type | Description |
 | --- | --- | --- |
 | `port` | `number` | The port of the dev server. Other servers do not become the preview. |
-| `snapshot` | `(example) => (() => Promise<Uint8Array \| ArrayBuffer>) \| undefined` | The `node_modules` snapshot of an example. A link that changes dependencies skips the snapshot and installs with pnpm. Projects with npm settings or a declared package manager keep the existing npm install. |
+| `snapshot` | `(example) => (() => Promise<Uint8Array \| ArrayBuffer>) \| undefined` | The `node_modules` snapshot of an example. A link that changes dependencies or npm settings skips the snapshot and runs `npm install`. |
 | `connect` | `Connect` | The providers of `defineConnect()`. Their tokens reach the dev server as environment variables. |
 
 ### render
