@@ -50,6 +50,7 @@ export interface ConsoleAccount {
   /** `false` for an account that signed up with a passkey and has no email address. */
   hasEmail: boolean
   teams: ConsoleAccountTeam[]
+  hiddenPersonalTeamId?: string
   /** The team that the session opens. Projects belong to it. */
   teamId?: string
   /** The roles of the person in the active team, such as `owner`. */
