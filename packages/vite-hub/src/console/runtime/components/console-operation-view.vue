@@ -292,7 +292,7 @@ onBeforeUnmount(() => controller?.abort());
                       hasActions ? 'align-middle wrap-anywhere @2xl:h-13 @max-2xl:p-0' : 'align-top break-words',
                       hasActions && {
                         '@max-2xl:order-1 @max-2xl:ml-auto': column.format === 'status',
-                        '@2xl:w-[30%] @2xl:max-w-0 @max-2xl:order-2 @max-2xl:w-full': column.format === 'excerpt',
+                        '@2xl:w-3/10 @2xl:max-w-0 @max-2xl:order-2 @max-2xl:w-full': column.format === 'excerpt',
                         '@max-2xl:order-3 @max-2xl:mt-1': column.format === 'datetime',
                       },
                       { 'whitespace-nowrap text-muted tabular-nums': column.format === 'datetime', 'whitespace-nowrap': column.format === 'status' },
