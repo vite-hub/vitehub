@@ -23,7 +23,12 @@ it("applies a tool's declared result limit only when that account listed it", ()
   const report = consoleMcpChecks({ ...call, tools })
   assert("clientFindings" in report)
   expect(report.clientFindings).toContainEqual(expect.objectContaining({ rule: "claude-code/result-saved-to-file" }))
-  expect(consoleMcpChecks(call)).toMatchObject({ tokens: report.tokens, clientFindings: [] })
+  expect(report.missingTool).toBe(false)
+  expect(consoleMcpChecks(call)).toMatchObject({ missingTool: true, tokens: report.tokens, clientFindings: [] })
+  const large = { name: "read", result: { content: [{ type: "text", text: "x".repeat(150_000) }] } }
+  const unknown = consoleMcpChecks(large)
+  assert("clientFindings" in unknown)
+  expect(unknown.clientFindings).not.toContainEqual(expect.objectContaining({ rule: "claude-code/result-saved-to-file" }))
 })
 
 it("reports malformed MCP data without interrupting the tool list or result", () => {

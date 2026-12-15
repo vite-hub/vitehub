@@ -10,14 +10,17 @@ export { McpAnswers, McpConsole, McpExplorer, mcpItemKey } from "is-mcp-ok/conso
 type Input = { server?: ConsoleMcpServerInfo, tools: Record<string, unknown>[] }
   | { name: string, result: Record<string, unknown>, tools?: Record<string, unknown>[] }
 
-export type ConsoleMcpChecks = McpReport | McpAnswer | { error: string }
+export type ConsoleMcpChecks = McpReport | (McpAnswer & { missingTool: boolean }) | { error: string }
 
 export function consoleMcpChecks(input: Input): ConsoleMcpChecks {
   try {
     if ("result" in input) {
       const { tools } = normalizeToolList(input.tools ?? [])
       const call = { name: input.name, result: normalizeToolResult(input.result) }
-      return checkMcpAnswer(call, { tool: tools.find(tool => tool.name === input.name), tools })
+      const tool = tools.find(candidate => candidate.name === input.name)
+      const answer = checkMcpAnswer(call, { tool, tools })
+      const clientFindings = tool ? answer.clientFindings : answer.clientFindings.filter(finding => finding.rule !== "claude-code/result-saved-to-file")
+      return { ...answer, clientFindings, missingTool: !tool }
     }
     const { server } = input
     const initialize = server && { instructions: server.instructions, protocolVersion: server.protocolVersion, serverInfo: server }
