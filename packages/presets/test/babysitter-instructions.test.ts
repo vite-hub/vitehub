@@ -11,6 +11,8 @@ describe("Babysitter instructions", () => {
     expect(rendered).toContain('set wait.wake.kind to "checks", wait.wake.repository to that owner/name and wait.wake.headSha to the dependent SHA')
     expect(rendered).toContain('set wait.wake.kind to "pull-request", wait.wake.repository to its owner/name and wait.wake.number to the parent PR number')
     expect(rendered).toContain("omit wait.wake")
+    expect(rendered).toContain("set wait.requiresHuman to true")
+    expect(rendered).toContain("For a service outage or uncertain recovery, omit wait.requiresHuman")
     expect(rendered).toContain("set reviewedHead to the current HEAD SHA")
     expect(rendered).toContain("Dependency installation is optional")
     expect(rendered).toContain("rely on hosted CI, and name the install failure in your result")

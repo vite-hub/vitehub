@@ -296,7 +296,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     } else head = "b".repeat(40);
     return head;
   });
-  const singleRecord = /^repos\/[^/]+\/[^/]+(?:\/pulls\/\d+(?:\/merge(?:-async(?:\/[^/]+)?)?)?|\/git\/ref\/.+|\/git\/trees\/.+|\/git\/blobs\/.+|\/issues\/\d+|\/collaborators\/[^/]+\/permission|\/actions\/runs\/\d+|\/actions\/jobs\/\d+|\/issues\/comments\/\d+|\/branches\/.+|\/compare\/.+)?$/;
+  const singleRecord = /^repos\/[^/]+\/[^/]+(?:\/pulls\/\d+(?:\/merge(?:-async(?:\/[^/]+)?)?)?|\/git\/ref\/.+|\/git\/trees\/.+|\/git\/blobs\/.+|\/contents\/.+|\/issues\/\d+|\/collaborators\/[^/]+\/permission|\/actions\/runs\/\d+|\/actions\/jobs\/\d+|\/issues\/comments\/\d+|\/branches\/.+|\/compare\/.+)?$/;
   const { provider } = await githubForge(async (request: GitHubTestRequest) => {
     const path = `${request.path.slice(1)}${request.url.search}`;
     const input = request.path === "/graphql" ? request.variables : request.body;
@@ -955,6 +955,58 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
+  it("retries an exhausted external wait for a service outage without a GitHub event", async () => {
+    const reason = "The verification service is unavailable.";
+    const f = await fixture(false, false, {
+      merge: { strategy: "direct", ready: () => "verification pending" }, options: { noProgressBudget: 1 },
+      result: { disposition: "park", text: reason, wait: { kind: "external", reason } },
+    });
+    const now = vi.spyOn(Date, "now");
+    try {
+      await f.reconcile();
+      const started = Date.now();
+      const waiting = await f.runtime.inbox.get("acme/app", 12);
+      expect(waiting?.progressBudget?.exhausted).toBe(true);
+      expect(waiting?.wait?.retryAt).toBeTypeOf("number");
+      now.mockReturnValue(started + 2 * 60 * 60_000 + 1);
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      now.mockReturnValue(started + 3 * 60 * 60_000 + 1);
+      await f.reconcile();
+      expect(f.passes).toHaveLength(2);
+    } finally { now.mockRestore(); await f.runtime.inbox.close(); }
+  });
+
+  it.each([1, 3])("keeps an explicit human action pending until feedback without granting a review (budget %i)", async noProgressBudget => {
+    let gateOpen = false;
+    const reason = "A maintainer needs to verify the screenshots and report back.";
+    const f = await fixture(false, false, {
+      merge: { strategy: "direct", ready: () => gateOpen || "approval pending" }, options: { noProgressBudget },
+      result: { disposition: "park", text: reason, wait: { kind: "external", reason, requiresHuman: true } },
+    });
+    const now = vi.spyOn(Date, "now");
+    try {
+      await f.reconcile();
+      const inbox = f.runtime.inbox;
+      expect((await inbox.get("acme/app", 12))?.wait?.retryAt).toBeUndefined();
+      for (let cycle = 0; cycle < 11; cycle++) {
+        now.mockReturnValue(Date.now() + 3 * 60 * 60_000 + 1);
+        await f.reconcile();
+        expect(f.passes).toHaveLength(1);
+      }
+      gateOpen = true;
+      now.mockReturnValue(Date.now() + 3 * 60 * 60_000 + 1);
+      await f.reconcile();
+      expect(await inbox.meta("review-assessment:acme/app#12")).toBeNull();
+      expect((await inbox.get("acme/app", 12))?.wait).toMatchObject({ kind: "external", reason });
+      expect(f.command.mock.calls.some(([args]) => args.includes("PUT"))).toBe(false);
+      await inbox.ingest("verify", "issue_comment", { repository: { full_name: "acme/app" }, action: "created", issue: { number: 12, pull_request: {} },
+        comment: { id: 21, user: { login: "reviewer", type: "User" }, body: "Please address these details." } });
+      await f.reconcile();
+      expect(f.passes).toHaveLength(2);
+    } finally { now.mockRestore(); await f.runtime.inbox.close(); }
+  });
+
   it("parks a reviewed draft until it is marked ready for review, then merges it", async () => {
     let draft = true;
     const f = await fixture(false, false, { merge: "direct", result: { disposition: "park", text: "Reviewed", reviewedHead: "a".repeat(40) } });
@@ -1177,9 +1229,9 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
-  it("uses resolved thread evidence for a pushed external wait", async () => {
+  it.each([undefined, true])("uses resolved thread evidence for a pushed external wait (requiresHuman %s)", async requiresHuman => {
     const f = await fixture(false, false, { resolveAfterPush: "PRRT_1",
-      result: { disposition: "park", text: "Release pending", wait: { kind: "external", reason: "Release pending" } } });
+      result: { disposition: "park", text: "Release pending", wait: { kind: "external", reason: "Release pending", requiresHuman } } });
     f.choose("pushRepair");
     let resolved = false;
     const command = f.command.getMockImplementation()!;
@@ -1202,7 +1254,10 @@ describe("Babysitter preset runtime", () => {
       await f.runtime.inbox.ingest("resolved-push", "pull_request", { repository: { full_name: "acme/app" }, action: "synchronize", pull_request: f.pr() });
       await f.reconcile();
       expect(f.passes).toHaveLength(1);
-      expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.kind).toBe("external");
+      const wait = (await f.runtime.inbox.get("acme/app", 12))?.wait;
+      expect(wait?.kind).toBe("external");
+      if (requiresHuman) expect(wait?.retryAt).toBeUndefined();
+      else expect(wait?.retryAt).toBeTypeOf("number");
     } finally { await f.runtime.inbox.close(); }
   });
 
@@ -1527,6 +1582,92 @@ describe("Babysitter preset runtime", () => {
     });
   }
   const failedLog = (lines: string[]) => ["2026-11-09T00:00:00.0000000Z ##[group]Run pnpm test", "pnpm test", "##[endgroup]", ...lines, "##[error]Process completed with exit code 1."].join("\n");
+
+  async function diagnosedFixture(noProgressBudget = 1, kind = "checks") {
+    const reviewedHead = "a".repeat(40);
+    const wait = kind === "checks" ? { kind, headSha: reviewedHead } : kind === "external" ? { kind, reason: "Waiting for the npm tarball." } : undefined;
+    const f = await fixture(false, false, {
+      merge: "direct", options: { ciRecovery: false, noProgressBudget },
+      result: { disposition: "park", text: "The registry returned 404 for example@1.0.1, also used on main.", reviewedHead, wait },
+    });
+    const check = { id: 22, name: "test", head_sha: f.pr().head.sha, status: "completed", conclusion: "failure",
+      app: { slug: "github-actions", id: 15368 }, html_url: "https://github.com/acme/app/actions/runs/10/job/22" };
+    const command = f.command.getMockImplementation()!;
+    f.command.mockImplementation(async (args, request) => {
+      const path = args.find(arg => arg.startsWith("repos/")) ?? "";
+      if (path.includes("/check-runs")) return { stdout: path.includes(`/commits/${f.pr().head.sha}/`) ? JSON.stringify(check) : "", stderr: "" };
+      if (path === "repos/acme/app/actions/jobs/22") return { stdout: JSON.stringify({ ...check, run_id: 10, run_attempt: 1 }), stderr: "" };
+      if (path === "repos/acme/app/actions/jobs/22/logs") return { stdout: failedLog(["2026-11-09T00:00:00.4440070Z npm error 404 Not Found - GET https://registry.npmjs.org/example/-/example-1.0.1.tgz - Not found"]), stderr: "" };
+      if (path === `repos/acme/app/contents/pnpm-workspace.yaml?ref=${f.pr().base.sha}`)
+        return { stdout: JSON.stringify({ encoding: "base64", content: Buffer.from("catalog:\n  example: ^1.0.0").toString("base64") }), stderr: "" };
+      if (path === `repos/acme/app/compare/${f.pr().base.sha}...${f.pr().head.sha}`)
+        return { stdout: JSON.stringify({ files: [{ filename: "src/index.ts" }] }), stderr: "" };
+      return command(args, request);
+    });
+    return { ...f, check };
+  }
+
+  it("keeps a diagnosed job through 18 cooldowns, reports recovery once and merges when CI passes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const f = await diagnosedFixture();
+    const registry = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 })).mockResolvedValue(new Response(null, { status: 200 }));
+    const original = globalThis.fetch;
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => String(input).startsWith("https://registry.npmjs.org/")
+      ? registry(input, init) : original(input, init));
+    try {
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      expect((await f.runtime.inbox.get("acme/app", 12))?.progressBudget?.exhausted).toBe(true);
+      expect(await f.runtime.inbox.meta("review-assessment:acme/app#12")).toBeFalsy();
+      for (let cycle = 0; cycle < 18; cycle++) {
+        vi.setSystemTime(Date.now() + 3 * 60 * 60_000 + 1);
+        await f.reconcile();
+        expect(f.passes).toHaveLength(1);
+      }
+      expect(registry).toHaveBeenCalledTimes(2);
+      expect(registry).toHaveBeenCalledWith("https://registry.npmjs.org/example/-/example-1.0.1.tgz",
+        expect.objectContaining({ method: "HEAD", redirect: "error", credentials: "omit" }));
+      expect(f.events.mock.calls.filter(([name]) => name === "babysitter.ci.tarball_available")).toHaveLength(1);
+      expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.reason).toContain("rerun");
+      expect(f.command.mock.calls.some(([args]) => args.some(arg => arg.includes("/rerun")))).toBe(false);
+      expect(f.push).not.toHaveBeenCalled();
+      expect(f.command.mock.calls.some(([args]) => args.includes("PUT"))).toBe(false);
+      f.check.conclusion = "success";
+      await f.runtime.inbox.ingest("fixed", "check_run", { repository: { full_name: "acme/app" }, action: "completed", check_run: f.check });
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      expect((await f.runtime.inbox.get("acme/app", 12))?.status).toBe("terminal");
+    } finally { fetch.mockRestore(); vi.useRealTimers(); await f.runtime.inbox.close(); }
+  });
+
+  it.each(["base", "head", "feedback", "review", "job", "output"])("revisits a diagnosed failure after a change to the %s", async change => {
+    const f = await diagnosedFixture(3, change === "job" ? "none" : change === "output" ? "external" : "checks");
+    const repository = { full_name: "acme/app" };
+    try {
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      const inbox = f.runtime.inbox;
+      expect((await inbox.get("acme/app", 12))?.wait?.diagnosis).toBeTruthy();
+      if (change === "head" || change === "base") {
+        if (change === "head") f.advanceHead("b".repeat(40));
+        else f.advanceBase("d".repeat(40));
+        f.check.head_sha = f.pr().head.sha;
+        await inbox.ingest("changed", "pull_request", { repository, action: "synchronize", pull_request: f.pr() });
+      } else if (change === "feedback") {
+        await inbox.ingest("changed", "issue_comment", { repository, action: "created", issue: { number: 12, pull_request: {} },
+          comment: { id: 21, user: { login: "reviewer", type: "User" }, body: "Please investigate the other failures." } });
+      } else if (change === "review") {
+        await inbox.ingest("changed", "pull_request_review", { repository, action: "submitted", pull_request: f.pr(),
+          review: { id: 21, user: { login: "checks[bot]", type: "Bot" }, state: "COMMENTED", body: "New finding" } });
+      } else {
+        const check = change === "job" ? { ...f.check, id: 23, html_url: "https://github.com/acme/app/actions/runs/10/job/23" }
+          : { ...f.check, output: { summary: "Unexpected assertion failure" } };
+        await inbox.ingest("changed", "check_run", { repository, action: "completed", check_run: check });
+      }
+      await f.reconcile();
+      expect(f.passes).toHaveLength(2);
+    } finally { await f.runtime.inbox.close(); }
+  });
 
   it("parks a PR whose required check fails the same way on the base, without a pass", async () => {
     const f = await fixture(false, false, { merge: "direct", options: { ciRecovery: false } });
