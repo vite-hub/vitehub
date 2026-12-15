@@ -39,7 +39,14 @@ const changed = computed(() => {
   return draft.title !== published.title || draft.text !== published.text || draft.cover !== published.cover;
 });
 
+const showPublished = ref(false);
+const preview = computed(() => showPublished.value ? post.value.published : draft.value);
+watch(draft, () => {
+  showPublished.value = false;
+}, { deep: true });
+
 function publish() {
+  showPublished.value = false;
   post.value.published = { ...draft.value };
 }
 
@@ -94,6 +101,13 @@ function takeOver() {
   manual.value = true;
 }
 
+function reset() {
+  takeOver();
+  entries.value = journal();
+  selected.value = 0;
+  frame.value = 0;
+}
+
 function togglePlayback() {
   if (frame.value === timeline.live) {
     entries.value = journal();
@@ -136,6 +150,7 @@ defineExpose({ applySuggestion });
       <UButton v-if="mounted && !manual" variant="ghost" size="xs" :icon="playing ? 'i-lucide-pause' : 'i-lucide-play'" @click="togglePlayback">
         {{ playing ? "Pause" : frame === timeline.live ? "Replay" : "Play" }}
       </UButton>
+      <UButton v-if="manual" variant="ghost" size="xs" icon="i-lucide-rotate-ccw" aria-label="Reset demo" title="Reset demo" @click="reset" />
       <div ref="publishButton">
         <UButton :disabled="!changed || !draft.title.trim()" title="Publish in this demo" @click="takeOver(); publish()">Publish</UButton>
       </div>
@@ -191,14 +206,17 @@ defineExpose({ applySuggestion });
             <span class="flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md bg-default px-2 py-1">
               <UIcon name="i-lucide-lock" class="shrink-0" /><span class="truncate">fieldnotes.example/{{ post.slug }}</span>
             </span>
-            <span role="status">{{ changed || showing ? "Preview" : "Live" }}</span>
+            <UButton v-if="manual && changed" size="xs" variant="ghost" @click="showPublished = !showPublished">
+              {{ showPublished ? "View draft" : "View published" }}
+            </UButton>
+            <span role="status" :class="{ 'sr-only': manual && changed }">{{ !showPublished && (changed || showing) ? "Preview" : "Live" }}</span>
           </div>
-          <LandingCmsScene :scene="covers[draft.cover]!" class="aspect-[2.6] w-full" />
+          <LandingCmsScene :scene="covers[preview.cover]!" class="aspect-[2.6] w-full" />
           <div class="p-5 lg:px-8 lg:py-6">
             <p class="mb-2 font-mono text-xs text-muted">FIELD NOTES / 0{{ selected + 1 }}</p>
-            <h2 class="font-serif text-4xl tracking-tight lg:text-5xl">{{ draft.title || "Untitled" }}</h2>
+            <h2 class="font-serif text-4xl tracking-tight lg:text-5xl">{{ preview.title || "Untitled" }}</h2>
             <div class="vh-typeset mt-3 font-serif text-lg/6">
-              <Suspense><Markdown :value="draft.text" /></Suspense>
+              <Suspense><Markdown :value="preview.text" /></Suspense>
             </div>
           </div>
         </article>
