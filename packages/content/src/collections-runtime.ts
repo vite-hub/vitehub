@@ -24,6 +24,7 @@ import {
   validateFields,
   warnUntypedFields,
 } from "./documents.ts"
+import { coalesce, defaultRoute, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, pullRequestTitle, singleFlight, textOf, writeMetadata } from "./collections-helpers.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { prepareDocumentSave } from "./frontmatter.ts"
 import { createCollectionHistory } from "./collection-history.ts"
@@ -705,6 +706,8 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
   readonly collections: ReadonlyMap<string, AnyContentCollection>
   collection(name: string): AnyContentCollection
   draftDigest(collection: string, id: string): Promise<string | null>
+  documentDraftDigest(collection: string, id: string): Promise<string | null>
+  indexedDocuments(collection: string, ref: ContentRef): Promise<{ revision: string | null, items: readonly IndexedDocument[] }>
   publish(options?: ContentPublishOptions): Promise<ContentPublishResult>
   /**
    * The document that an app path shows, such as `/blog/hello`, or null. Each `documents()` collection maps a document
@@ -757,75 +760,6 @@ function assertRef(ref: unknown, fallback: ContentRef): ContentRef {
   return ref as ContentRef
 }
 
-function draftBases(revision: WorkspaceRevision | null | undefined): Record<string, string | null> | undefined {
-  const content: unknown = revision?.metadata?.content
-  const bases: unknown = content !== null && Object(content) === content ? Reflect.get(Object(content), "bases") : undefined
-  if (bases === null || Object(bases) !== bases || Array.isArray(bases)) return
-  const result: Record<string, string | null> = Object.create(null)
-  for (const [path, digest] of Object.entries(Object(bases))) {
-    if (digest !== null && String(digest) !== digest) return
-    result[path] = digest
-  }
-  return result
-}
-
-function draftSynced(revision: WorkspaceRevision | null | undefined): string | undefined {
-  const content: unknown = revision?.metadata?.content
-  const synced: unknown = content !== null && Object(content) === content ? Reflect.get(Object(content), "synced") : undefined
-  return String(synced) === synced && synced ? synced : undefined
-}
-
-function markdownCode(text: string): string {
-  return `\`${text.replaceAll("`", "'")}\``
-}
-
-function markdownFence(text: string): string {
-  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map(match => match[0].length))
-  const fence = "`".repeat(longest + 1)
-  return `${fence}\n${text}\n${fence}`
-}
-
-function pullRequestTitle(message: string): string {
-  // eslint-disable-next-line no-control-regex
-  const line = message.replace(/[\u0000-\u001F\u007F\s]+/g, " ").trim().replace(/[@#]/g, character => `${character}\u200B`)
-  return line.length > 200 ? `${line.slice(0, 199)}…` : line || "Publish Content documents"
-}
-
-function writeMetadata(metadata: Record<string, unknown> | undefined, content: Record<string, unknown>): Record<string, unknown> {
-  if (metadata !== undefined && (metadata === null || Object(metadata) !== metadata || Array.isArray(metadata))) {
-    throw contentErrorDiagnostics.CONTENT_REVISION_METADATA_INVALID()
-  }
-  return { ...metadata, content }
-}
-
-function textOf(content: WorkspaceWriteInput["content"]): string | undefined {
-  if (content === undefined) return
-  if (typeof content === "string") return content
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(content)
-  }
-  catch {
-    return undefined
-  }
-}
-
-function normalizeRoute(path: string): string {
-  const raw = path.split(/[?#]/, 1)[0]!
-  let decoded = raw
-  try {
-    decoded = decodeURIComponent(raw)
-  }
-  catch {
-    // A path with a stray % stays as written.
-  }
-  return `/${decoded.replace(/^\/+|\/+$/g, "")}`
-}
-
-function defaultRoute(id: string): string {
-  const path = id === "index" ? "" : id.replace(/\/index$/, "")
-  return `/${path.split("/").map(segment => encodeURIComponent(segment)).join("/")}`
-}
-
 const contentWrites = new AsyncLocalStorage<"publish" | "write">()
 
 /** Create the document runtime for every collection and install validation on their Workspace paths. */
@@ -838,6 +772,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const lineages = new BoundedCache<Promise<{ digest: string, derivedFrom?: ContentDerivedFrom }>>(10_000)
   const revisions = new BoundedCache<Promise<OpenedRevision>>(16)
   const revisionViews = new BoundedCache<Promise<WorkspaceRevisionView>>(16)
+  const inflightRefs = new Map<string, Promise<RefState>>()
   const events = createContentEvents()
   const history = createCollectionHistory(options, isDocumentPath)
 
@@ -851,11 +786,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   }
 
   /** Schedules are files on a `schedules` ref of the Workspace, which the GitHub Store does not keep. */
-  async function supportsScheduling(): Promise<boolean> {
+  const supportsScheduling = singleFlight(async (): Promise<boolean> => {
     // SAFETY: Scheduling probes the configured Workspace name through openWorkspaceFiles; unknown names reject on resolve.
     const target = await resolveWorkspaceStoreTarget(openWorkspaceFiles(workspaceName as never, { mode: "write" }))
     return target?.provider !== "github"
-  }
+  })
 
   async function requireScheduleStore(): Promise<void> {
     if (!await supportsScheduling()) {
@@ -888,9 +823,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   }
 
   async function refState(ref: ContentRef): Promise<RefState> {
-    const retained = await history()
-    const head = await retained.head({ ref }) ?? (ref === "draft" ? await retained.head({ ref: "published" }) : null)
-    return head ? { revision: head, opened: await openRevision(head) } : { revision: null }
+    return await coalesce(inflightRefs, ref, async () => {
+      const retained = await history()
+      const head = await retained.head({ ref }) ?? (ref === "draft" ? await retained.head({ ref: "published" }) : null)
+      return head ? { revision: head, opened: await openRevision(head) } : { revision: null }
+    })
   }
 
   /**
@@ -1246,7 +1183,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
    * publish branches and their open pull requests; the documents are the ones whose bytes differ between the branch and
    * the merge base with the published branch. A document is pending until `published` has the bytes of the branch.
    */
-  async function pendingPublishes(): Promise<Map<string, ContentPullRequest>> {
+  const pendingPublishes = singleFlight(async (): Promise<Map<string, ContentPullRequest>> => {
     const pending = new Map<string, ContentPullRequest>()
     if (options.publish !== "pr") return pending
     const retained = await history()
@@ -1267,7 +1204,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
     }
     return pending
-  }
+  })
+
+  const documentSchedulesMap = singleFlight(async (): Promise<ReadonlyMap<string, ContentDocumentSchedule>> =>
+    await supportsScheduling() ? await schedules.documentSchedules() : new Map<string, ContentDocumentSchedule>(),
+  )
 
   async function seedDraft(retained: WorkspaceRetainedHistory): Promise<void> {
     const published = await retained.head({ ref: "published" })
@@ -1750,53 +1691,62 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
       for (let attempt = 1; ; attempt++) {
         if (baseRef !== undefined) await syncDraft()
-        else if (!await retained.head({ ref: "draft" })) await seedDraft(retained)
 
         const release = await acquireMutation()
         let revision: WorkspaceRevision | undefined
+        let needsSeed = false
         try {
           const head = await retained.head({ ref: "draft" })
-          const base = head ?? (baseRef === undefined ? null : await retained.head({ ref: baseRef }))
-          const opened = base ? await openRevision(base) : undefined
-          const current = opened?.files.get(path) ?? null
-          if (writeOptions.ifDigest !== undefined && writeOptions.ifDigest !== current) {
-            throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the draft.`, {
-              actual: current, collection: name, expected: writeOptions.ifDigest, id, path, ref: "draft",
-            })
+          if (!head && baseRef === undefined && attempt === 1) {
+            needsSeed = true
           }
-          const publishedHead = baseRef !== undefined || writeOptions.ifPublishedDigest !== undefined
-            ? await retained.head({ ref: baseRef ?? "published" }) : null
-          const published = publishedHead ? await openRevision(publishedHead) : undefined
-          if (writeOptions.ifPublishedDigest !== undefined && writeOptions.ifPublishedDigest !== (published?.files.get(path) ?? null)) {
-            throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the published branch.`, {
-              actual: published?.files.get(path) ?? null, collection: name, expected: writeOptions.ifPublishedDigest, id, path, ref: "published",
-            })
-          }
-          if (!("text" in change) && current === null) throw contentNotFound(name, id)
-          if ("text" in change && current === change.digest && opened && writeOptions.ifPublishedDigest === undefined) {
-            const parsed = await parseEntry(opened, { path, digest: current })
-            if (!parsed.malformed) return documentOf(id, { path, digest: current }, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
-          }
-          const moved = "to" in change && opened ? await renameChanges(opened, id, change.to) : undefined
-          const touched = moved?.touched ?? { [path]: current }
-          const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, touched, writeOptions.ifPublishedDigest)
-          const changed = moved?.documents ?? documents
-          try {
-            revision = await contentWrites.run("write", () => retained.commit({
-              ref: "draft",
-              ifHead: head?.id ?? null,
-              ...(writeOptions.ifPublishedDigest !== undefined ? { ifHeads: { [baseRef ?? "published"]: publishedHead?.id ?? null } } : {}),
-              ...(!head && base && baseRef !== undefined ? { startFrom: base.id } : {}),
-              changes: moved?.changes ?? ("text" in change ? { put: { [path]: change.text } } : { delete: [path] }),
-              message,
-              metadata: writeMetadata(writeOptions.metadata, { action, documents: changed, ...recorded }),
-            }))
-          }
-          catch (error) {
-            if (!isWorkspaceConflict(error) || conflictRef(error) !== "draft" || attempt >= maxCommitAttempts) throw error
+          else {
+            const base = head ?? (baseRef === undefined ? null : await retained.head({ ref: baseRef }))
+            const opened = base ? await openRevision(base) : undefined
+            const current = opened?.files.get(path) ?? null
+            if (writeOptions.ifDigest !== undefined && writeOptions.ifDigest !== current) {
+              throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the draft.`, {
+                actual: current, collection: name, expected: writeOptions.ifDigest, id, path, ref: "draft",
+              })
+            }
+            const publishedHead = baseRef !== undefined || writeOptions.ifPublishedDigest !== undefined
+              ? await retained.head({ ref: baseRef ?? "published" }) : null
+            const published = publishedHead ? await openRevision(publishedHead) : undefined
+            if (writeOptions.ifPublishedDigest !== undefined && writeOptions.ifPublishedDigest !== (published?.files.get(path) ?? null)) {
+              throw contentConflict(`[vitehub] Content document ${JSON.stringify(`${name}/${id}`)} changed on the published branch.`, {
+                actual: published?.files.get(path) ?? null, collection: name, expected: writeOptions.ifPublishedDigest, id, path, ref: "published",
+              })
+            }
+            if (!("text" in change) && current === null) throw contentNotFound(name, id)
+            if ("text" in change && current === change.digest && opened && writeOptions.ifPublishedDigest === undefined) {
+              const parsed = await parseEntry(opened, { path, digest: current })
+              if (!parsed.malformed) return documentOf(id, { path, digest: current }, parsed, opened.revision, (await updatedAtOf(opened, [path])).get(path) ?? null, locale)
+            }
+            const moved = "to" in change && opened ? await renameChanges(opened, id, change.to) : undefined
+            const touched = moved?.touched ?? { [path]: current }
+            const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, touched, writeOptions.ifPublishedDigest)
+            const changed = moved?.documents ?? documents
+            try {
+              revision = await contentWrites.run("write", () => retained.commit({
+                ref: "draft",
+                ifHead: head?.id ?? null,
+                ...(writeOptions.ifPublishedDigest !== undefined ? { ifHeads: { [baseRef ?? "published"]: publishedHead?.id ?? null } } : {}),
+                ...(!head && base && baseRef !== undefined ? { startFrom: base.id } : {}),
+                changes: moved?.changes ?? ("text" in change ? { put: { [path]: change.text } } : { delete: [path] }),
+                message,
+                metadata: writeMetadata(writeOptions.metadata, { action, documents: changed, ...recorded }),
+              }))
+            }
+            catch (error) {
+              if (!isWorkspaceConflict(error) || conflictRef(error) !== "draft" || attempt >= maxCommitAttempts) throw error
+            }
           }
         }
         finally { release() }
+        if (needsSeed) {
+          await seedDraft(retained)
+          continue
+        }
         if (!revision) continue
         events.notify("draft", revision.id)
         if (!translation) {
@@ -1964,7 +1914,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const [draft, published, scheduled, pending] = await Promise.all([
         refState("draft"),
         refState("published"),
-        supportsScheduling().then(supported => supported ? schedules.documentSchedules() : new Map<string, ContentDocumentSchedule>()),
+        documentSchedulesMap(),
         pendingPublishes(),
       ])
       const bases = (await history().then(retained => retained.forksFrom?.("draft"))) === undefined ? undefined : await trackedDraftBases(draft.revision, published.opened)
@@ -2142,7 +2092,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
     }
 
-    return { name, single, compiled, comarkSchema, collection, entries, idFor, locales, localeOf, parseEntry, parseText, pathFor, resolveFrame, routes: single ? undefined : routes, sessionCollection }
+    return { name, single, compiled, comarkSchema, collection, entries, idFor, index, locales, localeOf, parseEntry, parseText, pathFor, resolveFrame, routes: single ? undefined : routes, sessionCollection }
   }
 
   for (const [name, definition] of Object.entries(options.collections)) {
@@ -2614,24 +2564,41 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     }
   }
 
+  async function pathDigest(view: WorkspaceRevisionView, path: string): Promise<string | null> {
+    const entry = await view.stat(path).catch((error: unknown) => {
+      if (error instanceof ViteHubError && error.code === "WORKSPACE_NOT_FOUND") return undefined
+      throw error
+    })
+    return entry?.type === "file" ? entry.digest ?? await sha256(await view.readFile(path)) : null
+  }
+
+  async function draftHeadView(): Promise<WorkspaceRevisionView | null> {
+    const retained = await history()
+    const head = await retained.head({ ref: "draft" }) ?? await retained.head({ ref: "published" })
+    return head ? await revisionView(head.id) : null
+  }
+
   return {
     collections: new Map([...collections].map(([name, runtime]) => [name, runtime.collection])),
     collection: name => requireCollection(name).collection,
     async draftDigest(name, id) {
       const collection = requireCollection(name)
       const paths = (collection.locales ?? [undefined]).map(locale => collection.pathFor(id, locale))
-      const retained = await history()
-      const head = await retained.head({ ref: "draft" }) ?? await retained.head({ ref: "published" })
-      if (!head) return null
-      const view = await revisionView(head.id)
-      const digests = await Promise.all(paths.map(async (path) => {
-        const entry = await view.stat(path).catch((error: unknown) => {
-          if (error instanceof ViteHubError && error.code === "WORKSPACE_NOT_FOUND") return undefined
-          throw error
-        })
-        return entry?.type === "file" ? entry.digest ?? await sha256(await view.readFile(path)) : null
-      }))
+      const view = await draftHeadView()
+      if (!view) return null
+      const digests = await Promise.all(paths.map(path => pathDigest(view, path)))
       return digests.some(digest => digest !== null) ? digests.map(digest => digest ?? "none").join(".") : null
+    },
+    async documentDraftDigest(name, id) {
+      const collection = requireCollection(name)
+      const path = collection.pathFor(id, collection.locales?.[0])
+      const view = await draftHeadView()
+      return view ? await pathDigest(view, path) : null
+    },
+    async indexedDocuments(name, ref) {
+      const collection = requireCollection(name)
+      const state = await refState(ref)
+      return { revision: state.revision?.id ?? null, items: state.opened ? await collection.index(state.opened) : [] }
     },
     publish,
     resolve,
