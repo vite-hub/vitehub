@@ -82,7 +82,38 @@ const release = skills({
 
 The file map includes `SKILL.md` and can include text or bytes such as `references/checklist.md` or `assets/logo.png`. Each reader loads the folder once, when the Workspace prepares the startup Source or first reads it. ViteHub checks the revision, folder name, frontmatter and paths before it exposes a file. The build does not call the loader.
 
+Open **Skills** in the Console and select an Agent to check its pinned revisions. Inspection shows the Skill name, revision and mount path without loading any files. If you also bundle a copy, the file preview shows the bundled files.
+
 Keep credentials inside the loader. Use a revision unique to this library and publication. A revision is an identifier supplied by the library, not a content signature. An installed snapshot can remain in the Workspace after the library revokes access.
+
+### Change a revision without a deployment
+
+To let someone with write access to **Skills** change the revision, add `revisions` to `skillSource()`. Use the Agent name shown in Console and a persistent store such as [KV](/docs/kv). The app supplies the list of revisions it trusts. The loader must fetch the requested revision.
+
+```ts [server/agents/review.ts] fragment
+import { kv } from 'vite-hub/kv'
+import { skillSource } from 'vite-hub/skills'
+
+const source = skillSource({
+  name: 'release',
+  revision: 'v3',
+  revisions: {
+    agent: 'review',
+    store: kv,
+    list: () => listReleaseIds(),
+  },
+  async load({ revision, signal }) {
+    const result = await readRelease(revision, { signal })
+    return { revision: result.id, files: result.files }
+  },
+})
+```
+
+Select a revision and click **Apply**. ViteHub checks the list again and validates the whole folder before saving the selection. **Roll back** restores the previous revision if the library still lists it. New Workspace readers use the saved revision. Existing readers and installed snapshots can keep the earlier files.
+
+The store keeps one selection per Agent and Skill name. A child Agent that inherits the same Source follows its parent. To let the child select a different revision, override the Capability with the same id and set `revisions.agent` to the child name. Fixed pins and `skills:read` access stay read-only.
+
+The same operations are available as `skills.inspect` and `skills.select`. Pass the Agent name, mount path, current revision as `expected` and target `revision` to `skills.select`. Refresh the list if another editor changed the revision.
 
 ## Bundle Skills with one Agent
 
