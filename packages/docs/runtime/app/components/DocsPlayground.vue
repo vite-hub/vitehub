@@ -3,6 +3,7 @@ import { defineAsyncComponent } from "vue"
 import { render, webContainer, Workspace, type WorkspaceExample, type WorkspaceRunner, type WorkspaceSnapshot } from "@vite-hub/ui/workspace"
 import { fetchSnapshot } from "@vite-hub/web-container"
 import { defineConnect, type ConnectConfig } from "@vite-hub/web-container/connect"
+import { useMounted } from "@vueuse/core"
 import { docsAppPath } from "#docs/navigation"
 import { docsFilesFooterKey } from "../composables/headerActions"
 import { docsPlaygroundExampleQuery } from "../utils/docs-playground"
@@ -44,6 +45,7 @@ const zipPrefix = site.name.toLowerCase().replace(/[^a-z\d]+/g, "-").replace(/^-
 const tabs = (props.data.tabs ?? []).map(tab => ({ value: tab.value, label: tab.label, component: defineAsyncComponent(async () => (await tab.component()).default) }))
 const tabItems = tabs.map(({ value, label }) => ({ value, label }))
 
+const mounted = useMounted()
 const example = computed(() => [route.query.example, route.query.template].find((value): value is string => typeof value === "string" && examples.some(example => example.id === value)))
 const open = ref(false)
 const filesFooter = inject(docsFilesFooterKey, shallowRef(null))
@@ -62,7 +64,7 @@ function exampleHref(id: string) {
     <Workspace
       v-model:open="open"
       :examples="examples"
-      :example="example"
+      :example="mounted ? example : undefined"
       :runner="runner"
       :tabs="tabItems"
       :start="(props.data.start ?? examples.length > 1) && !example"

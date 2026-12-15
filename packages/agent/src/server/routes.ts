@@ -6,6 +6,7 @@
 import { formatChannelCitationText } from "../internal/channel-citations.ts"
 import { isChannelSimulated, isSimulatedChatAdapter, simulatedChatUserId } from "../internal/channel-simulation.ts"
 import { agentRecoverySweepGraceMs, reportAgentRecoveryFailure, startAgentRecoverySweep, type AgentRecoverySweep } from "./recovery-sweep.ts"
+import { agentWebhookRouteStartedAt } from "../process-host.ts"
 import { isDurableAgentState } from "../internal/state-lock.ts"
 import { invariantError } from "@vite-hub/internal/invariant"
 import { createExecutionContext, isRuntimeDiagnostic } from "@vite-hub/runtime"
@@ -3405,6 +3406,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
     webhookQueue.register({ backendId, options, scope, state })
 
   const handler: AgentChannelWebhookRouteHandler = async (request, webhook, handlerOptions = {}) => {
+    const routeStartedAt = performance.now()
     const webhookStartedAt = Date.now()
     const webhookReceivedAt = (handlerOptions as AgentChannelWebhookRouteOptions & { [webhookInboxReceivedAt]?: number })[webhookInboxReceivedAt] ?? webhookStartedAt
     if (request.method === "GET") {
@@ -3567,6 +3569,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         let stateCommitDeferred = false
         try {
           const input = createAgentWebhookTriggerInput(request, registration, rawBody)
+          Object.defineProperty(input, agentWebhookRouteStartedAt, { value: routeStartedAt })
           const invocation = await resolveAgentTriggerInvocationWithResolvedContext(
             // SAFETY: Webhook trigger invocation resolution erases the route agent generic boundary.
             agent as never,
