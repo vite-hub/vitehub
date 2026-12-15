@@ -4,7 +4,7 @@ import { HTTPError } from "h3"
 import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { defineMcpTool, McpToolError } from "../src/index.ts"
+import { defineMcpFeedbackTool, defineMcpTool, McpToolError } from "../src/index.ts"
 import { createMcpHandler, toMcpToolResult } from "../src/runtime.ts"
 
 import type { H3Event } from "h3"
@@ -139,6 +139,70 @@ describe("app MCP server", () => {
     const caller = { clientId: "client", clientName: "Claude Code", scopes: ["openid"], user: { id: "u1", name: "Ada" } }
     const { body } = await rpc({ verify: async () => [undefined, caller] }, "tools/call", { name: "whoami" })
     expect(body.result.content).toEqual([{ text: "Hello Ada", type: "text" }])
+  })
+})
+
+describe("MCP feedback", () => {
+  const name = "report_limitation"
+  const report = { feedback_type: "missing_capability", summary: "No bulk lookup", details: "I made one call per item.", tool_name: "lookup", task_completed: true }
+
+  it("lists a write tool and acknowledges one report from the signed-in caller", async () => {
+    const caller = { clientId: "client", clientName: "Example", scopes: ["feedback:write"], user: { id: "u1" } }
+    const handler = vi.fn(async () => "Queued.")
+    const tools = { [name]: defineMcpFeedbackTool({ handler, scopes: caller.scopes }) }
+    const options = { tools, verify: async () => [undefined, caller] as const }
+    const listed = await rpc(options, "tools/list")
+    expect(listed.body.result.tools).toMatchObject([{
+      name,
+      annotations: { readOnlyHint: false },
+      securitySchemes: [{ type: "oauth2", scopes: caller.scopes }],
+      inputSchema: {
+        required: ["feedback_type", "summary"],
+        additionalProperties: false,
+        properties: {
+          feedback_type: { enum: ["missing_capability", "issue", "praise", "other"] },
+          summary: { maxLength: 2048 },
+          details: { maxLength: 2048 },
+          tool_name: { maxLength: 256 },
+          task_completed: { type: "boolean" },
+        },
+      },
+    }])
+    const { body } = await rpc(options, "tools/call", { name, arguments: report })
+    expect(handler).toHaveBeenCalledExactlyOnceWith(report, expect.objectContaining({ caller }))
+    expect(body.result.content).toEqual([{ type: "text", text: "Queued." }])
+  })
+
+  it("rejects invalid reports before delivery", async () => {
+    const handler = vi.fn()
+    const tools = { [name]: defineMcpFeedbackTool({ handler }) }
+    for (const input of [
+      { summary: "No filter" },
+      { ...report, feedback_type: "unknown" },
+      { ...report, summary: " " },
+      { ...report, details: "x".repeat(2049) },
+      { ...report, tool_name: 4 },
+      { ...report, task_completed: "yes" },
+      { ...report, transcript: "private" },
+    ]) {
+      const { body } = await rpc({ tools }, "tools/call", { name, arguments: input }, { "mcp-protocol-version": "2025-11-25" })
+      expect(body.result.isError).toBe(true)
+    }
+    expect(handler).not.toHaveBeenCalled()
+  })
+
+  it("waits for the destination and lets the app hide it when unavailable", async () => {
+    const handler = vi.fn().mockRejectedValueOnce(new McpToolError("Inbox full."))
+    const tools = { [name]: defineMcpFeedbackTool({ handler }) }
+    const params = { name, arguments: { feedback_type: "missing_capability", summary: "No date filter" } }
+    const hidden = { tools, hooks: { resolveTools: () => ({}) } }
+    expect((await rpc(hidden, "tools/list")).body.result.tools).toEqual([])
+    expect((await rpc(hidden, "tools/call", params)).body.error?.code).toBe(-32602)
+    expect(handler).not.toHaveBeenCalled()
+    const failed = await rpc({ tools }, "tools/call", params)
+    expect(failed.body.result).toMatchObject({ isError: true, content: [{ text: "Inbox full." }] })
+    const accepted = await rpc({ tools }, "tools/call", params)
+    expect(accepted.body.result.content).toEqual([{ type: "text", text: "Feedback received." }])
   })
 })
 

@@ -1,3 +1,6 @@
+import { toStandardJsonSchema } from "@valibot/to-json-schema"
+import * as v from "valibot"
+
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
 import type { FormSource, FormSubmitError } from "@vite-hub/forms"
 import type { McpContentBlock, McpIcon, McpMeta, McpPromptMessage, McpPromptResult, McpResourceContents, McpToolAnnotations, McpToolResult } from "@vite-hub/internal/runtime/mcp-server"
@@ -165,6 +168,45 @@ export interface McpToolDefinition<TInput extends McpToolInput | undefined = Mcp
  */
 export function defineMcpTool<TInput extends McpToolInput | undefined = undefined, TOutput extends McpToolInput | undefined = undefined>(definition: McpToolDefinition<TInput, TOutput>): McpToolDefinition<TInput, TOutput> {
   return definition
+}
+
+const feedbackTypes = ["missing_capability", "issue", "praise", "other"] as const
+
+/** Feedback from an MCP client about the app's tools. */
+export type McpFeedbackReport = {
+  feedback_type: typeof feedbackTypes[number]
+  summary: string
+  details?: string
+  tool_name?: string
+  task_completed?: boolean
+}
+
+export interface McpFeedbackToolOptions extends Pick<McpToolDefinition, "title" | "access" | "scopes" | "annotations"> {
+  description?: string
+  /** Save or forward the report. Return a string to replace the acknowledgement, or throw if delivery fails. */
+  handler: (report: McpFeedbackReport, context: McpToolHandlerContext) => void | string | Promise<void | string>
+}
+
+type McpFeedbackInput = StandardSchemaV1<McpFeedbackReport> & StandardJSONSchemaV1<McpFeedbackReport>
+
+/** Define a feedback tool in server/mcp/tools/report_limitation.ts. The app chooses where to send reports. */
+export function defineMcpFeedbackTool({ handler, description, annotations, ...options }: McpFeedbackToolOptions): McpToolDefinition<McpFeedbackInput, undefined> {
+  const text = (max: number) => v.pipe(v.string(), v.maxLength(max), v.regex(/\S/, "Enter non-blank text."))
+  return defineMcpTool({
+    ...options,
+    description: description ?? "Send feedback to the developers. Report each limitation once, even after a workaround. Use missing_capability for a missing tool, filter, or data. Use issue for a slow or failing tool or a misleading result. Describe what you needed and what happened. Omit secrets, personal information, and customer data.",
+    annotations: { readOnlyHint: false, destructiveHint: false, ...annotations },
+    input: toStandardJsonSchema(v.strictObject({
+      feedback_type: v.picklist(feedbackTypes),
+      summary: text(2048),
+      details: v.optional(text(2048)),
+      tool_name: v.optional(text(256)),
+      task_completed: v.optional(v.boolean()),
+    })),
+    async handler(report, context) {
+      return await handler(report, context) ?? "Feedback received."
+    },
+  })
 }
 
 /**
