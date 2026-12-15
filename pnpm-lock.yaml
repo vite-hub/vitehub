@@ -705,7 +705,7 @@ catalogs:
       version: 0.2.17
 
 overrides:
-  vite-hub>is-mcp-ok: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@49adb9b
+  vite-hub>is-mcp-ok: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836
   comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@b56fef2
   comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@b56fef2
   mdast-util-from-markdown>micromark: 4.0.2
@@ -4976,8 +4976,8 @@ importers:
         specifier: 21.0.4
         version: 21.0.4
       is-mcp-ok:
-        specifier: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@49adb9b
-        version: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@49adb9b(vue@3.5.47(typescript@6.0.3))
+        specifier: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836
+        version: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836(vue@3.5.47(typescript@6.0.3))
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0
@@ -16758,8 +16758,8 @@ packages:
     engines: {node: '>=22.12.0'}
     hasBin: true
 
-  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@49adb9b:
-    resolution: {integrity: sha512-Jef/EgITUOoNCDmjbK8NivFkk6DqUn0r2dsv6PUipHTU3RXTjZms7oIQa6+NXdynVNJz8V+oZY6YP7j5pLXhhg==, tarball: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@49adb9b}
+  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836:
+    resolution: {integrity: sha512-dXx4Tx3+QzE1hFechXTQOebzQiHIg5qmcjPXGX3J4KryYeLgdGiqsqKQGQhSdCc0AjEbMODTXvaQKeo6DL7VoA==, tarball: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836}
     version: 0.3.0
     engines: {node: '>=22.12.0'}
     hasBin: true
@@ -39946,7 +39946,7 @@ snapshots:
 
   is-mcp-ok@0.2.0: {}
 
-  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@49adb9b(vue@3.5.47(typescript@6.0.3)):
+  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836(vue@3.5.47(typescript@6.0.3)):
     optionalDependencies:
       vue: 3.5.47(typescript@6.0.3)
 
