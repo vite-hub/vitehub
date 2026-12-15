@@ -12,6 +12,7 @@ import ConsoleMcpChecks from "./console-mcp-checks.vue";
 import ConsoleMcpContent from "./console-mcp-content.vue";
 import ConsoleSchemaForm from "./console-schema-form.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleTabs from "./console-tabs.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 import "./console-mcp.css";
 
@@ -23,7 +24,7 @@ import ConsoleKbd from "./console-kbd.vue";
 const props = defineProps<{
   connection: ConsoleMcpConnection;
   readOnly?: boolean;
-  kind: "prompts" | "resources" | "tools";
+  kind: "prompts" | "resources" | "skills" | "tools";
   peers: readonly ConsoleMcpConnection[];
 }>();
 
@@ -48,8 +49,11 @@ const runAs = ref<string[]>([props.connection.id]);
 const results = ref<Record<string, Result>>({});
 let request: AbortController | undefined;
 
+const pane = ref("inspector");
+const pointerSwitch = ref(false);
+const listKind = computed(() => props.kind === "skills" ? "resources" : props.kind);
 const toolsReadOnly = computed(() => props.readOnly && props.kind === "tools");
-const action = computed(() => ({ prompts: "Get prompt", resources: "Read", tools: "Run" })[props.kind]);
+const action = computed(() => ({ prompts: "Get prompt", resources: "Read", tools: "Run" })[listKind.value]);
 
 function text(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -70,6 +74,16 @@ const shownResults = computed(() => runAs.value.flatMap(id => {
   return connection && result ? [{ connection, result }] : [];
 }));
 
+const answers = computed(() => shownResults.value.flatMap(({ connection, result }) => result.checks ? [{ connection, report: result.checks }] : []));
+const panes = computed(() => {
+  const count = (report: McpChecks) => "error" in report ? 0 : "budget" in report ? report.diagnostics.length : report.clientFindings.length;
+  const findings = answers.value.reduce((sum, { report }) => sum + count(report), checks.value ? count(checks.value) : 0);
+  return [
+    { label: "Inspector", value: "inspector" },
+    { label: "Doctor", value: "doctor", badge: findings || undefined },
+  ];
+});
+
 async function load(): Promise<void> {
   request?.abort();
   const controller = new AbortController();
@@ -84,10 +98,10 @@ async function load(): Promise<void> {
       emit("connection", response.connection);
       return response.items;
     };
-    const list = await pages(props.kind);
+    const list = await pages(listKind.value);
     const templateList = props.kind === "resources" && !controller.signal.aborted ? await pages("resource-templates") : [];
     if (controller.signal.aborted) return;
-    items.value = list;
+    items.value = props.kind === "skills" ? list.filter(item => text(item.uri).startsWith("skill://")) : list;
     templates.value = templateList;
     if (selected.value && !current.value) selected.value = undefined;
   }
@@ -163,12 +177,28 @@ onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
-  <ConsoleMcpChecks
-    v-if="checks && !loading && !error"
-    :report="checks"
-    class="border-b border-default px-4 py-2"
-  />
+  <Teleport v-if="kind === 'tools' && checks" defer to="#vitehub-account-actions">
+    <div :data-motion="pointerSwitch ? undefined : 'none'" @pointerdown.capture="pointerSwitch = true" @keydown.capture="pointerSwitch = false">
+      <ConsoleTabs
+        v-model="pane"
+        size="xs"
+        :items="panes"
+        aria-label="Tool views"
+        list-class="relative flex h-(--ui-header-height) items-center gap-1 border-b border-transparent [&>button]:min-h-11 [&>button]:transition-none"
+      />
+    </div>
+  </Teleport>
+  <section v-if="pane === 'doctor' && checks" class="min-h-0 flex-1 overflow-y-auto" aria-label="Doctor">
+    <div class="vitehub-console-page grid grid-cols-1 gap-6">
+      <article v-for="answer in answers" :key="answer.connection.id" class="grid min-w-0 gap-2">
+        <h3 class="text-sm font-medium wrap-anywhere text-highlighted">{{ consoleMcpAccount(answer.connection).primary }} · {{ selected }}</h3>
+        <ConsoleMcpChecks :report="answer.report" />
+      </article>
+      <ConsoleMcpChecks :report="checks" />
+    </div>
+  </section>
   <McpExplorer
+    v-show="pane === 'inspector'"
     v-model:selected="selected"
     :items="items"
     :templates="templates"
@@ -178,7 +208,7 @@ onBeforeUnmount(() => request?.abort());
   >
     <template #reload>
       <ConsoleTooltip :text="`Reload ${kind}`">
-        <Button :aria-label="`Reload ${kind}`" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
+        <Button :aria-label="`Reload ${kind}`" data-variant="ghost" data-size="sm" data-square :aria-disabled="loading || undefined" :aria-busy="loading || undefined" @click="!loading && load()"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
       </ConsoleTooltip>
     </template>
     <template v-if="error || (loading && !items.length && !templates.length)" #status>
@@ -193,7 +223,7 @@ onBeforeUnmount(() => request?.abort());
     <template #default>
       <div class="grid min-w-0 gap-6" @keydown.meta.enter.prevent="run" @keydown.ctrl.enter.prevent="run">
         <p v-if="toolsReadOnly" class="text-sm text-muted">Calling tools requires full access to the MCP client.</p>
-        <section v-else-if="kind !== 'resources'" class="grid gap-2" aria-labelledby="vitehub-mcp-arguments">
+        <section v-else-if="listKind !== 'resources'" class="grid gap-2" aria-labelledby="vitehub-mcp-arguments">
           <h4 id="vitehub-mcp-arguments" class="text-xs font-medium text-muted">Arguments</h4>
           <ConsoleSchemaForm v-if="schema && hasArguments" v-model="values" :schema="schema" unfolded @submit="run" />
           <p v-else class="text-[13px] text-dimmed">This {{ kind === "tools" ? "tool" : "prompt" }} takes no arguments.</p>
@@ -235,7 +265,6 @@ onBeforeUnmount(() => request?.abort());
             </div>
             <ConsoleState v-else-if="result.error" compact :error="result.error" title="The request failed" />
             <template v-else-if="result.outcome">
-              <ConsoleMcpChecks v-if="result.checks" :report="result.checks" />
               <ConsoleMcpContent :outcome="result.outcome" />
             </template>
           </article>

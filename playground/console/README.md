@@ -88,9 +88,11 @@ cloudflared tunnel --url http://127.0.0.1:5173
 Quick Tunnel URLs are public and have no uptime guarantee. Keep playground data
 synthetic.
 
-Open <http://localhost:5173/_vitehub/mcp-client> for the account MCP client. The app playground stays at `/_vitehub/`. The account page sends its calls to `/api/mcp-client`, and `mcp-client-fixture.ts` answers them. Northwind Ledger (`http://localhost:5173/mcp`) has Maxi and Lucía through OAuth, Lucía's API key, and Sam, who is signed out. `https://docs.example.com/mcp` needs no sign-in. Run `get_finances` with the `household` scope as Maxi and Lucía to compare their accounts. **Connect** with OAuth goes through the real callback page, and **Sign in as someone else** finishes as Sam. Restart the playground to reset the connections.
+Open <http://localhost:5173/_vitehub/mcp-client> for the account MCP client. The app playground stays at `/_vitehub/`. The account page sends its calls to `/api/mcp-client`, and `mcp-client-fixture.ts` answers them. Northwind Ledger (`http://localhost:5173/mcp`) has Maxi and Lucía through OAuth, Lucía's API key, and Sam, who is signed out. Open the connection selector and choose **Add an account** to sign in as Sam through the real OAuth callback page. Restart the playground to reset the connections.
 
-With the playground running and Playwright Chromium installed, run `pnpm --dir packages/vite-hub exec node --test test/console-mcp-client.browser.mjs` to check the callback and selected connection in the browser.
+In **Tools**, run `get_finances` with the `household` scope as Maxi and Lucía. Select **Doctor** to check each answer, then return to **Inspector** to compare the balances. In **Skills**, open **Monthly review** and choose **Read** to see `skill://monthly-review/SKILL.md`. Switch to Docs Search (`https://docs.example.com/mcp`) to try a server with only tools and no sign-in.
+
+With the playground running and Playwright Chromium installed, run `pnpm --dir packages/vite-hub exec node --test test/console-mcp-client.browser.mjs` to check OAuth, account switching, the inspector and Doctor in the browser.
 
 Auth serves 1,048 synthetic users from `auth-fixture.ts`. It covers Users, profile details, Sessions, Organizations, and Agents, with a plan field, a computed project count, read-only roles, and the OAuth provider's grant revocation limit. Ban, unban, field edits, removal, and session revocation change only this in-memory fixture. Impersonate is on: start it from a non-admin user, and the playground root returns to the Console, where the Auth section shows the banner and **Stop impersonating**. Admins and the banned user show Better Auth's refusal. Restart the playground to reset it. The real Better Auth fixture is `packages/auth/test/console.test.ts`.
 

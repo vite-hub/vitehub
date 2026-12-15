@@ -9,7 +9,9 @@ import ConsoleMcpConnect from "./console-mcp-connect.vue";
 import ConsoleMcpConnectionView from "./console-mcp-connection.vue";
 import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
-import ConsoleTooltip from "./console-tooltip.vue";
+import ConsoleMenu from "./console-menu.vue";
+import ConsoleMcpItems from "./console-mcp-items.vue";
+import ConsolePopover from "./console-popover.vue";
 
 import type { ConsoleMcpConnection, ConsoleMcpOverview } from "../mcp-client";
 import ConsoleAvatar from "./console-avatar.vue";
@@ -17,6 +19,7 @@ import ConsoleAvatar from "./console-avatar.vue";
 const overview = ref<ConsoleMcpOverview>();
 const loading = ref(true);
 const error = ref<unknown>();
+const switching = ref(false);
 const connectOpen = ref(false);
 const connectPreset = ref<{ another?: boolean, server: string }>();
 let request: AbortController | undefined;
@@ -43,7 +46,29 @@ function setQuery(next: Record<string, string | undefined>): void {
 
 const selected = computed(() => connections.value.find(connection => connection.id === queryValue("connection")) ?? connections.value[0]);
 const peers = computed(() => selected.value ? connections.value.filter(connection => connection.url === selected.value!.url) : []);
-const tab = computed({ get: () => queryValue("tab") ?? "tools", set: (value: string) => setQuery({ item: undefined, tab: value }) });
+const account = computed(() => selected.value && consoleMcpAccount(selected.value));
+const serverTitle = computed(() => groups.value.find(group => group.url === selected.value?.url)?.title);
+const views = [
+  { icon: "i-lucide-wrench", label: "Tools", value: "tools" },
+  { icon: "i-lucide-message-square-text", label: "Prompts", value: "prompts" },
+  { icon: "i-lucide-file-text", label: "Resources", value: "resources" },
+  { icon: "i-lucide-book-open", label: "Skills", value: "skills" },
+  { icon: "i-lucide-server", label: "Server", value: "server" },
+] as const;
+const available = computed(() => {
+  const capabilities = selected.value?.server?.capabilities;
+  return views.filter(({ value }) => {
+    if (value === "server") return true;
+    if (selected.value?.status !== "connected") return false;
+    return !capabilities || capabilities[value === "skills" ? "resources" : value];
+  });
+});
+const active = computed(() => available.value.find(view => view.value === queryValue("tab")) ?? available.value[0]!);
+const menu = computed(() => available.value.map(view => ({
+  ...view,
+  active: view === active.value,
+  onSelect: () => { if (view !== active.value) setQuery({ item: undefined, tab: view.value }); },
+})));
 const item = computed({ get: () => queryValue("item"), set: (value: string | undefined) => setQuery({ item: value }) });
 
 async function load(): Promise<void> {
@@ -65,10 +90,12 @@ async function load(): Promise<void> {
 }
 
 function open(connection: ConsoleMcpConnection): void {
+  switching.value = false;
   if (connection.id !== selected.value?.id) setQuery({ connection: connection.id, item: undefined });
 }
 
 function connect(preset?: { another?: boolean, server: string }): void {
+  switching.value = false;
   connectPreset.value = preset;
   connectOpen.value = true;
 }
@@ -103,64 +130,106 @@ onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
-  <div class="mcp-client-layout grid grid-cols-1 gap-4">
-    <aside class="grid content-start gap-1" aria-label="MCP connections">
-      <div class="flex items-center gap-2 px-2 pb-1">
-        <span class="min-w-0 flex-1 truncate text-xs font-medium text-muted">Connections</span>
-        <ConsoleTooltip text="Connect to a server">
-          <Button aria-label="Connect to a server" data-variant="ghost" data-size="xs" data-square @click="connect()"><Icon name="i-lucide-plus" data-slot="leadingIcon" /></Button>
-        </ConsoleTooltip>
-      </div>
-      <template v-if="loading && !overview">
-        <div v-for="index in 4" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-11 rounded-md" />
-      </template>
-      <template v-for="group in groups" v-else :key="group.url">
-        <p class="vitehub-console__section-heading flex min-w-0 items-center gap-2" :title="group.url">
-          <span class="min-w-0 truncate">{{ group.title }}</span>
-          <span v-if="group.candidate" class="vitehub-console__section-hint shrink-0">Your app</span>
-        </p>
-        <Button
-          v-for="connection in group.connections"
-          :key="connection.id"
-          type="button"
-          class="vitehub-console__section-link is-detailed"
-          :aria-current="selected?.id === connection.id ? 'true' : undefined"
-          @click="open(connection)"
-        >
-          <ConsoleAvatar :src="connection.identity?.picture" :alt="consoleMcpAccount(connection).primary" :text="consoleInitials(consoleMcpAccount(connection).primary)" size="xs" />
-          <span class="grid min-w-0 flex-1 text-start">
-            <span class="truncate">{{ consoleMcpAccount(connection).primary }}</span>
-            <span v-if="consoleMcpAccount(connection).secondary" class="truncate text-xs font-normal text-dimmed">{{ consoleMcpAccount(connection).secondary }}</span>
-          </span>
-          <Icon v-if="statusIcons[connection.status]" :name="statusIcons[connection.status]" class="size-3.5 shrink-0" :class="statusText[consoleMcpStatus[connection.status].color]" aria-hidden="true" />
-          <span v-else class="size-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />
-          <span class="sr-only">{{ consoleMcpStatus[connection.status].label }}</span>
-        </Button>
-        <Button
-          v-if="!(group.candidate?.auth === 'console' && group.connections.length)"
-          type="button"
-          class="vitehub-console__section-link text-dimmed"
-          @click="connect({ another: group.connections.length > 0, server: group.url })"
-        >
-          <Icon :name="group.connections.length ? 'i-lucide-user-plus' : 'i-lucide-plug'" class="vitehub-console__section-icon" aria-hidden="true" />
-          <span class="truncate font-normal">{{ group.connections.length ? "Add an account" : "Connect" }}</span>
-        </Button>
-      </template>
-    </aside>
+  <section id="mcp-client" class="@container/mcp flex min-h-0 flex-1 flex-col" aria-label="MCP client">
+    <div v-if="selected && account" class="flex min-h-0 flex-1 flex-col @4xl/mcp:flex-row">
+      <aside class="flex shrink-0 items-center gap-2 border-b border-default bg-muted px-2 py-1 @4xl/mcp:w-56 @4xl/mcp:flex-col @4xl/mcp:items-stretch @4xl/mcp:border-e @4xl/mcp:border-b-0" aria-label="Selected connection">
+        <ConsolePopover v-model:open="switching" align="start" content-class="w-80 max-h-(--available-height) max-w-(--available-width) overflow-y-auto">
+          <Button
+            type="button"
+            class="vitehub-console__section-link is-detailed flex-1 text-start @4xl/mcp:flex-none"
+            :aria-label="`Switch connection, ${serverTitle}, ${account.primary}, ${consoleMcpStatus[selected.status].label}`"
+          >
+            <ConsoleAvatar :src="selected.identity?.picture" :alt="account.primary" :text="consoleInitials(account.primary)" size="sm" />
+            <span class="grid min-w-0 flex-1">
+              <span class="truncate text-highlighted">{{ serverTitle }}</span>
+              <span class="flex min-w-0 items-center gap-1.5 text-xs font-normal text-muted">
+                <span class="size-1.5 shrink-0 rounded-full bg-current" :class="statusText[consoleMcpStatus[selected.status].color]" aria-hidden="true" />
+                <span class="truncate">{{ account.primary }}</span>
+              </span>
+            </span>
+            <Icon name="i-lucide-chevrons-up-down" class="size-3.5 shrink-0 text-muted" aria-hidden="true" />
+          </Button>
+          <template #content>
+            <aside class="grid grid-cols-1 content-start gap-1 p-1.5" aria-label="MCP connections">
+              <template v-for="group in groups" :key="group.url">
+                <p class="vitehub-console__section-heading flex min-w-0 items-center gap-2" :title="group.url">
+                  <span class="min-w-0 truncate">{{ group.title }}</span>
+                  <span v-if="group.candidate" class="vitehub-console__section-hint shrink-0">Your app</span>
+                </p>
+                <Button
+                  v-for="connection in group.connections"
+                  :key="connection.id"
+                  type="button"
+                  class="vitehub-console__section-link is-detailed"
+                  :aria-current="selected?.id === connection.id ? 'true' : undefined"
+                  @click="open(connection)"
+                >
+                  <ConsoleAvatar :src="connection.identity?.picture" :alt="consoleMcpAccount(connection).primary" :text="consoleInitials(consoleMcpAccount(connection).primary)" size="xs" />
+                  <span class="grid min-w-0 flex-1 text-start">
+                    <span class="truncate">{{ consoleMcpAccount(connection).primary }}</span>
+                    <span v-if="consoleMcpAccount(connection).secondary" class="truncate text-xs font-normal text-dimmed">{{ consoleMcpAccount(connection).secondary }}</span>
+                  </span>
+                  <Icon v-if="statusIcons[connection.status]" :name="statusIcons[connection.status]" class="size-3.5 shrink-0" :class="statusText[consoleMcpStatus[connection.status].color]" aria-hidden="true" />
+                  <span v-else class="size-1.5 shrink-0 rounded-full bg-success" aria-hidden="true" />
+                  <span class="sr-only">{{ consoleMcpStatus[connection.status].label }}</span>
+                </Button>
+                <Button
+                  v-if="!(group.candidate?.auth === 'console' && group.connections.length)"
+                  type="button"
+                  class="vitehub-console__section-link text-muted pointer-coarse:min-h-11"
+                  @click="connect({ another: group.connections.length > 0, server: group.url })"
+                >
+                  <Icon :name="group.connections.length ? 'i-lucide-user-plus' : 'i-lucide-plug'" class="vitehub-console__section-icon" aria-hidden="true" />
+                  <span class="truncate font-normal">{{ group.connections.length ? "Add an account" : "Connect" }}</span>
+                </Button>
+              </template>
+              <Button type="button" class="vitehub-console__section-link mt-1 pointer-coarse:min-h-11" @click="connect()">
+                <Icon name="i-lucide-plus" class="vitehub-console__section-icon" aria-hidden="true" />
+                Connect to a server
+              </Button>
+            </aside>
+          </template>
+        </ConsolePopover>
+        <ConsoleMenu :items="menu" :content="{ align: 'end' }" :ui="{ item: 'pointer-coarse:min-h-11 pointer-coarse:items-center' }">
+          <Button type="button" data-variant="ghost" data-size="sm" class="min-h-11 shrink-0 @4xl/mcp:hidden" :aria-label="`Choose view, ${active.label}`">
+            <Icon :name="active.icon" data-slot="leadingIcon" />
+            <span data-slot="label">{{ active.label }}</span>
+            <Icon name="i-lucide-chevron-down" data-slot="trailingIcon" />
+          </Button>
+        </ConsoleMenu>
+        <nav class="hidden min-h-0 content-start gap-0.5 overflow-y-auto @4xl/mcp:grid" aria-label="Connection views" data-motion-press="none">
+          <div v-for="view in menu" :key="view.value" :class="{ 'mt-2 border-t border-default pt-2': view.value === 'server' }">
+            <Button type="button" class="vitehub-console__section-link w-full pointer-coarse:min-h-11" :aria-current="view.active ? 'page' : undefined" @click="view.onSelect">
+              <Icon :name="view.icon" class="vitehub-console__section-icon" aria-hidden="true" />
+              <span>{{ view.label }}</span>
+            </Button>
+          </div>
+        </nav>
+      </aside>
 
-    <section id="mcp-client" class="flex min-h-0 min-w-0 flex-col rounded-lg border border-default" aria-label="Selected connection">
-      <ConsoleMcpConnectionView
-        v-if="selected"
-        :key="selected.id"
-        v-model:tab="tab"
-        v-model:item="item"
-        :connection="selected"
-        :peers
-        @changed="load"
-        @connection="update"
-        @disconnected="disconnected"
-      />
-      <ConsoleState v-else-if="error" :error title="Couldn't load MCP connections" :retry="load" />
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <ConsoleMcpConnectionView
+          v-if="active.value === 'server'"
+          :key="selected.id"
+          :connection="selected"
+          @changed="load"
+          @connection="update"
+          @disconnected="disconnected"
+        />
+        <ConsoleMcpItems
+          v-else
+          :key="`${selected.id}:${active.value}`"
+          v-model:selected="item"
+          :connection="selected"
+          :kind="active.value"
+          :peers="peers"
+          @connection="update"
+          @failed="load"
+        />
+      </div>
+    </div>
+    <div v-else class="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <ConsoleState v-if="error" :error title="Couldn't load MCP connections" :retry="load" />
       <div v-else-if="loading && !overview" class="mx-auto grid w-full max-w-xl gap-3 p-6" aria-busy="true">
         <div data-slot="skeleton" aria-hidden="true" class="h-6 w-56" />
         <div data-slot="skeleton" aria-hidden="true" class="h-16 w-full" />
@@ -185,8 +254,8 @@ onBeforeUnmount(() => request?.abort());
           </li>
         </ul>
       </ConsoleState>
-    </section>
-  </div>
+    </div>
+  </section>
 
   <ConsoleMcpConnect
     v-model:open="connectOpen"
@@ -195,15 +264,3 @@ onBeforeUnmount(() => request?.abort());
     @connected="connected"
   />
 </template>
-
-<style scoped>
-.mcp-client-layout {
-  min-height: 32rem;
-}
-
-@media (width >= 64rem) {
-  .mcp-client-layout {
-    grid-template-columns: 17rem minmax(0, 1fr);
-  }
-}
-</style>

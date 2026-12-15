@@ -262,8 +262,8 @@ catalogs:
     tinyglobby: ^0.2.17
 
 overrides:
-  # Use the console entry from https://github.com/words-with-agents/is-mcp-ok/pull/53 until it ships on npm.
-  vite-hub>is-mcp-ok: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@d7974e3
+  # Use the Skills view from https://github.com/words-with-agents/is-mcp-ok/pull/54 until it ships on npm.
+  vite-hub>is-mcp-ok: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@49adb9b
   # The comark-ui build of https://github.com/onmax/comark-ui/pull/557 (comark-ui/vue/plugins). It lives here and not in
   # the catalog, so no published manifest carries a pkg.pr.new URL.
   # Remove when comark-ui releases the pull request. Then set the catalog ranges to that release.
