@@ -89,6 +89,8 @@ export default defineAuth({
 
 ## Opt into the role policy
 
+To manage editors from the Console without app roles, use [`authorize: 'console'`](/docs/content/configure#access). Give members **Read** or **Full** on Content for the app.
+
 Set `authorize: cmsContentAuthorize` in `defineContent()` so the CMS roles decide every `content.can()` call. The [Console editor](/docs/content/console) and the [Content Agent Capability](/docs/content/agent-capability) use it. An Agent gets the role of the Auth user that it acts for.
 
 > [!NOTE]

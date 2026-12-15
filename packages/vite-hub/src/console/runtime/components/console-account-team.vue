@@ -76,7 +76,7 @@ function loadSections(projectId: string): Promise<string[]> {
 }
 
 function editAccess(member?: ConsoleTeamMember): void {
-  draft.value = member ? member.access : inviteAccess.value ?? pendingInvite.value?.access ?? everyApp();
+  draft.value = member ? member.access : inviteAccess.value ?? pendingInvite.value?.access ?? { projectIds: [], projectSections: {} };
   accessError.value = undefined;
   editing.value = member ? { member } : {};
 }
@@ -157,7 +157,7 @@ async function applyRole(member: ConsoleTeamMember, value: "owner" | "admin" | "
 
 async function renew(id: string, invitee: string): Promise<void> {
   try {
-    const link = await resendConsoleInvitation(id);
+    const { link } = await resendConsoleInvitation(id);
     const copied = await navigator.clipboard.writeText(link).then(() => true, () => false);
     toast.show({ title: copied ? `Invite renewed and link copied. Send it to ${invitee}.` : "Invite renewed. Copy its link from the list.", duration: 8_000 });
     await load();
@@ -234,6 +234,9 @@ function expires(value: string): string {
 }
 
 watch([email, role], () => { inviteProblem.value = undefined; });
+watch(() => email.value.trim().toLowerCase(), (address, previous) => {
+  if (previous && address !== previous) inviteAccess.value = undefined;
+});
 
 async function invite(): Promise<void> {
   if (inviting.value) return;
@@ -248,10 +251,16 @@ async function invite(): Promise<void> {
     inviteProblem.value = `The pending invite is for the ${pendingInvite.value.role} role. Cancel it before inviting this person with a different role.`;
     return;
   }
+  if (role.value === "member" && !pendingInvite.value && !inviteAccess.value) {
+    editAccess();
+    return;
+  }
   inviting.value = true;
   inviteProblem.value = undefined;
   try {
-    const answer = await inviteConsoleMember(invitee, role.value, inviteAccess.value);
+    const answer = pendingInvite.value && !inviteAccess.value
+      ? await resendConsoleInvitation(pendingInvite.value.id)
+      : await inviteConsoleMember(invitee, role.value, inviteAccess.value);
     const copied = await navigator.clipboard.writeText(answer.link).then(() => true, () => false);
     const reach = role.value === "member" ? ` It gives ${summary(answer.access)}.` : "";
     const title = answer.created
@@ -330,7 +339,7 @@ async function copy(invitation: ConsoleTeamInvitation): Promise<void> {
           </label>
           <div v-if="role === 'member'" class="grid min-w-0 basis-44 gap-1.5 max-sm:flex-1">
             <span id="vitehub-team-invite-access" class="vitehub-account-label">Access</span>
-            <Button class="min-w-0 justify-between" data-variant="outline" data-size="md" type="button" aria-haspopup="dialog" aria-labelledby="vitehub-team-invite-access vitehub-team-invite-access-value" @click="editAccess()"><span id="vitehub-team-invite-access-value" data-slot="label" class="truncate">{{ inviteAccess ? summary(inviteAccess) : pendingInvite ? 'Keep current' : 'All apps' }}</span><Icon name="i-lucide-sliders-horizontal" data-slot="trailingIcon" /></Button>
+            <Button class="min-w-0 justify-between" data-variant="outline" data-size="md" type="button" aria-haspopup="dialog" aria-labelledby="vitehub-team-invite-access vitehub-team-invite-access-value" @click="editAccess()"><span id="vitehub-team-invite-access-value" data-slot="label" class="truncate">{{ inviteAccess ? summary(inviteAccess) : pendingInvite ? 'Keep current' : 'Choose access' }}</span><Icon name="i-lucide-sliders-horizontal" data-slot="trailingIcon" /></Button>
           </div>
           <Button class="justify-center max-sm:w-full" data-variant="solid" data-size="md" type="submit" :disabled="inviting" :aria-busy="inviting || undefined"><Icon v-if="inviting" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-user-plus" data-slot="leadingIcon" /><span data-slot="label">Create link</span></Button>
         </div>

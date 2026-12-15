@@ -1,3 +1,4 @@
+import { bindConsoleContentAccess } from "@vite-hub/internal/console"
 import { operationAccessAllows, operationListed } from "@vite-hub/internal/operations"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { defineGrant } from "@vite-hub/runtime/internal/grant"
@@ -185,7 +186,11 @@ async function checkConsoleAccess(event: ConsoleRequestEvent): Promise<ConsoleAc
     sections = narrowConsoleSections(sections, requested)
     if (!sections.length) return rejection(403, "CONSOLE_ACCESS_DENIED", "The sections that the Console asked for do not overlap the sections that this app gives the person.")
   }
-  return consoleAccessGrant.issue(mode, { mode, sections, ...(grants ? { grants } : {}), ...(user ? { user } : {}), ...(via ? { via } : {}), ...(team ? { team } : {}), ...(surface ? { surface } : {}), ...(confirmed ? { confirmed } : {}), ...(readOnly ? { readOnly } : {}), ...(signature ? { signature } : {}) })
+  const access = consoleAccessGrant.issue(mode, { mode, sections, ...(grants ? { grants } : {}), ...(user ? { user } : {}), ...(via ? { via } : {}), ...(team ? { team } : {}), ...(surface ? { surface } : {}), ...(confirmed ? { confirmed } : {}), ...(readOnly ? { readOnly } : {}), ...(signature ? { signature } : {}) })
+  if (user && consoleAccessAllows(access, "content")) {
+    bindConsoleContentAccess(user, !readOnly && consoleAccessWrites(access, "content") ? "write" : "read")
+  }
+  return access
 }
 
 /** The page tool roles of a checked access, from `grants` of `console.authorize`, or `undefined` for every role. */
