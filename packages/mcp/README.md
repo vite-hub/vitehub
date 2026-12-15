@@ -8,12 +8,21 @@ import { z } from 'zod'
 
 export default defineMcpTool({
   description: 'Add two numbers.',
+  annotations: { readOnlyHint: true },
   input: z.object({ a: z.number(), b: z.number() }),
   handler: ({ a, b }) => ({ sum: a + b }),
 })
 ```
 
 Turn it on with `vitehub({ auth: true, mcp: true })` and `mcpOAuth()` from `vite-hub/auth/mcp`, or with `vitehub({ mcp: { auth: false } })` to let anyone call every tool. User docs: [MCP server](https://vitehub.dev/docs/mcp).
+
+## Vite DevTools
+
+With `DevTools()` from `@vitejs/devtools` in your Vite plugins, ViteHub adds **MCP client** to the dock during development. The panel uses the prebuilt client from `is-mcp-ok`. Your app does not need Vue.
+
+Open **Tools** to inspect every tool the server lists. **Run** is available only for tools with `annotations.readOnlyHint: true`, such as `add`. Open **Doctor** to check the tool definitions and results without repeating a call.
+
+The client uses `mcp.route` under Nitro's `baseURL` and keeps the server's access checks. If you also set `publicRoute`, the client still uses `route`. An explicit `mcpInspector()` from `is-mcp-ok/vite` takes precedence.
 
 ## Contract
 

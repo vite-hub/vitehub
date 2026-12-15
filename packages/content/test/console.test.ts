@@ -6,7 +6,7 @@ import { createClient } from "@libsql/client"
 import { readViteHubConsoleActionFailure } from "@vite-hub/internal/console"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
@@ -859,6 +859,47 @@ describe("Content Console locales", { timeout: 30_000 }, () => {
     expect(await failure(actions.get({ collection: "docs", id: "guide", locale: "fr" }, editor))).toMatchObject({ status: 400 })
     expect(await failure(actions.get({ collection: "posts", id: "hello", locale: "es" }, editor))).toMatchObject({ status: 400 })
     expect(await failure(actions.schedule({ collection: "docs", at: new Date(Date.now() + 60_000).toISOString(), expect: [{ id: "guide", digest: null, locale: "es" }] }, editor))).toMatchObject({ status: 400 })
+  })
+
+  it("reports session draft digest without calling collection.status()", async () => {
+    const workspace = await historyWorkspace({ sessions: true })
+    const { actions, content } = await setup(workspace)
+    const posts = content.collection("posts")
+    const statusSpy = vi.spyOn(posts, "status")
+
+    const before = await actions.session({ collection: "posts", id: "hello", session: "console-tab-001", action: "report", kind: "view" }, editor)
+    expect(before.digest).toBeNull()
+    expect(statusSpy).not.toHaveBeenCalled()
+
+    const saved = await actions.save(hello, editor)
+    statusSpy.mockClear()
+    const afterSave = await actions.session({ collection: "posts", id: "hello", session: "console-tab-001", action: "report", kind: "view" }, editor)
+    expect(afterSave.digest).toBe(saved.digest)
+    expect(statusSpy).not.toHaveBeenCalled()
+
+    await actions.remove({ collection: "posts", id: "hello", ifDigest: saved.digest }, editor)
+    statusSpy.mockClear()
+    const afterRemove = await actions.session({ collection: "posts", id: "hello", session: "console-tab-001", action: "report", kind: "view" }, editor)
+    expect(afterRemove.digest).toBeNull()
+    expect(statusSpy).not.toHaveBeenCalled()
+  })
+
+  it("scans media references across draft and published without calling collection.get()", async () => {
+    const workspace = await historyWorkspace()
+    const authorize: ContentAuthorize = context => roles(context) && !(context.user?.role === "reader" && context.id === "secret")
+    const { actions, content } = await setup(workspace, z.string().min(1), authorize)
+    const saved = await actions.save({ ...hello, body: "![Hero](/media/hero.webp)\n" }, editor)
+    await actions.save({ ...hello, id: "secret", body: "![Hero](/media/hero.webp)\n" }, editor)
+    await actions.publish({ collection: "posts", expect: [{ id: "hello", digest: saved.digest }] }, editor)
+    await actions.save({ ...hello, id: "draft-only", body: "![Draft](/media/draft.webp)\n" }, editor)
+
+    const posts = content.collection("posts")
+    const getSpy = vi.spyOn(posts, "get")
+    const { references } = await actions.references({ pathnames: ["/media/hero.webp", "/media/draft.webp"] }, reader)
+
+    expect(getSpy).not.toHaveBeenCalled()
+    expect(references["/media/hero.webp"]).toEqual([{ collection: "posts", id: "hello", title: "Hello", refs: ["draft", "published"] }])
+    expect(references["/media/draft.webp"]).toEqual([{ collection: "posts", id: "draft-only", title: "Hello", refs: ["draft"] }])
   })
 })
 

@@ -8,6 +8,7 @@ import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
 import type { JsonSchema } from "comark-content"
 import type { ComarkReferenceFieldMeta } from "comark-content/plugins/references"
+import type { ContentCollectionsRuntime } from "./collections-types.ts"
 import { isPlainRecord } from "@vite-hub/internal/object"
 
 /**
@@ -986,4 +987,14 @@ export function contentInvalid(collection: string, id: string, path: string, iss
   return new ViteHubError("CONTENT_INVALID", `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} is invalid:\n${lines.join("\n")}`, {
     details: { collection, id, path, issues },
   })
+}
+
+const collectionsRuntimes = new WeakMap<object, ContentCollectionsRuntime>()
+
+export function registerContentCollectionsRuntime(runtime: object, collections: ContentCollectionsRuntime): void {
+  collectionsRuntimes.set(runtime, collections)
+}
+
+export function contentCollectionsRuntimeOf(runtime: object): ContentCollectionsRuntime | undefined {
+  return collectionsRuntimes.get(runtime)
 }
