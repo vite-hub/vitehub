@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs"
 
 import { invariant } from "@vite-hub/internal/invariant"
+import { isRecord } from "@vite-hub/internal/object"
 
 import agent from "../../../../templates/nuxt/agent/template.json" with { type: "json" }
 import cms from "../../../../templates/nuxt/cms/template.json" with { type: "json" }
@@ -54,6 +55,20 @@ export function templateSource(template: InitTemplate, version: string): string 
 /** Whether a downloaded template folder is complete. */
 export function isCompleteTemplate(dir: string): boolean {
   return templateRequiredFiles.every(file => existsSync(`${dir}/${file}`))
+}
+
+export function templateManifest(source: string, name: string, version: string): string {
+  const manifest: unknown = JSON.parse(source)
+  if (!isRecord(manifest)) return source
+  manifest.name = name
+  for (const field of ["dependencies", "devDependencies", "optionalDependencies"]) {
+    const dependencies = manifest[field]
+    if (!isRecord(dependencies)) continue
+    for (const id of Object.keys(dependencies)) {
+      if (id === "vite-hub" || id.startsWith("@vite-hub/")) dependencies[id] = version
+    }
+  }
+  return `${JSON.stringify(manifest, null, 2)}\n`
 }
 
 export interface SetupInitTemplatePlan {

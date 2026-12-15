@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Nuxt } from "nuxt/schema";
 import { addTemplate, defineNuxtModule } from "nuxt/kit";
 import { capabilityReferences } from "./capability-references.ts";
 import { createDocsRedirectRouteRules } from "./redirects.ts";
 import { releases } from "./release-data.ts";
+import { templateArchive } from "./templates.ts";
 
 type RedirectRouteRules = ReturnType<typeof createDocsRedirectRouteRules>;
 
@@ -103,6 +105,11 @@ export default defineNuxtModule({
   },
   async setup(_options, nuxt) {
     execFileSync(process.execPath, [resolve(nuxt.options.rootDir, "../packages/ui/registry/build.ts")], { stdio: "inherit" });
+    const archives = resolve(nuxt.options.rootDir, "node_modules/.cache/template-archives");
+    await mkdir(archives, { recursive: true });
+    await writeFile(resolve(archives, "cms.zip"), await templateArchive(nuxt.options.rootDir, "cms"));
+    nuxt.options.nitro.publicAssets ??= [];
+    nuxt.options.nitro.publicAssets.push({ baseURL: "/examples", dir: archives, fallthrough: true });
     const references = await capabilityReferences();
     nuxt.options.alias["#vitehub-capability-references"] = addTemplate({
       filename: "vitehub/capability-references.mjs",
