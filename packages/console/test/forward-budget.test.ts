@@ -111,7 +111,7 @@ describe("Console forward budget", () => {
 
 describe("Content rooms on linked projects", () => {
   const origin = "https://console.example.com"
-  function save(id: string, headers: HeadersInit = { origin }) {
+  function save(id: string, headers: Record<string, string> = { origin }) {
     return forward.fetch(new Request(`${origin}/p/${id}/_vitehub/realtime/content/blog/post?document=save`, {
       body: Uint8Array.of(1, 0xFE, 0, 3), headers, method: "POST",
     }))

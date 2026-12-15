@@ -7,7 +7,7 @@ import { readBoundedHttpBody } from "@vite-hub/internal/http-request"
 import { operationAccessAllows } from "@vite-hub/internal/operations"
 import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-lookup"
 import { configuredAppOrigin } from "@vite-hub/runtime/internal/public-url"
-import { defineWebSocketHandler } from "nitro/h3"
+import { H3Event, defineWebSocketHandler } from "nitro/h3"
 
 import { sendProjectRequest, type ForwardTarget } from "./forward.ts"
 
@@ -83,7 +83,7 @@ function relay(request: Request, url: URL, headers: Record<string, string>) {
     },
     close: stop,
     error: stop,
-  }).fetch!(request)
+  })(new H3Event(request))
 }
 
 export async function forwardContentRoom(request: Request, target: ForwardTarget): Promise<Response> {
