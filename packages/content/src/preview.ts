@@ -942,6 +942,7 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
     const owner = isObjectOrFunction(h3) && h3.fetch instanceof Function ? h3 : nitroApp
     if (owner.fetch instanceof Function) {
       const fetch = owner.fetch
+      const nitroFetch = owner !== nitroApp ? nitroApp.fetch : undefined
       owner.fetch = (request: unknown, ...rest: unknown[]) => {
         const call = (next: unknown) => Reflect.apply(fetch, owner, [next, ...rest])
         if (isObjectOrFunction(request)) {
@@ -969,7 +970,13 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
           headers.delete("content-type")
           headers.delete("content-length")
           const next = new Request(page, { method: "GET", headers, signal: request.signal })
-          return await runFrame(blocked, body, request.headers.get("if-none-match"), async () => frameAnswer(await scoped(next, () => call(next)), page, frameHop(url)))
+          return await runFrame(blocked, body, request.headers.get("if-none-match"), async () => {
+            // Nitro binds the GET as the current request before it re-enters this wrapper for preview scoping.
+            const result = nitroFetch instanceof Function
+              ? await Reflect.apply(nitroFetch, nitroApp, [next, ...rest])
+              : await scoped(next, () => call(next))
+            return frameAnswer(result, page, frameHop(url))
+          })
         })()
       }
       return

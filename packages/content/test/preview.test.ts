@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -331,10 +332,13 @@ describe("content preview", { timeout: 30_000 }, () => {
 
   it("renders the preview form without saving when Nitro captures fetch before the plugin runs", async () => {
     const { content, posts } = await setup()
+    const current = new AsyncLocalStorage<Request>()
     const app = new H3()
       .get("/blog/hello", async event => ({
         url: event.req.url,
         method: event.req.method,
+        currentMethod: current.getStore()?.method,
+        currentUrl: current.getStore()?.url,
         get: (await posts.get("hello"))?.data.title,
         body: (await posts.get("hello"))?.body,
         hasTypedHeading: (await posts.get("hello"))?.nodes?.some(node => Array.isArray(node) && node[0] === "h1" && node[2] === "Typed"),
@@ -342,7 +346,7 @@ describe("content preview", { timeout: 30_000 }, () => {
         published: (await posts.get("hello", { ref: "published" }))?.data.title,
         stored: (await posts.get("hello", { ref: "draft" }))?.data.title,
       }))
-    const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
+    const nitroApp = { fetch: (request: Request) => current.run(request, () => app.fetch(request)), h3: app }
     const captured = nitroApp.fetch
     defineContentPreviewPlugin(content)(nitroApp)
     const { token } = await content.preview.sign({ collection: "posts", id: "hello", maxAge: 120 })
@@ -359,6 +363,8 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(await response.json()).toEqual({
       url: "https://site.test/blog/hello",
       method: "GET",
+      currentMethod: "GET",
+      currentUrl: "https://site.test/blog/hello",
       get: "On screen",
       body: "# Typed",
       hasTypedHeading: true,
