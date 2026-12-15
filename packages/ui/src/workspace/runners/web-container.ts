@@ -1,3 +1,4 @@
+import { isRecord } from "@vite-hub/internal/object";
 import { checkWebContainerSupport, type WebContainerStage } from "@vite-hub/web-container";
 import type { Connect, ConnectProviderName } from "@vite-hub/web-container/connect";
 import { type UseWebContainerReturn, useWebContainer } from "@vite-hub/web-container/vue";
@@ -19,8 +20,8 @@ export interface WebContainerRunnerOptions {
   /** The port of the dev server, such as `3000` for `vite --port 3000`. Other servers do not become the preview. */
   port?: number;
   /**
-   * The `node_modules` snapshot of an example. Without one, the runner runs `npm install`. Give examples with the same
-   * dependencies the same function, so the runner opens them without a new boot.
+   * The `node_modules` snapshot of an example. Give examples with the same dependencies the same function,
+   * so the runner opens them without a new boot. A share link that changes dependencies installs from scratch.
    */
   snapshot?: (example: WorkspaceExample) => WorkspaceSnapshot | undefined;
   /**
@@ -52,6 +53,23 @@ function runState(workspace: UseWebContainerReturn): WorkspaceRunState {
   return { tone: "busy", label: stageLabels[workspace.status.value as WebContainerStage] ?? "Starting" };
 }
 
+const npmFiles = ["package-lock.json", "npm-shrinkwrap.json", ".npmrc"];
+
+function installInputs(text: string | undefined) {
+  if (!text) return;
+  try {
+    const manifest: unknown = JSON.parse(text);
+    if (!isRecord(manifest)) return;
+    delete manifest.name;
+    delete manifest.description;
+    delete manifest.version;
+    if (isRecord(manifest.scripts)) delete manifest.scripts.dev;
+    return manifest;
+  } catch {
+    return;
+  }
+}
+
 /**
  * Runs the files of a `Workspace` as an app in a WebContainer, with a dev server, a Preview tab, a Terminal tab, and a
  * Connect tab for `connect`. Only desktops start it on their own.
@@ -61,9 +79,13 @@ export function webContainer(options: WebContainerRunnerOptions = {}): WebContai
   let queue: Promise<void> = Promise.resolve();
 
   function start({ example: booted, files, showTab }: Parameters<WorkspaceRunner["start"]>[0]): WorkspaceRun {
-    const snapshot = options.snapshot?.(booted);
     const bootManifest = booted.files?.["package.json"];
-    const sameManifest = files["package.json"] === bootManifest;
+    const sameConfig = npmFiles.every(path => files[path] === booted.files?.[path]);
+    const sameManifest = sameConfig && files["package.json"] === bootManifest;
+    const manifest = sameManifest ? undefined : installInputs(files["package.json"]);
+    const matches = sameManifest || (sameConfig && manifest && JSON.stringify(manifest) === JSON.stringify(installInputs(bootManifest)));
+    const snapshot = matches ? options.snapshot?.(booted) : undefined;
+    const usePnpm = manifest && !manifest.packageManager && !manifest.overrides && !manifest.workspaces && !npmFiles.some(path => path in files);
     const store = useConnectStore();
     const { copy } = useCopy();
     const connected = options.connect && store.env(options.connect);
@@ -75,7 +97,8 @@ export function webContainer(options: WebContainerRunnerOptions = {}): WebContai
       port: options.port,
       previewScript: workspacePreviewScript,
       env,
-      ...snapshot && { snapshot, install: sameManifest ? false : "install" },
+      snapshot,
+      install: snapshot ? false : usePnpm ? "pnpm-install" : "install",
     });
     current.value = workspace;
 

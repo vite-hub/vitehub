@@ -30,7 +30,7 @@ If the page sends `Cross-Origin-Embedder-Policy: require-corp` instead, pass `co
 
 ## Run commands
 
-`run()` takes `"install"`, `"dev"`, `"build"`, or an array:
+`run()` takes `"install"`, `"pnpm-install"`, `"dev"`, `"build"`, or an array:
 
 ```ts [src/playground.ts] fragment
 await (await container.run("build")).exit
@@ -38,7 +38,7 @@ const seed = await container.run(["node", "scripts/seed.js"], { cwd: "." })
 console.log(await seed.text())
 ```
 
-- `"install"` runs `npm install`. `"dev"` and `"build"` run the npm scripts of the app. An array runs that command line.
+- `"install"` runs `npm install`. `"pnpm-install"` uses pnpm with a flat `node_modules` directory. `"dev"` and `"build"` run the npm scripts of the app. An array runs that command line.
 - Only one `run("dev")` may be active, also while it spawns. Another call rejects until the process exits. Call `kill()` and await `exit` before you start it again.
 - `output` is a stream that you read once. It buffers up to 65,536 characters and drops more output until its reader catches up.
 - `text()` resolves with the last 65,536 characters of output after the process exits.

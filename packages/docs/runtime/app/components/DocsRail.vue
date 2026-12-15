@@ -3,6 +3,7 @@ import { PrimitiveRail, PrimitiveRailGroup, PrimitiveRailItem, resolvePrimitiveI
 import { NuxtLink } from "#components"
 import { docsPanelOf, docsRailEntries, docsRailTarget, docsStartPage, normalizeDocsPath } from "#docs/navigation"
 
+import { docsFilesFooterKey } from "../composables/headerActions"
 import { prefetchDocsSearch } from "../utils/docs-search"
 
 import type { ComponentPublicInstance } from "vue"
@@ -55,6 +56,7 @@ function ariaCurrent(entry: DocsRailEntry<DocsAppPage>) {
   return isCurrentEntry(entry) ? "true" : undefined
 }
 
+const filesFooter = inject(docsFilesFooterKey, null)
 const rail = useTemplateRef<ComponentPublicInstance>("rail")
 let railBody: HTMLElement | null = null
 let resize: ResizeObserver | undefined
@@ -159,7 +161,9 @@ onBeforeUnmount(() => {
       </PrimitiveRailGroup>
     </template>
     <template v-if="toggle === 'show'" #footer>
-      <DocsAsideFooter stacked />
+      <Teleport :to="filesFooter || '#teleports'" :disabled="!filesFooter">
+        <DocsAsideFooter :stacked="!filesFooter" />
+      </Teleport>
     </template>
   </PrimitiveRail>
 </template>

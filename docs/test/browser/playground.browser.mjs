@@ -101,15 +101,13 @@ test("runs the playground in the browser", { timeout: 30 * 60_000 }, async (t) =
     assert.equal(response?.headers()["cross-origin-embedder-policy"], "credentialless");
     assert.equal(response?.headers()["cross-origin-opener-policy"], "same-origin");
     assert.equal(await page.evaluate(() => crossOriginIsolated), true);
-    const start = page.locator(".vh-ws-start");
-    await start.getByRole("button", { name: /^KV/ }).waitFor();
-    await shot(page, "desktop-start");
-    assert.equal(await page.locator(".vh-ws-shell").count(), 0, "no workspace before the reader picks an example");
-    assert.equal(containerFrames(page).length, 0, "no WebContainer before the reader picks an example");
-    await start.getByRole("button", { name: /^KV/ }).click();
-    await start.waitFor({ state: "detached" });
     await page.locator(".vh-ws-shell").waitFor();
     await page.getByRole("treeitem", { name: "settings.post.ts" }).waitFor();
+    const files = page.locator(".vh-ws-pane--files");
+    await files.getByRole("link", { name: /on GitHub/ }).waitFor();
+    assert.equal(await page.locator(".vh-docs-aside .vh-docs-aside-footer").count(), 0);
+    assert.equal(await page.locator(".vh-docs-credit").count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Reset", exact: true }).innerText(), "");
     await shot(page, "desktop-booting");
 
     await waitForApp(page);
@@ -124,14 +122,18 @@ test("runs the playground in the browser", { timeout: 30 * 60_000 }, async (t) =
     await page.getByRole("button", { name: "Reload preview" }).click();
     await shot(page, "desktop-edited");
 
-    await page.getByRole("button", { name: "Copy link" }).click();
+    const more = page.getByRole("button", { name: "More actions" });
+    await more.click();
+    await page.getByRole("menuitem", { name: "Run locally" }).waitFor();
+    await page.getByRole("menuitem", { name: "Copy link" }).click();
     await page.getByText("Link copied", { exact: true }).waitFor();
     shareLink = await page.evaluate(() => navigator.clipboard.readText());
     assert.match(shareLink, /\/playground#code=[\w-]+$/);
     console.log(`share link: ${shareLink.length} characters`);
 
     const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download" }).click();
+    await more.click();
+    await page.getByRole("menuitem", { name: "Download" }).click();
     const file = await download;
     assert.equal(file.suggestedFilename(), "vitehub-kv.zip");
     const dir = await mkdtemp(join(tmpdir(), "vitehub-playground-"));
@@ -179,11 +181,11 @@ test("runs the playground in the browser", { timeout: 30 * 60_000 }, async (t) =
     const page = await desktop.newPage();
     step.after(() => page.close().catch(() => {}));
     await page.goto(shareLink);
-    await page.getByText("You opened shared files on the KV example.").waitFor();
     await page.getByRole("treeitem", { name: "health.get.ts" }).click();
     await page.locator(".cm-content").filter({ hasText: "ok: \"edited\"" }).waitFor();
     await waitForApp(page);
     assert.match(await readPreview(page, /edited/), /"ok":\s*"edited"/);
+    assert.equal(await page.locator(".vh-workspace-notice").count(), 0);
     await shot(page, "desktop-share-restored");
 
     await page.goto(`${playground}#code=broken`);
@@ -198,7 +200,6 @@ test("runs the playground in the browser", { timeout: 30 * 60_000 }, async (t) =
     await page.waitForTimeout(3000);
     assert.equal(containerFrames(page).length, 0, "no WebContainer before the tap");
     await page.getByRole("button", { name: "Open playground" }).click();
-    await page.locator(".vh-ws-start").getByRole("button", { name: /^KV/ }).click();
     await page.locator(".vh-ws-shell").waitFor();
     await page.close();
   });
@@ -247,7 +248,7 @@ test("runs the playground in the browser", { timeout: 30 * 60_000 }, async (t) =
     assert.equal(home?.headers()["cross-origin-opener-policy"], undefined);
     await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Playground" }).click();
     await page.waitForURL(/\/playground$/);
-    await page.locator(".vh-ws-start").waitFor();
+    await page.locator(".vh-ws-shell").waitFor();
     assert.equal(await page.evaluate(() => crossOriginIsolated), true, "the playground loaded as a new isolated document");
     await page.getByRole("navigation", { name: "ViteHub navigation" }).getByRole("link", { name: "Get started" }).click();
     await page.waitForURL(/\/docs\/getting-started$/);

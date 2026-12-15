@@ -89,7 +89,7 @@ export interface WorkspaceRun {
   panel: (tab: WorkspaceTab) => VNode | VNode[] | undefined;
   /** The state line in the bar. */
   state?: Readonly<Ref<WorkspaceRunState | undefined>>;
-  /** The items of the More menu of the bar. Without items there is no More button. */
+  /** Extra items in the More menu of the bar. */
   actions?: Readonly<Ref<readonly WorkspaceMenuItem[]>>;
 }
 
@@ -277,7 +277,7 @@ const WorkspaceSession = defineComponent({
 
     const { copy, copied } = useCopy();
     const problem = ref<string>();
-    async function copyLink(button?: EventTarget | null) {
+    async function copyLink() {
       problem.value = undefined;
       const code = await encodePlaygroundLink({ template: example.value.id, files: run.files.value }, filesOf(example.value));
       const url = `${location.origin}${playgroundUrl(location.pathname, code)}`;
@@ -286,7 +286,6 @@ const WorkspaceSession = defineComponent({
         return;
       }
       if (!await copy(url)) problem.value = "The browser blocked the clipboard. Download the files instead.";
-      else if (button instanceof HTMLElement) ring(button);
     }
     const download = () => downloadZip({ ...example.value.assets, ...run.files.value }, zipName(config.name ?? "", example.value));
     const localOpen = ref(false);
@@ -317,8 +316,14 @@ const WorkspaceSession = defineComponent({
 
     function bar(): (VNode | undefined)[] {
       const state = run.state?.value;
-      const actions = run.actions?.value ?? [];
       const hasSidebar = !!slots.sidebar;
+      const actions: WorkspaceMenuItem[] = [];
+      if (!hasSidebar && local.value) actions.push({ icon: "i-lucide-terminal", label: "Run locally", onSelect: () => { localOpen.value = true; } });
+      if (!hasSidebar && config.share) actions.push(
+        { icon: "i-lucide-download", label: "Download", onSelect: download },
+        { icon: "i-lucide-link", label: "Copy link", onSelect: () => void copyLink() },
+      );
+      actions.push(...run.actions?.value ?? []);
       const examples = config.steps.length
         ? () => h(WorkspaceSteps, { step: props.step, steps: config.steps, "onUpdate:step": (step: number) => emit("update:step", step) })
         : config.examples.length > 1
@@ -337,18 +342,12 @@ const WorkspaceSession = defineComponent({
             : undefined,
           actions: () => [
             slots["bar-actions"]?.(slotProps),
-            hasSidebar ? undefined : h(ViteHubButton, { color: "neutral", disabled: edited.value.length === 0, icon: "i-lucide-rotate-ccw", label: "Reset", variant: "ghost", onClick: reset }),
-            local.value && !hasSidebar ? h(ViteHubButton, { color: "neutral", icon: "i-lucide-terminal", label: "Run locally", variant: "ghost", onClick: () => { localOpen.value = true; } }) : undefined,
-            ...config.share && !hasSidebar
-              ? [
-                  h(ViteHubButton, { color: "neutral", icon: "i-lucide-download", label: "Download", variant: "ghost", onClick: download }),
-                  h(ViteHubButton, { color: "neutral", icon: copied.value ? "i-lucide-check" : "i-lucide-link", label: copied.value ? "Link copied" : "Copy link", variant: "outline", onClick: (event: MouseEvent) => void copyLink(event.currentTarget) }),
-                ]
-              : [],
+            copied.value && !hasSidebar ? h("span", { class: "vh-ws-muted", role: "status" }, "Link copied") : undefined,
+            hasSidebar ? undefined : h(ViteHubButton, { "aria-label": "Reset", title: "Reset", color: "neutral", disabled: edited.value.length === 0, icon: "i-lucide-rotate-ccw", variant: "ghost", onClick: reset }),
             actions.length
               ? h(ViteHubDropdownMenu, {
                   content: { align: "end" },
-                  items: [actions.map(item => ({ disabled: item.disabled, icon: item.icon, label: item.label, onSelect: item.onSelect }))],
+                  items: [actions],
                 }, () => h(ViteHubButton, { "aria-label": "More actions", color: "neutral", icon: "i-lucide-ellipsis", variant: "ghost" }))
               : undefined,
           ],
@@ -386,6 +385,7 @@ const WorkspaceSession = defineComponent({
         files: () => [
           h("div", { class: "vh-ws-head" }, h("span", { class: "vh-ws-muted" }, "Files")),
           h(WorkspaceFileTree, { edited: edited.value, paths: paths.value, selected: selected.value, "onUpdate:selected": show }),
+          ...slots["files-footer"]?.(slotProps) ?? [],
         ],
         "editor-head": () => h(WorkspaceEditorHead, { path: selected.value, readonly: locked.value, wrap: wrap.value, "onUpdate:wrap": (next: boolean) => { wrap.value = next; } }),
         editor: () => h(WorkspaceEditor, {
@@ -464,7 +464,7 @@ export const Workspace = defineComponent({
 
     const session = shallowRef<{ id: number, example: WorkspaceExample, files?: WorkspaceFiles }>();
     const active = computed(() => props.examples.find(item => item.id === session.value?.example.id) ?? session.value?.example ?? first());
-    const link = ref<"restored" | "invalid">();
+    const invalidLink = ref(false);
     const starting = ref(props.start);
     const localStep = ref(props.step ?? 0);
     watch(() => props.step, (step) => { if (step !== undefined) localStep.value = step; });
@@ -491,7 +491,7 @@ export const Workspace = defineComponent({
     }
     function openLink(next: { example: WorkspaceExample, files: WorkspaceFiles }) {
       shared.value = undefined;
-      link.value = "restored";
+      invalidLink.value = false;
       starting.value = false;
       boot(next.example, next.files);
     }
@@ -499,7 +499,7 @@ export const Workspace = defineComponent({
       const read = await readLink();
       if (!read) return;
       if (read.link) return openLink(read.link);
-      link.value = read.code ? "invalid" : undefined;
+      invalidLink.value = !!read.code;
       boot(first());
     }
     async function follow() {
@@ -509,7 +509,7 @@ export const Workspace = defineComponent({
       const read = await readLink();
       if (!read || before !== opening) return;
       if (!read.link) {
-        link.value = "invalid";
+        invalidLink.value = true;
         return;
       }
       if (shown.value && !starting.value) shared.value = { ...read.link };
@@ -523,7 +523,7 @@ export const Workspace = defineComponent({
 
     function opened(example: WorkspaceExample) {
       opening++;
-      link.value = undefined;
+      invalidLink.value = false;
       emit("update:example", example.id);
     }
 
@@ -578,12 +578,9 @@ export const Workspace = defineComponent({
     const localButton = () => gateCanRunLocally.value ? h(ViteHubButton, { color: "neutral", icon: "i-lucide-terminal", label: "Run locally", size: "sm", variant: "outline", onClick: () => { gateLocal.value = true; } }) : undefined;
 
     function notice(): string | undefined {
-      if (!link.value || !session.value) return undefined;
-      const label = session.value.example.label;
-      const many = props.examples.length > 1;
-      return link.value === "invalid"
-        ? `This link has no files that the ${props.label} can read.${many && !starting.value ? ` It opened the ${label} example.` : ""}`
-        : `You opened shared files${many ? ` on the ${label} example` : ""}.`;
+      if (!invalidLink.value || !session.value) return undefined;
+      const opened = props.examples.length > 1 && !starting.value ? ` It opened the ${session.value.example.label} example.` : "";
+      return `This link has no files that the ${props.label} can read.${opened}`;
     }
 
     function gate(): VNode {

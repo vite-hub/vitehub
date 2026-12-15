@@ -322,7 +322,7 @@ export function useWebContainer(options: UseWebContainerOptions): UseWebContaine
         const exitCode = await run.exit;
         if (disposed) return;
         if (exitCode !== 0) {
-          failure.value = { kind: "install", exitCode, error: target.status.error ?? new Error(`npm install exited with code ${exitCode}.`) };
+          failure.value = { kind: "install", exitCode, error: target.status.error ?? new Error(`The install command exited with code ${exitCode}.`) };
           status.value = "error";
           return;
         }

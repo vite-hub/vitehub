@@ -66,7 +66,7 @@ vi.mock("@vite-hub/web-container", () => ({
       async run(command: unknown, runOptions?: { env?: Record<string, string> }) {
         fake.runs.push(command);
         fake.envs.push(runOptions?.env);
-        if (command !== "install") {
+        if (command !== "install" && command !== "pnpm-install") {
           url = "https://preview.example";
           ready({ port: 3000, url });
           queueMicrotask(() => onServerReady?.({ port: 3000, url: url! }));
@@ -261,7 +261,7 @@ describe("Workspace with webContainer()", () => {
     await wrapper.get("[role='dialog'] button:last-child").trigger("click");
     await flushPromises();
     expect(fake.boots.at(-1)?.files).toEqual(blob.files);
-    expect(wrapper.text()).toContain("You opened shared files on the Blob example.");
+    expect(wrapper.find(".vh-workspace-notice").exists()).toBe(false);
     wrapper.unmount();
   });
 
@@ -300,7 +300,7 @@ describe("Workspace with webContainer()", () => {
     await flushPromises();
     await box.context!.setFile("server/api/health.get.ts", "edited");
     await box.context!.setFile("notes.md", "mine");
-    await wrapper.findAll("button").find(button => button.text() === "Reset")!.trigger("click");
+    await wrapper.get("[aria-label='Reset']").trigger("click");
     await wrapper.get("[role='dialog'] button:last-child").trigger("click");
     await flushPromises();
     expect(box.context!.files).toEqual({ ...kv.files, "notes.md": "mine" });
@@ -314,7 +314,7 @@ describe("Workspace with webContainer()", () => {
     const wrapper = mount(Workspace, { global, props: { examples: [kv, blob], runner: runner() }, slots: { "bar-lead": slot } });
     await flushPromises();
     await box.context!.setFile("server/api/health.get.ts", "edited");
-    await wrapper.findAll("button").find(button => button.text() === "Copy link")!.trigger("click");
+    await wrapper.get("[data-item='Copy link']").trigger("click");
     await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
     await flushPromises();
     const url = new URL(writeText.mock.calls[0]![0]);
@@ -328,16 +328,32 @@ describe("Workspace with webContainer()", () => {
     fake.runs.length = 0;
     history.replaceState(null, "", playgroundUrl("/play", await encodePlaygroundLink({ template: "blob", files: { ...blob.files, "package.json": "{}" } }, files(blob))));
     const restored = mount(Workspace, { global, props: { examples: [kv, blob], runner: runner() } });
-    await vi.waitFor(() => expect(restored.text()).toContain("You opened shared files on the Blob example."));
+    await vi.waitFor(() => expect(fake.boots).toHaveLength(1));
+    expect(restored.find(".vh-workspace-notice").exists()).toBe(false);
     await flushPromises();
     expect(fake.boots).toEqual([{ files: { ...blob.files, "package.json": "{}" }, snapshot: true }]);
-    expect(fake.runs).toEqual(["install"]);
+    expect(fake.runs).toEqual(["dev"]);
     restored.unmount();
 
     history.replaceState(null, "", "/play#code=broken");
     const invalid = mount(Workspace, { global, props: { examples: [kv, blob], runner: runner() } });
     await vi.waitFor(() => expect(invalid.text()).toContain("This link has no files that the workspace can read. It opened the KV example."));
     invalid.unmount();
+  });
+
+  it.each([
+    [{ dependencies: { vue: "3.5.47" } }, {}, "pnpm-install"],
+    [{ dependencies: { vue: "3.5.47" } }, { "package-lock.json": "{}" }, "install"],
+    [{ name: "kv" }, { "package-lock.json": "{}" }, "install"],
+    [{ packageManager: "npm@11" }, {}, "install"],
+    [{ overrides: { vue: "3.5.47" } }, {}, "install"],
+  ] as const)("installs a changed project without downloading the example snapshot (%j, %j)", async (manifest, extra, command) => {
+    const next = { ...kv.files, ...extra, "package.json": JSON.stringify(manifest) };
+    history.replaceState(null, "", playgroundUrl("/play", await encodePlaygroundLink({ template: "kv", files: next }, files(kv))));
+    const wrapper = mount(Workspace, { global, props: { examples: [kv], runner: runner() } });
+    await vi.waitFor(() => expect(fake.runs).toEqual([command]));
+    expect(fake.boots).toEqual([{ files: next, snapshot: false }]);
+    wrapper.unmount();
   });
 
   it("boots the current lesson files when a tablet opens after a step change", async () => {
@@ -400,6 +416,7 @@ describe("Workspace with webContainer()", () => {
         messages: () => h("p", "messages"),
         status: () => h("button", "Custom status"),
         "editor-head": () => h("p", "Custom path"),
+        "files-footer": ({ example }: WorkspaceSlotProps) => h("footer", example.label),
         "bar-actions": ({ edited }: WorkspaceSlotProps) => h("span", { class: "extra" }, `${edited.length} edited`),
       },
     });
@@ -413,6 +430,7 @@ describe("Workspace with webContainer()", () => {
     expect(wrapper.get("[data-tab='status']").text()).toBe("Custom status");
     expect(wrapper.get("[data-tab='editor-head']").text()).toBe("Custom path");
     expect(wrapper.get(".extra").text()).toBe("0 edited");
+    expect(wrapper.get(".vh-ws-pane--files > footer").text()).toBe(kv.label);
     expect(wrapper.text()).not.toContain("Copy link");
     expect(wrapper.find(".vh-ws-topbar [data-item='Restart dev server']").exists()).toBe(true);
     wrapper.unmount();
@@ -436,12 +454,14 @@ describe("Workspace with webContainer()", () => {
     const bar = (wrapper: ReturnType<typeof mount>) => wrapper.get(".vh-ws-topbar").findAll("button").map(button => button.text());
     const plain = mount(Workspace, { global, props: { examples: [kv], runner: runner() } });
     await flushPromises();
-    expect(bar(plain)).toEqual(expect.arrayContaining(["Reset", "Download", "Copy link"]));
+    expect(plain.get("[aria-label='Reset']").text()).toBe("");
+    expect(plain.find("[aria-label='More actions']").exists()).toBe(true);
+    expect(plain.findAll(".vh-ws-topbar [data-item]").map(item => item.text())).toEqual(["Download", "Copy link", "Restart dev server"]);
     plain.unmount();
 
     const wrapper = mount(Workspace, { global, props: { examples: [kv], runner: runner() }, slots: { sidebar: () => h("nav", { class: "pages" }, "Pages") } });
     await flushPromises();
-    expect(bar(wrapper)).not.toContain("Reset");
+    expect(wrapper.find(".vh-ws-topbar [aria-label='Reset']").exists()).toBe(false);
     expect(bar(wrapper)).not.toContain("Copy link");
     const sidebar = wrapper.get("#vh-workspace-sidebar");
     expect(sidebar.get(".pages").text()).toBe("Pages");
@@ -463,7 +483,7 @@ describe("Workspace with webContainer()", () => {
 
     history.replaceState(null, "", playgroundUrl("/play", await encodePlaygroundLink({ template: "blob", files: files(blob) }, files(blob))));
     const shared = mount(Workspace, { global, props: { examples: [kv, blob], runner: runner(), start: true } });
-    await vi.waitFor(() => expect(shared.text()).toContain("on the Blob example"));
+    await vi.waitFor(() => expect(shared.find(".vh-ws-shell").exists()).toBe(true));
     await flushPromises();
     expect(shared.find(".vh-ws-start").exists()).toBe(false);
     expect(fake.boots.at(-1)).toEqual({ files: blob.files, snapshot: true });
