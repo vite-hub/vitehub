@@ -4,6 +4,7 @@ import { today } from "@internationalized/date";
 import { Button } from "@ui-sdk/vue/button";
 import { DateInput, DateInputSegment } from "@ui-sdk/vue/date-input";
 import { TimeInput, TimeInputSegment } from "@ui-sdk/vue/time-input";
+import { useElementSize, useMediaQuery } from "@vueuse/core";
 import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { AvatarStack, ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel, CopyButton, Status, StatusIndicator, StatusLabel, useCopy } from "@vite-hub/ui";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
@@ -51,7 +52,7 @@ import { consoleMarkdownFieldsKey, type ConsoleMarkdownFieldEditor } from "../cl
 import { contentDraftShareUrl } from "@vite-hub/content/client";
 import { isRemoteProject, projectAppUrl, resolveProjectUrl } from "../client/project";
 import { consoleLiveDefinition, consoleLiveLabel, consoleLiveUnavailable, consoleTabSession, useConsoleDocumentPresence } from "../client/presence";
-import { clearConsoleLocalDraft, consolePreviewUrl, consolePreviewWidth, consolePublishPreviewUrl, readConsoleLocalDraft, writeConsoleLocalDraft } from "../client/preview";
+import { clearConsoleLocalDraft, consoleEditorMinWidth, consolePreviewMinWidth, consolePreviewUrl, consolePreviewWidth, consolePublishPreviewUrl, readConsoleLocalDraft, writeConsoleLocalDraft } from "../client/preview";
 import { useConsoleToast } from "../client/toast";
 import ConsoleDocumentDiff from "./console-document-diff.vue";
 import ConsoleDocumentHistory from "./console-document-history.vue";
@@ -1672,13 +1673,15 @@ const previewViewport = ref<ConsolePreviewViewport>("desktop");
 const previewReloads = ref(0);
 const previewHighlight = ref<string>();
 const previewWidthKey = "vitehub:console:preview-width";
-const previewWidth = ref(Number(window.localStorage.getItem(previewWidthKey)) || 560);
+const preferredWidth = ref(Number(window.localStorage.getItem(previewWidthKey)) || 560);
 const splitRoot = ref<HTMLElement>();
-const wideQuery = window.matchMedia("(min-width: 1024px)");
-const wide = ref(wideQuery.matches);
-const onWideChange = (event: MediaQueryListEvent) => (wide.value = event.matches);
-wideQuery.addEventListener("change", onWideChange);
-onBeforeUnmount(() => wideQuery.removeEventListener("change", onWideChange));
+const sidePanel = ref<HTMLElement>();
+const { width: splitWidth } = useElementSize(splitRoot);
+const { width: panelWidth } = useElementSize(sidePanel);
+const desktop = useMediaQuery("(min-width: 1024px)");
+const availableWidth = computed(() => splitWidth.value - panelWidth.value);
+const wide = computed(() => desktop.value && availableWidth.value >= consoleEditorMinWidth + consolePreviewMinWidth);
+const previewWidth = computed(() => consolePreviewWidth(preferredWidth.value, availableWidth.value));
 const liveBody = ref<string>();
 let liveBodyTimer: ReturnType<typeof setTimeout> | undefined;
 let liveBodyRead = 0;
@@ -1745,9 +1748,8 @@ function onPreviewEdit(field: string, value: string): void {
 }
 
 function setPreviewWidth(width: number): void {
-  const total = splitRoot.value?.clientWidth ?? window.innerWidth;
-  previewWidth.value = consolePreviewWidth(width, total);
-  window.localStorage.setItem(previewWidthKey, String(previewWidth.value));
+  preferredWidth.value = consolePreviewWidth(width, availableWidth.value);
+  window.localStorage.setItem(previewWidthKey, String(preferredWidth.value));
 }
 
 const resizing = ref(false);
@@ -1772,8 +1774,7 @@ function onSplitterPointerDown(event: PointerEvent): void {
 
 function onSplitterKeydown(event: KeyboardEvent): void {
   const step = event.shiftKey ? 96 : 32;
-  const total = splitRoot.value?.clientWidth ?? window.innerWidth;
-  const next = { ArrowLeft: previewWidth.value + step, ArrowRight: previewWidth.value - step, Home: total, End: 0 }[event.key];
+  const next = { ArrowLeft: previewWidth.value + step, ArrowRight: previewWidth.value - step, Home: availableWidth.value, End: 0 }[event.key];
   if (next === undefined) return;
   event.preventDefault();
   setPreviewWidth(next);
@@ -1892,11 +1893,8 @@ const menuItems = computed(() => [[
 </script>
 
 <template>
-  <!-- Two columns, each with its own header: the editor with its page header, and the side browser with its toolbar. -->
-  <div ref="splitRoot" class="relative flex min-h-0 flex-1">
-  <div class="flex min-w-0 flex-1 flex-col">
   <!-- A singleton named like its page, such as Settings, shows the name once. -->
-  <ConsolePageHeader :title="title" :back="back" :trail="back && back.label !== title ? [back] : []">
+  <ConsolePageHeader class="@container" :title="title" :back="back" :trail="back && back.label !== title ? [back] : []">
     <template v-if="schedule || localeOptions.length" #title-trailing>
       <nav v-if="localeOptions.length" class="flex shrink-0 items-center rounded-md p-0.5 ring-1 ring-default ring-inset" aria-label="Locales">
         <ConsoleTooltip v-for="option in localeOptions" :key="option.locale" :text="option.hint">
@@ -1933,10 +1931,10 @@ const menuItems = computed(() => [[
       </template>
       <ConsolePresenceAvatars v-else-if="sessionOthers.length" class="me-1" :sessions="sessionOthers" :user="sessionPresence?.user" />
       <ConsoleTooltip v-if="!liveActive && liveUnavailableReason && sessionOthers.length" :text="liveUnavailableReason">
-        <span class="me-1 hidden lg:inline-flex"><Status :label="consoleLiveUnavailable" /></span>
+        <span class="me-1 hidden @min-[72rem]:inline-flex"><Status :label="consoleLiveUnavailable" /></span>
       </ConsoleTooltip>
       <ConsoleTooltip v-if="sessionsUnchecked" :text="sessionPresence?.reason ?? 'The Console could not reach the server. Saves still refuse to overwrite a newer version.'">
-        <span class="me-1 hidden lg:inline-flex"><Status label="Can't check who else is editing" /></span>
+        <span class="me-1 hidden @min-[72rem]:inline-flex"><Status label="Can't check who else is editing" /></span>
       </ConsoleTooltip>
       <span class="me-1 inline-flex" role="status" aria-live="polite">
         <Button
@@ -1951,7 +1949,7 @@ const menuItems = computed(() => [[
           <!-- On a phone only the dot shows, so the title keeps its place. Screen readers still hear the label. -->
           <Status :tone="headerStatus.tone" :pulse="headerStatus.pending">
             <StatusIndicator />
-            <StatusLabel><span class="max-sm:sr-only">{{ headerStatus.label }}<template v-if="headerStatus.savedAt">
+            <StatusLabel><span class="@max-[53rem]:sr-only">{{ headerStatus.label }}<template v-if="headerStatus.savedAt">
               · <ConsoleRelativeTime :value="headerStatus.savedAt" prefix="Saved" seconds />
             </template></span></StatusLabel>
           </Status>
@@ -1972,7 +1970,7 @@ const menuItems = computed(() => [[
         >
           <Icon v-if="applyingLocal" name="i-lucide-loader-circle" data-slot="spinner" />
           <Icon v-else :name="local ? 'i-lucide-laptop' : 'i-lucide-users'" data-slot="leadingIcon" />
-          <span class="hidden sm:inline">{{ local ? "Local only" : "Collaborative" }}</span>
+          <span class="hidden @min-[53rem]:inline">{{ local ? "Local only" : "Collaborative" }}</span>
           <Icon name="i-lucide-chevron-down" data-slot="trailingIcon" />
         </Button>
       </ConsoleMenu>
@@ -2013,7 +2011,7 @@ const menuItems = computed(() => [[
           v-model="modeTab"
           :items="modeItems"
           v-show="!previewOpen"
-          class="self-end max-md:hidden"
+          class="self-end @max-[48rem]:hidden"
           aria-label="Editing mode"
         />
       </ConsoleTooltip>
@@ -2064,7 +2062,7 @@ const menuItems = computed(() => [[
   </ConsolePageHeader>
 
   <p class="sr-only" role="status">{{ loading ? 'Loading document…' : '' }}</p>
-  <div class="flex min-h-0 flex-1">
+  <div ref="splitRoot" class="relative flex min-h-0 flex-1">
     <div class="vitehub-document-editor flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto" :aria-busy="loading">
       <ConsoleState
         v-if="loadError"
@@ -2326,7 +2324,7 @@ const menuItems = computed(() => [[
       </article>
     </div>
 
-    <aside v-if="panel && !creating && !missing" class="hidden w-72 shrink-0 flex-col border-s border-default lg:flex" aria-label="Side panel">
+    <aside v-if="panel && !creating && !missing" ref="sidePanel" class="hidden w-72 shrink-0 flex-col border-s border-default lg:flex" aria-label="Side panel">
       <div class="flex h-11 shrink-0 items-end gap-1 border-b border-default px-2">
         <ConsoleTabs v-model="panelTab" :items="panelItems" class="min-w-0" aria-label="Side panel" />
         <Button class="ms-auto self-center" aria-label="Close the side panel" data-variant="ghost" data-size="xs" data-square @click="setPanel(undefined)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
@@ -2361,8 +2359,6 @@ const menuItems = computed(() => [[
         />
       </div>
     </aside>
-  </div>
-  </div>
 
   <template v-if="previewOpen && previewUrl && base">
     <div
@@ -2373,7 +2369,7 @@ const menuItems = computed(() => [[
       aria-label="Resize the preview"
       aria-controls="vitehub-document-preview"
       :aria-valuenow="previewWidth"
-      :aria-valuemin="320"
+      :aria-valuemin="consolePreviewMinWidth"
       :aria-valuetext="`Preview ${previewWidth} pixels wide`"
       tabindex="0"
       @pointerdown="onSplitterPointerDown"
