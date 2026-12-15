@@ -38,3 +38,15 @@ Keep the SQLite file and Blob directory together on a persistent disk for one No
 On Cloudflare, provision D1 and R2. On Vercel, configure a [hosted database](https://vitehub.dev/docs/database/hosts) and private Vercel Blob. Apply the included migrations before serving traffic. See [CMS hosts](https://vitehub.dev/docs/cms/hosts) for provisioning and [link the deployed app](https://vitehub.dev/docs/console/get-started#link-a-deployed-app) for signed editorial access. The local editor is only available in development.
 
 Each deployment uses its own storage. Deploying the code alone starts the examples in an empty store. It does not copy local edits or uploads.
+
+## Let an Agent suggest a headline
+
+With the dev server running, use another terminal in the project.
+
+```sh
+pnpm vitehub editor draft crossing "Against the tide"
+```
+
+Open the post in Console, compare the draft with the published page, then decide whether to publish. The local Agent uses a deterministic driver, so it needs no model key. It reads the post through `content_get_document` and passes its digest to `content_save_draft`. If another editor saved a change in between, the Agent cannot overwrite it.
+
+The CLI operation in `server/operations/editor/draft.ts` runs only on the unsigned local development server. It supplies the post ID to the Agent in `server/lib/headline.ts`. Both the Content policy and the Agent capability deny publishing. The example registers no public Agent route.

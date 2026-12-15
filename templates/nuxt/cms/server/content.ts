@@ -1,4 +1,4 @@
-import { defineContent, image, optional, seo } from "vite-hub/content"
+import { authorizeConsoleContent, defineContent, image, optional, seo } from "vite-hub/content"
 import { documents, singleton } from "vite-hub/content/collections"
 import { z } from "zod"
 import seed from "./seed.json"
@@ -8,7 +8,13 @@ const title = z.string().trim().min(1)
 
 export default defineContent({
   access: "public",
-  authorize: "console",
+  authorize(context) {
+    const { actor, action, collection, id } = context
+    if (import.meta.dev && actor?.kind === "editor" && actor.id === "headline") {
+      return collection === "posts" && id === actor.meta?.postId && (action === "read-draft" || action === "write")
+    }
+    return authorizeConsoleContent(context)
+  },
   seed,
   collections: {
     posts: documents({

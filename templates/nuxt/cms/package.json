@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@vite-hub/agent": "*",
     "@vite-hub/blob": "*",
     "@vite-hub/cms": "*",
     "@vite-hub/content": "*",
