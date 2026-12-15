@@ -13,6 +13,12 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### unjs/unimport
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `test/registry-install/install.mjs` | `nuxtFiles` | [unimport](https://github.com/unjs/unimport) | The Nuxt UI registry app builds with the unpinned resolver and resolves `LazyIcon` from `#components`. |
+
 ### Vue Router
 
 | File | Symbol | Upstream | Remove when |

@@ -638,19 +638,11 @@ async function loadContent(installed: ConsoleSectionId[], signal: AbortSignal): 
   else kvSearchTruncated.value = false
 }
 
-async function loadNavigation(discoverContent = false): Promise<void> {
+async function loadNavigation(): Promise<void> {
   navigationRequest?.abort()
   const controller = new AbortController()
   navigationRequest = controller
   navigationLoading.value = true
-  if (discoverContent) {
-    discoveredAgentNames.value = []
-    discoveredHistoricalAgentNames.value = []
-    definitionItems.value = []
-    kvItems.value = []
-    kvSearchTruncated.value = false
-    documentSections.value = []
-  }
   try {
     const navigation = await loadConsoleNavigation(props.sectionsBase)
     if (!navigation) throw consoleNavigationError(props.sectionsBase)
@@ -660,14 +652,14 @@ async function loadNavigation(discoverContent = false): Promise<void> {
     installedNavigation.value = navigation
     sections.value = [...new Set(installed)]
 
-    if (discoverContent && props.agentNames === undefined && installed.includes("agents")) {
+    if (props.agentNames === undefined && installed.includes("agents")) {
       const agentsValue = record(await requestConsole(props.agentsBase, { signal: controller.signal }))
       const catalog = resolveConsoleAgentCatalog(agentsValue)
       if (navigationRequest !== controller) return;
       discoveredAgentNames.value = catalog.agents;
       discoveredHistoricalAgentNames.value = catalog.historicalAgents;
     }
-    if (discoverContent) await loadContent(installed, controller.signal)
+    await loadContent(installed, controller.signal)
     navigationError.value = undefined
   }
   catch (error) {
@@ -745,11 +737,17 @@ watch(open, (value) => {
     documentRequest?.abort()
     return
   }
+  discoveredAgentNames.value = []
+  discoveredHistoricalAgentNames.value = []
+  definitionItems.value = []
+  kvItems.value = []
+  kvSearchTruncated.value = false
+  documentSections.value = []
   void loadSearch()
 }, { immediate: true });
 
 async function loadSearch() {
-  await loadNavigation(true);
+  await loadNavigation();
   if (open.value && debouncedSearchTerm.value) void searchDocuments(debouncedSearchTerm.value)
   if (!open.value) return
   if (!agentsEnabled.value) return;
