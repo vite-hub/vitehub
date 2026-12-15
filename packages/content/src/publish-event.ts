@@ -1,11 +1,12 @@
 /**
- * What follows a commit to `published`: the `onPublish()` listeners, then one `content.publish` event for each
+ * Local listeners get the new revision of the ref they follow after a draft or publish commit.
+ * The durable events of a publish stay separate: the `onPublish()` listeners, then one `content.publish` event for each
  * published document, with its path only. If a callback fails, we still save the events before
  * publish() reports the callback error. The documents are already published.
  */
 import { emitCommittedHubEvent, hasHubEventListeners } from "@vite-hub/runtime/internal/hub-events"
 
-import type { ContentPublishedDocument, ContentPublishResult } from "./collections-runtime.ts"
+import type { ContentPublishedDocument, ContentPublishResult, ContentRef } from "./collections-runtime.ts"
 
 export async function publishedDocuments(listeners: ReadonlyArray<(collections: string[]) => Promise<void> | void>, { documents, revision }: ContentPublishResult, pathFor: (document: ContentPublishedDocument) => string): Promise<void> {
   if (!revision) return
@@ -20,5 +21,46 @@ export async function publishedDocuments(listeners: ReadonlyArray<(collections: 
         await emitCommittedHubEvent("content.publish", { path }, `${revision.id}:${path}`)
       }
     }
+  }
+}
+
+export interface ContentEvents {
+  notify(ref: ContentRef, revision: string): void
+  onChange(ref: ContentRef, listener: (revision: string) => void): () => void
+  onPublish(listener: (collections: string[]) => Promise<void> | void): void
+  published(result: ContentPublishResult, pathFor: (document: ContentPublishedDocument) => string): Promise<void>
+  clear(): void
+}
+
+export function createContentEvents(): ContentEvents {
+  const changes = { draft: new Set<(revision: string) => void>(), published: new Set<(revision: string) => void>() }
+  function notify(ref: ContentRef, revision: string): void {
+    for (const listener of changes[ref]) {
+      void Promise.resolve().then(() => listener(revision)).catch((error: unknown) => {
+        console.warn(`[vitehub] Content ${ref} change listener failed:`, error)
+      })
+    }
+  }
+
+  const publishListeners: Array<(collections: string[]) => Promise<void> | void> = []
+  return {
+    notify,
+    onChange(ref, listener) {
+      const listeners = changes[ref]
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
+    },
+    onPublish(listener) {
+      publishListeners.push(listener)
+    },
+    async published(result, pathFor) {
+      if (result.revision) notify("published", result.revision.id)
+      await publishedDocuments(publishListeners, result, pathFor)
+    },
+    clear() {
+      changes.draft.clear()
+      changes.published.clear()
+      publishListeners.length = 0
+    },
   }
 }

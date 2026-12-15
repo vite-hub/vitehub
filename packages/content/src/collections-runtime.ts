@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { randomUUID } from "node:crypto"
 import { titleCase } from "./title-case.ts"
-import { publishedDocuments } from "./publish-event.ts"
+import { createContentEvents, type ContentEvents } from "./publish-event.ts"
 import { array, defineCollection } from "@vite-hub/source"
 import { ViteHubError } from "@vite-hub/runtime"
 import { isWorkspaceConflict, registerWorkspaceKV, registerWorkspacePlugin, resolveWorkspaceStoreTarget, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
@@ -720,8 +720,7 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
   history(options?: ContentRevisionsOptions): Promise<ContentRevisionsResult>
   /** A Comark Source over the `published` ref of one collection. `withRef("draft")` pins the draft. */
   comarkSource(name: string): ContentHistorySource
-  /** Called after `publish()` changes the `published` ref, with the affected collection names. */
-  onPublish(listener: (collections: string[]) => Promise<void> | void): void
+  readonly events: ContentEvents
   /** The revision a Comark Source of `ref` reads: its head, or the `published` head for an empty draft. Null before any. */
   head(ref: ContentRef): Promise<string | null>
   /** Every document of one collection on a revision, with its text and its field issues, for `content.check()`. */
@@ -838,7 +837,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const lineages = new BoundedCache<Promise<{ digest: string, derivedFrom?: ContentDerivedFrom }>>(10_000)
   const revisions = new BoundedCache<Promise<OpenedRevision>>(16)
   const revisionViews = new BoundedCache<Promise<WorkspaceRevisionView>>(16)
-  const publishListeners: Array<(collections: string[]) => Promise<void> | void> = []
+  const events = createContentEvents()
   let historyPromise: Promise<WorkspaceRetainedHistory> | undefined
 
   function history(): Promise<WorkspaceRetainedHistory> {
@@ -1821,6 +1820,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         }
         finally { release() }
         if (!revision) continue
+        events.notify("draft", revision.id)
         if (!translation) {
           if (writeOptions.session !== undefined) await sessions.renew(sessionCollection, id, writeOptions.session)
           await refreshLiveRoom(id, writeOptions.session)
@@ -2447,7 +2447,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         else throw error
       }
       finally { release() }
-      if (options.publish !== "pr") await publishedDocuments(publishListeners, result, ({ collection, id, locale }) => requireCollection(collection).pathFor(id, locale))
+      if (options.publish !== "pr") await events.published(result, ({ collection, id, locale }) => requireCollection(collection).pathFor(id, locale))
       return result
     }
   }
@@ -2668,9 +2668,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     revisions: documentRevisions,
     history: contentHistory,
     comarkSource: name => comarkSource(name),
-    onPublish: listener => {
-      publishListeners.push(listener)
-    },
+    events,
     head: async (ref) => {
       const retained = await history()
       return (await retained.head({ ref }) ?? (ref === "draft" ? await retained.head({ ref: "published" }) : null))?.id ?? null
@@ -2693,6 +2691,9 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       release: sessions.release,
       list: sessions.list,
     },
-    dispose: plugin,
+    dispose() {
+      events.clear()
+      plugin()
+    },
   }
 }
