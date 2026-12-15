@@ -44,7 +44,7 @@ const skillErrors = /*#__PURE__*/ defineErrors({
 })
 
 /** The codes of `vite-hub/skills`. Each has a row in the Errors table of https://vitehub.dev/docs/console/skills. */
-export type SkillErrorCode = "SKILL_DUPLICATE_NAME" | "SKILL_FILE_MISSING" | "SKILL_INVALID_FRONTMATTER" | "SKILL_INVALID_PATH" | "SKILL_NOT_FOUND" | "SKILL_REVISION_MISMATCH" | "SKILL_SETTINGS_UNAVAILABLE"
+export type SkillErrorCode = "SKILL_DUPLICATE_NAME" | "SKILL_FILE_MISSING" | "SKILL_INVALID_FRONTMATTER" | "SKILL_INVALID_PATH" | "SKILL_NOT_FOUND" | "SKILL_REVISION_INVALID" | "SKILL_REVISION_MISMATCH" | "SKILL_SETTINGS_UNAVAILABLE"
 
 /** One file of a skill. */
 export interface SkillFile {
