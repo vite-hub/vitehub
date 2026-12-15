@@ -86,6 +86,8 @@ const connection = computed(() =>
 
 Open the page in two tabs. Each tab first reports `Realtime: connecting`, then `Document synced`. Edits sync between them, and `realtime.people.value` reports the connected people.
 
+For a demo with two editors on one page, pass `{ local: true }` to both calls to `useRealtimeTiptap`. Editors with the same definition and document ID share content and presence in that page. They do not connect to a server, load an Auth session, or save to Workspace. Reloading clears the document.
+
 By default, the editor uses the app's build-time base path and opens a second socket for Workspace changes. A client that serves several apps on one origin can set the app path when it opens the editor. Set `workspaceEvents: false` if it only needs the document room.
 
 ```ts fragment

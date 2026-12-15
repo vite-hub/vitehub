@@ -1,0 +1,26 @@
+{
+  "name": "vitehub-playground-notes",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 3000 --strictPort"
+  },
+  "dependencies": {
+    "@floating-ui/dom": "1.8.0",
+    "@tiptap/extension-drag-handle": "3.35.0",
+    "@tiptap/extension-drag-handle-vue-3": "3.35.0",
+    "@tiptap/extension-node-range": "3.35.0",
+    "@tiptap/vue-3": "catalog:realtime",
+    "@vite-hub/kit": "workspace:*",
+    "@vite-hub/realtime": "workspace:*",
+    "@vite-hub/ui": "workspace:*",
+    "@vite-hub/workspace": "workspace:*",
+    "@vitejs/plugin-vue": "^6.0.11",
+    "ai": "catalog:ai",
+    "drizzle-orm": "catalog:database",
+    "nitro": "catalog:unjs",
+    "vite": "catalog:vite",
+    "vite-hub": "workspace:*",
+    "vue": "catalog:ui"
+  }
+}

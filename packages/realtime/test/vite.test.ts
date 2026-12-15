@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events"
 import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
@@ -21,6 +22,26 @@ afterEach(async () => {
 })
 
 describe("hubRealtime", () => {
+  it("drops the empty WebContainer protocol header before the WebSocket server reads it", async () => {
+    const { hubRealtime } = await import("../src/vite.ts")
+    const { configureServer } = hubRealtime({ driver: "memory" })
+    if (typeof configureServer !== "function") throw new TypeError("Expected a Vite server hook.")
+    const httpServer = new EventEmitter()
+    Object.assign(process.versions, { webcontainer: "1.0" })
+    try {
+      Reflect.apply(configureServer, null, [{ httpServer }])
+    }
+    finally {
+      Reflect.deleteProperty(process.versions, "webcontainer")
+    }
+    const empty = { "sec-websocket-protocol": "" }
+    const vite = { "sec-websocket-protocol": "vite-hmr" }
+    httpServer.emit("upgrade", { headers: empty })
+    httpServer.emit("upgrade", { headers: vite })
+    expect(empty).toEqual({})
+    expect(vite).toEqual({ "sec-websocket-protocol": "vite-hmr" })
+  })
+
   it.each([
     { base: "/", nitro: {}, route: "/_vitehub/realtime/**", served: "" },
     { base: "/portal/", nitro: {}, route: "/_vitehub/realtime/**", served: "/portal" },

@@ -8,6 +8,7 @@ import { VITEHUB_SERVER_DIRS, contributeServerEnv, isProductionBuild, resolveVit
 import { addViteHubRouteBaseModule, viteHubNitroBase, viteHubPageToolsBase, viteHubPageToolsServedBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
+import { isWebContainer } from "@vite-hub/web-container/env"
 import { cloneRecord as record } from "@vite-hub/internal/object"
 
 import { realtimeDeploymentEnv } from "./deployment-env.ts"
@@ -247,6 +248,12 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
           }),
         }],
       }),
+    },
+    configureServer(server) {
+      if (!isWebContainer()) return
+      server.httpServer?.prependListener("upgrade", ({ headers }) => {
+        if (headers["sec-websocket-protocol"] === "") delete headers["sec-websocket-protocol"]
+      })
     },
     configEnvironment(name, config) {
       if (name !== "nitro" || !handlerFiles || config.resolve?.noExternal === true) return
