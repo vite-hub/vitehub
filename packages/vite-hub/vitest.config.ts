@@ -30,7 +30,6 @@ const largeMemoryTests = [
   "test/nuxt-vercel-workflow.test.ts",
 ]
 
-// Capture the regular suite's cap before the plugin clears the override for the serial suite.
 const envWorkers = Number.parseInt(process.env.VITEST_MAX_WORKERS ?? "", 10)
 
 export default defineConfig({
