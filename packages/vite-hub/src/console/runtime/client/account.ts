@@ -408,6 +408,8 @@ export interface ConsoleAccountCheck {
   comments?: { open?: number }
   /** The Console sections that the app gives the caller, from its `project.get` answer. */
   sections?: string[]
+  /** The section limits this app understands. Older apps omit this list. */
+  supportedSectionLimits?: string[]
   /** The linked app can sign in visitors through the Console. */
   siteAccess?: boolean
   /** The Console stores Env values independently of the app's Server Env section. */
@@ -424,9 +426,11 @@ export async function checkConsoleAccountProject(id: string, team: string | unde
     const sections: unknown = Reflect.get(answer, "sections")
     const comments = consoleProjectCommentsOf(Reflect.get(answer, "comments")) ?? (Array.isArray(sections) && sections.includes("comments") ? {} : undefined)
     const ids = Array.isArray(sections) ? sections.filter((section): section is string => typeof section === "string") : undefined
+    const limits: unknown = Reflect.get(answer, "supportedSectionLimits")
+    const supportedSectionLimits = Array.isArray(limits) ? limits.filter((limit): limit is string => typeof limit === "string") : undefined
     const operations: unknown = Reflect.get(answer, "operations")
     const siteAccess = Array.isArray(operations) && operations.includes(siteAccessOperation)
-    return { status: "connected", code: result.status, ...(String(name) === name && name.trim() ? { name: name.trim() } : {}), ...(build ? { build } : {}), ...(comments ? { comments } : {}), ...(ids ? { sections: ids } : {}), ...(siteAccess ? { siteAccess } : {}), ...(result.consoleEnvValues === true ? { consoleEnvValues: true } : {}) }
+    return { status: "connected", code: result.status, ...(String(name) === name && name.trim() ? { name: name.trim() } : {}), ...(build ? { build } : {}), ...(comments ? { comments } : {}), ...(ids ? { sections: ids } : {}), ...(supportedSectionLimits ? { supportedSectionLimits } : {}), ...(siteAccess ? { siteAccess } : {}), ...(result.consoleEnvValues === true ? { consoleEnvValues: true } : {}) }
   }
   const fields = consoleErrorFields(result.answer)
   const probe = consoleProjectFailure(result.status, fields)

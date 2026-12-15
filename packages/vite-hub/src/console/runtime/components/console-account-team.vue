@@ -4,7 +4,7 @@ import { computed, nextTick, onMounted, ref, shallowRef, watch, watchPostEffect 
 
 import type { ConsoleSignInMethods, ConsoleTeamDetails, ConsoleTeamInvitation, ConsoleTeamMember } from "../client/account";
 import { accountAppStatusLabels, cancelConsoleInvitation, checkConsoleAccountProject, earlyConsoleTeam, inviteConsoleMember, loadConsoleSignInMethods, loadConsoleTeam, removeConsoleMember, resendConsoleInvitation, updateConsoleMemberAccess, updateConsoleMemberRole } from "../client/account";
-import type { ConsoleAccessApp, ConsoleMemberAccess } from "../client/member-access";
+import type { ConsoleAccessApp, ConsoleAccessReport, ConsoleMemberAccess } from "../client/member-access";
 import { accessApps, accessProblem, accessSummary, everyApp, sameAccess } from "../client/member-access";
 import { canManageConsoleProjects, consoleInviteRequested, consoleProjectDisplayName, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { ConsoleRequestError } from "../client/request";
@@ -41,7 +41,6 @@ const removeBusy = ref(false);
 const removeProblem = ref<string>();
 
 const apps = computed<ConsoleAccessApp[]>(() => (account.value?.projects ?? []).map(project => ({ id: project.id, name: consoleProjectDisplayName(project), hosted: project.keyVariable === null })));
-const sectionAnswers = new Map<string, Promise<string[]>>();
 const inviteAccess = shallowRef<ConsoleMemberAccess>();
 const editing = shallowRef<{ member?: ConsoleTeamMember }>();
 const draft = shallowRef<ConsoleMemberAccess>(everyApp());
@@ -60,19 +59,15 @@ function summary(access: ConsoleMemberAccess): string {
   return accessSummary(access, apps.value);
 }
 
-function loadSections(projectId: string): Promise<string[]> {
-  const key = `${account.value?.teamId ?? ""}:${projectId}`;
-  let answer = sectionAnswers.get(key);
-  if (!answer) {
-    answer = checkConsoleAccountProject(projectId).then((check) => {
-      if (check.status !== "connected") throw new ConsoleRequestError(check.code, `The app did not list its sections: ${accountAppStatusLabels[check.status]}.`);
-      const sections = check.sections ?? [];
-      return check.consoleEnvValues && !sections.includes("env") ? [...sections, "env"] : sections;
-    });
-    answer.catch(() => sectionAnswers.delete(key));
-    sectionAnswers.set(key, answer);
+async function loadSections(projectId: string): Promise<ConsoleAccessReport> {
+  const check = await checkConsoleAccountProject(projectId);
+  if (check.status !== "connected") throw new ConsoleRequestError(check.code, `The app did not list its sections: ${accountAppStatusLabels[check.status]}.`);
+  const sections = check.sections ?? [];
+  const supportedSectionLimits = check.supportedSectionLimits;
+  if (check.consoleEnvValues && !sections.includes("env")) {
+    return { sections: [...sections, "env"], supportedSectionLimits: supportedSectionLimits?.concat("env:read", "env") };
   }
-  return answer;
+  return { sections, supportedSectionLimits };
 }
 
 function editAccess(member?: ConsoleTeamMember): void {
@@ -196,7 +191,6 @@ watch(() => account.value?.teamId, (next, previous) => {
   if (previous === undefined || next === previous) return;
   details.value = undefined;
   loadProblem.value = undefined;
-  sectionAnswers.clear();
   email.value = "";
   role.value = "member";
   inviteAccess.value = undefined;

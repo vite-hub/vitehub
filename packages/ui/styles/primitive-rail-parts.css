@@ -36,6 +36,57 @@
   width: 13.5rem;
 }
 
+.vh-primitive-rail__backdrop {
+  background: var(--vh-overlay, rgb(0 0 0 / 35%));
+  inset: 0;
+  position: fixed;
+}
+
+.vh-primitive-rail__drawer {
+  background: var(--vh-bg-muted);
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: min(18rem, 85vw);
+}
+
+.vh-primitive-rail__drawer .vh-primitive-rail {
+  flex: 1;
+  width: 100%;
+}
+
+.vh-primitive-rail__drawer .vh-primitive-rail[data-expanded] .vh-primitive-rail__surface {
+  border: 0;
+  width: 100%;
+}
+
+.vh-primitive-rail__bar {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  padding: 0.5rem 0.5rem 0 1.125rem;
+}
+
+.vh-primitive-rail__bar [data-slot="drawer-title"] {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+.vh-primitive-rail__bar button {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--vh-radius);
+  color: var(--vh-text);
+  cursor: pointer;
+  display: flex;
+  flex: none;
+  height: 2.75rem;
+  justify-content: center;
+  width: 2.75rem;
+}
+
 .vh-primitive-rail__header,
 .vh-primitive-rail__footer {
   display: flex;

@@ -1,10 +1,13 @@
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setImmediate } from "node:timers/promises"
 
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import * as v from "valibot"
 
-import { getItemsOneByOne, kvBatchConcurrency } from "../src/runtime/batch.ts"
+import { kvReadValues } from "../src/errors.ts"
+import { getItemsOneByOne, kvBatchConcurrency, mapWithLimit } from "../src/runtime/batch.ts"
 import createCloudflareDriver from "../src/runtime/cloudflare-kv.ts"
 import { createKVStorage } from "../src/runtime/create-storage.ts"
 import createDatabaseKVDriver from "../src/runtime/database.ts"
@@ -90,6 +93,40 @@ it("runs at most 16 single-key reads at once on a store without a batch read", a
   expect(peak).toBe(kvBatchConcurrency)
 })
 
+it("stops scheduling on the first failure and waits for active calls, even if the rejection has no reason", async () => {
+  const started: number[] = []
+  const finished: number[] = []
+  const batch = mapWithLimit([0, 1, 2, 3], async (item) => {
+    started.push(item)
+    if (item === 0) return Promise.reject()
+    await setImmediate()
+    finished.push(item)
+    if (item === 1) throw new Error("later failure")
+  }, 3)
+
+  await expect(batch).rejects.toBeUndefined()
+  expect(started).toEqual([0, 1, 2])
+  expect(finished).toEqual([1, 2])
+})
+
+it("limits missing-key checks when getMany() validates a schema", async () => {
+  const keys = Array.from({ length: 100 }, (_, index) => String(index))
+  const error = new Error("lookup failed")
+  const finished: string[] = []
+  const storage = {
+    getMany: async () => keys.map(() => null),
+    async hasItem(key: string) {
+      if (key === keys[0]) throw error
+      await setImmediate()
+      finished.push(key)
+      return false
+    },
+  }
+
+  await expect(kvReadValues(storage, keys, { schema: v.string() })).rejects.toBe(error)
+  expect(finished).toEqual(keys.slice(1, kvBatchConcurrency))
+})
+
 describe("Redis", () => {
   it("reads with MGET, 1000 keys per call, and writes with one pipeline", async () => {
     const storage = createKVStorage(createRedisKVDriver({ base: "app", driver: "redis", url: "redis://localhost" }))
@@ -167,6 +204,29 @@ describe("Cloudflare KV", () => {
     }
     return { binding, calls, values }
   }
+
+  it("does not overwrite a retry or delete keys after a failed write", async () => {
+    const { binding, values } = createBinding()
+    values.set("keep", "original")
+    const error = new Error("write failed")
+    binding.put = async (key, value) => {
+      if (key === "bad") throw error
+      if (value === "stale") await setImmediate()
+      values.set(key, value)
+    }
+    const storage = createKVStorage(createCloudflareDriver({ binding }))
+    const entries = [
+      { key: "bad", value: "invalid" },
+      { key: "profile/name", value: "stale" },
+      { key: "keep", value: undefined },
+    ]
+    await expect(storage.setMany(entries)).rejects.toBe(error)
+    expect(values.get("keep")).toBe("original")
+    await storage.setMany([{ key: "profile:name", value: "retry" }, { key: "keep", value: undefined }])
+    await setImmediate()
+    expect(values.get("profile:name")).toBe("retry")
+    expect(values.has("keep")).toBe(false)
+  })
 
   it("reads 100 keys per bulk get", async () => {
     const { binding, calls, values } = createBinding()

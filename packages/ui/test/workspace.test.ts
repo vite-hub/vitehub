@@ -129,7 +129,7 @@ describe("WorkspaceBootStatus", () => {
       props: { failure: { error: new Error("x"), exitCode: 1, kind: "install" }, status: "error", steps: [] },
     });
     expect(wrapper.text()).toContain("Install failed");
-    expect(wrapper.text()).toContain("npm install exited with code 1.");
+    expect(wrapper.text()).toContain("The install command exited with code 1.");
     await wrapper.get("button[data-variant=solid]").trigger("click");
     expect(wrapper.emitted("retry-install")).toHaveLength(1);
     await wrapper.findAll("button").find(button => button.text() === "Show output")?.trigger("click");

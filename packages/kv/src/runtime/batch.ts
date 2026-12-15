@@ -3,17 +3,24 @@ import type { Driver } from "unstorage"
 /** How many single-key calls `getMany()` and `setMany()` run at once on a store without a batch command. */
 export const kvBatchConcurrency = 16
 
-/** Runs `run` for each item, at most `limit` at once, and keeps the input order. */
-export async function mapWithLimit<TItem, TResult>(items: readonly TItem[], run: (item: TItem) => Promise<TResult>, limit = kvBatchConcurrency): Promise<TResult[]> {
+/** Keeps input order and runs at most `limit` calls at once. After a failure, waits for active calls before rejecting. */
+export async function mapWithLimit<TItem, TResult>(items: readonly TItem[], run: (item: TItem, index: number) => Promise<TResult>, limit = kvBatchConcurrency): Promise<TResult[]> {
   const results: TResult[] = Array.from({ length: items.length })
   let next = 0
+  let firstFailure: { error: unknown } | undefined
   async function worker(): Promise<void> {
-    while (next < items.length) {
-      const index = next++
-      results[index] = await run(items[index]!)
+    try {
+      while (!firstFailure && next < items.length) {
+        const index = next++
+        results[index] = await run(items[index]!, index)
+      }
+    }
+    catch (error) {
+      firstFailure ??= { error }
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  if (firstFailure) throw firstFailure.error
   return results
 }
 

@@ -50,6 +50,15 @@ Give the layout a parent with a height. The icon rail expands over the sidebar. 
 </PrimitiveRailLayout>
 ```
 
+For narrow screens, bind `drawer` to your app’s breakpoint and `v-model:open` to a boolean ref. The same rail shows its labels in a modal drawer. Selecting a page closes it. A menu trigger with `aria-haspopup` keeps it open. Set `close-label` to translate the close button.
+
+```vue
+<button v-if="narrow" type="button" aria-haspopup="dialog" @click="open = true">Menu</button>
+<PrimitiveRail v-model:open="open" :drawer="narrow" label="Sections">
+  <PrimitiveRailItem label="Files" current><FilesIcon /></PrimitiveRailItem>
+</PrimitiveRail>
+```
+
 The parts `Message`, `Bubble`, `Marker`, `Trace`, and `Attachment` follow the [shadcn/ui agentic components](https://ui.shadcn.com/docs/changelog/2026-10-ai-elements): the same part names and `data-slot` attributes. `Message`, `Bubble`, `Attachment`, and `PromptInput` are also `@vitehub` registry items, with the props of the ViteHub contract. Their default styles map shadcn/ui tokens to Nuxt UI tokens and live in the `components` layer of `styles.css`, so Tailwind utility classes on a part override them. Import them under another name, for example `import { Message as VhMessage } from "@vite-hub/ui"`, when the application already has a `Message` or `Trace` component.
 
 The package declares `vue` and `ai` as required peers. The Vite integration requires `vite`, an optional peer. The styled components need no Nuxt UI. They render the ui-sdk components and need the kit styles (see [the ui-sdk components](#the-ui-sdk-components)).
@@ -130,7 +139,7 @@ const state = await decodePlaygroundLink(readPlaygroundHash(location.hash) ?? ""
 
 A playground without templates, such as one Markdown file, leaves `template` out. Links longer than `playgroundLinkLimit` (16,000 characters) are cut by chat apps, so offer `downloadZip()` instead.
 
-`Workspace` is the whole page part: a bar with the run state, an examples menu, Reset, Download, Copy link, and a More menu. Under it are the file tree, the editor, and the output of its runner. It marks edited files, asks before it replaces edits, and opens `#code=` links. `webContainer()` runs the files as an app with a Preview tab, a Terminal tab, and a Connect tab for `connect`. Desktops boot it on their own, tablets boot it on a tap, and phones get a card with Copy link and Download files. A browser without WebContainer support gets `BrowserSupportNotice`. `render()` runs the files through a function in the page, on every device. See [Workspace](https://vitehub.dev/docs/ui/workspace).
+`Workspace` is the whole page part: a bar with the run state, an examples menu, Reset, and a More actions menu with Run locally, Download, and Copy link. Under it are the file tree, the editor, and the output of its runner. It marks edited files, asks before it replaces edits, and opens `#code=` links. `webContainer()` runs the files as an app with a Preview tab, a Terminal tab, and a Connect tab for `connect`. Desktops boot it on their own, tablets boot it on a tap, and phones get a card with Copy link and Download files. A browser without WebContainer support gets `BrowserSupportNotice`. `render()` runs the files through a function in the page, on every device. See [Workspace](https://vitehub.dev/docs/ui/workspace).
 
 ```vue
 <script setup lang="ts">
@@ -162,8 +171,8 @@ const runner = webContainer({ port: 3000, connect, snapshot: () => hello });
 
 - Props: `examples` (one or more, each `{ id, label, files, description?, group?, open?, preview? }`), `runner`, `v-model:example` (the open example), `v-model:selected`, `steps` with `v-model:step` and `guide` (`"top"` or `"side"`) for a lesson, `tabs`, `share` (default `true`), `name` (the start of the zip name), `start` (show the examples as cards on a first visit without a share link), `label` (the lowercase name in the Open button and the cards, default `"workspace"`), `reset` (the files that Reset writes, from the current files and the example), and `v-model:open`. The examples menu groups the examples by `group`.
 - Examples with the same `snapshot` loader and the same `package.json` switch in place. Another snapshot, or an edited `package.json`, boots a new run. One runner boots one WebContainer at a time.
-- Slots: `#bar-lead` and `#bar-actions` add controls to the bar, `#sidebar` fills the sidebar and moves Reset, Download, and Copy link to its bottom, `#guide` holds the text of a step, `#banner` shows under the bar, and each tab of `tabs` shows the slot with its `value`. These slots get `{ files, setFile, edited, example, show, showTab, guard, runner, run }`, and `useWorkspace()` gives the same values to a component in a slot. `#intro` and `#fallback` show around the card when the workspace does not show.
-- `local` adds a Run locally action to the bar and the More menu. Its dialog shows one command, `pnpm create vitehub@latest <dir> --from <url>`, with a switch for pnpm, npm, yarn, and bun that it remembers. Without edits, `<url>` is the page with `?example=`. With edits, it is the share link with `#code=`, which holds only the changes from the example. When the link is longer than 16,000 characters, the dialog asks for Download zip and shows the command with `./<name>.zip` instead.
+- Slots: `#bar-lead` and `#bar-actions` add controls to the bar, `#files-footer` puts controls below the file tree, `#sidebar` fills the sidebar and moves Reset, Download, and Copy link to its bottom, `#guide` holds the text of a step, `#banner` shows under the bar, and each tab of `tabs` shows the slot with its `value`. These slots get `{ files, setFile, edited, example, show, showTab, guard, runner, run }`, and `useWorkspace()` gives the same values to a component in a slot. `#intro` and `#fallback` show around the card when the workspace does not show.
+- `local` adds a Run locally action to More actions. Its dialog shows one command, `pnpm create vitehub@latest <dir> --from <url>`, with a switch for pnpm, npm, yarn, and bun that it remembers. Without edits, `<url>` is the page with `?example=`. With edits, it is the share link with `#code=`, which holds only the changes from the example. When the link is longer than 16,000 characters, the dialog asks for Download zip and shows the command with `./<name>.zip` instead.
 - The share link keeps the key `template` for the example id, so older links open.
 - While the start screen shows, the workspace starts no run and loads no snapshot. A pick of a card or a menu item starts the picked example and moves focus to the bar.
 - `WorkspaceShell` has three layouts:
