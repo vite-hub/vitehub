@@ -149,7 +149,10 @@ describe("contentHead()", () => {
 
   it("merges per-document SEO, document fields, and site defaults", () => {
     const post = { url: "/blog/hello", updatedAt: "2026-10-14T00:00:00.000Z", data: { title: "Hello", summary: "A first post.", seo: { title: "Hello, world", image: "/og/hello.png" } } }
-    expect(contentHead(post, { site, defaults })).toEqual({
+    const head = contentHead(post, { site, defaults })
+    expectTypeOf(head.link).toMatchTypeOf<Array<{ rel: "canonical", href: string } | { rel: "alternate", href: string }>>()
+    expectTypeOf(head.meta).toMatchTypeOf<Array<{ name: string, content: string } | { property: string, content: string }>>()
+    expect(head).toEqual({
       title: "Hello, world · ViteHub",
       meta: [
         { name: "description", content: "A first post." },
