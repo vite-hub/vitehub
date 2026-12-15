@@ -130,7 +130,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/docs/src/nuxt.ts` | `optionalKatexPlugin` | Not reported (`comark-mathml` 0.14.6 minifies `const KATEX = "katex"` into `` import(/* @vite-ignore */ `katex`) ``, so Rolldown fails when `katex` is not installed). | The lowest supported `comark-ui` depends on a `comark-mathml` release that keeps the optional `katex` import opaque to Rolldown. |
-| `pnpm-workspace.yaml` | `overrides` for `comark-ui` and `comark-zoom` | [comark-ui#557](https://github.com/onmax/comark-ui/pull/557) | comark-ui releases `comark-ui/vue/plugins`. Then the overrides go, the `markdown-ui` catalog ranges and the `comark-ui` peer range of `@vite-hub/docs` move to that release. |
+| `pnpm-workspace.yaml` | `overrides` for `comark-ui` and `comark-zoom` | [comark-ui#564](https://github.com/onmax/comark-ui/pull/564) | When a release includes `comark-ui/chat/vue` and `comark-ui/chat/style.css`, remove both overrides and update the `markdown-ui` catalog ranges and the `comark-ui` peer range of `@vite-hub/docs`. |
 
 ### comarkdown/comark
 
@@ -158,6 +158,12 @@ The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than ever
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/agent/src/vite.ts` | `resolveWorkerPackageAliases` | [pkce-challenge#50](https://github.com/crouchcd/pkce-challenge/pull/50) (merged 2026-07-30) | The lowest supported `@ai-sdk/mcp` depends on `pkce-challenge` 6.0.1 or newer, which has a `workerd` export. `pkce-challenge` 6.0.1 is released, but `@ai-sdk/mcp` 2.0.114 still depends on `^5.0.1`, and ViteHub pins `@ai-sdk/mcp` `2.0.114`. |
+
+### nuxt/nuxt
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `test/registry-install/install.mjs` | `nuxtFiles` (the `unimport` override) | [nuxt#37601](https://github.com/nuxt/nuxt/pull/37601) | The fixture uses a Nuxt build that waits for component registration before it resolves `LazyIcon` with unimport 7.2. |
 
 ### nuxt/ui
 

@@ -381,10 +381,13 @@ html:where(.vh-docs).dark .shiki span {
   .vh-docs-search-modal {
     top: 0 !important;
     width: 100vw !important;
-    min-height: 100dvh;
     max-height: 100dvh;
     border: 0;
     border-radius: 0;
+  }
+
+  .vh-docs-search-modal:not(.vh-search-failed) {
+    min-height: 100dvh;
   }
 
   .vh-docs-search-modal > [data-slot="root"],

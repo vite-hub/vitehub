@@ -128,18 +128,21 @@ describe("@vite-hub/ui package contract", () => {
     expect(railCss).not.toContain("@import");
 
     expect(coreCss).toContain("vh-primitive-rail");
-    expect(coreCss).not.toContain("comark-chat/style.css");
+    expect(coreCss).not.toContain(".cht-trace");
     expect(coreCss).not.toContain("@xterm/xterm/css/xterm.css");
     expect(coreCss).not.toContain("comment-layer");
 
     expect(chatCss).toContain("agent-session");
-    expect(chatCss).toContain("comark-chat/style.css");
+    for (const css of [stylesheet, chatCss]) {
+      expect(css).toContain(".cht-trace");
+      expect(css).not.toMatch(/@import[^;]*comark-/);
+    }
     expect(chatCss).not.toContain("@xterm/xterm/css/xterm.css");
     expect(chatCss).not.toContain("comment-layer");
 
     expect(workspaceCss).toContain("vh-ws-shell");
     expect(workspaceCss).toContain("@xterm/xterm/css/xterm.css");
-    expect(workspaceCss).not.toContain("comark-chat/style.css");
+    expect(workspaceCss).not.toContain(".cht-trace");
     expect(workspaceCss).not.toContain("comment-layer");
   });
 
@@ -160,9 +163,9 @@ describe("@vite-hub/ui package contract", () => {
     expect(commentsCss).toMatch(/\[data-slot=["']?copy-button["']?\]\{[^}]*display:inline-flex/);
   });
 
-  it("keeps AgentSession as a private component module", () => {
-    expect(existsSync(new URL("../dist/parts/components/agent-session.js", import.meta.url))).toBe(true);
-    expect(readFileSync(new URL("../dist/index.js", import.meta.url), "utf8")).toMatch(/from "\.\/(parts\/components\/agent-session|agent-session-[\w-]+)\.js"/);
+  it.each(["agent-session", "empty"])("keeps %s as a private component module", (name) => {
+    expect(existsSync(new URL(`../dist/parts/components/${name}.js`, import.meta.url))).toBe(true);
+    expect(readFileSync(new URL("../dist/index.js", import.meta.url), "utf8")).toMatch(new RegExp(`from "\\./(parts/components/${name}|${name}-[\\w-]+)\\.js"`, "i"));
   });
 
   it("keeps WebContainer, CodeMirror, and xterm out of the root barrel, and loads the editor and terminal on demand", () => {
@@ -188,6 +191,14 @@ describe("@vite-hub/ui package contract", () => {
     const shared = markdown.match(/from "(\.\/editor-[\w-]+\.js)"/)?.[1];
     expect(shared).toBeDefined();
     expect(readFileSync(new URL(shared!, dist), "utf8")).toMatch(/from\s*"@tiptap\/vue-3"/);
+  });
+
+  it("ships message parts without a separate chat package", () => {
+    expect(packageJson.dependencies).not.toHaveProperty("comark-chat");
+    const dist = new URL("../dist/", import.meta.url);
+    for (const file of readdirSync(dist).filter(name => /^message-parts.*\.(js|d\.ts)$/.test(name))) {
+      expect(readFileSync(new URL(file, dist), "utf8"), file).not.toMatch(/from ["']comark-(chat|ui)\b/);
+    }
   });
 
   it("builds a Chat consumer without Nuxt UI or editor peers", async () => {

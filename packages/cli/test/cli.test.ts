@@ -49,6 +49,12 @@ function provisionPlugin(apply: () => Promise<{ ids?: unknown }>, overrides: { e
   }
 }
 
+function missingVite() {
+  const importer = "/empty/node_modules/vite-hub/dist/cli-config.js"
+  const error = Object.assign(new Error(`Cannot find package 'vite' imported from ${importer}`), { code: "ERR_MODULE_NOT_FOUND" })
+  return { error, loadConfig: async () => rethrowCliViteImportError(error, importer) }
+}
+
 function stream() {
   let value = ""
   return {
@@ -575,6 +581,38 @@ export default {
     expect(stderr.output()).toBe("")
   })
 
+  it.each([
+    { feature: "invocations", flag: "--help", namespace: "agent" },
+    { feature: "list", flag: "-h", namespace: "connections" },
+  ])("lists $namespace runtime features outside a project", async ({ feature, flag, namespace }) => {
+    const bin = resolve(import.meta.dirname, "../../vite-hub/dist/bin.js")
+    const { stdout, stderr } = await execFileAsync(process.execPath, [bin, namespace, flag], { cwd: await createTempDir() })
+
+    expect(stderr).toBe("")
+    expect(stdout).toContain(`Usage: vitehub ${namespace} <feature>`)
+    expect(stdout).toContain(`  ${feature}`)
+  })
+
+  it("lists only enabled runtime features when Vite is missing", async () => {
+    const stdout = stream()
+    const run = vi.fn(() => 0)
+    const code = await runViteHubCli({
+      args: ["agent", "--help"],
+      loadConfig: missingVite().loadConfig,
+      runtimeFeatureGuard: async (_, name) => name !== "eval",
+      runtimeFeatures: [
+        { name: "agent", features: [{ name: "eval", run }, { name: "invocations", run }] },
+        { name: "agent", features: [{ name: "emulator", run }] },
+      ],
+      stderr: stream(),
+      stdout,
+    })
+
+    expect(code).toBe(0)
+    expect(stdout.output().match(/^ {2}\S+/gm)).toEqual(["  invocations", "  emulator"])
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it("runs a runtime feature without the project config and loads it for the other features", async () => {
     const stdout = stream()
     const runtime = vi.fn(() => 0)
@@ -594,6 +632,7 @@ export default {
     expect(await runViteHubCli({ args: ["agent", "--help"], cwd: "/app", loadConfig, runtimeFeatures, stdout })).toBe(0)
     expect(loadConfig).toHaveBeenCalledTimes(2)
     expect(stdout.output()).toContain("Usage: vitehub agent <feature>")
+    expect(stdout.output()).toContain("  get")
     expect(runtime).toHaveBeenCalledOnce()
   })
 
@@ -648,10 +687,7 @@ export default {
   it.each([{ args: [] }, { args: ["--help"] }, { args: ["-h"] }, { args: ["env", "--help"] }, { args: ["kv", "--help"] }, { args: ["inspect", "-h"] }])("prints help and exits 0 when vite is not installed ($args)", async ({ args }) => {
     const stdout = stream()
     const stderr = stream()
-    const loadConfig = vi.fn(async () => {
-      const importer = "/empty/node_modules/vite-hub/dist/cli-config.js"
-      return rethrowCliViteImportError(Object.assign(new Error(`Cannot find package 'vite' imported from ${importer}`), { code: "ERR_MODULE_NOT_FOUND" }), importer)
-    })
+    const { loadConfig } = missingVite()
 
     expect(await runViteHubCli({ args, cwd: "/empty", loadConfig, stderr, stdout })).toBe(0)
     expect(stderr.output()).not.toContain("ERR_MODULE_NOT_FOUND")
@@ -665,9 +701,7 @@ export default {
     { args: ["cache", "list", "--prefix", "-h"] },
   ])("does not treat a literal argument as help without Vite ($args)", async ({ args }) => {
     const stdout = stream()
-    const importer = "/empty/node_modules/vite-hub/dist/cli-config.js"
-    const error = Object.assign(new Error(`Cannot find package 'vite' imported from ${importer}`), { code: "ERR_MODULE_NOT_FOUND" })
-    const loadConfig = async () => rethrowCliViteImportError(error, importer)
+    const { error, loadConfig } = missingVite()
 
     await expect(runViteHubCli({ args, cwd: "/empty", loadConfig, stderr: stream(), stdout })).rejects.toBe(error)
     expect(stdout.output()).toBe("")

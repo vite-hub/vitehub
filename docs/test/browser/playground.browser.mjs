@@ -85,6 +85,21 @@ async function replaceWord(page, from, to) {
   await page.keyboard.type(to);
 }
 
+test("phone template pages show setup requirements once without linking to themselves", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  for (const template of ["agent", "dashboard"]) {
+    const path = `/templates/${template}`;
+    await page.goto(base + path);
+    const main = page.locator(".vh-workspace-gate-content");
+    await main.getByRole("button", { name: "Download files" }).waitFor();
+    assert.equal(await main.locator(`a[href="${path}"]`).count(), 0);
+    assert.equal((await main.innerText()).match(/GiB/g)?.length, 1);
+    assert.ok(await main.getByRole("link", { name: "Playground", exact: true }).isVisible());
+  }
+});
+
 test("runs the playground in the browser", { timeout: 30 * 60_000 }, async (t) => {
   const browser = await chromium.launch({ args: ["--headless=new"] });
   t.after(() => browser.close());
@@ -215,6 +230,15 @@ test("runs the playground in the browser", { timeout: 30 * 60_000 }, async (t) =
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download files" }).click();
     assert.equal((await download).suggestedFilename(), "vitehub-kv.zip");
+    const current = page.locator('.vh-docs-playground-list [aria-current="true"]');
+    assert.equal(await current.innerText(), "KV");
+    await page.getByRole("link", { name: "Queue", exact: true }).click();
+    await page.locator('.vh-workspace-gate[data-state="phone"]').waitFor();
+    assert.equal(await current.innerText(), "Queue");
+    assert.ok(await page.getByText("Queue example", { exact: true }).isVisible());
+    const queue = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download files" }).click();
+    assert.equal((await queue).suggestedFilename(), "vitehub-queue.zip");
     await page.close();
   });
 

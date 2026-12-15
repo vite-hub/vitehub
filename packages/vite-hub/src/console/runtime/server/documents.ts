@@ -1,7 +1,7 @@
 import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 
 import { consoleState } from "../../internal.ts"
-import { consoleAccessWrites, readConsoleAccessUser, withConsoleAccess, type ConsoleAccess, type ConsoleAccessRoute } from "./access.ts"
+import { consoleAccessWrites, readConsoleOperationUser, withConsoleAccess, type ConsoleAccess, type ConsoleAccessRoute } from "./access.ts"
 import { assertConsoleRequest, consoleRequestError, consoleRequestJSON, consoleRequestURL } from "./request.ts"
 import { getConsoleSections } from "./sections.ts"
 
@@ -113,7 +113,7 @@ export async function loadConsoleDocumentActions(section: string): Promise<Conso
 
 /** The owner action context of a checked Console access. */
 export async function consoleDocumentActionContext(access: ConsoleAccess): Promise<ConsoleDocumentActionContext> {
-  return { user: await readConsoleAccessUser(access) ?? null }
+  return { user: await readConsoleOperationUser(access) ?? null }
 }
 
 /** Runs an owner action and returns its failures with their status, code, and details. */

@@ -322,7 +322,6 @@ const removedPrimitiveLandings = [
   "browser",
   "channels",
   "choices",
-  "cms",
   "comments",
   "connections",
   "content",
@@ -388,6 +387,7 @@ export function createDocsRedirectRouteRules(redirects: Record<string, string> =
   }
 
   for (const [from, to] of Object.entries({
+    "/cms.md": "/raw/docs/cms.md",
     "/blog": "/learn",
     "/guides": "/learn",
     "/learn/decisions": "/learn/choices",

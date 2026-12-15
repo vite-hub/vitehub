@@ -1,6 +1,7 @@
 ---
 title: First Server Primitive
 description: Add local KV to your app, save a setting, and return the stored value from a route.
+tagline: Save a theme setting with POST /api/settings.
 layout: learn
 fixture: server-primitives
 lesson: /docs/getting-started/first-server-primitive

@@ -2,7 +2,7 @@
 import { Command, CommandGroup, CommandGroupLabel, CommandInput, CommandItem, CommandList, CommandPage, createCommandController } from "@ui-sdk/vue/command";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/vue/dialog";
 import { useShortcut, useShortcutHint } from "@ui-sdk/vue/shortcuts";
-import { Status } from "@vite-hub/ui";
+import { Empty, Status } from "@vite-hub/ui";
 import { useCollection } from "vite-hub/source/client";
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -22,14 +22,14 @@ import { switchConsoleProject, useConsoleProjects } from "../client/project-sess
 import { consoleProjectHost, consoleProjectName } from "../client/projects"
 import { publishConsoleDocumentChanges } from "../client/publish"
 import { loadConsoleKVPages, requestConsole } from "../client/request"
-import { loadConsoleNavigation, resolveConsoleSectionDetails } from "../client/sections"
+import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDetails } from "../client/sections"
 import type { ConsoleNavigation } from "../client/sections"
 import { recentTimestamp } from "../client/format"
 import { useConsoleToast } from "../client/toast"
 import { encodeAgentRouteParam, resolveConsoleRouteName } from "../console-route"
 import { parseConsoleSectionContent } from "../definitions"
 import { consoleOverviewShortcut, consoleSectionDetails, consoleSectionPageRouteName, consoleSectionRouteName, consoleSectionShortcut, groupConsoleSections } from "../sections"
-import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
+import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 import { resolveConsoleAgentCatalog } from "./console-agent-list";
@@ -115,7 +115,7 @@ const definitionItems = ref<ConsoleDefinitionSearchItem[]>([])
 const kvItems = ref<ConsoleKVSearchItem[]>([])
 const kvSearchTruncated = ref(false)
 const navigationLoading = ref(true)
-const navigationError = ref<unknown>()
+const navigationError = shallowRef<{ error: unknown, retry: () => Promise<void> }>()
 const sessionSearchEnabled = ref(false)
 let navigationRequest: AbortController | undefined
 let sessionRequest: AbortController | undefined
@@ -187,7 +187,19 @@ const kvSearchItems = computed<ConsoleCommand[]>(() =>
     onSelect: () => selectKVKey(item),
   })),
 )
-const paletteError = computed(() => navigationError.value || sessionSearch.error.value || documentSearchError.value)
+const paletteError = computed(() => {
+  if (navigationError.value && !navigationLoading.value)
+    return { title: "Some Console results are unavailable", ...navigationError.value }
+  if (documentSearchError.value)
+    return { title: "Document search unavailable", error: documentSearchError.value, retry: () => searchDocuments(searchTerm.value.trim()) }
+  if (agentsEnabled.value && sessionSearch.error.value && !sessionSearch.pending.value)
+    return { title: "Session search unavailable", error: sessionSearch.error.value, retry: () => sessionSearch.refresh() }
+})
+
+function retrySearch() {
+  command.focus()
+  void paletteError.value?.retry()
+}
 
 function documentRoute(item: Pick<ConsoleDocumentSearchItem, "collection" | "id" | "section">) {
   return {
@@ -406,19 +418,6 @@ function documentSectionItems(section: ConsoleSectionId): ConsoleCommand[] {
   ]
 }
 const groups = computed<ConsoleCommandGroup[]>(() => [
-  ...(paletteError.value
-    ? [{
-        id: "error",
-        items: [{
-          description: errorMessage(paletteError.value),
-          disabled: true,
-          icon: "i-lucide-cloud-off",
-          label: "Could not load Console search",
-        }],
-        ignoreFilter: true,
-        label: "Search status",
-      }]
-    : []),
   ...(debouncedSearchTerm.value && documentSections.value.length
     ? [documentGroup.value]
     : []),
@@ -527,14 +526,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function errorMessage(error: unknown): string | undefined {
-  return error instanceof Error
-    ? error.message
-    : error
-      ? "The console could not load this data."
-      : undefined;
-}
-
 function itemDescription(item: ConsoleSearchItem): string {
   const age = recentTimestamp(item.updatedAt, Date.now());
   return [item.agentName, invocationStatusLabel(item.status), age === "now" ? "just now" : age, item.excerpt ? undefined : item.context]
@@ -553,7 +544,7 @@ async function loadDocumentSections(installed: ConsoleSectionId[], signal: Abort
     const details = installedNavigation.value?.contributions[section]
     return details?.view.kind === "document-editor" ? [details] : []
   })
-  documentSections.value = await Promise.all(sections.map(async (details): Promise<ConsoleDocumentSearchSection> => {
+  const loaded = await Promise.all(sections.map(async (details): Promise<ConsoleDocumentSearchSection> => {
     const client = createConsoleDocumentsClient(documentsBase, details.id)
     const [content, overview] = await Promise.all([
       requestConsole(props.definitionsBase, { query: { section: details.id }, signal }).then(value => parseConsoleSectionContent(value, details.id)),
@@ -563,6 +554,9 @@ async function loadDocumentSections(installed: ConsoleSectionId[], signal: Abort
     if (overview) entry.overview = overview
     return entry
   }))
+  if (signal.aborted) return
+  documentSections.value = loaded
+  if (debouncedSearchTerm.value) void searchDocuments(debouncedSearchTerm.value)
 }
 
 async function searchDocuments(term: string): Promise<void> {
@@ -597,8 +591,7 @@ async function searchDocuments(term: string): Promise<void> {
   }
 }
 
-async function loadContent(installed: ConsoleSectionId[], signal: AbortSignal): Promise<void> {
-  await loadDocumentSections(installed, signal)
+async function loadDefinitions(installed: ConsoleSectionId[], signal: AbortSignal): Promise<void> {
   const definitionSections = installed.flatMap((section) => {
     const details = resolveConsoleSectionDetails(installedNavigation.value, section)
     const catalog = section === "databases"
@@ -613,6 +606,7 @@ async function loadContent(installed: ConsoleSectionId[], signal: AbortSignal): 
       signal,
     })),
   })))
+  if (signal.aborted) return
   definitionItems.value = catalogs.flatMap(({ details, section, value }) =>
     Array.isArray(value?.definitions)
       ? value.definitions.flatMap((entry) => {
@@ -625,70 +619,47 @@ async function loadContent(installed: ConsoleSectionId[], signal: AbortSignal): 
         })
       : [],
   )
-
-  if (installed.includes("kv")) {
-    const query = { limit: 50 }
-    const first = record(await requestConsole(props.kvBase, { query, signal }))
-    const firstStore = typeof first?.store === "string" ? first.store : "default"
-    const stores = strings(first?.stores)
-    const remainingStores = stores.filter(store => store !== firstStore)
-    const storesWithFirstPage = [firstStore, ...remainingStores]
-    const results = await Promise.all(storesWithFirstPage.map((store, index) =>
-      loadConsoleKVPages(props.kvBase, store, signal, index === 0 ? first : undefined, {
-        limit: query.limit,
-        maxPages: 10,
-      }),
-    ))
-    kvItems.value = results.flatMap(({ pages }, index) =>
-      pages.flatMap(value => strings(value.keys).map(key => ({ key, store: storesWithFirstPage[index]! }))),
-    )
-    kvSearchTruncated.value = results.some(result => result.truncated)
-  }
-  else kvSearchTruncated.value = false
 }
 
-async function loadNavigation(discoverContent = false): Promise<void> {
-  navigationRequest?.abort()
-  const controller = new AbortController()
-  navigationRequest = controller
-  navigationLoading.value = true
-  if (discoverContent) {
-    discoveredAgentNames.value = []
-    discoveredHistoricalAgentNames.value = []
-    definitionItems.value = []
-    kvItems.value = []
-    kvSearchTruncated.value = false
-    documentSections.value = []
-  }
-  try {
-    const navigation = await loadConsoleNavigation(props.sectionsBase)
-    if (!navigation) throw consoleClientErrorDiagnostics.VITE_HUB_R0106({ message: "Could not load Console navigation." })
-    const installed = navigation.sections
-    controller.signal.throwIfAborted()
-    if (navigationRequest !== controller) return
-    installedNavigation.value = navigation
-    sections.value = [...new Set(installed)]
+async function loadKeys(installed: ConsoleSectionId[], signal: AbortSignal): Promise<void> {
+  if (!installed.includes("kv")) return
+  const query = { limit: 50 }
+  const first = record(await requestConsole(props.kvBase, { query, signal }))
+  const firstStore = typeof first?.store === "string" ? first.store : "default"
+  const stores = strings(first?.stores)
+  const remainingStores = stores.filter(store => store !== firstStore)
+  const storesWithFirstPage = [firstStore, ...remainingStores]
+  const results = await Promise.all(storesWithFirstPage.map((store, index) =>
+    loadConsoleKVPages(props.kvBase, store, signal, index === 0 ? first : undefined, {
+      limit: query.limit,
+      maxPages: 10,
+    }),
+  ))
+  if (signal.aborted) return
+  kvItems.value = results.flatMap(({ pages }, index) =>
+    pages.flatMap(value => strings(value.keys).map(key => ({ key, store: storesWithFirstPage[index]! }))),
+  )
+  kvSearchTruncated.value = results.some(result => result.truncated)
+}
 
-    if (discoverContent && props.agentNames === undefined && installed.includes("agents")) {
-      const agentsValue = record(await requestConsole(props.agentsBase, { signal: controller.signal }))
-      const catalog = resolveConsoleAgentCatalog(agentsValue)
-      if (navigationRequest !== controller) return;
-      discoveredAgentNames.value = catalog.agents;
-      discoveredHistoricalAgentNames.value = catalog.historicalAgents;
-    }
-    if (discoverContent) await loadContent(installed, controller.signal)
-    navigationError.value = undefined
-  }
-  catch (error) {
-    if (error instanceof Object && "name" in error && error.name === "AbortError") return
-    if (navigationRequest === controller) navigationError.value = error
-  }
-  finally {
-    if (navigationRequest === controller) {
-      navigationRequest = undefined;
-      navigationLoading.value = false;
-    }
-  }
+async function loadAgentNames(installed: ConsoleSectionId[], signal: AbortSignal) {
+  if (props.agentNames !== undefined || !installed.includes("agents")) return
+  const catalog = resolveConsoleAgentCatalog(record(await requestConsole(props.agentsBase, { signal })))
+  if (signal.aborted) return
+  discoveredAgentNames.value = catalog.agents
+  discoveredHistoricalAgentNames.value = catalog.historicalAgents
+}
+
+async function loadSources(sources: (typeof loadDefinitions)[], signal: AbortSignal) {
+  navigationLoading.value = true
+  const results = await Promise.allSettled(sources.map(load => load(sections.value, signal)))
+  if (signal.aborted) return
+  const failure = results.find(result => result.status === "rejected")
+  navigationError.value = failure ? {
+    error: failure.reason,
+    retry: () => loadSources(sources.filter((_, index) => results[index]?.status === "rejected"), signal),
+  } : undefined
+  navigationLoading.value = false
 }
 
 async function selectPage(routeName: string): Promise<void> {
@@ -745,7 +716,7 @@ watch(searchTerm, (value) => {
   }, 150)
 })
 
-watch(open, async (value) => {
+watch(open, (value) => {
   if (!value) {
     if (searchTimer) clearTimeout(searchTimer)
     searchTimer = undefined
@@ -754,16 +725,39 @@ watch(open, async (value) => {
     documentRequest?.abort()
     return
   }
-  await loadNavigation(true);
-  if (open.value && debouncedSearchTerm.value) void searchDocuments(debouncedSearchTerm.value)
-  if (!open.value) return
+  discoveredAgentNames.value = []
+  discoveredHistoricalAgentNames.value = []
+  definitionItems.value = []
+  kvItems.value = []
+  kvSearchTruncated.value = false
+  documentSections.value = []
+  documentResults.value = []
+  documentSearchError.value = undefined
+  void loadSearch()
+}, { immediate: true });
+
+async function loadSearch() {
+  navigationRequest?.abort()
+  navigationRequest = new AbortController()
+  const { signal } = navigationRequest
+  navigationLoading.value = true
+  const navigation = await loadConsoleNavigation(props.sectionsBase)
+  if (signal.aborted) return
+  if (!navigation) {
+    navigationError.value = { error: consoleNavigationError(props.sectionsBase), retry: loadSearch }
+    navigationLoading.value = false
+    return
+  }
+  installedNavigation.value = navigation
+  sections.value = [...new Set(navigation.sections)]
+  void loadSources([loadAgentNames, loadDocumentSections, loadDefinitions, loadKeys], signal)
   if (!agentsEnabled.value) return;
   const nextSearchTerm = searchTerm.value.trim()
   const searchChanged = debouncedSearchTerm.value !== nextSearchTerm
   debouncedSearchTerm.value = nextSearchTerm
   if (!sessionSearchEnabled.value) sessionSearchEnabled.value = true
   else if (!searchChanged) await sessionSearch.refresh()
-}, { immediate: true });
+}
 
 const filterTerm = ref(searchTerm.value)
 let filterTimer: ReturnType<typeof setTimeout> | undefined
@@ -897,7 +891,8 @@ onBeforeUnmount(() => {
       <DialogContent
         :final-focus="finalFocus"
         initial-focus="input"
-        class="fixed top-1/2 left-1/2 m-0 flex h-full max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-0 overflow-hidden rounded-xl border-0 bg-default p-0 text-sm/6 text-default shadow-(--vh-shadow-dialog) sm:h-[28rem] sm:max-h-[calc(100dvh-4rem)] sm:max-w-3xl"
+        class="vitehub-console__search-dialog fixed top-4 left-1/2 m-0 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 flex-col gap-0 overflow-hidden rounded-xl border-0 bg-default p-0 text-sm/6 text-default shadow-(--vh-shadow-dialog) sm:max-h-[calc(100dvh-4rem)] sm:max-w-3xl"
+        :class="shownGroups.length ? 'h-full sm:h-(--search-height)' : 'h-fit'"
       >
         <DialogTitle class="sr-only">Search console</DialogTitle>
         <DialogDescription class="sr-only">Run actions and search pages, documents, Agents, definitions, KV keys, and sessions.</DialogDescription>
@@ -933,7 +928,10 @@ onBeforeUnmount(() => {
               </DialogClose>
             </span>
           </div>
-          <div class="relative flex flex-1 flex-col overflow-hidden">
+          <div class="relative flex flex-1 flex-col overflow-y-auto">
+            <div v-if="paletteError" class="shrink-0 p-2">
+              <ConsoleState compact :title="paletteError.title" :error="paletteError.error" :retry="retrySearch" />
+            </div>
             <CommandList v-show="shownGroups.length" aria-label="Results" class="relative max-h-none flex-1 scroll-py-1 overflow-y-auto p-0">
               <CommandPage :key="pages.at(-1) ?? ''" :value="pages.at(-1)">
                 <CommandGroup v-for="group in shownGroups" :key="group.id" class="isolate p-1">
@@ -979,13 +977,14 @@ onBeforeUnmount(() => {
                 </CommandGroup>
               </CommandPage>
             </CommandList>
-            <div v-if="!shownGroups.length" data-slot="vh-empty" data-size="sm" role="status" class="py-10">
-              <span data-slot="vh-empty-icon"><Icon name="i-lucide-search-x" aria-hidden="true" /></span>
-              <h2 data-slot="vh-empty-title">No matches</h2>
-              <p data-slot="vh-empty-description">{{ searchTerm.trim() ? "Try a page, document, Agent, definition, key, or session." : "No Console results are available yet." }}</p>
-            </div>
+            <template v-if="!shownGroups.length && !paletteError">
+              <p v-if="loading" role="status" class="p-4 text-center text-sm text-muted">Searching…</p>
+              <Empty v-else size="sm" title="No matches" :description="searchTerm.trim() ? 'Try a page, document, Agent, definition, key, or session.' : 'No Console results are available yet.'">
+                <template #icon><Icon name="i-lucide-search-x" /></template>
+              </Empty>
+            </template>
           </div>
-          <div class="vitehub-console__search-footer px-3 py-2">
+          <div v-if="shownGroups.length" class="vitehub-console__search-footer px-3 py-2">
             <span><kbd :class="footerKbdClass">↑</kbd><kbd :class="footerKbdClass">↓</kbd> Navigate</span>
             <span><kbd :class="footerKbdClass">↵</kbd> Select</span>
             <span><kbd :class="footerKbdClass">{{ modKey }}</kbd><kbd :class="footerKbdClass">↵</kbd> New tab</span>
@@ -1000,6 +999,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
+@media (min-width: 40rem) {
+  .vitehub-console__search-dialog {
+    --search-height: calc(112 * var(--spacing));
+    top: max(8 * var(--spacing), (100dvh - var(--search-height)) / 2);
+  }
+}
+
 .vitehub-console__search-footer {
   align-items: center;
   color: var(--ui-text-dimmed);
@@ -1008,6 +1014,12 @@ onBeforeUnmount(() => {
   font-size: 0.75rem;
   gap: 1rem;
   width: 100%;
+}
+
+@media (pointer: coarse) {
+  .vitehub-console__search-footer {
+    display: none;
+  }
 }
 
 .vitehub-console__search-footer > span {

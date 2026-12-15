@@ -158,7 +158,8 @@ describe("landing page", () => {
       "mcp",
     ]);
     for (const primitive of landingPrimitives) {
-      expect(primitive.to).toMatch(/^\/docs\//);
+      if (primitive.id === "cms") expect(primitive.to).toBe("/cms");
+      else expect(primitive.to).toMatch(/^\/docs\//);
       expect(primitive.icon).toMatch(/^i-vitehub-/);
       expect(primitive.text.length).toBeGreaterThan(0);
     }
@@ -172,6 +173,7 @@ describe("landing page", () => {
       homeHero.title,
       homeHero.description,
       installOptions.prompt.text,
+      ...installOptions.packages.map((option) => option.command),
       homeHero.start.label,
       homeHero.docs.label,
       homeHero.nuxthub.label,
@@ -182,6 +184,8 @@ describe("landing page", () => {
       closing.release,
       ...closing.links.map((link) => link.label),
       ...landingPrimitiveGroups.map((group) => group.label),
+      ...landingPrimitives.map((primitive) => `[${primitive.name}](${primitive.to})`),
+      ...agentStory.notes.map(({ doc }) => `[${doc.label}](${doc.to})`),
     ];
     for (const text of words) expect(homeMarkdown, text).toContain(text);
   });

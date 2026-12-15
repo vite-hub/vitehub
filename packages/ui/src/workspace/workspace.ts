@@ -617,11 +617,12 @@ export const Workspace = defineComponent({
                 h(ViteHubButton, { color: "neutral", icon: "i-lucide-play", label: `Open ${props.label}`, onClick: () => { requested.value = true; } }),
               ]),
             ]);
+      const selection = { example: active.value };
       return h("div", { class: "vh-workspace-gate", "data-state": state }, [
         state === "pending"
           ? h("div", { class: "vh-workspace-placeholder" }, [h("div", { class: "vh-workspace-placeholder-bar" }), h("p", { class: "vh-workspace-muted" }, `Starting the ${props.label}`)])
           : undefined,
-        h("div", { class: "vh-workspace-gate-content" }, [slots.intro?.(), card, slots.fallback?.()]),
+        h("div", { class: "vh-workspace-gate-content" }, [slots.intro?.(selection), card, slots.fallback?.(selection)]),
       ]);
     }
 

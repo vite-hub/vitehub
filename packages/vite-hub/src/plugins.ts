@@ -336,7 +336,6 @@ const frameworkDependencyIds = [/^[^./\0]/, new RegExp(`^${escapeRegExp(fileURLT
 const blobImports = new RegExp(`^(?:${["vite-hub/blob", frameworkProviderImportAliases["vite-hub/blob"]].filter(id => id !== undefined).map(escapeRegExp).join("|")})$`)
 const disabledWorkspaceBlobId = "\0vite-hub/workspace-blob-disabled"
 const blobUnavailableMessage = "[vitehub] Blob is unavailable for this host. Configure an explicit Blob store before using Blob APIs or Agent Capabilities."
-const devRpcRuntimeSections: ReadonlySet<string> = new Set(["agents", "databases", "env", "schedules"])
 
 function workspaceStoreDir() {
   return isPackageInstalled("@vite-hub/workspace") ? `${dirname(fileURLToPath(import.meta.resolve("@vite-hub/workspace/blob-database"))).replace(/\\/g, "/")}/` : undefined
@@ -609,10 +608,10 @@ export interface ViteHubOptions {
    */
   connections?: boolean | ConnectionsOptions
   /**
-   * The Console endpoint, `POST /_vitehub/rpc`, which the ViteHub Console at console.vitehub.dev and the CLI call with
-   * signed requests. Off by default, but `vite dev` still serves the operation RPC for the CLI. `false` turns that RPC off too.
-   * `true` takes calls signed with a key in `VITEHUB_CONSOLE_KEY_<NAME>`.
-   * `{ auth: false }` takes calls without a signature, for development only.
+   * Vite and Nuxt serve the local Console at `/_vitehub/console/` and its operation RPC at `/_vitehub/rpc` in
+   * development. Both are off by default in production. Set `false` to turn both off in development.
+   * Set `true` to serve the RPC in production. The Console and CLI sign calls with a key whose public key is in
+   * `VITEHUB_CONSOLE_KEY_<NAME>`. Without a key, only the dev server accepts local calls.
    */
   console?: boolean | ConsoleOptions
   /**
@@ -1757,11 +1756,11 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   if (options.webContainer) plugins.push(requireOptionalOwner(ownerModules.webContainerVite, "webContainer").webContainerVitePlugin(options.webContainer))
   plugins.push(staleChunkReloadVitePlugin())
 
-  const devOperationsOnly = options.console === undefined
+  const devConsole = options.console === undefined
   const runtimeCapabilityImports = {
     blob: blobEnabled ? "vite-hub/blob" : false,
     connections: options.connections ? generatedModules.connectionsAgent : false,
-    console: configuredConsole || devOperationsOnly ? generatedModules.consoleAgent : false,
+    console: configuredConsole || devConsole ? generatedModules.consoleAgent : false,
     db: options.database ? "@vite-hub/database/runtime/registry" : false,
     i18n: options.i18n ? "vite-hub/i18n/server" : false,
     realtime: options.realtime ? "vite-hub/realtime/agent" : false,
@@ -1771,7 +1770,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
 
   plugins.push(setupDevPlugin())
   plugins.push(appOperationsPlugin())
-  if (configuredConsole || devOperationsOnly) {
+  if (configuredConsole || devConsole) {
     const invocationRootState = {}
     const consolePlugin = consoleVitePlugin({
       name: options.name,
@@ -1779,7 +1778,6 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       contentImportBase: "vite-hub/content",
       blobStores: blobStoreNames,
       console: configuredConsole || undefined,
-      rpcOnly: devOperationsOnly,
       comments: options.comments,
       runtimeCapabilityImports,
       databaseDiscoveryRoot: options.database && options.database !== true ? options.database.projectRoot : undefined,
@@ -1818,12 +1816,11 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
       scheduleDiscoveryRoot: options.schedule && options.schedule !== true ? options.schedule.projectRoot : undefined,
       workspaceDiscoveryRoot: options.workspace && options.workspace !== true ? options.workspace.projectRoot : undefined,
       invocationRootState,
-      operationSections: devOperationsOnly ? consoleSections : undefined,
-      sections: devOperationsOnly ? consoleSections.filter(section => devRpcRuntimeSections.has(section)) : consoleSections,
+      sections: consoleSections,
     })
-    if (devOperationsOnly) consolePlugin.apply = "serve"
+    if (devConsole) consolePlugin.apply = "serve"
     plugins.push(consolePlugin)
-    if (options.agent && !devOperationsOnly) plugins.push(consoleInvocationRootPlugin(invocationRootState))
+    if (options.agent && !devConsole) plugins.push(consoleInvocationRootPlugin(invocationRootState))
   }
 
   if (options.auth) {

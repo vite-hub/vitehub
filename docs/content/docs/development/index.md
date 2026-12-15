@@ -14,7 +14,7 @@ Use this section to run a ViteHub app on your machine and check its behavior bef
 | --- | --- | --- |
 | Vite dev server | Definition discovery, server imports, Agent streams, and local providers | Terminal output and responses from your routes |
 | [ViteHub CLI](/docs/cli) | Package-owned commands such as `inspect`, `agent dev`, `agent eval`, and `provision` | Exit code, terminal output, and optional JSON |
-| [ViteHub Console](/docs/console) | Discovered Agents, retained sessions, invocation events, and stored data | [console.vitehub.dev](https://console.vitehub.dev), which calls your app |
+| [Local Console](/docs/console/development) | Discovered Agents, retained sessions, invocation events, and stored data | The **Console** link in the terminal at `/_vitehub/console/` |
 | [Generated files](/docs/development/generated-files) | Registries, generated types, Provision State, and host output | `.vitehub/**` and the host's output folder |
 | [Bundle reports](/docs/bundle) | Client and server size, startup code, and why each package is in a production build | `vitehub bundle` and `.vitehub/bundle/` |
 | [Application tests](/docs/development/testing) | Server API behavior and app regressions with `vite-hub/test` | Test output |

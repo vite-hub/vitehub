@@ -54,6 +54,8 @@ export interface BabysitterLifecycleOptions {
 export interface BabysitterPlacementLease {
   /** Sandbox for this pass, for example a custom runtime on another host. */
   sandbox?: AgentSandboxDefinition;
+  /** Set when this Sandbox routes model calls through the host provider and shares its model catalog. */
+  sharesHostProvider?: boolean;
   /** Called once when the pass finishes, fails or is cancelled. */
   release(): void;
 }
@@ -259,9 +261,10 @@ export interface BabysitterOptions {
    */
   providerRetries: number;
   /**
-   * First cooldown after a pass runs out of provider rate-limit retries. Model passes pause; host work
-   * continues. Each further cooldown doubles, up to one hour, and halves model concurrency. A
-   * success 30 minutes after the last cooldown removes one step. Defaults to 300000 (five minutes).
+   * First cooldown after a pass runs out of provider rate-limit retries. Host work continues.
+   * One pass checks recovery without retries. A new rate limit doubles the cooldown up to one hour
+   * and halves model concurrency. A success 30 minutes after the last cooldown removes one step.
+   * Defaults to 300000 (five minutes).
    */
   providerCooldownMs: number;
   /** GitHub logins the worker may notify through its explicit mention capability. Defaults to none. */
@@ -320,7 +323,7 @@ export type BabysitterPassWake =
 
 export type BabysitterPassWait =
   | { kind: "checks"; headSha: string }
-  | { kind: "external"; reason: string; wake?: BabysitterPassWake };
+  | { kind: "external"; reason: string; wake?: BabysitterPassWake; requiresHuman?: true };
 
 export interface BabysitterPassResult {
   disposition: "park" | "retry";

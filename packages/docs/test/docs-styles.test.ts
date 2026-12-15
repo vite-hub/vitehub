@@ -95,6 +95,7 @@ describe("comarkStylesheets", () => {
     expect(bundle.extra!.names).toContain("charts")
     expect(bundle.extra!.names).toContain("mermaid")
     expect(bundle.extra!.names).toContain("issues")
+    expect(bundle.names).not.toContain("chat")
     expect(bundle.base!.css.length).toBeLessThan(60_000)
     expect(bundle.base!.css.length).toBeLessThan(bundle.extra!.css.length)
   })

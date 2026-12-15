@@ -41,9 +41,9 @@ import { memoryProjectStorage } from "./projects";
 import { consolePendingSectionRoute, consoleSectionsPath, createConsoleSectionLoader, isConsoleSectionRevoked, loadConsoleNavigation, resolveConsoleSectionDeepLink, subscribeConsoleNavigation } from "./sections";
 
 const pageMode = document.querySelector('meta[name="vitehub-console-mode"]')?.getAttribute("content");
-const account = pageMode === "account";
+const account = import.meta.env.MODE !== "console-local" && pageMode === "account";
 const hostBase = account ? "" : consoleMountBase(window.location.pathname);
-const consoleBase = account ? import.meta.env.BASE_URL : consoleMountPath(hostBase, "/_vitehub/");
+const consoleBase = consoleMountPath(hostBase, import.meta.env.BASE_URL);
 
 const appearance = startConsoleAppearance({
   query: window.matchMedia(consoleDarkSchemeQuery),

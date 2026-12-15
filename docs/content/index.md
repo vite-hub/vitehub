@@ -7,13 +7,28 @@ description: Add databases, KV, uploads, queues, auth, and AI Agents to Vite or 
 
 Add databases, KV, uploads, queues, auth, and AI Agents with one API. Deploy Vite or Nuxt to Cloudflare, Vercel, or Node.
 
-Add ViteHub to this app. Read https://vitehub.dev, then suggest which parts of the app could use ViteHub: for a new project, the primitives to start with; for an existing app, the server code to migrate and how. Tell me your plan before you change code.
+## Install ViteHub
 
-- [Start building](/docs/getting-started/first-server-primitive)
+Give your coding agent this prompt.
+
+> Read https://vitehub.dev, then suggest ViteHub primitives for a new project or a migration plan for my existing app. Ask before editing.
+
+Or run one command in your project folder.
+
+- `pnpm add vite-hub nitro vite`
+- `npm install vite-hub nitro vite`
+- `bun add vite-hub nitro vite`
+- `yarn add vite-hub nitro vite`
+
+## Get started
+
+- [Start with KV](/docs/getting-started/first-server-primitive)
 - [Read the docs](/docs)
-- [Coming from NuxtHub?](/docs/compare/nuxthub#migrate-from-nuxthub)
+- [Migrate from NuxtHub](/docs/compare/nuxthub#migrate-from-nuxthub)
 
-The route stays the same on each host. Some hosts pick a default provider; others need app configuration.
+## Compare hosts
+
+The route stays the same on each host. Some hosts pick a default provider. Others need app configuration.
 
 - **KV:** Cloudflare defaults to Workers KV, Vercel to Upstash (with credentials), and Deno to Deno KV. Node and Netlify use an existing Postgres Database or fall back to fs-lite. To use Redis or Upstash on Node or Netlify, configure the store or set Upstash credentials.
 - **Database:** Cloudflare defaults to D1 and Node to SQLite. On Node you can configure libSQL or Postgres. On Vercel, Netlify, and Deno, configure hosted libSQL, D1, or Postgres.
@@ -26,24 +41,24 @@ Netlify and Deno are experimental. Check the [support matrix](/docs/hosts/suppor
 
 - Data: [KV](/docs/kv), [Database](/docs/database), [Blob](/docs/blob), [Sync](/docs/sync), [Device](/docs/device), [Workspace](/docs/workspace)
 - Background work: [Queue](/docs/queue), [Workflow](/docs/workflow), [Schedule](/docs/schedule), [Daemon](/docs/daemon), [Webhooks](/docs/webhooks), [Email](/docs/email)
-- Users and access: [Auth](/docs/auth), [Connections](/docs/connections), [Rate Limit](/docs/rate-limit), [Forms](/docs/forms)
+- Users and access: [Auth](/docs/auth), [Connections](/docs/connections), [Rate Limit](/docs/rate-limit), [Compress](/docs/compress), [Forms](/docs/forms)
 - Agents: [Agent](/docs/agents), [Channels](/docs/channels), [AI Gateways](/docs/gateways), [Choices](/docs/choices), [MCP server](/docs/mcp), [UI](/docs/ui)
-- Content: [Content](/docs/content), [Source](/docs/source), [CMS](/docs/cms), [i18n](/docs/i18n), [Comments](/docs/comments), [Realtime](/docs/realtime)
+- Content: [Content](/docs/content), [Source](/docs/source), [CMS](/cms), [i18n](/docs/i18n), [Comments](/docs/comments), [Realtime](/docs/realtime)
 - Operate: [Env](/docs/env), [Logs](/docs/logs), [Sandbox](/docs/sandbox), [Browser](/docs/browser), [Shell](/docs/shell), [Forge](/docs/forge)
 
 ## Define an Agent in one file.
 
-An Agent is one server file that uses the same primitives as your routes.
+This Agent reviews pull requests and can save the results in KV.
 
-1. A new GitHub pull request starts it.
-2. Uses Codex. Claude Code and AI models work.
-3. A writable folder of files.
-4. A browser and the app's KV.
-5. Reads the same KV store the Agent writes.
+1. A new GitHub pull request starts the Agent. [Channels](/docs/channels/agent-channels)
+2. This example uses Codex on Node.js. [Agent Drivers](/docs/agents/agent-drivers)
+3. The Agent can edit files in its workspace. [Workspace](/docs/agents/workspace-context)
+4. It can use a browser and write to KV. [Capabilities](/docs/agents/capabilities)
+5. A server route lists keys from the same store. [KV Capability](/docs/kv/agent-capability)
 
 ## Start with one route or one Agent.
 
-0.x, APIs can change · Apache-2.0 · [Support matrix](/docs/hosts/support-matrix)
+0.x, APIs can change · [Apache-2.0](https://github.com/vite-hub/vitehub/blob/main/LICENSE) · [Support matrix](/docs/hosts/support-matrix)
 
 - [Save your first KV value](/docs/getting-started/first-server-primitive)
 - [Build your first Agent](/docs/getting-started/first-agent)

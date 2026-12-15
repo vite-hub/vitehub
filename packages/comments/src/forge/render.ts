@@ -1,4 +1,5 @@
 import { describeCommentContext } from "../context.ts"
+import { commentPersonName } from "../thread-text.ts"
 
 import type { CommentMessage, CommentThread } from "../types.ts"
 
@@ -47,8 +48,8 @@ function headline(body: string): string {
   return first.length > 100 ? `${first.slice(0, 99).trimEnd()}…` : first
 }
 
-function authorName(comment: CommentMessage): string {
-  return unlinked(`${comment.author.name ?? comment.author.id}${comment.author.guest ? " (guest)" : ""}`)
+function authorName(comment: CommentMessage | CommentThread): string {
+  return unlinked(commentPersonName(comment.author, comment.actor))
 }
 
 function pageOf(thread: CommentThread): string {
@@ -98,7 +99,7 @@ export function renderComment(thread: CommentThread, comment: CommentMessage, po
   const first = thread.messages[0]?.id === comment.id
   const body = plainText(comment.body)
   const lines: string[] = []
-  if (postedAs === "app") lines.push(first ? `**${plainText(authorName(comment))}** commented on the preview:` : `**${plainText(authorName(comment))}** replied on ${number(thread)}:`, "", quote(body))
+  if (postedAs === "app" || comment.actor) lines.push(first ? `**${plainText(authorName(comment))}** commented on the preview:` : `**${plainText(authorName(comment))}** replied on ${number(thread)}:`, "", quote(body))
   else lines.push(body)
   lines.push("")
   if (first) {
@@ -133,7 +134,7 @@ export function renderSummary(input: { title: string, threads: ReadonlyArray<{ t
     const preview = previewUrl(thread)
     const label = preview ? `[${number(thread)}](${preview})` : number(thread)
     const state = thread.status === "resolved" ? "Resolved" : failed ? "Open, not posted yet" : "Open"
-    return `| ${label} | ${shown}<br><sub>${code(pageOf(thread))} · ${cell(first ? authorName(first) : unlinked(thread.author.name ?? thread.author.id))}</sub> | ${state} |`
+    return `| ${label} | ${shown}<br><sub>${code(pageOf(thread))} · ${cell(authorName(first ?? thread))}</sub> | ${state} |`
   })
   return [
     `### ${input.title}`,

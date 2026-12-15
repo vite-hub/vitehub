@@ -13,6 +13,7 @@ import { commentsApiCan } from "../api-can.ts"
 import { commentsAgentPrompt } from "../agent-prompt.ts"
 import { commentNoticeRoom, commentRoom, commentsApiRoute, commentsNoticeDefinition, commentsRealtimeDefinition, commentsRoute, normalizeCommentPage } from "../page.ts"
 import { readCommentsGuest, saveCommentsGuest } from "../guest.ts"
+import { commentPersonName } from "../thread-text.ts"
 import { api, createOverlayTransport, onOverlayBackendChange, overlayOutboxNamespace } from "./api.ts"
 import { captureContext } from "./context.ts"
 import { createInlineEdit } from "./edit.ts"
@@ -426,7 +427,7 @@ export function mountOverlay(options: OverlayAppOptions): OverlayControl {
   const promptThread = (thread: CommentThread): CommentsAgentPromptThread => ({
     id: thread.id,
     anchor: thread.anchor,
-    messages: thread.messages.map(message => ({ author: message.author.name ?? message.author.id, body: message.body })),
+    messages: thread.messages.map(message => ({ author: commentPersonName(message.author, message.actor), body: message.body })),
     ...(thread.revision === undefined ? {} : { revision: thread.revision }),
     files: thread.messages.flatMap(message => message.attachments.flatMap(fileUrls)),
   })

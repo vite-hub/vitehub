@@ -13,10 +13,11 @@ const config = useDocsConfig()
 const manifest = useDocsManifest()
 const status = computed(() => props.error.status ?? props.error.statusCode)
 const isNotFound = computed(() => status.value === 404)
+const canRetry = computed(() => status.value >= 500 || status.value === 408 || status.value === 429)
 const title = computed(() => isNotFound.value ? "Page not found" : "This page failed to load")
 const description = computed(() => isNotFound.value
   ? "The page may have moved or been renamed. Search the docs, or open one of these sections."
-  : "Reload the page to try again. If it still fails, search the docs or open one of these sections.")
+  : "Search for another page or open one of these sections.")
 
 const start = manifest.sections.find(section => section.id === config.start?.section)
 const docsHome = docsHomePath(manifest, config.start)
@@ -27,6 +28,7 @@ const sections = [
 ].filter((link, index, links) => links.findIndex(other => other.to === link.to) === index)
 
 const { open: openSearch } = useContentSearch()
+const reload = () => window.location.reload()
 const prefetchSearch = () => prefetchDocsSearch(config.appBase)
 
 useSeoMeta({
@@ -52,15 +54,17 @@ useSeoMeta({
           {{ description }}
         </p>
 
-        <UButton
-          class="mt-8"
-          icon="i-lucide-search"
-          label="Search the docs"
-          variant="outline"
-          @click="openSearch = true"
-          @pointerenter="prefetchSearch"
-          @focus="prefetchSearch"
-        />
+        <div class="mt-8 flex flex-wrap gap-2">
+          <UButton v-if="canRetry" icon="i-lucide-refresh-cw" label="Reload page" @click="reload" />
+          <UButton
+            icon="i-lucide-search"
+            label="Search the docs"
+            variant="outline"
+            @click="openSearch = true"
+            @pointerenter="prefetchSearch"
+            @focus="prefetchSearch"
+          />
+        </div>
 
         <nav class="mt-8 flex flex-wrap gap-x-6 gap-y-3" aria-label="Sections">
           <NuxtLink

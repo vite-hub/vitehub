@@ -2,9 +2,9 @@ export const homeHero = {
   title: "The server layer for Vite apps.",
   description:
     "Add databases, KV, uploads, queues, auth, and AI Agents with one API. Deploy Vite or Nuxt to Cloudflare, Vercel, or Node.",
-  start: { label: "Start building", to: "/docs/getting-started/first-server-primitive" },
+  start: { label: "Start with KV", to: "/docs/getting-started/first-server-primitive" },
   docs: { label: "Read the docs", to: "/docs" },
-  nuxthub: { label: "Coming from NuxtHub?", to: "/docs/compare/nuxthub#migrate-from-nuxthub" },
+  nuxthub: { label: "Migrate from NuxtHub", to: "/docs/compare/nuxthub#migrate-from-nuxthub" },
 } as const;
 
 export const homeSeo = {
@@ -17,7 +17,7 @@ export const installOptions = {
   prompt: {
     label: "Prompt",
     value: "prompt",
-    text: "Add ViteHub to this app. Read https://vitehub.dev, then suggest which parts of the app could use ViteHub: for a new project, the primitives to start with; for an existing app, the server code to migrate and how. Tell me your plan before you change code.",
+    text: "Read https://vitehub.dev, then suggest ViteHub primitives for a new project or a migration plan for my existing app. Ask before editing.",
   },
   packages: [
     { label: "pnpm", value: "pnpm", command: "pnpm add vite-hub nitro vite" },
@@ -148,7 +148,7 @@ export const heroPaneText = {
 
 export const agentStory = {
   title: "Define an Agent in one file.",
-  body: "An Agent is one server file that uses the same primitives as your routes.",
+  body: "This Agent reviews pull requests and can save the results in KV.",
   files: [
     {
       path: "server/agents/review.ts",
@@ -190,7 +190,7 @@ export const agentStory = {
       file: "server/agents/review.ts",
       line: 6,
       lines: [6, 7, 8],
-      text: "A new GitHub pull request starts it.",
+      text: "A new GitHub pull request starts the Agent.",
       doc: { label: "Channels", to: "/docs/channels/agent-channels" },
     },
     {
@@ -198,7 +198,7 @@ export const agentStory = {
       file: "server/agents/review.ts",
       line: 9,
       lines: [9],
-      text: "Uses Codex. Claude Code and AI models work.",
+      text: "This example uses Codex on Node.js.",
       doc: { label: "Agent Drivers", to: "/docs/agents/agent-drivers" },
     },
     {
@@ -206,7 +206,7 @@ export const agentStory = {
       file: "server/agents/review.ts",
       line: 10,
       lines: [10],
-      text: "A writable folder of files.",
+      text: "The Agent can edit files in its workspace.",
       doc: { label: "Workspace", to: "/docs/agents/workspace-context" },
     },
     {
@@ -214,7 +214,7 @@ export const agentStory = {
       file: "server/agents/review.ts",
       line: 11,
       lines: [1, 11],
-      text: "A browser and the app's KV.",
+      text: "It can use a browser and write to KV.",
       doc: { label: "Capabilities", to: "/docs/agents/capabilities" },
     },
     {
@@ -222,7 +222,7 @@ export const agentStory = {
       file: "server/api/reviews.get.ts",
       line: 4,
       lines: [1, 4],
-      text: "Reads the same KV store the Agent writes.",
+      text: "A server route lists keys from the same store.",
       doc: { label: "KV Capability", to: "/docs/kv/agent-capability" },
     },
   ],
@@ -453,7 +453,7 @@ export const landingPrimitives = [
     name: "CMS",
     description: "Editable documents",
     text: "Edit and publish Markdown drafts",
-    to: "/docs/cms",
+    to: "/cms",
     icon: "i-vitehub-cms",
   },
   {
@@ -492,7 +492,7 @@ export const landingPrimitives = [
     id: "device",
     name: "Device",
     description: "Stored browser reads",
-    text: "Show last answers at once",
+    text: "Reuse saved responses on reload",
     to: "/docs/device",
     icon: "i-vitehub-device",
   },

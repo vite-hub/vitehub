@@ -23,7 +23,7 @@ const copyValue = computed(() => activePackage.value?.command ?? prompt.text);
         </p>
         <div class="col-start-1 row-start-1 flex min-w-0 gap-2.5 font-mono" :class="{ invisible: !activePackage }" :aria-hidden="!activePackage">
           <span class="text-dimmed select-none" aria-hidden="true">$</span>
-          <code class="min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-highlighted [scrollbar-width:none]">{{ activePackage?.command ?? packages[0].command }}</code>
+          <code class="min-w-0 flex-1 text-highlighted">{{ activePackage?.command ?? packages[0].command }}</code>
         </div>
       </div>
       <CopyButton :key="copyValue" :value="copyValue" :aria-label="activePackage ? 'Copy install command' : 'Copy prompt'" />

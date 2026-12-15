@@ -7,13 +7,32 @@ navigation.group: Use the Console
 icon: i-lucide-cable
 ---
 
-The **MCP client** page of your account calls any MCP server from the Console: its tools, resources and prompts, with each result as the server sent it, as one account or several side by side. The ViteHub Console server runs it, not your app. It connects over Streamable HTTP as the Console user. Agents and API keys cannot use these connections.
+Use **MCP client** to run tools, get prompts and read resources and skill files. You can compare results from several accounts side by side. The ViteHub Console server connects over Streamable HTTP as the Console user. Agents and API keys cannot use these connections.
 
 You do not set anything in the app. Open the [ViteHub Console](/docs/console) and select **MCP client** in the account sidebar. The page belongs to you, not to one app, so the same connections show in every app. The app needs no `@modelcontextprotocol/sdk` and no `console` option for it.
 
-The page suggests the servers that the apps of your active team announce in their [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) metadata at `/.well-known/oauth-protected-resource`, such as an app's own [`/mcp`](/docs/mcp). The Console checks at most 20 apps of the team. **Connect** takes any other full URL, such as `https://example.com/mcp`. URLs, OAuth endpoints and redirects must use HTTPS.
+The page suggests the servers that the apps of your active team announce in their [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) metadata at `/.well-known/oauth-protected-resource`, such as an app's own [`/mcp`](/docs/mcp). The Console checks at most 20 apps of the team. To connect to another server, enter its full URL, such as `https://example.com/mcp`. URLs, OAuth endpoints and redirects must use HTTPS.
+
+## Inspect a connection
+
+Select the server name to switch accounts, add an account or connect to another server. The sidebar shows the views the server supports. On a narrow screen, open the menu next to the server name to change views.
+
+- In **Tools**, select a tool, fill in its arguments and choose **Run**. Use **Run as** to compare accounts.
+- In **Prompts**, select a prompt and choose **Get prompt** to see the messages it returns.
+- In **Resources**, select a resource or fill in a URI template and choose **Read**.
+- **Skills** lists the [skill files](/docs/console/skills) the server exposes as `skill://` resources. Select a file such as `SKILL.md` and choose **Read** to inspect its contents.
+- Open **Server** to see session details, reconnect or disconnect.
+- Open **Doctor** below **Server** to check how MCP clients handle the tool list and results.
 
 The Console reads all pages of a list of tools, resources or prompts in one MCP session. A list of more than 20 pages fails with [`CONSOLE_MCP_LIST_TOO_LONG`](/docs/development/diagnostics/console_mcp_list_too_long).
+
+## Check client compatibility
+
+In **Doctor**, under **Tool list compatibility**, open **Clients** and select a client to see which tools it changes or drops. Select a marked cell to see the rule. **Fixes** groups the changes you can make to the server. **Token cost** breaks the estimate down by tool. The total above the report includes the server instructions.
+
+After you run a tool, **Doctor** shows **Result compatibility** for each account above the tool list report. The token estimate covers the text of the answer, or its structured content if it has no text. Go back to **Tools** to see the same arguments and results.
+
+The Console includes the same [is-mcp-ok](https://ismcpok.dev) interface as the website. Opening it needs no project trust prompt. The check runs in your browser on the data the Console already received. It uses client rules and estimates Claude tokens. It does not send data to those clients, run tools again, or measure billed usage.
 
 ## Private MCP servers
 

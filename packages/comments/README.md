@@ -101,9 +101,18 @@ import { comments } from "~/server/comments"
 
 const [error, threads] = await comments.list({ page: "/pricing", status: "open" })
 // threads[0].messages[0].body, threads[0].subject: { kind: "page", id: "/pricing" }
-await comments.reply(threadId, { body: "Fixed in the draft", author: { id: "agent", name: "Docs Agent" } })
-await comments.resolve(threadId, { by: { id: "agent", name: "Docs Agent" } })
+const author = { id: user.id, name: user.name }
+const actor = { id: "codex", name: "Codex", model: "example-model" }
+const session = { harness: "T3 Code", thread: "t3-thread://v2/env/thread" }
+await comments.reply(threadId, { body: "Fixed in the draft", author, actor, session })
+await comments.resolve(threadId, { by: author, actor, session })
 ```
+
+Use the signed-in account as the author. Pass the executing agent and its current session on each write. Comments displays `Codex (Ada)`. A human writing directly omits `actor` and `session`.
+
+Use `defineComments({ onAction })` to save [whoacted](https://github.com/words-with-agents/whoacted) events on your server. Each event identifies the thread, the affected thread or message in `subject`, the writer and the time. Operations supply the caller. In trusted server code, pass `{ by, actor, session }` as the last argument to `edit`, `reopen`, `removeMessage`, `remove` and `removeScope`. Calls without a known writer skip the hook. The hook runs after the change commits and its errors are logged.
+
+Keep `session.thread` private to the signed-in writer. It goes to the hook only. The optional `actor.url` is visible to every thread reader and should only contain a shareable URL.
 
 To close only the thread you reviewed, call `comments.resolve(thread.id, { by, ifUpdatedAt: thread.updatedAt })`. If a reply, edit, deletion of a reply, or status change wins the race, the call returns `COMMENTS_THREAD_CHANGED` and leaves the thread alone. Read it again before you retry. If the thread itself was deleted, the call returns `COMMENTS_NOT_FOUND`. Omit `ifUpdatedAt` to resolve unconditionally.
 
@@ -221,6 +230,10 @@ document.addEventListener("click", (event) => {
 | `image` | an `img`, with a point or `options.area` | The same as `element` or `area`, on an image. |
 
 The selector uses the first of these that names exactly one element: `data-comment-id`, `id`, `data-testid`. Else it is a short path such as `#plans > div > p:nth-of-type(2)`. Ids that a framework makes up, such as React's `:r1:`, `radix-…`, `headlessui-…`, or Vue's `v-1`, and ids that are mostly digits or hashes, are skipped. Add `data-comment-id` to an element that must keep its comments when the markup changes.
+
+For a carousel or a before/after comparison, give each view its own `data-comment-id`. The ID scopes comments on children too, even if a button has the same ID in every view. An image without its own `data-comment-id` gets an `imageKey` derived from its `src`, `srcset` and `alt` attributes. Changing the image detaches the pin until the original returns. Old anchors without a key still work by selector.
+
+Scripts embedded in a frame can use `createCommentTargets()` from `@vite-hub/comments/anchor` to capture a structural path with `pathOf(element)` and a key with `imageKey(element)`. Call `matchesImage(element, key)` before placing a mark. The factory has no imports so it can also run inside a standalone script.
 
 `resolveAnchor()` never guesses. A selector that names more than one element is ambiguous, so the anchor is detached. A text anchor tries every match and takes the one that holds the quote. A quote that occurs more than once needs enough text around it to match, else the anchor is detached. A resolved anchor has `clipped: true` when a scroll container or an `overflow: hidden` ancestor cuts the spot off. Hide the pin then.
 

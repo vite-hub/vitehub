@@ -1161,7 +1161,7 @@
     }
   },
   "scripts": {
-    "build": "vp pack",
+    "build": "vp pack && vp build --config console.account.vite.config.ts --mode console-local",
     "build:console-account": "vp build --config console.account.vite.config.ts",
     "dev": "vp pack --watch",
     "typecheck": "vp run --cache -t vite-hub#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.dev.json -p ./tsconfig.console.json",
@@ -1285,6 +1285,7 @@
     "fast-check": "catalog:tooling",
     "fuse.js": "7.5.0",
     "happy-dom": "21.0.4",
+    "is-mcp-ok": "catalog:runtime",
     "miniflare": "4.20260730.0",
     "nitro": "catalog:unjs",
     "nuxt": "catalog:nuxt",

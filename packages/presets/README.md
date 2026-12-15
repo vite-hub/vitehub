@@ -243,6 +243,23 @@ finish before a merge, and a failing GitHub Actions check outside
 same check. A pass that assessed the current head and all its feedback lets
 failing `reviewChecks` alone merge.
 
+An external wait without a dependency retries after two hours, or after the
+three-hour cooldown if the head spent its no-progress budget. A service can
+recover without a GitHub event. Only set `wait.requiresHuman: true` when a
+person must act. Omit `wait.wake` and `reviewedHead` in that case. Once checks
+have settled without failures or conflicts, the host waits for feedback, a
+change to the head or base, or a new failure. A human action never records a
+review. A head already reviewed can still merge when its gates open.
+
+With `ciRecovery: false`, the host can also retain a diagnosis after a pass
+parks on a failed GitHub Actions job. This applies to a single failure showing
+an npm 404 for an unscoped public tarball. The repository must be public, the PR
+must leave dependency files unchanged, and the base pnpm catalog must list that
+version or allow the patch update. Every three hours the host checks the same
+tarball with an unauthenticated HEAD request to the npm registry. A 200 updates
+the PR status once to suggest a manual rerun. The check remains failed until
+GitHub reports otherwise. New job evidence or feedback reopens the work.
+
 `deferWhilePending` (default `true`) holds a pass while required checks or
 review checks run, unless a failure or conflict already needs repair; the PR
 wakes once the gates stop. `noProgressBudget` (default `3`, `false` disables it)
@@ -304,12 +321,20 @@ A fold and the parent's own merge never run at the same time. Other stacked PRs
 wait: a stacked PR whose parent merged into the default branch is retargeted to the
 default branch. With `merge: "direct"`, `repairStackChildren: true` (default `false`)
 repairs a child's checks, conflicts and feedback alongside its open parent, and the
-child waits for it once its reviewed head has nothing left to repair. A provider rate limit is retried `providerRetries` times (default `3`); after that, model
-dispatch waits for `providerCooldownMs` (five minutes by default), doubling per
-consecutive cooldown up to an hour. The pass waits for the cooldown instead of
-failing and spends no no-progress budget. `modelConcurrency` caps model passes.
-Each owner rechecks the durable deadline before dispatch, including after
-workspace setup. Host merges and stack retargets continue during the cooldown.
+child waits for it once its reviewed head has nothing left to repair.
+
+A regular pass retries a provider rate limit `providerRetries` times (default `3`).
+Then model dispatch waits for `providerCooldownMs` (five minutes by default),
+doubling per consecutive cooldown up to an hour. The first pass after a cooldown
+tests the provider alone. A new rate limit starts another cooldown immediately.
+A success restores reduced capacity within `modelConcurrency`. A rate-limited
+pass that waits for the cooldown spends no `noProgressBudget`.
+Each owner checks the durable deadline before dispatch. Direct merges and stack
+retargets continue. If provider inspection reports that a local model is incompatible,
+the host waits one minute before checking it again, without spending a daily pass.
+A placement can return `sharesHostProvider: true` to include a Sandbox that routes
+model calls through the host provider and shares its model catalog.
+
 A failed dependency install continues the pass without dependencies unless
 `install.required` is set; `install.concurrency` sets the install slots.
 `warmWorkspaces` (default `false`) keeps one workspace per open PR in
@@ -434,6 +459,11 @@ repair pushes retains every verified push receipt, including when host admission
 closes during a provider retry.
 When a candidate becomes the PR head, earlier unpublished candidates stop accepting
 CI evidence. Later pending candidates and separately verified push receipts remain valid.
+
+On interruption, `babysitter.owner.cancelled` reports `repair_pushed` and lists
+changed evidence in `evidence_changes` when available. After a verified push,
+both this event and `babysitter.owner.finished` include the last `pushed_head`.
+A review that arrives during the push remains pending on that head.
 
 A pass can resolve several addressed review threads without cancelling itself
 when its own resolution webhooks arrive. New comments and external thread reopens

@@ -4,7 +4,7 @@ import { titleCase } from "./title-case.ts"
 import { createContentEvents, type ContentEvents } from "./publish-event.ts"
 import { array, defineCollection } from "@vite-hub/source"
 import { ViteHubError } from "@vite-hub/runtime"
-import { isWorkspaceConflict, registerWorkspaceKV, registerWorkspacePlugin, resolveWorkspaceStoreTarget, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
+import { isWorkspaceConflict, registerWorkspacePlugin, resolveWorkspaceStoreTarget, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { lineageDigest, readDerivedFrom } from "@vite-hub/workspace/lineage"
 
 import {
@@ -26,7 +26,7 @@ import {
 } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { prepareDocumentSave } from "./frontmatter.ts"
-import { contentKV } from "./kv.ts"
+import { createCollectionHistory } from "./collection-history.ts"
 import { contentScheduleCancelled, contentScheduleKey, createContentSchedules } from "./schedules.ts"
 import { isContentSeoField } from "./seo.ts"
 import { contentLive, contentLiveRoom, contentLiveSession } from "./live.ts"
@@ -684,6 +684,7 @@ export interface ContentCollectionsOptions {
   /** The app set no `workspace`, so the Workspace comes from the default store that `@vite-hub/cms` adds. */
   defaultStore?: boolean
   collections: Record<string, ContentCollectionDefinition>
+  seed?: Readonly<Record<string, string>>
   /** The ref that `get()` and `list()` read without `ref`: `draft` inside a preview request, otherwise `published`. */
   defaultRef?: () => ContentRef
   /**
@@ -838,31 +839,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const revisions = new BoundedCache<Promise<OpenedRevision>>(16)
   const revisionViews = new BoundedCache<Promise<WorkspaceRevisionView>>(16)
   const events = createContentEvents()
-  let historyPromise: Promise<WorkspaceRetainedHistory> | undefined
-
-  function history(): Promise<WorkspaceRetainedHistory> {
-    historyPromise ??= (async () => {
-      registerWorkspaceKV(contentKV())
-      // SAFETY: Content accepts any Workspace name; the registry rejects unknown names when the facade resolves.
-      const workspace = openWorkspaceFiles(workspaceName as never, { mode: "write" })
-      const capabilities = await workspace.capabilities().catch((error: unknown) => {
-        if (options.defaultStore && error instanceof ViteHubError && error.code === "WORKSPACE_NOT_FOUND" && error.message.includes("is not registered")) {
-          throw contentErrorDiagnostics.CONTENT_COLLECTIONS_WORKSPACE_MISSING({ workspace: workspaceName })
-        }
-        throw error
-      })
-      if (!capabilities.retainedHistory) {
-        throw contentErrorDiagnostics.CONTENT_R0007({
-          message: `[vitehub] Content collections need retained history, but Workspace ${JSON.stringify(workspaceName)} has none. Use the Blob + Database Store for this Workspace.`,
-        })
-      }
-      return workspace.history
-    })()
-    historyPromise.catch(() => {
-      historyPromise = undefined
-    })
-    return historyPromise
-  }
+  const history = createCollectionHistory(options, isDocumentPath)
 
   /** The digest of a document's text, as the Store of the Workspace reports digests: SHA-256, or the Git blob sha on GitHub. */
   async function sha256(text: string): Promise<string> {

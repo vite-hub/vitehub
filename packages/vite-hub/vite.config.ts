@@ -122,6 +122,7 @@ const runtimeEntries = [
   "src/console/runtime/client/presence.ts",
   "src/console/runtime/client/preview.ts",
   "src/console/runtime/client/publish.ts",
+  "src/console/runtime/client/mcp-adapter.ts",
   "src/console/runtime/client/mcp-client.ts",
   "src/console/runtime/client/member-access.ts",
   "src/console/runtime/client/operation-view.ts",
@@ -202,6 +203,7 @@ export default defineConfig({
         { from: "src/cloudflare-prerender.mjs", to: "dist" },
         { from: "../internal/src/diagnostics.ts", to: "dist", rename: "diagnostic-format.ts" },
         { from: "src/console/runtime/diagnostics.ts", to: "dist/console/runtime" },
+        { from: "node_modules/is-mcp-ok/dist/console.css", to: "dist/console/runtime/components", rename: "console-mcp.css" },
         ...copyConsoleComponents(
           "console-lazy-views.ts",
           "console-wrap.ts",
@@ -352,7 +354,6 @@ export default defineConfig({
           "console-mcp-connect.vue",
           "console-mcp-connection.vue",
           "console-mcp-content.vue",
-          "console-mcp-items.vue",
           "console-skills.vue",
           "console-skill-tree.vue",
           "console-skill-file.vue",

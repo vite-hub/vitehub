@@ -281,7 +281,9 @@ describe("docs product navigation", () => {
 
     expect(routeRules["/forms"]).toEqual({ redirect: { status: 301, to: "/docs/forms" } });
     expect(routeRules["/databases"]?.redirect.to).toBe("/docs/database");
-    expect(landings).toHaveLength(29);
+    expect(routeRules["/cms"]).toBeUndefined();
+    expect(routeRules["/cms.md"]).toEqual({ redirect: { status: 301, to: "/raw/docs/cms.md" } });
+    expect(landings).toHaveLength(28);
     for (const [from, rule] of landings) {
       expect(findDocsPage(docsManifest, rule.redirect.to), from).not.toBeNull();
       expect(routeRules[rule.redirect.to], from).toBeUndefined();

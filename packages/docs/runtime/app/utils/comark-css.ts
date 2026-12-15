@@ -80,8 +80,7 @@ export function comarkCssTiers(
           }
           else if (key !== "MotionRuntime") {
             extra = true
-            const icon = attributes.icon
-            if (key === "FileTreeItem" && typeof icon === "object" && icon && "src" in icon && icon.src) base = true
+            if (key === "FileTreeItem" && attributes.icon) base = true
           }
         }
       }

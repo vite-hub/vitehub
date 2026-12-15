@@ -43,7 +43,7 @@
   "packages/vite-hub/test/console-logs-follow.test.ts": 2,
   "packages/vite-hub/test/console-loopback-routes.test.ts": 1,
   "packages/vite-hub/test/console-markdown-editor.test.ts": 3,
-  "packages/vite-hub/test/console-mcp-items.test.ts": 4,
+  "packages/vite-hub/test/console-mcp-items.test.ts": 1,
   "packages/vite-hub/test/console-media-browser.test.ts": 1,
   "packages/vite-hub/test/console-media-picker.test.ts": 1,
   "packages/vite-hub/test/console-navigation-seed.test.ts": 1,

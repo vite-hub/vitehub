@@ -29,6 +29,17 @@ describe("anchors", () => {
     expect(labelOf(paragraphs[1]!)).toBe("p For teams")
   })
 
+  it("does not follow a reused field or label into another view", () => {
+    const heading = document.querySelector("h2[data-content-field]")!
+    const view = heading.parentElement!
+    view.dataset.commentId = "monthly"
+    const anchor = createAnchor(heading, 50, 110)
+    view.dataset.commentId = "yearly"
+    expect(placeAnchor(anchor).state).toBe("moved")
+    view.dataset.commentId = "monthly"
+    expect(placeAnchor(anchor)).toMatchObject({ state: "exact", element: heading })
+  })
+
   it("records the Content field and the point in thousandths of the element box", () => {
     const heading = document.querySelector("h2[data-content-field]")!
     const anchor = createAnchor(heading, 25, 110)

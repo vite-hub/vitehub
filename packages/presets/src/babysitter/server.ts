@@ -19,6 +19,7 @@ import { resolveRuntimeValue } from "@vite-hub/runtime/internal/context";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 import { resolveRegisteredWorkspaceDefinition } from "@vite-hub/workspace/runtime";
 import type { ProcessReconcilerRunContext } from "@vite-hub/runtime/internal/node";
+import { createAgentStatusReader } from "@vite-hub/agent/server";
 import { activeProviderSandbox, agentSettings, createMessage, defineAgent, runAgent, publishAgentActivity, withoutForgeAccess } from "@vite-hub/agent";
 import type { AgentCapabilitiesResolver, AgentInput, AgentProviderCredentialContext, AgentProviderLaunchContext, ClaudeCodeDriver, CodexDriver } from "@vite-hub/agent";
 import {
@@ -60,6 +61,7 @@ import { nonDefaultBase, stackRetargetBase, resolveStackRetargetBase, directMerg
 import { babysitterModelAdmission, type BabysitterAdmissionResult } from "./admission.ts";
 import { boundedMergeReady } from "./merge-ready.ts";
 import { createBabysitterInstaller } from "./install.ts";
+import { diagnosedWait, recheckDiagnosis } from "./ci-diagnosis.ts";
 import { hasFailedActions, rerunFailedActions } from "./ci-recovery.ts";
 import { createBabysitterStatusRecovery, isWorkerBlocker } from "./status-recovery.ts";
 import { providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaces } from "./pr-workspaces.ts";
@@ -255,33 +257,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   const modelConcurrency = presetOptions.modelConcurrency ?? Number.POSITIVE_INFINITY;
   const providerQuota = createProviderQuota(pullRequestInbox, presetOptions.providerCooldownMs ?? 5 * 60_000);
   const forgeQuota = createForgeQuota(pullRequestInbox);
-  let activeModelPasses = 0;
+  const readProviderStatus = createAgentStatusReader({ timeoutMs: 3000 });
+  const repairAgent = presetOptions.failedRepairModel ? defineAgent({ extends: baseAgent, driver: { model: presetOptions.failedRepairModel } }) : undefined;
   let activeHostPreparations = 0;
   let executingModelPasses = 0;
-  const modelSlotWaiters = new Set<() => void>();
-  const waitingModelOwners = new Set<string>();
-  const acquireModelSlot = async (abortSignal: AbortSignal, ownerKey: string) => {
-    waitingModelOwners.add(ownerKey);
-    try {
-      while (activeModelPasses >= await providerQuota.modelLimit(options.concurrency, modelConcurrency)) {
-        await new Promise<void>((resolve, reject) => {
-          const wake = () => { abortSignal.removeEventListener("abort", abort); resolve(); };
-          const abort = () => { modelSlotWaiters.delete(wake); reject(new DOMException("The operation was aborted.", "AbortError")); };
-          modelSlotWaiters.add(wake);
-          if (abortSignal.aborted) abort();
-          else abortSignal.addEventListener("abort", abort, { once: true });
-        });
-      }
-      activeModelPasses++;
-    } finally {
-      waitingModelOwners.delete(ownerKey);
-    }
-  };
-  const releaseModelSlot = () => {
-    activeModelPasses = Math.max(0, activeModelPasses - 1);
-    for (const wake of modelSlotWaiters) wake();
-    modelSlotWaiters.clear();
-  };
   const deferWhilePending = baseAgent.deferWhilePending ?? presetOptions.deferWhilePending ?? true;
   const waitPolicy: BabysitterWaitPolicy = {
     ignoreFeedbackAuthors: new Set((baseAgent.ignoreFeedbackAuthors ?? presetOptions.ignoreFeedbackAuthors ?? []).map(author => author.trim().toLowerCase())),
@@ -1376,7 +1355,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       const allowedWake = wait.wake && repositorySource.known().includes(wait.wake.repository.toLowerCase()) ? wait.wake : undefined;
       waiting = { ...waiting, kind: "external", reason: wait.reason, ...(allowedWake ? { wake: allowedWake } : {}) };
       try {
-        waiting = await externalWait(observed, wait.wake, wait.reason);
+        const pinned = wait.requiresHuman && observed.pr ? { ...observed, pr: { ...observed.pr, head: { ...observed.pr.head, sha: head } } } : observed;
+        waiting = await externalWait(pinned, wait.wake, wait.reason, wait.requiresHuman);
       } catch (error) {
         schedulerEvent("babysitter.external_wait.setup_failed", { repository: observed.repository, pull_request: observed.number,
           reason: error instanceof Error ? error.message : String(error) });
@@ -1386,25 +1366,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       wait: { ...waiting, headSha: head } });
   }
 
-  /** Retries a provider rate limit `providerRetries` times, then opens an escalating model cooldown. */
-  async function runWithProviderRetry<T>(run: () => Promise<T>, signal: AbortSignal, onRateLimit?: () => void): Promise<T> {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const result = await run();
-        await providerQuota.succeeded();
-        return result;
-      } catch (error) {
-        if (isAbortError(error) || !isProviderRateLimit(error)) throw error;
-        onRateLimit?.();
-        if (attempt >= providerRetries) {
-          await providerQuota.block();
-          throw error;
-        }
-        await new Promise((resolve) => setTimeout(resolve, providerRetryDelayMs));
-        signal.throwIfAborted();
-      }
-    }
-  }
   const providerRetryDelayMs = options.providerRetryDelayMs ?? 10_000;
   const providerRetries = presetOptions.providerRetries ?? 3;
   const mergeabilityRetryDelayMs = options.mergeabilityRetryDelayMs ?? 3000;
@@ -1596,18 +1557,15 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     signal?.throwIfAborted();
     return checksDependencyEvidence(await provider.checks.list(repo, wake.headSha, { signal }));
   }
-  /**
-   * Only a wait for another pull request ends by itself, when it merges or closes. Every other external
-   * blocker gets a fresh pass after two hours: the blocker may be fixed already, such as an install
-   * error the host repaired, or may never change, such as the checks of an old base commit. A host defect is the exception: only a
-   * new worker release fixes it, and that release wakes the wait.
-   */
-  async function externalWait(observed: Snapshot, wake: PullRequestWake | undefined, reason: string) {
+  async function externalWait(observed: Snapshot, wake: PullRequestWake | undefined, reason: string, manual = false) {
     const retryAt = Date.now() + externalRetryMs;
     if (!wake) {
       await statusRecovery.recordWorkerBlocker(observed, reason);
       const wait = { ...createCheckWait(observed, waitPolicy), kind: "external" as const, reason };
-      return isWorkerBlocker({ lastResult: observed.lastResult, wait: { ...wait, headSha: observed.pr?.head?.sha ?? "" } }) ? wait : { ...wait, retryAt };
+      if (isWorkerBlocker({ lastResult: observed.lastResult, wait: { ...wait, headSha: observed.pr?.head?.sha ?? "" } })) return wait;
+      if (manual && !conflicted(observed) && !wait.knownFailures?.length && !hasPendingChecks(observed, waitPolicy))
+        return { ...wait, diagnosis: mergeReviewEvidenceKey(observed, waitPolicy) };
+      return { ...wait, retryAt };
     }
     if (!repositorySource.known().includes(wake.repository.toLowerCase())) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_WAKE_REPOSITORY_UNKNOWN();
     const evidence = await dependencyEvidence(wake);
@@ -1620,7 +1578,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   async function recoverFailedCiWaits(step: (name: string, subject?: string) => void, signal: AbortSignal) {
     for (const snapshot of await pullRequestInbox.waitsToEvaluate(false, true)) {
       step("ci-recovery", `${snapshot.repository}#${snapshot.number}`);
-      if (snapshot.generation > snapshot.handled || isWorkerBlocker(snapshot) || !hasFailedActions(snapshot)) continue;
+      if (snapshot.generation > snapshot.handled || snapshot.wait?.diagnosis || isWorkerBlocker(snapshot) || !hasFailedActions(snapshot)) continue;
       const head = snapshot.pr?.head?.sha;
       if (!head) continue;
       if (snapshot.progressBudget?.exhausted && snapshot.progressBudget.head === head && (snapshot.wait?.retryAt ?? 0) > Date.now()) continue;
@@ -1690,7 +1648,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         reasons = reasons.filter(reason => reason !== "ready-to-merge");
       }
       signal.throwIfAborted();
-      if (snapshot.wait?.retryAt !== undefined && snapshot.wait.retryAt <= Date.now()) reasons.push("merge-retry");
+      const diagnosis = reasons.length ? undefined : await recheckDiagnosis(snapshot, waitPolicy, readOnePage, checkSignal);
+      if (diagnosis === "changed") reasons.push("ci-diagnosis-changed");
+      if (!diagnosis && snapshot.wait?.retryAt !== undefined && snapshot.wait.retryAt <= Date.now()) reasons.push("merge-retry");
       if (snapshot.wait?.wake) {
         const dependencyKey = `dependency:${snapshot.repository}#${snapshot.number}`;
         const nextReadKey = `dependency-next:${snapshot.repository}#${snapshot.number}`;
@@ -1710,7 +1670,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           && snapshot.pr?.state === "open" && snapshot.wait.headSha === snapshot.pr.head?.sha
           && snapshot.generation > snapshot.handled
           && await retestOnCurrentBase(snapshot, owner, checkSignal);
-        await pullRequestInbox.acknowledgeWait(snapshot, signal, decision === true ? undefined : decision);
+        const update = diagnosis === "changed" ? undefined : diagnosis;
+        if (!await pullRequestInbox.acknowledgeWait(snapshot, signal, decision === true ? undefined : decision, update)) continue;
+        if (update?.action) schedulerEvent("babysitter.ci.tarball_available", { ...owner, head_sha: snapshot.wait?.headSha });
         schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: snapshot.pr?.head?.sha, avoided_invocation: true,
           ...retested && { reason: "retest-on-current-base" } });
       } else if (await pullRequestInbox.wake(snapshot, `evaluated:${snapshot.generation}:${snapshot.revision ?? 0}`, { signal })) {
@@ -1798,9 +1760,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       step_ms: now - tick.stepAt,
       tick_ms: now - tick.startedAt,
       active_owners: [...active],
-      model_passes: activeModelPasses,
+      model_passes: providerQuota.active,
       executing_model_passes: executingModelPasses,
-      waiting_model_owners: [...waitingModelOwners],
+      waiting_model_owners: [...providerQuota.waiting],
       host_preparations: activeHostPreparations,
       main_repairs: [...mainRepairRunning],
     };
@@ -2017,6 +1979,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       modelRetryAt = providerBlockedUntil;
       schedulerEvent("babysitter.provider.quota.host_only", { reason, blocked_until: new Date(providerBlockedUntil).toISOString() });
     }
+    if (providerQuota.probing) modelAdmission = false;
     const claimLimit = ownerLimit;
     step("placement");
     const hostActive = active.size;
@@ -2433,11 +2396,15 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           const conflictBlockers = await hostConflictBlockers();
           hostConflictPush = conflictBlockers?.length === 0;
           if (conflictBlockers?.length) schedulerEvent("babysitter.conflict.host_push_skipped", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, reason: "model-work", blockers: conflictBlockers });
-          if (!hostConflictPush && !modelAdmission && inboxClaim.snapshot.recoveryHead !== inboxClaim.snapshot.pr?.head?.sha) {
+          const releaseForAdmission = async () => {
             await pullRequestInbox.release(inboxClaim);
+            modelWorkParked = true;
             const released = await pullRequestInbox.get(repository, number);
             if (released) hostOnlyChecked.set(`${repository}#${number}`, hostOnlyStamp(released));
             outcome = "admission-paused";
+          };
+          if (!hostConflictPush && !modelAdmission && inboxClaim.snapshot.recoveryHead !== inboxClaim.snapshot.pr?.head?.sha) {
+            await releaseForAdmission();
             return;
           }
           if (!(await hydrateFailedCiEvidence(pullRequestInbox, inboxClaim, {
@@ -2931,6 +2898,22 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   keptWork = providerWork = undefined;
                 }
               }
+              workspaceRun.model = repairOwnPush && presetOptions.failedRepairModel ? presetOptions.failedRepairModel : workerDriver.model;
+              if (workspaceRun.model && (!workerSettings.sandbox || placementLease?.sharesHostProvider === true)) {
+                const status = await readProviderStatus(repairOwnPush && repairAgent ? repairAgent : baseAgent, workerName);
+                abortSignal.throwIfAborted();
+                if (!status.stale && status.modelCompatibility?.status === "unavailable") {
+                  outcome = "waiting";
+                  const retryAt = Date.now() + 60_000;
+                  await pullRequestInbox.finish(inboxClaim, {
+                    text: "The provider does not support the configured model. Waiting for a compatible model.",
+                    wait: { ...createCheckWait(inboxClaim.snapshot, waitPolicy), retryAt },
+                  });
+                  modelWorkParked = true;
+                  schedulerEvent("babysitter.provider.model_unavailable", { ...owner, model: workspaceRun.model, retryAt });
+                  return;
+                }
+              }
               const baseChannels = isRuntimeRecord(_baseChannels) ? _baseChannels : {};
               const workerBaseChannels = Object.fromEntries(Object.entries(baseChannels).map(([name, channel]) => {
                 if (!isRuntimeRecord(channel) || channel.kind !== "github") return [name, channel];
@@ -3013,7 +2996,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 baseWorkspace = { ...registeredWorkspace, ...configuredWorkspace };
               }
               Reflect.deleteProperty(baseWorkspace, "name");
-              workspaceRun.model = repairOwnPush && presetOptions.failedRepairModel ? presetOptions.failedRepairModel : workerDriver.model;
               const workerOptions = {
                 ...workerSettings,
                 name: workerName,
@@ -3114,9 +3096,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               githubRun.threadId = `${githubRun.threadId}:${workspaceRun.thread}`;
               inboxClaim.activity = githubRun.activity;
               let recordedPass: { at: number; exemption?: string } | undefined;
-              const result = await runWithProviderRetry(async () => {
+              const result = await providerQuota.run({
+                owner: `${repository}#${number}`, signal: abortSignal, ownerLimit, cap: modelConcurrency,
+                retries: providerRetries, retryDelayMs: providerRetryDelayMs, onRateLimit: () => { providerLimited = true; },
+              }, async () => {
                 if (workerSettings.sandbox && await parkBlockedModelWork()) throw new DOMException("Provider dispatch is waiting for admission.", "AbortError");
-                await acquireModelSlot(abortSignal, `${repository}#${number}`);
                 try {
                   while (!modelDispatched && dailyPassBudget !== false) {
                     const observed = await assertLease();
@@ -3151,9 +3135,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 } finally {
                   dispatching = false;
                   if (executing) { executing = false; executingModelPasses--; }
-                  releaseModelSlot();
                 }
-              }, abortSignal, () => { providerLimited = true; }).catch(async (error: unknown) => {
+              }).catch(async (error: unknown) => {
                 if (recordedPass && isProviderFailure(error) && pullRequestInbox.now() - recordedPass.at < providerFailureReleaseMs
                   && await pullRequestInbox.releaseModelPass(inboxClaim, recordedPass.at, recordedPass.exemption)) {
                   schedulerEvent("babysitter.daily_pass_budget.released", { ...owner, head_sha: pullRequest.headRefOid, ...recordedPass.exemption ? { exemption: recordedPass.exemption } : {},
@@ -3161,9 +3144,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 }
                 throw error;
               });
-              // SAFETY: The configured worker output schema guarantees this
-              // shape before runAgent resolves.
-              passResult = result as BabysitterPassResult;
+              if (!result) return await releaseForAdmission();
+              // SAFETY: The configured worker output schema guarantees this shape before runAgent resolves.
+              passResult = result.output as BabysitterPassResult;
               if (passResult.automatedReview) inboxClaim.automatedReview = passResult.automatedReview;
               if (passResult?.reviewedHead && passResult.reviewedHead !== pullRequest.headRefOid) schedulerEvent("babysitter.result.stale_assessment", { ...owner, reviewed_head: passResult.reviewedHead, head_sha: pullRequest.headRefOid });
               disposition = passResult.disposition;
@@ -3182,9 +3165,13 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           const reportedAssessment = (passResult?.wait?.kind !== "external" || merge.mode === "direct") && !pushedHead && disposition === "park" && passResult?.reviewedHead === pullRequest.headRefOid
             && current?.pr?.head?.sha === pullRequest.headRefOid && await pullRequestInbox.holdsClaimedHead(inboxClaim);
           const rejectedAssessment = reportedAssessment && await hasRepairableActionsFailure(current, passSignal);
+          const diagnosed = rejectedAssessment && !ciRecoveryEnabled && passResult && !(mainRepairPrefix && pullRequest.headRefName.startsWith(mainRepairPrefix))
+            ? await diagnosedWait(inboxClaim.snapshot, passResult, waitPolicy, readOnePage, passSignal) : undefined;
           const assessed = reportedAssessment && !rejectedAssessment;
           if (assessed) await recordAssessment(inboxClaim.snapshot, { head: pullRequest.headRefOid, evidenceKey: mergeReviewEvidenceKey(inboxClaim.snapshot, waitPolicy) });
           else if (pushedHead && passResult?.reviewedHead === pushedHead && passResult.wait?.kind !== "external") await recordAssessment(inboxClaim.snapshot);
+          const external = !assessed && disposition === "park" && current?.pr?.head?.sha === pullRequest.headRefOid && passResult?.wait?.kind === "external"
+            ? passResult.wait : undefined;
           let recorded = false;
           const terminal = current?.status === "terminal";
           if (terminal) {
@@ -3192,11 +3179,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           } else if (pushedHead) {
             outcome = "waiting";
             recorded = await parkOnPushedHead(inboxClaim, resultText, pushedHead, [...verifiedPushHeads], passResult?.wait, reviewDrivenPush());
-          } else if (!assessed && disposition === "park" && current?.pr?.head?.sha === pullRequest.headRefOid && passResult?.wait?.kind === "external") {
+          } else if (diagnosed || external) {
             outcome = "waiting";
             await pullRequestInbox.setMeta(`review-assessment:${repository}#${number}`, null);
             recorded = await pullRequestInbox.finish(inboxClaim, { text: resultText, progress: { kind: "no-progress" },
-              wait: { ...await externalWait(inboxClaim.snapshot, passResult.wait.wake, passResult.wait.reason), headSha: pullRequest.headRefOid } });
+              wait: !diagnosed && external ? { ...await externalWait(inboxClaim.snapshot, external.wake, external.reason, external.requiresHuman), headSha: pullRequest.headRefOid } : diagnosed });
           } else if (assessed || disposition === "park" && current?.pr?.head?.sha === pullRequest.headRefOid && (hasPendingChecks(inboxClaim.snapshot, waitPolicy)
             || !rejectedAssessment && (passResult?.wait?.kind === "checks" && passResult.wait.headSha === pullRequest.headRefOid))) {
             outcome = "waiting";
@@ -3248,6 +3235,14 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             schedulerEvent("babysitter.placement.waiting", { ...owner, reason: "placement-capacity", retryAt: wait.retryAt });
             return;
           }
+          if (isAbortError(error)) schedulerEvent("babysitter.owner.cancelled", {
+            reason: "pull-request-state-changed-or-aborted",
+            cause: (error instanceof Error ? error.message : String(error)).slice(0, 200),
+            repair_pushed: !!pushedHead,
+            ...(pushedHead ? { pushed_head: pushedHead } : {}),
+            ...evidenceChanges ? { evidence_changes: evidenceChanges } : {},
+            ...owner,
+          });
           if (pushedHead && (await pullRequestInbox.get(repository, number))?.status !== "terminal") {
             outcome = "waiting";
             await parkOnPushedHead(inboxClaim, error instanceof Error ? error.message : String(error), pushedHead, [...verifiedPushHeads], passResult?.wait, reviewDrivenPush());
@@ -3263,12 +3258,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               retry: !pushSucceeded,
               terminal: (await pullRequestInbox.get(repository, number))?.status === "terminal",
               ...modelDispatched && !pushSucceeded && !providerLimited ? { progress: { kind: "no-progress" as const } } : {},
-            });
-            schedulerEvent("babysitter.owner.cancelled", {
-              reason: "pull-request-state-changed-or-aborted",
-              cause: (error instanceof Error ? error.message : String(error)).slice(0, 200),
-              ...evidenceChanges ? { evidence_changes: evidenceChanges } : {},
-              ...owner,
             });
           } else if (error instanceof RateLimitedError) {
             outcome = "deferred";
@@ -3331,6 +3320,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             schedulerEvent("babysitter.owner.finished", {
               durationMs: Date.now() - startedAt,
               outcome,
+              ...(pushedHead ? { pushed_head: pushedHead } : {}),
               ...(modelDispatched && workspaceRun.model ? { model: workspaceRun.model } : {}),
               ...(workspaceRun.reason ? { workspace: workspaceRun.reason === "warm" ? "warm" : "reset", workspace_reason: workspaceRun.reason, workspace_ms: workspaceRun.durationMs } : {}),
               ...(workspaceRun.session ? { resumed: workspaceRun.session.resume, session_reason: workspaceRun.session.reason } : {}),
