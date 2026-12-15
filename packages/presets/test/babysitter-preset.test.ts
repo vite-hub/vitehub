@@ -2561,7 +2561,7 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(JSON.stringify(f.operationResults[0])).toContain("evidence changed");
       expect(f.events).toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.objectContaining({ head_sha: f.pr().head.sha, changes: ["reviews:602"] }));
-      expect(f.events).toHaveBeenCalledWith("babysitter.owner.cancelled", expect.objectContaining({ cause: "Pull request evidence changed.", evidence_changes: ["reviews:602"] }));
+      expect(f.events).toHaveBeenCalledWith("babysitter.owner.cancelled", expect.objectContaining({ cause: "Pull request evidence changed.", evidence_changes: ["reviews:602"], repair_pushed: false }));
       const current = (await f.runtime.inbox.get("acme/app", 12))!;
       expect(current.status).toBe("ready");
       expect(current.lastResult).toBe("Pass interrupted; current webhook state retained.");
@@ -2569,6 +2569,33 @@ describe("Babysitter preset runtime", () => {
       cancellation.mockRestore();
       await f.runtime.inbox.close();
     }
+  });
+
+  it("reports a new review after a verified push without losing the pushed head", async () => {
+    const f = await fixture(false, false, { expectedOperationErrorAt: 0 });
+    f.choose("pushRepair");
+    const push = f.push.getMockImplementation()!;
+    f.push.mockImplementation(async (target, options) => {
+      const head = await push(target, options);
+      await f.runtime.inbox.ingest("push-review", "pull_request_review", {
+        repository: { full_name: "acme/app" }, action: "submitted", pull_request: f.pr(),
+        review: { id: 604, body: "One more finding.", user: { login: "reviewer", type: "User" }, state: "COMMENTED", commit_id: head },
+      });
+      await options?.afterPush?.(head);
+      return head;
+    });
+    try {
+      await f.reconcile();
+      expect(f.events).toHaveBeenCalledWith("babysitter.owner.cancelled", expect.objectContaining({
+        repair_pushed: true, pushed_head: f.pr().head.sha, evidence_changes: expect.arrayContaining(["reviews:604"]),
+      }));
+      expect(f.push).toHaveBeenCalledOnce();
+      const current = (await f.runtime.inbox.get("acme/app", 12))!;
+      expect(current.status).toBe("waiting");
+      expect(current.lastRepair?.head).toBe(f.pr().head.sha);
+      expect(current.reviews["604"]).toBeDefined();
+      expect(current.generation).toBeGreaterThan(current.handled);
+    } finally { await f.runtime.inbox.close(); }
   });
 
   it.each([
@@ -4888,6 +4915,7 @@ describe("Babysitter preset runtime", () => {
     expect(state.handled).toBe(state.generation);
     expect(state.attempts).toBe(0);
     expect(state.wait?.headSha).toBe("b".repeat(40));
+    expect(f.events).toHaveBeenCalledWith("babysitter.owner.finished", expect.objectContaining({ outcome: "waiting", pushed_head: f.pr().head.sha }));
     await f.runtime.inbox.ingest("head-pushed", "pull_request", {
       repository: { full_name: "acme/app" },
       action: "synchronize",
