@@ -136,11 +136,7 @@ export const consoleTurnIntoItems = [
 /** Node types that "Turn into" can convert. Others, such as tables and components, only move, duplicate, and delete. */
 export const consoleConvertibleNodes: ReadonlySet<string> = new Set(["blockquote", "bulletList", "codeBlock", "heading", "listItem", "orderedList", "paragraph"])
 
-/** Splits a stored file into its frontmatter block, delimiters included, and the Markdown body after it. */
-export function splitConsoleFrontmatter(text: string): { body: string, frontmatter: string } {
-  const match = /^---\r?\n(?:[\s\S]*?\r?\n)?---(?:\r?\n|$)/.exec(text)
-  return match ? { body: text.slice(match[0].length), frontmatter: match[0] } : { body: text, frontmatter: "" }
-}
+export { splitConsoleFrontmatter } from "./markdown-fields"
 
 /** A heading anchor such as `getting-started`, for links to a section of the body. */
 export function consoleHeadingSlug(text: string): string {
