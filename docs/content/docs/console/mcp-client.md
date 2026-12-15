@@ -22,14 +22,15 @@ Select the server name to switch accounts, add an account or connect to another 
 - In **Resources**, select a resource or fill in a URI template and choose **Read**.
 - **Skills** lists the [skill files](/docs/console/skills) the server exposes as `skill://` resources. Select a file such as `SKILL.md` and choose **Read** to inspect its contents.
 - Open **Server** to see session details, reconnect or disconnect.
+- Open **Doctor** below **Server** to check how MCP clients handle the tool list and results.
 
 The Console reads all pages of a list of tools, resources or prompts in one MCP session. A list of more than 20 pages fails with [`CONSOLE_MCP_LIST_TOO_LONG`](/docs/development/diagnostics/console_mcp_list_too_long).
 
 ## Check client compatibility
 
-In **Tools**, select **Doctor** next to **Inspector**. Under **Tool list compatibility**, open **Clients** and select a client to see which tools it changes or drops. Select a marked cell to see the rule. **Fixes** groups the changes you can make to the server. **Token cost** breaks the estimate down by tool. The total above the report includes the server instructions.
+In **Doctor**, under **Tool list compatibility**, open **Clients** and select a client to see which tools it changes or drops. Select a marked cell to see the rule. **Fixes** groups the changes you can make to the server. **Token cost** breaks the estimate down by tool. The total above the report includes the server instructions.
 
-After you run a tool, **Doctor** shows **Result compatibility** for each account above the tool list report. The token estimate covers the text of the answer, or its structured content if it has no text. Go back to **Inspector** to see the same arguments and results.
+After you run a tool, **Doctor** shows **Result compatibility** for each account above the tool list report. The token estimate covers the text of the answer, or its structured content if it has no text. Go back to **Tools** to see the same arguments and results.
 
 The Console includes the same [is-mcp-ok](https://ismcpok.dev) interface as the website. Opening it needs no project trust prompt. The check runs in your browser on the data the Console already received. It uses client rules and estimates Claude tokens. It does not send data to those clients, run tools again, or measure billed usage.
 

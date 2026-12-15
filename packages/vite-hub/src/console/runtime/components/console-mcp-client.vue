@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { consoleInitials } from "../client/format";
 import { Button } from "@ui-sdk/vue/button";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 
 import { consoleMcpAccount, consoleMcpEndpoint, consoleMcpStatus, groupConsoleMcpConnections, requestConsoleMcp } from "../client/mcp-client";
 import { consoleDocsBase } from "../sections";
@@ -54,20 +54,31 @@ const views = [
   { icon: "i-lucide-file-text", label: "Resources", value: "resources" },
   { icon: "i-lucide-book-open", label: "Skills", value: "skills" },
   { icon: "i-lucide-server", label: "Server", value: "server" },
+  { icon: "i-lucide-heart-pulse", label: "Doctor", value: "doctor" },
 ] as const;
+
+function viewKind({ value }: typeof views[number]) {
+  return value === "doctor" ? "tools" : value;
+}
+
 const available = computed(() => {
   const capabilities = selected.value?.server?.capabilities;
-  return views.filter(({ value }) => {
-    if (value === "server") return true;
+  return views.filter((view) => {
+    const kind = viewKind(view);
+    if (kind === "server") return true;
     if (selected.value?.status !== "connected") return false;
-    return !capabilities || capabilities[value === "skills" ? "resources" : value];
+    return !capabilities || capabilities[kind === "skills" ? "resources" : kind];
   });
 });
 const active = computed(() => available.value.find(view => view.value === queryValue("tab")) ?? available.value[0]!);
+const kind = computed(() => viewKind(active.value));
+const explorer = useTemplateRef("explorer");
 const menu = computed(() => available.value.map(view => ({
   ...view,
   active: view === active.value,
-  onSelect: () => { if (view !== active.value) setQuery({ item: undefined, tab: view.value }); },
+  onSelect: () => {
+    if (view !== active.value) setQuery({ item: viewKind(view) === kind.value ? item.value : undefined, tab: view.value });
+  },
 })));
 const item = computed({ get: () => queryValue("item"), set: (value: string | undefined) => setQuery({ item: value }) });
 
@@ -202,6 +213,9 @@ onBeforeUnmount(() => request?.abort());
             <Button type="button" class="vitehub-console__section-link w-full pointer-coarse:min-h-11" :aria-current="view.active ? 'page' : undefined" @click="view.onSelect">
               <Icon :name="view.icon" class="vitehub-console__section-icon" aria-hidden="true" />
               <span>{{ view.label }}</span>
+              <span v-if="view.value === 'doctor' && explorer?.findings" class="vitehub-console__pill ms-auto">
+                {{ explorer.findings }} <span class="sr-only">{{ explorer.findings === 1 ? "finding" : "findings" }}</span>
+              </span>
             </Button>
           </div>
         </nav>
@@ -209,7 +223,7 @@ onBeforeUnmount(() => request?.abort());
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
         <ConsoleMcpConnectionView
-          v-if="active.value === 'server'"
+          v-if="kind === 'server'"
           :key="selected.id"
           :connection="selected"
           @changed="load"
@@ -218,10 +232,12 @@ onBeforeUnmount(() => request?.abort());
         />
         <ConsoleMcpItems
           v-else
-          :key="`${selected.id}:${active.value}`"
+          ref="explorer"
+          :key="`${selected.id}:${kind}`"
           v-model:selected="item"
           :connection="selected"
-          :kind="active.value"
+          :doctor="active.value === 'doctor'"
+          :kind="kind"
           :peers="peers"
           @connection="update"
           @failed="load"

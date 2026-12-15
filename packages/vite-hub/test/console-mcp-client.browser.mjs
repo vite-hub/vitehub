@@ -56,11 +56,17 @@ test("Doctor checks the tool list and each account's result without rerunning th
     const requests = recordRequests(page);
 
     await page.goto(`${origin}${accountPath}?item=get_finances`);
-    const inspector = page.getByRole("tab", { name: "Inspector" });
-    const doctor = page.getByRole("tab", { name: /Doctor/ });
+    const views = page.getByRole("navigation", { name: "Connection views" });
+    const tools = views.getByRole("button", { name: "Tools", exact: true });
+    const doctor = views.getByRole("button", { name: /^Doctor/ });
     const household = page.getByRole("radio", { name: "household" });
     await household.click();
-    await inspector.press("ArrowRight");
+    assert.match(await doctor.innerText(), /\d+\s+findings/);
+    assert.equal(await page.getByRole("tablist", { name: "Tool views" }).count(), 0);
+    await doctor.press("Enter");
+    assert.equal(await doctor.getAttribute("aria-current"), "page");
+    assert.equal(new URL(page.url()).searchParams.get("tab"), "doctor");
+    assert.equal(await household.isVisible(), false);
     const list = page.getByRole("region", { name: "Tool list compatibility" });
     assert.match(await list.innerText(), /≈[\d,]+ Claude tokens/);
     await list.getByRole("button", { name: "Clients", exact: true }).click();
@@ -72,7 +78,8 @@ test("Doctor checks the tool list and each account's result without rerunning th
     assert.doesNotMatch(await matrix.innerText(), /Copilot Studio/);
     await list.getByRole("button", { name: "Token cost" }).click();
     await list.getByRole("region", { name: "Tool costs" }).getByText("get_finances").waitFor();
-    await doctor.press("ArrowLeft");
+    await tools.press("Enter");
+    assert.equal(await tools.getAttribute("aria-current"), "page");
     assert.ok(await household.isChecked());
     assert.equal(new URL(page.url()).searchParams.get("item"), "get_finances");
     assert.equal(new URL(page.url()).hash, "");
@@ -81,19 +88,44 @@ test("Doctor checks the tool list and each account's result without rerunning th
     await page.getByRole("button", { name: "Run", exact: true }).click();
     await page.getByText(/Lucía card/).first().waitFor();
     await doctor.click();
-    const tabs = page.getByRole("tablist", { name: "Tool views" });
-    assert.equal(await tabs.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
     const answers = page.getByRole("region", { name: "Doctor" }).getByRole("article");
     for (const person of ["Maxi García", "Lucía Romero"]) {
       const report = answers.filter({ hasText: person }).getByRole("region", { name: "Result compatibility" });
       await report.getByText(/VS Code gives/).waitFor();
       assert.equal(await report.getByText(/Claude Code size check incomplete/).isVisible(), person === "Lucía Romero");
     }
-    await inspector.click();
+    await tools.click();
     assert.ok(await household.isChecked());
     await page.getByText(/Maxi savings/).first().waitFor();
     await page.getByText(/Lucía card/).first().waitFor();
     assert.deepEqual(requests.map(request => request.m), ["mcp-client.list", "mcp-client.items", "mcp-client.call", "mcp-client.call"]);
+  }
+  finally {
+    await browser.close();
+  }
+});
+
+test("Doctor opens directly and can retry a failed tool list without running a tool", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const requests = recordRequests(page);
+    let fail = true;
+    await page.route("**/api/mcp-client", (route) => {
+      if (!fail || route.request().postDataJSON().m !== "mcp-client.items") return route.continue();
+      fail = false;
+      return route.fulfill({ status: 503, body: "Server unavailable" });
+    });
+    await page.goto(`${origin}${accountPath}?tab=doctor`);
+    const report = page.getByRole("region", { name: "Doctor" });
+    await report.getByRole("button", { name: "Try again" }).click();
+    await report.getByRole("region", { name: "Tool list compatibility" }).waitFor();
+    assert.deepEqual(requests.filter(({ m }) => m === "mcp-client.items").map(({ a }) => a[0].kind), ["tools", "tools"]);
+    assert.equal(requests.some(({ m }) => m === "mcp-client.call"), false);
+
+    await page.goto(`${origin}${accountPath}?connection=mcp_sam&tab=doctor`);
+    await page.getByRole("button", { name: "Sign in again" }).waitFor();
+    assert.deepEqual(await page.getByLabel("Connection views").getByRole("button").allInnerTexts(), ["Server"]);
   }
   finally {
     await browser.close();
@@ -120,6 +152,17 @@ test("the bundled explorer filters tools on mobile and uses the selected account
     await page.getByRole("button", { name: "Run", exact: true }).waitFor();
     assert.equal(requests.some(request => request.m === "mcp-client.call"), false);
     assert.equal(await page.getByText("Trust this project?").count(), 0);
+
+    await page.getByRole("button", { name: "Choose view, Tools" }).click();
+    const doctor = page.getByRole("menuitem", { name: "Doctor" });
+    await doctor.waitFor();
+    assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).slice(-2), ["Server", "Doctor"]);
+    await doctor.click();
+    await page.getByRole("region", { name: "Tool list compatibility" }).waitFor();
+    await page.getByRole("button", { name: "Choose view, Doctor" }).click();
+    await page.getByRole("menuitem", { name: "Tools", exact: true }).click();
+    await page.getByRole("button", { name: "Run", exact: true }).waitFor();
+    assert.deepEqual(requests.map(({ m }) => m), ["mcp-client.list", "mcp-client.items"]);
 
     await page.setViewportSize({ height: 900, width: 1440 });
     const views = page.getByLabel("Connection views");
@@ -182,7 +225,7 @@ test("Skills reads only the selected account's skill files and follows server ca
     await page.setViewportSize({ height: 900, width: 1440 });
     const views = page.getByRole("navigation", { name: "Connection views" });
     await views.waitFor();
-    assert.deepEqual(await views.getByRole("button").allInnerTexts(), ["Tools", "Server"]);
+    assert.deepEqual((await views.getByRole("button").allInnerTexts()).map(label => label.split(/\s/)[0]), ["Tools", "Server", "Doctor"]);
   }
   finally {
     await browser.close();

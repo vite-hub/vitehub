@@ -12,7 +12,6 @@ import ConsoleMcpChecks from "./console-mcp-checks.vue";
 import ConsoleMcpContent from "./console-mcp-content.vue";
 import ConsoleSchemaForm from "./console-schema-form.vue";
 import ConsoleState from "./console-state.vue";
-import ConsoleTabs from "./console-tabs.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 import "./console-mcp.css";
 
@@ -23,6 +22,7 @@ import ConsoleKbd from "./console-kbd.vue";
 
 const props = defineProps<{
   connection: ConsoleMcpConnection;
+  doctor?: boolean;
   readOnly?: boolean;
   kind: "prompts" | "resources" | "skills" | "tools";
   peers: readonly ConsoleMcpConnection[];
@@ -49,8 +49,6 @@ const runAs = ref<string[]>([props.connection.id]);
 const results = ref<Record<string, Result>>({});
 let request: AbortController | undefined;
 
-const pane = ref("inspector");
-const pointerSwitch = ref(false);
 const listKind = computed(() => props.kind === "skills" ? "resources" : props.kind);
 const toolsReadOnly = computed(() => props.readOnly && props.kind === "tools");
 const action = computed(() => ({ prompts: "Get prompt", resources: "Read", tools: "Run" })[listKind.value]);
@@ -75,14 +73,11 @@ const shownResults = computed(() => runAs.value.flatMap(id => {
 }));
 
 const answers = computed(() => shownResults.value.flatMap(({ connection, result }) => result.checks ? [{ connection, report: result.checks }] : []));
-const panes = computed(() => {
+const findings = computed(() => {
   const count = (report: McpChecks) => "error" in report ? 0 : "budget" in report ? report.diagnostics.length : report.clientFindings.length;
-  const findings = answers.value.reduce((sum, { report }) => sum + count(report), checks.value ? count(checks.value) : 0);
-  return [
-    { label: "Inspector", value: "inspector" },
-    { label: "Doctor", value: "doctor", badge: findings || undefined },
-  ];
+  return answers.value.reduce((sum, { report }) => sum + count(report), checks.value ? count(checks.value) : 0);
 });
+defineExpose({ findings });
 
 async function load(): Promise<void> {
   request?.abort();
@@ -177,28 +172,22 @@ onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
-  <Teleport v-if="kind === 'tools' && checks" defer to="#vitehub-account-actions">
-    <div :data-motion="pointerSwitch ? undefined : 'none'" @pointerdown.capture="pointerSwitch = true" @keydown.capture="pointerSwitch = false">
-      <ConsoleTabs
-        v-model="pane"
-        size="xs"
-        :items="panes"
-        aria-label="Tool views"
-        list-class="relative flex h-(--ui-header-height) items-center gap-1 border-b border-transparent [&>button]:min-h-11 [&>button]:transition-none"
-      />
-    </div>
-  </Teleport>
-  <section v-if="pane === 'doctor' && checks" class="min-h-0 flex-1 overflow-y-auto" aria-label="Doctor">
-    <div class="vitehub-console-page grid grid-cols-1 gap-6">
+  <section v-if="doctor" class="min-h-0 flex-1 overflow-y-auto" aria-label="Doctor" :aria-busy="loading">
+    <ConsoleState v-if="error" :error="error" title="Couldn't load the tools" :retry="load" />
+    <div v-else-if="checks" class="vitehub-console-page grid grid-cols-1 gap-6">
       <article v-for="answer in answers" :key="answer.connection.id" class="grid min-w-0 gap-2">
         <h3 class="text-sm font-medium wrap-anywhere text-highlighted">{{ consoleMcpAccount(answer.connection).primary }} · {{ selected }}</h3>
         <ConsoleMcpChecks :report="answer.report" />
       </article>
       <ConsoleMcpChecks :report="checks" />
     </div>
+    <div v-else class="vitehub-console-page grid gap-3" aria-hidden="true">
+      <div data-slot="skeleton" class="h-5 w-56" />
+      <div data-slot="skeleton" class="h-24 w-full" />
+    </div>
   </section>
   <McpExplorer
-    v-show="pane === 'inspector'"
+    v-show="!doctor"
     v-model:selected="selected"
     :items="items"
     :templates="templates"
@@ -211,7 +200,7 @@ onBeforeUnmount(() => request?.abort());
         <Button :aria-label="`Reload ${kind}`" data-variant="ghost" data-size="sm" data-square :aria-disabled="loading || undefined" :aria-busy="loading || undefined" @click="!loading && load()"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
       </ConsoleTooltip>
     </template>
-    <template v-if="error || (loading && !items.length && !templates.length)" #status>
+    <template v-if="!doctor && (error || (loading && !items.length && !templates.length))" #status>
       <ConsoleState v-if="error" compact :error="error" :title="`Couldn't load the ${kind}`" :retry="load" />
       <template v-else>
         <div v-for="index in 6" :key="index" data-slot="skeleton" aria-hidden="true" class="mb-1 h-11 w-full rounded-md" />
