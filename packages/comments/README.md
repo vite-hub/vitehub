@@ -101,9 +101,18 @@ import { comments } from "~/server/comments"
 
 const [error, threads] = await comments.list({ page: "/pricing", status: "open" })
 // threads[0].messages[0].body, threads[0].subject: { kind: "page", id: "/pricing" }
-await comments.reply(threadId, { body: "Fixed in the draft", author: { id: "agent", name: "Docs Agent" } })
-await comments.resolve(threadId, { by: { id: "agent", name: "Docs Agent" } })
+const author = { id: user.id, name: user.name }
+const actor = { id: "codex", name: "Codex", model: "example-model" }
+const session = { harness: "T3 Code", thread: "t3-thread://v2/env/thread" }
+await comments.reply(threadId, { body: "Fixed in the draft", author, actor, session })
+await comments.resolve(threadId, { by: author, actor, session })
 ```
+
+Use the signed-in account as the author. Pass the executing agent and its current session on each write. Comments displays `Codex (Ada)`. A human writing directly omits `actor` and `session`.
+
+Use `defineComments({ onAction })` to save [whoacted](https://github.com/words-with-agents/whoacted) events on your server. Each event identifies the thread, the affected thread or message in `subject`, the writer and the time. Operations supply the caller. In trusted server code, pass `{ by, actor, session }` as the last argument to `edit`, `reopen`, `removeMessage`, `remove` and `removeScope`. Calls without a known writer skip the hook. The hook runs after the change commits and its errors are logged.
+
+Keep `session.thread` private to the signed-in writer. It goes to the hook only. The optional `actor.url` is visible to every thread reader and should only contain a shareable URL.
 
 To close only the thread you reviewed, call `comments.resolve(thread.id, { by, ifUpdatedAt: thread.updatedAt })`. If a reply, edit, deletion of a reply, or status change wins the race, the call returns `COMMENTS_THREAD_CHANGED` and leaves the thread alone. Read it again before you retry. If the thread itself was deleted, the call returns `COMMENTS_NOT_FOUND`. Omit `ifUpdatedAt` to resolve unconditionally.
 

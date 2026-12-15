@@ -172,7 +172,6 @@ useIntersectionObserver(() => fields.value ?? [], (entries) => {
   }
 }
 
-/* On phones the band label takes its own row and the tiles show names only. */
 @media (max-width: 39.9375rem) {
   .primitive-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -188,8 +187,9 @@ useIntersectionObserver(() => fields.value ?? [], (entries) => {
   .primitive-tile.row-start-six,
   .primitive-tile.row-start-three {
     grid-column: auto;
-    min-height: 6.5rem;
-    padding: 0.75rem;
+    min-height: 0;
+    justify-content: flex-start;
+    padding: 0.625rem 0.75rem;
     border-left: 0;
   }
 
