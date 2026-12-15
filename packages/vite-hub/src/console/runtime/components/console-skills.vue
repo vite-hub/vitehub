@@ -157,7 +157,7 @@ onBeforeUnmount(() => { catalogRequest?.abort(); fileRequest?.abort(); });
           fix="Make the Agent a folder with an `agent.ts` entry, and add a `skills` folder beside it."
           :docs="consoleEmptyDocs('skills')"
         />
-        <section v-else-if="pins.length" aria-labelledby="pinned-skills" class="overflow-y-auto border-b border-default" :class="{ 'max-h-[35%] shrink-0': paths.length }">
+        <section v-else-if="pins.length" aria-labelledby="pinned-skills" class="overflow-y-auto border-b border-default" :class="{ 'max-h-1/3 shrink-0': paths.length }">
           <h2 id="pinned-skills" class="sticky top-0 bg-default px-4 py-3 text-xs font-medium text-highlighted">Pinned Skills</h2>
           <ul class="divide-y divide-default">
             <li v-for="pin in pins" :key="pin.path" class="grid gap-1 px-4 py-2 text-sm wrap-anywhere sm:grid-cols-[1fr_2fr_2fr] sm:gap-4">
