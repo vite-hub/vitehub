@@ -292,7 +292,9 @@ describe("Content on the GitHub store", () => {
 
     it("notifies only the draft when publish just syncs an edit from main", async () => {
       const { content, posts } = await setup()
-      const original = fake.branch("vitehub/content", "main")
+      await posts.save("b", { data: { title: "B" }, body: "New\n" })
+      await content.publish()
+      const original = fake.head("vitehub/content")
       const drafts: string[] = []
       const published: string[] = []
       content.onChange("draft", revision => drafts.push(revision))

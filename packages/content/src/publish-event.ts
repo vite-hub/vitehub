@@ -33,9 +33,14 @@ export interface ContentEvents {
 }
 
 export function createContentEvents(): ContentEvents {
-  const changes = { draft: new Set<(revision: string) => void>(), published: new Set<(revision: string) => void>() }
+  const draftListeners = new Set<(revision: string) => void>()
+  const publishedListeners = new Set<(revision: string) => void>()
+  function listenersFor(ref: ContentRef) {
+    return ref === "draft" ? draftListeners : publishedListeners
+  }
+
   function notify(ref: ContentRef, revision: string): void {
-    for (const listener of changes[ref]) {
+    for (const listener of listenersFor(ref)) {
       void Promise.resolve().then(() => listener(revision)).catch((error: unknown) => {
         console.warn(`[vitehub] Content ${ref} change listener failed:`, error)
       })
@@ -46,7 +51,7 @@ export function createContentEvents(): ContentEvents {
   return {
     notify,
     onChange(ref, listener) {
-      const listeners = changes[ref]
+      const listeners = listenersFor(ref)
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
@@ -58,8 +63,8 @@ export function createContentEvents(): ContentEvents {
       await publishedDocuments(publishListeners, result, pathFor)
     },
     clear() {
-      changes.draft.clear()
-      changes.published.clear()
+      draftListeners.clear()
+      publishedListeners.clear()
       publishListeners.length = 0
     },
   }
