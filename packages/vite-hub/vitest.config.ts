@@ -30,8 +30,11 @@ const largeMemoryTests = [
   "test/nuxt-vercel-workflow.test.ts",
 ]
 
+// Capture the regular suite's cap before the plugin clears the override for the serial suite.
+const envWorkers = Number.parseInt(process.env.VITEST_MAX_WORKERS ?? "", 10)
+
 export default defineConfig({
-  plugins: [registrySourceStyles(), vue(), standaloneUI(), keepConfigWorkerLimit(3)],
+  plugins: [registrySourceStyles(), vue(), standaloneUI(), keepConfigWorkerLimit(1)],
   resolve: {
     alias: [
       { find: /^#vitehub\/console\/app$/, replacement: fileURLToPath(new URL("./test/fixtures/console-app.ts", import.meta.url)) },
@@ -41,7 +44,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    maxWorkers: 3,
+    maxWorkers: envWorkers > 0 ? Math.min(envWorkers, 3) : 3,
     projects: [
       {
         extends: true,
