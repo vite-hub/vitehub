@@ -41,6 +41,7 @@ export type { AuthConsoleErrorCode } from "./console-errors.ts";
 export type * from "./console-types.ts";
 
 export interface AuthConsole {
+  canAppointFirstAdmin(request: Request): Promise<Result<boolean, AuthConsoleErrorCode>>;
   describe(request?: Request): Promise<Result<AuthConsoleDescription, AuthConsoleErrorCode>>;
   overview(): Promise<Result<AuthConsoleOverview, AuthConsoleErrorCode>>;
   activity(
@@ -1148,6 +1149,8 @@ export function createAuthConsole(
     return Response.json({ action: "stopImpersonating", ok: true }, { headers });
   }
   return {
+    canAppointFirstAdmin: (request) =>
+      result(async () => Boolean(await firstAdminRole() && await readingRequest(request))),
     describe: (request) =>
       result(async () => {
         if (!request) return await describe();

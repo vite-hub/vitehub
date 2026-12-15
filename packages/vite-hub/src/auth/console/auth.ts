@@ -4,6 +4,7 @@ import type { Result, ResultError } from "@vite-hub/runtime";
 import { getAuthConsoleForRequest } from "@vite-hub/auth/server";
 import { consoleAccessWrites, consoleImpersonation, consolePerson, readConsoleAccessUser, type ConsoleAccess } from "../../console/runtime/server/access.ts";
 import { consoleRequestError, type ConsoleRequestEvent } from "../../console/runtime/server/request.ts";
+import { isVerifiedConsoleOwner } from "./owner.ts";
 import { getConsoleSections } from "../../console/runtime/server/sections.ts";
 
 const statuses: Record<AuthConsoleErrorCode, number> = {
@@ -35,7 +36,7 @@ async function operationAuthConsole(context: AuthOperationContext): Promise<{ ap
   const email = consolePerson(access)?.email;
   if (access.via === "console" && email) {
     host.actor = { email };
-    if (access.team?.role?.split(",").includes("owner") && readConsoleAccessUser(access)?.emailVerified === true &&
+    if (isVerifiedConsoleOwner(access.team?.role, readConsoleAccessUser(access)?.emailVerified) &&
         !access.readOnly && consoleAccessWrites(access, "auth"))
       host.actor.canAppointFirstAdmin = true;
   }

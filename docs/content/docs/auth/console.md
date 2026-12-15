@@ -130,6 +130,8 @@ The `console` option also works in a request-time Auth Definition callback, and 
 
 This action needs the Better Auth `admin()` plugin and a database. The app can turn it off with `console.roles: false` or `console.actions.setRole: false`. Computed roles, configured admin IDs, an admin list or a claim code also disable it. The app saves a one-time receipt with the actor, target, time and role. With `events.store`, **Auth → Activity** shows the change. Removing the last admin does not reset this receipt. Use a [one-time recovery code](/docs/auth/configure#claim-the-admin-role-with-a-code) if you lose access.
 
+If your [Console access policy](/docs/console/access) normally hides Auth from anyone without an app admin role, use `canAppointFirstAdmin(context)` from `vite-hub/auth/server` inside `defineConsoleAuthorize`. When it returns `true`, include `auth` in the sections you allow. This lets the owner read the Auth section during setup. The helper checks the app session and the same one-time setup rules. Signed section limits still apply and each change checks permissions again.
+
 **Change an existing role.**
 
 In **Auth → Users**, open a user and choose a role. You can also call `auth.set-role` through the [Console MCP](/docs/console/mcp#where-the-mcp-and-the-cli-differ) with the app user ID and the new role. MCP requires confirmation. Both paths replace the user's role in this app and leave their Console team membership unchanged.

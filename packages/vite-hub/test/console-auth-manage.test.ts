@@ -4,6 +4,7 @@ import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts
 import { fixture } from "../../auth/test/fixtures/console.ts";
 import { consoleEventsFixture } from "../../auth/test/fixtures/console-events.ts";
 import { authConsoleActionOperations, authConsoleReadOperations } from "../src/console/runtime/auth-operations.ts";
+import { canAppointFirstAdmin } from "../src/auth/server.ts";
 import { installConsoleAccess } from "../src/console/runtime/server/access.ts";
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts";
 import { changeAuthConsole, readAuthConsole } from "../src/console/runtime/client/auth-management.ts";
@@ -98,6 +99,16 @@ describe("Auth Console operations", () => {
       state.signed = host => createAuthConsole(app.auth, { roles: false }, app.store, host);
       expect((await send()).status).toBe(403);
       state.signed = host => createAuthConsole(app.auth, {}, app.store, host);
+      installConsoleAccess({
+        mode: "token",
+        authorize: async context => await canAppointFirstAdmin(context) ? { sections: ["auth"] } : false,
+      });
+      expect((await send({ describe: true, teamRole: "admin" })).status).toBe(403);
+      expect((await send({ describe: true, verified: false })).status).toBe(403);
+      db.exec("SAVEPOINT no_session");
+      db.prepare("DELETE FROM session WHERE userId = ?").run(app.operator.id);
+      expect((await send({ describe: true })).status).toBe(403);
+      db.exec("ROLLBACK TO no_session; RELEASE no_session");
       expect(await value(send({ describe: true }))).toMatchObject({ firstAdminRole: "admin" });
       const attempts = await Promise.all([send(), send()]);
       expect(attempts.filter(response => response.ok)).toHaveLength(1);
@@ -108,6 +119,7 @@ describe("Auth Console operations", () => {
       expect((await app.store.list({ type: "user.role_changed" })).events).toMatchObject([
         { actor: `user:${app.operator.id}`, userId: app.member.id, metadata: { role: "admin" } },
       ]);
+      expect((await send({ describe: true })).status).toBe(403);
       db.prepare("UPDATE user SET role = 'user' WHERE id = ?").run(app.member.id);
       expect((await send()).status).toBe(403);
     } finally {
