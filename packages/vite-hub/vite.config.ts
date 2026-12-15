@@ -244,6 +244,7 @@ export default defineConfig({
           "console-account-settings.vue",
           "console-account-shell.vue",
           "console-account-home.vue",
+          "console-welcome.vue",
           "console-account-rename.vue",
           "console-account-snippet.vue",
           "console-account-agents.vue",
