@@ -616,6 +616,31 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     expect(await workspace.history.head()).toBeNull()
     expect(await workspace.history.refs()).toEqual([])
   })
+
+  it("batches object lookups in revision view preload and rejects reads after deletion", async () => {
+    const { blob, facade, queries, store } = await setup(driver, "drop-1", true)
+    const workspace = facade()
+    const files: Record<string, string> = {}
+    for (let index = 0; index < 30; index++) files[`docs/doc-${index}.md`] = `Document ${index}`
+    files["docs/dup-a.md"] = "Shared body"
+    files["docs/dup-b.md"] = "Shared body"
+    const revision = await workspace.history.commit({ ifHead: null, files })
+    const view = await workspace.history.open(revision.id)
+    const getSpy = vi.spyOn(blob, "get")
+
+    queries.length = 0
+    const paths = Object.keys(files)
+    await view.preload?.([...paths, "docs/doc-0.md", "docs/missing.md"])
+    const contents = await Promise.all(paths.map(path => view.readFile(path)))
+
+    expect(contents).toEqual(paths.map(path => files[path]))
+    expect(queries.length).toBeLessThanOrEqual(2)
+    expect(getSpy).toHaveBeenCalledTimes(31)
+
+    await view.preload?.(["docs/doc-0.md"])
+    await store.delete()
+    await expect(view.readFile("docs/doc-0.md")).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
+  })
 })
 
 describe("history policy and capabilities", () => {

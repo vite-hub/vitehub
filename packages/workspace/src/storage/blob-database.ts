@@ -22,7 +22,7 @@ import type { HistoryIndex, HistoryRevisionRow, HistoryRevisionSummary } from ".
 import type { PostgresHistoryDatabase } from "./history-index-postgres.ts"
 import type { SqliteHistoryDatabase } from "./history-index-sqlite.ts"
 import type { BlobDatabaseSources } from "./blob-database-sources.ts"
-import type { DiffOptions, GlobOptions, ListOptions, MkdirOptions, RmOptions, SnapshotOptions, WorkspaceFile, WorkspaceHistoryDeleteRefOptions, WorkspaceHistoryListOptions, WorkspaceHistoryListResult, WorkspaceHistoryRef, WorkspaceRevision, WorkspaceRevisionView, WorkspaceSnapshot, WorkspaceStore, WorkspaceStoreHistory, WorkspaceStoreHistoryCommitOptions } from "../core/types.ts"
+import type { DiffOptions, GlobOptions, ListOptions, MkdirOptions, RmOptions, SnapshotOptions, WorkspaceFile, WorkspaceHistoryDeleteRefOptions, WorkspaceHistoryListOptions, WorkspaceHistoryListResult, WorkspaceHistoryRef, WorkspaceRevision, WorkspaceRevisionView, WorkspaceSnapshot, WorkspaceStat, WorkspaceStore, WorkspaceStoreHistory, WorkspaceStoreHistoryCommitOptions } from "../core/types.ts"
 
 type HistoryDatabase = SqliteHistoryDatabase | PostgresHistoryDatabase
 
@@ -81,12 +81,21 @@ function publicRevision(row: HistoryRevisionSummary): WorkspaceRevision {
   return revision
 }
 
+function cloneWorkspaceStat(entry: WorkspaceStat): WorkspaceStat {
+  return entry.metadata === undefined ? { ...entry } : { ...entry, metadata: structuredClone(entry.metadata) }
+}
+
+const maxPreloadedRevisionBytes = 32 * 1024 * 1024
+const preloadBatchSize = 500
+const preloadConcurrency = 16
+
 class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   readonly capabilities = blobDatabaseStoreCapabilities
   #namespace: Promise<string[]>
   #ready?: Promise<string>
   #draft?: Promise<{ store: WorkspaceStore, head: WorkspaceRevision | null }>
   #dirty = false
+  #deletedLocally = false
   #baseline?: WorkspaceSnapshot
   #queue: Promise<void> = Promise.resolve()
   #backend?: Promise<Backend>
@@ -237,9 +246,17 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   async #open(id: string): Promise<WorkspaceRevisionView> {
     const row = await this.#revision(id)
     const workspace = await this.#key()
-    const entries = new Map<string, import("../core/types.ts").WorkspaceStat>()
+    const entries = new Map<string, WorkspaceStat>()
     for (const [path, file] of Object.entries(row.entries)) {
-      entries.set(path, { path, type: "file", digest: file.digest, size: file.size, mediaType: file.mediaType, metadata: structuredClone(file.metadata), revision: id })
+      entries.set(path, {
+        path,
+        type: "file",
+        digest: file.digest,
+        size: file.size,
+        mediaType: file.mediaType,
+        metadata: file.metadata === undefined ? undefined : structuredClone(file.metadata),
+        revision: id,
+      })
       const parts = path.split("/")
       for (let index = 1; index < parts.length; index++) {
         const directory = parts.slice(0, index).join("/")
@@ -247,6 +264,9 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
       }
     }
     entries.set("", { path: "", type: "directory" })
+    const resolvedKeys = new Map<string, string>()
+    const preloadedBytes = new Map<string, { bytes: Uint8Array, remaining: number }>()
+    let preloadedTotalBytes = 0
     return Object.freeze({
       revision: publicRevision(row),
       list: async (path = "", options?: ListOptions) => {
@@ -256,21 +276,98 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
           && (!normalized || entry.path.startsWith(`${normalized}/`))
           && !isExcludedWorkspacePath(entry.path, options?.exclude)
           && (options?.recursive || !entry.path.slice(normalized ? normalized.length + 1 : 0).includes("/")))
-          .sort((left, right) => left.path.localeCompare(right.path)).map(entry => structuredClone(entry))
+          .sort((left, right) => left.path.localeCompare(right.path)).map(cloneWorkspaceStat)
       },
       stat: async (path: string) => {
         await this.#assertActive()
         const normalized = path === "" ? "" : normalizeHistoryPath(path)
         const entry = entries.get(normalized)
         if (!entry) throw workspaceError(`[vitehub] Workspace path does not exist: ${path}.`)
-        return structuredClone(entry)
+        return cloneWorkspaceStat(entry)
+      },
+      preload: async (paths: readonly string[]) => {
+        if (!paths.length) return
+        await this.#assertActive()
+        const uniquePaths = new Set<string>()
+        const digestCounts = new Map<string, { size: number, count: number }>()
+        for (const path of paths) {
+          let normalized: string
+          try {
+            normalized = normalizeHistoryPath(path)
+          }
+          catch {
+            continue
+          }
+          if (uniquePaths.has(normalized)) continue
+          const file = Object.hasOwn(row.entries, normalized) ? row.entries[normalized] : undefined
+          if (!file) continue
+          uniquePaths.add(normalized)
+          const existing = digestCounts.get(file.digest)
+          if (existing) existing.count++
+          else digestCounts.set(file.digest, { size: file.size, count: 1 })
+        }
+        if (!digestCounts.size) return
+        const missingKeys: string[] = []
+        for (const digest of digestCounts.keys()) {
+          if (!resolvedKeys.has(digest)) missingKeys.push(digest)
+        }
+        if (missingKeys.length) {
+          const index = await this.#index()
+          for (let offset = 0; offset < missingKeys.length; offset += preloadBatchSize) {
+            const pairs = await index.objectKeys(workspace, missingKeys.slice(offset, offset + preloadBatchSize))
+            for (const [digest, key] of pairs) resolvedKeys.set(digest, key)
+          }
+        }
+        const toFetch: Array<[digest: string, key: string, size: number, count: number]> = []
+        let plannedBytes = preloadedTotalBytes
+        for (const [digest, info] of digestCounts) {
+          const cached = preloadedBytes.get(digest)
+          if (cached) {
+            cached.remaining = Math.max(cached.remaining, info.count)
+            continue
+          }
+          const key = resolvedKeys.get(digest)
+          if (!key) continue
+          if (plannedBytes + info.size > maxPreloadedRevisionBytes) continue
+          plannedBytes += info.size
+          toFetch.push([digest, key, info.size, info.count])
+        }
+        if (!toFetch.length) return
+        const blob = await this.#blob()
+        for (let offset = 0; offset < toFetch.length; offset += preloadConcurrency) {
+          const batch = toFetch.slice(offset, offset + preloadConcurrency)
+          await Promise.all(batch.map(async ([digest, key, size, count]) => {
+            if (preloadedBytes.has(digest)) return
+            const [error, body] = await blob.get(`${workspace}/sha256/${key}`)
+            if (error || !body) return
+            const bytes = new Uint8Array(await body.arrayBuffer())
+            if (bytes.byteLength !== size || await sha256(bytes) !== digest) return
+            if (preloadedBytes.has(digest) || preloadedTotalBytes + bytes.byteLength > maxPreloadedRevisionBytes) return
+            preloadedBytes.set(digest, { bytes, remaining: count })
+            preloadedTotalBytes += bytes.byteLength
+          }))
+        }
       },
       readFile: async <TOptions extends import("../core/types.ts").ReadFileOptions | undefined = undefined>(path: string, options?: TOptions) => {
-        await this.#assertActive()
+        if (this.#deletedLocally) this.#deleted()
         const normalized = normalizeHistoryPath(path)
         const file = Object.hasOwn(row.entries, normalized) ? row.entries[normalized] : undefined
+        const cached = file ? preloadedBytes.get(file.digest) : undefined
+        if (cached && file) {
+          cached.remaining--
+          if (cached.remaining <= 0) {
+            preloadedBytes.delete(file.digest)
+            preloadedTotalBytes = Math.max(0, preloadedTotalBytes - cached.bytes.byteLength)
+          }
+          return decodeFile(cached.bytes, options)
+        }
+        await this.#assertActive()
         if (!file) throw workspaceError(`[vitehub] Workspace file does not exist: ${path}.`)
-        const key = await (await this.#index()).objectKey(workspace, file.digest)
+        let key = resolvedKeys.get(file.digest)
+        if (!key) {
+          key = await (await this.#index()).objectKey(workspace, file.digest)
+          if (key) resolvedKeys.set(file.digest, key)
+        }
         if (!key) throw workspaceError(`[vitehub] Retained history object is missing: ${file.digest}.`)
         const [error, body] = await (await this.#blob()).get(`${workspace}/sha256/${key}`)
         if (error) throw error
@@ -438,6 +535,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     const index = await this.#index()
     const blob = await this.#blob()
     await index.tombstone(workspace)
+    this.#deletedLocally = true
     for (const key of await index.objects(workspace)) {
       await this.#removeObject(`${workspace}/sha256/${key}`)
     }
