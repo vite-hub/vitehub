@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { RateLimitedError } from "@vite-hub/forge";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 
@@ -8,6 +9,7 @@ export interface QuotaStore {
 }
 
 export const providerBlockedKey = "provider-quota-blocked-until";
+const providerRecoveredKey = "provider-quota-recovered-through";
 export const providerStrikesKey = "provider-quota-strikes";
 export const forgeBlockedKey = "forge-quota-blocked-until";
 
@@ -15,7 +17,22 @@ export const forgeBlockedKey = "forge-quota-blocked-until";
 export const maxQuotaCooldownMs: number = 60 * 60_000;
 const strikeRecoveryMs = 30 * 60_000;
 
+interface ProviderPass {
+  owner: string;
+  signal: AbortSignal;
+  ownerLimit: number;
+  cap: number;
+  retries: number;
+  retryDelayMs: number;
+  onRateLimit?: () => void;
+}
+
 export interface ProviderQuota {
+  readonly active: number;
+  readonly probing: boolean;
+  readonly waiting: ReadonlySet<string>;
+  /** A closed window or another recovery probe leaves this owner queued without a model pass. */
+  run<T>(pass: ProviderPass, start: () => Promise<T>): Promise<{ output: T } | undefined>;
   /** End of the current model cooldown, or 0. */
   blockedUntil(): Promise<number>;
   strikes(): Promise<number>;
@@ -31,29 +48,98 @@ export interface ProviderQuota {
 }
 
 /**
- * Provider rate limits are short throughput windows, not an exhausted quota. A model 429 closes
- * model admission only; host work such as merges continues. Capacity returns one strike at a time.
+ * One process host owns the slots for its inbox. The next pass after a cooldown tests both
+ * models' shared quota. Its deadline identifies the window, so an earlier pass cannot reopen it.
+ * Only slot reservations and quota changes are serialized. Merges and provider calls stay concurrent.
  */
-export function createProviderQuota(store: QuotaStore, cooldownMs: number, now: () => number = Date.now): ProviderQuota {
+export function createProviderQuota(store: QuotaStore, cooldownMs: number, now: () => number = () => Date.now()): ProviderQuota {
   const maxStrikes = Math.max(1, Math.ceil(Math.log2(maxQuotaCooldownMs / Math.max(1, cooldownMs))) + 1);
   const blockedUntil = async () => await store.metaNumber(providerBlockedKey) ?? 0;
   const strikes = async () => await store.metaNumber(providerStrikesKey) ?? 0;
+  let active = 0;
+  let probing = false;
+  const waiting = new Set<string>();
+  const waiters = new Set<() => void>();
+  let tail: Promise<unknown> = Promise.resolve();
+  const serialized = <T>(work: () => Promise<T>) => {
+    const next = tail.then(work, work);
+    tail = next;
+    return next;
+  };
+  const block = () => serialized(async () => {
+    if (await blockedUntil() > now()) return;
+    const next = Math.min(await strikes() + 1, maxStrikes);
+    await store.setMeta(providerStrikesKey, next);
+    await store.setMeta(providerBlockedKey, now() + Math.min(cooldownMs * 2 ** (next - 1), maxQuotaCooldownMs));
+  });
+  const succeeded = (slot?: { until: number; probe: boolean }) => serialized(async () => {
+    const until = await blockedUntil();
+    if (slot && slot.until !== until) return;
+    if (slot?.probe) await store.setMeta(providerRecoveredKey, until);
+    const current = await strikes();
+    if (current > 0 && now() - until > strikeRecoveryMs) await store.setMeta(providerStrikesKey, current - 1);
+  });
+  const modelLimit = async (ownerLimit: number, cap: number) => {
+    const strikeCount = await strikes();
+    return Math.min(cap, Math.max(Math.min(2, ownerLimit), Math.floor(ownerLimit / 2 ** strikeCount)));
+  };
+  const reserve = ({ owner, signal, ownerLimit, cap }: ProviderPass) => serialized(async () => {
+    const until = await blockedUntil();
+    if (until > now() || probing) return;
+    const probe = until > 0 && (await store.metaNumber(providerRecoveredKey) ?? 0) < until;
+    const limit = await modelLimit(ownerLimit, cap);
+    signal.throwIfAborted();
+    if (active < limit) {
+      active++;
+      probing = probe;
+      return { until, probe };
+    }
+    const ready = new Promise<void>((resolve, reject) => {
+      const wake = () => { signal.removeEventListener("abort", abort); resolve(); };
+      const abort = () => { waiters.delete(wake); reject(signal.reason); };
+      waiting.add(owner);
+      waiters.add(wake);
+      signal.addEventListener("abort", abort, { once: true });
+    }).finally(() => waiting.delete(owner));
+    return { ready };
+  });
   return {
-    blockedUntil,
-    strikes,
-    async block() {
-      if (await blockedUntil() > now()) return;
-      const next = Math.min(await strikes() + 1, maxStrikes);
-      await store.setMeta(providerStrikesKey, next);
-      await store.setMeta(providerBlockedKey, now() + Math.min(cooldownMs * 2 ** (next - 1), maxQuotaCooldownMs));
-    },
-    async succeeded() {
-      const current = await strikes();
-      if (current > 0 && now() - await blockedUntil() > strikeRecoveryMs) await store.setMeta(providerStrikesKey, current - 1);
-    },
-    async modelLimit(ownerLimit, cap) {
-      const strikeCount = await strikes();
-      return Math.min(cap, Math.max(Math.min(2, ownerLimit), Math.floor(ownerLimit / 2 ** strikeCount)));
+    blockedUntil, strikes, block, succeeded, modelLimit, waiting,
+    get active() { return active; },
+    get probing() { return probing; },
+    async run(pass, start) {
+      let limited: unknown;
+      for (let attempt = 0; ; attempt++) {
+        let slot = await reserve(pass);
+        while (slot?.ready) {
+          await slot.ready;
+          slot = await reserve(pass);
+        }
+        if (!slot) {
+          if (limited) throw limited;
+          return;
+        }
+        try {
+          pass.signal.throwIfAborted();
+          const output = await start();
+          if (!pass.signal.aborted) await succeeded(slot);
+          return { output };
+        } catch (error) {
+          if (!isProviderRateLimit(error)) throw error;
+          limited = error;
+          pass.onRateLimit?.();
+          if (slot.probe || attempt >= pass.retries) {
+            await block();
+            throw error;
+          }
+        } finally {
+          active--;
+          if (slot.probe) probing = false;
+          for (const wake of waiters) wake();
+          waiters.clear();
+        }
+        await delay(pass.retryDelayMs, undefined, { signal: pass.signal });
+      }
     },
   };
 }
