@@ -176,13 +176,14 @@ function applySuggestion() {
             </UButton>
             <UButton v-if="manual" variant="ghost" size="xs" icon="i-lucide-rotate-ccw" aria-label="Reset demo" title="Reset demo" @click="reset" />
             <div ref="publishButton" class="ml-1">
-              <UButton :disabled="!changed || !draft.title.trim()" title="Publish in this demo" @click="takeOver(); publish()">Publish</UButton>
+              <UButton :disabled="!changed || !draft.title.trim()" aria-describedby="demo-scope" title="Publish in this demo" @click="takeOver(); publish()">Publish</UButton>
             </div>
           </div>
         </div>
         <div class="flex flex-1 flex-col px-5 pt-4 pb-7 sm:px-7 md:pt-8 md:pb-9" @focusin="takeOver" @input="takeOver">
           <div class="mb-3 flex items-center gap-2 text-xs text-muted">
             <UIcon name="i-lucide-pencil-line" /> {{ changed || showing ? "Draft" : "Published" }}
+            <span id="demo-scope" class="ml-auto">Demo edits stay in this tab.</span>
           </div>
           <div ref="titleField" class="relative">
             <span v-if="showing && frame < timeline.review" aria-hidden="true" class="pointer-events-none absolute top-0 left-0 text-3xl font-semibold tracking-tight text-transparent">{{ draft.title }}<span class="border-l-2 border-info" /></span>
@@ -252,8 +253,8 @@ function applySuggestion() {
 
   <section id="drafts" :inert="!mounted" class="feature">
     <div>
-      <h2 class="font-serif text-4xl tracking-tight text-balance">Preview drafts on the real page.</h2>
-      <p class="mt-4 text-pretty">Edit the article in the site layout and toggle between Draft and Published.</p>
+      <h2 class="font-serif text-4xl tracking-tight text-balance">Preview a draft on your site.</h2>
+      <p class="mt-4 text-pretty">Change the headline, then switch to Published to compare.</p>
     </div>
     <div class="site">
       <div class="flex items-center justify-between gap-2 px-3 py-2 sm:px-5">
@@ -276,8 +277,8 @@ function applySuggestion() {
 
   <section id="review" :inert="!mounted" class="feature">
     <div class="md:order-last">
-      <h2 class="font-serif text-4xl tracking-tight text-balance">Leave feedback on the published site.</h2>
-      <p class="mt-4 text-pretty">Post an inline comment as Mia on this live Field Notes article.</p>
+      <h2 class="font-serif text-4xl tracking-tight text-balance">Comment on the published post.</h2>
+      <p class="mt-4 text-pretty">Leave a note as Mia. It appears in the editor.</p>
       <NuxtLink to="/docs/comments" class="mt-4 inline-flex items-center gap-1 text-sm hover:underline">Set up Comments <UIcon name="i-lucide-arrow-right" /></NuxtLink>
     </div>
     <div class="site">
@@ -311,8 +312,8 @@ function applySuggestion() {
 
   <section id="agent" :inert="!mounted" class="feature">
     <div>
-      <h2 class="font-serif text-4xl tracking-tight text-balance">Let any AI agent save drafts.</h2>
-      <p class="mt-4 text-pretty">Ask your agent to rewrite an opening via ViteHub MCP, then confirm publishing.</p>
+      <h2 class="font-serif text-4xl tracking-tight text-balance">Review an agent’s draft.</h2>
+      <p class="mt-4 text-pretty">An agent can call <code>content.save</code> through ViteHub MCP. You decide when to publish.</p>
       <NuxtLink to="/docs/console/mcp#connect-an-agent" class="mt-4 inline-flex items-center gap-1 text-sm font-medium hover:underline">
         Connect an agent <UIcon name="i-lucide-arrow-right" />
       </NuxtLink>
@@ -330,7 +331,7 @@ function applySuggestion() {
           <UIcon v-else name="i-simple-icons-modelcontextprotocol" class="size-5" />
           {{ agent === "MCP" ? "ViteHub MCP" : agent }}
         </div>
-        <p class="mt-3 flex items-center gap-1.5 text-xs text-muted"><UIcon name="i-lucide-check" /> content.save · Draft saved to crossing.md</p>
+        <p class="mt-3 text-xs text-muted">Suggested opening for crossing.md</p>
         <div v-if="agent === 'MCP'" class="my-4 overflow-clip rounded-lg font-mono text-xs/5">
           <del class="block bg-error/10 px-3 py-2">{{ entries[0]!.draft.text.split("\n")[0] }}</del>
           <ins class="block bg-success/10 px-3 py-2 no-underline">{{ suggestion }}</ins>
