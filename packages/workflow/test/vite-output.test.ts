@@ -73,8 +73,9 @@ const playgroundWorkflowPlugin = (options = "{}") => `hubWorkflow(${options}, { 
 const vp = resolve(import.meta.dirname, "../../../node_modules/.bin/vp")
 const buildOutputTestTimeout = 60_000
 const tempNodeModuleBuildDirs = new Set([".vite-temp"])
-const tempDirs: string[] = []
+const tempDirs = new Set<string>()
 const playgroundBuildTargets = [
+  "-F", "vite-hub...",
   "-F", "@vite-hub/workflow...",
   "-F", "@vite-hub/agent...",
   "-F", "@vite-hub/source...",
@@ -130,7 +131,7 @@ describe("Vite workflow provider outputs", () => {
 
   async function cloneBuiltDefaultPlayground(prefix: string) {
     if (!builtDefaultPlayground) {
-      const workspaceDir = await createWorkspaceTempDir("vitehub-workflow-built-default-", false)
+      const workspaceDir = await createWorkspaceTempDir("vitehub-workflow-built-default-")
       const rootDir = await populatePlaygroundCopy(workspaceDir)
       await execFileAsync(vp, ["build"], {
         cwd: rootDir,
@@ -138,6 +139,7 @@ describe("Vite workflow provider outputs", () => {
         env: childBuildEnv({ VITEHUB_VITE_MODE: "workflow" }),
       })
       builtDefaultPlayground = workspaceDir
+      tempDirs.delete(workspaceDir)
     }
     const workspaceDir = await createWorkspaceTempDir(prefix)
     await cp(builtDefaultPlayground, workspaceDir, { force: true, recursive: true, verbatimSymlinks: true })
@@ -934,7 +936,7 @@ it("preserves staged Workflow imports from configured external server directorie
   const artifactDir = join(rootDir, ".vitehub", "workflow-generations", "test", "output")
   const externalServerDir = join(rootDir, "..", `${basename(rootDir)}-external-server`)
   const externalHandler = join(externalServerDir, "workflows", "external-handler.workflow.ts")
-  tempDirs.push(externalServerDir)
+  tempDirs.add(externalServerDir)
   await mkdir(retainedRoot, { recursive: true })
   await mkdir(join(externalServerDir, "workflows"), { recursive: true })
   await mkdir(join(externalServerDir, "utils"), { recursive: true })
@@ -1789,7 +1791,7 @@ function resolvePlaygroundNodeModules() {
   return existsSync(nodeModules) ? nodeModules : resolve(playgroundDir, "../../node_modules")
 }
 
-async function createWorkspaceTempDir(prefix: string, track = true) {
+async function createWorkspaceTempDir(prefix: string) {
   const baseDir = join(playgroundDir, ".vitest-tmp")
   const workspacePackagesDir = resolve(playgroundDir, "../../packages")
   await mkdir(baseDir, { recursive: true })
@@ -1797,7 +1799,7 @@ async function createWorkspaceTempDir(prefix: string, track = true) {
     await symlink(workspacePackagesDir, join(baseDir, "packages"), "dir")
   }
   const rootDir = await mkdtemp(join(baseDir, prefix))
-  if (track) tempDirs.push(rootDir)
+  tempDirs.add(rootDir)
   await writeFile(join(rootDir, "pnpm-workspace.yaml"), "packages: []\n")
   return rootDir
 }
@@ -1849,7 +1851,8 @@ async function createPlaygroundCopy(prefix: string) {
 }
 
 afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
+  await Promise.all(Array.from(tempDirs, dir => rm(dir, { force: true, recursive: true })))
+  tempDirs.clear()
 }, buildOutputTestTimeout)
 
 afterAll(async () => {
