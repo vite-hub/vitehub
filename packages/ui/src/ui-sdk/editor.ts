@@ -235,8 +235,8 @@ export const EditorToolbar = defineComponent({
       }
       const visible = bubbleVisible.value;
       if (visible) void props.editor.state;
-      const userOnShow = typeof props.options?.onShow === "function" ? props.options.onShow as () => void : undefined;
-      const userOnHide = typeof props.options?.onHide === "function" ? props.options.onHide as () => void : undefined;
+      const userOnShow = typeof props.options?.onShow === "function" ? props.options.onShow : undefined;
+      const userOnHide = typeof props.options?.onHide === "function" ? props.options.onHide : undefined;
       return h(BubbleMenu, {
         ...rootAttrs,
         appendTo: props.appendTo,
@@ -283,6 +283,8 @@ export type EditorSuggestionMenuItem = EditorItem & {
 };
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", usage: "search" });
+// Turkish and Azerbaijani search distinguish ASCII I from i.
+const canFoldAscii = collator.compare("I", "i") === 0;
 // eslint-disable-next-line no-control-regex
 const asciiOnly = /^[\x00-\x7F]*$/;
 function containsNormalized(text: string, search: string): boolean {
@@ -308,7 +310,7 @@ function score(value: string, query: string, queryAscii: boolean, queryLower: st
 }
 function rank(items: EditorSuggestionMenuItem[], query: string, fields: string[]): EditorSuggestionMenuItem[] {
   if (!query) return items;
-  const queryAscii = asciiOnly.test(query);
+  const queryAscii = canFoldAscii && asciiOnly.test(query);
   const queryLower = queryAscii ? query.toLowerCase() : "";
   const queryNfc = queryAscii ? query : query.normalize("NFC");
   const scored: Array<{ item: EditorSuggestionMenuItem, score: number }> = [];

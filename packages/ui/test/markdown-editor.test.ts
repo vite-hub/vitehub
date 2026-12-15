@@ -134,7 +134,7 @@ it("filters ASCII and accented suggestion items accurately", async () => {
   const TriggerMenuStub = defineComponent({
     props: { onQueryChange: Function },
     setup(stubProps, { slots }) {
-      onQueryChange = stubProps.onQueryChange as (q: string) => void;
+      onQueryChange = query => stubProps.onQueryChange?.(query);
       return () => h("div", slots.default?.());
     },
   });
@@ -157,6 +157,7 @@ it("filters ASCII and accented suggestion items accurately", async () => {
     props: {
       editor,
       items: [
+        { kind: "paragraph", label: "Image" },
         { kind: "paragraph", label: "Résumé" },
         { kind: "paragraph", label: "Café note" },
         { kind: "paragraph", label: "Callout box" },
@@ -165,6 +166,11 @@ it("filters ASCII and accented suggestion items accurately", async () => {
     },
   });
   try {
+    const search = new Intl.Collator(undefined, { sensitivity: "base", usage: "search" });
+    onQueryChange?.("image");
+    await flushPromises();
+    expect(wrapper.findAll("[data-item]").map(node => node.attributes("data-item"))).toEqual(search.compare("Image", "image") === 0 ? ["Image"] : []);
+
     onQueryChange?.("cafe");
     await flushPromises();
     expect(wrapper.findAll("[data-item]").map(node => node.attributes("data-item"))).toEqual(["Café note"]);
@@ -184,7 +190,7 @@ it("skips drag handle node serialization on hover unless a hover listener is bou
   const HandleStub = defineComponent({
     props: { onNodeChange: Function },
     setup(stubProps, { slots }) {
-      triggerNodeChange = stubProps.onNodeChange as (payload: { pos: number }) => void;
+      triggerNodeChange = payload => stubProps.onNodeChange?.(payload);
       return () => h("div", slots.default?.());
     },
   });
