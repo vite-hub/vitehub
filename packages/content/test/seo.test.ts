@@ -9,7 +9,7 @@ import { afterEach, describe, expect, expectTypeOf, it } from "vitest"
 import { z } from "zod"
 
 import { setServedBlobRoute } from "@vite-hub/blob/served"
-import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
+import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
