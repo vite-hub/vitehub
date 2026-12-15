@@ -43,18 +43,15 @@ it("requests templates only after the resource list that shares its OAuth grant,
   }
 })
 
-it("keeps the detail column only when the server lists an item", async () => {
+it("clears a selected tool when the server returns an empty list", async () => {
   const connection: ConsoleMcpConnection = { auth: "oauth", createdAt: new Date().toISOString(), id: "mcp_test", label: "Test", status: "connected", url: "https://app.example/mcp" }
   mocks.request.mockResolvedValue({ connection, items: [] })
-  const app = renderer.createApp({ ...Items, render: () => null }, { connection, kind: "tools", peers: [connection] })
+  const select = vi.fn()
+  const app = renderer.createApp({ ...Items, render: () => null }, { connection, kind: "tools", peers: [connection], selected: "echo", "onUpdate:selected": select })
   app.provide(ssrContextKey, {})
   try {
-    const instance = app.mount({})
-    const setup = (instance.$ as unknown as { setupState: { items: Record<string, unknown>[], hasEntries: boolean } }).setupState
-    await vi.waitFor(() => expect(mocks.request).toHaveBeenCalled())
-    expect(setup.hasEntries).toBe(false)
-    setup.items = [{ name: "echo" }]
-    expect(setup.hasEntries).toBe(true)
+    app.mount({})
+    await vi.waitFor(() => expect(select).toHaveBeenCalledWith(undefined))
   }
   finally {
     app.unmount()

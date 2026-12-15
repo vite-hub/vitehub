@@ -203,6 +203,7 @@ export default defineConfig({
         { from: "src/cloudflare-prerender.mjs", to: "dist" },
         { from: "../internal/src/diagnostics.ts", to: "dist", rename: "diagnostic-format.ts" },
         { from: "src/console/runtime/diagnostics.ts", to: "dist/console/runtime" },
+        { from: "node_modules/is-mcp-ok/dist/console.css", to: "dist/console/runtime/components", rename: "console-mcp.css" },
         ...copyConsoleComponents(
           "console-lazy-views.ts",
           "console-wrap.ts",

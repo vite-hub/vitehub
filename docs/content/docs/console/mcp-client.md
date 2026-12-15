@@ -17,11 +17,11 @@ The Console reads all pages of a list of tools, resources or prompts in one MCP 
 
 ## Check client compatibility
 
-Open **Tools** and expand **Tool list compatibility**. Choose a client to see which parts of a tool it changes or drops and how to fix each issue. The token estimate covers the tool list and the server instructions.
+Open **Tools** and expand **Tool list compatibility**. Open **Clients** and select a client to see which tools it changes or drops. Select a marked cell to see the rule. **Fixes** groups the changes you can make to the server. **Token cost** breaks the estimate down by tool. The total above the report includes the server instructions.
 
 After you run a tool, expand **Result compatibility** to see how clients handle that answer. With **Run as**, each account has its own report. The token estimate covers the text of the answer, or its structured content if it has no text.
 
-[is-mcp-ok](https://ismcpok.dev) runs in your browser on the data the Console already received. It uses client rules and estimates Claude tokens. It does not send data to those clients, run tools again, or measure billed usage.
+The Console includes the same [is-mcp-ok](https://ismcpok.dev) interface as the website. Opening it needs no project trust prompt. The check runs in your browser on the data the Console already received. It uses client rules and estimates Claude tokens. It does not send data to those clients, run tools again, or measure billed usage.
 
 ## Private MCP servers
 

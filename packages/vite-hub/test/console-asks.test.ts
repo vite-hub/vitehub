@@ -85,11 +85,6 @@ const notAsks: NotAsk[] = [
     reason: "Value viewer for code in an Agent session.",
   },
   {
-    file: "components/console-mcp-checks.vue",
-    ask: "finding.fix",
-    reason: "The advice is for the connected MCP server. The account can inspect any server without opening an app.",
-  },
-  {
     file: "components/console-mcp-content.vue",
     ask: "<pre>",
     count: 8,

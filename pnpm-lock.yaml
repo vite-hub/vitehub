@@ -708,6 +708,7 @@ catalogs:
       version: 0.2.17
 
 overrides:
+  vite-hub>is-mcp-ok: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@d7974e3
   comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@e915dbb
   comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@e915dbb
   mdast-util-from-markdown>micromark: 4.0.2
@@ -4975,8 +4976,8 @@ importers:
         specifier: 21.0.4
         version: 21.0.4
       is-mcp-ok:
-        specifier: catalog:runtime
-        version: 0.2.0
+        specifier: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@d7974e3
+        version: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@d7974e3(vue@3.5.47(typescript@6.0.3))
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0
@@ -16754,6 +16755,17 @@ packages:
     resolution: {integrity: sha512-PFTfp/ilda0gGr4FO8CAfoh8hYy9igALG/sB/Yhw4QEzAVV5RQYYNRCDRPcglK3yYf594dhDKEUcS6DM6dPJkQ==}
     engines: {node: '>=22.12.0'}
     hasBin: true
+
+  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@d7974e3:
+    resolution: {integrity: sha512-49vj9o2Zim0elzomCAqDzNB8HlpdmNtCSpcS+9zRGtys1Asj3GpFfzf+7G9EyY0hRq3+nVX3+nAPPDZGQmN2ow==, tarball: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@d7974e3}
+    version: 0.3.0
+    engines: {node: '>=22.12.0'}
+    hasBin: true
+    peerDependencies:
+      vue: ^3.5.0
+    peerDependenciesMeta:
+      vue:
+        optional: true
 
   is-module@1.0.0:
     resolution: {integrity: sha512-51ypPSPCoTEIN9dy5Oy+h4pShgJmPCygKfyRCISBI+JoWT/2oJvK8QPxmwv7b/p239jXrm9M1mlQbyKJ5A152g==}
@@ -39740,6 +39752,10 @@ snapshots:
   is-interactive@2.0.0: {}
 
   is-mcp-ok@0.2.0: {}
+
+  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@d7974e3(vue@3.5.47(typescript@6.0.3)):
+    optionalDependencies:
+      vue: 3.5.47(typescript@6.0.3)
 
   is-module@1.0.0: {}
 

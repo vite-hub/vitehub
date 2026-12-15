@@ -3,9 +3,8 @@ import { consoleInitials } from "../client/format";
 import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 
-import { consoleMcpChecks, type ConsoleMcpChecks as McpChecks } from "../client/mcp-checks";
+import { McpExplorer, consoleMcpChecks, mcpItemKey, type ConsoleMcpChecks as McpChecks } from "../client/mcp-checks";
 import { consoleMcpAccount, consoleMcpPromptSchema, consoleMcpToolHints, requestConsoleMcp } from "../client/mcp-client";
-import ConsoleEmpty from "./console-empty.vue";
 import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
@@ -14,6 +13,7 @@ import ConsoleMcpContent from "./console-mcp-content.vue";
 import ConsoleSchemaForm from "./console-schema-form.vue";
 import ConsoleState from "./console-state.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
+import "./console-mcp.css";
 
 import type { ConsoleMcpConnection, ConsoleMcpListKind, ConsoleMcpOutcome } from "../mcp-client";
 import ConsoleBadge from "./console-badge.vue";
@@ -39,20 +39,15 @@ interface Result { checks?: McpChecks, error?: unknown, outcome?: ConsoleMcpOutc
 
 const items = shallowRef<Item[]>([]);
 const checks = shallowRef<McpChecks>();
-const templates = ref<Item[]>([]);
+const templates = shallowRef<Item[]>([]);
 const loading = ref(false);
 const error = ref<unknown>();
-const filter = ref("");
-function clearFilter(): void {
-  filter.value = "";
-}
 const values = ref<Record<string, unknown>>({});
 const templateUri = ref("");
 const runAs = ref<string[]>([props.connection.id]);
 const results = ref<Record<string, Result>>({});
 let request: AbortController | undefined;
 
-const nouns = { prompts: "prompts", resources: "resources", tools: "tools" } as const;
 const toolsReadOnly = computed(() => props.readOnly && props.kind === "tools");
 const action = computed(() => ({ prompts: "Get prompt", resources: "Read", tools: "Run" })[props.kind]);
 
@@ -60,20 +55,7 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function keyOf(item: Item): string {
-  return text(item.uri) || text(item.uriTemplate) || text(item.name);
-}
-
-function firstLine(value: unknown): string {
-  return text(value).split("\n").find(line => line.trim())?.trim() ?? "";
-}
-
-const query = computed(() => filter.value.trim().toLowerCase());
-const matches = (item: Item) => !query.value || `${text(item.name)} ${text(item.title)} ${text(item.uri)} ${text(item.uriTemplate)} ${text(item.description)}`.toLowerCase().includes(query.value);
-const visibleItems = computed(() => items.value.filter(matches));
-const visibleTemplates = computed(() => templates.value.filter(matches));
-const hasEntries = computed(() => items.value.length > 0 || templates.value.length > 0);
-const current = computed(() => [...items.value, ...templates.value].find(item => keyOf(item) === selected.value));
+const current = computed(() => [...items.value, ...templates.value].find(item => mcpItemKey(item) === selected.value));
 const isTemplate = computed(() => Boolean(current.value && text(current.value.uriTemplate)));
 const schema = computed<Record<string, unknown> | undefined>(() => {
   if (!current.value) return undefined;
@@ -97,7 +79,8 @@ async function load(): Promise<void> {
   try {
     const pages = async (kind: ConsoleMcpListKind) => {
       const response = await requestConsoleMcp("mcp-client.items", { id: props.connection.id, kind }, controller.signal);
-      if (kind === "tools" && !controller.signal.aborted) checks.value = consoleMcpChecks({ server: response.connection.server, tools: response.items });
+      if (controller.signal.aborted) return [];
+      if (kind === "tools") checks.value = consoleMcpChecks({ server: response.connection.server, tools: response.items });
       emit("connection", response.connection);
       return response.items;
     };
@@ -116,10 +99,6 @@ async function load(): Promise<void> {
   finally {
     if (!controller.signal.aborted) loading.value = false;
   }
-}
-
-function choose(item: Item): void {
-  selected.value = keyOf(item);
 }
 
 function toggleRunAs(id: string): void {
@@ -164,6 +143,7 @@ async function run(): Promise<void> {
 
 watch(() => props.kind, () => {
   items.value = [];
+  checks.value = undefined;
   templates.value = [];
   void load();
 }, { immediate: true });
@@ -188,90 +168,30 @@ onBeforeUnmount(() => request?.abort());
     :report="checks"
     class="border-b border-default px-4 py-2"
   />
-  <div class="grid min-h-0 flex-1" :class="hasEntries && 'lg:grid-cols-[minmax(15rem,18rem)_minmax(0,1fr)]'">
-    <!-- The list. On a narrow screen it gives way to the selected item. -->
-    <section
-      class="flex min-h-0 flex-col border-default"
-      :class="[selected ? 'hidden lg:flex' : 'flex', hasEntries && 'lg:border-e']"
-      :aria-label="`${connection.label} ${nouns[kind]}`"
-    >
-      <div class="flex items-center gap-2 border-b border-default px-3 py-2">
-        <ConsoleInput
-          v-model="filter"
-          class="min-w-0 flex-1"
-          icon="i-lucide-search"
-          :placeholder="`Filter ${nouns[kind]}…`"
-          :aria-label="`Filter ${nouns[kind]}`"
-        />
-        <ConsoleTooltip :text="`Reload ${nouns[kind]}`">
-          <Button :aria-label="`Reload ${nouns[kind]}`" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-        </ConsoleTooltip>
-      </div>
-      <div class="min-h-0 flex-1 overflow-y-auto p-2" :aria-busy="loading">
-        <ConsoleState v-if="error" compact :error="error" :title="`Couldn't load the ${nouns[kind]}`" :retry="load" />
-        <template v-else-if="loading && !items.length && !templates.length">
-          <div v-for="index in 6" :key="index" data-slot="skeleton" aria-hidden="true" class="mb-1 h-11 w-full rounded-md" />
-        </template>
-        <ConsoleEmpty v-else-if="!items.length && !templates.length" variant="naked" size="xs" icon="i-lucide-inbox" :title="`No ${nouns[kind]}`" :description="`This server lists no ${nouns[kind]}.`" />
-        <template v-else>
-          <ConsoleEmpty
-            v-if="!visibleItems.length && !visibleTemplates.length"
-            variant="naked"
-            size="xs"
-            icon="i-lucide-search"
-            :title="`No ${nouns[kind]} match “${filter}”`"
-            description="Try another name."
-            :actions="[{ label: 'Clear filter', variant: 'ghost', onClick: clearFilter }]"
-           />
-          <ul class="grid gap-px">
-            <li v-for="item in visibleItems" :key="keyOf(item)">
-              <button
-                type="button"
-                class="vitehub-mcp-item"
-                :aria-current="selected === keyOf(item) ? 'true' : undefined"
-                @click="choose(item)"
-              >
-                <span class="truncate font-mono text-xs font-medium text-highlighted">{{ kind === "resources" ? text(item.title) || text(item.name) : text(item.name) }}</span>
-                <span class="truncate text-xs text-dimmed" :class="kind === 'resources' ? 'font-mono' : ''">{{ kind === "resources" ? text(item.uri) : firstLine(item.description) || text(item.title) }}</span>
-              </button>
-            </li>
-          </ul>
-          <template v-if="visibleTemplates.length">
-            <p class="vitehub-console__section-heading">Templates</p>
-            <ul class="grid gap-px">
-              <li v-for="item in visibleTemplates" :key="keyOf(item)">
-                <button type="button" class="vitehub-mcp-item" :aria-current="selected === keyOf(item) ? 'true' : undefined" @click="choose(item)">
-                  <span class="truncate font-mono text-xs font-medium text-highlighted">{{ text(item.title) || text(item.name) }}</span>
-                  <span class="truncate font-mono text-xs text-dimmed">{{ text(item.uriTemplate) }}</span>
-                </button>
-              </li>
-            </ul>
-          </template>
-        </template>
-      </div>
-    </section>
-
-    <!-- The selected item: what it is, its arguments, and the results. -->
-    <section
-      v-if="current"
-      class="@container min-h-0 overflow-y-auto"
-      :aria-label="text(current.name) || text(current.uri)"
-      @keydown.meta.enter.prevent="run"
-      @keydown.ctrl.enter.prevent="run"
-    >
-      <div class="vitehub-console-page grid gap-6">
-        <header class="grid gap-2">
-          <Button class="-ms-2 w-fit lg:hidden" data-variant="ghost" data-size="xs" @click="selected = undefined"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">{{ `All ${nouns[kind]}` }}</span></Button>
-          <div class="flex flex-wrap items-center gap-2">
-            <h3 class="min-w-0 break-all font-mono text-sm font-semibold text-highlighted">{{ text(current.name) || text(current.uriTemplate) }}</h3>
-            <ConsoleBadge v-for="hint in consoleMcpToolHints(current)" :key="hint.label" :color="hint.tone" size="sm" :label="hint.label" />
-            <span v-if="text(current.mimeType)" class="font-mono text-xs text-dimmed">{{ text(current.mimeType) }}</span>
-          </div>
-          <p v-if="text(current.title) && text(current.title) !== text(current.name)" class="text-[13px] font-medium text-default">{{ text(current.title) }}</p>
-          <p v-if="text(current.uri)" class="break-all font-mono text-xs text-muted">{{ text(current.uri) }}</p>
-          <p v-if="text(current.description)" class="max-w-[68ch] whitespace-pre-line text-pretty text-[13px] leading-relaxed text-muted">{{ text(current.description) }}</p>
-        </header>
-
+  <McpExplorer
+    v-model:selected="selected"
+    :items="items"
+    :templates="templates"
+    :kind="kind"
+    :label="`${connection.label} ${kind}`"
+    :loading="loading"
+  >
+    <template #reload>
+      <ConsoleTooltip :text="`Reload ${kind}`">
+        <Button :aria-label="`Reload ${kind}`" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="load"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
+      </ConsoleTooltip>
+    </template>
+    <template v-if="error || (loading && !items.length && !templates.length)" #status>
+      <ConsoleState v-if="error" compact :error="error" :title="`Couldn't load the ${kind}`" :retry="load" />
+      <template v-else>
+        <div v-for="index in 6" :key="index" data-slot="skeleton" aria-hidden="true" class="mb-1 h-11 w-full rounded-md" />
+      </template>
+    </template>
+    <template #badges="{ item }">
+      <ConsoleBadge v-for="hint in consoleMcpToolHints(item)" :key="hint.label" :color="hint.tone" size="sm" :label="hint.label" />
+    </template>
+    <template #default>
+      <div class="grid min-w-0 gap-6" @keydown.meta.enter.prevent="run" @keydown.ctrl.enter.prevent="run">
         <p v-if="toolsReadOnly" class="text-sm text-muted">Calling tools requires full access to the MCP client.</p>
         <section v-else-if="kind !== 'resources'" class="grid gap-2" aria-labelledby="vitehub-mcp-arguments">
           <h4 id="vitehub-mcp-arguments" class="text-xs font-medium text-muted">Arguments</h4>
@@ -321,32 +241,6 @@ onBeforeUnmount(() => request?.abort());
           </article>
         </div>
       </div>
-    </section>
-    <div v-else-if="hasEntries" class="hidden min-h-0 place-items-center p-6 text-center lg:grid">
-      <p class="max-w-xs text-pretty text-[13px] text-muted">
-        Choose {{ kind === "resources" ? "a resource" : kind === "tools" ? "a tool" : "a prompt" }} to {{ kind === "resources" ? "read it" : kind === "tools" ? "call it" : "fill it in" }}.
-      </p>
-    </div>
-  </div>
+    </template>
+  </McpExplorer>
 </template>
-
-<style>
-/* One row of the item list: the name and one quiet line under it, like the detailed rows of the section sidebar. */
-.vitehub-mcp-item {
-  border-radius: calc(var(--radius) * 1.5);
-  display: grid;
-  gap: 0.125rem;
-  min-height: 2.75rem;
-  padding: 0.375rem 0.5rem;
-  text-align: start;
-  width: 100%;
-}
-
-.vitehub-mcp-item:hover {
-  background: var(--muted);
-}
-
-.vitehub-mcp-item[aria-current="true"] {
-  background: var(--ui-bg-accented);
-}
-</style>

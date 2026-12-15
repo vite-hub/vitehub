@@ -1,6 +1,6 @@
 import { assert, expect, it } from "vitest"
 
-import { consoleMcpChecks } from "../src/console/runtime/client/mcp-checks"
+import { consoleMcpChecks, mcpBudgetCost } from "../src/console/runtime/client/mcp-checks"
 
 it("counts the server instructions once and checks the raw schema", () => {
   const tools = [{ name: "read", inputSchema: { type: "object", properties: { count: { type: "number", default: 1 } } } }]
@@ -10,19 +10,20 @@ it("counts the server instructions once and checks the raw schema", () => {
     instructions: "Read a page by its path.",
   }
   const report = consoleMcpChecks({ server, tools })
-  assert("findings" in report)
-  expect(consoleMcpChecks({ tools })).toMatchObject({ tokens: 42 })
-  expect(report.tokens).toBe(52)
-  expect(report.findings).toContainEqual(expect.objectContaining({ code: "MCP0008", tool: "read", clients: expect.arrayContaining(["codex"]) }))
+  const list = consoleMcpChecks({ tools })
+  assert("budget" in list && "budget" in report)
+  expect(mcpBudgetCost(list.budget)).toBe(42)
+  expect(mcpBudgetCost(report.budget)).toBe(52)
+  expect(report.diagnostics).toContainEqual(expect.objectContaining({ code: "MCP0008", tool: "read", clients: expect.arrayContaining(["codex"]) }))
 })
 
 it("applies a tool's declared result limit only when that account listed it", () => {
   const tools = [{ name: "read", _meta: { "anthropic/maxResultSizeChars": 2 } }]
   const call = { name: "read", result: { content: [{ type: "text", text: "too long" }] } }
   const report = consoleMcpChecks({ ...call, tools })
-  assert("findings" in report)
-  expect(report.findings).toContainEqual(expect.objectContaining({ rule: "claude-code/result-saved-to-file" }))
-  expect(consoleMcpChecks(call)).toMatchObject({ tokens: report.tokens, findings: [] })
+  assert("clientFindings" in report)
+  expect(report.clientFindings).toContainEqual(expect.objectContaining({ rule: "claude-code/result-saved-to-file" }))
+  expect(consoleMcpChecks(call)).toMatchObject({ tokens: report.tokens, clientFindings: [] })
 })
 
 it("reports malformed MCP data without interrupting the tool list or result", () => {
