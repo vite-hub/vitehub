@@ -32,6 +32,27 @@ test("workspace pages of the docs playground", { timeout: 10 * 60_000 }, async (
   t.after(() => browser.close())
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
 
+  await t.test("a phone keeps the prerendered examples while the playground loads", async () => {
+    const page = await context.newPage()
+    await page.setViewportSize({ width: 390, height: 844 })
+    const mismatches = []
+    page.on("console", (message) => {
+      if (/hydration.*mismatch/i.test(message.text())) mismatches.push(message.text())
+    })
+    await page.addInitScript(() => {
+      document.addEventListener("readystatechange", () => {
+        window.initialExamples = document.querySelector(".vh-docs-playground-list")
+      }, { once: true })
+    })
+    await page.goto(`${base}/docs/try/playground?example=clock`, { timeout: 180_000 })
+    await page.locator('.vh-workspace-gate[data-state="phone"]').waitFor()
+    assert.ok(await page.evaluate(() => window.initialExamples?.isConnected))
+    await page.getByText("Clock example", { exact: true }).waitFor()
+    assert.deepEqual(await page.locator('.vh-docs-playground-list [aria-current="true"]').allTextContents(), ["Clock"])
+    assert.deepEqual(mismatches, [])
+    await page.close()
+  })
+
   await t.test("a query link opens its example, also on a prerendered page", async () => {
     for (const query of ["example=clock", "template=clock"]) {
       const page = await context.newPage()

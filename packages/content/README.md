@@ -466,6 +466,8 @@ Content contributes `vitehub content` when the app defines `server/content.ts`. 
 
 ```bash
 vitehub content collections
+vitehub content export <file> [--media <store:path>...]
+vitehub content load <file> [--media <store:path>...] [--yes]
 vitehub content schema <collection>
 vitehub content list <collection> [--ref published] [--search <text>]
 vitehub content get <collection> [id] [--ref published]
@@ -491,6 +493,8 @@ vitehub content check [source] [--sha <sha>]
 vitehub content check [source] --dir <folder> [--page-url <pattern>] [--schema <file>] [--site <url>] [--ignore <path>...] [--title-template <pattern>]
 ```
 
+[Move published Content](https://vitehub.dev/docs/content/cli#move-published-content) with `export` and `load`. Use the same app schema on both servers. Disable sample data before the destination starts. Allow only public Blob files or folders with `--media` on both commands. For a member-only app, use `vitehub login` and the linked app URL in a shell without a Console private key. Check the destination with `load`, then repeat with `--yes` to apply the changes.
+
 `check` prints each finding as `path:line  severity  code  message`, and exits with status 1 when one is an error. Against the app it calls `content.check()`. With `--dir` it checks a folder of the working tree as one Source and needs no app, for CI on content pull requests. `--json` prints the `ContentCheckResult`.
 
 `head`, `advance`, `pin`, and `unpin` call `content.sources` of the app. Without a name, `head` shows every `github()` Source, and the others move the only one. With more than one, they ask for the name. Each head shows the commit, the pin, the last check, the rejected commit, the last webhook delivery, and `diagnostic` with its fix: `CONTENT_R0020` (no token), `CONTENT_R0021` (no KV store), `CONTENT_R0019` (the newest commit does not parse, and the head did not move after it), or `CONTENT_R0035` (GitHub answered 403 or 429 to the branch lookup). `advance` and `unpin` exit with status 1 when the head is held back. They need the `content` section of the Console access; `head` needs only `content:read`.
@@ -499,7 +503,7 @@ vitehub content check [source] --dir <folder> [--page-url <pattern>] [--schema <
 
 `share` prints the `/_vitehub/site?kind=preview&…` link of the app for one document. It needs `read-draft` access and a page `url` on the collection. The link uses the request origin and app base path, or `seo.site` when there is no request. If the app URL cannot be built, the command fails with `CONTENT_PAGE_URL_MISSING`.
 
-Omit the id for a singleton. `edit` saves drafts with field issues and prints them; it honours edit leases unless `--override-lease`. `rm` deletes a draft after confirmation, `rename` moves a document and its translations to a new id on the draft, and `restore` saves an earlier version as the draft; they pin the draft that they read and honour edit leases. `publish` and `schedule` pin the draft digests they list and refuse drafts with field issues. Every command accepts `--json`. Each command runs a `content.*` operation through the app's `POST /_vitehub/rpc` route. Without `--url` it calls the dev server; with `--url` it calls a deployed app that enables the Console, and signs each call with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`. The operations call `content.can()` with the user of the call: the person that the Console signed, or no user for the CLI.
+Omit the id for a singleton. `edit` saves drafts with field issues and prints them; it honours edit leases unless `--override-lease`. `rm` deletes a draft after confirmation, `rename` moves a document and its translations to a new id on the draft, and `restore` saves an earlier version as the draft; they pin the draft that they read and honour edit leases. `publish` and `schedule` pin the draft digests they list and refuse drafts with field issues. Every command accepts `--json`. Each command runs a `content.*` operation through the app's `POST /_vitehub/rpc` route. Without `--url` it calls the dev server; with `--url` it targets a deployed app that enables the Console. Transfer commands can use Console forwarding after login. Direct calls sign with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` and carry no member identity. The operations call `content.can()` with the user of the call: the person that the Console signed, or no user for the CLI.
 
 ## ViteHub MCP
 

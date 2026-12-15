@@ -460,6 +460,11 @@ closes during a provider retry.
 When a candidate becomes the PR head, earlier unpublished candidates stop accepting
 CI evidence. Later pending candidates and separately verified push receipts remain valid.
 
+On interruption, `babysitter.owner.cancelled` reports `repair_pushed` and lists
+changed evidence in `evidence_changes` when available. After a verified push,
+both this event and `babysitter.owner.finished` include the last `pushed_head`.
+A review that arrives during the push remains pending on that head.
+
 A pass can resolve several addressed review threads without cancelling itself
 when its own resolution webhooks arrive. New comments and external thread reopens
 still revoke further repair operations.

@@ -1,7 +1,7 @@
 import { defineNuxtRouteMiddleware, navigateTo } from "#imports";
 
 export default defineNuxtRouteMiddleware(async (to) => {
-  if (!to.hash || to.hash.length <= 1) return;
+  if (!to.hash || to.hash.length <= 1 || !to.path.startsWith("/docs/")) return;
 
   const fragment = to.hash.slice(1);
   const path = to.path.replace(/\/+$/, "");

@@ -213,6 +213,9 @@ test("runs the first Agent tutorial in the browser", { timeout: 20 * 60_000 }, a
     await page.waitForTimeout(3000);
     assert.equal(containerFrames(page).length, 0);
     assert.equal(await page.locator(".vh-ws-shell").count(), 0);
+    const lesson = await page.locator(".vh-workspace-gate-content").boundingBox();
+    const credit = await page.locator(".vh-docs-credit").boundingBox();
+    assert.ok(credit.y >= lesson.y + lesson.height, "the credit follows the whole lesson");
     await shot(page, "mobile");
     const download = page.waitForEvent("download");
     await page.getByRole("button", { name: "Download files" }).click();

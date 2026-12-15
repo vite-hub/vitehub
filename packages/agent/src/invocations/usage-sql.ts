@@ -191,17 +191,20 @@ timed AS MATERIALIZED (
   SELECT *, ${utcTimestamp("rawAt")} AS at FROM dated
 )`
   if (mode === "candidates") return { sql: `WITH ${head}\nSELECT id, agent, title FROM timed WHERE ${filters.join(" AND ")}`, args }
-  const event = (name: string, keys: string[]) => `json_object('name', '${name}', 'attributes', json_object(${keys.map(key => `'${key}', j.value -> '$.attributes."${key}"'`).join(", ")}))`
-  const events = (name: string) => `json_each(s.record, '$.observations') j WHERE j.type = 'object' AND json_extract(j.value, '$.name') = '${name}'`
+  const event = (keys: string[]) => `json_object('name', json_extract(j.value, '$.name'), 'attributes', json_object(${keys.map(key => `'${key}', j.value -> '$.attributes."${key}"'`).join(", ")}))`
+  const events = `json_each(s.record, '$.observations') j WHERE j.type = 'object'`
   const evidence = `selected AS MATERIALIZED (
   SELECT *, strftime('${bucketFormat}', at) AS bucket FROM timed WHERE ${filters.join(" AND ")}
 ),
 usageEvents AS MATERIALIZED (
   SELECT selected.id,
-    (SELECT ${event("agent.invocation.finish", ["usage.record", "vitehub.observation.truncated"])}
-      FROM ${events("agent.invocation.finish")} ORDER BY j.key DESC LIMIT 1) AS finish,
-    (SELECT CASE WHEN count(*) > 0 THEN json_group_array(${event("agent.usage.recorded", ["usage.costUsd", "usage.hasCost", "usage.costEstimated", "usage.costSource"])}) END
-      FROM ${events("agent.usage.recorded")}) AS recorded
+    (SELECT ${event(["usage.record", "vitehub.observation.truncated", "usage.partial"])}
+      FROM ${events} AND (json_extract(j.value, '$.name') = 'agent.invocation.finish'
+        OR (json_extract(j.value, '$.name') IN ('agent.invocation.cancelled', 'agent.invocation.error')
+          AND json_type(j.value, '$.attributes."usage.partial"') = 'true'))
+      ORDER BY j.key DESC LIMIT 1) AS finish,
+    (SELECT CASE WHEN count(*) > 0 THEN json_group_array(${event(["usage.costUsd", "usage.hasCost", "usage.costEstimated", "usage.costSource"])}) END
+      FROM ${events} AND json_extract(j.value, '$.name') = 'agent.usage.recorded') AS recorded
   FROM selected JOIN ${table} s USING (id) WHERE NOT missing
 ),
 evidence AS MATERIALIZED (
@@ -212,10 +215,12 @@ evidence AS MATERIALIZED (
   const after = period.after
     ? `WHERE at < ${arg(period.after.at)} OR (at = ${arg(period.after.at)} AND id < ${arg(period.after.id)})`
     : ""
+  const partial = `CASE WHEN json_extract(finish, '$.name') <> 'agent.invocation.finish' THEN 1 ELSE 0 END`
   const sql = `WITH RECURSIVE ${head}, ${evidence},
 projected AS MATERIALIZED (
-  SELECT id, agent, status, at, bucket, missing, configuredText, recorded,
-    ${flag("finish", `$.attributes."vitehub.observation.truncated"`)} AS truncated,
+  SELECT id, agent, status, at, bucket, missing, configuredText,
+    CASE WHEN ${partial} = 0 THEN recorded END AS recorded,
+    (${partial} OR ${flag("finish", `$.attributes."vitehub.observation.truncated"`)}) AS truncated,
     CASE WHEN json_type(finish, '$.attributes."usage.record"') = 'object' THEN json_extract(finish, '$.attributes."usage.record"') END AS rec
   FROM evidence
 ),

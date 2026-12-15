@@ -30,6 +30,7 @@ const projects = useConsoleProjects();
 const toast = useConsoleToast();
 const switcher = computed(() => projects.mode === "account");
 const account = computed(() => projects.account.value);
+const visibleTeams = computed(() => account.value?.teams.filter(item => item.id !== account.value?.hiddenPersonalTeamId));
 const team = computed(() => account.value?.teams.find(item => item.id === account.value?.teamId));
 const selected = ref<string>();
 const previews = shallowReactive(new Map<string, ConsoleStoredRead<TeamApps | null>>());
@@ -327,7 +328,7 @@ const label = computed(() => props.app
           <nav class="vitehub-switcher__rail" aria-label="Teams and team pages">
             <p class="vitehub-switcher__label">Teams</p>
             <button
-              v-for="item in account?.teams ?? []"
+              v-for="item in visibleTeams"
               :key="item.id"
               type="button"
               class="vitehub-switcher__rail-item"
