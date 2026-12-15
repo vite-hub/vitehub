@@ -12,6 +12,6 @@ useSeoMeta({
   <ExampleCatalog
     kind="project"
     title="Projects"
-    description="Open source applications built with ViteHub. Read the source, inspect the package choices, and run the published app when one is available."
+    description="Open source apps built with ViteHub. Read how the packages fit together in a real app."
   />
 </template>

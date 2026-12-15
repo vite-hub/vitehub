@@ -54,7 +54,7 @@ Save this `compose.yaml` beside your `.env` file:
 ```yaml [compose.yaml]
 services:
   console:
-    image: ghcr.io/vite-hub/console:main
+    image: ${VITEHUB_CONSOLE_IMAGE:-ghcr.io/vite-hub/console:main}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${VITEHUB_CONSOLE_PORT:-3000}:3000"
@@ -233,10 +233,60 @@ If the Console runs a signed call to itself, such as for its own Comments, set `
 
 Upgrade the Console before upgrading `@vite-hub/cli`. The new `vitehub whoami`, `vitehub teams list`, and `vitehub apps` commands require a Console image that serves `POST /api/operations/<name>`. Keep the older CLI pinned until the new image is running. It works with both images through the legacy API. If you roll back to an image without the operations endpoint, pin the older CLI again.
 
-1. Back up the `/data` volume.
-2. Pull and replace the container. With Docker, run `docker pull ghcr.io/vite-hub/console:main`, then [recreate the container](#apply-configuration-changes). With Compose, run `docker compose pull` and `docker compose up -d --no-build`. On Kubernetes, apply the new image in the manifest or run `kubectl rollout restart deployment/vitehub-console` to pull the current `main` tag.
+### Check the candidate
 
-The server runs the database migrations when it starts. Before it applies a pending migration, it copies the SQLite database to `/data/database/backups/`, and keeps the 3 newest copies. A start with nothing to migrate makes no copy. Keep the same secrets. Record the image digest before you upgrade. To roll back, stop the Console, restore the volume backup, and start the previous image by digest. Pin an image digest in production.
+Choose a reviewed image and copy its digest from the registry. Record the current image digest and the expected commit of the candidate. Keep the same `BETTER_AUTH_SECRET`, `VITEHUB_CONSOLE_SECRET` and any env encryption keys. Back them up separately from the volume.
+
+Set `VOLUME` to the Docker volume mounted at `/data`. The candidate reads the migration history without starting the Console or opening its secrets.
+
+```sh
+IMAGE='ghcr.io/vite-hub/console@sha256:<digest>'
+docker run --rm --mount "type=volume,source=$VOLUME,target=/data,readonly" "$IMAGE" node upgrade-check.mjs
+```
+
+If the Console service already sets `VITEHUB_DATABASE_ALLOW_DATA_LOSS`, add `--env "VITEHUB_DATABASE_ALLOW_DATA_LOSS=$APPROVED"` before `"$IMAGE"`. Set `APPROVED` to the exact value the service uses at startup. The Compose upgrade script passes the service's setting to both checks automatically. Approved migrations still appear in `destructive` and count toward reconnections.
+
+Check `pending` and `destructive`. A migration can remove data even when startup permits it. The counts in `reconnect.apps` and `reconnect.mcp` tell you how many app links and MCP connections to set up again. Stop if the command fails. Review `blocked` for unapproved changes or `error` for a problem with the SQLite file or migration history.
+
+### Upgrade with Compose
+
+Use Node.js 24 and Docker Compose with `start --wait` on the Docker host. Use the [upgrade script](https://github.com/vite-hub/vitehub/blob/main/packages/console/scripts/upgrade.mjs) from the reviewed checkout. Both the current image and the candidate must have registry digests and build commits. The script pulls a missing candidate.
+
+Run from the directory of the existing Compose project. The script expects one running `console` service, a named volume at `/data`, and the `image` setting in [With Compose](#with-compose). Keep the same Compose files and configuration throughout the upgrade. Prepare a new directory name on a private disk outside the volume. The parent directory must exist.
+
+::warning
+Put the site in maintenance mode. Drain traffic and stop all other writers before you pass `--drained`. The flag confirms you did this. Keep traffic off until you verify the upgrade or rollback. The Console stops during the backup and replacement. A rollback discards writes made after the backup.
+::
+
+```sh
+BACKUP=/srv/backups/console-$(date -u +%Y%m%dT%H%M%SZ)
+node /path/to/packages/console/scripts/upgrade.mjs "$IMAGE" "$BACKUP" --drained
+```
+
+The script checks the candidate against the mounted volume, stops the service, saves and compares a tar archive, then repeats the check. It verifies the new container's image, Docker health and the commit returned by `/api/health`. If startup or health fails, it restores the checked archive and the previous image. Keep the whole backup directory private. It contains the database, checksum and rollback information.
+
+Copy the printed `VITEHUB_CONSOLE_IMAGE` line to the project's `.env` file before the next Compose command. Check the commit at `GET /api/health` through your proxy before letting traffic in. Complete any reconnections from the report.
+
+To roll back manually, drain traffic again. Use the original backup directory while the candidate container still exists, running or stopped. The command refuses backups from other containers. It checks the archive before replacing the volume contents. Apply the printed pin to `.env` and check health again.
+
+```sh
+node /path/to/packages/console/scripts/upgrade.mjs --rollback "$BACKUP" --drained
+```
+
+If recovery stops, keep traffic off. Check the image digest and archive before you retry. If the container has been removed, restore the verified backup to a fresh volume, point the service at it and start the previous digest with the original secrets.
+
+### Upgrade with Docker or Kubernetes
+
+For `docker run`, drain traffic, stop the old container and back up the entire volume outside Docker. Repeat the read-only check on the stopped volume. [Recreate the container](#apply-configuration-changes) with the pinned digest. Verify the commit at `GET /api/health`. On failure, stop the candidate, restore the volume backup and start the previous digest with the original secrets.
+
+For [Kubernetes](#run-it-on-kubernetes), use the same maintenance window and follow these steps.
+
+1. Drain traffic. Scale the Deployment to zero and wait for the pod to exit. Back up the PVC with a snapshot or an independent copy. Confirm you can restore it before proceeding.
+2. Run a temporary pod with the candidate image pinned by digest. Mount the PVC at `/data` with `readOnly: true`, set `command: ["node", "upgrade-check.mjs"]` and `restartPolicy: Never`. It needs no Console secrets. Read the report in the pod logs and check that the pod succeeded. Remove the pod.
+3. Set the image digest in the Deployment manifest, keep `Recreate` and restore one replica. Run `kubectl rollout status deployment/vitehub-console` and verify the commit at `GET /api/health`.
+4. If the upgrade fails, scale back to zero and wait for the pod to exit. Restore the backup to a PVC and update the claim reference and previous digest together. Restore one replica and verify health before reopening traffic. Rolling back only the Deployment leaves the migrated database in place.
+
+On startup, the Console also keeps the three newest SQLite backups under `/data/database/backups/`. It makes one only when a migration is pending. These copies share the volume with the live database.
 
 ## Reference
 

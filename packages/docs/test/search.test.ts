@@ -94,6 +94,19 @@ describe("docs search on the vitehub.dev content", () => {
     expect(ids("sched")[0]).toBe("/docs/schedule")
   })
 
+  it("finds API names by word boundaries and keeps the original title match", () => {
+    expect(ids("min io")[0]).toBe("/docs/blob/hosts#minio-object-storage")
+    const records = ["useKVStore", "useKV", "usekvstore", "getKVStoreDriver", "Use KV from a module"].map(title => ({
+      id: title, title, titles: [], level: 2, content: "",
+    }))
+    const local = createDocsSearch(records)
+    expect(local("use kv", 5).map(record => record.title)).toEqual(["useKV", "useKVStore", "Use KV from a module"])
+    expect(local("useKV", 1)[0]?.title).toBe("useKV")
+    expect(local("get kv store driver", 1)[0]?.title).toBe("getKVStoreDriver")
+    expect(local("get k v store", 5)).toEqual([])
+    expect(local("use kv missing", 5)).toEqual([])
+  })
+
   it("finds a page by its keywords, after the pages that have the word in their title", () => {
     const records: DocsSearchSection[] = [
       { id: "/annotate", title: "Annotate", titles: [], level: 1, content: "Marks on screenshots.", keywords: ["image annotation", "PR evidence"] },

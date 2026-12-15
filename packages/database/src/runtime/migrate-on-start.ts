@@ -150,11 +150,11 @@ export async function readLibsqlApplied(database: StartMigrationDatabase): Promi
   if (isLibsqlClient(client)) return (await readLedger(client, [database])).applied
 }
 
-function allowsDataLoss(approval: DataLossApproval | undefined, database: string, migration: string): boolean {
+export function allowsDataLoss(approval: DataLossApproval | undefined, database: string, migration: string): boolean {
   return approval === true || (typeof approval === "object" && approval.includes(`${database}:${migration}`))
 }
 
-function scopeDataLossApproval(
+export function scopeDataLossApproval(
   approval: DataLossApproval | undefined,
   databases: Iterable<readonly [string, Pick<StartMigrationDatabase, "d1" | "migrations">]>,
 ): DataLossApproval | undefined {

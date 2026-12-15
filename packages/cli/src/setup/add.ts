@@ -120,7 +120,7 @@ function invalid(message: string, commandUsage = usage): Error {
 /** The feature id of a command argument, such as `rate-limit` for `rateLimit`. Throws `CLI_R0003` for an unknown feature. */
 export function readFeatureId(value: string, commandUsage = usage): FeatureId {
   const key = value.replaceAll("-", "").toLowerCase()
-  const id = featureIds.find(item => item.toLowerCase() === key)
+  const id = value.startsWith("-") ? undefined : featureIds.find(item => item.toLowerCase() === key)
   if (!id) throw invalid(`Unknown feature ${JSON.stringify(value)}. Run \`vitehub catalog\` to list the features.`, commandUsage)
   return id
 }
@@ -162,15 +162,18 @@ export function readAddArgs(args: readonly string[]): SetupAddArgs {
       if (next === undefined || (inline === undefined && next.startsWith("--"))) throw invalid(`${flag} needs a value.`)
       return next
     }
-    if (flag === "--json") parsed.json = true
-    else if (flag === "--dry-run") parsed.dryRun = true
-    else if (flag === "--yes" || flag === "-y") parsed.yes = true
-    else if (flag === "--no-install") parsed.install = false
-    else if (flag === "-h" || flag === "--help") parsed.help = true
+    if (arg === "--json") parsed.json = true
+    else if (arg === "--dry-run") parsed.dryRun = true
+    else if (arg === "--yes" || arg === "-y") parsed.yes = true
+    else if (arg === "--no-install") parsed.install = false
+    else if (arg === "-h" || arg === "--help") parsed.help = true
     else if (flag === "--name") parsed.name = value()
     else if (flag === "--option") rawOptions.push(value())
     else if (arg.startsWith("-")) throw invalid(`Unknown argument ${JSON.stringify(arg)}.`)
-    else if (!parsed.features.includes(readFeatureId(arg))) parsed.features.push(readFeatureId(arg))
+    else {
+      const id = readFeatureId(arg)
+      if (!parsed.features.includes(id)) parsed.features.push(id)
+    }
   }
   if (parsed.name !== undefined && !/^[a-z0-9][a-z0-9-]*$/u.test(parsed.name)) {
     throw invalid(`--name ${JSON.stringify(parsed.name)} must use lowercase letters, digits, and dashes, such as \`welcome-email\`.`)

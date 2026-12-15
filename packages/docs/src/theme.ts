@@ -63,7 +63,6 @@ export function docsUi(siteName: string): DocsThemeUi {
     commandPalette: {
       slots: {
         item: "items-center",
-        input: "[&_.iconify]:size-4 [&_.iconify]:mx-0.5",
       },
       variants: {
         size: {
@@ -150,7 +149,6 @@ export function docsUi(siteName: string): DocsThemeUi {
       },
       slots: {
         modal: "vh-docs-search-modal w-[calc(100vw-1rem)] !max-w-[36rem] !h-auto max-h-[calc(100dvh-1rem)] sm:max-h-[70vh]",
-        input: "[&>input]:h-14 [&>input]:text-lg",
       },
     },
     contentToc: {

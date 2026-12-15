@@ -1,3 +1,4 @@
+import { readConsoleContentAccess } from "@vite-hub/internal/console"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { warnDiagnostic } from "./diagnostic-log.ts"
@@ -103,6 +104,7 @@ export { buildContentSnapshots, registerContentSnapshots } from "./snapshots.ts"
 export type { BuiltContentCommit, BuiltContentSnapshot, ContentCommitSnapshotIndex, ContentSnapshot, ContentSnapshotIndex, ContentSnapshotLoader } from "./snapshots.ts"
 export { renderContentHtml } from "./html.ts"
 export type { ContentHtmlOptions } from "./html.ts"
+export { defineContentChangesHandler } from "./changes.ts"
 export type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
 export { contentKeyVariable, contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContentPreviewPlugin } from "./preview.ts"
 export type { ContentPreview, ContentPreviewCookie, ContentPreviewDocument, ContentPreviewEvent, ContentPreviewFrame, ContentPreviewFrameOptions, ContentPreviewHost, ContentPreviewHostLoader, ContentPreviewOptions, ContentPreviewToken } from "./preview.ts"
@@ -300,6 +302,12 @@ export type ContentCanContext<TCollection extends string = string> = ContentActi
 export type ContentAuthorize<TCollection extends string = string> =
   (context: ContentAuthorizeContext<TCollection>) => boolean | Promise<boolean>
 
+const authorizeConsoleContent: ContentAuthorize = ({ user, actor, action }) => {
+  if (!user || actor) return false
+  const access = readConsoleContentAccess(user)
+  return access === "write" || (access === "edit" && action !== "publish") || (access === "read" && (action === "read" || action === "read-draft"))
+}
+
 type ContentCollections = Record<string, ContentCollectionDefinition<any>>
 type CollectionName<TCollections> = Extract<keyof TCollections, string>
 type CollectionOf<TDefinition> =
@@ -351,10 +359,11 @@ export type DefineContentOptions<
    */
   collections?: TCollections
   /**
-   * Policy for Content surfaces, such as `cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles. Without
+   * Set "console" to use the signed Console member's Content section. Read allows drafts, Full also writes and publishes.
+   * For app users or Agents, pass a function such as `cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles. Without
    * it, `content.can()` denies every action.
    */
-  authorize?: ContentAuthorize<CollectionName<TCollections>>
+  authorize?: "console" | ContentAuthorize<CollectionName<TCollections>>
   /** Opt in to `content.render` for callers allowed to see every draft, even those denied by document-level policy. */
   authorizeDraftRender?: (caller: Pick<ContentAuthorizeContext, "user" | "actor">) => boolean | Promise<boolean>
   /**
@@ -397,6 +406,8 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
   collections(): AnyContentCollection[]
   /** The revision id at the head of a ref, or null before the first revision. It changes with every save and publish. */
   head(ref: ContentRef): Promise<string | null>
+  /** Watch new revisions on one ref in this runtime. Returns a function that stops the notifications. */
+  onChange(ref: ContentRef, listener: (revision: string) => void): () => void
   /** Open one collection or singleton to list, read, save, remove, restore, and compare documents. */
   collection<TName extends CollectionName<TCollections>>(name: TName): CollectionOf<TCollections[TName]>
   /** Copy draft documents to the `published` ref in one revision. Pass `expect` to publish exactly what was reviewed. */
@@ -582,10 +593,10 @@ export function defineContent<
   const hasCollections = Object.keys(collections ?? {}).length > 0
   const defaultStore = options.workspace === undefined && (hasCollections || store !== undefined) ? contentStoreDefaults(store) : undefined
   const workspace = options.workspace ?? defaultStore?.workspace
-  if (authorize !== undefined && typeof authorize !== "function") {
+  if (authorize !== undefined && authorize !== "console" && typeof authorize !== "function") {
     throw contentErrorDiagnostics.CONTENT_AUTHORIZE_INVALID()
   }
-  const policy = authorize
+  const policy = authorize === "console" ? authorizeConsoleContent : authorize
   for (const plugin of options.plugins ?? []) {
     if (isComarkParsePlugin(plugin)) {
       throw contentErrorDiagnostics.CONTENT_PLUGINS_PARSE_PLUGIN({ name: plugin.name })
@@ -769,7 +780,7 @@ export function defineContent<
     }
     await pending
   }
-  documentsRuntime?.onPublish(async (names) => {
+  documentsRuntime?.events.onPublish(async (names) => {
     const refreshes: Array<Promise<unknown>> = []
     for (const { instance } of collectionInstances) {
       if (names.includes(instance.name) && instance.status !== "created" && instance.status !== "disposed") refreshes.push(instance.refresh())
@@ -1013,6 +1024,7 @@ export function defineContent<
     },
     collections: () => documentsRuntime ? [...documentsRuntime.collections.values()] : [],
     head: async ref => documentsRuntime ? await documentsRuntime.head(ref) : null,
+    onChange: (ref, listener) => requireDocuments().events.onChange(ref, listener),
     // SAFETY: Each method forwards its arguments unchanged, so the overloads of ContentSessions hold.
     sessions: {
       report: (...args: unknown[]) => Reflect.apply(requireDocuments().sessions.report, undefined, args),

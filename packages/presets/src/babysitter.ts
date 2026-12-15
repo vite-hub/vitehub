@@ -74,7 +74,7 @@ export interface BabysitterPlacement {
 
 /** Where the Babysitter reports its state on each PR. Both need a verified GitHub App identity. */
 export interface BabysitterStatusOptions {
-  /** Keep the activity comment on the PR up to date. Defaults to `true`. */
+  /** Open a comment for a verified repair or a human action and keep it current. Defaults to `true`. */
   comment?: boolean;
   /**
    * Mirror the state as a check run named `babysitter` on the PR head: queued, in progress, neutral

@@ -13,7 +13,6 @@ import { consoleIcons } from "./src/console/icon-bundle";
 
 const clientRoot = resolve(import.meta.dirname, "src/console/runtime/client");
 const entry = resolve(import.meta.dirname, "src/console/hosted/account.html");
-const outDir = resolve(import.meta.dirname, ".vitehub/console-account");
 
 const consoleShikiId = "\0vitehub-console-shiki";
 
@@ -24,7 +23,7 @@ function consoleShiki(): Plugin {
   return {
     name: "vitehub-console-shiki",
     enforce: "pre",
-    resolveId: { filter: { id: /^shiki$/ }, handler: () => consoleShikiId },
+    resolveId: { filter: { id: /^shiki(?:\/langs)?$/ }, handler: () => consoleShikiId },
     load: {
       filter: { id: /^\0vitehub-console-shiki$/ },
       handler: () => `import { createBundledHighlighter } from "shiki/core";
@@ -48,8 +47,13 @@ export const createHighlighter = createBundledHighlighter({ engine: createJavaSc
 const katexStyleImport = /^@import\s+["']katex\/dist\/katex\.min\.css["'];?\s*$/m;
 const accountEntryPattern = /(?:account\.html|[\\/]console[\\/]runtime[\\/]client[\\/]main\.js)(?:\?|$)/;
 
-export default defineConfig({
-  base: "/",
+const consoleConfig = (local: boolean, outDir: string) => defineConfig({
+  base: local ? "/_vitehub/console/" : "/",
+  experimental: local ? {
+    renderBuiltUrl(_, { hostType }) {
+      if (hostType !== "html") return { relative: true };
+    },
+  } : undefined,
   resolve: {
     alias: {
       "@vite-hub/kit/styles/tailwind.css": resolve(import.meta.dirname, "../kit/src/styles/tailwind.css"),
@@ -78,8 +82,11 @@ export default defineConfig({
     consoleIcons(),
     ...ui({ comark: false }),
     {
-      name: "vitehub-console-account",
-      transformIndexHtml: html => html.replace("<!--vitehub-console-metadata-->", consoleDocumentMetadata.trim()),
+      name: "vitehub-console-document",
+      transformIndexHtml(html) {
+        const mode = `<meta name="vitehub-console-mode" content="${local ? "local" : "account"}">`;
+        return html.replace("<!--vitehub-console-metadata-->", mode + consoleDocumentMetadata);
+      },
       closeBundle() {
         renameSync(resolve(outDir, "src/console/hosted/account.html"), resolve(outDir, "index.html"));
         rmSync(resolve(outDir, "src"), { force: true, recursive: true });
@@ -107,4 +114,9 @@ export default defineConfig({
       },
     },
   },
+});
+
+export default defineConfig(({ mode }) => {
+  const local = mode === "console-local";
+  return consoleConfig(local, resolve(import.meta.dirname, local ? "dist/console-local" : ".vitehub/console-account"));
 });

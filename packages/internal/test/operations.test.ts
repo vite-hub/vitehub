@@ -129,6 +129,15 @@ describe("operations", () => {
     expect(await runOperation(registry, "demo.greet", { section: "demo" }, context(["demo:read"]))).toMatchObject({ ok: kind === "read" })
   })
 
+  it("applies the scope only after validating the section from the input", async () => {
+    const dynamic = defineOperation({ ...greet, input: v.object({ section: v.string() }), kind: "write", section: input => input.section, scope: () => "edit", run: () => "done" })
+    const registry = createOperationRegistry([{ operations: [dynamic] }])
+    const edit = context(["demo:edit"])
+    expect(await runOperation(registry, "demo.greet", { section: "demo" }, edit)).toMatchObject({ ok: true })
+    expect(await runOperation(registry, "demo.greet", { section: "other" }, edit)).toMatchObject({ ok: false, status: 403 })
+    expect(operationSection(dynamic, { section: "demo:edit" })).toBeUndefined()
+  })
+
   it("limits a scoped grant to its scope, and lets the section grant every scope", async () => {
     const scoped = { description: "Use a store.", input: v.object({ store: v.optional(v.string()) }), name: "demo.store", run: () => "done", scope: (input: { store?: string }) => input.store ?? "default", section: "demo" } as const
     const read = defineOperation({ ...scoped, kind: "read" })

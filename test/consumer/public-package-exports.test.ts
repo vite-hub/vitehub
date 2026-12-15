@@ -139,6 +139,7 @@ async function requiredPeerSpecs() {
     ...agentCatalog,
     ...browserCatalog,
     ...chatCatalog,
+    ...await catalogDependencySpecs("markdown-ui", ["comark-ui"]),
     ...await catalogDependencySpecs("nuxt", ["nuxt"]),
     ...await catalogDependencySpecs("realtime", ["@tiptap/core", "@tiptap/extension-blockquote", "@tiptap/extension-code", "@tiptap/extension-document", "@tiptap/extension-image", "@tiptap/extension-list", "@tiptap/extension-table", "@tiptap/markdown", "@tiptap/pm", "@tiptap/starter-kit", "yjs"]),
     ...await catalogDependencySpecs("runtime", ["zod"]),
@@ -153,7 +154,6 @@ async function requiredPeerSpecs() {
     "@types/mdast": await installedVersion(join(repoRoot, "packages/agent/node_modules/@types/mdast/package.json")),
     "@types/node": await installedVersion(join(repoRoot, "node_modules/@types/node/package.json")),
     comark: await installedVersion(join(repoRoot, "packages/docs/node_modules/comark/package.json")),
-    "comark-ui": await installedVersion(join(repoRoot, "packages/docs/node_modules/comark-ui/package.json")),
     "drizzle-kit": await installedVersion(join(repoRoot, "packages/database/node_modules/drizzle-kit/package.json")),
     "drizzle-orm": await installedVersion(join(repoRoot, "packages/database/node_modules/drizzle-orm/package.json")),
     nitro: await installedVersion(join(repoRoot, "packages/vite-hub/node_modules/nitro/package.json")),
@@ -925,6 +925,7 @@ describe("published declaration diagnostics", () => {
   it("provides install specs for Docs' required external peers", async () => {
     const manifest = await readManifest(join(repoRoot, "packages/docs/package.json"))
     const peerSpecs = await requiredPeerSpecs()
+    expect(peerSpecs).toHaveProperty("comark-ui", manifest.peerDependencies?.["comark-ui"])
     for (const name of Object.keys(manifest.peerDependencies || {})) {
       if (manifest.peerDependenciesMeta?.[name]?.optional) continue
       expect(peerSpecs, `Missing required peer spec for ${name}`).toHaveProperty(name)

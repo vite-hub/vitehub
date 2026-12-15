@@ -1,4 +1,6 @@
+import type { AgentActivityUpdate } from "@vite-hub/agent/channels";
 import * as v from "valibot";
+import { approvalRequirement } from "../approval.ts";
 import type { Snapshot } from "./store.ts";
 
 export const statusOutboxPrefix = "status-outbox:v1:";
@@ -49,6 +51,56 @@ export const statusDeliverySchema: v.GenericSchema<unknown, StatusDelivery> = v.
 });
 
 export const statusAcknowledgementSchema: v.GenericSchema<unknown, { contentKey: string; runId: string; status: StatusDelivery["activity"]["status"] }> = v.object({ contentKey: v.string(), runId: v.string(), status: v.picklist(["queued", "running", "failed", "completed", "waiting"]) });
+
+/** Project only the current head's scheduler decision and verified repair into the managed comment. */
+export function babysitterActivity(pending: StatusDelivery, snapshot: Snapshot): StatusDelivery["activity"] & { notice: NonNullable<AgentActivityUpdate["notice"]> } {
+  const { activity, head } = pending;
+  const revision = head.slice(0, 7);
+  const repair = snapshot.lastRepair?.head === head ? snapshot.lastRepair : undefined;
+  const wait = activity.status === "waiting" ? snapshot.wait : undefined;
+  const notice = (title: string, summary: string, action = false) => ({
+    ...activity, summary,
+    notice: {
+      title, revision, updateOnly: !action && !(repair && wait),
+      details: repair ? {
+        title: "Last repair",
+        body: `Pushed ${revision}. ${repair.summary === summary ? "" : repair.summary}`.trim(),
+        link: repair.session ? { label: "View session", url: repair.session } : undefined,
+      } : undefined,
+    },
+  });
+  if (snapshot.pr?.state === "closed") return notice(snapshot.pr.merged ? "Merged" : "Closed", "");
+  if (activity.status === "completed") return notice(snapshot.mergedHead === head ? "Merged" : "Done", activity.summary);
+  if (activity.status === "failed") return notice("Retrying", activity.summary);
+  if (activity.status === "queued") return notice("Queued", "Babysitter will review the latest changes.");
+  if (activity.status === "running") return notice("In progress", "Babysitter is reviewing this pull request.");
+  if (!wait) return notice("Waiting", activity.summary);
+  if (wait.reasonCode === "merge-approval") return notice("Needs maintainer approval", wait.reason, true);
+  if (wait.reasonCode === "merge-action") return notice("Action needed to merge", wait.reason, true);
+  if (wait.reasonCode === "merge") {
+    const approval = approvalRequirement(head);
+    if (wait.reason.startsWith(approval)) {
+      const changes = wait.reason.slice(approval.length).replace(/^: /, "");
+      return notice("Needs maintainer approval", `${changes ? `${changes}. ` : ""}A maintainer with write access must approve this commit. Babysitter will recheck automatically.`, true);
+    }
+    return notice("Waiting to merge", wait.reason);
+  }
+  if (wait.reasonCode === "review-threads") return notice("Needs review", activity.summary, true);
+  if (wait.reasonCode === "automatic" || wait.retryAt && (wait.reasonCode?.startsWith("install-") || wait.reasonCode === "placement-capacity")) return notice("Waiting", activity.summary);
+  if (wait.kind === "external" || wait.reasonCode === "action") {
+    const summary = ["stack-parent", "native-stack-trunk", "unverified-counterpart", "draft", "non-default-base"].includes(wait.reason) ? activity.summary : wait.reason;
+    if (wait.wake?.kind === "pull-request") {
+      const { repository, number } = wait.wake;
+      return notice(`Waiting on ${repository}#${number}`, summary);
+    }
+    if (wait.wake) return notice("Waiting on checks", summary);
+    return notice("Action needed", summary, true);
+  }
+  if (wait.reasonCode === "reviewed") return notice("Review complete", "Babysitter will recheck merge requirements.");
+  if (wait.reason === "review-push-budget") return notice("Needs review", activity.summary, true);
+  if (repair && repair.summary === activity.summary) return notice("Repair pushed", "Babysitter will recheck this commit.");
+  return notice("Waiting", activity.summary);
+}
 
 /** Describe current work without replacing the saved result or handling evidence. */
 export function statusProjectionText(snapshot: Snapshot): string {

@@ -434,7 +434,7 @@ onBeforeUnmount(() => {
 
       <ConsoleState v-if="listError" :error="listError" title="Could not load keys" :retry="refresh" />
       <div v-else class="flex min-h-0 flex-1 flex-col md:flex-row">
-        <nav class="flex max-h-[40vh] min-h-0 shrink-0 flex-col overflow-y-auto border-b border-default p-2 md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Keys">
+        <nav v-if="listLoading || keys.length" class="flex max-h-[40vh] min-h-0 shrink-0 flex-col overflow-y-auto border-b border-default p-2 md:max-h-none md:w-80 md:border-r md:border-b-0" aria-label="Keys">
           <template v-if="listLoading && !keys.length">
             <div v-for="index in 8" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-8 rounded-md" />
           </template>
@@ -456,15 +456,13 @@ onBeforeUnmount(() => {
             <Button v-if="nextCursor" class="mt-1 self-start" data-variant="ghost" data-size="sm" :disabled="listLoading" :aria-busy="listLoading || undefined" @click="loadMore"><Icon v-if="listLoading" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Load more</span></Button>
           </template>
           <ConsoleEmpty
-            v-else-if="keys.length"
+            v-else
             variant="naked"
             size="xs"
             icon="i-lucide-search"
             :title="`No loaded keys match “${keyFilter.trim()}”`"
-            description="The filter checks only the keys that loaded."
             :actions="[{ label: 'Clear filter', variant: 'ghost', onClick: clearKeyFilter }]"
            />
-          <ConsoleEmpty v-else variant="naked" size="xs" icon="i-lucide-key-round" title="No keys yet" description="Keys show here when the application writes them." />
         </nav>
 
         <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Value">
@@ -519,7 +517,7 @@ onBeforeUnmount(() => {
             <pre v-else class="min-h-0 flex-1 overflow-auto p-4 font-mono text-xs leading-5 text-toned"><code>{{ selectedValue.value }}</code></pre>
           </template>
           <ConsoleEmpty
-            v-else-if="!listLoading"
+            v-else-if="!listLoading && (visibleKeys.length || !keys.length)"
             variant="naked"
             class="flex-1 py-16"
             icon="i-lucide-database"

@@ -5,10 +5,11 @@ import { pathToFileURL } from "node:url"
 
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { createViteHubConsoleActionError } from "@vite-hub/internal/console"
-import { runOperation } from "@vite-hub/internal/operations"
+import { operationAccessAllows, operationSection, runOperation } from "@vite-hub/internal/operations"
 import { github } from "@vite-hub/source"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { documents as documentCollection } from "../../content/src/collections.ts"
 import { defineContent } from "../../content/src/index.ts"
 import { contentOperations, installContentModule } from "../../content/src/operations.ts"
 import { createContentConsoleActions } from "../../content/src/runtime/console.ts"
@@ -26,7 +27,7 @@ import { installConsoleSections } from "../src/console/runtime/server/sections.t
 import { installConsoleDefinitions } from "../src/console/runtime/server/definitions.ts"
 
 import { installViteHubConsoleOperations } from "./support/console-operations.ts"
-import { signedConsoleAccess } from "./support/console-signature.ts"
+import { signedConsoleAccess, signedRpcRequest } from "./support/console-signature.ts"
 import type { ConsoleDocumentActions } from "../src/console/runtime/server/documents.ts"
 import { requestEvent } from "./console-event.ts"
 import { generatedModules } from "../src/internal/generated-modules.ts"
@@ -127,6 +128,69 @@ describe("Console document editor route", () => {
     }
   })
 
+  it("uses only the signed member's effective Content grant for the console policy", async ({ onTestFinished }) => {
+    const content = defineContent({
+      authorize: "console",
+      collections: { posts: documentCollection({ path: "posts/*.md", fields: {} }) },
+      workspace: "site",
+    })
+    onTestFinished(() => content.dispose())
+    const actions = createContentConsoleActions({ default: content })
+    install(fakeActions({ get: (_, context) => actions.collections(context) }))
+    const signer = await signedConsoleAccess()
+    onTestFinished(() => {
+      signAs = undefined
+      signer.restore()
+    })
+    const user = { id: "ada", email: "ada@example.com" }
+    await expect(content.can({ user, action: "read-draft", collection: "posts" })).resolves.toBe(false)
+    const permissions = () => documents("get", { collection: "posts", id: "hello" })
+    signAs = request => signer.sign(request)
+    await expect(permissions()).resolves.toMatchObject({ body: { value: [] } })
+    const sign = (section: string, ...others: string[]) => {
+      signAs = async request => signedRpcRequest({
+        body: await request.text(), key: signer.key, url: request.url, caller: { via: "console", user, sections: [section, ...others] },
+      })
+    }
+    sign("kv")
+    await expect(permissions()).resolves.toMatchObject({ status: 403 })
+    sign("content:read")
+    const read = { body: { value: [{ access: { read: true, write: false, publish: false } }] } }
+    await expect(permissions()).resolves.toMatchObject(read)
+    sign("content:edit", "content", "content:read")
+    await expect(permissions()).resolves.toMatchObject(read)
+    sign("content:edit", "content")
+    const edit = { body: { value: [{ access: { read: true, write: true, publish: false } }] } }
+    await expect(permissions()).resolves.toMatchObject(edit)
+    installConsoleAccess({ mode: "token", authorize: () => ({ sections: ["content:read"] }) })
+    await expect(permissions()).resolves.toMatchObject(read)
+    sign("content")
+    installConsoleAccess({ mode: "token", authorize: () => ({ sections: ["content:edit"] }) })
+    await expect(permissions()).resolves.toMatchObject(edit)
+    installConsoleAccess({ mode: "token", authorize: () => true })
+    await expect(permissions()).resolves.toMatchObject({ body: { value: [{ access: { read: true, write: true, publish: true } }] } })
+    installConsoleAccess({ mode: "token", authorize: () => ({ sections: ["content:read"] }) })
+    await expect(permissions()).resolves.toMatchObject(read)
+  })
+
+  it("lets a draft editor save and preview but never publish through a custom editor", async () => {
+    const change = vi.fn(() => "done")
+    install(fakeActions({ save: change, remove: change, preview: change, publish: change, schedule: change, unschedule: change }))
+    installConsoleAccess({ mode: "open", authorize: () => ({ sections: ["content:edit"] }) })
+    await expect(call("definitions.list", { section: "content" })).resolves.toMatchObject({
+      body: { value: { collections: [{ access: { read: true, write: true, publish: false } }] } },
+    })
+    for (const action of ["save", "remove", "preview"]) expect((await documents(action, {})).status).toBe(200)
+    for (const action of ["publish", "schedule", "unschedule"]) expect((await documents(action, {})).status).toBe(403)
+    expect(change).toHaveBeenCalledTimes(3)
+  })
+
+  it("limits the Content operations of a draft editor to reads and draft changes", () => {
+    const access = { mode: "token", sections: ["content:read", "content:edit"] } as const
+    const changes = contentOperations.filter(operation => operation.kind !== "read" && operationAccessAllows(access, operationSection(operation, {}), operation))
+    expect(changes.map(operation => operation.name).sort()).toEqual(["content.remove", "content.rename", "content.restore", "content.save"])
+  })
+
   it("passes a null user when the access mode has none", async () => {
     installConsoleAccess({ mode: "open" })
     const get = vi.fn((_input: unknown, context: { user: unknown }) => ({ user: context.user }))
@@ -152,6 +216,17 @@ describe("Console document editor route", () => {
       await expect(call(method, {}), method).resolves.toMatchObject({ status: 403 })
     }
     await expect(call("definitions.list", { section: "kv" })).resolves.toMatchObject({ status: 403 })
+  })
+
+  it("limits the editor to the section grant without changing the owner policy", async () => {
+    const collections = await fakeActions().collections({ user: null })
+    install(fakeActions({ collections: () => collections }))
+    for (const writable of [false, true]) {
+      installConsoleAccess({ authorize: () => ({ sections: [writable ? "content" : "content:read"] }), mode: "open" })
+      await expect(call("definitions.list", { section: "content" })).resolves.toMatchObject({
+        body: { value: { collections: [{ access: { read: true, write: writable, publish: writable } }] } },
+      })
+    }
   })
 
   it("tells the client which visible sections it may only read", async () => {

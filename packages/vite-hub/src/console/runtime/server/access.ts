@@ -1,3 +1,4 @@
+import { bindConsoleContentAccess } from "@vite-hub/internal/console"
 import { operationAccessAllows, operationListed } from "@vite-hub/internal/operations"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { defineGrant } from "@vite-hub/runtime/internal/grant"
@@ -185,7 +186,12 @@ async function checkConsoleAccess(event: ConsoleRequestEvent): Promise<ConsoleAc
     sections = narrowConsoleSections(sections, requested)
     if (!sections.length) return rejection(403, "CONSOLE_ACCESS_DENIED", "The sections that the Console asked for do not overlap the sections that this app gives the person.")
   }
-  return consoleAccessGrant.issue(mode, { mode, sections, ...(grants ? { grants } : {}), ...(user ? { user } : {}), ...(via ? { via } : {}), ...(team ? { team } : {}), ...(surface ? { surface } : {}), ...(confirmed ? { confirmed } : {}), ...(readOnly ? { readOnly } : {}), ...(signature ? { signature } : {}) })
+  const access = consoleAccessGrant.issue(mode, { mode, sections, ...(grants ? { grants } : {}), ...(user ? { user } : {}), ...(via ? { via } : {}), ...(team ? { team } : {}), ...(surface ? { surface } : {}), ...(confirmed ? { confirmed } : {}), ...(readOnly ? { readOnly } : {}), ...(signature ? { signature } : {}) })
+  if (user && consoleAccessAllows(access, "content")) {
+    const edit = !readOnly && consoleAccessWrites(access, "content:edit")
+    bindConsoleContentAccess(user, !edit ? "read" : consoleAccessWrites(access, "content") ? "write" : "edit")
+  }
+  return access
 }
 
 /** The page tool roles of a checked access, from `grants` of `console.authorize`, or `undefined` for every role. */
@@ -316,7 +322,7 @@ export function consoleRealtimeAccess(section: ConsoleSectionId): ConsoleRealtim
     },
     async authorize({ event, mode }) {
       const allowed = await access(event)
-      return Boolean(allowed && (mode === "read" || consoleAccessWrites(allowed, section)))
+      return Boolean(allowed && (mode === "read" || (!allowed.readOnly && consoleAccessWrites(allowed, section === "content" ? "content:edit" : section))))
     },
     async user({ event }) {
       const allowed = await access(event)

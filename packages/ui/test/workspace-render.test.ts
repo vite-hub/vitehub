@@ -74,7 +74,8 @@ describe("Workspace with render()", () => {
     expect(wrapper.findAll("[role='tab']").map(tab => tab.text())).toEqual(["Output", "Issues 1"]);
     expect(wrapper.get("[data-tab='issues']").text()).toContain("The file has one key.");
     expect(wrapper.get(".vh-workspace-run-state").text()).toBe("1 issue");
-    expect(wrapper.find("[aria-label='More actions']").exists()).toBe(false);
+    expect(wrapper.find("[aria-label='More actions']").exists()).toBe(true);
+    expect(wrapper.get("[data-item='Copy link']").text()).toBe("Copy link");
     wrapper.unmount();
   });
 

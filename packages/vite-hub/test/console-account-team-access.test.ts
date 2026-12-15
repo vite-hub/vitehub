@@ -20,6 +20,7 @@ const responses: Record<string, unknown> = {
   ] },
   "invitations.list": { invitations: [invitation] },
   "invitations.create": { created: false, invitation },
+  "invitations.resend": { invitation },
   "apps.check": { linked: true, status: 200, answer: { sections: ["comments", "site"] } },
   "members.update": { member: { projectIds: [] } },
 }
@@ -90,14 +91,34 @@ describe("Members page app access", () => {
     expect(inputs("members.update")).toEqual([{ id: "m3", role: "admin", team: "t1" }])
   })
 
-  it("keeps the access of a pending invite when the form sets none, and says which access the link gives", async () => {
+  it("asks for app access before creating a member link and starts with no apps", async () => {
+    const wrapper = await render()
+    const submit = () => wrapper.get("form[novalidate]").trigger("submit")
+    await wrapper.get("#vitehub-team-invite-email").setValue("new@example.com")
+    expect(wrapper.get("#vitehub-team-invite-access-value").text()).toBe("Choose access")
+    await submit()
+    await flushPromises()
+    expect(inputs("invitations.create")).toEqual([])
+    document.querySelector<HTMLButtonElement>('button[form="vitehub-member-access"]')!.click()
+    await flushPromises()
+    expect(wrapper.get("#vitehub-team-invite-access-value").text()).toBe("No apps")
+    await submit()
+    await flushPromises()
+    expect(inputs("invitations.create")).toEqual([{ email: "new@example.com", role: "member", team: "t1", projectIds: [], projectSections: {} }])
+  })
+
+  it("renews by id even if the pending invite expires after the form shows Keep current", async ({ onTestFinished }) => {
     const wrapper = await render()
     await wrapper.get("#vitehub-team-invite-email").setValue("grace@example.com")
     expect(wrapper.text()).toContain("grace@example.com has a pending invite with Docs · Section limits. Create link renews it and keeps that access.")
     expect(wrapper.text()).toContain("Keep current")
+    vi.useFakeTimers({ toFake: ["Date"] })
+    onTestFinished(() => { vi.useRealTimers() })
+    vi.setSystemTime(new Date(invitation.expiresAt))
     await wrapper.get("form[novalidate]").trigger("submit")
     await flushPromises()
-    expect(inputs("invitations.create")).toEqual([{ email: "grace@example.com", role: "member", team: "t1" }])
+    expect(inputs("invitations.create")).toEqual([])
+    expect(inputs("invitations.resend")).toEqual([{ id: invitation.id, team: "t1" }])
     expect(useConsoleToast().toasts.value.at(-1)?.title).toContain("Invite renewed and link copied. Send it to grace@example.com. It gives Docs · Section limits.")
   })
 
@@ -137,6 +158,36 @@ describe("Members page app access", () => {
     await flushPromises()
     expect(inputs("members.list")).toEqual([{ team: "t1" }, { team: "t2" }])
     expect(document.body.textContent).not.toContain("Apps and sections of Bob")
+  })
+
+  it("shows which limits the app supports for both a member and a pending invitation", async ({ onTestFinished }) => {
+    const previous = responses["apps.check"]
+    onTestFinished(() => { responses["apps.check"] = previous })
+    const answer = { sections: ["content", "comments"], supportedSectionLimits: ["content:read", "content", "comments:read"] }
+    responses["apps.check"] = { linked: true, status: 200, answer }
+    const wrapper = await render()
+    const group = (name: string) => wrapper.findAllComponents(ConsoleRadioGroup).find(item => String(item.vm.$attrs["aria-labelledby"]).endsWith(`-p1-${name}`))!
+    await wrapper.get("[aria-label='Edit the apps and sections of Bob']").trigger("click")
+    await flushPromises()
+    expect(group("content").props()).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ value: "edit", disabled: true })]) })
+    expect(group("comments").props()).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ value: "full", disabled: true })]) })
+    expect(group("comments").props()).toMatchObject({ modelValue: "read" })
+    const cancel = [...document.body.querySelectorAll("button")].find(button => button.textContent?.trim() === "Cancel")!
+    cancel.click()
+    await flushPromises()
+    answer.supportedSectionLimits.push("content:edit")
+    await wrapper.get("#vitehub-team-invite-email").setValue("grace@example.com")
+    await wrapper.get("[aria-labelledby^='vitehub-team-invite-access ']").trigger("click")
+    await flushPromises()
+    expect(document.body.textContent).toContain("Apps and sections of the invite")
+    expect(group("content").props()).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ value: "edit", disabled: false })]) })
+    group("content").vm.$emit("update:modelValue", "edit")
+    await flushPromises()
+    document.querySelector<HTMLButtonElement>('button[form="vitehub-member-access"]')!.click()
+    await flushPromises()
+    await wrapper.get("form[novalidate]").trigger("submit")
+    await flushPromises()
+    expect(inputs("invitations.create")).toMatchObject([{ projectSections: { p1: ["comments:read", "content:edit"] } }])
   })
 
   it("offers Console-stored Env when the linked app does not report Env", async () => {

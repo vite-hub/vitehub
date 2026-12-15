@@ -1,6 +1,6 @@
 /* Pin the layer order, so utility classes on a part override its defaults below, and those override comark-chat's and Tailwind's base styles. */
 @layer theme, base, comark, components, utilities;
-@import "comark-chat/style.css";
+@import "comark-ui/chat/style.css";
 @import "../theme-focus-ring.css";
 @import "../registry/status/status.css";
 @import "../registry/copy-button/copy-button.css";

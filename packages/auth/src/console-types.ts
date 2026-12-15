@@ -79,6 +79,8 @@ export type AuthConsolePage =
   | "organizations"
   | "agents";
 export interface AuthConsoleDescription {
+  /** The role a verified Console owner may grant once, while the app has no administrators. */
+  firstAdminRole?: string;
   access: string[];
   actions: Record<AuthConsoleAction, AuthConsoleCapability>;
   fields: AuthConsoleField[];
@@ -104,8 +106,9 @@ export interface AuthConsoleHostOptions {
    * their access policy. Auth changes run as the app user with this email, with the newest live app session of that
    * user that is not an impersonation, and only inside this API. Browser cookies cannot change the actor. Without an
    * app user or a live session, Auth changes are refused. Impersonation always needs the browser session.
+   * Set `canAppointFirstAdmin` only for a verified team owner with signed Auth write access.
    */
-  actor?: { email: string };
+  actor?: { email: string; canAppointFirstAdmin?: boolean };
 }
 
 /** The app session of a request, as `session(request)` returns it. */
@@ -228,6 +231,7 @@ export interface AuthConsoleOrganizationDetail extends AuthConsoleOrganization {
   invitationsTotal: number;
 }
 export interface AuthConsoleUserDetail {
+  emailVerified: boolean;
   user: AuthConsoleUser;
   sessions: AuthConsoleList<AuthConsoleSession>;
   accounts: Array<{ id: string; provider: string; accountId: string; createdAt: string }>;
@@ -254,7 +258,7 @@ export interface AuthConsoleQuery {
 export type AuthConsoleMutation =
   | { action: "ban"; userId: string; reason?: string; expiresIn?: number }
   | { action: "unban" | "remove" | "revokeSessions" | "impersonate"; userId: string }
-  | { action: "setRole"; userId: string; role: string }
+  | { action: "setRole"; userId: string; role: string; firstAdmin?: true }
   | { action: "editField"; userId: string; field: string; value: AuthConsoleValue }
   | { action: "revokeSession" | "revokeConsent"; id: string };
 

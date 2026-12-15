@@ -312,7 +312,7 @@ onBeforeUnmount(() => {
             v-if="memberEndpoints !== undefined || memberEndpointsError"
             title="Member endpoints"
             :count="memberEndpointsError ? undefined : memberList.length"
-            description="Where each member's Send goes. Members set these from Send; admins see them read-only."
+            :description="readOnly ? 'Members connect their agents from Send.' : 'Members connect from Send. A disabled endpoint stays off until you enable it or the member reconnects.'"
           >
             <ConsoleState v-if="memberEndpointsError" compact :error="memberEndpointsError" title="Couldn't load the member endpoints" :retry="load" />
             <div v-else-if="memberList.length" class="overflow-x-auto rounded-lg border border-default">
@@ -354,7 +354,7 @@ onBeforeUnmount(() => {
               </table>
             </div>
             <div v-else class="flex rounded-lg border border-default py-6">
-              <ConsoleState icon="i-vitehub-webhooks" title="No member has connected an agent." description="Members connect from Send." />
+              <ConsoleState icon="i-vitehub-webhooks" title="No member has connected an agent." />
             </div>
           </ConsoleSection>
 
@@ -398,8 +398,8 @@ onBeforeUnmount(() => {
             </ul>
           </ConsoleSection>
 
-          <ConsoleSection title="Pending" :count="pendingError ? undefined : pending.length" description="Debounce timers that wait now. Each send moves its timer.">
-            <ConsoleState v-if="pendingError" compact :error="pendingError" title="Couldn't load the pending timers" :retry="load" />
+          <ConsoleSection title="Pending" :count="pendingError ? undefined : pending.length" description="Each send with the same key restarts the debounce timer.">
+            <ConsoleState v-if="pendingError" compact :error="pendingError" title="Couldn't load the pending sends" :retry="load" />
             <ul v-else-if="pending.length" class="divide-y divide-default rounded-lg border border-default">
               <li v-for="entry in pending" :key="entry.id" class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-2.5">
                 <span class="grid min-w-0 flex-1 basis-56 gap-0.5">
@@ -413,10 +413,10 @@ onBeforeUnmount(() => {
                 </template>
               </li>
             </ul>
-            <p v-else class="rounded-lg border border-dashed border-default px-3 py-4 text-center text-xs text-dimmed">No timers wait now. A send to a webhook with a debounce starts one.</p>
+            <p v-else class="rounded-lg border border-dashed border-default px-3 py-4 text-center text-xs text-dimmed">No pending sends.</p>
           </ConsoleSection>
 
-          <ConsoleSection title="Deliveries" :count="deliveriesError ? undefined : deliveries.length" description="The newest 100, newest first.">
+          <ConsoleSection title="Deliveries" :count="deliveriesError ? undefined : deliveries.length" description="The newest 100.">
             <template #actions>
               <div class="flex flex-wrap items-center gap-2">
                 <template v-if="memberList.length">
@@ -466,7 +466,7 @@ onBeforeUnmount(() => {
   <ConsoleConfirm
     v-model:open="cancelOpen"
     title="Cancel this delivery?"
-    :description="cancelling ? `The ${webhookEventCount(cancelling.count)} of ${cancelling.event} are never sent to ${cancelling.webhook}. Redeliver sends them later if you need them.` : undefined"
+    :description="cancelling ? `This stops sending the ${webhookEventCount(cancelling.count)} of ${cancelling.event} to ${deliveryTarget(cancelling)}. ${canSendNow(cancelling) ? 'You can redeliver them later.' : 'You cannot redeliver them.'}` : undefined"
     confirm-label="Cancel delivery"
     cancel-label="Keep"
     destructive

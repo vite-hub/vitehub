@@ -1,7 +1,7 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["title", "highlights", "example", "upgrade"],
+  "required": ["title", "highlights", "example", "migrations"],
   "properties": {
     "title": { "type": "string" },
     "highlights": { "type": "array", "items": { "type": "string" } },
@@ -10,13 +10,24 @@
       "additionalProperties": false,
       "required": ["demo", "primitive", "result", "language", "code"],
       "properties": {
-        "demo": { "enum": ["etag", null] },
+        "demo": { "enum": ["etag", "retry", null] },
         "primitive": { "type": "string" },
         "result": { "type": "string" },
         "language": { "enum": ["ts", "sh"] },
         "code": { "type": "string" }
       }
     },
-    "upgrade": { "type": ["string", "null"] }
+    "migrations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pr", "summary"],
+        "properties": {
+          "pr": { "type": "integer" },
+          "summary": { "type": "string" }
+        }
+      }
+    }
   }
 }

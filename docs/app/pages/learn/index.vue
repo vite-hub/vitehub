@@ -32,8 +32,7 @@ const quickstartCount = computed(() => quickstarts.value.reduce((count, group) =
     <!-- Hero: what you build, and one way to start. -->
     <section class="vh-learn-hero" aria-labelledby="learn-title">
       <div class="vh-learn-hero-copy">
-        <p class="text-sm font-medium text-muted">Learn</p>
-        <h1 id="learn-title" class="mt-3 text-balance text-4xl font-semibold tracking-tight text-highlighted sm:text-5xl">
+        <h1 id="learn-title" class="text-balance text-4xl font-semibold tracking-tight text-highlighted sm:text-5xl">
           Build your first ViteHub app in the browser
         </h1>
         <p class="mt-5 max-w-xl text-pretty text-lg leading-8 text-muted">
@@ -57,7 +56,6 @@ const quickstartCount = computed(() => quickstarts.value.reduce((count, group) =
     <section class="vh-learn-section" aria-labelledby="learn-browser">
       <header class="vh-learn-section-header">
         <h2 id="learn-browser" class="vh-learn-h2">Start in your browser</h2>
-        <p class="vh-learn-lead">Each lesson runs beside an editor and a live preview. Check every step before you go on.</p>
       </header>
       <UPageGrid as="ol">
         <UPageCard
@@ -82,7 +80,6 @@ const quickstartCount = computed(() => quickstarts.value.reduce((count, group) =
     <section v-if="catalog.projects.length" class="vh-learn-section" aria-labelledby="learn-projects">
       <header class="vh-learn-section-header">
         <h2 id="learn-projects" class="vh-learn-h2">Build a full app</h2>
-        <p class="vh-learn-lead">A complete project on your machine. Each step adds a feature and shows how to check it.</p>
       </header>
       <div class="grid gap-3">
         <UPageCard
@@ -106,7 +103,6 @@ const quickstartCount = computed(() => quickstarts.value.reduce((count, group) =
     <section v-if="examples.length" class="vh-learn-section" aria-labelledby="learn-playground">
       <header class="vh-learn-section-header">
         <h2 id="learn-playground" class="vh-learn-h2">Try a primitive in the playground</h2>
-        <p class="vh-learn-lead">Open a small app that uses one primitive, change the code, and see the result. No lesson, no setup.</p>
       </header>
       <UPageGrid as="ul">
         <UPageCard
@@ -122,11 +118,8 @@ const quickstartCount = computed(() => quickstarts.value.reduce((count, group) =
 
     <!-- Quickstarts from the docs, by primitive. -->
     <section class="vh-learn-section" aria-labelledby="learn-quickstarts">
-      <header class="vh-learn-section-header sm:flex sm:items-end sm:justify-between sm:gap-6">
-        <div>
-          <h2 id="learn-quickstarts" class="vh-learn-h2">Add one primitive to your app</h2>
-          <p class="vh-learn-lead">Short quickstarts from the docs. Each one adds a single primitive to an app you already have.</p>
-        </div>
+      <header class="vh-learn-section-header sm:flex sm:items-center sm:justify-between sm:gap-6">
+        <h2 id="learn-quickstarts" class="vh-learn-h2">Add one primitive to your app</h2>
         <UInput v-model="search" icon="i-lucide-search" placeholder="Search quickstarts" aria-label="Search quickstarts" class="mt-4 w-full sm:mt-0 sm:w-64" />
       </header>
       <p class="sr-only" role="status">{{ quickstartCount }} quickstarts match.</p>
@@ -214,11 +207,11 @@ const quickstartCount = computed(() => quickstarts.value.reduce((count, group) =
 }
 
 .vh-learn-section {
-  margin-top: 5rem;
+  margin-top: 4rem;
 }
 
 .vh-learn-section-header {
-  margin-bottom: 1.5rem;
+  margin-bottom: 1rem;
 }
 
 .vh-learn-h2 {
@@ -226,15 +219,6 @@ const quickstartCount = computed(() => quickstarts.value.reduce((count, group) =
   font-size: 1.375rem;
   font-weight: 600;
   text-wrap: balance;
-}
-
-.vh-learn-lead {
-  max-width: 42rem;
-  margin-top: 0.375rem;
-  color: var(--ui-text-muted);
-  font-size: 0.9375rem;
-  line-height: 1.6;
-  text-wrap: pretty;
 }
 
 .vh-learn-groups {
@@ -283,7 +267,7 @@ const quickstartCount = computed(() => quickstarts.value.reduce((count, group) =
   flex-wrap: wrap;
   align-items: center;
   gap: 1.25rem 2rem;
-  margin-top: 5rem;
+  margin-top: 4rem;
   border: 1px solid var(--ui-border);
   border-radius: calc(var(--ui-radius) * 2);
   background: var(--ui-bg-muted);

@@ -42,7 +42,7 @@ Boots a WebContainer, mounts the snapshot and the files, and resolves with a con
 
 ### `container.run(command, options?)`
 
-`command` is `"install"` (`npm install`), `"dev"`, `"build"` (the npm scripts of the app), or an array such as `["node", "scripts/seed.js"]`.
+`command` is `"install"` (`npm install`), `"pnpm-install"` (pnpm with a flat `node_modules`), `"dev"`, `"build"` (the npm scripts of the app), or an array such as `["node", "scripts/seed.js"]`.
 
 | Option | Type | Description |
 | --- | --- | --- |

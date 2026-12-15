@@ -58,7 +58,7 @@ describe("DocsMarkdown", () => {
     ["Keep {++this++}{>>Review note<<}.", "ccm-comment", false, true],
     ['::div{as="CardTitle"}\nTitle\n::', "ccr-title", true, false],
     ["```mermaid\ngraph TD; A-->B;\n```", 'class="cmm"', false, true],
-    ["::file-tree\n```text\nindex.ts\n```\n::", 'class="ci', true, true],
+    ["::file-tree\n```text\nindex.ts\n```\n::", "/icons/file.svg", true, true],
   ])("selects the first-render stylesheet links for %j", async (markdown, markup, base, extra) => {
     const manifest = comarkStylesheets()
     const useHead = vi.fn<(links: ReturnType<typeof comarkCssLinks>) => void>()
@@ -66,7 +66,7 @@ describe("DocsMarkdown", () => {
       useHead(comarkCssLinks("/", manifest, comarkCssTiers(nodes.value, overrides.value, blocks)))
     }
     const parseWithFileIcons = createDocsParser({ comarkUi: { fileTree: { iconResolver: {
-      resolve: async names => new Map([...names].map(name => [name, { name, src: "/icons/file.svg", ratio: 1, mask: true }])),
+      resolve: async names => new Map([...names].map(name => [name, { name, image: "/icons/file.svg", ratio: 1, mask: true }])),
     } } } })
     const document = await parseWithFileIcons(markdown)
     const html = await renderToString(vue.createSSRApp(renderer({}, {}, lazyBlocks, useStyles), { document }))

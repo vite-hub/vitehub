@@ -16,7 +16,6 @@ catalog:
   ai-harnesses: https://pkg.pr.new/onmax/ai-harnesses/ai-harnesses@c3d671f
   forges: 0.4.1
   proper-lockfile: 4.1.2
-  comark-chat: 0.15.4
   vite-doctor: 0.3.3
   whoasks: 0.1.0
   wrangler: 4.173.1
@@ -261,11 +260,9 @@ catalogs:
     tinyglobby: ^0.2.17
 
 overrides:
-  # The comark-ui build of https://github.com/onmax/comark-ui/pull/557 (comark-ui/vue/plugins). It lives here and not in
-  # the catalog, so no published manifest carries a pkg.pr.new URL.
-  # Remove when comark-ui releases the pull request. Then set the catalog ranges to that release.
-  comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@e915dbb
-  comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@e915dbb
+  # Keep the preview out of published manifests until https://github.com/onmax/comark-ui/pull/564 ships.
+  comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@b56fef2
+  comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@b56fef2
   # micromark 4.0.3 parses block quotes and nested lists in quadratic time.
   # Remove when micromark releases a fix (https://github.com/micromark/micromark/issues/246).
   "mdast-util-from-markdown>micromark": 4.0.2
@@ -367,4 +364,3 @@ minimumReleaseAgeExclude:
   - wrangler@4.173.1
   - "@nuxt/ui@4.13.2"
   - nuxt-schema-org@7.2.0
-  - comark-chat@0.15.4

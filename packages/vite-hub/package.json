@@ -42,6 +42,7 @@
     "./dist/ui/styles/chat.css",
     "./dist/ui/styles/comments.css",
     "./dist/ui/styles/core.css",
+    "./dist/ui/styles/primitive-rail.css",
     "./dist/ui/styles/review.css",
     "./dist/ui/styles/workspace.css"
   ],
@@ -981,6 +982,11 @@
       "import": "./dist/ui/playground.js",
       "default": "./dist/ui/playground.js"
     },
+    "./ui/primitive-rail": {
+      "types": "./dist/ui/primitive-rail.d.ts",
+      "import": "./dist/ui/primitive-rail.js",
+      "default": "./dist/ui/primitive-rail.js"
+    },
     "./ui/workspace": {
       "types": "./dist/ui/workspace.d.ts",
       "import": "./dist/ui/workspace.js",
@@ -1084,6 +1090,7 @@
     "./ui/styles/chat.css": "./dist/ui/styles/chat.css",
     "./ui/styles/comments.css": "./dist/ui/styles/comments.css",
     "./ui/styles/core.css": "./dist/ui/styles/core.css",
+    "./ui/styles/primitive-rail.css": "./dist/ui/styles/primitive-rail.css",
     "./ui/styles/review.css": "./dist/ui/styles/review.css",
     "./ui/styles/workspace.css": "./dist/ui/styles/workspace.css",
     "./tsconfig": "./tsconfig.json",
@@ -1154,7 +1161,7 @@
     }
   },
   "scripts": {
-    "build": "vp pack",
+    "build": "vp pack && vp build --config console.account.vite.config.ts --mode console-local",
     "build:console-account": "vp build --config console.account.vite.config.ts",
     "dev": "vp pack --watch",
     "typecheck": "vp run --cache -t vite-hub#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.dev.json -p ./tsconfig.console.json",

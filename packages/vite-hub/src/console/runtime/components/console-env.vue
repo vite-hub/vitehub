@@ -57,6 +57,11 @@ const { q: search, source, variable } = useConsoleQuery({
   variable: querySelection(),
 });
 const attentionOnly = ref(false);
+function clearFilters(): void {
+  search.value = "";
+  source.value = "all";
+  attentionOnly.value = false;
+}
 const undisclosed = shallowRef<ServerEnvDescriptionEntry>();
 const selected = computed({
   get: () => undisclosed.value ?? (variable.value ? entries.value.find((entry) => entry.path === variable.value) : undefined),
@@ -247,7 +252,6 @@ onBeforeUnmount(() => request?.abort());
           v-else-if="!entries.length"
           icon="i-vitehub-env"
           title="No Server Env declared"
-          description="Each value that the server reads shows here with its status."
           :prompt="consoleEmptyPrompt('env')"
           fix="Declare a value under `env.server` in the ViteHub config, such as `vite.config.ts` or `nuxt.config.ts`."
           :docs="consoleEmptyDocs('env')"
@@ -257,8 +261,8 @@ onBeforeUnmount(() => request?.abort());
           variant="naked"
           class="my-auto"
           icon="i-lucide-search"
-          title="No matching variables"
-          :description="attentionOnly && !search.trim() ? 'No values match the filters.' : `No variables match “${search.trim() || source}”.`"
+          :title="search.trim() ? `No variables match “${search.trim()}”` : 'No variables match these filters'"
+          :actions="[{ label: 'Clear filters', variant: 'ghost', onClick: clearFilters }]"
          />
         <main v-else class="vitehub-console-page grid gap-6">
           <ConsoleAlert v-if="fix" role="alert" color="error" variant="subtle" icon="i-lucide-circle-alert" :title="fix.title" description-class="mt-2 grid gap-2 text-default">

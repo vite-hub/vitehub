@@ -11,6 +11,5 @@ export type * from "./types.ts"
 
 /** Creates a response compressor and ETag validator backed by `node:zlib`. */
 export function createCompressor(options: CompressorOptions = {}): Compressor {
-  const internal = createCompressorInternal(createZlibCodecs(), options)
-  return { respond: (request, response) => internal.respond(request, response) }
+  return createCompressorInternal(createZlibCodecs(), options)
 }

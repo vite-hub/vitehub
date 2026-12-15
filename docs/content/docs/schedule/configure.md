@@ -56,6 +56,7 @@ export default defineConfig({
 | `providerOutput` | `ScheduleOptions['providerOutput']` | `auto` | Controls generated provider cron output for the build's host. Values: `auto`, `standalone`, `nitro`, `false`. |
 | `projectRoot` | `string` | ViteHub project root | Resolves discovered schedule files and generated registry output from a custom project root. |
 | `retention` | `Duration` | `"30 days"` | How long the Process Runtime keeps a run in KV after a newer run of the same Schedule replaces it. The newest run of each Schedule stays. Must not be shorter than `runtime.catchUp`. See [Keep run history for a limited time](#keep-run-history-for-a-limited-time). |
+| `timers` | `boolean` | `true` | Set to `false` on a host that only runs cron jobs. ViteHub skips Definitions without a cron and omits the timer Workflow. |
 | `runtime` | `ScheduleProcessRuntimeOptions` | `{ driver: 'process' }` on the `node` host when `providerOutput` is `auto`. None on other hosts. | Installs the generated Nitro Process Runtime. Set it on Node to change its options. Accepts `driver: 'process'`, plus optional `prefix` (default `vitehub:schedule`), `interval` (default `"1m"`), `concurrency` (default `1`), `catchUp` (default `"1h"`), and `leaseTtl` (default `"1m"`). The three durations are strings, such as `"30s"`. A bare number fails with `RUNTIME_DURATION_INVALID`. |
 
 Use `createScheduleNitroConfig()` when your Nitro integration merges config and needs Schedule's provider output in Nitro form.

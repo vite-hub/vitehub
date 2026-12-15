@@ -213,8 +213,8 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ access }: { access: unknown }) => `[vitehub] defineContent({ access }) must be "public" when it is set, received ${JSON.stringify(access)}.`,
     },
     CONTENT_AUTHORIZE_INVALID: {
-      fix: "Set `defineContent({ authorize })` to a function that gets `{ user, action }` and returns true to allow.",
-      why: () => "[vitehub] defineContent({ authorize }) must be a function.",
+      fix: "Set `defineContent({ authorize })` to `\"console\"` or a function that gets `{ user, action }` and returns true to allow.",
+      why: () => "[vitehub] defineContent({ authorize }) must be \"console\" or a function.",
     },
     CONTENT_CACHE_KEY_UNKNOWN: {
       why: ({ key }: { key: string }) => `Unknown content cache key ${JSON.stringify(key)}.`,

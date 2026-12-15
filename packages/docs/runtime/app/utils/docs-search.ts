@@ -4,8 +4,8 @@ import type { DocsSearchSection } from "@vite-hub/docs"
 
 export type DocsSearch = ReturnType<typeof createDocsSearch>
 
-let loading: Promise<DocsSearch> | undefined
-let loadingUrl: string | undefined
+type SearchRequest = Promise<DocsSearch | undefined>
+let cached: { url: string, request: SearchRequest } | undefined
 
 export function savesDocsData(): boolean {
   if (typeof navigator === "undefined") return false
@@ -13,24 +13,18 @@ export function savesDocsData(): boolean {
   return connection?.saveData === true
 }
 
-export function loadDocsSearch(appBase: string): Promise<DocsSearch> {
+export function loadDocsSearch(appBase: string): SearchRequest {
   const url = docsAppPath("/api/_docs/search.json", appBase)
-  if (!import.meta.dev && loading && loadingUrl === url) return loading
-  const request = $fetch<DocsSearchSection[]>(url).then(createDocsSearch)
-  if (import.meta.dev) return request
-  loadingUrl = url
-  const pending = request.catch((error: unknown) => {
-    if (loading === pending) {
-      loading = undefined
-      loadingUrl = undefined
-    }
-    throw error
+  if (cached?.url === url) return cached.request
+  const request = $fetch<DocsSearchSection[]>(url).then(createDocsSearch).catch(() => {
+    if (cached?.request === request) cached = undefined
+    return undefined
   })
-  loading = pending
-  return pending
+  if (!import.meta.dev) cached = { url, request }
+  return request
 }
 
 export function prefetchDocsSearch(appBase: string): void {
   if (import.meta.dev || savesDocsData()) return
-  void loadDocsSearch(appBase).catch(() => undefined)
+  void loadDocsSearch(appBase)
 }
