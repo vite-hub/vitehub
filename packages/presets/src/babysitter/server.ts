@@ -3235,6 +3235,14 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             schedulerEvent("babysitter.placement.waiting", { ...owner, reason: "placement-capacity", retryAt: wait.retryAt });
             return;
           }
+          if (isAbortError(error)) schedulerEvent("babysitter.owner.cancelled", {
+            reason: "pull-request-state-changed-or-aborted",
+            cause: (error instanceof Error ? error.message : String(error)).slice(0, 200),
+            repair_pushed: !!pushedHead,
+            ...(pushedHead ? { pushed_head: pushedHead } : {}),
+            ...evidenceChanges ? { evidence_changes: evidenceChanges } : {},
+            ...owner,
+          });
           if (pushedHead && (await pullRequestInbox.get(repository, number))?.status !== "terminal") {
             outcome = "waiting";
             await parkOnPushedHead(inboxClaim, error instanceof Error ? error.message : String(error), pushedHead, [...verifiedPushHeads], passResult?.wait, reviewDrivenPush());
@@ -3250,12 +3258,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               retry: !pushSucceeded,
               terminal: (await pullRequestInbox.get(repository, number))?.status === "terminal",
               ...modelDispatched && !pushSucceeded && !providerLimited ? { progress: { kind: "no-progress" as const } } : {},
-            });
-            schedulerEvent("babysitter.owner.cancelled", {
-              reason: "pull-request-state-changed-or-aborted",
-              cause: (error instanceof Error ? error.message : String(error)).slice(0, 200),
-              ...evidenceChanges ? { evidence_changes: evidenceChanges } : {},
-              ...owner,
             });
           } else if (error instanceof RateLimitedError) {
             outcome = "deferred";
@@ -3318,6 +3320,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             schedulerEvent("babysitter.owner.finished", {
               durationMs: Date.now() - startedAt,
               outcome,
+              ...(pushedHead ? { pushed_head: pushedHead } : {}),
               ...(modelDispatched && workspaceRun.model ? { model: workspaceRun.model } : {}),
               ...(workspaceRun.reason ? { workspace: workspaceRun.reason === "warm" ? "warm" : "reset", workspace_reason: workspaceRun.reason, workspace_ms: workspaceRun.durationMs } : {}),
               ...(workspaceRun.session ? { resumed: workspaceRun.session.resume, session_reason: workspaceRun.session.reason } : {}),

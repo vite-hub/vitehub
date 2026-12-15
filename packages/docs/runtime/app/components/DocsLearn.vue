@@ -172,7 +172,7 @@ const guideComponents = { pre: DocsLearnCodePre, DocsLearnFile }
 
       <template #intro>
         <h1 class="text-balance text-3xl font-semibold text-highlighted">{{ response.page.sourceTitle }}</h1>
-        <p v-if="response.page.description" class="mt-3 text-muted">{{ response.page.description }}</p>
+        <p v-if="response.page.tagline" class="mt-3 text-muted">{{ response.page.tagline }}</p>
       </template>
 
       <!-- Without the workspace, such as on a phone, the page is the whole lesson. -->
@@ -200,11 +200,16 @@ const guideComponents = { pre: DocsLearnCodePre, DocsLearnFile }
   min-height: 0;
 }
 
+.vh-docs-workspace :deep(.vh-workspace:has(.vh-workspace-gate)) {
+  flex: 1 0 auto;
+  height: auto;
+}
+
 .vh-docs-workspace :deep(.vh-workspace-gate-content) {
   width: 100%;
   max-width: calc(65ch + 2rem);
   margin-inline: auto;
-  padding: 2.5rem 1rem 4rem;
+  padding: 1.5rem 1rem 4rem;
 }
 
 .vh-docs-learn-bar {
