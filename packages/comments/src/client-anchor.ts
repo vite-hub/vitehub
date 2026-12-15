@@ -73,7 +73,8 @@ function selectorForRoot(root: Element): string {
 }
 
 function lookup(root: ParentNode, selector: string): Element[] {
-  if (root.nodeType === 1 && (selector === ":scope" || selector === selectorForRoot(root as Element))) return [root as Element]
+  const element = elementOfNode(root)
+  if (element && (selector === ":scope" || selector === selectorForRoot(element))) return [element]
   try {
     return [...root.querySelectorAll(selector)]
   } catch {
