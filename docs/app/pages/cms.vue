@@ -4,7 +4,7 @@ import { CopyButton } from "@vite-hub/ui";
 definePageMeta({ header: false });
 
 const title = "ViteHub CMS for Vite and Nuxt";
-const description = "Try editing a post in ViteHub CMS. Preview a draft and publish it without rebuilding your site.";
+const description = "Try editing a page in ViteHub CMS. Preview a draft and publish it without rebuilding your site.";
 useSeoMeta({ title, description, ogTitle: title, ogDescription: description, ogImage: "https://vitehub.dev/images/cms/coast.webp" });
 
 const command = "npx create-vitehub --features content";
@@ -19,7 +19,7 @@ const hosts = [
   { name: "Node.js", icon: "i-simple-icons-nodedotjs" },
 ];
 const problems = [
-  { scene: "ticket", title: "A ticket for every edit", text: "The store closes early, but only a developer can change the hours." },
+  { scene: "clipboard", title: "Manual edits only", text: "In some CMSs, agents cannot write drafts directly, so you paste suggestions by hand." },
   { scene: "preview", title: "Previews you can't trust", text: "Headlines fit in the editor, then cover the image on your site." },
   { scene: "feedback", title: "Feedback in three places", text: "Comments land in chat, email and docs instead of on the page." },
   { scene: "delay", title: "A queue to go live", text: "Even a typo fix waits for the whole site to rebuild." },
@@ -40,7 +40,7 @@ const problems = [
     </header>
     <div class="mx-auto px-4 pt-8 text-center sm:pt-12 lg:pt-16 lg:pb-20">
       <h1 class="headline text-balance">
-        Edit a post. See it live.
+        Edit a page. See it live.
       </h1>
       <p class="mx-auto mt-4 max-w-xl text-sm text-balance sm:text-base">
         A free, open-source CMS for <span class="whitespace-nowrap"><UIcon name="i-simple-icons-vite" /> Vite</span>
@@ -74,7 +74,7 @@ const problems = [
           Why does a small edit need a developer?
         </h2>
         <p class="mx-auto mt-5 max-w-xl text-center text-lg text-balance">
-          When the words live in code, even a one-line change can take a writer, a reviewer and a release.
+          ViteHub CMS lets writers and agents save drafts, review edits, and publish without a rebuild.
         </p>
         <div class="mt-14 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
           <div v-for="problem in problems" :key="problem.title">

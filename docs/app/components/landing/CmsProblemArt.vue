@@ -12,13 +12,12 @@ defineProps<{ scene: string }>();
     <g :fill="`url(#hatch-${scene})`" stroke="none">
       <path d="M10 80q48-7 125-2l-8 4-64 4-51-2z" />
     </g>
-    <g v-if="scene === 'ticket'" transform="rotate(-12 74 47)">
-      <path fill="currentColor" d="M12 25h119v17a9 9 0 0 0 0 18v15H12V60a9 9 0 0 0 0-18Z" />
-      <path fill="var(--ui-bg)" d="M9 21h119v17a9 9 0 0 0 0 18v15H9V56a9 9 0 0 0 0-18Z" />
-      <path d="M95 21v50" stroke-dasharray="3 4" />
-      <path d="M31 33h22m-22 8h51m-51 6h37m-37 12h51" />
-      <circle cx="110" cy="46" r="9" fill="var(--ui-error)" stroke="none" />
-      <path d="M110 41v6l4 2" stroke="var(--ui-bg)" />
+    <g v-if="scene === 'clipboard'" transform="rotate(-9 74 47)">
+      <rect x="44" y="12" width="62" height="70" rx="5" fill="currentColor" />
+      <rect x="40" y="9" width="62" height="70" rx="5" fill="var(--ui-bg)" />
+      <rect x="55" y="4" width="32" height="12" rx="4" fill="var(--ui-bg)" />
+      <path d="M51 30h39M51 39h32M51 48h39M51 57h18" />
+      <path d="M82 42v32l8-8 6 12 7-4-7-12h11Z" fill="var(--ui-error)" />
     </g>
     <g v-else-if="scene === 'preview'">
       <rect x="10" y="12" width="103" height="63" rx="5" fill="var(--ui-bg)" />
