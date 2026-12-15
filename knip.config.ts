@@ -129,7 +129,7 @@ const packageOverrides: Record<string, WorkspaceProjectConfig> = {
   comments: { ignoreDependencies: ["@vite-hub/ui"] },
   compress: { ignoreDependencies: ["nitro"] },
   console: {
-    entry: viteHubAppEntries,
+    entry: [...viteHubAppEntries, "scripts/build-upgrade-check.mjs", "scripts/upgrade.mjs", "src/upgrade-check.ts"],
     vite: false,
   },
   docs: {
