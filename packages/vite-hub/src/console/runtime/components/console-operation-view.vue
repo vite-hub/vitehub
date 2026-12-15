@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/vue/button";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import type { ConsoleContributedSection, ConsoleOperationAction, ConsoleOperationView } from "../definitions";
-import { Status } from "@vite-hub/ui";
+import { CopyButton, Status } from "@vite-hub/ui";
 
 import { useViewerTrust } from "../client/plugin-view";
 import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationLink, operationSecondary, operationStatus, operationSwitchCall, operationTime, operationValue } from "../client/operation-view";
@@ -21,6 +21,7 @@ import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
+import ConsolePopover from "./console-popover.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
@@ -106,7 +107,7 @@ async function flip(item: Record<string, unknown>, column: ConsoleOperationView[
 const acting = ref(new Set<string>());
 const asking = ref<{ action: ConsoleOperationAction, item: Record<string, unknown> }>();
 const askOpen = computed({ get: () => Boolean(asking.value), set: (open) => { if (!open) asking.value = undefined; } });
-const hasActions = computed(() => Boolean(view.value.actions?.length));
+const hasActions = computed(() => Boolean(view.value.actions?.length || view.value.actionCommand));
 const inlineFilter = computed(() => hasActions.value && !filters.value.length);
 
 function ask(item: Record<string, unknown>, action: ConsoleOperationAction): void {
@@ -164,6 +165,11 @@ function selectRow(id: string): void {
 const threadPages = computed(() => detail.value?.kind === "comment-thread"
   ? items.value.flatMap(item => operationValue(item, "subject.kind") === "page" ? [String(operationValue(item, "subject.id"))] : [])
   : []);
+
+function actionCommand(item: unknown): string {
+  const path = view.value.actionCommand;
+  return path ? String(operationValue(item, path) ?? "") : "";
+}
 
 function itemLink(item: unknown): string | undefined {
   const href = operationLink(item, view.value);
@@ -286,7 +292,7 @@ onBeforeUnmount(() => controller?.abort());
                       hasActions ? 'align-middle wrap-anywhere @2xl:h-13 @max-2xl:p-0' : 'align-top break-words',
                       hasActions && {
                         '@max-2xl:order-1 @max-2xl:ml-auto': column.format === 'status',
-                        '@max-2xl:order-2 @max-2xl:w-full': column.format === 'excerpt',
+                        '@2xl:w-[30%] @2xl:max-w-0 @max-2xl:order-2 @max-2xl:w-full': column.format === 'excerpt',
                         '@max-2xl:order-3 @max-2xl:mt-1': column.format === 'datetime',
                       },
                       { 'whitespace-nowrap text-muted tabular-nums': column.format === 'datetime', 'whitespace-nowrap': column.format === 'status' },
@@ -309,13 +315,21 @@ onBeforeUnmount(() => controller?.abort());
                     >
                       <Status v-if="column.format === 'status' && operationStatus(item, column)" :tone="operationStatus(item, column)!.tone" :label="operationStatus(item, column)!.label" />
                       <span v-else-if="column.format === 'datetime' && operationTime(item, column)" class="relative"><ConsoleRelativeTime :value="operationTime(item, column)!" /></span>
-                      <span v-else-if="hasActions && column.format === 'excerpt'" class="block truncate @2xl:max-w-[30cqw]">{{ operationCell(item, column) }}</span>
+                      <span v-else-if="hasActions && column.format === 'excerpt'" class="block truncate">{{ operationCell(item, column) }}</span>
                       <template v-else>{{ operationCell(item, column) }}</template>
                     </component>
                     <span v-if="column.secondary" class="block text-xs text-muted empty:hidden">{{ operationSecondary(item, column) }}</span>
                   </td>
                   <td v-if="hasActions && !readOnly" class="space-x-1.5 px-2 py-1 text-right whitespace-nowrap @2xl:w-px @max-2xl:order-4 @max-2xl:mt-1 @max-2xl:ml-auto @max-2xl:p-0">
-                    <code v-if="view.actionHint && operationValue(item, view.actionHint)" class="text-xs text-muted">{{ operationValue(item, view.actionHint) }}</code>
+                    <ConsolePopover v-if="actionCommand(item)" align="end" content-class="flex max-w-(--available-width) items-center gap-2 p-3">
+                      <Button class="relative" data-variant="outline" data-size="xs" :aria-label="`CLI command for ${operationCell(item, view.columns[0]!)}`">
+                        <span data-slot="label">CLI command</span>
+                      </Button>
+                      <template #content>
+                        <code class="max-w-md text-xs whitespace-pre-wrap wrap-anywhere">{{ actionCommand(item) }}</code>
+                        <CopyButton :value="actionCommand(item)" size="xs" aria-label="Copy command" @error="toast.error('Select the command and copy it manually.')" />
+                      </template>
+                    </ConsolePopover>
                     <!-- Above the row button, so an action does not open the item. -->
                     <Button
                       v-for="action in operationActions(item, view)"

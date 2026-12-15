@@ -9,7 +9,7 @@ export const connectionsConsoleSection: ViteHubConsoleOperationSection = {
   id: "connections",
   label: "Connections",
   view: {
-    actionHint: "setupCommand",
+    actionCommand: "setupCommand",
     actions: [
       { input: { name: "name" }, label: "Connect", operation: "connections.connect", tab: true, when: { credential: oauth, status: ["disconnected", "revoked"] } },
       { input: { name: "name" }, label: "Reconnect", operation: "connections.connect", tab: true, when: { credential: oauth, status: ["connected", "reauth_required"] } },

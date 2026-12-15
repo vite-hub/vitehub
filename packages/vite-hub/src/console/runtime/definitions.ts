@@ -94,7 +94,7 @@ export interface ConsoleSpecDetail {
 
 /** Mirrors `ViteHubConsoleOperationView`. */
 export interface ConsoleOperationView {
-  actionHint?: string
+  actionCommand?: string
   actions?: readonly ConsoleOperationAction[]
   columns: readonly ConsoleOperationColumn[]
   detail?: { kind: "comment-thread" } | ConsoleSpecDetail
@@ -343,7 +343,7 @@ function parseConsoleOperationView(view: Record<string, unknown>, section: strin
       ? { pagination: { limit: pagination.limit, cursor: Object.fromEntries(cursorPaths) } }
       : {}),
     ...(filters.length ? { filters } : {}),
-    ...(text(view.actionHint) ? { actionHint: view.actionHint } : {}),
+    ...(text(view.actionCommand) ? { actionCommand: view.actionCommand } : {}),
     ...(actions.length ? { actions } : {}),
     ...(detail ? { detail } : {}),
     ...(text(link?.template) ? { link: { template: link.template, ...(text(link.label) ? { label: link.label } : {}), ...(text(when?.path) && text(when.equals) ? { when: { equals: when.equals, path: when.path } } : {}) } } : {}),

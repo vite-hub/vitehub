@@ -68,6 +68,13 @@ const credentialLabels = {
   oauth2: "OAuth 2.0",
 }
 
+function setupCommand(connection: ConnectionInspection): string {
+  const name = `'${connection.name.replaceAll("'", `'"'"'`)}'`
+  if (connection.credential === "chatgpt") return `vitehub connections connect ${name}`
+  const variable = connection.credential === "app-password" ? "$APP_PASSWORD" : "$KEY"
+  return `printf %s "${variable}" | vitehub connections set-key ${name}`
+}
+
 function item(connection: ConnectionInspection): ConnectionsConsoleItem {
   const { account: identity, credential, status } = connection
   const account = identity?.email?.trim() || (identity?.handle ? `@${identity.handle}` : identity?.id)
@@ -84,7 +91,7 @@ function item(connection: ConnectionInspection): ConnectionsConsoleItem {
     name: connection.name,
     provider: connection.provider,
     ...(connection.refreshedAt ? { refreshedAt: time(connection.refreshedAt) } : {}),
-    ...(needsSetup && credential !== "oauth2" ? { setupCommand: credential === "chatgpt" ? "vitehub connections connect" : "vitehub connections set-key" } : {}),
+    ...(needsSetup && credential !== "oauth2" ? { setupCommand: setupCommand(connection) } : {}),
     status,
   }
 }

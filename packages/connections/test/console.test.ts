@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 
 import { apiKey } from "../src/api-key.ts"
+import { bluesky } from "../src/bluesky.ts"
 import { chatgpt } from "../src/chatgpt.ts"
 import { connectionsConsoleSection } from "../src/console.ts"
 import { defineConnection } from "../src/definition.ts"
@@ -48,7 +49,7 @@ describe("Connections in the Console", () => {
     })
     const rows = await operation("connections.list")({}, consoleCall()) as Array<{ name: string }>
     expect(rows.find(row => row.name === "invalid")).toMatchObject({ credentialLabel: "Fallback API key", keyError: "CONNECTIONS_INVALID_PROVIDER", status: "disconnected" })
-    expect(rows.find(row => row.name === "unset")).toMatchObject({ credentialLabel: "API key", setupCommand: "vitehub connections set-key", status: "disconnected" })
+    expect(rows.find(row => row.name === "unset")).toMatchObject({ credentialLabel: "API key", setupCommand: `printf %s "$KEY" | vitehub connections set-key 'unset'`, status: "disconnected" })
     expect(rows.find(row => row.name === "unset")).not.toHaveProperty("keyError")
     expect(JSON.stringify(rows)).not.toContain(invalidKey)
     expect(connectionsConsoleSection.view.columns).toContainEqual(expect.objectContaining({ key: "status", secondary: "keyError" }))
@@ -57,13 +58,15 @@ describe("Connections in the Console", () => {
   it("directs only Connections without a Connect button to the CLI", async () => {
     setConnectionsRuntimeConfig({
       definitions: {
+        "team's $feed": defineConnection({ provider: bluesky({ handle: "alice.test" }) }),
         chat: defineConnection({ provider: chatgpt({ appName: "Example" }), access: { "agent:assistant": { read: true } } }),
         mail: mailConnection(),
       },
       store: createStore(),
     })
     const rows = await operation("connections.list")({}, consoleCall()) as Array<{ name: string }>
-    expect(rows.find(row => row.name === "chat")).toMatchObject({ credentialLabel: "ChatGPT", setupCommand: "vitehub connections connect" })
+    expect(rows.find(row => row.name === "chat")).toMatchObject({ credentialLabel: "ChatGPT", setupCommand: "vitehub connections connect 'chat'" })
+    expect(rows.find(row => row.name === "team's $feed")).toMatchObject({ setupCommand: `printf %s "$APP_PASSWORD" | vitehub connections set-key 'team'"'"'s $feed'` })
     expect(rows.find(row => row.name === "mail")).not.toHaveProperty("setupCommand")
   })
 

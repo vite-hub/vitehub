@@ -122,8 +122,8 @@ export interface ViteHubConsoleSpecDetail {
  * array of objects with an `id`. A failure of the operation, with its `fix`, shows where the list would be.
  */
 export interface ViteHubConsoleOperationView {
-  /** Dot path to a hint in the action cell, such as a CLI command for a row without a button. */
-  actionHint?: string
+  /** Dot path to a CLI command that the user can inspect and copy from the action cell. */
+  actionCommand?: string
   /** Buttons on each row. A user who may only read the section does not see them. */
   actions?: readonly ViteHubConsoleOperationAction[]
   columns: readonly ViteHubConsoleOperationColumn[]

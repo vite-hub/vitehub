@@ -217,7 +217,7 @@ describe("the Connections section", () => {
     expect(operationSecondary({ credentialLabel: "API key" }, account!)).toBe("API key")
     expect(operationSecondary({ status: "disconnected", keyError: "CONNECTIONS_INVALID_PROVIDER" }, status!)).toBe("CONNECTIONS_INVALID_PROVIDER")
     expect(operationSecondary({ status: "connected" }, status!)).toBe("")
-    expect(view.actionHint).toBe("setupCommand")
+    expect(view.actionCommand).toBe("setupCommand")
     expect(view.notice).toBe("")
   })
 })
