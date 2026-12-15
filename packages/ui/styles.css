@@ -1,13 +1,13 @@
 /* Pin the layer order, so utility classes on a part override its defaults below, and those override comark-chat's and Tailwind's base styles. */
 @layer theme, base, comark, components, utilities;
-/* comark-chat also adds these on mount; importing them keeps server-rendered messages from shifting. */
-@import "comark-chat/style.css";
 /* xterm.js needs its own rules for the WorkspaceTerminal rows, cursor, and helper textarea. */
 @import "@xterm/xterm/css/xterm.css" layer(components);
 /* Share the theme's wrapper focus ring without requiring its palette or fonts. */
 @import "./theme-focus-ring.css";
 /* Comment pins, areas, and highlights. The ViteHub pill and Drop's page frame load the same file without a framework. */
 @import "./comment-marks.css" layer(components);
+/* comark-chat also adds these on mount; importing them keeps server-rendered messages from shifting. */
+@import "comark-ui/chat/style.css";
 /* The registry items. shadcn-vue installs the same files, and the build inlines them into dist/styles.css. */
 @import "./registry/status/status.css";
 @import "./registry/copy-button/copy-button.css";

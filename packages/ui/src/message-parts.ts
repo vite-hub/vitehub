@@ -1,2 +1,1 @@
-export { MessageParts as MessagePartsRenderer } from "comark-chat/vue";
-export type { Block, MessagePart, Step } from "comark-chat";
+export { MessageParts as MessagePartsRenderer, type Block, type MessagePart, type Step } from "comark-ui/chat/vue";
