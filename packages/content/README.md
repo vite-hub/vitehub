@@ -331,6 +331,8 @@ Content leaves Vue to the UI package. Nuxt UI supplies the application's theme t
 
 ## Document collections
 
+With the Blob + Database store, `defineContent({ collections, seed })` starts a new site with published documents. Map each collection path to file text, for example `{ "posts/first.md": "---\ntitle: First\n---\nHello" }`. The first use validates and commits all files together only when neither a draft nor a published revision exists. Restarts keep edits and deletions. See [Start with published documents](https://vitehub.dev/docs/content/configure#start-with-published-documents).
+
 `collections` stores Markdown documents in a Workspace with retained history, such as the Blob + Database Store. Import `documents()` and `optional()` from `@vite-hub/content/collections` and install `@vite-hub/workspace`; `@vite-hub/content` alone does not install Workspace or Database. `fields` is a record of Standard Schema validators, one per frontmatter field, so validators from different libraries mix. Wrap a validator without `.optional()` in `optional()`. `@vite-hub/content` exports `image()` and `file()` from Blob, `seo()`, `reference()`, `markdown()`, `color()`, and `optional()`.
 
 `reference("authors")` stores a document id as a string, and `reference("posts", { many: true })` a list of ids; reads return the ids. An unknown collection fails with `CONTENT_REFERENCE_COLLECTION_UNKNOWN`. A missing target is a warning, not a field issue: `content.missingReferences()` and `vitehub content status` list it. `content.references(collection, id)` and `content.usedIn(collection, id)` read the links of one document; `usedIn` lists every collection that references the target, so its cost grows with them.

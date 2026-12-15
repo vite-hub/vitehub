@@ -266,7 +266,7 @@ async function retry(): Promise<void> {
         </ConsoleDashboardNavbar>
       </template>
       <template #body>
-        <main id="vitehub-account-main" tabindex="-1" class="vitehub-console-page outline-none">
+        <main id="vitehub-account-main" tabindex="-1" class="outline-none" :class="page === 'mcp-client' ? 'flex min-h-0 flex-1 flex-col' : 'vitehub-console-page'">
           <ConsoleAccountHome v-if="page === 'home'" :status="status" :checks="checks" />
           <component :is="ConsoleAccountTeam" v-else-if="page === 'team'" />
           <component :is="ConsoleAccountTeamSettings" v-else-if="page === 'team-settings'" />

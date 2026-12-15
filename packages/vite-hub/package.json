@@ -1285,6 +1285,7 @@
     "fast-check": "catalog:tooling",
     "fuse.js": "7.5.0",
     "happy-dom": "21.0.4",
+    "is-mcp-ok": "catalog:runtime",
     "miniflare": "4.20260730.0",
     "nitro": "catalog:unjs",
     "nuxt": "catalog:nuxt",

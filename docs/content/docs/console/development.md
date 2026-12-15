@@ -68,4 +68,4 @@ context.user = { id: 'local', name: 'You' }
 In development, unsigned operations that request a user get this local identity. Production builds never add it.
 
 > [!NOTE]
-> The Content editor still checks your [Content access policy](/docs/content/configure#access). For unsigned calls, the editor passes `user: null`. A policy of `authorize: 'console'` requires a signed Console member. The [Content CLI](/docs/content/cli#publish) skips this policy for unsigned calls to the local dev server.
+> The Content editor still checks your [Content access policy](/docs/content/configure#access). With `authorize: 'console'`, the local developer can edit and publish within the Content permissions that `console.authorize` grants. Agents do not inherit this access. A deployed app requires a signed Console member. The [Content CLI](/docs/content/cli#publish) skips this policy for unsigned calls to the local dev server.
