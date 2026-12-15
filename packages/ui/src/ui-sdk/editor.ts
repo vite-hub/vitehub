@@ -283,7 +283,6 @@ export type EditorSuggestionMenuItem = EditorItem & {
 };
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", usage: "search" });
-// Turkish and Azerbaijani search distinguish ASCII I from i.
 const canFoldAscii = collator.compare("I", "i") === 0;
 // eslint-disable-next-line no-control-regex
 const asciiOnly = /^[\x00-\x7F]*$/;
