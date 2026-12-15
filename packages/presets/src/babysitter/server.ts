@@ -2074,7 +2074,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         let dependencyRefreshes = 0;
         const hostInstall = () => presetOptions.install !== false && !placementLease?.sandbox;
         let modelWorkParked = false;
-        let modelDispatched = false;
+        let modelDispatch: "preparing" | "launched" | undefined;
         let providerLimited = false;
         let foldInto: number | undefined;
         const titleNeedsRepair = (title: unknown) => merge.mode === "direct" && merge.conventionalTitles === true
@@ -2110,7 +2110,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
          * budget is spent on them. A conflict, a person's feedback or a person's open thread still gets a pass.
          */
         const parkUnrelatedFailures = async () => {
-          if (modelDispatched || pushedHead || merge.mode !== "direct") return false;
+          if (modelDispatch || pushedHead || merge.mode !== "direct") return false;
           if (pullRequestInbox.isMainRepair(inboxClaim.snapshot.pr)) return false;
           const snapshot = inboxClaim.snapshot;
           if (conflicted(snapshot) || (snapshot.humanFeedbackGeneration ?? 0) > snapshot.handled) return false;
@@ -2136,7 +2136,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
          * gets a pass.
          */
         const parkSpentReviewPushBudget = async () => {
-          if (modelDispatched || pushedHead || reviewPushBudget === false || !reviewPushBudgetSpent(inboxClaim.snapshot, waitPolicy)) return false;
+          if (modelDispatch || pushedHead || reviewPushBudget === false || !reviewPushBudgetSpent(inboxClaim.snapshot, waitPolicy)) return false;
           const work = reviewPushBudgetWork(inboxClaim.snapshot, waitPolicy, await assessedFeedback(inboxClaim.snapshot));
           if (titleNeedsRepair(inboxClaim.snapshot.pr?.title)) work.push("pull-request-title");
           if (work.length) {
@@ -2164,7 +2164,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
          * A conflict or a person's feedback still gets a pass.
          */
         const parkClosedPushWindow = async () => {
-          if (modelDispatched || pushedHead || dailyPushBudget === false) return false;
+          if (modelDispatch || pushedHead || dailyPushBudget === false) return false;
           const snapshot = inboxClaim.snapshot;
           if (snapshot.pr?.mergeable === false || snapshot.pr?.mergeable_state === "dirty" || (snapshot.humanFeedbackGeneration ?? 0) > snapshot.handled) return false;
           if (await requiredCheckState(snapshot) !== "failed") return false;
@@ -2186,7 +2186,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
          * last 24 hours, until the oldest leaves the window. Exempt work still gets a pass.
          */
         const parkSpentDailyPassBudget = async (observed?: Snapshot) => {
-          if (modelDispatched || pushedHead || dailyPassBudget === false) return false;
+          if (modelDispatch || pushedHead || dailyPassBudget === false) return false;
           dailyPassExemptionUsed = undefined;
           const snapshot = observed ?? inboxClaim.snapshot;
           const now = Date.now();
@@ -3039,6 +3039,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                       : { command: context.command };
                     if (await parkBlockedModelWork()) throw new DOMException("Provider dispatch is waiting for admission.", "AbortError");
                     await assertLease();
+                    if (context.purpose !== "inspection") modelDispatch = "launched";
                     return launch;
                   } }),
                 },
@@ -3109,10 +3110,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 owner: `${repository}#${number}`, signal: abortSignal, ownerLimit, cap: modelConcurrency,
                 retries: providerRetries, retryDelayMs: providerRetryDelayMs, onRateLimit: () => { providerLimited = true; },
               }, async () => {
-                if (!modelDispatched && !placementLease?.sandbox) localPass.check();
+                if (!modelDispatch && !placementLease?.sandbox) localPass.check();
                 if (workerSettings.sandbox && await parkBlockedModelWork()) throw new DOMException("Provider dispatch is waiting for admission.", "AbortError");
                 try {
-                  while (!modelDispatched && dailyPassBudget !== false) {
+                  while (!modelDispatch && dailyPassBudget !== false) {
                     const observed = await assertLease();
                     if (await parkSpentDailyPassBudget(observed)) throw new DOMException("Provider dispatch is waiting for its daily pass budget.", "AbortError");
                     const exemption = dailyPassExemptionUsed === humanFeedbackExemption ? undefined : dailyPassExemptionUsed;
@@ -3123,9 +3124,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                     break;
                   }
                   await assertLease();
-                  if (checkRuns && !modelDispatched) await pullRequestInbox.reportRunning(inboxClaim);
-                  if (!modelDispatched && !placementLease?.sandbox) localPass.check();
-                  modelDispatched = true;
+                  if (checkRuns && !modelDispatch) await pullRequestInbox.reportRunning(inboxClaim);
+                  if (!modelDispatch && !placementLease?.sandbox) localPass.check();
+                  modelDispatch ??= workerSettings.sandbox ? "launched" : "preparing";
                   dispatching = true;
                   if (workerSettings.sandbox && !placementLease?.sandbox) startExecuting();
                   const [error, result] = await runAgent(
@@ -3148,7 +3149,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   if (executing) { executing = false; executingModelPasses--; }
                 }
               }).catch(async (error: unknown) => {
-                const deferred = !modelDispatched && isBabysitterPlacementCapacityError(error);
+                const deferred = modelDispatch !== "launched" && isBabysitterPlacementCapacityError(error);
                 if (recordedPass && (deferred || isProviderFailure(error) && pullRequestInbox.now() - recordedPass.at < providerFailureReleaseMs)
                   && await pullRequestInbox.releaseModelPass(inboxClaim, recordedPass.at, recordedPass.exemption)) {
                   schedulerEvent("babysitter.daily_pass_budget.released", { ...owner, head_sha: pullRequest.headRefOid, ...recordedPass.exemption ? { exemption: recordedPass.exemption } : {},
@@ -3269,7 +3270,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 : "Pass interrupted; current webhook state retained.",
               retry: !pushSucceeded,
               terminal: (await pullRequestInbox.get(repository, number))?.status === "terminal",
-              ...modelDispatched && !pushSucceeded && !providerLimited ? { progress: { kind: "no-progress" as const } } : {},
+              ...modelDispatch && !pushSucceeded && !providerLimited ? { progress: { kind: "no-progress" as const } } : {},
             });
           } else if (error instanceof RateLimitedError) {
             outcome = "deferred";
@@ -3333,7 +3334,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               durationMs: Date.now() - startedAt,
               outcome,
               ...(pushedHead ? { pushed_head: pushedHead } : {}),
-              ...(modelDispatched && workspaceRun.model ? { model: workspaceRun.model } : {}),
+              ...(modelDispatch && workspaceRun.model ? { model: workspaceRun.model } : {}),
               ...(workspaceRun.reason ? { workspace: workspaceRun.reason === "warm" ? "warm" : "reset", workspace_reason: workspaceRun.reason, workspace_ms: workspaceRun.durationMs } : {}),
               ...(workspaceRun.session ? { resumed: workspaceRun.session.resume, session_reason: workspaceRun.session.reason } : {}),
               ...owner,

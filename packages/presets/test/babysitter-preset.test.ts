@@ -5501,6 +5501,29 @@ describe("Babysitter preset runtime", () => {
     } finally { report.mockRestore(); await f.runtime.inbox.close(); }
   });
 
+  it("returns the reserved pass when webhook pressure starts in the first local install queue", async () => {
+    let paused = false;
+    const f = await fixture(false, false, { localPaused: () => paused, options: { install: { concurrency: 1 } } });
+    const install = vi.spyOn(githubInstalls, "installGitHubPullRequestWorkspace").mockImplementationOnce(async (_cwd, signal, _run, options) => {
+      const slots = options!.slots!;
+      const release = await slots.acquire(signal);
+      const queued = slots.acquire(signal);
+      paused = true;
+      release();
+      const free = await queued;
+      free();
+    });
+    try {
+      await f.reconcile();
+      expect(install).toHaveBeenCalledOnce();
+      expect(openSession).not.toHaveBeenCalled();
+      const pr = await f.runtime.inbox.get("acme/app", 12);
+      expect(pr).toMatchObject({ status: "waiting", lease: null, wait: { reasonCode: "placement-capacity" } });
+      expect(pr?.dailyPassBudget?.passes).toEqual([]);
+      expect(pr?.progressBudget?.count ?? 0).toBe(0);
+    } finally { install.mockRestore(); await f.runtime.inbox.close(); }
+  });
+
   it("keeps the original pass budget entry when webhook pressure starts during a provider retry", async () => {
     let paused = false;
     const f = await fixture(false, false, { localPaused: () => paused, providerRetryDelayMs: 1 });
