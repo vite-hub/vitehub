@@ -975,7 +975,9 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
             receipts.set(message.key, message.thread)
             host.upsert(message.thread)
           }
-          void reload()
+          void reload().then(() => {
+            if (message.type === "change" && stored.length) kick()
+          })
         }),
       ]
       void reload()

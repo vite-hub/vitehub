@@ -5747,6 +5747,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       expect(await withSync.vueImports()).toContainEqual({ from: "vite-hub/sync/vue", name: "useSync" })
       expect(await withSync.vueImports()).toContainEqual({ from: "vite-hub/sync/client", name: "clearSync" })
       expect(await withoutSync.vueImports()).not.toContainEqual({ from: "vite-hub/sync/vue", name: "useSync" })
+      expect(await withoutSync.vueImports()).toContainEqual({ from: "vite-hub/sync/vue", name: "useDelivery" })
       expect(withSync.nuxt.options.plugins).not.toContainEqual({
         src: resolve(root, ".vitehub/sync/nuxt-sign-out.mjs"),
         mode: "client",
