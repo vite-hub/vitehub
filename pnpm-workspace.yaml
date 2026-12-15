@@ -302,6 +302,8 @@ patchedDependencies:
   # On Cloudflare, the Worker runs first for prerendered pages, so Markdown negotiation works.
   # Remove when nuxt-agent-discovery releases https://github.com/benjamincanac/nuxt-agent-discovery/pull/65.
   nuxt-agent-discovery@0.9.0: patches/nuxt-agent-discovery@0.9.0.patch
+  # Detach extracted HTML strings in linkMap, avoid reading ctx.contents on non-HTML routes, and clear linkMap after prerender:done.
+  nuxt-link-checker@6.0.1: patches/nuxt-link-checker@6.0.1.patch
   # The Vercel node entry redefines `req.socket.remoteAddress` without `configurable`, so the second request on a
   # keep-alive socket throws "Cannot redefine property". Remove it when a Nitro release has
   # https://github.com/nitrojs/nitro/pull/5178.

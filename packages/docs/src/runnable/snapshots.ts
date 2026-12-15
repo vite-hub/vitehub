@@ -12,7 +12,7 @@ import { resolveDependencies, workspacePackageDirs } from "./build.ts"
 import type { RunnableTutorialSource, WorkspaceVersions } from "./build.ts"
 import { isRecord } from "@vite-hub/internal/object"
 
-const SNAPSHOT_CONCURRENCY = 3
+const SNAPSHOT_CONCURRENCY = 1
 
 function runSnapshotWorker(args: string[]): Promise<string> {
   return new Promise((resolvePromise, reject) => {
@@ -244,8 +244,8 @@ export async function buildTutorialSnapshots(input: {
   if (workspaceRoot && packed.length > 0) {
     const filters = packed.flatMap(name => ["--filter", `${name}...`])
     const vp = resolve(workspaceRoot, "node_modules/.bin/vp")
-    if (existsSync(vp)) run(vp, ["run", "--cache", ...filters, "build"], workspaceRoot)
-    else run("pnpm", ["--recursive", ...filters, "run", "--if-present", "build"], workspaceRoot)
+    if (existsSync(vp)) run(vp, ["run", "--cache", "--concurrency-limit", "1", ...filters, "build"], workspaceRoot)
+    else run("pnpm", ["--recursive", "--workspace-concurrency=1", ...filters, "run", "--if-present", "build"], workspaceRoot)
   }
   const tarballDir = resolve(workDir, "tarballs")
   await mkdir(tarballDir, { recursive: true })

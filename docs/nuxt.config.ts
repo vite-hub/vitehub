@@ -312,6 +312,7 @@ export default defineNuxtConfig({
   },
   compatibilityDate: "2026-05-30",
   experimental: {
+    parallelBuild: false,
     payloadExtraction: false,
     defaults: {
       nuxtLink: {

@@ -1580,4 +1580,12 @@ describe("docs Comments", () => {
     await callHook("nitro:config", nitro)
     expect(nitro.rollupConfig?.plugins?.some(plugin => plugin.name === "vite-hub:docs-optional-katex")).toBe(true)
   })
+
+  it("caps default prerender concurrency without overriding an explicit value", async () => {
+    const defaulted = await setupDocs({}) as Awaited<ReturnType<typeof setupDocs>> & { nitro?: { prerender?: { concurrency?: number } } }
+    expect(defaulted.nitro?.prerender?.concurrency).toBe(4)
+
+    const explicit = await setupDocs({}, "/", false, [], { nitro: { prerender: { concurrency: 2 } } }) as Awaited<ReturnType<typeof setupDocs>> & { nitro?: { prerender?: { concurrency?: number } } }
+    expect(explicit.nitro?.prerender?.concurrency).toBe(2)
+  })
 })
