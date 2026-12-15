@@ -136,6 +136,7 @@ test("the CMS demo keeps drafts and page comments with their post", async (t) =>
     const seed = new TextDecoder().decode(files["cms/server/seed.json"]);
     assert.doesNotMatch(seed, /Another draft|Could we change this heading|slipped past the lighthouse/);
     const posts = JSON.parse(seed);
+    for (const path of ["settings.json", "home.md", "pages/about.md"]) assert.equal(posts[path], original[path]);
     const islands = posts["posts/islands.md"];
     assert.equal(parse(islands.split(/^---$/m)[1]).title, "The seventh nest");
     assert.equal(text(islands), text(original["posts/islands.md"]));

@@ -1,6 +1,7 @@
 import { readZipFiles } from "@vite-hub/internal/playground";
 import { downloadZip } from "@vite-hub/ui/playground";
 import { parseDocument } from "yaml";
+import journal from "../../../../templates/nuxt/cms/server/seed.json";
 
 interface PublishedPost {
   slug: string;
@@ -14,7 +15,7 @@ export async function downloadJournal(posts: PublishedPost[]) {
   if (!response.ok) throw new Error("Could not load the CMS starter.");
   const archive = await readZipFiles(new Uint8Array(await response.arrayBuffer()));
   const files = Object.fromEntries(Object.entries(archive).map(([name, bytes]) => [name.replace(/^cms\//, ""), bytes]));
-  const seed: Record<string, string> = JSON.parse(new TextDecoder().decode(files["server/seed.json"]));
+  const seed: Record<string, string> = { ...journal };
 
   for (const { slug, title, text, cover } of posts) {
     const path = `posts/${slug}.md`;
