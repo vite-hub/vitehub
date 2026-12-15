@@ -2,7 +2,10 @@ import { fileURLToPath } from "node:url"
 
 import { configDefaults, defineConfig } from "vitest/config"
 
+import { keepConfigWorkerLimit } from "../../vitest.shared.ts"
+
 export default defineConfig({
+  plugins: [keepConfigWorkerLimit(1)],
   resolve: {
     alias: {
       "#vitehub-workspace-assets-registry": fileURLToPath(new URL("src/runtime/empty-assets-registry.ts", import.meta.url)),

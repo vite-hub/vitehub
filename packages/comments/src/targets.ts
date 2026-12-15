@@ -3,6 +3,25 @@
  * Keep the factory self-contained. A view can name itself with data-comment-id.
  * An unnamed image keeps a small key instead of its URL or inline data.
  */
+import type { AreaAnchor, ElementAnchor, ImageAnchor } from "./client-types.ts"
+
+/** Build an anchor from offsets already measured in thousandths, including areas drawn over images. */
+export function createBoxAnchor(input: {
+  selector: string
+  x: number
+  y: number
+  width?: number
+  height?: number
+  image?: boolean
+  imageKey?: string
+}): AreaAnchor | ElementAnchor | ImageAnchor {
+  const { selector, x, y, width, height, imageKey } = input
+  const area = width && height ? { width, height } : undefined
+  if (input.image || imageKey) return { kind: "image", selector, x, y, ...area, ...(imageKey ? { imageKey } : {}) }
+  return area ? { kind: "area", selector, x, y, ...area } : { kind: "element", selector, x, y }
+}
+
+/** Capture and resolve targets in the document that owns the annotated elements. */
 export function createCommentTargets() {
   const attributes = ["data-comment-id", "src", "srcset", "alt"]
   const keys = new WeakMap<Element, { src: string, srcset: string, alt: string, key: string }>()
@@ -165,6 +184,16 @@ export function createCommentTargets() {
     return null
   }
 
+  /** Remember the view under the first stroke even if it is replaced before the drawing is saved. */
+  function strokeTarget(surface: Element, anchor: Element | null, root?: Element, label = labelOf) {
+    if (!anchor || (anchor.localName !== "img" && !anchor.closest("[data-comment-id]"))) return
+    return { rect: surface.getBoundingClientRect(), selector: pathOf(anchor, root), imageKey: imageKey(anchor), label: label(anchor) }
+  }
+
+  function containsArea(box: DOMRect, left: number, top: number, right: number, bottom: number) {
+    return left >= box.left - 1 && top >= box.top - 1 && right <= box.right + 1 && bottom <= box.bottom + 1
+  }
+
   function areaTarget(left: number, top: number, right: number, bottom: number, accept: (element: Element) => boolean): Element {
     const under = document.elementsFromPoint((left + right) / 2, (top + bottom) / 2).filter(accept)
     const front = under[0]
@@ -174,7 +203,7 @@ export function createCommentTargets() {
       let min = Infinity
       for (const element of elements) {
         const box = element.getBoundingClientRect()
-        if (box.width < 1 || box.height < 1 || box.left > left + 1 || box.top > top + 1 || box.right < right - 1 || box.bottom < bottom - 1) continue
+        if (box.width < 1 || box.height < 1 || !containsArea(box, left, top, right, bottom)) continue
         if (box.width * box.height >= min) continue
         best = element
         min = box.width * box.height
@@ -195,7 +224,7 @@ export function createCommentTargets() {
     return shown
   }
 
-  return { areaTarget, attr, attributes, findTarget, imageKey, labelOf, matchesImage, pathOf, pinnedOf, query, scoped, segment, stableSelector, viewSelector }
+  return { areaTarget, attr, attributes, containsArea, strokeTarget, findTarget, imageKey, labelOf, matchesImage, pathOf, pinnedOf, query, scoped, segment, stableSelector, viewSelector }
 }
 
 export const targets = createCommentTargets()

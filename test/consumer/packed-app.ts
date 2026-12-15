@@ -356,6 +356,7 @@ export async function usePackedPeerManifests(appDir: string, specs: Record<strin
 export function workspaceConfig(specs: Record<string, string>, additionalOverrides: Record<string, string> = {}) {
   const overrides = Object.entries({
     ...specs,
+    "@babel/core@^7": "7.29.7",
     vue: "3.5.44",
     ...additionalOverrides,
   })
