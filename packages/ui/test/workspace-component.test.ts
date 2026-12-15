@@ -161,6 +161,41 @@ afterEach(() => {
 });
 
 describe("Workspace with webContainer()", () => {
+  it.each(["before", "after"])("keeps a local preview until both a source edit and boot, editing %s boot", async (when) => {
+    const { box, slot } = spy();
+    const initialPreview = defineComponent({
+      emits: ["state"],
+      setup: (_, { emit }) => () => h("button", { class: "local", onClick: () => emit("state", "Lisbon") }, "Local"),
+    });
+    fake.hold = true;
+    const runner = webContainer({ initialPreview: () => initialPreview, snapshot: () => kvSnapshot });
+    const wrapper = mount(Workspace, { global, props: { examples: [kv], runner }, slots: { "bar-lead": slot } });
+    await flushPromises();
+    await wrapper.get(".local").trigger("click");
+    const edit = () => box.context!.setFile(kv.open!, "changed");
+    if (when === "before") await edit();
+    else fake.open();
+    await flushPromises();
+    expect(wrapper.find(".local").exists()).toBe(true);
+    if (when === "after") await edit();
+    else fake.open();
+    await flushPromises();
+    expect(wrapper.find(".local").exists()).toBe(false);
+    expect(wrapper.getComponent({ name: "WorkspacePreview" }).props("initialState")).toBe("Lisbon");
+    wrapper.unmount();
+  });
+
+  it("opens shared source edits directly in the container", async () => {
+    const code = await encodePlaygroundLink({ template: kv.id, files: { ...files(kv), [kv.open!]: "shared" } }, files(kv));
+    history.replaceState(null, "", playgroundUrl("/play", code));
+    const runner = webContainer({ initialPreview: () => () => h("span", "Local"), snapshot: () => kvSnapshot });
+    const wrapper = mount(Workspace, { global, props: { examples: [kv], runner } });
+    await vi.waitFor(() => expect(fake.disk.get(kv.open!)).toBe("shared"));
+    expect(wrapper.text()).not.toContain("Local");
+    expect(wrapper.findComponent({ name: "WorkspacePreview" }).exists()).toBe(true);
+    wrapper.unmount();
+  });
+
   it("boots the first example on a desktop, tracks edits, and asks before it replaces them", async () => {
     const { box, slot } = spy();
     const wrapper = mount(Workspace, {

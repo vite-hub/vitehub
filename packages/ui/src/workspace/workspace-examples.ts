@@ -27,6 +27,11 @@ export interface WorkspaceExample {
   preview?: string;
 }
 
+export function changedFiles(base: Readonly<Record<string, string>>, files: Readonly<Record<string, string>>): string[] {
+  const paths = new Set([...Object.keys(base), ...Object.keys(files)]);
+  return [...paths].filter(path => base[path] !== files[path]).sort();
+}
+
 /** The examples by group, in the order of their first example. Examples without a group come first. */
 export function groupExamples<T extends WorkspaceExample>(examples: readonly T[]): { group?: string, examples: T[] }[] {
   const groups = new Map<string | undefined, T[]>([[undefined, []]]);

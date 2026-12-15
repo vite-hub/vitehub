@@ -12,13 +12,8 @@ function join(base: string, path: string) {
   }
 }
 
-/**
- * Runs first in every HTML page of the preview: pass it to `useWebContainer({ previewScript })`. The preview is
- * cross-origin, so the page around it cannot read its address or its history. This script sends the page address to
- * `WorkspacePreview` through a `MessagePort`, and goes Back, Forward, or reloads when the preview asks. A page that runs
- * in its own tab does nothing.
- */
-export const workspacePreviewScript = `(() => {
+export function previewScript(withState: boolean) {
+  return `(() => {
   if (window.top === window) return;
   const { port1: port, port2 } = new MessageChannel();
   const navigation = window.navigation;
@@ -38,14 +33,26 @@ export const workspacePreviewScript = `(() => {
   }
   addEventListener("popstate", report);
   addEventListener("hashchange", report);
+  const initial = ${withState} ? Promise.withResolvers() : undefined;
+  if (initial) window.vitehubPreviewState = initial.promise;
   port.onmessage = ({ data }) => {
-    if (data === "back") history.back();
+    if (data?.type === "initial") initial?.resolve(data.state);
+    else if (data === "back") history.back();
     else if (data === "forward") history.forward();
     else if (data === "reload") location.reload();
   };
-  window.top.postMessage({ type: "vitehub:preview" }, "*", [port2]);
+  window.top.postMessage({ type: "vitehub:preview", initial: !!initial }, "*", [port2]);
   report();
 })();`;
+}
+
+/**
+ * Runs first in every HTML page of the preview: pass it to `useWebContainer({ previewScript })`. The preview is
+ * cross-origin, so the page around it cannot read its address or its history. This script sends the page address to
+ * `WorkspacePreview` through a `MessagePort`, and goes Back, Forward, or reloads when the preview asks. A page that runs
+ * in its own tab does nothing.
+ */
+export const workspacePreviewScript = previewScript(false);
 
 interface PreviewLocation {
   path: string;
@@ -112,6 +119,7 @@ export const WorkspacePreview = defineComponent({
   props: {
     /** The preview URL, such as `workspace.previewUrl`. Unset until the dev server is ready. */
     url: { default: undefined, type: String },
+    initialState: { default: undefined, type: String },
     /** The path that the frame opens. Use `v-model:path`. */
     path: { default: "/", type: String },
     title: { default: "App preview", type: String },
@@ -129,6 +137,7 @@ export const WorkspacePreview = defineComponent({
 
     const live = shallowRef<PreviewLocation>();
     const port = shallowRef<MessagePort>();
+    let initialState = props.initialState;
     let appWindow: Window | undefined;
     const frame = ref<HTMLIFrameElement>();
     const current = computed(() => live.value?.path ?? props.path);
@@ -154,6 +163,11 @@ export const WorkspacePreview = defineComponent({
       port.value?.close();
       live.value = undefined;
       port.value = next;
+      if (Reflect.get(data, "initial")) {
+        const trusted = event.source === frame.value?.contentWindow && props.url && new URL(props.url).origin === event.origin;
+        next.postMessage({ type: "initial", state: trusted ? initialState : undefined });
+        if (trusted) initialState = undefined;
+      }
       next.onmessage = (message) => {
         const location = readLocation(message.data);
         if (port.value === next && location) live.value = location;

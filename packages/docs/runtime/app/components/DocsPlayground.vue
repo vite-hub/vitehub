@@ -17,6 +17,7 @@ const { page } = props.response
 const { appBase, site } = useDocsConfig()
 useDocsKitCss()
 
+const initialPreviews = new Map(Object.entries(props.data.initialPreviews ?? {}).map(([id, component]) => [id, defineAsyncComponent(component)]))
 const snapshots = new Map<string, WorkspaceSnapshot>()
 const snapshotOf = new Map<string, string>()
 const examples: WorkspaceExample[] = props.data.examples.map(({ snapshot: prebuilt, snapshotOf: key, ...example }) => {
@@ -32,7 +33,13 @@ const connect = props.data.connect?.length ? defineConnect(connectConfig) : unde
 const load = props.data.render
 const runner: WorkspaceRunner = load
   ? render(async (files, context) => (await load()).default(files, context))
-  : webContainer({ connect, env: props.data.env, port: props.data.port, snapshot: example => snapshots.get(snapshotOf.get(example.id) ?? "") })
+  : webContainer({
+      connect,
+      env: props.data.env,
+      port: props.data.port,
+      initialPreview: example => initialPreviews.get(example.id),
+      snapshot: example => snapshots.get(snapshotOf.get(example.id) ?? ""),
+    })
 const zipPrefix = site.name.toLowerCase().replace(/[^a-z\d]+/g, "-").replace(/^-|-$/g, "")
 const tabs = (props.data.tabs ?? []).map(tab => ({ value: tab.value, label: tab.label, component: defineAsyncComponent(async () => (await tab.component()).default) }))
 const tabItems = tabs.map(({ value, label }) => ({ value, label }))

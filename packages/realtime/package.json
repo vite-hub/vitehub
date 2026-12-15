@@ -119,6 +119,7 @@
     "@tiptap/extension-collaboration": "catalog:realtime",
     "@tiptap/y-tiptap": "catalog:realtime",
     "@vite-hub/auth": "workspace:*",
+    "@vite-hub/web-container": "workspace:*",
     "@vite-hub/workspace": "workspace:*",
     "h3": "catalog:unjs",
     "ioredis": "catalog:storage",

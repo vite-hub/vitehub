@@ -29,7 +29,7 @@ import { BrowserSupportNotice } from "./browser-support-notice.ts";
 import { WorkspaceBar } from "./workspace-bar.ts";
 import { WorkspaceEditor } from "./workspace-editor.ts";
 import { WorkspaceEditorHead } from "./workspace-editor-head.ts";
-import { type WorkspaceExample, WorkspaceExamples } from "./workspace-examples.ts";
+import { changedFiles, type WorkspaceExample, WorkspaceExamples } from "./workspace-examples.ts";
 import { provideWorkspaceFileOpener } from "./workspace-file-link.ts";
 import { WorkspaceFileTree } from "./workspace-file-tree.ts";
 import { WorkspaceGuide } from "./workspace-guide.ts";
@@ -173,11 +173,6 @@ export function useWorkspaceDevice(runner?: Pick<WorkspaceRunner, "supported">) 
 
 const statusTones = { busy: "warning", error: "error", ready: "success" } as const;
 
-function diff(base: Readonly<WorkspaceFiles>, files: Readonly<WorkspaceFiles>): string[] {
-  const paths = new Set([...Object.keys(base), ...Object.keys(files)]);
-  return [...paths].filter(path => base[path] !== files[path]).sort();
-}
-
 const filesOf = (example: WorkspaceExample): WorkspaceFiles => ({ ...example.files });
 
 function firstFile(example: WorkspaceExample, files: Readonly<WorkspaceFiles>): string {
@@ -234,7 +229,7 @@ const WorkspaceSession = defineComponent({
 
     const current = shallowRef(props.booted);
     const example = computed(() => config.examples.find(item => item.id === current.value.id) ?? current.value);
-    const edited = computed(() => diff(filesOf(example.value), run.files.value));
+    const edited = computed(() => changedFiles(filesOf(example.value), run.files.value));
     const local = computed(() => config.local && canRunLocally(run.files.value));
     const paths = computed(() => Object.keys(run.files.value).sort());
     const selected = ref(config.selected !== undefined && props.files[config.selected] !== undefined ? config.selected : firstFile(props.booted, props.files));

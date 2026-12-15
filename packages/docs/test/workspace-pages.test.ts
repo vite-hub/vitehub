@@ -121,6 +121,14 @@ describe("workspace pages", () => {
     ]).map(example => example.id)).toEqual(["hello"])
   })
 
+  it("loads an initial preview only on the client and only for configured examples", () => {
+    const data = { layout: "playground" as const, examples: [], port: 3000 }
+    const module = workspacePageModule(data, { initialPreviews: { notes: "/notes/App.vue" } })
+    expect(module).toContain("if (import.meta.client) data.initialPreviews = {")
+    expect(module).toContain(`"notes": () => import("/notes/App.vue")`)
+    expect(workspacePageModule(data)).not.toContain("initialPreviews")
+  })
+
   it("loads render and the tabs with dynamic imports", () => {
     const module = workspacePageModule({ layout: "playground", examples: [], port: 3000 }, { render: "/app/render.ts", tabs: [{ value: "messages", label: "Messages", file: "/app/Tab.vue" }] })
     expect(module).toContain(`data.render = () => import("/app/render.ts")`)

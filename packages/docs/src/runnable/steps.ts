@@ -97,7 +97,7 @@ export interface DocsWorkspaceTab {
 
 /** The workspace of a `playground` or `learn` page, as `#build/docs/workspaces.mjs` loads it by page path. */
 export type DocsWorkspaceData =
-  | (DocsPlaygroundData & { render?: () => Promise<{ default: DocsRenderFunction }>, tabs?: DocsWorkspaceTab[] })
+  | (DocsPlaygroundData & { initialPreviews?: Record<string, () => Promise<{ default: Component }>>, render?: () => Promise<{ default: DocsRenderFunction }>, tabs?: DocsWorkspaceTab[] })
   | DocsLearnData
 
 /** The files at the start of step `index` (from 0), or at its end with `solution`. Each step builds on the one before. */
