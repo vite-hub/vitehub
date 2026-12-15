@@ -113,6 +113,11 @@ const profile = computed<Array<ConsoleProperty & { field?: AuthConsoleField; kin
     ...props.description.fields.map((item) => ({ field: item, kind: "field" as const, label: item.label, value: authFieldValue(user.fields[item.key]) })),
   ];
 });
+const firstAdminBlocked = computed(() => {
+  if (!props.description.firstAdminRole) return;
+  if (detail.value?.user.banned) return "A banned user cannot be the first admin.";
+  if (!detail.value?.emailVerified) return "This user must verify their email first.";
+});
 const actions = computed(() => [
   {
     id: detail.value?.user.banned ? ("unban" as const) : ("ban" as const),
@@ -198,13 +203,14 @@ async function stopImpersonating() {
                 ><Button
                   data-variant="ghost"
                   data-size="xs"
-                  :disabled="!description.actions.setRole.enabled"
+                  :disabled="description.firstAdminRole ? Boolean(firstAdminBlocked) : !description.actions.setRole.enabled"
                   @click="act('setRole')"
                 >
-                  Change role
+                  {{ description.firstAdminRole ? "Appoint first admin" : "Change role" }}
                 </Button>
               </div>
-              <p v-if="description.actions.setRole.reason" class="mt-1 text-xs text-muted">{{ description.actions.setRole.reason }}</p>
+              <p v-if="firstAdminBlocked" class="mt-1 text-xs text-muted">{{ firstAdminBlocked }}</p>
+              <p v-else-if="!description.firstAdminRole && description.actions.setRole.reason" class="mt-1 text-xs text-muted">{{ description.actions.setRole.reason }}</p>
             </template>
             <template v-else-if="item.kind === 'status'">
               <!-- The same words and colors as the Status column of the user list. -->
@@ -383,6 +389,7 @@ async function stopImpersonating() {
       </div>
       <ConsoleAuthAction
         :action="action"
+        :first-admin-role="description.firstAdminRole"
         :id="actionId"
         :user-id="id"
         :field="field"

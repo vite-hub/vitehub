@@ -3,7 +3,7 @@ import { createSessionStore, expireCookie } from "better-auth/cookies"
 import { createInternalAdapter } from "better-auth/db"
 
 import { adminClaimHash, adminClaimVariable } from "./admin-claim-code.ts"
-import { adminRoleGrant, grantAdminRole } from "./admins.ts"
+import { adminRoleGrant, grantAdminRole, type AdminRoleGrant } from "./admins.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { authCloudflareEnv } from "./request.ts"
 import { getAuthRuntimeState } from "./runtime-state.ts"
@@ -43,6 +43,45 @@ async function claimUsed(storage: AuthContext["internalAdapter"], hash: string):
   return Boolean(await storage.findVerificationValue(claimIdentifier(hash)))
 }
 
+export function adminClaimUsed(context: AuthContext, key: string): Promise<boolean> {
+  return claimUsed(claimStorage(context), key)
+}
+
+/** Reserve one grant in the Auth database, including when sessions use secondary storage. */
+export async function claimAdminOnce(context: AuthContext, hash: string, userId: string, grant: AdminRoleGrant, receipt?: string): Promise<boolean> {
+  const storage = claimStorage(context)
+  const use = async () => {
+    if (await claimUsed(storage, hash)) return false
+    const identifier = claimIdentifier(hash)
+    const owner = receipt ?? crypto.randomUUID()
+    try {
+      const reserved = await storage.reserveVerificationValue({ identifier, value: owner, expiresAt: new Date("9999-12-31T00:00:00Z") })
+      if (!reserved) return false
+      if (!await grantAdminRole(context, userId, grant)) throw new APIError("INTERNAL_SERVER_ERROR", { message: "The admin role could not be granted. Try the claim code again." })
+      return true
+    }
+    catch (error) {
+      const user = await context.internalAdapter.findUserById(userId)
+      const role: unknown = user && Reflect.get(user, "role")
+      const granted = typeof role === "string" && role.split(",").some(name => name.trim() === grant.role)
+      if (!granted && (await storage.findVerificationValue(identifier))?.value === owner) {
+        await storage.deleteVerificationByIdentifier(identifier)
+      }
+      throw error
+    }
+  }
+  const queues = getAuthRuntimeState().adminClaimQueues ??= new Map()
+  const result = (queues.get(hash) ?? Promise.resolve(false)).then(use)
+  const settled = result.catch(() => false)
+  queues.set(hash, settled)
+  try {
+    return await result
+  }
+  finally {
+    if (queues.get(hash) === settled) queues.delete(hash)
+  }
+}
+
 /**
  * Gives the admin role to the signed-in user who sends the claim code. The code works once: the first use writes a
  * row to the `verification` table, and every later use fails. Better Auth's rate limit allows five tries a minute.
@@ -56,7 +95,7 @@ export function createAdminClaimPlugin(hash: string, plugins: readonly BetterAut
     endpoints: {
       vitehubAdminClaimStatus: createAuthEndpoint("/vitehub/admin-claim/status", { method: "GET", use: [sessionMiddleware] }, async (ctx) => {
         ctx.setHeader("cache-control", "no-store")
-        return ctx.json({ available: !await claimUsed(claimStorage(ctx.context), hash) })
+        return ctx.json({ available: !await adminClaimUsed(ctx.context, hash) })
       }),
       vitehubAdminClaim: createAuthEndpoint("/vitehub/admin-claim", { method: "POST", use: [sessionMiddleware] }, async (ctx) => {
         ctx.setHeader("cache-control", "no-store")
@@ -64,37 +103,7 @@ export function createAdminClaimPlugin(hash: string, plugins: readonly BetterAut
         const code: unknown = body !== null && typeof body === "object" ? Reflect.get(body, "code") : undefined
         if (typeof code !== "string" || await adminClaimHash(code) !== hash) throw new APIError("FORBIDDEN", { message: "The claim code is wrong." })
         const userId = ctx.context.session.user.id
-        const storage = claimStorage(ctx.context)
-        const use = async () => {
-          if (await claimUsed(storage, hash)) return false
-          const identifier = claimIdentifier(hash)
-          const owner = crypto.randomUUID()
-          try {
-            const reserved = await storage.reserveVerificationValue({ identifier, value: owner, expiresAt: new Date("9999-12-31T00:00:00Z") })
-            if (!reserved) return false
-            if (!await grantAdminRole(ctx.context, userId, grant)) throw new APIError("INTERNAL_SERVER_ERROR", { message: "The admin role could not be granted. Try the claim code again." })
-            return true
-          }
-          catch (error) {
-            const user = await ctx.context.internalAdapter.findUserById(userId)
-            const role: unknown = user && Reflect.get(user, "role")
-            const granted = typeof role === "string" && role.split(",").some(name => name.trim() === grant.role)
-            if (!granted && (await storage.findVerificationValue(identifier))?.value === owner) {
-              await storage.deleteVerificationByIdentifier(identifier)
-            }
-            throw error
-          }
-        }
-        const queues = getAuthRuntimeState().adminClaimQueues ??= new Map()
-        const result = (queues.get(hash) ?? Promise.resolve(false)).then(use)
-        const settled = result.catch(() => false)
-        queues.set(hash, settled)
-        try {
-          if (!await result) throw new APIError("CONFLICT", { message: "The claim code was already used. Run `vitehub auth claim` for a new code." })
-        }
-        finally {
-          if (queues.get(hash) === settled) queues.delete(hash)
-        }
+        if (!await claimAdminOnce(ctx.context, hash, userId, grant)) throw new APIError("CONFLICT", { message: "The claim code was already used. Run `vitehub auth claim` for a new code." })
         if (ctx.context.options.session?.cookieCache?.enabled) {
           const cookie = ctx.context.authCookies.sessionData
           expireCookie(ctx, cookie)
