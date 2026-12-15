@@ -17,7 +17,7 @@ useHead(() => contentHead(article.value, {
 
 <template>
   <article v-if="article" class="mx-auto max-w-3xl">
-    <img v-if="article.cover" :src="base + article.cover.slice(1)" :alt="article.alt ?? ''" class="mb-8 aspect-video w-full object-cover" />
+    <img v-if="article.cover" :src="article.previewCover ?? base + article.cover.slice(1)" :alt="article.alt ?? ''" class="mb-8 aspect-video w-full object-cover" />
     <PostDate v-if="article.date" :date="article.date" />
     <h1 v-bind="contentField(article.collection, article.id, 'title')" class="mt-2 text-5xl tracking-tight text-balance sm:text-6xl">{{ article.data.title }}</h1>
     <div class="story mt-6" v-html="article.html" />

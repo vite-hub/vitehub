@@ -13,7 +13,7 @@ Keep the unsigned dev server on your machine. Set a [Console signing key](https:
 ## Make it yours
 
 - Change the title and description in **Settings**. Edit the home page there too. Published pages appear in the navigation.
-- Select an **Image** in a post and add **Alt** text. The uploaded image replaces the static **Cover** when you publish. The public cover route serves only JPEG, PNG, WebP and AVIF images on published posts. The rest of the Blob store stays private.
+- Select an **Image** in a post and add **Alt** text. The uploaded image replaces the static **Cover** when you publish. Use a JPEG, PNG, WebP or AVIF file of up to 8 MiB. Signed previews include the saved draft image. The public cover route serves only published posts. The rest of the Blob store stays private.
 - Set search and social metadata in the SEO fields. ViteHub generates `/sitemap.xml`, `/robots.txt` and `/rss.xml`.
 - Edit the collections in `server/content.ts`. The first run uses `server/seed.json`. To start empty, remove the `seed` option and import before starting the server. After that, edit or delete the examples in Console and publish. Restarting keeps your changes.
 - Use `pnpm vitehub content list posts` to inspect drafts, or add `--ref published` for the public list.
