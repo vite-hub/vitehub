@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { AvatarStack, CopyButton } from "@vite-hub/ui";
 import { Markdown } from "@comark/vue";
+import { parseFrontmatter } from "comark/plugins/frontmatter";
 import { useDocumentVisibility, useElementVisibility, useIntervalFn, useMounted, usePreferredReducedMotion } from "@vueuse/core";
+import seed from "../../../../templates/nuxt/cms/server/seed.json";
 import { type cmsAvailability, cmsCli } from "./cms-availability";
 
 const MarkdownEditor = defineAsyncComponent(() => import("@vite-hub/ui/markdown-editor").then(module => module.MarkdownEditor));
@@ -23,11 +25,10 @@ const writers = [
   { id: "leo", name: "Leo", color: "var(--ui-info)" },
   { id: "mia", name: "Mia", color: "var(--ui-error)" },
 ];
-const posts = [
-  { slug: "crossing", title: "The crossing", text: "The wind had fallen overnight. By noon, the last strip of land had slipped out of sight.", cover: 0 },
-  { slug: "islands", title: "Bird islands", text: "The cliffs rise straight out of the sea. From the boat, we counted six nests on one ledge.", cover: 1 },
-  { slug: "keeper", title: "The last keeper", text: "The keeper left in March. Her logbook still lies open on the windowsill, a pencil tucked into its spine.", cover: 2 },
-];
+const posts = (["crossing", "islands", "keeper"] as const).map(slug => {
+  const { data, content } = parseFrontmatter(seed[`posts/${slug}.md`]);
+  return { slug, title: String(data.title), text: content.trim(), cover: props.covers.findIndex(cover => cover.src === data.cover) };
+});
 
 function journal() {
   return posts.map(({ slug, ...published }, index) => {
@@ -87,7 +88,7 @@ const playing = ref(true);
 const manual = ref(false);
 const timeline = { title: 14, review: 34, reply: 43, paragraph: 49, check: 94, resolve: 101, publish: 111, live: 120 };
 const headline = "Against the tide";
-const ending = "We left at six, just as the tide turned.";
+const reply = "We left at six, just as the tide turned.";
 const showing = computed(() => !manual.value && frame.value > 0 && frame.value < timeline.live);
 const leo = computed(() => {
   if (frame.value >= timeline.publish) return publishButton.value;
@@ -105,7 +106,9 @@ const action = computed(() => {
 const playback = useIntervalFn(() => {
   const tick = ++frame.value;
   if (tick >= timeline.title && tick < timeline.title + headline.length) draft.value.title = headline.slice(0, tick - timeline.title + 1);
-  if (tick >= timeline.paragraph && tick < timeline.paragraph + ending.length) draft.value.text = `${post.value.published.text}\n\n${ending.slice(0, tick - timeline.paragraph + 1)}`;
+  if (tick >= timeline.paragraph && tick < timeline.paragraph + reply.length) {
+    draft.value.text = post.value.published.text.replace("\n", ` ${reply.slice(0, tick - timeline.paragraph + 1)}\n`);
+  }
   if (tick === timeline.resolve) post.value.comments[0]!.resolved = true;
   if (tick === timeline.live) {
     publish();
@@ -164,7 +167,7 @@ const agents = [
 ];
 const agent = ref("ChatGPT");
 const prompt = "Can you rewrite the opening of crossing.md to mention the lighthouse?";
-const suggestion = "At dawn we slipped past the lighthouse. By noon, even the gulls had turned back.";
+const suggestion = "At dawn we slipped past the lighthouse. Ruth waved from the steps, a red cardigan over her arm.";
 
 function applySuggestion() {
   takeOver();
@@ -212,7 +215,7 @@ function applySuggestion() {
             <span v-if="showing && frame < timeline.review" aria-hidden="true" class="pointer-events-none absolute top-0 left-0 text-3xl font-semibold tracking-tight text-transparent">{{ draft.title }}<span class="border-l-2 border-info" /></span>
             <UTextarea v-model="draft.title" aria-label="Title" variant="none" autoresize :rows="1" maxlength="70" class="w-full" :ui="{ base: 'p-0 text-3xl md:text-3xl font-semibold tracking-tight' }" placeholder="Untitled" />
           </div>
-          <div ref="paragraph" class="ui-sdk mt-3 min-h-28 flex-1 text-base/6" :class="{ writing: showing && frame >= timeline.paragraph && frame < timeline.check }">
+          <div ref="paragraph" class="ui-sdk mt-3 max-h-64 min-h-28 flex-auto overflow-y-auto pe-2 text-base/6" :class="{ writing: showing && frame >= timeline.paragraph && frame < timeline.check }">
             <MarkdownEditor v-if="mounted" :key="post.slug" v-model="draft.text" v-slot="{ editor }">
               <button
                 type="button"
@@ -262,7 +265,7 @@ function applySuggestion() {
         <div class="p-5 lg:px-8 lg:py-6">
           <p class="mb-2 font-mono text-xs text-muted">FIELD NOTES / 0{{ selected + 1 }}</p>
           <h2 class="font-serif text-4xl tracking-tight lg:text-5xl">{{ preview.title || "Untitled" }}</h2>
-          <div class="vh-typeset mt-3 font-serif text-lg/6">
+          <div class="vh-typeset mt-3 max-h-60 overflow-y-auto pe-2 font-serif text-lg/6">
             <Suspense><Markdown :value="preview.text" /></Suspense>
           </div>
         </div>
@@ -428,7 +431,7 @@ function applySuggestion() {
   width: min(94%, 78rem);
 }
 
-.writing :deep(.ProseMirror > p:last-child)::after {
+.writing :deep(.ProseMirror > p:first-child)::after {
   content: "";
   border-left: 2px solid var(--ui-error);
 }

@@ -49,6 +49,9 @@ test("the CMS demo keeps drafts and page comments with their post", async (t) =>
   assert.equal(await title.inputValue(), "A new heading");
   assert.equal(await demo.locator("article h2").innerText(), "A new heading");
   const body = demo.getByRole("textbox", { name: "Post body" });
+  const original = JSON.parse(await readFile(new URL("../../../templates/nuxt/cms/server/seed.json", import.meta.url), "utf8"));
+  const text = (post) => post.split(/^---$/m)[2].trim();
+  assert.equal(await body.innerText(), text(original["posts/crossing.md"]));
   await body.click();
   await page.keyboard.press("Control+End");
   await page.keyboard.press("Enter");
@@ -86,6 +89,8 @@ test("the CMS demo keeps drafts and page comments with their post", async (t) =>
   await button("islands.md").click();
   assert.equal(await title.inputValue(), "Bird islands");
   assert.equal(await button("Reopen").count(), 0);
+  await title.fill("The seventh nest");
+  await button("Publish").click();
   await button("crossing.md").click();
   assert.equal(await title.inputValue(), "A new heading");
   await body.getByRole("heading", { name: "At sea", level: 2 }).waitFor();
@@ -130,7 +135,13 @@ test("the CMS demo keeps drafts and page comments with their post", async (t) =>
     const files = await readZipFiles(await readFile(await download.path()));
     const seed = new TextDecoder().decode(files["cms/server/seed.json"]);
     assert.doesNotMatch(seed, /Another draft|Could we change this heading|slipped past the lighthouse/);
-    const crossing = JSON.parse(seed)["posts/crossing.md"];
+    const posts = JSON.parse(seed);
+    const islands = posts["posts/islands.md"];
+    assert.equal(parse(islands.split(/^---$/m)[1]).title, "The seventh nest");
+    assert.equal(text(islands), text(original["posts/islands.md"]));
+    assert.equal(text(posts["posts/keeper.md"]), text(original["posts/keeper.md"]));
+    const crossing = posts["posts/crossing.md"];
+    assert.ok(text(crossing).startsWith(text(original["posts/crossing.md"])));
     assert.equal(parse(crossing.split(/^---$/m)[1]).title, "A new heading");
     assert.match(crossing, /## At sea/);
     assert.match(crossing, /\/images\/cms\/terns.webp/);
