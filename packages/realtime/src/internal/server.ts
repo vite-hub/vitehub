@@ -1595,7 +1595,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         throw new HTTPError({ status: 422, message: invalidDocumentMessage, data: { code: realtimeInvalidDocumentCode } })
       }
       const written = { body: await editor.toMarkdown(checked.content), fields: checked.fields }
-      const document = { ...written, body: keepRealtimeFinalNewline(written.body, room.guard.finalNewline) }
+      const document = { body: keepRealtimeFinalNewline(written.body, room.guard.finalNewline), fields: structuredClone(written.fields) }
       const { clean } = room.guard
       if (room.digest !== null && document.body === clean.body && realtimeJsonEqual(document.fields, clean.fields)) {
         const beforeStatus = Y.encodeStateVector(submitted)
