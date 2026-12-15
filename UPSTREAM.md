@@ -99,6 +99,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
+| `packages/content/src/preview.ts` | `defineContentPreviewPlugin` (the H3 fetch wrapper) | Nitro can capture its fetch handler before asynchronous plugins finish in development. | Nitro dispatches preview requests through the final fetch handler installed by plugins on all hosts. |
 | `packages/ui/src/nuxt.ts` | `inlineShikiWasm` | [nitro#5150](https://github.com/nitrojs/nitro/issues/5150) | Nitro stops Vite service environments from resolving the `unwasm` condition without unwasm. |
 | `packages/vite-hub/src/plugins.ts` | `deploymentNitroModule` (the `nitro.options.commands.deploy` assignment) | [nitro#5147](https://github.com/nitrojs/nitro/issues/5147) | `nitro deploy` works when a parent directory has a Wrangler config. |
 | `packages/daemon/src/vite.ts` | `finalizeDaemonWrangler` | Nitro merges inline migrations before migrations from the Wrangler file. | Nitro can append a generated migration after the existing history in the default and named environments. |

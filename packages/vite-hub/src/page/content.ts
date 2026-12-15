@@ -1,5 +1,5 @@
 import { contentPreviewFrameParameter } from "@vite-hub/content/client"
-import { contentDraftSessionKey, viteHubPillButtonStyles, viteHubPillNoticeColor } from "@vite-hub/internal/runtime/page-tools-shared"
+import { contentDraftSessionKey, contentPageToolId, viteHubPageToolsQuery, viteHubPillButtonStyles, viteHubPillNoticeColor } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import { consoleScriptSource } from "./console-link.ts"
 import { asksForPublished, contentDraftUrl, contentPageView, contentPublishedUrl, readContentDraftCheck, readContentDraftSession } from "./content-view.ts"
@@ -73,9 +73,11 @@ function frameForm(session: ContentDraftSession): URLSearchParams {
 function showDraft(session: ContentDraftSession, etag: string): void {
   store(contentDraftSessionKey, JSON.stringify({ ...session, etag }))
   keepScroll()
+  const page = new URL(location.href)
+  page.searchParams.set(viteHubPageToolsQuery, contentPageToolId)
   const form = document.createElement("form")
   form.method = "post"
-  form.action = location.href
+  form.action = page.href
   form.hidden = true
   for (const [name, value] of frameForm(session)) {
     const input = document.createElement("input")

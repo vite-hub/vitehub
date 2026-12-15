@@ -54,7 +54,22 @@ function stableJson(value: unknown): string {
 }
 
 export function realtimeJsonEqual(left: unknown, right: unknown): boolean {
-  return stableJson(left) === stableJson(right)
+  if (Object.is(left, right)) return true
+  if (left === undefined && right === null) return true
+  if (left === null && right === undefined) return true
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false
+  if (Array.isArray(left)) {
+    return Array.isArray(right) && left.length === right.length && left.every((value, index) => realtimeJsonEqual(value, right[index]))
+  }
+  if (Array.isArray(right)) return false
+  if (!isRecord(left) || !isRecord(right)) return stableJson(left) === stableJson(right)
+  const leftKeys = Object.keys(left)
+  const rightKeys = Object.keys(right)
+  if (leftKeys.length !== rightKeys.length) return false
+  for (const key of leftKeys) {
+    if (!Object.hasOwn(right, key) || !realtimeJsonEqual(left[key], right[key])) return false
+  }
+  return true
 }
 
 /** Writes fields into a document's field map, inserting, replacing, and deleting only what differs. */
@@ -106,6 +121,37 @@ export async function readRealtimeYDoc(editor: RealtimeEditor, document: Y.Doc):
   return { body: await editor.toMarkdown(content), fields }
 }
 
+export interface CheckedRealtimeYDoc {
+  readonly content: JSONContent
+  readonly fields: Record<string, RealtimeFieldValue>
+  readsBack(body: string): Promise<boolean>
+}
+
+/**
+ * Reads, parses, and checks the body of `document` once so callers can serialize it and check codec read-back
+ * without decoding the Yjs XML fragment or rebuilding the ProseMirror document again.
+ */
+export async function parseCheckedRealtimeYDoc(editor: RealtimeEditor, document: Y.Doc): Promise<CheckedRealtimeYDoc> {
+  const runtime = await loadDocumentEditorRuntime()
+  const schema = realtimeEditorSchema(editor, runtime.getSchema)
+  const content = readRealtimeBody(editor, document, runtime)
+  const node = schema.nodeFromJSON(content)
+  node.check()
+  const fields = readRealtimeFields(document)
+  return {
+    content,
+    fields,
+    async readsBack(body: string): Promise<boolean> {
+      try {
+        return node.eq(schema.nodeFromJSON(await editor.fromMarkdown(body)))
+      }
+      catch {
+        return false
+      }
+    },
+  }
+}
+
 /**
  * Throws when the body of `document` does not fit the editor schema, such as a node type the schema does not know.
  * A codec that builds an editor from such JSON writes an empty or partial document.
@@ -141,9 +187,14 @@ function sameBody(left: string, right: string): boolean {
  * Returns the Yjs update that turns `base` into `target` as a structural diff. Applying it to a
  * room that has moved on since `base` keeps concurrent edits instead of duplicating content.
  */
-export async function diffRealtimeYDoc(editor: RealtimeEditor, base: Y.Doc, target: RealtimeDocumentSnapshot): Promise<Uint8Array> {
+export async function diffRealtimeYDoc(
+  editor: RealtimeEditor,
+  base: Y.Doc,
+  target: RealtimeDocumentSnapshot,
+  known?: Required<RealtimeDocumentSnapshot>,
+): Promise<Uint8Array> {
   const [current, runtime] = await Promise.all([
-    readRealtimeYDoc(editor, base),
+    known ? Promise.resolve(known) : readRealtimeYDoc(editor, base),
     loadDocumentEditorRuntime(),
   ])
   const next = sameBody(target.body, current.body) ? undefined : await editor.fromMarkdown(target.body)

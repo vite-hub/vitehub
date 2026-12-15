@@ -4,6 +4,7 @@ import { parseHTML } from "linkedom"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import * as Y from "yjs"
 
+import { createRealtimeYDoc, diffRealtimeYDoc, parseCheckedRealtimeYDoc, realtimeJsonEqual } from "../src/document.ts"
 import { createRealtimeEditorExtensions, realtimeMarkdownEditor } from "../src/editor.ts"
 
 function stubDom() {
@@ -58,5 +59,30 @@ describe("realtime Markdown editor", () => {
     expect(await readAndWrite("> A quote.\n> [!NOTE]")).toBe("> A quote.\n> \\[!NOTE\\]")
     expect(await readAndWrite("> [!DRAFT]\n> Not an alert.")).toBe("> \\[!DRAFT\\]\n> Not an alert.")
     expect(await readAndWrite("[!NOTE]")).toBe("\\[!NOTE\\]")
+  })
+
+  it("parses, validates, checks read-back, and diffs a Y.Doc in a single pass", async () => {
+    const doc = await createRealtimeYDoc(realtimeMarkdownEditor, { body: "# Heading\n\nBody paragraph.", fields: { title: "Title", tags: ["a", "b"] } })
+    try {
+      const checked = await parseCheckedRealtimeYDoc(realtimeMarkdownEditor, doc)
+      expect(checked.fields).toEqual({ tags: ["a", "b"], title: "Title" })
+      const body = await realtimeMarkdownEditor.toMarkdown(checked.content)
+      expect(await checked.readsBack(body)).toBe(true)
+      const emptyDiff = await diffRealtimeYDoc(realtimeMarkdownEditor, doc, { body, fields: { title: "Title", tags: ["a", "b"] } }, { body, fields: checked.fields })
+      expect(emptyDiff.byteLength).toBe(0)
+      expect(realtimeJsonEqual({ a: 1, b: [true, null] }, { b: [true, undefined], a: 1 })).toBe(true)
+      expect(realtimeJsonEqual({ a: 1 }, { a: 2 })).toBe(false)
+    }
+    finally {
+      doc.destroy()
+    }
+    const invalid = new Y.Doc()
+    try {
+      invalid.getXmlFragment("body").insert(0, [new Y.XmlElement("unknownNode")])
+      await expect(parseCheckedRealtimeYDoc(realtimeMarkdownEditor, invalid)).rejects.toThrow()
+    }
+    finally {
+      invalid.destroy()
+    }
   })
 })
