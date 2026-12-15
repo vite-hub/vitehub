@@ -47,7 +47,7 @@ import {
   humanizeConsoleFieldIssues,
 } from "../client/schema-form";
 import { splitConsoleFrontmatter } from "../client/editor";
-import { useConsoleLiveDocument } from "../client/live";
+import { consoleLiveBodyMatches, useConsoleLiveDocument } from "../client/live";
 import { consoleMarkdownFieldsKey, type ConsoleMarkdownFieldEditor } from "../client/markdown-fields";
 import { contentDraftShareUrl } from "@vite-hub/content/client";
 import { isRemoteProject, projectAppUrl, resolveProjectUrl } from "../client/project";
@@ -172,7 +172,7 @@ const markdownFields = new Set<ConsoleMarkdownFieldEditor>();
 provide(consoleMarkdownFieldsKey, markdownFields);
 const titleInput = ref<HTMLTextAreaElement>();
 const mode = ref<"rich" | "source">("rich");
-const storedFile = ref<string>();
+const storedFile = ref<ConsoleRawDocument>();
 const outline = ref<Array<{ id: string, level: number, pos: number, text: string }>>([]);
 let mounted = true;
 let ownChanges = 0;
@@ -461,7 +461,7 @@ const fileName = computed(() => base.value?.path.split("/").pop() ?? `${id.value
 const errorCount = computed(() => Object.values(fieldErrors.value).reduce((count, messages) => count + messages.length, 0));
 const idError = computed(() => (creating.value && newId.value && !isConsoleDocumentId(newId.value.trim()) ? "Id can use letters, numbers, dashes, and slashes, such as hello-world or 2026/launch." : fieldErrors.value[""]?.join(" ")));
 const autosaves = computed(() => !liveRoom.value && !local.value && canWrite.value && !creating.value && (Boolean(base.value) || Boolean(untranslated.value) || (single.value && state.value !== "deleted")) && !conflict.value && !publishing.value && !restoring.value && session.mayWrite.value);
-const sourceParts = computed(() => (storedFile.value === undefined ? undefined : splitConsoleFrontmatter(storedFile.value)));
+const sourceParts = computed(() => (storedFile.value === undefined ? undefined : splitConsoleFrontmatter(storedFile.value.text)));
 
 const savingVisible = ref(false);
 let savingShowTimer: ReturnType<typeof setTimeout> | undefined;
@@ -635,11 +635,13 @@ async function refreshShared(): Promise<void> {
   }
 }
 
-async function refreshState(): Promise<void> {
+async function refreshState(): Promise<ConsoleDocument | undefined> {
   if (creating.value) return;
   try {
     const document = await readStoredDocument(props.documentId!);
-    if (document) takeState(document);
+    if (!document) return;
+    takeState(document);
+    return document;
   }
   catch {
     // The next room save tries again.
@@ -914,17 +916,26 @@ function useTheirs(): void {
 
 async function reviewForPublish(): Promise<ConsoleDocumentPublishExpectation | undefined> {
   clearTimeout(autosaveTimer);
-  await commitEditors();
-  await settled();
   if (liveActive.value) {
-    const reviewed = await saveLive();
-    if (!reviewed || errorCount.value) return;
-    if (reviewed.digest !== base.value?.digest) {
+    const source = mode.value === "source";
+    const sourceDigest = storedFile.value?.digest;
+    const data = stableConsoleJSON(compact(draft.value.data));
+    const body = await bodyEditor.value?.markdown();
+    await settled();
+    if (!liveActive.value) return;
+    const reviewed = canWrite.value && !live?.readOnlyReason.value ? await saveLive() : await refreshState();
+    if (errorCount.value || saveError.value) return;
+    const saved = base.value;
+    if (!saved || reviewed?.digest !== saved.digest || (source && sourceDigest !== saved.digest)
+      || data !== stableConsoleJSON(compact(saved.data)) || body == null || !(await consoleLiveBodyMatches(body, saved.body))) {
+      if (source) await loadStoredFile();
       toast.error("The draft changed. Review it and try again.");
       return;
     }
-    return reviewed;
+    return { digest: saved.digest, id: id.value };
   }
+  await commitEditors();
+  await settled();
   if (dirty.value) {
     await save();
     if (dirty.value || conflict.value || errorCount.value || saveError.value) return;
@@ -1458,7 +1469,7 @@ async function loadStoredFile(): Promise<void> {
     return;
   }
   try {
-    storedFile.value = (await props.client.raw(props.collection.name, id.value))?.text;
+    storedFile.value = await props.client.raw(props.collection.name, id.value) ?? undefined;
   }
   catch {
     storedFile.value = undefined;

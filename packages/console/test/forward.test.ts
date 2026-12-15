@@ -1,7 +1,7 @@
 import { consoleBodySha256, consoleSignatureWindowSeconds, createConsoleKeyPair, readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
 import { describe, expect, it, vi } from "vitest"
 
-import { forwardContentRoom } from "../src/live-forward.ts"
+import { forwardContentRoom } from "../server/utils/live-forward.ts"
 import { forwardProjectRequest, maxForwardBodyBytes } from "../src/forward.ts"
 import { operationRpcBody } from "../../internal/test-utils/operation-rpc.ts"
 
@@ -206,6 +206,21 @@ describe("signed Content room requests", () => {
   const origin = "https://console.example.com"
   const path = "/p/1/_vitehub/realtime/content/blog/folder/post"
   const body = Uint8Array.of(0, 0xFE, 1)
+
+  it("closes the peer when the Worker cannot upgrade the project connection", async () => {
+    const peer = { close: vi.fn() }
+    const room = new Request(origin + path + "?clientId=42", { headers: { origin, upgrade: "websocket" } })
+    Object.assign(room, { runtime: { cloudflare: { env: {} } } })
+    vi.stubGlobal("fetch", async () => new Response(null, { status: 403 }))
+    try {
+      const response = await forwardContentRoom(room, target) as Response & { crossws: { open(p: typeof peer): Promise<void> } }
+      await response.crossws.open(peer)
+      expect(peer.close).toHaveBeenCalledOnce()
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
 
   it.each(["node", "worker"])("signs a %s handshake, relays queued updates and expires the connection", async (host) => {
     const peer = { close: vi.fn(), send: vi.fn() }

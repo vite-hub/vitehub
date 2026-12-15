@@ -4,7 +4,7 @@ import { type DefineComponent, defineComponent, h, ref, shallowRef } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createConsoleDocumentsClient } from "../src/console/runtime/client/documents"
-import { useConsoleLiveDocument } from "../src/console/runtime/client/live"
+import { consoleLiveBodyMatches, useConsoleLiveDocument } from "../src/console/runtime/client/live"
 import { setConsoleProject } from "../src/console/runtime/client/project"
 import { readConsoleLocalDraft } from "../src/console/runtime/client/preview"
 import { ConsoleRequestError } from "../src/console/runtime/client/request"
@@ -217,6 +217,34 @@ describe("Review a shared Markdown draft", () => {
     return { client, wrapper }
   }
 
+  it("allows an unchanged list in the editor's spelling and preserves meaningful whitespace", async () => {
+    await expect(consoleLiveBodyMatches("- First", "* First\n")).resolves.toBe(true)
+    await expect(consoleLiveBodyMatches("First", "Second\n")).resolves.toBe(false)
+    await expect(consoleLiveBodyMatches("First", "First\u00A0")).resolves.toBe(false)
+  })
+
+  it.each([newer, { ...shared, data: { title: "Another title" }, digest: "room-2" }])("requires review when another edit reached the room before the save ($body, $data.title)", async (document) => {
+    const { client, wrapper } = await open(true)
+    roomSave.mockResolvedValueOnce(document.digest)
+    client.get.mockResolvedValue(document)
+    await wrapper.get('[data-label="Publish"]').trigger("click")
+    await flushPromises()
+    expect(roomSave).toHaveBeenCalledOnce()
+    expect(client.publish).not.toHaveBeenCalled()
+  })
+
+  it.each([shared, newer])("checks the stored draft without saving for a publisher with read-only room access ($digest)", async (document) => {
+    roomReadOnly.value = "access"
+    const { client, wrapper } = await open(true)
+    await wrapper.setProps({ collection: { ...collection, access: { ...collection.access, write: false } } })
+    client.get.mockResolvedValue(document)
+    await wrapper.get('[data-label="Publish"]').trigger("click")
+    await flushPromises()
+    expect(roomSave).not.toHaveBeenCalled()
+    if (document === shared) expect(client.publish).toHaveBeenCalledWith("posts", [{ id: "hello", digest: shared.digest }])
+    else expect(client.publish).not.toHaveBeenCalled()
+  })
+
   it("does not publish another save that arrives between the room acknowledgement and the refresh", async () => {
     const { client, wrapper } = await open(true)
     client.get.mockResolvedValue(newer)
@@ -233,8 +261,9 @@ describe("Review a shared Markdown draft", () => {
     expect(client.publish).toHaveBeenCalledWith("posts", [{ id: "hello", digest: shared.digest }])
   })
 
-  it.each([true, false])("schedules only the version reviewed when the dialog opened (live: %s)", async (live) => {
-    const { client, wrapper } = await open(live)
+  it.each(["editor", "publisher", "solo"])("schedules only the version reviewed when the dialog opened (%s)", async (role) => {
+    if (role === "publisher") roomReadOnly.value = "access"
+    const { client, wrapper } = await open(role !== "solo")
     const menu = wrapper.findAllComponents(ConsoleMenu).find(item => item.find('[aria-label="More publish options"]').exists())!
     const items = menu.props("items") as Array<Array<{ onSelect: () => Promise<void> }>>
     await items[0]![0]!.onSelect()
@@ -243,6 +272,7 @@ describe("Review a shared Markdown draft", () => {
     await flushPromises()
     await wrapper.get('[data-label="Schedule"]').trigger("click")
     await flushPromises()
+    expect(roomSave).toHaveBeenCalledTimes(role === "editor" ? 1 : 0)
     expect(client.schedule).toHaveBeenCalledWith("posts", expect.any(String), [{ digest: shared.digest, id: "hello" }])
   })
 

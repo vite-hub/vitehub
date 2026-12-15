@@ -1,7 +1,3 @@
-/**
- * Relay one Content document for an authenticated Console member. Only the server signs the app connection.
- * The browser handles Yjs with the app, which owns document permissions, storage, and the Realtime lease.
- */
 import { consoleContentRoute, consoleContentStateBytes, consoleSignatureWindowSeconds, signConsoleRequest } from "@vite-hub/internal/console-signature"
 import { readBoundedHttpBody } from "@vite-hub/internal/http-request"
 import { operationAccessAllows } from "@vite-hub/internal/operations"
@@ -9,15 +5,15 @@ import { getCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-look
 import { configuredAppOrigin } from "@vite-hub/runtime/internal/public-url"
 import { H3Event, defineWebSocketHandler } from "nitro/h3"
 
-import { sendProjectRequest, type ForwardTarget } from "./forward.ts"
+import { sendProjectRequest, type ForwardTarget } from "../../src/forward.ts"
 
 const maxPendingBytes = 1024 * 1024
 
-async function projectSocket(request: Request, url: URL, headers: Record<string, string>): Promise<WebSocket> {
+async function projectSocket(request: Request, url: URL, headers: Record<string, string>): Promise<WebSocket | undefined> {
   if (getCloudflareEnv({ req: request })) {
     const response = await fetch(url, { headers: { ...headers, upgrade: "websocket" }, redirect: "manual" })
     const socket = Reflect.get(response, "webSocket")
-    if (!socket) throw new Error("The project did not accept the WebSocket.")
+    if (!socket) return
     socket.accept()
     return socket
   }
@@ -47,6 +43,7 @@ function relay(request: Request, url: URL, headers: Record<string, string>) {
       timer = setTimeout(end, 8000)
       try {
         socket = await projectSocket(request, url, headers)
+        if (!socket) return end()
         if (closed) return socket.close()
         socket.binaryType = "arraybuffer"
         socket.addEventListener("close", end)
