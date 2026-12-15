@@ -1,10 +1,39 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { commentsSchema } from "../src/database.ts"
-import { defineComments, defineCommentSubject } from "../src/index.ts"
+import { defineComments, defineCommentSubject, type CommentActionEvent } from "../src/index.ts"
 import { ada, anchor, createComments, grace } from "./harness.ts"
 
 describe("defineComments", () => {
+  it("attributes committed changes to their own writer and keeps sessions off the thread", async () => {
+    const events: CommentActionEvent[] = []
+    const comments = await createComments({ onAction(event) { events.push(event) } })
+    const actor = { id: "codex", name: "Codex", model: "test" }
+    const session = { harness: "T3 Code", thread: "t3-thread://v2/env/private" }
+    const input = { page: "/", author: ada, body: "Review", actor, session, requestId: "first" }
+    const [, thread] = await comments.create(input)
+    await comments.create(input)
+    const [, reply] = await comments.reply(thread!.id, { author: grace, body: "Fixed" })
+    await comments.edit(reply!.id, { body: "Fixed now" }, { by: grace, actor, session })
+    await comments.resolve(thread!.id, { by: ada })
+    await comments.reopen(thread!.id, { by: grace })
+    expect(JSON.stringify(await comments.get(thread!.id))).not.toContain("private")
+    await comments.removeMessage(reply!.id, { by: ada })
+    await comments.remove(thread!.id, { by: grace })
+    await comments.remove(thread!.id, { by: ada })
+    expect(events.map(event => [event.action, event.principal.id, event.agent?.session?.thread])).toEqual([
+      ["thread.created", ada.id, session.thread],
+      ["message.replied", grace.id, undefined],
+      ["message.edited", grace.id, session.thread],
+      ["thread.resolved", ada.id, undefined],
+      ["thread.reopened", grace.id, undefined],
+      ["message.deleted", ada.id, undefined],
+      ["thread.deleted", grace.id, undefined],
+    ])
+    expect(events[0]).toMatchObject({ at: thread!.createdAt, subject: thread!.id })
+    expect(events[2]).toMatchObject({ threadId: thread!.id, subject: reply!.id })
+  })
+
   it("starts a thread on a page, replies, resolves, and reopens", async () => {
     const comments = await createComments()
     const [createError, thread] = await comments.create({ page: "/pricing/", anchor, body: "  Typo here  ", author: ada })
@@ -153,6 +182,18 @@ describe("defineComments", () => {
     vi.useRealTimers()
     expect((await comments.people({ query: "", user: ada }))[1]).toEqual([grace, ada])
     expect((await comments.people({ query: "ad", user: ada }))[1]).toEqual([ada])
+  })
+
+  it("keeps both forms of guest identity out of private sessions", async () => {
+    const events: CommentActionEvent[] = []
+    const comments = await createComments({ onAction(event) { events.push(event) } })
+    const actor = { id: "agent" }
+    const session = { thread: "https://example.org/private" }
+    for (const author of [{ id: "guest:1" }, { id: "1", guest: true }]) {
+      await comments.create({ page: "/", body: "Hi", author, actor, session })
+    }
+    expect(events.map(event => event.principal)).toEqual(Array(2).fill({ id: "guest:1", kind: "guest" }))
+    expect(JSON.stringify(events)).not.toContain("private")
   })
 
   it("keeps a guest a guest, from the id prefix", async () => {

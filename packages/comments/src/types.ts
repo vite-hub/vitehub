@@ -1,6 +1,7 @@
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
 import type { ViteHubContext } from "@vite-hub/runtime"
 
+import type { CommentWriter } from "./operations-core/actions.ts"
 import type { CommentsDefinition, CommentsUser } from "./operations-core/define.ts"
 import type {
   CommentAnchor,
@@ -15,6 +16,7 @@ import type {
 } from "./operations-core/types.ts"
 
 export type * from "./operations-core/types.ts"
+export type { CommentActionEvent, CommentWriter } from "./operations-core/actions.ts"
 export type {
   CommentAction,
   CommentMentionEvent,
@@ -145,6 +147,9 @@ export interface CreateCommentThreadInput {
   requestId?: string
   body: string
   author: CommentUser
+  /** The agent that opened the thread for the author. */
+  actor?: CommentActor
+  session?: CommentWriter["session"]
   /** Ids of the people that `body` names with `@`. */
   mentions?: string[]
   attachments?: string[]
@@ -161,6 +166,7 @@ export interface ReplyInput {
   author: CommentUser
   /** The agent replying on behalf of the author. */
   actor?: CommentActor
+  session?: CommentWriter["session"]
   mentions?: string[]
   attachments?: string[]
   /** A retry key. A second reply with the same key and author in the same thread returns the first message. */
