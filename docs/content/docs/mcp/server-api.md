@@ -96,14 +96,15 @@ const posthog = new PostHogMCP(process.env.POSTHOG_PROJECT_TOKEN, {
 })
 
 export default defineMcpFeedbackTool({
-  handler(input, { caller }) {
+  async handler(input, { caller }) {
     const { feedbackReport } = posthog.prepareToolCall(toolName, input)
     posthog.captureFeedback({ distinctId: caller?.user.id, report: feedbackReport })
+    await posthog.flush()
   },
 })
 ```
 
-Let ViteHub list the tool once. PostHog parses the report and queues a `$mcp_feedback` event. The reply confirms that the handler ran. Delivery to PostHog is asynchronous. Skip this tool in any `onToolCall` hook that records tool calls to avoid counting the report twice.
+Let ViteHub list the tool once. PostHog queues a `$mcp_feedback` event. Wait for `flush()` before replying so hosts such as Cloudflare Workers keep the request alive while the SDK sends the event. Skip this tool in any `onToolCall` hook that records tool calls to avoid counting the report twice.
 
 ## Type the result
 
