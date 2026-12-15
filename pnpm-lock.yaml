@@ -482,8 +482,8 @@ catalogs:
       specifier: ^9.0.0
       version: 9.0.0
     is-mcp-ok:
-      specifier: 0.2.0
-      version: 0.2.0
+      specifier: 0.3.1
+      version: 0.3.1
     my-bad:
       specifier: 1.3.1
       version: 1.3.1
@@ -705,7 +705,6 @@ catalogs:
       version: 0.2.17
 
 overrides:
-  vite-hub>is-mcp-ok: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836
   comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@b56fef2
   comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@b56fef2
   mdast-util-from-markdown>micromark: 4.0.2
@@ -3605,7 +3604,7 @@ importers:
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
       is-mcp-ok:
         specifier: catalog:runtime
-        version: 0.2.0
+        version: 0.3.1(vue@3.5.47(typescript@6.0.3))
       nostics:
         specifier: catalog:runtime
         version: 1.4.0
@@ -4976,8 +4975,8 @@ importers:
         specifier: 21.0.4
         version: 21.0.4
       is-mcp-ok:
-        specifier: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836
-        version: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836(vue@3.5.47(typescript@6.0.3))
+        specifier: catalog:runtime
+        version: 0.3.1(vue@3.5.47(typescript@6.0.3))
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0
@@ -16707,14 +16706,8 @@ packages:
     resolution: {integrity: sha512-qP1vozQRI+BMOPcjFzrjXuQvdak2pHNUMZoeG2eRbiSqyvbEf/wQtEOTOX1guk6E3t36RkaqiSt8A/6YElNxLQ==}
     engines: {node: '>=12'}
 
-  is-mcp-ok@0.2.0:
-    resolution: {integrity: sha512-PFTfp/ilda0gGr4FO8CAfoh8hYy9igALG/sB/Yhw4QEzAVV5RQYYNRCDRPcglK3yYf594dhDKEUcS6DM6dPJkQ==}
-    engines: {node: '>=22.12.0'}
-    hasBin: true
-
-  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836:
-    resolution: {integrity: sha512-dXx4Tx3+QzE1hFechXTQOebzQiHIg5qmcjPXGX3J4KryYeLgdGiqsqKQGQhSdCc0AjEbMODTXvaQKeo6DL7VoA==, tarball: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836}
-    version: 0.3.0
+  is-mcp-ok@0.3.1:
+    resolution: {integrity: sha512-CEG/JgRRoRcGH9ULHl+H2XkyR+HO4aF55VLSS3E60KnP8c+t7TBU9CoW0ve0ko+FfalGZMZYRIrJOLK843X0BQ==}
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
@@ -39898,9 +39891,7 @@ snapshots:
 
   is-interactive@2.0.0: {}
 
-  is-mcp-ok@0.2.0: {}
-
-  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836(vue@3.5.47(typescript@6.0.3)):
+  is-mcp-ok@0.3.1(vue@3.5.47(typescript@6.0.3)):
     optionalDependencies:
       vue: 3.5.47(typescript@6.0.3)
 
