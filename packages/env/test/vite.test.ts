@@ -533,7 +533,7 @@ describe("Vite plugin", () => {
     await writeFile(join(root, "package.json"), JSON.stringify({ name: "facade-app", type: "module", imports: { "#app/env/server": "./runtime.mjs" } }), "utf8")
     await writeFile(join(root, "secret.d.ts"), "export interface SecretEnv<T> { unseal(): T }\n", "utf8")
     await writeFile(join(root, "runtime.d.mts"), 'export interface EnvAccessContext { actor: { id: string; kind: "user" | "agent" | "service" } }\nexport interface ViteHubContext { readonly "~standard": { readonly req: Request } }\nexport declare function seal(purpose: string, value: unknown): Promise<string>\nexport declare function unseal(purpose: string, sealed: string): Promise<unknown>\n', "utf8")
-    const sealingRuntime = new URL("../dist/internal/server.js", import.meta.url).href
+    const sealingRuntime = import.meta.resolve("@vite-hub/env/internal/server")
     await writeFile(join(root, "runtime.mjs"), `export { createSealing, deriveSecret } from ${JSON.stringify(sealingRuntime)};\nexport const resolveServerEnv = () => ({ token: "ok" }); export const loadServerEnv = async () => ({ token: "ok" }); export const inspectServerEnv = async () => ({ entries: [] });\n`, "utf8")
 
     const plugin = hubEnv({
@@ -600,7 +600,7 @@ describe("Vite plugin", () => {
     ].join("\n"), "utf8")
     const runtimeFacadePath = join(root, "env-runtime.mjs")
     await writeFile(runtimeFacadePath, [
-      `export { describeServerEnv, inspectServerEnv, loadServerEnv, resolveServerEnv } from ${JSON.stringify(new URL("../dist/internal/server.js", import.meta.url).href)}`,
+      `export { describeServerEnv, inspectServerEnv, loadServerEnv, resolveServerEnv } from ${JSON.stringify(import.meta.resolve("@vite-hub/env/internal/server"))}`,
       ``,
     ].join("\n"), "utf8")
 

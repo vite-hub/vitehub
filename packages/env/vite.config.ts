@@ -27,7 +27,6 @@ export default defineConfig({
       "src/cli.ts",
       "src/internal/agent.ts",
       "src/internal/connections.ts",
-      "src/internal/server.ts",
       "src/database.ts",
       "src/operations.ts",
       "src/runtime/public-env.ts",
@@ -39,7 +38,7 @@ export default defineConfig({
     ],
     exports: {
       customExports(exports) {
-        return normalizePackageExports(
+        const normalized = normalizePackageExports(
           Object.fromEntries(
             Object.entries(exports).filter(([key]) => !key.startsWith("./runtime/") && key !== "./operations").map(([key, value]) => {
               if (typeof value !== "string" || !value.endsWith(".js")) {
@@ -55,6 +54,7 @@ export default defineConfig({
             }),
           ),
         );
+        return { ...normalized, "./internal/server": normalized["./server"] };
       },
       inlinedDependencies: false,
     },
