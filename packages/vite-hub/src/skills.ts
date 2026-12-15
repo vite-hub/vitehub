@@ -1,5 +1,5 @@
 import { defineErrors } from "@vite-hub/runtime"
-import { files as sourceFiles } from "@vite-hub/source"
+import { files as sourceFiles } from "@vite-hub/source/internal/files"
 import { parseYAML } from "confbox/yaml"
 
 import type { MaybePromise, Result } from "@vite-hub/runtime"

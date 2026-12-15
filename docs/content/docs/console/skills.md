@@ -19,6 +19,8 @@ It runs on every host, Cloudflare Workers included.
 
 ## Define the skills
 
+In the browser, pass file contents to `defineSkill()` or `defineSkills()` from `vite-hub/skills` to validate and preview skills without Node.js built-ins.
+
 Put each skill in its own folder in `skills/`, named like the frontmatter `name`:
 
 ```md [skills/release/SKILL.md]
