@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { AvatarStack, CopyButton } from "@vite-hub/ui";
+import { AvatarStack, Bubble, BubbleContent, CopyButton, Message, MessageContent, MessageHeader } from "@vite-hub/ui";
+import { ring } from "@vite-hub/ui/motion";
 import { Markdown } from "@comark/vue";
 import { useDocumentVisibility, useElementVisibility, useIntervalFn, useMounted, usePreferredReducedMotion } from "@vueuse/core";
 
@@ -37,9 +38,13 @@ interface Feedback {
   resolved: boolean;
 }
 
+function emptyNote() {
+  return { quote: "", body: "", top: "" };
+}
+
 function journal() {
   return pages.map(({ slug, ...published }) => ({
-    slug, key: Symbol(slug), published, draft: { ...published }, comments: Array<Feedback>(),
+    slug, key: Symbol(slug), published, draft: { ...published }, comments: Array<Feedback>(), previewNote: emptyNote(), reviewNote: emptyNote(),
   }));
 }
 
@@ -63,6 +68,7 @@ watch(draft, () => {
 function publish() {
   showPublished.value = false;
   post.value.published = { ...draft.value };
+  if (publishButton.value) ring(publishButton.value);
 }
 
 const frame = ref(0);
@@ -73,9 +79,11 @@ const feedback = "Where does it save data, and when does it sync?";
 const timeline = { select: 9, comment: 20, send: 75, edit: 90, check: 129, resolve: 138, publish: 145, live: 156 };
 const showing = computed(() => !manual.value && frame.value > 0 && frame.value < timeline.live);
 const reviewing = computed(() => showing.value && frame.value < timeline.send);
+const pressing = computed(() => [timeline.comment, timeline.send, timeline.resolve, timeline.live].some(tick => frame.value >= tick - 2 && frame.value < tick));
 const leo = computed(() => {
   if (frame.value >= timeline.publish) return publishButton.value;
-  if (frame.value >= timeline.check || frame.value < timeline.edit) return thread.value;
+  if (frame.value >= timeline.check) return thread.value?.querySelector("button") ?? null;
+  if (frame.value < timeline.edit) return thread.value;
   return paragraph.value;
 });
 const action = computed(() => {
@@ -89,6 +97,10 @@ const action = computed(() => {
 
 function comment(quote: string, body: string) {
   post.value.comments.unshift({ quote, body, resolved: false });
+  if (thread.value) {
+    thread.value.scrollTop = 0;
+    ring(thread.value);
+  }
 }
 
 const playback = useIntervalFn(() => {
@@ -169,13 +181,14 @@ function applySuggestion() {
 <template>
   <section id="editor" ref="editor" :inert="!mounted" aria-label="Interactive CMS demo" class="demo relative mx-auto overflow-clip rounded-2xl border border-accented bg-default text-sm shadow-lg">
     <div class="grid md:min-h-[36rem] md:grid-cols-2 lg:grid-cols-[10rem_minmax(0,1fr)_minmax(0,1.08fr)] xl:min-h-[39rem]">
-      <nav aria-label="Pages" class="hidden border-r border-default bg-muted/50 px-3 py-5 lg:block">
+      <nav aria-label="Pages" data-motion-select class="hidden border-r border-default bg-muted/50 px-3 py-5 lg:block">
         <p class="mb-3 flex items-center gap-2 px-2 text-xs font-medium text-muted"><UIcon name="i-lucide-folder-open" /> Pages</p>
         <button
-          v-for="(entry, index) in entries" :key="entry.slug" type="button" :aria-pressed="selected === index"
-          class="flex w-full cursor-pointer items-center gap-2 rounded-md p-2 text-sm text-muted hover:bg-elevated aria-pressed:bg-elevated aria-pressed:font-medium aria-pressed:text-highlighted"
+          v-for="(entry, index) in entries" :key="entry.slug" type="button" :aria-pressed="selected === index" :data-state="selected === index ? 'active' : 'inactive'" data-motion-press
+          class="relative isolate flex w-full cursor-pointer items-center gap-2 rounded-md p-2 text-sm text-muted hover:bg-muted aria-pressed:font-medium aria-pressed:text-highlighted"
           @click="navigate(index)"
         >
+          <span v-if="selected === index" data-motion-indicator class="absolute inset-0 -z-10 rounded-md bg-elevated" />
           <UIcon name="i-lucide-file-text" class="size-4" /> {{ entry.slug }}.md
         </button>
       </nav>
@@ -192,14 +205,15 @@ function applySuggestion() {
               {{ playing ? "Pause" : frame === timeline.live ? "Replay" : "Play" }}
             </UButton>
             <UButton v-if="manual" variant="ghost" size="xs" icon="i-lucide-rotate-ccw" aria-label="Reset demo" title="Reset demo" @click="reset" />
-            <div ref="publishButton" class="ml-1">
+            <div ref="publishButton" class="ml-1 rounded-md">
               <UButton :disabled="!changed || !draft.title.trim()" title="Publish in this demo" @click="takeOver(); publish()">Publish</UButton>
             </div>
           </div>
         </div>
         <div class="flex flex-1 flex-col px-5 pt-4 pb-7 sm:px-7 md:pt-8 md:pb-9" @focusin="takeOver" @input="takeOver">
-          <div class="mb-3 flex items-center gap-2 text-xs text-muted">
-            <UIcon name="i-lucide-pencil-line" /> {{ changed ? "Draft" : "Published" }}
+          <div class="mb-3 flex items-center gap-2 text-xs text-muted" role="status">
+            <span class="size-2 rounded-full" :class="changed ? 'bg-amber-400' : 'bg-success'" />
+            {{ changed ? "Draft" : "Published" }}
           </div>
           <UTextarea v-model="draft.title" aria-label="Title" variant="none" autoresize :rows="1" maxlength="70" class="w-full" :ui="{ base: 'p-0 text-3xl md:text-3xl font-semibold tracking-tight' }" placeholder="Untitled" />
           <div ref="paragraph" class="ui-sdk mt-3 min-h-28 flex-1 text-base/6" :class="{ writing: showing && frame >= timeline.edit && frame < timeline.check }">
@@ -218,16 +232,16 @@ function applySuggestion() {
           <fieldset class="mt-4">
             <legend class="mb-2 text-xs text-muted">Cover image</legend>
             <div class="flex gap-2" @change="takeOver">
-              <input v-for="(cover, index) in covers" :key="cover.src" v-model="draft.cover" type="radio" name="cover" :value="index" :aria-label="cover.alt"
+              <input v-for="(cover, index) in covers" :key="cover.src" v-model="draft.cover" type="radio" data-motion-press name="cover" :value="index" :aria-label="cover.alt"
                 :style="{ backgroundImage: `url(${cover.src})` }"
-                class="h-16 min-w-0 flex-1 cursor-pointer md:h-20 appearance-none rounded-md bg-cover bg-center opacity-70 checked:opacity-100 checked:ring-2 checked:ring-inverted checked:ring-offset-2" />
+                class="h-16 min-w-0 flex-1 cursor-pointer md:h-20 appearance-none rounded-md bg-cover bg-center opacity-70 hover:opacity-100 checked:opacity-100 checked:ring-2 checked:ring-inverted checked:ring-offset-2" />
             </div>
           </fieldset>
-          <div ref="thread" class="mt-6 max-h-40 overflow-auto border-t border-default">
+          <div ref="thread" class="mt-6 min-h-24 max-h-40 overflow-auto border-t border-default" aria-live="polite">
             <div v-for="(item, index) in post.comments" :key="index" class="mt-4 flex items-start gap-2">
               <span class="avatar bg-error">M</span>
               <div class="min-w-0 flex-1 text-[0.8125rem]">
-                <strong>Mia</strong><span v-if="item.resolved" class="ml-2 text-muted">Resolved</span>
+                <strong>Mia</strong><span v-if="item.resolved" class="ml-2 text-success">✓ Resolved</span>
                 <blockquote class="mt-1 truncate border-l-2 border-warning pl-2 text-muted">{{ item.quote }}</blockquote>
                 <p class="mt-1 [overflow-wrap:anywhere]" :class="{ 'text-muted line-through': item.resolved }">{{ item.body }}</p>
               </div>
@@ -247,18 +261,19 @@ function applySuggestion() {
           <UButton v-if="manual && changed" size="xs" variant="ghost" @click="showPublished = !showPublished">
             {{ showPublished ? "View draft" : "View published" }}
           </UButton>
-          <span role="status" :class="{ 'sr-only': manual && changed }">{{ !showPublished && (changed) ? "Preview" : "Live" }}</span>
+          <span role="status" :class="{ 'sr-only': manual && changed }">{{ !showPublished && changed ? "Preview" : "Live" }}</span>
         </div>
-        <nav aria-label="Field Notes" class="flex items-center gap-3 px-4 py-3 text-xs sm:gap-4 sm:px-6">
+        <nav aria-label="Field Notes" data-motion-select class="flex items-center gap-3 px-4 py-3 text-xs sm:gap-4 sm:px-6">
           <span class="mr-auto font-serif text-base tracking-tight sm:text-lg">Field Notes</span>
-          <button v-for="(page, index) in entries" :key="page.slug" type="button" class="cursor-pointer capitalize text-muted hover:text-highlighted aria-current:font-medium aria-current:text-highlighted" :aria-current="selected === index ? 'page' : undefined" @click="navigate(index)">
+          <button v-for="(page, index) in entries" :key="page.slug" type="button" data-motion-press :data-state="selected === index ? 'active' : 'inactive'" class="relative cursor-pointer py-1 capitalize text-muted hover:text-highlighted aria-current:font-medium aria-current:text-highlighted" :aria-current="selected === index ? 'page' : undefined" @click="navigate(index)">
             {{ page.slug }}
+            <span v-if="selected === index" data-motion-indicator class="absolute inset-x-0 bottom-0 h-px bg-inverted" />
           </button>
         </nav>
         <LandingCmsScene :scene="covers[preview.cover]!" class="aspect-[2.2] w-full" />
         <div class="p-6 lg:px-9 lg:py-8">
           <LandingCmsFeedback
-            :key="post.key" :target="reviewing ? previewPhrase : null" :title="reviewing ? phrase : preview.title" :selecting="reviewing && frame >= timeline.select && frame < timeline.comment"
+            :key="post.key" v-model="post.previewNote" :pressing="pressing" :target="reviewing ? previewPhrase : null" :title="reviewing ? phrase : preview.title" :selecting="reviewing && frame >= timeline.select && frame < timeline.comment"
             :message="reviewing && frame >= timeline.comment ? feedback.slice(0, frame - timeline.comment) : undefined"
             @interact="takeOver" @comment="comment"
           >
@@ -274,7 +289,7 @@ function applySuggestion() {
         </div>
       </article>
     </div>
-    <LandingCmsPointer v-if="showing && !reviewing" name="Leo" class="text-info" :target="leo" />
+    <LandingCmsPointer v-if="showing && !reviewing" name="Leo" :pressing="pressing" class="text-info" :target="leo" />
   </section>
 
   <slot />
@@ -283,33 +298,31 @@ function applySuggestion() {
     <div>
       <h2 class="font-serif text-4xl tracking-tight text-balance">Preview drafts on the real page.</h2>
       <p class="mt-4 text-pretty">Edit the headline and switch to Published to check what readers see.</p>
+      <UButton data-motion-press to="/docs/content/preview" variant="outline" trailing-icon="i-lucide-arrow-right" class="mt-5">Set up previews</UButton>
     </div>
     <div class="site">
       <div class="flex items-center justify-between gap-2 px-3 py-2 sm:px-5">
         <span class="font-serif text-lg tracking-tight">Field Notes</span>
-        <UTabs v-model="version" aria-label="Page version" variant="pill" :items="versions" :content="false" size="xs" @update:model-value="takeOver" />
+        <UTabs v-model="version" aria-label="Page version" variant="pill" class="shrink-0" :ui="{ indicator: version === 'draft' ? 'bg-amber-300' : 'bg-inverted', trigger: version === 'draft' ? 'data-[state=active]:text-black' : '' }" :items="versions" :content="false" size="xs" @update:model-value="takeOver" />
       </div>
-      <div class="grid font-serif">
-        <div class="col-start-1 row-start-1" :class="{ invisible: version !== 'published' }" :inert="version !== 'published'">
-          <LandingCmsScene :scene="covers[post.published.cover]!" class="aspect-[3] w-full" />
-          <div class="p-5 sm:p-7">
-            <h3 class="text-3xl tracking-tight">{{ post.published.title }}</h3>
-            <div class="mt-3 line-clamp-3 text-lg/6"><Suspense><Markdown :value="post.published.text" /></Suspense></div>
+      <LandingCmsScene :scene="covers[post[version].cover]!" class="aspect-[3] w-full" />
+      <div class="p-5 font-serif sm:p-7">
+        <div class="grid text-3xl tracking-tight">
+          <h3 class="col-start-1 row-start-1" :class="{ invisible: version === 'draft' }" :inert="version === 'draft'">{{ post.published.title }}</h3>
+          <div class="col-start-1 row-start-1 flex items-start gap-2" :class="{ invisible: version === 'published' }" :inert="version === 'published'">
+            <UTextarea id="draft-title" v-model="draft.title" aria-label="Draft headline" variant="none" class="min-w-0 flex-1" :class="{ 'bg-amber-400/20': draft.title !== post.published.title }" :ui="{ base: 'p-0 font-serif text-3xl tracking-tight md:text-3xl' }" :rows="1" autoresize maxlength="70" placeholder="Untitled" @focus="takeOver" />
+            <label for="draft-title" class="cursor-text p-2 text-base text-muted"><UIcon name="i-lucide-pencil-line" /></label>
           </div>
         </div>
-        <div class="col-start-1 row-start-1" :class="{ invisible: version !== 'draft' }" :inert="version !== 'draft'">
-          <LandingCmsScene :scene="covers[draft.cover]!" class="aspect-[3] w-full" />
-          <div class="p-5 sm:p-7">
-            <del v-if="draft.title !== post.published.title" class="mb-1 block w-fit bg-error/10 px-1 text-muted">{{ post.published.title }}</del>
-            <div class="flex items-start gap-2">
-              <UTextarea id="draft-title" v-model="draft.title" aria-label="Draft headline" variant="none" class="min-w-0 flex-1" :class="{ 'bg-success/10': draft.title !== post.published.title }" :ui="{ base: 'p-0 font-serif text-3xl tracking-tight md:text-3xl' }" :rows="1" autoresize maxlength="70" placeholder="Untitled" @focus="takeOver" />
-              <label for="draft-title" class="cursor-text p-2 text-muted"><UIcon name="i-lucide-pencil-line" /></label>
-            </div>
-            <div class="mt-3 line-clamp-3 text-lg/6" :class="{ 'bg-success/10': draft.text !== post.published.text }">
-              <Suspense><Markdown :value="draft.text" /></Suspense>
-            </div>
+        <div class="mt-3 grid text-lg/6">
+          <div class="col-start-1 row-start-1 line-clamp-3" :class="{ invisible: version === 'draft' }" :inert="version === 'draft'">
+            <Suspense><Markdown :value="post.published.text" /></Suspense>
+          </div>
+          <div class="col-start-1 row-start-1 line-clamp-3" :class="{ invisible: version === 'published', 'bg-amber-400/20': draft.text !== post.published.text }" :inert="version === 'published'">
+            <Suspense><Markdown :value="draft.text" /></Suspense>
           </div>
         </div>
+        <p v-if="draft.title !== post.published.title" class="mt-4 font-sans text-xs text-muted" :class="{ invisible: version === 'published' }">Previous headline <del class="bg-error/10 px-1">{{ post.published.title }}</del></p>
       </div>
     </div>
   </section>
@@ -318,16 +331,16 @@ function applySuggestion() {
     <div class="md:order-last">
       <h2 class="font-serif text-4xl tracking-tight text-balance">Leave feedback on the published site.</h2>
       <p class="mt-4 text-pretty">Select a phrase on the live page and click Comment. Your note appears next to the draft in the editor.</p>
-      <NuxtLink to="/docs/comments" class="mt-4 inline-flex items-center gap-1 text-sm hover:underline">Set up Comments <UIcon name="i-lucide-arrow-right" /></NuxtLink>
+      <UButton data-motion-press to="/docs/comments" variant="outline" trailing-icon="i-lucide-arrow-right" class="mt-5">Set up Comments</UButton>
     </div>
     <div class="site">
       <div class="flex items-center justify-between gap-2 px-5 py-3">
         <span class="shrink-0 font-serif text-lg tracking-tight">Field Notes</span>
         <span class="truncate text-xs text-muted">fieldnotes.example/{{ post.slug }}</span>
       </div>
-      <LandingCmsScene :scene="covers[post.published.cover]!" class="aspect-[3.6] w-full" />
+      <LandingCmsScene :scene="covers[post.published.cover]!" class="aspect-[3.6] min-h-40 w-full" />
       <div class="p-5 sm:p-7">
-        <LandingCmsFeedback :key="post.key" v-slot="{ compose }" :title="post.published.title" example @interact="takeOver" @comment="review">
+        <LandingCmsFeedback :key="post.key" v-model="post.reviewNote" v-slot="{ compose }" :title="post.published.title" example @interact="takeOver" @comment="review">
           <h3 class="font-serif text-3xl tracking-tight"><mark class="bg-warning/20 text-inherit"><button type="button" class="cursor-text text-left select-text" @click="compose">{{ post.published.title }}</button></mark></h3>
           <div class="mt-4 line-clamp-3 font-serif text-lg/7">
             <Suspense><Markdown :value="post.published.text" /></Suspense>
@@ -341,30 +354,46 @@ function applySuggestion() {
     <div>
       <h2 class="font-serif text-4xl tracking-tight text-balance">Let any AI agent save drafts.</h2>
       <p class="mt-4 text-pretty">Ask your agent to rewrite an opening via ViteHub MCP, then confirm publishing.</p>
-      <NuxtLink to="/docs/console/mcp#connect-an-agent" class="mt-4 inline-flex items-center gap-1 text-sm font-medium hover:underline">
-        Connect an agent <UIcon name="i-lucide-arrow-right" />
-      </NuxtLink>
+      <UButton data-motion-press to="/docs/console/mcp#connect-an-agent" variant="outline" trailing-icon="i-lucide-arrow-right" class="mt-5">Connect an agent</UButton>
     </div>
     <div class="site" :class="{ 'bg-muted/50': agent === 'Claude' }">
       <UTabs v-model="agent" :items="agents" :content="false" variant="pill" size="sm" class="m-2" aria-label="AI agent" :ui="{ trigger: 'px-2' }" />
-      <div class="p-5 text-sm sm:p-7">
-        <div class="ml-auto flex max-w-[88%] items-start gap-1 rounded-2xl rounded-br-sm bg-elevated py-3 pr-2 pl-4">
-          <p>{{ prompt }}</p>
+      <div class="ui-sdk p-4 sm:p-6">
+        <Message align="end">
+          <Bubble align="end" variant="soft">
+            <BubbleContent>{{ prompt }}</BubbleContent>
+          </Bubble>
           <CopyButton :value="prompt" aria-label="Copy prompt" />
-        </div>
-        <div class="mt-6 flex items-center gap-2 font-medium">
-          <UIcon v-if="agent === 'Claude'" name="i-simple-icons-claude" class="size-5 text-warning" />
-          <UIcon v-else-if="agent === 'ChatGPT'" name="i-simple-icons-openai" class="size-5" />
-          <UIcon v-else name="i-simple-icons-modelcontextprotocol" class="size-5" />
-          {{ agent === "MCP" ? "ViteHub MCP" : agent }}
-        </div>
-        <p class="mt-3 flex items-center gap-1.5 text-xs text-muted"><UIcon name="i-lucide-check" /> content.save · Draft saved to home.md</p>
-        <div v-if="agent === 'MCP'" class="my-4 overflow-clip rounded-lg font-mono text-xs/5">
-          <del class="block bg-error/10 px-3 py-2">{{ entries[0]!.draft.text.split("\n")[0] }}</del>
-          <ins class="block bg-success/10 px-3 py-2 no-underline">{{ suggestion }}</ins>
-        </div>
-        <p v-else class="mt-3 mb-5 text-base" :class="{ 'font-serif': agent === 'Claude' }">{{ suggestion }}</p>
-        <UButton to="#editor" variant="outline" trailing-icon="i-lucide-arrow-up" @click="applySuggestion">Apply to draft</UButton>
+        </Message>
+        <Message class="mt-6">
+          <MessageContent>
+            <MessageHeader>
+              <div class="flex items-center gap-2 text-sm font-medium text-highlighted">
+                <UIcon v-if="agent === 'Claude'" name="i-simple-icons-claude" class="size-5 text-warning" />
+                <UIcon v-else-if="agent === 'ChatGPT'" name="i-simple-icons-openai" class="size-5" />
+                <UIcon v-else name="i-simple-icons-modelcontextprotocol" class="size-5" />
+                {{ agent === "MCP" ? "ViteHub MCP" : agent }}
+              </div>
+            </MessageHeader>
+            <div class="flex items-center gap-2 rounded-lg border border-default px-3 py-2 text-xs">
+              <UIcon name="i-simple-icons-modelcontextprotocol" />
+              <code>content.save</code>
+              <span class="text-muted">home.md</span>
+              <UIcon name="i-lucide-check" class="ml-auto text-success" />
+            </div>
+            <div class="grid">
+              <div class="col-start-1 row-start-1 overflow-clip rounded-lg font-mono text-xs/5" :class="{ invisible: agent !== 'MCP' }" :inert="agent !== 'MCP'">
+                <del class="line-clamp-2 bg-error/10 px-3 py-2">{{ entries[0]!.draft.text.split("\n")[0] }}</del>
+                <ins class="block bg-success/10 px-3 py-2 no-underline">{{ suggestion }}</ins>
+              </div>
+              <p class="col-start-1 row-start-1 text-base" :class="{ invisible: agent === 'MCP', 'font-serif': agent === 'Claude' }" :inert="agent === 'MCP'">{{ suggestion }}</p>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <UButton data-motion-press to="#editor" variant="outline" trailing-icon="i-lucide-arrow-up" @click="applySuggestion">Apply to draft</UButton>
+              <CopyButton :value="suggestion" aria-label="Copy response" />
+            </div>
+          </MessageContent>
+        </Message>
       </div>
     </div>
   </section>

@@ -2,15 +2,14 @@
 import { CommentComposer, CommentPin, CommentSelectionBar } from "@vite-hub/ui";
 import { onKeyStroke, useEventListener } from "@vueuse/core";
 
-const props = defineProps<{ title: string; example?: boolean; target?: HTMLElement | null; selecting?: boolean; message?: string }>();
+const props = defineProps<{ title: string; example?: boolean; pressing?: boolean; target?: HTMLElement | null; selecting?: boolean; message?: string }>();
 const emit = defineEmits<{ interact: []; comment: [quote: string, body: string] }>();
 const copy = useTemplateRef("copy");
 const bar = useTemplateRef("bar");
 const card = useTemplateRef("card");
 const pointer = computed(() => bar.value || card.value?.querySelector<HTMLElement>('[data-slot="prompt-input-submit"]') || props.target);
 const selection = ref("");
-const quote = ref("");
-const note = ref("");
+const pending = defineModel<{ quote: string; body: string; top: string }>({ required: true });
 const anchor = ref({ left: "50%", top: "0px" });
 const mia = { id: "mia", name: "Mia" };
 
@@ -35,23 +34,26 @@ onKeyStroke("c", (event) => {
 
 function compose() {
   emit("interact");
-  quote.value = selection.value || props.title;
+  const quote = selection.value || props.title;
+  pending.value = { quote, body: quote === pending.value.quote ? pending.value.body : "", top: anchor.value.top };
   window.getSelection()?.removeAllRanges();
   nextTick(() => card.value?.querySelector("textarea")?.focus());
 }
 
 function editNote() {
   if (props.message !== undefined) {
-    quote.value = props.title;
-    note.value = props.message;
+    pending.value = { quote: props.title, body: props.message, top: "45%" };
   }
   emit("interact");
 }
 
 function submit(body: string) {
-  emit("comment", quote.value || props.title, body);
-  note.value = "";
-  quote.value = "";
+  emit("comment", pending.value.quote || props.title, body);
+  clear();
+}
+
+function clear() {
+  pending.value = { quote: "", body: "", top: "" };
 }
 </script>
 
@@ -60,27 +62,39 @@ function submit(body: string) {
     <div ref="copy" @pointerdown="emit('interact')">
       <slot :compose="compose" />
     </div>
-    <div v-if="selection || selecting" ref="bar" class="ui-sdk absolute z-10 -translate-x-1/2 -translate-y-full pb-2" :style="selecting ? { left: '50%', top: '45%' } : anchor">
+    <div v-if="selection || selecting" ref="bar" class="ui-sdk absolute z-20 -translate-x-1/2 -translate-y-full pb-2" :style="selecting ? { left: '50%', top: '45%' } : anchor">
       <CommentSelectionBar @comment="compose" />
     </div>
     <div
-      v-if="example || quote || message !== undefined" ref="card" class="ui-sdk rounded-xl border border-accented bg-default p-3 text-sm shadow-lg"
-      :class="example ? 'relative mt-5 sm:ml-auto sm:max-w-sm' : 'absolute inset-x-0 z-10 mx-auto max-w-sm -translate-y-full -mt-2'"
-      :style="!example ? { top: message !== undefined ? '45%' : anchor.top } : undefined"
+      v-if="example || pending.quote || message !== undefined" ref="card" class="ui-sdk comment-card absolute inset-x-0 z-10 -mt-2 max-w-sm -translate-y-full rounded-xl border border-accented bg-default p-3 text-sm shadow-lg"
+      :class="example ? 'top-0 ml-auto' : 'mx-auto'"
+      :style="!example ? { top: message !== undefined ? '45%' : pending.top } : undefined"
       @focusin="editNote"
     >
       <div class="mb-2 flex items-center gap-2">
         <span class="relative size-7 shrink-0"><CommentPin class="top-full left-0" :author="mia" active draft @select="compose" /></span>
         <strong>Mia</strong>
-        <span class="truncate border-l-2 border-warning pl-2 text-muted">{{ quote || title }}</span>
-        <UButton v-if="!example" class="ml-auto" size="xs" variant="ghost" aria-label="Close comment" icon="i-lucide-x" @click="emit('interact'); quote = ''" />
+        <span class="truncate border-l-2 border-warning pl-2 text-muted">{{ pending.quote || title }}</span>
+        <UButton v-if="!example" class="ml-auto" size="xs" variant="ghost" aria-label="Close comment" icon="i-lucide-x" @click="emit('interact'); clear()" />
       </div>
       <CommentComposer
-        :model-value="message ?? note" :user="mia" size="sm" layout="row" label="Page comment" submit-label="Comment as Mia"
+        :model-value="message ?? pending.body" :user="mia" size="sm" layout="row" label="Page comment" submit-label="Comment as Mia"
         :guard="false" :attachments="false" :autofocus="false" :maxlength="240"
-        @update:model-value="note = $event" @submit="submit($event.body)" @cancel="quote = ''"
+        @update:model-value="pending = { ...pending, quote: pending.quote || title, body: $event }" @submit="submit($event.body)" @cancel="clear"
       />
     </div>
-    <LandingCmsPointer v-if="target && pointer" name="Mia" class="text-error" :target="pointer" />
+    <LandingCmsPointer v-if="target && pointer" name="Mia" :pressing="pressing" class="text-error" :target="pointer" />
   </div>
 </template>
+
+<style scoped>
+.comment-card :deep([data-slot="prompt-input-submit"]) {
+  background: var(--color-black);
+  color: var(--color-white);
+  opacity: 1;
+}
+
+.comment-card :deep([data-slot="prompt-input-submit"]:disabled) {
+  color: var(--color-neutral-300);
+}
+</style>

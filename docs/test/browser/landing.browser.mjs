@@ -68,17 +68,24 @@ test("the CMS demo keeps drafts and comments with their page", async (t) => {
   });
   await article.getByRole("button", { name: "Comment", exact: true }).click();
   await article.getByRole("textbox", { name: "Page comment" }).fill("Does this work offline?");
+  await button("pricing.md").click();
+  assert.equal(await article.getByRole("textbox", { name: "Page comment" }).count(), 0);
+  await button("home.md").click();
+  assert.equal(await article.getByRole("textbox", { name: "Page comment" }).inputValue(), "Does this work offline?");
   await article.getByRole("button", { name: "Comment as Mia" }).click();
   await demo.getByText("Does this work offline?").waitFor();
   assert.equal(await demo.locator("blockquote").innerText(), "wherever you sail");
+  await button("View published").click();
   await button("View draft").click();
   await article.getByRole("heading", { name: "New section" }).waitFor();
   await article.getByRole("img", { name: "Terns above the cliffs" }).waitFor();
   const drafts = page.locator("#drafts");
   assert.equal(await drafts.locator("del").innerText(), "Log every mile at sea");
   const height = await drafts.evaluate(section => section.offsetHeight);
+  const titleTop = await draftTitle.evaluate(field => field.getBoundingClientRect().top + scrollY);
   await drafts.getByRole("tab", { name: "Published" }).click();
   assert.equal(await drafts.evaluate(section => section.offsetHeight), height);
+  assert.equal(await drafts.getByRole("heading", { level: 3 }).evaluate(field => field.getBoundingClientRect().top + scrollY), titleTop);
   assert.equal(await drafts.getByRole("heading", { level: 3 }).innerText(), "Log every mile at sea");
   await drafts.getByRole("img", { name: "A red sail in a breaking wave" }).waitFor();
   await drafts.getByRole("tab", { name: "Draft" }).click();
@@ -90,6 +97,10 @@ test("the CMS demo keeps drafts and comments with their page", async (t) => {
   const comment = review.getByRole("textbox", { name: "Page comment" });
   assert.ok(await comment.evaluate((field) => document.activeElement === field));
   await comment.fill("Could we change this heading?");
+  await button("product.md").click();
+  assert.equal(await comment.inputValue(), "");
+  await button("home.md").click();
+  assert.equal(await comment.inputValue(), "Could we change this heading?");
   await review.getByRole("button", { name: "Comment as Mia" }).click();
   await demo.getByText("Could we change this heading?").waitFor();
   await button("Resolve").first().click();
@@ -107,8 +118,11 @@ test("the CMS demo keeps drafts and comments with their page", async (t) => {
   await button("Publish").click();
   assert.equal(await review.locator("mark").innerText(), "A new heading");
   const agent = page.locator("#agent");
+  const nextSection = page.locator("#built-on");
+  const top = await nextSection.evaluate(section => section.offsetTop);
   for (const label of ["Claude", "MCP", "ChatGPT"]) {
     await agent.getByRole("tab", { name: label }).click();
+    assert.equal(await nextSection.evaluate(section => section.offsetTop), top);
     await agent.getByText(label === "MCP" ? "ViteHub MCP" : label, { exact: true }).and(agent.locator("div")).waitFor();
   }
   await agent.getByRole("link", { name: "Apply to draft" }).click();
