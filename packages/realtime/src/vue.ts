@@ -1,5 +1,6 @@
 import Collaboration from "@tiptap/extension-collaboration"
 import { useUserSession } from "@vite-hub/auth/vue"
+import { viteHubBasePath } from "@vite-hub/internal/runtime/page-tools-shared"
 import * as decoding from "lib0/decoding"
 import * as encoding from "lib0/encoding"
 import * as awarenessProtocol from "y-protocols/awareness"
@@ -63,6 +64,10 @@ export interface RealtimeResetEvent {
 }
 
 export interface UseRealtimeTiptapOptions {
+  /** The app's base path on this origin, such as `/portal/`. Defaults to the app's build-time base. */
+  baseURL?: string
+  /** Set to false to join only the document room. The Workspace change socket is on by default. */
+  workspaceEvents?: boolean
   /**
    * Editor schema shared with the definition's `editor`. Defaults to the built-in Markdown kit. Its `version` goes with
    * the connection: when it differs from the server's, the connection is read-only with `readOnlyReason` `version`.
@@ -195,12 +200,15 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
     workspace = undefined
   }
 
+  const base = options.baseURL === undefined ? undefined : viteHubBasePath(options.baseURL)
+  const endpoint = resolveRealtimeApplicationPath(`/_vitehub/realtime/${encodeURIComponent(definition)}`, base)
+
   function serverURL() {
     const protocol = window.location.protocol === "https:" ? "wss:" : "ws:"
-    return `${protocol}//${window.location.host}${resolveRealtimeApplicationPath(`/_vitehub/realtime/${encodeURIComponent(definition)}`)}`
+    return `${protocol}//${window.location.host}${endpoint}`
   }
 
-  let workspace = typeof window === "undefined" ? undefined : createWorkspaceConnection(serverURL(), (change) => {
+  let workspace = typeof window === "undefined" || options.workspaceEvents === false ? undefined : createWorkspaceConnection(serverURL(), (change) => {
     workspaceChange.value = change
   })
 
@@ -296,9 +304,10 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
         if (!stillInScope() || (action !== "refresh" && !stillCurrent())) return disconnected()
         let response: Response
         try {
-          response = await fetch(resolveRealtimeApplicationPath(`/_vitehub/realtime/${encodeURIComponent(definition)}/${room}?${query}`), {
+          response = await fetch(`${endpoint}/${room}?${query}`, {
             body: action === "refresh" ? undefined : Uint8Array.from(Y.encodeStateAsUpdate(current!)).buffer,
             method: "POST",
+            mode: "same-origin",
             signal: controller.signal,
           })
         }

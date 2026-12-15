@@ -37,6 +37,8 @@ export interface RealtimeContributionContext {
   driver: "cloudflare" | "memory"
   /** `.vitehub/nitro/realtime`, for generated definition files. */
   directory: string
+  /** Names in server/realtime that take precedence over generated definitions. */
+  applicationDefinitions: readonly string[]
   projectRoot: string
   serverDirs?: string[]
 }
@@ -276,7 +278,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       hasRoomDriver = Boolean(available)
       availableDriver = available
       const contribution = available && options.contribute
-        ? await options.contribute({ driver: available, directory, projectRoot: root, serverDirs })
+        ? await options.contribute({ applicationDefinitions: discovered.map(entry => entry.name), driver: available, directory, projectRoot: root, serverDirs })
         : undefined
       const definitions = [
         ...discovered,

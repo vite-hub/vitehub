@@ -540,7 +540,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       if (content.live !== false && content.collections().some(collection => collection.format === "markdown")) {
         const live = contentLive()
         setup.live = live
-          ? { definition: live.definition }
+          ? { definition: live.definition, ...(live.signed ? { signed: live.signed } : {}) }
           : { unavailable: "Live editing needs Realtime on a host with a room authority, such as a Node server or Cloudflare Durable Objects." }
       }
       return setup

@@ -72,6 +72,8 @@ export interface ConsoleLiveDocument {
  */
 export function useConsoleLiveDocument(options: {
   definition: string
+  /** The account Console forwards one document room at this mount. */
+  baseURL?: string
   /** The room `<collection>/<id>`, or undefined to stay disconnected. */
   room: () => string | undefined
   user: () => ConsoleDocumentSessionUser | null | undefined
@@ -81,6 +83,7 @@ export function useConsoleLiveDocument(options: {
   let unsavedLocal = false
   const realtime = useRealtimeTiptap(options.definition, options.room, {
     editor,
+    ...(options.baseURL ? { baseURL: options.baseURL, workspaceEvents: false } : {}),
     enabled: () => options.room() !== undefined,
     identity: () => {
       const user = options.user()

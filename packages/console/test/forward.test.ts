@@ -1,6 +1,7 @@
-import { consoleBodySha256, createConsoleKeyPair, readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
+import { consoleBodySha256, consoleSignatureWindowSeconds, createConsoleKeyPair, readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
 import { describe, expect, it, vi } from "vitest"
 
+import { forwardContentRoom } from "../src/live-forward.ts"
 import { forwardProjectRequest, maxForwardBodyBytes } from "../src/forward.ts"
 import { operationRpcBody } from "../../internal/test-utils/operation-rpc.ts"
 
@@ -198,5 +199,125 @@ describe("forwardProjectRequest", () => {
     const response = await forwardProjectRequest(call(), target, "/_vitehub/rpc", send)
     expect(response.status).toBe(502)
     await expect(response.json()).resolves.toMatchObject({ code: "CONSOLE_FORWARD_UNREACHABLE", message: "The Console could not reach app.example.com." })
+  })
+})
+
+describe("signed Content room requests", () => {
+  const origin = "https://console.example.com"
+  const path = "/p/1/_vitehub/realtime/content/blog/folder/post"
+  const body = Uint8Array.of(0, 0xFE, 1)
+
+  it.each(["node", "worker"])("signs a %s handshake, relays queued updates and expires the connection", async (host) => {
+    const peer = { close: vi.fn(), send: vi.fn() }
+    class Socket extends EventTarget {
+      static OPEN = 1
+      readyState = 0
+      bufferedAmount = 0
+      accept = vi.fn(() => { this.readyState = Socket.OPEN })
+      close = vi.fn()
+      send = vi.fn()
+    }
+    const socket = new Socket()
+    const worker = host === "worker"
+    const connect = vi.fn()
+    vi.stubGlobal("WebSocket", class extends Socket {
+      constructor(url: URL, init: object) {
+        super()
+        connect(url.href, init)
+        return socket
+      }
+    })
+    vi.stubGlobal("fetch", async (url: URL, init: object) => {
+      connect(url.href, init)
+      return { webSocket: socket }
+    })
+    vi.useFakeTimers()
+    try {
+      const room = new Request(origin + path + "?clientId=42", { headers: { authorization: "Bearer token", cookie: "session=private", origin, upgrade: "websocket" } })
+      if (worker) Object.assign(room, { runtime: { cloudflare: { env: {} } } })
+      const response = await forwardContentRoom(room, target) as Response & { crossws: {
+        open(p: typeof peer): Promise<void>
+        message(p: typeof peer, message: { uint8Array(): Uint8Array }): void
+      } }
+      const opening = response.crossws.open(peer)
+      response.crossws.message(peer, { uint8Array: () => body })
+      await opening
+      const [address, init] = connect.mock.calls[0]!
+      const project = "https://app.example.com/portal/_vitehub/realtime/content/blog/folder/post?clientId=42"
+      expect(address).toBe(worker ? project : project.replace("https:", "wss:"))
+      const headers = new Headers(init.headers)
+      expect(headers.has("cookie")).toBe(false)
+      expect(headers.has("authorization")).toBe(false)
+      const keys = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC: pair.publicKey })
+      if (!(keys instanceof Map)) throw new Error(keys.message)
+      await expect(verifyConsoleSignature({ headers, keys, method: "GET", origin: "https://app.example.com", url: project })).resolves.toMatchObject({ ok: true, caller })
+      if (worker) {
+        expect(socket.accept).toHaveBeenCalledOnce()
+        expect(init.redirect).toBe("manual")
+      }
+      else {
+        expect(socket.send).not.toHaveBeenCalled()
+        socket.readyState = Socket.OPEN
+        socket.dispatchEvent(new Event("open"))
+      }
+      expect(socket.send).toHaveBeenCalledExactlyOnceWith(body)
+      socket.dispatchEvent(Object.assign(new Event("message"), { data: body.buffer }))
+      expect(peer.send).toHaveBeenCalledExactlyOnceWith(body)
+      expect(peer.close).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(consoleSignatureWindowSeconds * 1000)
+      expect(socket.close).toHaveBeenCalledOnce()
+      expect(peer.close).toHaveBeenCalledOnce()
+    }
+    finally {
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("binds the body to the mounted app and strips credentials and response cookies", async () => {
+    const send = upstream(Response.json({ digest: "saved" }, { headers: { "set-cookie": "app=private" } }))
+    vi.stubGlobal("fetch", send)
+    try {
+      const request = new Request(origin + path + "?document=save", {
+        body,
+        headers: { authorization: "Bearer token", cookie: "session=private", origin },
+        method: "POST",
+      })
+      const response = await forwardContentRoom(request, target)
+      expect(response.status).toBe(200)
+      expect(response.headers.has("set-cookie")).toBe(false)
+      const [url, init] = send.mock.calls[0]!
+      expect(String(url)).toBe("https://app.example.com/portal/_vitehub/realtime/content/blog/folder/post?document=save")
+      const headers = new Headers(init?.headers)
+      expect([...headers.keys()]).toEqual(["x-vitehub-caller", "x-vitehub-signature"])
+      expect(init?.redirect).toBe("manual")
+      const keys = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC: pair.publicKey })
+      if (!(keys instanceof Map)) throw new Error(keys.message)
+      const result = await verifyConsoleSignature({ headers, keys, method: "POST", origin: "https://app.example.com", url: String(url) })
+      expect(result).toMatchObject({ ok: true, caller, bodySha256: await consoleBodySha256(body) })
+      expect(new Uint8Array(await new Response(init?.body).arrayBuffer())).toEqual(body)
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("does not forward a room outside a member's sections or save with read access", async () => {
+    const member = { via: "console", team: { id: "team-1" }, user: { id: "user-1" } } as const
+    const save = new Request(origin + path + "?document=save", { method: "POST", body, headers: { origin } })
+    const room = new Request(origin + path + "?clientId=42", { headers: { origin, upgrade: "websocket" } })
+    await expect(forwardContentRoom(save, { ...target, caller: { ...member, sections: ["content:read"] } })).resolves.toMatchObject({ status: 403 })
+    await expect(forwardContentRoom(room, { ...target, caller: { ...member, sections: ["kv"] } })).resolves.toMatchObject({ status: 403 })
+  })
+
+  it("refuses other operations, oversized state and a cross-origin socket", async () => {
+    const save = new Request(origin + path + "?document=save", { method: "POST", body, headers: { origin, "content-length": "8388609" } })
+    await expect(forwardContentRoom(save, target)).resolves.toMatchObject({ status: 413 })
+    for (const action of ["history=checkpoint", "document=refresh", "document=save&history=checkpoint"]) {
+      const request = new Request(origin + path + "?" + action, { method: "POST", body, headers: { origin } })
+      await expect(forwardContentRoom(request, target)).resolves.toMatchObject({ status: 404 })
+    }
+    const socket = new Request(origin + path + "?clientId=42", { headers: { origin: "https://other.example.com", upgrade: "websocket" } })
+    await expect(forwardContentRoom(socket, target)).resolves.toMatchObject({ status: 403 })
   })
 })

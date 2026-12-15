@@ -1,3 +1,4 @@
+import { forwardContentRoom } from "../../../../../src/live-forward.ts"
 import { forwardProjectRequest } from "../../../../../src/forward.ts"
 import { consoleForwardCaller } from "../../../../../src/caller.ts"
 import { consoleDiagnosticProblem, consoleProblem, consoleTeamRoute, projectIdOf, spendForwardBudget } from "../../../../utils/console.ts"
@@ -11,5 +12,10 @@ export default consoleTeamRoute(async (request, caller) => {
   if (spent) return consoleDiagnosticProblem(429, spent.diagnostic, { "retry-after": String(spent.retryAfter) })
   const url = new URL(request.url)
   const app = url.pathname.slice(url.pathname.indexOf("/_vitehub/"))
-  return forwardProjectRequest(request, { caller: consoleForwardCaller(request, caller, target.project.id), key: target.key, url: target.project.url }, `${app}${url.search}`)
+  const forward = { caller: consoleForwardCaller(request, caller, target.project.id), key: target.key, url: target.project.url }
+  if (app.startsWith("/_vitehub/realtime/content/")) {
+    if ("key" in caller) return new Response(null, { status: 403 })
+    return forwardContentRoom(request, forward)
+  }
+  return forwardProjectRequest(request, forward, `${app}${url.search}`)
 })

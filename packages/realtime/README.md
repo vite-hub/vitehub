@@ -86,6 +86,17 @@ const connection = computed(() =>
 
 Open the page in two tabs. Each tab first reports `Realtime: connecting`, then `Document synced`. Edits sync between them, and `realtime.people.value` reports the connected people.
 
+By default, the editor uses the app's build-time base path and opens a second socket for Workspace changes. A client that serves several apps on one origin can set the app path when it opens the editor. Set `workspaceEvents: false` if it only needs the document room.
+
+```ts fragment
+const realtime = useRealtimeTiptap("docs", "guides/welcome.md", {
+  baseURL: "/p/abc",
+  workspaceEvents: false,
+})
+```
+
+The room reconnects, saves, refreshes, and creates checkpoints under `/p/abc/_vitehub/realtime/docs/`. With Workspace events off, `workspace.notify()` sends nothing and `workspace.change.value` stays undefined. Carets and document edits still sync.
+
 `realtime.extensions` also draws other people's carets and selections with TipTap's CollaborationCaret classes. Pass `carets: { render, selectionRender }` to change their markup, or `carets: false` to leave them out:
 
 ```ts

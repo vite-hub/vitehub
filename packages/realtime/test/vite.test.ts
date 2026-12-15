@@ -617,7 +617,7 @@ describe("hubRealtime", () => {
     const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
     await hook(config, { command })
 
-    expect(contexts).toEqual([{ directory: join(root, ".vitehub/nitro/realtime"), driver, projectRoot: root, serverDirs: undefined }])
+    expect(contexts).toEqual([{ applicationDefinitions: [], directory: join(root, ".vitehub/nitro/realtime"), driver, projectRoot: root, serverDirs: undefined }])
     const registry = await import("node:fs/promises").then(fs => fs.readFile(join(root, ".vitehub/nitro/realtime/registry.mjs"), "utf8"))
     expect(registry).toContain("content.mjs")
     const types = await import("node:fs/promises").then(fs => fs.readFile(join(root, ".vitehub/realtime.d.ts"), "utf8"))
@@ -657,7 +657,10 @@ describe("hubRealtime", () => {
     await mkdir(join(root, "server/realtime"), { recursive: true })
     await writeFile(join(root, "server/realtime/content.ts"), "export default {}\n")
     const { hubRealtime } = await import("../src/vite.ts")
-    const plugin = hubRealtime({ driver: "memory", contribute: () => ({ definitions: [{ handler: join(root, "generated.mjs"), name: "content" }] }) })
+    const plugin = hubRealtime({ driver: "memory", contribute: (context) => {
+      expect(context.applicationDefinitions).toEqual(["content"])
+      return { definitions: [{ handler: join(root, "generated.mjs"), name: "content" }] }
+    } })
     const hook = plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>
     await hook({ root })
     const registry = await import("node:fs/promises").then(fs => fs.readFile(join(root, ".vitehub/nitro/realtime/registry.mjs"), "utf8"))
