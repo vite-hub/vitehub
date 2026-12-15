@@ -15,42 +15,27 @@ const hostTabItems = catalogHosts.map(host => ({
 
 const activeHost = computed(() => catalogHostOption(selectedHost.value));
 
-const rows = computed(() =>
-  filterCatalogGroups(groups, selectedHost.value).map(group => ({
-    category: group.category,
-    tiles: group.sections.map(({ section, support }) => ({
-      description: section.description,
-      icon: icons.section(section),
-      key: section.id,
-      support,
-      title: section.title,
-      to: section.path,
-    })),
-  })),
-);
-
-const sectionCount = computed(() => rows.value.reduce((count, row) => count + row.tiles.length, 0));
-const supportedCount = computed(() => rows.value.reduce(
-  (count, row) => count + row.tiles.filter(tile => tile.support.supported === true).length,
-  0,
-));
+const rows = computed(() => filterCatalogGroups(groups, selectedHost.value));
+const sections = computed(() => rows.value.flatMap(row => row.sections));
+const supportedCount = computed(() => sections.value.filter(tile => tile.support.supported === true).length);
 </script>
 
 <template>
-  <div class="not-prose vh-docs-wide mt-8 flex flex-col gap-9">
-    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-default pb-2">
+  <div class="not-prose vh-docs-wide @container flex flex-col gap-6">
+    <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="min-w-0 max-w-full overflow-x-auto">
         <UTabs
           v-model="selectedHost"
           :items="hostTabItems"
           :content="false"
+          class="w-max min-w-full"
           aria-label="Filter by host"
         />
       </div>
       <div class="flex items-center gap-2 text-xs text-muted" role="status">
         <UBadge v-if="activeHost.experimental" label="Experimental" />
         <span class="tabular-nums">
-          {{ selectedHost === "all" ? `${sectionCount} sections` : `${supportedCount} supported on ${activeHost.label}` }}
+          {{ selectedHost === "all" ? `${sections.length} sections` : `${supportedCount} supported on ${activeHost.label}` }}
         </span>
       </div>
     </div>
@@ -62,33 +47,30 @@ const supportedCount = computed(() => rows.value.reduce(
     />
 
     <section v-for="row in rows" :key="row.category">
-      <h2 class="mb-3 flex items-center gap-3 text-xs font-semibold uppercase tracking-[0.06em] text-muted after:flex-1 after:border-b after:border-default after:content-['']">
-        {{ row.category }}
-      </h2>
-      <UPageGrid>
-        <UPageCard
-          v-for="tile in row.tiles"
-          :key="tile.key"
-          :to="tile.to"
-          :title="tile.title"
-        >
-          <template #header>
-            <div class="flex min-h-10 items-center justify-between gap-2 text-muted">
-              <UIcon :name="tile.icon" class="size-5 shrink-0" />
-              <div v-if="tile.support.provider || tile.support.experimental || tile.support.needsConfig" class="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-                <span v-if="tile.support.provider" class="truncate font-mono text-xs text-muted">
-                  {{ tile.support.provider }}
-                </span>
+      <h3 class="mb-1 text-base font-semibold text-highlighted">{{ row.category }}</h3>
+      <ul class="divide-y divide-default">
+        <li v-for="tile in row.sections" :key="tile.section.id">
+          <ULink
+            :to="tile.section.path"
+            :aria-label="tile.section.title"
+            :aria-describedby="`feature-${tile.section.id}-details`"
+            class="-mx-2 grid min-h-11 grid-cols-1 items-baseline gap-x-4 gap-y-1 rounded-md px-2 py-3 text-sm hover:bg-elevated @2xl:grid-cols-[12rem_minmax(0,1fr)]"
+          >
+            <span class="flex items-center gap-2 font-medium text-highlighted">
+              <UIcon :name="icons.section(tile.section)" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+              {{ tile.section.title }}
+            </span>
+            <span :id="`feature-${tile.section.id}-details`" class="grid min-w-0 gap-1.5 text-muted">
+              <span v-if="tile.section.description" class="max-w-prose">{{ tile.section.description }}</span>
+              <span v-if="tile.support.provider || tile.support.experimental || tile.support.needsConfig" class="flex flex-wrap items-center gap-1.5">
+                <span v-if="tile.support.provider" class="font-mono text-xs wrap-anywhere">{{ tile.support.provider }}</span>
                 <UBadge v-if="tile.support.experimental" label="Experimental" />
                 <UBadge v-if="tile.support.needsConfig" label="Needs config" />
-              </div>
-            </div>
-          </template>
-          <template v-if="tile.description" #description>
-            <span class="line-clamp-2">{{ tile.description }}</span>
-          </template>
-        </UPageCard>
-      </UPageGrid>
+              </span>
+            </span>
+          </ULink>
+        </li>
+      </ul>
     </section>
   </div>
 </template>
