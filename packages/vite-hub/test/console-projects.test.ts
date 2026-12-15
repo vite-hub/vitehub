@@ -330,6 +330,27 @@ describe("account Console", () => {
     expect(boot.showPath).toHaveBeenLastCalledWith("/settings")
   })
 
+  it.each([["/invite/other", "1"], ["/", null]] as const)("marks only direct invitations on passkey sign-in from %s", async (pathname, flag) => {
+    const { startConsoleAccount } = await import("../src/console/runtime/client/project-session.ts")
+    const { signInWithPasskey } = await import("../src/console/runtime/client/account.ts")
+    const pageOrigin = "https://console.example.com"
+    vi.stubGlobal("location", { origin: pageOrigin })
+    vi.stubGlobal("PublicKeyCredential", class {})
+    const data = new ArrayBuffer(1)
+    vi.stubGlobal("navigator", { credentials: { get: async () => ({
+      id: "key", rawId: data, type: "public-key", getClientExtensionResults: () => ({}),
+      response: { authenticatorData: data, clientDataJSON: data, signature: data },
+    }) } })
+    let verification: Headers | undefined
+    vi.stubGlobal("fetch", withAccount(() => undefined, async (url, init) => {
+      if (String(url).endsWith("/passkey/verify-authentication")) verification = new Headers(init.headers)
+      return Response.json({ challenge: "AQ" })
+    }))
+    await startConsoleAccount({ home: "/", navigate: vi.fn(), pageOrigin, pathname, showPath: vi.fn() })
+    await signInWithPasskey()
+    expect(verification?.get("x-vitehub-invitation")).toBe(flag)
+  })
+
   it("offers the default team invitation once after sign-in and keeps explicit destinations", async () => {
     const { module, state } = await account(async () => Response.json(projectGet))
     const invited = { ...state.account.value, defaultTeamInvitation: { id: "studio", teamName: "Studio" } }
