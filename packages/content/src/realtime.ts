@@ -174,7 +174,7 @@ export function contentRealtime(
   content: ContentLiveRuntime,
   options: ContentRealtimeOptions = {},
 ): RealtimeDocumentDefinition & { authorize(context: RealtimeAuthorizeContext): Promise<boolean> } {
-  const editors = new Map<string, Promise<RealtimeEditor>>()
+  let sharedEditor: Promise<RealtimeEditor> | undefined
   const adapters = new Map<string, RealtimeDocumentAdapter>()
   function target(context: RealtimeDocumentContext) {
     const found = contentLiveTarget(content, context.documentId)
@@ -212,13 +212,12 @@ export function contentRealtime(
   const definition = {
     document,
     editor: async (context: RealtimeDocumentContext) => {
-      const { collection } = target(context)
-      let editor = editors.get(collection.name)
-      if (!editor) {
-        editor = loadComarkEditor().then(comarkEditor => contentEditorRealtime(comarkEditor))
-        editors.set(collection.name, editor)
-      }
-      return await editor
+      target(context)
+      sharedEditor ??= loadComarkEditor().then(comarkEditor => contentEditorRealtime(comarkEditor)).catch((error: unknown) => {
+        sharedEditor = undefined
+        throw error
+      })
+      return await sharedEditor
     },
     async authorize(context: RealtimeAuthorizeContext) {
       if (content.live === false || !context.user) return false
