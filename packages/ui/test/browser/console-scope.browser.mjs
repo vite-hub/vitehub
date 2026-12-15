@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
-import nuxtUI from "@nuxt/ui/vite"
+import tailwindcss from "@tailwindcss/vite"
 import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
@@ -43,7 +43,7 @@ const server = await createServer({
       })
     } },
     registrySourceStyles(), vue(),
-    nuxtUI({ autoImport: false, colorMode: false, components: false, dts: false }),
+    tailwindcss(),
   ],
   server: { host: "127.0.0.1", port: 0 },
 })

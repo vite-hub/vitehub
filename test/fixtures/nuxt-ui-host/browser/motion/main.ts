@@ -13,8 +13,8 @@ import { Slider as SdkSlider, SliderControl, SliderIndicator, SliderThumb, Slide
 import { createApp, h, ref } from "vue";
 import type { VNode } from "vue";
 
-import { createViteHubUI } from "../../../src/config.ts";
-import { defineMotionEffect, forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../src/motion.ts";
+import { createViteHubUI } from "../../../../../packages/ui/src/config.ts";
+import { defineMotionEffect, forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../../../packages/ui/src/motion.ts";
 import "./styles.css";
 import { textRows } from "./text.ts";
 import { togetherRows } from "./together.ts";

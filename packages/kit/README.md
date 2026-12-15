@@ -173,7 +173,7 @@ It is one `@theme inline` block that registers the names in the namespaces that 
 - As in the docs theme, only the plain `text-error` class takes the darker text shade. `text-error/80` and `hover:text-error` use the fill shade, as with Nuxt UI.
 - The bridge also sets the `dark` and `light` variants on `.dark`, `.light`, and `data-theme`, and the page text and background of Nuxt UI on `body`.
 - Nuxt UI 4.12 has no `decoration-default` or `border-highlighted`. Those classes draw nothing with Nuxt UI, and the bridge keeps it that way.
-- `pnpm --filter @vite-hub/ui test:bridge` renders every utility of Nuxt UI and every semantic utility in the repository on two Tailwind 4 pages, one with Nuxt UI and the docs theme and one with the kit tokens and the bridge, and fails when a color, border, ring, or radius differs in light or dark.
+- `pnpm --filter nuxt-ui-host test:bridge` renders every utility of Nuxt UI and every semantic utility in the repository on two Tailwind 4 pages, one with Nuxt UI and the docs theme and one with the kit tokens and the bridge, and fails when a color, border, ring, or radius differs in light or dark.
 
 ## Next to Nuxt UI
 

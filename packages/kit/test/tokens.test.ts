@@ -25,7 +25,7 @@ const renamed: Record<string, string> = {
   "--vh-shadow-floating": "--shadow-popover",
 };
 
-const themeColors = Object.fromEntries([.../colors: \{([^}]+)\}/.exec(readFileSync(new URL("../../docs/src/vitehub-theme.ts", import.meta.url), "utf8"))![1]!
+const themeColors = Object.fromEntries([.../colors: \{([^}]+)\}/.exec(readFileSync(new URL("../../../test/fixtures/nuxt-ui-host/theme.ts", import.meta.url), "utf8"))![1]!
   .matchAll(/(error|info|success|warning): "(\w+)"/g)].map(([, key, color]) => [key!, color!]));
 const tailwind = readFileSync(createRequire(new URL("../../ui/package.json", import.meta.url)).resolve("tailwindcss/theme.css"), "utf8");
 function shade(color: string, step: number): string {

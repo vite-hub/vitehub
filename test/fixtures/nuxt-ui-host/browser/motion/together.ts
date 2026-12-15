@@ -6,8 +6,8 @@ import { TooltipProvider } from "reka-ui";
 import { h, ref } from "vue";
 import type { VNode } from "vue";
 
-import { MotionList } from "../../../src/components/motion-list.ts";
-import type { MotionRenderProps } from "../../../src/components/motion.ts";
+import { MotionList } from "../../../../../packages/ui/src/components/motion-list.ts";
+import type { MotionRenderProps } from "../../../../../packages/ui/src/components/motion.ts";
 
 const tabs = [
   { label: "Preview", value: "preview", tooltip: "Show the page" },

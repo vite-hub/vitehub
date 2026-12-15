@@ -128,7 +128,6 @@
     "./styles/workspace.css": "./dist/styles/workspace.css"
   },
   "scripts": {
-    "bench:headless": "node scripts/headless-weight.ts",
     "contract:api": "node contract/generate.ts",
     "build": "vp pack",
     "build:registry": "node registry/build.ts",
@@ -136,7 +135,6 @@
     "typecheck": "vp run --cache -t @vite-hub/ui#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json && vue-tsc --noEmit -p ./tsconfig.vue.json",
     "test": "vp run --cache -t @vite-hub/runtime#build && vp run --cache -t @vite-hub/ui#build && vp test",
     "test:browser": "vp run --cache -t @vite-hub/ui#build && node --test test/browser/primitive-rail.browser.mjs test/browser/workspace.browser.mjs",
-    "test:bridge": "node --test test/browser/tailwind-bridge.browser.mjs",
     "test:kit-parts": "node --test test/browser/kit-parts.browser.mjs",
     "test:form-parts": "node --test test/browser/form-parts.browser.mjs",
     "test:parity": "node --test test/browser/parity.browser.mjs",
@@ -147,7 +145,6 @@
     "test:motion": "node --test --test-concurrency=1 test/browser/motion*.browser.mjs"
   },
   "dependencies": {
-    "reka-ui": "catalog:ui",
     "@comark/vue": "0.10.1",
     "@nuxt/kit": "4.6.4",
     "@shikijs/langs": "4.6.0",
@@ -189,7 +186,6 @@
     "@iconify-json/lucide": "catalog:ui",
     "@iconify/vue": "catalog:ui",
     "@nuxt/schema": "4.6.4",
-    "@nuxt/ui": "catalog:nuxt",
     "@pierre/diffs": "1.7.1",
     "@pierre/theme": "2.1.0",
     "@pierre/trees": "1.0.0",

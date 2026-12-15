@@ -1,9 +1,9 @@
 /* The stylesheet of the comment attachments page: Tailwind, Nuxt UI, the ViteHub theme, and the styles of the parts. */
 @import "tailwindcss";
 @import "@nuxt/ui";
-@import "../../../../docs/runtime/theme/vitehub.css";
-@import "../../../styles.css";
-@source "../../../../docs/src/vitehub-theme.ts";
+@import "../../../../../packages/docs/runtime/theme/vitehub.css";
+@import "../../../../../packages/ui/styles.css";
+@source "../../theme.ts";
 @source "./attachments.ts";
 
 body {

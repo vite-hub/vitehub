@@ -11,6 +11,7 @@ packages:
   - "playground/logs"
   - "templates/nuxt/*"
   - "templates/vite/*"
+  - "test/fixtures/nuxt-ui-host"
 catalog:
   "@cloudflare/vitest-plugin": ^1.11.3
   "@types/proper-lockfile": 4.1.4

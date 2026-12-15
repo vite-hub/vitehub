@@ -13,10 +13,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/vue/tooltip";
 import { createApp, defineComponent, h, nextTick, ref } from "vue";
 import type { VNode } from "vue";
 
-import ConsoleToaster from "../../../../vite-hub/src/console/runtime/components/console-toaster.vue";
-import { useConsoleToast } from "../../../../vite-hub/src/console/runtime/client/toast.ts";
-import { createViteHubUI } from "../../../src/config.ts";
-import { forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../src/motion.ts";
+import ConsoleToaster from "../../../../../packages/vite-hub/src/console/runtime/components/console-toaster.vue";
+import { useConsoleToast } from "../../../../../packages/vite-hub/src/console/runtime/client/toast.ts";
+import { createViteHubUI } from "../../../../../packages/ui/src/config.ts";
+import { forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../../../packages/ui/src/motion.ts";
 import "./appear.css";
 
 const today = new URLSearchParams(location.search).get("mode") === "today";

@@ -3,10 +3,10 @@ import UFieldGroup from "@nuxt/ui/components/FieldGroup.vue";
 import { h, ref } from "vue";
 import type { VNode } from "vue";
 
-import { CopyButton } from "../../../src/components/copy-button.ts";
-import { MorphText, RollNumber } from "../../../src/components/motion.ts";
-import { morphText, ring, rollNumber, swapIcon } from "../../../src/motion.ts";
-import { getMotionSlowFactor } from "../../../src/motion/spring.ts";
+import { CopyButton } from "../../../../../packages/ui/src/components/copy-button.ts";
+import { MorphText, RollNumber } from "../../../../../packages/ui/src/components/motion.ts";
+import { morphText, ring, rollNumber, swapIcon } from "../../../../../packages/ui/src/motion.ts";
+import { getMotionSlowFactor } from "../../../../../packages/ui/src/motion/spring.ts";
 
 Object.assign(window, { motionText: { morphText, ring, rollNumber, swapIcon } });
 

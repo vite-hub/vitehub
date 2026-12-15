@@ -1,7 +1,7 @@
 /* The stylesheet of the appear page: the one of the motion page, and the classes of appear.ts. */
 @import "./styles.css";
 @source "./appear.ts";
-@source "../../../../vite-hub/src/console/runtime/components/console-toaster.vue";
+@source "../../../../../packages/vite-hub/src/console/runtime/components/console-toaster.vue";
 
 /* The Console toaster before the motion layer, for the "today" recording: it entered from below and faded out. */
 @keyframes vitehub-console-toast-in {

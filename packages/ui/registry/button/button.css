@@ -54,21 +54,35 @@
     padding-inline: 0.875rem;
   }
 
+  [data-slot="button"] > :is(svg, .iconify) {
+    flex: none;
+    width: var(--button-icon-size, 1rem);
+    height: var(--button-icon-size, 1rem);
+  }
+
+  [data-slot="button"]:is([data-size="xs"], [data-size="sm"]) {
+    --button-icon-size: 0.875rem;
+  }
+
+  [data-slot="button"][data-size="lg"] {
+    --button-icon-size: 1.125rem;
+  }
+
   /* An icon-only button is a square. */
-  [data-slot="button"][aria-label]:has(> svg:only-child) {
+  [data-slot="button"][aria-label]:has(> :is(svg, .iconify):only-child) {
     padding: 0;
     width: 2rem;
   }
 
-  [data-slot="button"][data-size="xs"][aria-label]:has(> svg:only-child) {
+  [data-slot="button"][data-size="xs"][aria-label]:has(> :is(svg, .iconify):only-child) {
     width: 1.5rem;
   }
 
-  [data-slot="button"][data-size="sm"][aria-label]:has(> svg:only-child) {
+  [data-slot="button"][data-size="sm"][aria-label]:has(> :is(svg, .iconify):only-child) {
     width: 1.75rem;
   }
 
-  [data-slot="button"][data-size="lg"][aria-label]:has(> svg:only-child) {
+  [data-slot="button"][data-size="lg"][aria-label]:has(> :is(svg, .iconify):only-child) {
     width: 2.25rem;
   }
 

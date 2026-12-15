@@ -5,10 +5,10 @@ import type { CommentMessage, CommentThread as Thread } from "@vite-hub/comments
 import UButton from "@nuxt/ui/components/Button.vue";
 import { createApp, h, ref } from "vue";
 
-import { CommentComposer } from "../../../src/components/comment-composer.ts";
-import { CommentReply, CommentThread } from "../../../src/components/comment-thread.ts";
-import { createViteHubUI } from "../../../src/config.ts";
-import { forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../src/motion.ts";
+import { CommentComposer } from "../../../../../packages/ui/src/components/comment-composer.ts";
+import { CommentReply, CommentThread } from "../../../../../packages/ui/src/components/comment-thread.ts";
+import { createViteHubUI } from "../../../../../packages/ui/src/config.ts";
+import { forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../../../packages/ui/src/motion.ts";
 import "./attachments.css";
 
 addCollection(lucide);
