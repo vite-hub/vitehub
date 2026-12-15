@@ -1,6 +1,6 @@
 import type { AuthContext, BetterAuthOptions, DBAdapter, User, Where } from "better-auth";
 import type { Result } from "@vite-hub/runtime";
-import { authConsoleError, errors, result, type AuthConsoleErrorCode } from "./console-errors.ts";
+import { authConsoleError, isAuthConsoleRequestError, result, type AuthConsoleErrorCode } from "./console-errors.ts";
 import { defineGrant } from "@vite-hub/runtime/internal/grant";
 import { userAgentDevice } from "@vite-hub/internal/runtime/user-agent";
 import { adminClaimPluginId, adminClaimUsed, claimAdminOnce } from "./admin-claim.ts";
@@ -351,7 +351,7 @@ export function createAuthConsole(
     try {
       return await actingRequest(request);
     } catch (cause) {
-      if (host.actor && errors.is(cause) && cause.code !== "AUTH_CONSOLE_PROVIDER_FAILED") return undefined;
+      if (host.actor && isAuthConsoleRequestError(cause)) return undefined;
       throw cause;
     }
   }
@@ -1158,7 +1158,7 @@ export function createAuthConsole(
         try {
           acting = await actingRequest(request);
         } catch (cause) {
-          if (host.actor && errors.is(cause) && cause.code !== "AUTH_CONSOLE_PROVIDER_FAILED")
+          if (host.actor && isAuthConsoleRequestError(cause))
             return await describe(undefined, cause.message);
           throw cause;
         }

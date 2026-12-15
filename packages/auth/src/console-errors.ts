@@ -1,6 +1,6 @@
 import { defineErrors, type Result, type ResultError } from "@vite-hub/runtime";
 
-export const errors = defineErrors({
+const errors = defineErrors({
   docs: "https://vitehub.dev/docs/auth/diagnostics",
   codes: {
     AUTH_CONSOLE_INVALID_REQUEST: {
@@ -31,6 +31,11 @@ export type AuthConsoleErrorCode =
   | "AUTH_CONSOLE_NOT_FOUND"
   | "AUTH_CONSOLE_UNAVAILABLE"
   | "AUTH_CONSOLE_PROVIDER_FAILED";
+
+export function isAuthConsoleRequestError(cause: unknown): cause is ResultError<AuthConsoleErrorCode> {
+  return errors.is(cause) && cause.code !== "AUTH_CONSOLE_PROVIDER_FAILED";
+}
+
 export function authConsoleError(status: number, detail: string): ResultError<AuthConsoleErrorCode> {
   const code =
     status === 400
