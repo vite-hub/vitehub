@@ -88,6 +88,7 @@ export default defineNuxtConfig({
   },
   sourcemap: { server: false },
   docs: {
+    parser: "./modules/vitehub-docs/parser.ts",
     runnable: {
       fixtures: "../fixtures/tutorials",
       start: "/docs/getting-started/installation",

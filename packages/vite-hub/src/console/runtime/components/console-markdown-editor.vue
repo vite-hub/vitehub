@@ -28,6 +28,7 @@ import {
   consoleSlashGroups,
   consoleTurnIntoItems,
 } from "../client/editor";
+import { consoleMarkdownPaste } from "../client/editor-paste";
 import { consoleMarkdownFieldsKey } from "../client/markdown-fields";
 import { useConsoleMediaPicker } from "../client/media";
 import { useConsoleToast } from "../client/toast";
@@ -93,7 +94,7 @@ const componentView = VueNodeViewRenderer(defineComponent({
   setup: nodeProps => () => {
     const name = String(nodeProps.node.attrs.name);
     const definition: ConsoleDocumentComponent = definitions.get(name) ?? { name, label: name, kind: nodeProps.node.type.name === "comarkInline" ? "inline" : "block", props: {} };
-    return h(ConsoleComarkComponent, { ...nodeProps, definition });
+    return h(ConsoleComarkComponent, { ...nodeProps, definition, editable: editable.value, actions: componentActions });
   },
 }));
 
@@ -116,7 +117,7 @@ async function insertImages(files: File[], at?: number): Promise<void> {
     toast.error("Couldn't insert the image. Try again.");
     return;
   }
-  if (!items.length || instance.isDestroyed) return;
+  if (!items.length || instance.isDestroyed || !instance.isEditable) return;
   const images = items.map(item => ({ attrs: { alt: item.alt ?? null, src: item.src, title: item.title ?? null }, type: "image" }));
   const chain = instance.chain().focus();
   if (at === undefined) chain.insertContent(images).run();
@@ -173,6 +174,7 @@ const editor = useEditor({
       showOnlyCurrent: true,
     }),
     mediaDrop,
+    consoleMarkdownPaste(codec, () => props.active !== false),
     ...(live ? [
       markRaw(Collaboration.configure({ fragment: markRaw(live.document.getXmlFragment("body")) })),
       markRaw(CollaborationCaret.configure({ provider: live.provider, user: live.user })),
@@ -433,22 +435,31 @@ function applyLink(): void {
 }
 
 const handleNode = shallowRef<{ node: JSONContent | null, pos: number }>();
-function blockItems(instance: Editor): ConsoleMenuItem[][] {
-  const selected = handleNode.value;
-  const type = selected?.node?.type;
-  if (!selected || !type) return [];
-  const pos = selected.pos;
+function componentActions(getPos: () => number | undefined): ConsoleMenuItem[][] {
+  return editor.value ? blockItems(editor.value, getPos) : [];
+}
+
+function blockItems(instance: Editor, componentPos?: () => number | undefined): ConsoleMenuItem[][] {
+  const handle = handleNode.value;
+  const type = componentPos ? "comarkBlock" : handle?.node?.type;
+  const getPos = componentPos ?? (() => handle?.pos);
+  if (!type || getPos() === undefined) return [];
+  const action = (item: ConsoleEditorItem) => editorMenuItem(instance, { ...item, get pos() { return getPos(); } });
+  function copy() {
+    const pos = getPos();
+    if (pos !== undefined) void copyLink(instance, pos);
+  }
   return [
     [
       ...(consoleConvertibleNodes.has(type) ? [{ children: turnIntoItems(instance), icon: "i-lucide-repeat-2", label: "Turn into" }] : []),
-      editorMenuItem(instance, { icon: "i-lucide-copy-plus", kind: "duplicate", label: "Duplicate", pos }),
-      { icon: "i-lucide-link", label: "Copy link", onSelect: () => void copyLink(instance, pos) },
+      action({ icon: "i-lucide-copy-plus", kind: "duplicate", label: "Duplicate" }),
+      { icon: "i-lucide-link", label: "Copy link", onSelect: copy },
     ],
     [
-      editorMenuItem(instance, { icon: "i-lucide-arrow-up", kind: "moveUp", label: "Move up", pos }),
-      editorMenuItem(instance, { icon: "i-lucide-arrow-down", kind: "moveDown", label: "Move down", pos }),
+      action({ icon: "i-lucide-arrow-up", kind: "moveUp", label: "Move up" }),
+      action({ icon: "i-lucide-arrow-down", kind: "moveDown", label: "Move down" }),
     ],
-    [{ ...editorMenuItem(instance, { icon: "i-lucide-trash-2", kind: "delete", label: "Delete", pos }), color: "error" }],
+    [{ ...action({ icon: "i-lucide-trash-2", kind: "delete", label: "Delete" }), color: "error" }],
   ];
 }
 

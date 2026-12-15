@@ -366,7 +366,7 @@ function applySuggestion() {
   <section id="review" :inert="!mounted" class="feature">
     <div class="md:order-last">
       <h2 class="font-serif text-4xl tracking-tight text-balance">Comment on the published page.</h2>
-      <p class="mt-4 text-pretty">Select a phrase and click Comment to leave a note as Mia. Your note appears in the editor.</p>
+      <p class="mt-4 text-pretty">Select a phrase and click Comment to leave a note as Mia. This demo shows the note below the draft.</p>
       <UButton data-motion-press to="/docs/comments" variant="outline" trailing-icon="i-lucide-arrow-right" class="mt-5">Set up Comments</UButton>
     </div>
     <div class="site">

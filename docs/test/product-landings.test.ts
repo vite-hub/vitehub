@@ -1,8 +1,10 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseMarkdown } from "comark";
+import { textContent } from "comark/utils";
 import { describe, expect, it } from "vitest";
 import { parseDocument } from "yaml";
+import parser from "../modules/vitehub-docs/parser";
 
 const docsRoot = resolve(import.meta.dirname, "../content/docs");
 
@@ -28,7 +30,7 @@ function usesV2Template(source: string): boolean {
 const v2Landings = indexPages.filter(({ source }) => usesV2Template(source));
 
 async function productHero(source: string) {
-  const { nodes } = await parseMarkdown(source, { autoClose: true });
+  const { nodes } = await parseMarkdown(source, { ...parser, autoClose: true });
   return nodes.find((node) => typeof node !== "string" && node[0] === "product-hero");
 }
 
@@ -61,11 +63,17 @@ async function landingContract(source: string): Promise<string[]> {
   if (!hero || typeof hero === "string") {
     problems.push("the page has ::product-hero");
   } else {
-    const [, { headline, tagline, install }, demo] = hero;
+    const [, props, ...children] = hero;
+    const { install } = props;
+    const rich = children.length === 3 && children.slice(0, 2).every((child, index) =>
+      Array.isArray(child) && child[0] === "template" && child[1].name === ["headline", "tagline"][index]);
+    const headline = rich ? textContent(children[0]!) : props.headline;
+    const tagline = rich ? textContent(children[1]!) : props.tagline;
+    const demo = children.at(-1);
     if (typeof headline !== "string" || !headline || wordsOf(headline).length > 8) problems.push("the hero headline has 1 to 8 words");
     if (typeof tagline !== "string" || !tagline || wordsOf(tagline).length > 20) problems.push("the hero tagline has 1 to 20 words");
     if (typeof install !== "string" || !install.trim()) problems.push("the hero sets install");
-    if (hero.length !== 3 || !demo || typeof demo === "string" || demo[0] !== "landing-demo" ||
+    if ((!rich && children.length !== 1) || !demo || typeof demo === "string" || demo[0] !== "landing-demo" ||
       typeof demo[1].name !== "string" || !/^[\w-]+$/.test(demo[1].name)) problems.push("the hero holds a :landing-demo");
   }
   if (/^::code-tree\b/m.test(readerBody)) problems.push("no ::code-tree repeats the demo code");
@@ -110,11 +118,11 @@ describe("product landings", () => {
     expect(landings.length).toBeGreaterThan(10);
   });
 
-  it.each(landings)("$path has one hero that holds only its code", ({ source }) => {
+  it.each(landings)("$path uses consistent indentation in its only hero", ({ source }) => {
     expect(source.match(/^::product-hero/gm)).toHaveLength(1);
-    const stray = block(withoutHeroProps(source.replaceAll("\r\n", "\n")), "product-hero")
-      .filter((line) => line.trim() && !line.startsWith("  "));
-    expect(stray).toEqual([]);
+    const lines = block(withoutHeroProps(source.replaceAll("\r\n", "\n")), "product-hero").filter(line => line.trim());
+    const indent = lines[0]?.startsWith("  ") ? "  " : "";
+    expect(lines.filter(line => !line.startsWith(indent) || (!indent && /^\s/.test(line)))).toEqual([]);
   });
 
   it.each(landings)("$path closes each feature item", ({ source }) => {

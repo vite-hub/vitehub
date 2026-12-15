@@ -4,7 +4,7 @@ import { z } from "zod"
 import { registerWorkspacePlugin, openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 
 import { documents, singleton } from "../../content/src/collections.ts"
-import { defineContent } from "../../content/src/index.ts"
+import { defineContent, reference } from "../../content/src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { historyWorkspace } from "../../content/test/history-workspace.ts"
 import { content } from "../src/capabilities.ts"
@@ -258,6 +258,57 @@ describe("content capability", () => {
     const revisions = await runtime.revisions("posts", "2026/hello")
     expect(revisions.revisions[0]!.metadata).toMatchObject({ agent: { actor: "user_1", name: "editor" } })
     expect(revisions.revisions[1]!.metadata).toMatchObject({ agent: { actor: "user_1", name: "editor" } })
+  })
+
+  it("discovers Comark components and edits their Markdown without overwriting another draft or a reference", async () => {
+    const runtime = defineContent({
+      workspace: await historyWorkspace(cleanup),
+      collections: {
+        authors: documents({ path: "authors/*.md", fields: { name: z.string() } }),
+        posts: documents({
+          path: "posts/*.md",
+          fields: { author: reference("authors") },
+          components: { banner: { description: "A heading and a link.", props: { tone: { type: "string", default: "info" }, ":speaker": { type: "string", default: "frontmatter.author" } } } },
+        }),
+      },
+      authorize: editorsOnly,
+      logger: false,
+    })
+    cleanup.push(() => runtime.dispose())
+    const posts = runtime.collection("posts")
+    const target = { collection: "posts", id: "guide" }
+    const body = '::banner{tone="info" :speaker="frontmatter.author"}\n## **First steps**\n\n[Read the guide](/guide)\n::\n\n::other\nKeep this.\n::\n'
+    await runtime.collection("authors").save("lee", { data: { name: "Lee" } })
+    await posts.save(target.id, { data: { author: "lee" }, body })
+    await runtime.publish()
+
+    const capability = content({ collections: ["posts"], operations: ["read", "write"] })
+    const agent = defineAgent({
+      runtime: false,
+      capabilities: [capability],
+      invoker: defineAgentInvoker({ resolve: () => editor }),
+      driver: { async run(context) {
+        const catalog = await run(context.tools?.content_list_collections, {})
+        expect(catalog.collections).toMatchObject([{ name: "posts", components: posts.components }])
+        const { document } = await run(context.tools?.content_get_document, { ...target, ref: "draft" })
+        const edit = { ...target, data: document.data, body: document.body.replace("Read", "Open"), ifDigest: document.digest }
+        const saved = await run(context.tools?.content_save_draft, edit)
+        expect(saved.ok).toBe(true)
+        expect(await run(context.tools?.content_save_draft, { ...edit, body })).toMatchObject({ ok: false, error: { code: "WORKSPACE_CONFLICT" } })
+        return "Updated the link."
+      } },
+    })
+    await runAgentWithContext(agent, {
+      runtime: "unknown", waitUntil: () => {},
+      capabilities: { auth, content: runtime },
+    }, { prompt: "Change Read to Open in the banner link." })
+    const draft = await posts.get(target.id, { ref: "draft" })
+    expect(draft).toMatchObject({ body: body.replace("Read", "Open"), data: { author: "lee" } })
+    expect((await posts.get(target.id))?.body).toBe(body)
+    const reader = await tools(capability, runtime, viewer)
+    await expect(run(reader.content_save_draft, { ...target, data: draft!.data, body, ifDigest: draft!.digest })).rejects.toMatchObject({ code: "CAPABILITY_DENIED" })
+    const visitor = await tools(capability, runtime, anonymous)
+    expect((await run(visitor.content_list_collections, {})).collections[0]).not.toHaveProperty("components")
   })
 
   it("saves drafts with field issues and refuses to publish or schedule them", async () => {

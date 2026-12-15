@@ -148,7 +148,19 @@ it.each([[undefined, 409], [412, 412]])("reports a custom Store conflict with st
 
 it("reads the schema of a collection only with draft read access", async () => {
   const workspace = await historyWorkspace(cleanup)
-  const content = defineContent({ workspace, authorize: () => false, collections: { posts: documents({ path: "posts/*.md", url: "/blog/:id", fields: { title: z.string().describe("The headline") } }) }, logger: false })
+  const content = defineContent({
+    workspace,
+    authorize: ({ actor, action }) => actor?.id === "reviewer" && action === "read-draft",
+    collections: {
+      posts: documents({
+        path: "posts/*.md",
+        url: "/blog/:id",
+        fields: { title: z.string().describe("The headline") },
+        components: { note: { props: { icon: { type: "image", store: "media" } } } },
+      }),
+    },
+    logger: false,
+  })
   cleanup.push(() => content.dispose())
   Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
   cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
@@ -160,6 +172,12 @@ it("reads the schema of a collection only with draft read access", async () => {
     value: { name: "posts", url: "/blog/:id", fields: [{ name: "title", type: "string", required: true, description: "The headline" }] },
   })
   await expect(runOperation(registry, "content.schema", { collection: "posts" }, { ...context, access: { mode: "user", sections: "all" }, development: false })).resolves.toMatchObject({ ok: false, status: 403 })
+  const mcp = { access: { mode: "user", sections: "all" }, surface: "mcp", user: null } as const
+  await expect(runOperation(registry, "content.schema", { collection: "posts" }, mcp)).resolves.toMatchObject({ ok: false, status: 403 })
+  await expect(runOperation(registry, "content.schema", { collection: "posts" }, { ...mcp, actor: { id: "reviewer" } })).resolves.toMatchObject({
+    ok: true,
+    value: { components: { note: { kind: "block", props: { icon: { type: "image", store: "media" } } } } },
+  })
 })
 
 it("requires draft read access to the singleton document before returning its schema", async () => {

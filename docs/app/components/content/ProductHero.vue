@@ -2,15 +2,15 @@
 import { CopyButton } from "@vite-hub/ui";
 
 const props = defineProps<{
-  headline: string;
-  tagline: string;
+  headline?: string;
+  tagline?: string;
   install: string;
 }>();
 
 const found = useDocsPage();
 const title = computed(() => found.value?.page.sourceTitle);
 const taglineParts = computed(() =>
-  props.tagline.split(/(`[^`]+`)/).filter(Boolean).map((part) =>
+  (props.tagline ?? "").split(/(`[^`]+`)/).filter(Boolean).map((part) =>
     part.startsWith("`") && part.endsWith("`") ? { code: true, text: part.slice(1, -1) } : { code: false, text: part }),
 );
 
@@ -23,8 +23,8 @@ const serverApi = computed(() => section.value?.pages.find(candidate => candidat
   <header class="not-prose vh-hero">
     <div class="vh-hero-copy">
       <p class="vh-hero-eyebrow">{{ title }}</p>
-      <h1 class="vh-hero-title">{{ headline }}</h1>
-      <p class="vh-hero-tagline"><template v-for="(part, index) in taglineParts" :key="index"><code v-if="part.code">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></p>
+      <h1 class="vh-hero-title"><slot name="headline">{{ headline }}</slot></h1>
+      <p class="vh-hero-tagline"><slot name="tagline"><template v-for="(part, index) in taglineParts" :key="index"><code v-if="part.code">{{ part.text }}</code><template v-else>{{ part.text }}</template></template></slot></p>
 
       <div class="vh-hero-install">
         <code class="vh-hero-install-command">{{ install }}</code>
@@ -89,7 +89,7 @@ const serverApi = computed(() => section.value?.pages.find(candidate => candidat
   text-wrap: pretty;
 }
 
-.vh-hero-tagline code {
+.vh-hero-tagline :deep(code) {
   border-radius: 4px;
   background: var(--ui-bg-elevated);
   padding: 0.0625rem 0.3125rem;

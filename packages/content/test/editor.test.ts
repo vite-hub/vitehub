@@ -41,7 +41,7 @@ const verdicts: Record<string, "exact" | "canonical" | "readonly"> = {
   "cases/playground-body-2.md": "exact",
   "cases/playground-body-3.md": "exact",
   "cases/playground-full-file-with-frontmatter.md": "readonly",
-  "cases/reference-links.md": "canonical",
+  "cases/reference-links.md": "readonly",
   "cases/style-variants.md": "canonical",
   "cases/table-compact.md": "canonical",
   "cases/table.md": "canonical",

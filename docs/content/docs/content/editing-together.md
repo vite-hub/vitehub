@@ -159,7 +159,7 @@ Sessions still report presence, and `kind: 'edit'` shows who edits. `acquire()` 
 
 ## Live editing
 
-With Realtime, several people edit one Markdown document at the same time. Turn on Realtime next to Content:
+With Realtime, several people edit one Markdown document at the same time. The CMS starter uses one editor at a time until you add Realtime. Install the packages below and turn on Realtime next to Content:
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -192,7 +192,7 @@ export default defineConfig({
 Live editing and `vite-hub/content/editor` use Tiptap. The Tiptap packages are optional peers of Content, so install them in the app:
 
 ```bash [Terminal]
-pnpm add @tiptap/core @tiptap/pm @tiptap/starter-kit @tiptap/extension-image @tiptap/extension-list @tiptap/extension-table
+pnpm add @vite-hub/realtime @tiptap/core @tiptap/pm @tiptap/starter-kit @tiptap/extension-image @tiptap/extension-list @tiptap/extension-table
 ```
 
 In Node, importing the editor without a required editor package gives `CONTENT_EDITOR_PACKAGES_MISSING` and names the missing package. A bundler can report the missing package at build time instead.
@@ -208,9 +208,10 @@ Use a Console host that accepts WebSockets and an app with the generated `conten
 ### What people see
 
 - Opening a document joins its live room, where everyone edits fields and body together. The body shows a named caret per person. Each property row shows who has it in focus.
-- The header shows the people in the room and **Live**. The room saves the draft 2 seconds after typing stops, at most every 10 seconds, and when the last person leaves. ⌘S, Publish, and Schedule save first. Each History revision names everyone who edited it, such as `Ana and Ben`.
+- The header shows the people in the room and **Live**. The room saves the draft 2 seconds after typing stops, at most every 10 seconds, and when the last person leaves. Each History revision names everyone who edited it, such as `Ana and Ben`.
+- Editors can press ⌘S to save now. **Publish** and **Schedule** save first if you can edit. A publisher without write permission can release the saved draft. If the saved text or fields differ from what you reviewed, review the latest draft and try again.
 - Unfinished drafts save with their field issues, shown inline. Publish waits until they are fixed.
-- A body with Markdown the editor cannot keep, such as a footnote definition the base parser drops, opens read-only and the page says why. Source stays editable by one person at a time under the edit lease.
+- A body with Markdown the editor cannot keep, such as a [shared link definition](/docs/content/console#the-body-round-trips), opens read-only and the page says why. Source stays editable by one person at a time under the edit lease.
 - An authorized write that overrides the live lease reloads the room. Anyone with unsaved edits gets **Copy your unsaved edits**.
 - Without live editing, a page someone else has open shows **Live editing unavailable · one editor at a time**.
 
