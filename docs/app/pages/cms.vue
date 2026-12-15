@@ -19,10 +19,10 @@ const hosts = [
   { name: "Node.js", icon: "i-simple-icons-nodedotjs" },
 ];
 const problems = [
-  { icon: "i-lucide-ticket", title: "A ticket for every edit", text: "The store closes early today. Only a developer can change the hours." },
-  { icon: "i-lucide-panels-top-left", title: "A preview you can’t trust", text: "The headline fits in the editor. On the page, it covers the photo." },
-  { icon: "i-lucide-messages-square", title: "Feedback in three places", text: "Someone asks you to change “the second paragraph.” Which version did they read?" },
-  { icon: "i-lucide-hourglass", title: "A queue to go live", text: "The post is ready, but a failed build is holding up the whole site." },
+  { scene: "ticket", title: "A ticket for every edit", text: "The store closes early, but only a developer can change the hours." },
+  { scene: "preview", title: "Previews you can't trust", text: "Headlines fit in the editor, then cover the image on your site." },
+  { scene: "feedback", title: "Feedback in three places", text: "Comments land in chat, email and docs instead of on the page." },
+  { scene: "delay", title: "A queue to go live", text: "Even a typo fix waits for the whole site to rebuild." },
 ];
 </script>
 
@@ -78,7 +78,7 @@ const problems = [
         </p>
         <div class="mt-14 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
           <div v-for="problem in problems" :key="problem.title">
-            <UIcon :name="problem.icon" class="mb-3 size-6" />
+            <LandingCmsProblemArt :scene="problem.scene" />
             <h3 class="font-medium">{{ problem.title }}</h3>
             <p class="mt-2 text-pretty text-muted">{{ problem.text }}</p>
           </div>

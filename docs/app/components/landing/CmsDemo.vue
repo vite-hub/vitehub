@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AvatarStack } from "@vite-hub/ui";
+import { AvatarStack, CopyButton } from "@vite-hub/ui";
 import { Markdown } from "@comark/vue";
 import { useDocumentVisibility, useElementVisibility, useIntervalFn, useMounted, usePreferredReducedMotion } from "@vueuse/core";
 
@@ -44,6 +44,9 @@ const changed = computed(() => {
   return draft.title !== published.title || draft.text !== published.text || draft.cover !== published.cover;
 });
 
+const versions = [{ label: "Draft", value: "draft" }, { label: "Published", value: "published" }];
+const version = ref<"draft" | "published">("draft");
+const story = computed(() => post.value[version.value]);
 const showPublished = ref(false);
 const preview = computed(() => showPublished.value ? post.value.published : draft.value);
 watch(draft, () => {
@@ -111,6 +114,8 @@ function reset() {
   entries.value = journal();
   selected.value = 0;
   frame.value = 0;
+  version.value = "draft";
+  agent.value = "ChatGPT";
 }
 
 function togglePlayback() {
@@ -128,6 +133,13 @@ function comment() {
   editor.value?.scrollIntoView({ block: "center" });
 }
 
+const agents = [
+  { label: "ChatGPT", value: "ChatGPT", icon: "i-simple-icons-openai" },
+  { label: "Claude", value: "Claude", icon: "i-simple-icons-claude" },
+  { label: "MCP", value: "MCP", icon: "i-simple-icons-modelcontextprotocol" },
+];
+const agent = ref("ChatGPT");
+const prompt = "Can you rewrite the opening of crossing.md to mention the lighthouse?";
 const suggestion = "At dawn we slipped past the lighthouse. By noon, even the gulls had turned back.";
 
 function applySuggestion() {
@@ -139,7 +151,7 @@ function applySuggestion() {
 
 <template>
   <section id="editor" ref="editor" :inert="!mounted" aria-label="Interactive CMS demo" class="demo relative mx-auto overflow-clip rounded-2xl border border-accented bg-default text-sm shadow-lg">
-    <div class="grid md:grid-cols-2 lg:grid-cols-[10rem_minmax(0,1fr)_minmax(0,1.08fr)]">
+    <div class="grid md:min-h-[36rem] md:grid-cols-2 lg:grid-cols-[10rem_minmax(0,1fr)_minmax(0,1.08fr)] xl:min-h-[39rem]">
       <nav aria-label="Posts" class="hidden border-r border-default bg-muted/50 px-3 py-5 lg:block">
         <p class="mb-3 flex items-center gap-2 px-2 text-xs font-medium text-muted"><UIcon name="i-lucide-folder-open" /> Posts</p>
         <button
@@ -151,7 +163,7 @@ function applySuggestion() {
         </button>
       </nav>
 
-      <div class="min-w-0">
+      <div class="flex min-w-0 flex-col">
         <div class="flex min-h-14 items-center gap-2 px-2 min-[375px]:px-4 sm:px-6">
           <select v-model="selected" aria-label="Post" class="min-w-0 cursor-pointer bg-default py-1 font-medium lg:hidden" @change="takeOver">
             <option v-for="(entry, index) in entries" :key="entry.slug" :value="index">{{ entry.slug }}.md</option>
@@ -168,7 +180,7 @@ function applySuggestion() {
             </div>
           </div>
         </div>
-        <div class="px-5 pt-4 pb-7 sm:px-7" @focusin="takeOver" @input="takeOver">
+        <div class="flex flex-1 flex-col px-5 pt-4 pb-7 sm:px-7 md:pt-8 md:pb-9" @focusin="takeOver" @input="takeOver">
           <div class="mb-3 flex items-center gap-2 text-xs text-muted">
             <UIcon name="i-lucide-pencil-line" /> {{ changed || showing ? "Draft" : "Published" }}
           </div>
@@ -176,7 +188,7 @@ function applySuggestion() {
             <span v-if="showing && frame < timeline.review" aria-hidden="true" class="pointer-events-none absolute top-0 left-0 text-3xl font-semibold tracking-tight text-transparent">{{ draft.title }}<span class="border-l-2 border-info" /></span>
             <UTextarea v-model="draft.title" aria-label="Title" variant="none" autoresize :rows="1" maxlength="70" class="w-full" :ui="{ base: 'p-0 text-3xl md:text-3xl font-semibold tracking-tight' }" placeholder="Untitled" />
           </div>
-          <div ref="paragraph" class="ui-sdk mt-3 min-h-28 text-base/6" :class="{ writing: showing && frame >= timeline.paragraph && frame < timeline.check }">
+          <div ref="paragraph" class="ui-sdk mt-3 min-h-28 flex-1 text-base/6" :class="{ writing: showing && frame >= timeline.paragraph && frame < timeline.check }">
             <MarkdownEditor v-if="mounted" :key="post.slug" v-model="draft.text" v-slot="{ editor }">
               <button
                 type="button"
@@ -194,7 +206,7 @@ function applySuggestion() {
             <div class="flex gap-2">
               <input v-for="(cover, index) in covers" :key="cover.src" v-model="draft.cover" type="radio" name="cover" :value="index" :aria-label="cover.alt"
                 :style="{ backgroundImage: `url(${cover.src})` }"
-                class="h-16 min-w-0 flex-1 cursor-pointer appearance-none rounded-md bg-cover bg-center opacity-70 checked:opacity-100 checked:ring-2 checked:ring-inverted checked:ring-offset-2" />
+                class="h-16 min-w-0 flex-1 cursor-pointer md:h-20 appearance-none rounded-md bg-cover bg-center opacity-70 checked:opacity-100 checked:ring-2 checked:ring-inverted checked:ring-offset-2" />
             </div>
           </fieldset>
           <div ref="thread" class="mt-6 max-h-40 overflow-auto border-t border-default">
@@ -212,7 +224,7 @@ function applySuggestion() {
       </div>
 
       <article class="min-w-0 border-t border-default [overflow-wrap:anywhere] md:border-t-0 md:border-l">
-        <div class="flex h-14 items-center gap-3 bg-muted/50 px-5 text-xs text-muted">
+        <div class="flex h-9 items-center gap-2 bg-muted/50 px-3 text-xs text-muted">
           <span class="flex gap-1" aria-hidden="true"><span v-for="dot in 3" :key="dot" class="size-2 rounded-full bg-accented" /></span>
           <span class="flex min-w-0 flex-1 items-center justify-center gap-1.5">
             <UIcon name="i-lucide-lock" class="size-3 shrink-0 opacity-60" /><span class="truncate">fieldnotes.example/{{ post.slug }}</span>
@@ -222,7 +234,7 @@ function applySuggestion() {
           </UButton>
           <span role="status" :class="{ 'sr-only': manual && changed }">{{ !showPublished && (changed || showing) ? "Preview" : "Live" }}</span>
         </div>
-        <LandingCmsScene :scene="covers[preview.cover]!" class="aspect-[2.6] w-full" />
+        <LandingCmsScene :scene="covers[preview.cover]!" class="aspect-video w-full" />
         <div class="p-5 lg:px-8 lg:py-6">
           <p class="mb-2 font-mono text-xs text-muted">FIELD NOTES / 0{{ selected + 1 }}</p>
           <h2 class="font-serif text-4xl tracking-tight lg:text-5xl">{{ preview.title || "Untitled" }}</h2>
@@ -240,50 +252,92 @@ function applySuggestion() {
 
   <section id="drafts" :inert="!mounted" class="feature">
     <div>
-      <h2 class="font-serif text-4xl tracking-tight">Try a new headline in private.</h2>
-      <p class="mt-4 text-pretty">Edit the draft below. Your team can preview the change on the page while readers still see the published version.</p>
-      <NuxtLink to="/docs/content/preview" class="mt-4 inline-flex items-center gap-1 text-sm hover:underline">Preview a draft <UIcon name="i-lucide-arrow-right" /></NuxtLink>
+      <h2 class="font-serif text-4xl tracking-tight text-balance">Preview drafts on the real page.</h2>
+      <p class="mt-4 text-pretty">Edit the article in the site layout and toggle between Draft and Published.</p>
     </div>
-    <div class="min-w-0 overflow-clip rounded-xl border border-default">
-      <img :src="covers[draft.cover]!.src" :alt="covers[draft.cover]!.alt" class="h-28 w-full object-cover" loading="lazy" />
-      <div class="p-5">
-        <p class="mb-1 text-xs text-muted">Published</p>
-        <p class="font-serif text-xl [overflow-wrap:anywhere]">{{ post.published.title }}</p>
-        <label class="mt-4 block text-xs text-muted" for="draft-title">Draft</label>
-        <UTextarea id="draft-title" v-model="draft.title" class="mt-1 w-full" :rows="1" autoresize maxlength="70" placeholder="Untitled" @focus="takeOver" />
-        <a href="#editor" class="mt-4 inline-flex items-center gap-1 text-sm hover:underline">See it in the editor <UIcon name="i-lucide-arrow-up" /></a>
+    <div class="site">
+      <div class="flex items-center justify-between gap-2 px-3 py-2 sm:px-5">
+        <span class="font-serif text-lg tracking-tight">Field Notes</span>
+        <UTabs v-model="version" aria-label="Article version" :items="versions" :content="false" size="xs" @update:model-value="takeOver" />
+      </div>
+      <LandingCmsScene :scene="covers[story.cover]!" class="aspect-[3] w-full" />
+      <div class="p-5 font-serif sm:p-7">
+        <div v-if="version === 'draft'" class="flex items-start gap-2">
+          <UTextarea id="draft-title" v-model="draft.title" aria-label="Draft headline" variant="none" class="min-w-0 flex-1" :ui="{ base: 'p-0 font-serif text-3xl tracking-tight md:text-3xl' }" :rows="1" autoresize maxlength="70" placeholder="Untitled" @focus="takeOver" />
+          <label for="draft-title" class="cursor-pointer p-2 text-muted"><UIcon name="i-lucide-pencil-line" /></label>
+        </div>
+        <h3 v-else class="text-3xl tracking-tight">{{ story.title }}</h3>
+        <div class="mt-3 line-clamp-3 text-lg/6">
+          <Suspense><Markdown :value="story.text" /></Suspense>
+        </div>
       </div>
     </div>
   </section>
 
   <section id="review" :inert="!mounted" class="feature">
     <div class="md:order-last">
-      <h2 class="font-serif text-4xl tracking-tight">Leave feedback on the page.</h2>
-      <p class="mt-4 text-pretty">You and your teammates can comment where you spot a problem. Leave a note as Mia, then resolve it in the editor.</p>
+      <h2 class="font-serif text-4xl tracking-tight text-balance">Leave feedback on the published site.</h2>
+      <p class="mt-4 text-pretty">Post an inline comment as Mia on this live Field Notes article.</p>
       <NuxtLink to="/docs/comments" class="mt-4 inline-flex items-center gap-1 text-sm hover:underline">Set up Comments <UIcon name="i-lucide-arrow-right" /></NuxtLink>
     </div>
-    <form class="min-w-0 rounded-xl border border-default p-5" @submit.prevent="comment">
-      <p class="flex items-center gap-1.5 text-xs text-muted"><UIcon name="i-lucide-globe" /> fieldnotes.example/{{ post.slug }}</p>
-      <blockquote class="my-4 border-l-2 border-accented pl-3 font-serif text-xl [overflow-wrap:anywhere]">{{ post.published.title }}</blockquote>
-      <div class="mb-3 flex items-center gap-2 text-sm"><AvatarStack :people="writers" size="sm" /> Leo and Mia</div>
-      <UTextarea v-model="post.note" aria-label="Page comment" :rows="2" maxlength="240" class="w-full" placeholder="Leave a note for the writer…" @focus="takeOver" />
-      <UButton class="mt-3" type="submit" :disabled="!post.note.trim()">Comment as Mia</UButton>
-    </form>
+    <div class="site">
+      <div class="flex items-center justify-between gap-2 px-5 py-3">
+        <span class="shrink-0 font-serif text-lg tracking-tight">Field Notes</span>
+        <span class="truncate text-xs text-muted">fieldnotes.example/{{ post.slug }}</span>
+      </div>
+      <LandingCmsScene :scene="covers[post.published.cover]!" class="aspect-[3.6] w-full" />
+      <div class="@container p-5 sm:p-7">
+        <blockquote class="font-serif text-3xl tracking-tight">
+          <label for="page-comment" class="cursor-pointer">
+            <mark class="bg-warning/20 text-inherit">{{ post.published.title }}</mark>
+            <span class="ml-1 inline-grid size-8 place-items-center rounded-full rounded-bl-none bg-inverted align-top text-inverted">
+              <UIcon name="i-lucide-message-square" class="size-4" />
+            </span>
+          </label>
+        </blockquote>
+        <div class="mt-4 grid items-start gap-4 @lg:grid-cols-[1fr_1.25fr]">
+          <div class="line-clamp-5 font-serif text-lg/6">
+            <Suspense><Markdown :value="post.published.text" /></Suspense>
+          </div>
+          <form class="rounded-xl border border-accented bg-default p-3 shadow-lg" @submit.prevent="comment">
+            <div class="mb-1 flex items-center gap-2 text-sm font-medium"><span class="avatar bg-error">M</span> Mia</div>
+            <UTextarea id="page-comment" v-model="post.note" aria-label="Page comment" :rows="2" variant="none" maxlength="240" class="w-full" placeholder="Leave a note for the writer…" @focus="takeOver" />
+            <div class="flex justify-end"><UButton size="xs" type="submit" :disabled="!post.note.trim()">Comment as Mia</UButton></div>
+          </form>
+        </div>
+      </div>
+    </div>
   </section>
 
   <section id="agent" :inert="!mounted" class="feature">
     <div>
-      <h2 class="font-serif text-4xl tracking-tight">Let an agent push a draft.</h2>
-      <p class="mt-4 text-pretty">Connect an agent through ViteHub MCP. It can write a new opening and save it to your project. You review the draft and confirm before the agent publishes.</p>
-      <NuxtLink to="/docs/console/mcp#connect-an-agent" class="mt-4 inline-flex items-center gap-1 text-sm hover:underline">
+      <h2 class="font-serif text-4xl tracking-tight text-balance">Let any AI agent save drafts.</h2>
+      <p class="mt-4 text-pretty">Ask your agent to rewrite an opening via ViteHub MCP, then confirm publishing.</p>
+      <NuxtLink to="/docs/console/mcp#connect-an-agent" class="mt-4 inline-flex items-center gap-1 text-sm font-medium hover:underline">
         Connect an agent <UIcon name="i-lucide-arrow-right" />
       </NuxtLink>
     </div>
-    <div class="min-w-0 rounded-xl border border-default p-5">
-      <p class="ml-auto w-fit rounded-xl bg-muted px-3 py-2 text-sm">Mention the lighthouse in <code>crossing.md</code>.</p>
-      <p class="mt-5 flex items-center gap-2 text-xs text-muted"><UIcon name="i-lucide-sparkles" /> content.save · Draft</p>
-      <blockquote class="mt-2 mb-4 font-serif text-xl">{{ suggestion }}</blockquote>
-      <UButton to="#editor" variant="outline" trailing-icon="i-lucide-arrow-up" @click="applySuggestion">Try this excerpt</UButton>
+    <div class="site" :class="{ 'bg-muted/50': agent === 'Claude' }">
+      <UTabs v-model="agent" :items="agents" :content="false" variant="link" size="sm" aria-label="AI agent" :ui="{ trigger: 'px-2' }" />
+      <div class="p-5 text-sm sm:p-7">
+        <div class="ml-auto flex max-w-[88%] items-start gap-1 rounded-2xl rounded-br-sm bg-elevated py-3 pr-2 pl-4">
+          <p>{{ prompt }}</p>
+          <CopyButton :value="prompt" aria-label="Copy prompt" />
+        </div>
+        <div class="mt-6 flex items-center gap-2 font-medium">
+          <UIcon v-if="agent === 'Claude'" name="i-simple-icons-claude" class="size-5 text-warning" />
+          <UIcon v-else-if="agent === 'ChatGPT'" name="i-simple-icons-openai" class="size-5" />
+          <UIcon v-else name="i-simple-icons-modelcontextprotocol" class="size-5" />
+          {{ agent === "MCP" ? "ViteHub MCP" : agent }}
+        </div>
+        <p class="mt-3 flex items-center gap-1.5 text-xs text-muted"><UIcon name="i-lucide-check" /> content.save · Draft saved to crossing.md</p>
+        <div v-if="agent === 'MCP'" class="my-4 overflow-clip rounded-lg font-mono text-xs/5">
+          <del class="block bg-error/10 px-3 py-2">{{ entries[0]!.draft.text.split("\n")[0] }}</del>
+          <ins class="block bg-success/10 px-3 py-2 no-underline">{{ suggestion }}</ins>
+        </div>
+        <p v-else class="mt-3 mb-5 text-base" :class="{ 'font-serif': agent === 'Claude' }">{{ suggestion }}</p>
+        <UButton to="#editor" variant="outline" trailing-icon="i-lucide-arrow-up" @click="applySuggestion">Apply to draft</UButton>
+      </div>
     </div>
   </section>
 </template>
@@ -291,12 +345,29 @@ function applySuggestion() {
 <style scoped>
 .feature {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: clamp(2rem, 5vw, 4rem);
-  max-width: 65rem;
+  max-width: 70rem;
   margin: clamp(4rem, 9vw, 8rem) auto;
   padding-inline: 1.5rem;
+}
+
+.site {
+  overflow: clip;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--ui-border-accented);
+  border-radius: 1rem;
+}
+
+@media (min-width: 48rem) {
+  .feature {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  #review {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
 }
 
 .demo {

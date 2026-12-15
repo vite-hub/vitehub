@@ -63,9 +63,19 @@ test("the CMS demo keeps drafts and page comments with their post", async (t) =>
   await button("View draft").click();
   await article.getByRole("heading", { name: "At sea" }).waitFor();
   await article.getByRole("img", { name: "Terns above the cliffs" }).waitFor();
+  const drafts = page.locator("#drafts");
+  await drafts.getByRole("tab", { name: "Published" }).click();
+  assert.equal(await drafts.getByRole("heading", { level: 3 }).innerText(), "The crossing");
+  await drafts.getByRole("img", { name: "A red sail in a breaking wave" }).waitFor();
+  await drafts.getByRole("tab", { name: "Draft" }).click();
+  assert.equal(await draftTitle.inputValue(), "A new heading");
+  await drafts.getByRole("img", { name: "Terns above the cliffs" }).waitFor();
   const review = page.locator("#review");
   assert.equal(await review.locator("blockquote").innerText(), "The crossing");
-  await review.getByRole("textbox", { name: "Page comment" }).fill("Could we change this heading?");
+  await review.locator("mark").click();
+  const comment = review.getByRole("textbox", { name: "Page comment" });
+  assert.ok(await comment.evaluate((field) => document.activeElement === field));
+  await comment.fill("Could we change this heading?");
   await review.getByRole("button", { name: "Comment as Mia" }).click();
   await demo.getByText("Could we change this heading?").waitFor();
   await button("Resolve").first().click();
@@ -78,7 +88,12 @@ test("the CMS demo keeps drafts and page comments with their post", async (t) =>
   assert.ok(await button("Reopen").isVisible());
   await button("Publish").click();
   assert.equal(await review.locator("blockquote").innerText(), "A new heading");
-  await page.getByRole("link", { name: "Try this excerpt" }).click();
+  const agent = page.locator("#agent");
+  for (const label of ["Claude", "MCP", "ChatGPT"]) {
+    await agent.getByRole("tab", { name: label }).click();
+    await agent.getByText(label === "MCP" ? "ViteHub MCP" : label, { exact: true }).and(agent.locator("div")).waitFor();
+  }
+  await agent.getByRole("link", { name: "Apply to draft" }).click();
   await body.getByText(/slipped past the lighthouse/).waitFor();
   await body.getByRole("heading", { name: "At sea", level: 2 }).waitFor();
   assert.ok(await button("Publish").isEnabled());
