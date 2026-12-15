@@ -18,6 +18,7 @@ Turn it on with `vitehub({ auth: true, mcp: true })` and `mcpOAuth()` from `vite
 ## Contract
 
 - The tool name is the file path below `mcp/tools/` without the extension. A name that MCP does not allow fails the build with `MCP_B0002`.
+- `defineMcpFeedbackTool({ handler })` defines an opt-in tool such as `server/mcp/tools/report_limitation.ts`. The app receives a checked `McpFeedbackReport` and the usual tool context. The tool waits for the handler and replies with its string or `Feedback received.` on success. The app owns storage and delivery. See [Collect feedback](https://vitehub.dev/docs/mcp/server-api#collect-feedback).
 - `input` is a Standard Schema with a Standard JSON Schema (`~standard.jsonSchema`). `tools/list` shows its input JSON Schema, and the server validates the arguments with it before the handler runs. Invalid arguments are a tool error for protocol `2025-11-25`, or JSON-RPC `-32602` for `2025-06-18`.
 - `output` is a Standard Schema with a Standard JSON Schema, like `input`. `tools/list` shows its JSON Schema as `outputSchema`. The server checks the object that the handler returns, or the `structuredContent` of a `{ content }` result, and sends the value that the schema outputs as `structuredContent`; the JSON text of a plain object is the same value. A value that does not match is a server bug: it is logged, the Agent reads `<name> failed on the server.`, and `onToolCall` gets the error. A result with `isError: true` is not checked. The return type of the handler follows `output`.
 - The handler gets `(input, { event, caller, elicit })`. A string is one text block. An object with a `content` array of blocks is the MCP result, with its `structuredContent`, `isError`, and `_meta`. Any other value is JSON text, and an object is also `structuredContent`.
@@ -47,7 +48,7 @@ Turn it on with `vitehub({ auth: true, mcp: true })` and `mcpOAuth()` from `vite
 
 | Import | Use |
 | --- | --- |
-| `@vite-hub/mcp` | `defineMcpTool()`, `defineMcpPrompt()`, `defineMcpResource()`, `defineMcpHooks()`, and their types. Apps import it as `vite-hub/mcp`. |
+| `@vite-hub/mcp` | `defineMcpTool()`, `defineMcpFeedbackTool()`, `defineMcpPrompt()`, `defineMcpResource()`, `defineMcpHooks()`, and their types. Apps import it as `vite-hub/mcp`. |
 | `@vite-hub/mcp/vite` | `hubMcp()`, the Vite plugin that `vitehub({ mcp })` adds, and `discoverMcpTools()`. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040). |
 | `@vite-hub/mcp/runtime` | `createMcpHandler()` and `createMcpOAuthDiscoveryHandler()`, which the generated server entry imports. |
 | `@vite-hub/mcp/agent` | `appMcp()`, a server of `mcp({ servers })` that calls the app MCP server in process as the Agent's Invoker. Apps import it as `vite-hub/mcp/agent`. It imports the generated handler through `#vitehub/mcp/handler`, which `vitehub({ mcp })` resolves. Without `mcp`, it fails with `MCP_APP_SERVER_MISSING`. |

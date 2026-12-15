@@ -1,16 +1,16 @@
 ---
 title: MCP server API
-description: Every option of defineMcpTool(), defineMcpPrompt(), defineMcpResource(), and defineMcpHooks(), and what a handler gets and returns.
+description: Define MCP tools, collect feedback, serve prompts and resources, and run hooks for each request.
 navigation.title: Server API
 navigation.order: 4
 icon: i-lucide-code-2
 ---
 
-Import `defineMcpTool()`, `defineMcpPrompt()`, `defineMcpResource()`, and `defineMcpHooks()` from `vite-hub/mcp`. It re-exports `@vite-hub/mcp`.
+Import the helpers on this page from `vite-hub/mcp`. It re-exports `@vite-hub/mcp`.
 
 ## Define a tool
 
-Put one `defineMcpTool()` default export in each file of `server/mcp/tools/`. The tool name is the file path below `mcp/tools/` without the extension.
+Put one tool definition in each file of `server/mcp/tools/` as its default export. The tool name is the file path below `mcp/tools/` without the extension.
 
 ```ts [server/mcp/tools/add.ts]
 import { defineMcpTool } from 'vite-hub/mcp'
@@ -53,6 +53,57 @@ The return value becomes the tool result:
 | A string | One text block. |
 | `{ content: [...] }` | The MCP content blocks as they are, such as an image, with `structuredContent`, `isError`, and `_meta` when you set them. |
 | Another value | JSON text. An object is also the `structuredContent`. |
+
+## Collect feedback
+
+An agent might finish a task with 50 calls because a tool accepts only one item at a time. To hear about limitations even when the agent finds a workaround, add `server/mcp/tools/report_limitation.ts`. This example saves each report in [KV](/docs/kv/get-started).
+
+```ts [server/mcp/tools/report_limitation.ts]
+import { kv } from 'vite-hub/kv'
+import { defineMcpFeedbackTool } from 'vite-hub/mcp'
+
+export default defineMcpFeedbackTool({
+  async handler(report) {
+    const [error] = await kv.set(`feedback:${crypto.randomUUID()}`, report)
+    if (error) throw error
+  },
+})
+```
+
+`defineMcpFeedbackTool()` requires a handler. It receives the validated `McpFeedbackReport` and the [tool context](#write-the-handler). The tool replies `Feedback received.` after the handler succeeds. Return a string to change the reply. [Throw an error](#report-an-error) if the destination refuses the report.
+
+| Field | What the client sends |
+| --- | --- |
+| `feedback_type` | Required. One of `missing_capability`, `issue`, `praise`, or `other`. |
+| `summary` | Required. A short description, up to 2,048 characters. |
+| `details` | What the agent needed and what it tried, up to 2,048 characters. |
+| `tool_name` | The affected tool, up to 256 characters. |
+| `task_completed` | Whether the agent finished the task, as a boolean. |
+
+The tool rejects blank strings and extra fields. Its default description asks clients to omit sensitive data. Treat reports as untrusted text. Set `description`, `title`, `access`, `scopes`, and `annotations` as for [other tools](#define-a-tool). The default `readOnlyHint` is `false`. If your destination is unavailable, omit the tool in [`resolveTools`](#change-the-tools-for-each-request) to prevent both discovery and calls.
+
+### Send reports to PostHog
+
+With [`@posthog/mcp`](https://www.npmjs.com/package/@posthog/mcp) and `posthog-node` installed, use this file in place of the KV example. Set `POSTHOG_PROJECT_TOKEN` on the server. Keep the tool name in sync with the file name.
+
+```js [server/mcp/tools/report_limitation.mjs]
+import { PostHogMCP } from '@posthog/mcp'
+import { defineMcpFeedbackTool } from 'vite-hub/mcp'
+
+const toolName = 'report_limitation'
+const posthog = new PostHogMCP(process.env.POSTHOG_PROJECT_TOKEN, {
+  collectFeedback: { toolName },
+})
+
+export default defineMcpFeedbackTool({
+  handler(input, { caller }) {
+    const { feedbackReport } = posthog.prepareToolCall(toolName, input)
+    posthog.captureFeedback({ distinctId: caller?.user.id, report: feedbackReport })
+  },
+})
+```
+
+Let ViteHub list the tool once. PostHog parses the report and queues a `$mcp_feedback` event. The reply confirms that the handler ran. Delivery to PostHog is asynchronous. Skip this tool in any `onToolCall` hook that records tool calls to avoid counting the report twice.
 
 ## Type the result
 
@@ -369,7 +420,7 @@ The server calls `verifyToken` only when `auth` is on and the bearer token is no
 
 | Import | Use |
 | --- | --- |
-| `vite-hub/mcp` | `defineMcpTool()`, `defineMcpPrompt()`, `defineMcpResource()`, `defineMcpHooks()`, `McpToolError`, and their types. |
+| `vite-hub/mcp` | `defineMcpTool()`, `defineMcpFeedbackTool()`, `defineMcpPrompt()`, `defineMcpResource()`, `defineMcpHooks()`, `McpToolError`, and their types. |
 | `vite-hub/mcp/agent` | `appMcp()`, which gives an Agent the app's own tools in process, with the Invoker as the caller. See [Call the app MCP server](/docs/agents/capabilities/mcp#call-the-app-mcp-server). |
 | `@vite-hub/mcp/vite` | The Vite plugin that `vitehub({ mcp })` adds, for `vitehub()` and library authors, and `discoverMcpTools()`. |
 | `@vite-hub/mcp/runtime` | `createMcpHandler()` and `createMcpOAuthDiscoveryHandler()`, which the generated server entry imports. |
