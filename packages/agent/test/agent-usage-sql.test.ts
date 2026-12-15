@@ -41,6 +41,10 @@ const fixtures: Array<{ id: string, agentName: string, hours: number, status?: "
   { agentName: "triage", hours: 8, id: "no-finish", observations: [recorded("1")] },
   { agentName: "bot", hours: 9, id: "details", observations: [finish({ cost: { usd: "1.5" }, usage: { details: { cachedInputTokens: 5, reasoningOutputTokens: 6 }, inputTokenDetails: { cacheWrite: 2 }, inputTokens: 20, outputTokens: 3.5 } })], status: "failed" },
   { agentName: "bot", hours: 10, id: "negative", observations: [finish({ cost: { usd: "1e3" }, usage: { inputTokens: -1, outputTokens: 2 } })], status: "cancelled" },
+  { agentName: "bot", hours: 1, id: "partial-usage", status: "cancelled", observations: [
+    recorded("0.1", { "usage.inputTokens": 4 }), recorded("0.2", { "usage.inputTokens": 9 }),
+    { name: "agent.invocation.cancelled", attributes: { "usage.partial": true, "usage.record": { model: "small", usage: { inputTokens: 9, outputTokens: 3, totalTokens: 12 } } } },
+  ] },
   { agentName: "bot", hours: 30, id: "yesterday", observations: [finish({ cost: { usd: "2" }, model: "gpt", usage: { inputTokens: 1, outputTokens: 1 } }), finish({ cost: { usd: "3" }, model: "gpt", usage: { inputTokens: 4, outputTokens: 1 } })] },
   { agentName: "bot", hours: 11, id: "grouped", observations: [finish({ calls: [
     { calls: [{ cost: { usd: "0.10" }, usage: { inputTokens: 3, outputTokens: 1 } }, { cost: { usd: "0.05" }, usage: { inputTokens: 2, outputTokens: 2 } }], model: "main" },
@@ -108,6 +112,17 @@ function withoutTime<T extends { generatedAt: string }>(value: T): Omit<T, "gene
 }
 
 describe("readAgentUsage()", { timeout: 60_000 }, () => {
+  it("counts the last interrupted provider snapshot once and keeps its totals partial", async () => {
+    const { client, store } = await journal()
+    const query = { now, search: "partial-usage" }
+    const { period, summary } = await expected(store, query)
+    const result = await readAgentUsage(client, query, period)
+    expect(result.sessions).toMatchObject([{ partial: true, totals: { inputTokens: 9, outputTokens: 3, totalTokens: 12, pricedInvocations: 0 } }])
+    expect(result.partial).toBe(true)
+    expect(withoutTime(result)).toEqual(withoutTime(summary))
+    client.close()
+  })
+
   it("matches a search with Unicode lowercase, as summarizeAgentUsage() does", async () => {
     const { client, store } = await journal()
     const query = { now, search: "écouter" }

@@ -3,6 +3,7 @@ import { readColocatedAgentSkills } from "../src/vite/colocated-agent-skills.ts"
 import { decodeColocatedAgentSkills } from "../src/internal/colocated-agent-skills.ts"
 import { withProviderCallbackMetadata } from "../src/internal/provider-callback-metadata.ts"
 import { forgeAccessKey } from "../src/internal/forge-access.ts"
+import { agentUsageRow } from "../src/usage.ts"
 import { readAgentSession } from "../src/sessions.ts"
 import { access, chmod, link, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { spawn, spawnSync } from "node:child_process"
@@ -3600,6 +3601,45 @@ cli_auth_credentials_store = "keyring"
     expect(events.filter(value => value.type === "usage")).toMatchObject([
       { usageRecord: { usage: { inputTokens: 7, outputTokens: 3, totalTokens: 10 } } },
     ])
+  })
+
+  it.each(["cancel", "unknown", "cleanup"] as const)("journals provider usage separately from the turn outcome on %s", async ending => {
+    const runId = `interrupted-${ending}`
+    const controller = new AbortController()
+    const first = usageSnapshot({ inputTokens: 4, cachedInputTokens: 1, outputTokens: 1, totalProcessedTokens: 40, privateField: "never save this" })
+    const session = runtime(runId, [
+      ...ending === "unknown" ? [] : [
+        first, first,
+        usageSnapshot({ inputTokens: 5, cachedInputTokens: 2, outputTokens: 2, totalProcessedTokens: 47 }),
+        usageSnapshot({ totalProcessedTokens: 51 }),
+      ],
+      ...ending === "cleanup" ? [{ type: "terminal", outcome: "completed" }] : [],
+    ], { afterEvents: async () => { controller.abort() } })
+    if (ending === "cleanup") session.close.mockRejectedValueOnce(new Error("close failed"))
+    const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+    const agent = defineAgent({ driver: codexDriver({ model: "test-model" }), invocations, runtime: false })
+    await expect(runAgentWithContext(agent, {
+      memo: <T>(_key: string, create: () => T) => create(),
+      run: { runId, threadId: runId },
+      runtime: "vite",
+      waitUntil: vi.fn(),
+    }, { abortSignal: controller.signal, prompt: "Check changes." })).rejects.toThrow()
+    const record = await invocations.getByRunId(runId)
+    if (!record) throw new Error("Missing Invocation")
+    expect(record.status).toBe(ending === "cleanup" ? "failed" : "cancelled")
+    expect(record.observations.find(event => event.name === "agent.invocation.finish")).toBeUndefined()
+    const row = agentUsageRow(record)
+    if (ending === "unknown") {
+      expect(row.usage).toBeUndefined()
+      return
+    }
+    expect(row.incomplete).toBe(true)
+    expect(row.usage).toEqual({ model: "test-model", inputTokens: 9, cachedInputTokens: 3, outputTokens: 3, totalTokens: 12 })
+    expect(JSON.stringify(record.observations)).not.toContain("never save this")
+    if (ending === "cleanup") {
+      expect(record.observations.find(event => event.name === "agent.provider.cleanup.error")?.attributes)
+        .toMatchObject({ "provider.turn.completed": true, "error.recoverable": false })
+    }
   })
 
   it("retains measured snapshots when terminal usage is unavailable", async () => {

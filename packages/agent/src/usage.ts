@@ -499,15 +499,18 @@ function usageProjection(source: AgentUsageSource): { incomplete: boolean, usage
   const observations = source.observations ?? []
   for (let index = observations.length - 1; index >= 0; index--) {
     const observation = observations[index]
-    if (observation?.name !== "agent.invocation.finish") continue
-    const incomplete = observation.attributes?.["vitehub.observation.truncated"] === true
+    if (!observation) continue
+    const partial = (observation.name === "agent.invocation.cancelled" || observation.name === "agent.invocation.error")
+      && observation.attributes?.["usage.partial"] === true
+    if (!partial && observation.name !== "agent.invocation.finish") continue
+    const incomplete = partial || observation.attributes?.["vitehub.observation.truncated"] === true
     const usage = finishUsage(observation.attributes?.["usage.record"], incomplete, configuredModelOf(source))
-    return { incomplete, usage: withRecordedCost(usage, observations) }
+    return { incomplete, usage: partial ? usage : withRecordedCost(usage, observations) }
   }
   return { incomplete: false }
 }
 
-/** The usage of one Invocation record, from its last finish observation. */
+/** The usage of one Invocation record, from its last terminal usage observation. */
 export function invocationUsage(source: AgentUsageSource): AgentInvocationUsage | undefined {
   return usageProjection(source).usage
 }
