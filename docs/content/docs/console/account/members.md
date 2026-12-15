@@ -91,6 +91,12 @@ Owners and admins set the access on the Members page of the team. Each member wi
 2. For each app, keep **App's sections**, or select **Choose sections** and set each section to **Off**, **Read**, or **Full**. The Console asks the app for its sections only then. A section that the limits name but the app no longer reports stays in the list, so you can turn it off.
 3. Select **Save access**.
 
+When you open **Choose sections**, the Console checks which limits the app supports. The same check runs when you open a member or invitation with saved limits. The Console disables unsupported choices and keeps saved limits until you change them.
+
+If the app does not report its limits, **Read** and **Full** remain available for older apps that already support them. The Console cannot verify those choices and disables new **Edit** grants. Update `vite-hub` in the app, deploy it, and reopen the dialog to check again. If the app is offline, use **Retry** when it returns.
+
+For **Content**, choose **Edit** (`content:edit`) to let someone work on drafts without publishing. They can create, edit, rename, restore, preview, and delete drafts. They can read the media library. **Full** also allows publishing, managing schedules, changing media, and moving a live Source. The same limits apply to an agent using the member’s MCP grant. Update the linked app before choosing **Edit**. Older versions refuse the signed request.
+
 For a new member, select **Choose access** before you create the link. The dialog starts with no apps selected. Choose the apps and sections or select **All apps**, then select **Use this access**. When the email already has a pending invitation, the form keeps the access of that invitation unless you change it, and the message after **Create link** says which access the link gives.
 
 A change of role from `member` to admin or owner removes the limits, so the Console asks first. A change back to `member` gives every app.

@@ -71,8 +71,8 @@ export interface BootWebContainerOptions {
   onStatus?: (status: WebContainerStatus) => void
 }
 
-/** `install`, `dev`, and `build` run the npm scripts of the mounted app. An array runs that command line. */
-export type WebContainerCommand = "install" | "dev" | "build" | readonly [string, ...string[]]
+/** Install with npm or pnpm, run the app's dev or build script, or pass a command line. */
+export type WebContainerCommand = keyof typeof commandLines | readonly [string, ...string[]]
 
 export interface WebContainerRunOptions {
   /** Environment variables for this process only. They stay in the browser tab. `PORT` defaults to the `port` of `bootWebContainer()`. */
@@ -157,11 +157,12 @@ export function checkWebContainerSupport(): WebContainerSupport {
 
 const commandLines = {
   install: ["npm", "install", "--no-audit", "--no-fund", "--no-progress"],
+  "pnpm-install": ["pnpm", "install", "--config.node-linker=hoisted", "--network-concurrency=48"],
   dev: ["npm", "run", "dev"],
   build: ["npm", "run", "build"],
 } as const
 
-const commandStages: Partial<Record<string, WebContainerStage>> = { install: "installing", dev: "starting" }
+const commandStages: Partial<Record<string, WebContainerStage>> = { install: "installing", "pnpm-install": "installing", dev: "starting" }
 
 /** Turns `{ "server/index.js": "..." }` into the nested tree that WebContainer mounts. */
 export function toFileSystemTree(files: WebContainerFiles): FileSystemTree {
@@ -550,7 +551,7 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
       if (stage === "installing") {
         void run.exit.then(async (code) => {
           if (code === 0) return status.finish("installing")
-          fail(new Error(`npm install exited with code ${code}.\n${(await run.text()).slice(-2000)}`))
+          fail(new Error(`${file} install exited with code ${code}.\n${(await run.text()).slice(-2000)}`))
         }, (cause: unknown) => fail(cause instanceof Error ? cause : new Error(String(cause))))
       }
       if (devEntry) {

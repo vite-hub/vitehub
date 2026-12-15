@@ -104,6 +104,7 @@ export { buildContentSnapshots, registerContentSnapshots } from "./snapshots.ts"
 export type { BuiltContentCommit, BuiltContentSnapshot, ContentCommitSnapshotIndex, ContentSnapshot, ContentSnapshotIndex, ContentSnapshotLoader } from "./snapshots.ts"
 export { renderContentHtml } from "./html.ts"
 export type { ContentHtmlOptions } from "./html.ts"
+export { defineContentChangesHandler } from "./changes.ts"
 export type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
 export { contentKeyVariable, contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContentPreviewPlugin } from "./preview.ts"
 export type { ContentPreview, ContentPreviewCookie, ContentPreviewDocument, ContentPreviewEvent, ContentPreviewFrame, ContentPreviewFrameOptions, ContentPreviewHost, ContentPreviewHostLoader, ContentPreviewOptions, ContentPreviewToken } from "./preview.ts"
@@ -304,7 +305,7 @@ export type ContentAuthorize<TCollection extends string = string> =
 const authorizeConsoleContent: ContentAuthorize = ({ user, actor, action }) => {
   if (!user || actor) return false
   const access = readConsoleContentAccess(user)
-  return access === "write" || (access === "read" && (action === "read" || action === "read-draft"))
+  return access === "write" || (access === "edit" && action !== "publish") || (access === "read" && (action === "read" || action === "read-draft"))
 }
 
 type ContentCollections = Record<string, ContentCollectionDefinition<any>>
@@ -405,6 +406,8 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
   collections(): AnyContentCollection[]
   /** The revision id at the head of a ref, or null before the first revision. It changes with every save and publish. */
   head(ref: ContentRef): Promise<string | null>
+  /** Watch new revisions on one ref in this runtime. Returns a function that stops the notifications. */
+  onChange(ref: ContentRef, listener: (revision: string) => void): () => void
   /** Open one collection or singleton to list, read, save, remove, restore, and compare documents. */
   collection<TName extends CollectionName<TCollections>>(name: TName): CollectionOf<TCollections[TName]>
   /** Copy draft documents to the `published` ref in one revision. Pass `expect` to publish exactly what was reviewed. */
@@ -777,7 +780,7 @@ export function defineContent<
     }
     await pending
   }
-  documentsRuntime?.onPublish(async (names) => {
+  documentsRuntime?.events.onPublish(async (names) => {
     const refreshes: Array<Promise<unknown>> = []
     for (const { instance } of collectionInstances) {
       if (names.includes(instance.name) && instance.status !== "created" && instance.status !== "disposed") refreshes.push(instance.refresh())
@@ -1021,6 +1024,7 @@ export function defineContent<
     },
     collections: () => documentsRuntime ? [...documentsRuntime.collections.values()] : [],
     head: async ref => documentsRuntime ? await documentsRuntime.head(ref) : null,
+    onChange: (ref, listener) => requireDocuments().events.onChange(ref, listener),
     // SAFETY: Each method forwards its arguments unchanged, so the overloads of ContentSessions hold.
     sessions: {
       report: (...args: unknown[]) => Reflect.apply(requireDocuments().sessions.report, undefined, args),

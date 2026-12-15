@@ -141,11 +141,12 @@ export async function readConsoleDocumentSection(section: string, access: Consol
     actions.setup ? runConsoleDocumentAction(() => actions.setup!(user)) : undefined,
   ])
   const setup = parseConsoleDocumentSetup({ ...built, ...runtime })
-  const writable = !access.readOnly && consoleAccessWrites(access, section)
+  const full = !access.readOnly && consoleAccessWrites(access, section)
+  const edit = section === "content" && !access.readOnly && consoleAccessWrites(access, "content:edit")
   return {
-    collections: writable ? [...collections] : collections.map(collection => ({
+    collections: full ? [...collections] : collections.map(collection => ({
       ...collection,
-      access: { ...collection.access, write: false, publish: false },
+      access: { ...collection.access, write: edit && collection.access.write, publish: false },
     })),
     ...(setup ? { setup } : {}),
   }

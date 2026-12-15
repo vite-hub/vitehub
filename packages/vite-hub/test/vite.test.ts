@@ -1447,6 +1447,8 @@ describe("vitehub", () => {
 
     expect(aliases["vite-hub/ui/styles.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\.css$/)
     expect(aliases["vite-hub/ui/styles/core.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/core\.css$/)
+    expect(aliases["vite-hub/ui/styles/primitive-rail.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/primitive-rail\.css$/)
+    expect(aliases["vite-hub/ui/primitive-rail"]).toMatch(/packages\/vite-hub\/dist\/ui\/primitive-rail\.js$/)
     expect(aliases["vite-hub/ui/styles/review.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/review\.css$/)
     expect(aliases["vite-hub/ui/styles/comments.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/comments\.css$/)
     expect(aliases["vite-hub/ui/styles/chat.css"]).toMatch(/packages\/vite-hub\/dist\/ui\/styles\/chat\.css$/)

@@ -2,21 +2,21 @@
 import { Button } from "@ui-sdk/vue/button";
 import { computed, shallowReactive, useId, watch } from "vue";
 
-import type { ConsoleAccessApp, ConsoleMemberAccess, ConsoleSectionMode } from "../client/member-access";
-import { accessApps, accessProblem, offeredSections, sectionLabel, sectionModeOf, withSectionMode } from "../client/member-access";
+import type { ConsoleAccessApp, ConsoleAccessReport, ConsoleMemberAccess } from "../client/member-access";
+import { accessApps, accessProblem, offeredSections, sectionLabel, sectionLimit, sectionModeOf, withSectionMode } from "../client/member-access";
 import ConsoleCheckbox from "./console-checkbox.vue";
 import Icon from "./console-icon.vue";
 import ConsoleRadioGroup from "./console-radio-group.vue";
 
 const props = defineProps<{
   apps: ConsoleAccessApp[];
-  loadSections: (projectId: string) => Promise<string[]>;
+  loadSections: (projectId: string) => Promise<ConsoleAccessReport>;
   disabled?: boolean;
 }>();
 const access = defineModel<ConsoleMemberAccess>({ required: true });
 
 const base = useId();
-const reported = shallowReactive(new Map<string, { sections?: string[], problem?: string, loading?: boolean }>());
+const reported = shallowReactive(new Map<string, { report?: ConsoleAccessReport, problem?: string, loading?: boolean }>());
 const scopes = [
   { label: "All apps", value: "all", description: "Includes apps linked later." },
   { label: "Selected apps", value: "some", description: "Leave all unchecked to block app access." },
@@ -25,11 +25,14 @@ const appModes = [
   { label: "App's sections", value: "app" },
   { label: "Choose sections", value: "pick" },
 ];
-const sectionModes = [
+const contentModes = [
   { label: "Off", value: "off" },
   { label: "Read", value: "read" },
+  { label: "Edit", value: "edit" },
   { label: "Full", value: "full" },
-];
+] as const;
+
+const sectionModes = contentModes.filter(mode => mode.value !== "edit");
 
 const listed = computed(() => accessApps(props.apps, access.value));
 const problem = computed(() => accessProblem(access.value, listed.value));
@@ -63,36 +66,54 @@ function setAppMode(app: ConsoleAccessApp, value: string): void {
   if (value === "pick") void load(app);
 }
 
-function isSectionMode(value: string): value is ConsoleSectionMode {
-  return value === "off" || value === "read" || value === "full";
+function modesOf(app: ConsoleAccessApp, section: string) {
+  const report = reported.get(app.id)?.report;
+  const modes = section === "content" ? contentModes : sectionModes;
+  return modes.map(({ label, value }) => {
+    if (value === "off") return { label, value, disabled: false };
+    if (app.hosted) return { label, value, disabled: section !== "comments" };
+    if (!report?.sections.includes(section)) return { label, value, disabled: true };
+    const supported = report.supportedSectionLimits?.includes(sectionLimit(section, value)) ?? value !== "edit";
+    return { label, value, disabled: !supported };
+  });
 }
 
-function setSection(id: string, section: string, mode: string): void {
-  if (!isSectionMode(mode)) return;
+function setSection(app: ConsoleAccessApp, section: string, value: string): void {
+  const mode = modesOf(app, section).find(item => item.value === value && !item.disabled)?.value;
+  if (!mode) return;
+  const id = app.id;
   const list = access.value.projectSections[id] ?? [];
   access.value = { projectIds: access.value.projectIds, projectSections: { ...access.value.projectSections, [id]: withSectionMode(list, section, mode) } };
 }
 
 async function load(app: ConsoleAccessApp): Promise<void> {
-  if (app.hosted || reported.get(app.id)?.sections || reported.get(app.id)?.loading) return;
+  if (app.hosted || reported.get(app.id)?.report || reported.get(app.id)?.loading) return;
   reported.set(app.id, { loading: true });
   try {
-    reported.set(app.id, { sections: await props.loadSections(app.id) });
+    reported.set(app.id, { report: await props.loadSections(app.id) });
   }
   catch (error) {
     reported.set(app.id, { problem: error instanceof Error ? error.message : "The app did not answer." });
   }
 }
 
-function sectionsOf(app: ConsoleAccessApp): string[] {
-  return offeredSections(app, reported.get(app.id)?.sections, access.value.projectSections[app.id] ?? []);
+function sectionsOf(app: ConsoleAccessApp) {
+  const report = reported.get(app.id)?.report;
+  const list = access.value.projectSections[app.id] ?? [];
+  return offeredSections(app, report?.sections, list).map(section => {
+    const modes = modesOf(app, section);
+    const missing = report && !report.sections.includes(section);
+    const unsupported = !missing && report?.supportedSectionLimits && modes.filter(mode => mode.disabled).map(mode => mode.label).join(", ");
+    return { section, modes, missing, unsupported };
+  });
 }
 
-watch(() => props.apps, () => reported.clear());
-
-for (const app of listed.value) {
-  if (appMode(app.id) === "pick") void load(app);
-}
+watch(() => props.apps, () => {
+  reported.clear();
+  for (const app of listed.value) {
+    if (appMode(app.id) === "pick") void load(app);
+  }
+}, { immediate: true });
 </script>
 
 <template>
@@ -114,10 +135,13 @@ for (const app of listed.value) {
               {{ reported.get(app.id)?.problem }}
               <Button data-variant="ghost" type="button" data-size="xs" @click="load(app)"><span data-slot="label">Retry</span></Button>
             </p>
-            <p v-if="!reported.get(app.id)?.loading && !sectionsOf(app).length" class="text-xs text-muted">{{ app.name }} reports no sections.</p>
-            <div v-for="section in sectionsOf(app)" :key="section" class="flex flex-wrap items-center justify-between gap-2">
-              <span :id="`${base}-${app.id}-${section}`" class="text-sm text-default">{{ sectionLabel(section) }}<span v-if="reported.get(app.id)?.sections && !app.hosted && !reported.get(app.id)?.sections?.includes(section)" class="text-xs text-muted"> · Not in the app now</span></span>
-              <ConsoleRadioGroup :model-value="sectionModeOf(access.projectSections[app.id] ?? [], section)" :items="sectionModes" variant="segmented" :aria-labelledby="`${base}-${app.id}-${section}`" :disabled="disabled" @update:model-value="setSection(app.id, section, $event ?? 'off')" />
+            <p v-else-if="!app.hosted && !reported.get(app.id)?.report?.supportedSectionLimits" class="text-xs text-muted">{{ app.name }} does not report which limits it supports. Update vite-hub in this app before setting limits.</p>
+            <p v-if="reported.get(app.id)?.report && !sectionsOf(app).length" class="text-xs text-muted">{{ app.name }} reports no sections.</p>
+            <div v-for="{ section, modes, missing, unsupported } in sectionsOf(app)" :key="section" class="flex flex-wrap items-center justify-between gap-2">
+              <span :id="`${base}-${app.id}-${section}`" class="text-sm text-default">{{ sectionLabel(section) }}<span v-if="missing" class="text-xs text-muted"> · Not in the app now</span></span>
+              <ConsoleRadioGroup :model-value="sectionModeOf(access.projectSections[app.id] ?? [], section)" :items="modes" variant="segmented" :aria-labelledby="`${base}-${app.id}-${section}`" :disabled="disabled" @update:model-value="setSection(app, section, $event ?? 'off')" />
+              <p v-if="unsupported" class="basis-full text-xs text-muted">{{ app.name }} does not support {{ unsupported }} for {{ sectionLabel(section) }}.</p>
+              <p v-else-if="section === 'content' && modes.every(mode => !mode.disabled)" class="basis-full text-xs text-muted">Edit lets members change drafts. Full also lets them publish and schedule changes.</p>
             </div>
           </div>
         </li>
@@ -127,7 +151,7 @@ for (const app of listed.value) {
 
     <p class="flex gap-2 text-xs text-pretty text-muted">
       <Icon name="i-lucide-info" class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-      <span>You see the sections available to you. Each app can give a member less access. The Comments setting also applies on the site. Site access controls guest invites. Older apps block members with section limits. Update vite-hub first.</span>
+      <span>You see the sections available to you. Each app can give a member less access. The Comments setting also applies on the site. Site access controls guest invites. Older apps block members with section limits.</span>
     </p>
   </div>
 </template>

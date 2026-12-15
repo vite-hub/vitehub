@@ -7,13 +7,13 @@ import type { ViteHubDefinitionField, ViteHubDefinitionSummary } from "./inspect
 const consoleContentAccess = Symbol.for("vitehub.console.content-access")
 
 /** Bind the checked Content section to this request's Console user. Copies and serialized users carry no access. */
-export function bindConsoleContentAccess(user: object, access: "read" | "write"): void {
+export function bindConsoleContentAccess(user: object, access: "read" | "edit" | "write"): void {
   Object.defineProperty(user, consoleContentAccess, { value: access })
 }
 
-export function readConsoleContentAccess(user: object): "read" | "write" | undefined {
+export function readConsoleContentAccess(user: object): "read" | "edit" | "write" | undefined {
   const access: unknown = Object.getOwnPropertyDescriptor(user, consoleContentAccess)?.value
-  return access === "read" || access === "write" ? access : undefined
+  return access === "read" || access === "edit" || access === "write" ? access : undefined
 }
 
 type MaybePromise<T> = T | Promise<T>
