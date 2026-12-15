@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { createBoxAnchor, createCommentTargets, createCommentText } from "../src/anchor.ts"
 import { createAnchor, resolveAnchor, type ResolvedAnchor } from "../src/client.ts"
 
 interface Box { left: number, top: number, width: number, height: number }
@@ -464,4 +465,69 @@ describe("changing views", () => {
     view.dataset.commentId = "first"
     expect(resolved(resolveAnchor(anchor)).element).toBe(button)
   })
+})
+
+describe("standalone comment anchors", () => {
+  it("identifies a repeated quote across nodes without including hidden source in its context", () => {
+    const text = new Function(`return (${createCommentText.toString()})()`)() as ReturnType<typeof createCommentText>
+    page("<p>Available in Madrid. <style>hidden</style><b>Avail</b>able in Bilbao.</p>")
+    const block = document.querySelector("p")!
+    const range = document.createRange()
+    range.setStart(block.querySelector("b")!.firstChild!, 0)
+    range.setEnd(block.lastChild!, 4)
+    const quote = text.capture(block, range, { skip: "style" })
+    expect(quote).toEqual({ exact: "Available", prefix: "Available in Madrid. ", suffix: " in Bilbao." })
+    expect(text.locate(block, quote, { skip: "style" })?.range.startContainer).toBe(range.startContainer)
+    expect(text.locate(block, { exact: quote.exact, prefix: "", suffix: "" }, { skip: "style" })).toBeUndefined()
+  })
+
+  it("keeps the space after a double-clicked word in the context when the viewer trims its quote", () => {
+    page("<p>Available in Madrid. Available in Bilbao.</p>")
+    const block = document.querySelector("p")!
+    const range = document.createRange()
+    range.setStart(block.firstChild!, 0)
+    range.setEnd(block.firstChild!, "Available ".length)
+    const text = createCommentText()
+    const quote = text.capture(block, range, { trim: true })
+    expect(quote.exact).toBe("Available")
+    expect(quote.suffix).toBe(" in Madrid. Available in Bilbao.")
+    expect(text.locate(block, quote)?.range.startOffset).toBe(0)
+    expect(text.capture(block, range).exact).toBe("Available ")
+  })
+
+  it("scores rendered quotes by context even when one match is literal", () => {
+    page("<p>First: New York. Second: New  York.</p>")
+    const block = document.querySelector("p")!
+    const quote = { exact: "New York", prefix: "Second: ", suffix: "" }
+    const text = createCommentText()
+    expect(text.locate(block, quote)?.range.toString()).toBe("New York")
+    expect(text.locate(block, quote, { rendered: true })?.range.toString()).toBe("New  York")
+  })
+
+  it("matches the rendered math symbol and its whitespace without taking the k in stock", () => {
+    page("<p>stock<math><mi>k</mi><annotation>secret</annotation><mn>2</mn></math></p>")
+    const block = document.querySelector("p")!
+    const quote = { exact: "𝑘", prefix: "", suffix: "" }
+    const text = createCommentText()
+    expect(text.locate(block, quote, { skip: "annotation", rendered: true })?.range.startContainer).toBe(block.querySelector("mi")!.firstChild)
+    expect(text.locate(block, { ...quote, exact: "𝑘 2" }, { skip: "annotation", rendered: true })?.range.endContainer).toBe(block.querySelector("mn")!.firstChild)
+  })
+
+  it("keeps image identity on an area and accepts a point without a rectangle", () => {
+    const point = { selector: "img", x: 20, y: 30 }
+    expect(createBoxAnchor({ ...point, imageKey: "cover", width: 200, height: 300 })).toEqual({ ...point, kind: "image", imageKey: "cover", width: 200, height: 300 })
+    expect(createBoxAnchor({ ...point, image: true })).toEqual({ ...point, kind: "image" })
+  })
+})
+
+it("takes the image identity at the start of a drawing even after the surface changes", () => {
+  page('<img src="first.png">')
+  const image = document.querySelector("img")!
+  place(image, { left: 5, top: 10, width: 100, height: 100 })
+  const targets = createCommentTargets()
+  const held = targets.strokeTarget(image, image)!
+  image.src = "next.png"
+  expect(held.imageKey).not.toBe(targets.imageKey(image))
+  expect(targets.containsArea(held.rect, 5, 10, 105, 110)).toBe(true)
+  expect(targets.containsArea(held.rect, 5, 10, 113, 120)).toBe(false)
 })

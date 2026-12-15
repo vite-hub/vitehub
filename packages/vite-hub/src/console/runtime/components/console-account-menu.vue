@@ -2,7 +2,7 @@
 import { computed, inject } from "vue";
 
 import { consoleAppearanceKey, consoleAppearanceOptions, consoleAppearances } from "../client/appearance";
-import { showConsoleAccountPage, signOutConsole, useConsoleProjects } from "../client/project-session";
+import { openConsoleTeam, showConsoleAccountPage, signOutConsole, useConsoleProjects } from "../client/project-session";
 import { consoleDocsItem } from "../client/sidebar";
 import { useConsoleToast } from "../client/toast";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
@@ -40,9 +40,15 @@ const signOutItems: ConsoleMenuItem[] = [{ icon: "i-lucide-log-out", label: "Sig
 
 const items = computed<ConsoleMenuItem[][]>(() => {
   if (!account.value) return [[...appearanceItems.value, consoleDocsItem]];
+  const personal = account.value.hiddenPersonalTeamId;
   return [
     identityItems.value,
     [
+      ...(personal ? [{
+        icon: "i-lucide-user",
+        label: "Open Personal",
+        onSelect: () => void openConsoleTeam(personal, projects.home).catch(error => toast.error(error.message)),
+      }] : []),
       { icon: "i-lucide-circle-user", label: "Account settings", onSelect: () => showConsoleAccountPage("settings") },
       { icon: "i-lucide-plug", label: "Connect your AI", onSelect: () => showConsoleAccountPage("settings", "connect-ai") },
       ...appearanceItems.value,
