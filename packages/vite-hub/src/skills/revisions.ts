@@ -3,7 +3,7 @@ import { defineErrors } from "@vite-hub/runtime"
 import type { SkillSourceOptions } from "../skills.ts"
 
 const revisionErrors = /*#__PURE__*/ defineErrors({
-  docs: "https://vitehub.dev/docs/console/skills#errors",
+  docs: "https://vitehub.dev/docs/development/diagnostics",
   codes: {
     SKILL_REVISION_INVALID: {
       why: ({ name, agent }: { name: string, agent: string }) => `The stored revision for Skill ${JSON.stringify(name)} on Agent ${JSON.stringify(agent)} is invalid.`,
