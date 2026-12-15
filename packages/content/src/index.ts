@@ -1,3 +1,4 @@
+import { isPlainRecord } from "@vite-hub/internal/object"
 import { readConsoleContentAccess } from "@vite-hub/internal/console"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
@@ -358,6 +359,8 @@ export type DefineContentOptions<
    * serves the `published` ref.
    */
   collections?: TCollections
+  /** Initial published files by collection path. Applied once when neither draft nor published history exists. */
+  seed?: Readonly<Record<string, string>>
   /**
    * Set "console" to use the signed Console member's Content section. Read allows drafts, Full also writes and publishes.
    * For app users or Agents, pass a function such as `cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles. Without
@@ -575,7 +578,7 @@ export function defineContent<
   if (options.store !== undefined && options.workspace !== undefined) {
     throw contentErrorDiagnostics.CONTENT_STORE_WORKSPACE_CONFLICT()
   }
-  const { source, sources, collections, store, authorize, authorizeDraftRender, seo: seoOptions, check: checkOptions = {}, live = "auto", route = true, access, previews = false, ...sharedOptions } = options
+  const { source, sources, collections, seed, store, authorize, authorizeDraftRender, seo: seoOptions, check: checkOptions = {}, live = "auto", route = true, access, previews = false, ...sharedOptions } = options
   if (previews !== true && previews !== false && (Object(previews) !== previews || typeof previews.source !== "string")) {
     throw contentErrorDiagnostics.CONTENT_R0045({ message: "[vitehub] defineContent({ previews }) must be true, false, or { source: \"<github() Source name>\" }." })
   }
@@ -591,6 +594,10 @@ export function defineContent<
   sharedOptions.logger = contentRouteLogger(sharedOptions.logger)
   const seo = normalizeSeoOptions(seoOptions)
   const hasCollections = Object.keys(collections ?? {}).length > 0
+  if (seed !== undefined) {
+    if (!hasCollections) throw contentErrorDiagnostics.CONTENT_COLLECTIONS_UNDEFINED({})
+    if (!isPlainRecord(seed)) throw contentErrorDiagnostics.CONTENT_SEED_INVALID({ problem: "Expected an object of collection paths and file text." })
+  }
   const defaultStore = options.workspace === undefined && (hasCollections || store !== undefined) ? contentStoreDefaults(store) : undefined
   const workspace = options.workspace ?? defaultStore?.workspace
   if (authorize !== undefined && authorize !== "console" && typeof authorize !== "function") {
@@ -709,6 +716,7 @@ export function defineContent<
     ? createCollections({
         workspace: workspace!,
         collections: Object.fromEntries(collectionEntries),
+        seed,
         defaultRef: () => preview.active() ? "draft" : "published",
         previewFrame: () => preview.frame(),
         live,

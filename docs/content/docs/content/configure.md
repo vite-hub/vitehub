@@ -15,6 +15,7 @@ icon: i-lucide-sliders-horizontal
 | `source` | Content Source input | One read-only Source. Not with `sources`. |
 | `sources` | `Record<string, ContentSourceInput>` | Named read-only Sources, one instance each. |
 | `collections` | `Record<string, documents(...) \| singleton(...)>` | Editable collections and singletons in Markdown, JSON, or YAML. Each is an instance that serves published documents. See [Document collections](#document-collections) and [Singletons and data files](#singletons-and-data-files). |
+| `seed` | `Record<string, string>` | Initial published files for a new store. See [Start with published documents](#start-with-published-documents). |
 | `store` | `{ database?, blob?, workspace?, type?, repo?, branch?, draftBranch?, root?, publish? }` | Names the resources of the default store, or picks the GitHub store. Plain literal values only. See [CMS options](/docs/cms/configure#options). Not with `workspace`. |
 | `workspace` | `string` | Your own Workspace for `collections`. Without it, `collections` use the default store. It needs retained history. Not with `store`. |
 | `authorize` | `'console'` or `({ user, actor?, collection, action, id? }) => boolean \| Promise<boolean>` | Access policy that every Content reader and surfaces check with `content.can()`. See [Access](#access). |
@@ -66,6 +67,23 @@ export default defineContent({
 Run `vitehub database generate` once and commit the migration. The dev server applies it to the local database when it starts. For a hosted deploy, apply it as [Hosts](/docs/cms/hosts#provision-resources) shows. ViteHub needs no feature settings for the store. To name the Database, Blob store, or Workspace, or to keep documents in GitHub, set `store`: see [CMS options](/docs/cms/configure#options). Without `@vite-hub/cms` installed, `collections` fail with an error that says to install it or to set `workspace`.
 
 To use your own Workspace, pass its name as `workspace` instead of using the default store. Its Store must keep history, such as the Blob + Database Store with `workspaceHistorySchema` in a Database Definition. For presence and edit leases, add `contentSessionsSchema` from `vite-hub/content/database` to that Database. A Workspace without retained history fails on first use with `CONTENT_R0007`.
+
+### Start with published documents
+
+Set `seed` to give a new site editable content on its first visit. Use the Workspace path of each Markdown, JSON, or YAML file as the key and its text as the value.
+
+```ts [server/content.ts]
+import { defineContent } from 'vite-hub/content'
+import { documents } from 'vite-hub/content/collections'
+import { z } from 'zod'
+
+export default defineContent({
+  collections: { posts: documents({ path: 'posts/*.md', fields: { title: z.string() } }) },
+  seed: { 'posts/hello.md': '---\ntitle: Hello\n---\nWelcome to the journal.\n' },
+})
+```
+
+On first use, Content validates all files and commits them together to `published` in the Blob + Database store. Include only files ready for readers. If the store already has a draft or published revision, Content skips the entire seed. A restart, a new deploy, or a change to `seed` leaves edits and deletions intact. Each empty store starts independently. For the GitHub store, commit the files to the published branch.
 
 ### Define collections
 

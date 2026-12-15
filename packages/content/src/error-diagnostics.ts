@@ -442,6 +442,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "[vitehub] server/content.ts must default-export the defineContent() runtime.",
       fix: "Default-export the result of `defineContent({ ... })` from `server/content.ts`.",
     },
+    CONTENT_SEED_INVALID: {
+      fix: "Set `seed` to an object of collection paths and file text for an empty Blob + Database store.",
+      why: ({ problem }: { problem: string }) => `[vitehub] Invalid defineContent({ seed }). ${problem}`,
+    },
     CONTENT_SEO_FIELD_INVALID: {
       fix: "Pass an options object to `seo()`, with `image` as a Standard Schema validator, such as `seo({ image: image() })`.",
       why: ({ problem }: { problem: string }) => `[vitehub] ${problem}`,
