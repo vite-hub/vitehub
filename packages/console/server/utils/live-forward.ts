@@ -50,6 +50,7 @@ function relay(request: Request, url: URL, headers: Record<string, string>) {
         socket.addEventListener("error", end)
         socket.addEventListener("message", ({ data }) => {
           if (data instanceof ArrayBuffer) peer.send(new Uint8Array(data))
+          else if (data === "pong") peer.send(data)
           else end()
         })
         function ready() {
