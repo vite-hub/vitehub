@@ -14,7 +14,7 @@ export const maximumHttpMaxResponseBytes = 25 * 1024 * 1024
 export async function readBoundedHttpBody(message: Request | Response, limit: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
   const declared = Number(message.headers.get("content-length"))
   if (declared > limit) {
-    await message.body?.cancel().catch(() => undefined)
+    void message.body?.cancel().catch(() => undefined)
     return undefined
   }
   if (!message.body) return new Uint8Array()
@@ -27,7 +27,7 @@ export async function readBoundedHttpBody(message: Request | Response, limit: nu
       if (done) break
       size += value.byteLength
       if (size > limit) {
-        await reader.cancel().catch(() => undefined)
+        void reader.cancel().catch(() => undefined)
         return undefined
       }
       chunks.push(value)

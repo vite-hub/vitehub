@@ -1962,7 +1962,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
             ...context,
             contentImport: "vite-hub/content/realtime",
             realtimeImport: "vite-hub/realtime/server",
-            ...(configuredConsole ? { console: { module: generatedModules.consoleSections, section: "content" } } : {}),
+            ...(configuredConsole ? { console: { module: generatedModules.consoleSections, section: "content", signed: configuredConsole.auth !== false } } : {}),
           }),
           commentsPlugin?.api.contributeRealtime(context),
           options.agent ? ownerModules.agentVite?.contributeAgentPageRealtime(context) : undefined,

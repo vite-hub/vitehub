@@ -128,7 +128,7 @@ function requestAccessMode(policy: ConsoleAccessPolicy, event: ConsoleRequestEve
   return consoleKeysMissing(event) ? "open" : "token"
 }
 
-async function checkConsoleAccess(event: ConsoleRequestEvent): Promise<ConsoleAccess | Response> {
+async function checkConsoleAccess(event: ConsoleRequestEvent, contentRoom = false): Promise<ConsoleAccess | Response> {
   const policy = installedConsoleAccessPolicy()
   if (!policy) return rejection(500, "CONSOLE_ACCESS_NOT_CONFIGURED", "Console access is not configured. The generated Console output did not install an access policy.")
   const mode = requestAccessMode(policy, event)
@@ -147,7 +147,7 @@ async function checkConsoleAccess(event: ConsoleRequestEvent): Promise<ConsoleAc
     if (!isConsoleDevelopmentRuntime()) return rejection(403, "CONSOLE_DEVELOPMENT_ONLY")
   }
   else if (mode === "token") {
-    const signed = await checkConsoleSignature(consoleRequest(event), event)
+    const signed = await checkConsoleSignature(consoleRequest(event), event, contentRoom)
     if (!signed.ok) return signed.response
     via = signed.caller.via
     signature = { key: signed.key, bodySha256: signed.bodySha256 }
@@ -302,7 +302,7 @@ export function consoleRealtimeAccess(section: ConsoleSectionId): ConsoleRealtim
     if (!pending) {
       // SAFETY: Realtime passes the H3 event of the WebSocket or HTTP request, which has the members the check reads.
       const consoleEvent = event as ConsoleRequestEvent
-      pending = import("#vitehub/console/app").then(() => checkConsoleAccess(consoleEvent)).then(result => isRuntimeResponse(result) || !consoleAccessAllows(result, section) ? undefined : result)
+      pending = import("#vitehub/console/app").then(() => checkConsoleAccess(consoleEvent, section === "content")).then(result => isRuntimeResponse(result) || !consoleAccessAllows(result, section) ? undefined : result)
       checked.set(event, pending)
     }
     return pending

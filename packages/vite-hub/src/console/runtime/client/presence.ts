@@ -1,7 +1,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue"
 
-import type { ComputedRef, Ref, ShallowRef } from "vue"
+import { consoleProjectRoomBase, isRemoteProject } from "./project"
 
+import type { ComputedRef, Ref, ShallowRef } from "vue"
+import type { ConsoleDocumentSetup } from "../definitions"
 import type { ConsoleDocumentPresence, ConsoleDocumentSession, ConsoleDocumentSessionAction, ConsoleDocumentSessionUser, ConsoleDocumentsClient } from "./documents"
 
 type PageListener = (event: { persisted?: boolean }) => void
@@ -342,8 +344,12 @@ export function consoleLiveLabel(session: Pick<ConsoleDocumentSession, "user">):
 /** Shown where a document would allow live editing but the host cannot run it. */
 export const consoleLiveUnavailable = "Live editing unavailable · one editor at a time"
 
-/** Whether a document can be edited live: Markdown, already saved, and live editing installed. */
-export function consoleLiveDefinition(setup: { live?: { definition: string } | { unavailable: string } } | undefined): string | undefined {
+/** Local rooms use the app mount. Remote rooms require the signed Content route of an account Console. */
+export function consoleLiveDefinition(setup: ConsoleDocumentSetup | undefined): { definition: string, baseURL?: string } | undefined {
   const live = setup?.live
-  return live && "definition" in live ? live.definition : undefined
+  if (!live || !("definition" in live)) return
+  if (!isRemoteProject()) return { definition: live.definition }
+  if (live.definition !== "content" || !live.signed) return
+  const baseURL = consoleProjectRoomBase()
+  if (baseURL) return { definition: live.definition, baseURL }
 }
