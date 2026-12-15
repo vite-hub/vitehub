@@ -29,7 +29,8 @@ export interface WorkspaceExample {
 
 export function changedFiles(base: Readonly<Record<string, string>>, files: Readonly<Record<string, string>>): string[] {
   const paths = new Set([...Object.keys(base), ...Object.keys(files)]);
-  return [...paths].filter(path => base[path] !== files[path]).sort();
+  const read = (source: Readonly<Record<string, string>>, path: string) => Object.hasOwn(source, path) ? source[path] : undefined;
+  return [...paths].filter(path => read(base, path) !== read(files, path)).sort();
 }
 
 /** The examples by group, in the order of their first example. Examples without a group come first. */

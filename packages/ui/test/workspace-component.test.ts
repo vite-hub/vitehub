@@ -71,7 +71,8 @@ vi.mock("@vite-hub/web-container", () => ({
           ready({ port: 3000, url });
           queueMicrotask(() => onServerReady?.({ port: 3000, url: url! }));
         }
-        return { exit: new Promise<number>(() => {}), kill: () => {}, output: new ReadableStream<string>() };
+        const exit = Promise.withResolvers<number>();
+        return { exit: exit.promise, kill: () => exit.resolve(0), output: new ReadableStream<string>() };
       },
       teardown: () => {
         if (!down) fake.live--;
@@ -169,7 +170,11 @@ describe("Workspace with webContainer()", () => {
     });
     fake.hold = true;
     const runner = webContainer({ initialPreview: () => initialPreview, snapshot: () => kvSnapshot });
-    const wrapper = mount(Workspace, { global, props: { examples: [kv], runner }, slots: { "bar-lead": slot } });
+    const wrapper = mount(Workspace, {
+      global: { stubs: { ...global.stubs, WorkspacePreview: false } },
+      props: { examples: [kv], runner },
+      slots: { "bar-lead": slot },
+    });
     await flushPromises();
     await wrapper.get(".local").trigger("click");
     const edit = () => box.context!.setFile(kv.open!, "changed");
@@ -181,7 +186,24 @@ describe("Workspace with webContainer()", () => {
     else fake.open();
     await flushPromises();
     expect(wrapper.find(".local").exists()).toBe(false);
-    expect(wrapper.getComponent({ name: "WorkspacePreview" }).props("initialState")).toBe("Lisbon");
+    const handshake = async (frame: HTMLIFrameElement, origin: string) => {
+      const { port1, port2 } = new MessageChannel();
+      const received = new Promise(resolve => { port1.onmessage = ({ data }) => resolve(data.state); });
+      window.dispatchEvent(new MessageEvent("message", {
+        data: { type: "vitehub:preview", initial: true }, origin, ports: [port2], source: frame.contentWindow,
+      }));
+      return received.finally(() => port1.close());
+    };
+    const frame = wrapper.get("iframe").element;
+    Object.defineProperty(frame, "contentWindow", { value: { parent: window } });
+    expect(await handshake(frame, "https://elsewhere.example")).toBeUndefined();
+    expect(await handshake(frame, "https://preview.example")).toBe("Lisbon");
+    await wrapper.get('[data-item="Restart dev server"]').trigger("click");
+    await flushPromises();
+    const restarted = wrapper.get("iframe").element;
+    expect(restarted).not.toBe(frame);
+    Object.defineProperty(restarted, "contentWindow", { value: { parent: window } });
+    expect(await handshake(restarted, "https://preview.example")).toBeUndefined();
     wrapper.unmount();
   });
 

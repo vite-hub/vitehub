@@ -127,6 +127,7 @@ export const WorkspacePreview = defineComponent({
     device: { default: undefined, type: String as PropType<WorkspacePreviewDevice> },
   },
   emits: {
+    initialStateSent: () => true,
     "update:path": (path: string) => typeof path === "string",
     "update:device": (device: WorkspacePreviewDevice) => typeof device === "string",
   },
@@ -166,7 +167,10 @@ export const WorkspacePreview = defineComponent({
       if (Reflect.get(data, "initial")) {
         const trusted = event.source === frame.value?.contentWindow && props.url && new URL(props.url).origin === event.origin;
         next.postMessage({ type: "initial", state: trusted ? initialState : undefined });
-        if (trusted) initialState = undefined;
+        if (trusted && initialState !== undefined) {
+          initialState = undefined;
+          emit("initialStateSent");
+        }
       }
       next.onmessage = (message) => {
         const location = readLocation(message.data);

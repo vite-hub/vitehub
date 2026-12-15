@@ -6976,6 +6976,10 @@
       ],
       "events": [
         {
+          "name": "initialStateSent",
+          "type": "[]"
+        },
+        {
           "name": "update:device",
           "type": "[device: WorkspacePreviewDevice]"
         },

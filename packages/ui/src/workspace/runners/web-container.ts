@@ -192,7 +192,13 @@ export function webContainer(options: WebContainerRunnerOptions = {}): WebContai
           if (local.value && preview) {
             return h(preview, { local: true, onState: (value: string) => { initialState = value; } });
           }
-          if (!starting.value) return h(WorkspacePreview, { initialState, path: previewPath.value, url: workspace.previewUrl.value, "onUpdate:path": (path: string) => { previewPath.value = path; } });
+          if (!starting.value) return h(WorkspacePreview, {
+            initialState,
+            onInitialStateSent: () => { initialState = undefined; },
+            path: previewPath.value,
+            url: workspace.previewUrl.value,
+            "onUpdate:path": (path: string) => { previewPath.value = path; },
+          });
           return h("div", { class: "vh-workspace-boot" }, h(WorkspaceBootStatus, {
             failure: workspace.failure.value,
             online: workspace.online.value,
