@@ -18,6 +18,7 @@ The upstream issue or pull request is still open.
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/browser/vite.config.ts` | `browser` | Not reported. | A combined `vp pack` build emits `drivers/cdp.d.ts` even when `internal/host-driver` imports the driver before its entry resolves. |
+| `packages/i18n/vite.config.ts` | `i18n` | Not reported. | A combined `vp pack` build emits `runtime.d.ts` even when `index` imports the runtime before its entry resolves. |
 
 ### Vue Router
 
