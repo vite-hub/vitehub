@@ -75,15 +75,19 @@ const nitroApp = {
       })
     }
     if (url.pathname === "/stream") {
+      let timer
       const stream = new ReadableStream({
         start(controller) {
-          setTimeout(() => {
+          timer = setTimeout(() => {
             controller.enqueue(encoder.encode("chunk-1\\n"))
-            setTimeout(() => {
+            timer = setTimeout(() => {
               controller.enqueue(encoder.encode("chunk-2\\n"))
               controller.close()
             }, 120)
           }, 20)
+        },
+        cancel() {
+          clearTimeout(timer)
         },
       })
       return new Response(stream, {
@@ -274,6 +278,13 @@ describe("cloudflare workerd / Miniflare", () => {
           ? zlib.gunzipSync(cfClientIdentityWire.body).toString("utf8")
           : cfClientIdentityWire.body.toString("utf8")
       expect(cfClientIdentityDecoded).toBe(payloadJson)
+
+      const refusedStream = await rawHttpGet(new URL("/stream", baseUrl), {
+        "x-test-client-accept-encoding": "gzip, identity;q=0",
+      })
+      expect(refusedStream.status).toBe(406)
+      expect(refusedStream.headers.vary).toBe("Accept-Encoding")
+      expect(refusedStream.body).toHaveLength(0)
 
       const streamResult = await new Promise<{
         workerEncoding: string | string[] | undefined

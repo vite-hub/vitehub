@@ -50,6 +50,15 @@ Give the layout a parent with a height. The icon rail expands over the sidebar. 
 </PrimitiveRailLayout>
 ```
 
+For narrow screens, bind `drawer` to your app’s breakpoint and `v-model:open` to a boolean ref. The same rail shows its labels in a modal drawer. Selecting a page closes it. A menu trigger with `aria-haspopup` keeps it open. Set `close-label` to translate the close button.
+
+```vue
+<button v-if="narrow" type="button" aria-haspopup="dialog" @click="open = true">Menu</button>
+<PrimitiveRail v-model:open="open" :drawer="narrow" label="Sections">
+  <PrimitiveRailItem label="Files" current><FilesIcon /></PrimitiveRailItem>
+</PrimitiveRail>
+```
+
 The parts `Message`, `Bubble`, `Marker`, `Trace`, and `Attachment` follow the [shadcn/ui agentic components](https://ui.shadcn.com/docs/changelog/2026-10-ai-elements): the same part names and `data-slot` attributes. `Message`, `Bubble`, `Attachment`, and `PromptInput` are also `@vitehub` registry items, with the props of the ViteHub contract. Their default styles map shadcn/ui tokens to Nuxt UI tokens and live in the `components` layer of `styles.css`, so Tailwind utility classes on a part override them. Import them under another name, for example `import { Message as VhMessage } from "@vite-hub/ui"`, when the application already has a `Message` or `Trace` component.
 
 The package declares `vue` and `ai` as required peers. The Vite integration requires `vite`, an optional peer. The styled components need no Nuxt UI. They render the ui-sdk components and need the kit styles (see [the ui-sdk components](#the-ui-sdk-components)).

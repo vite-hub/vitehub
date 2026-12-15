@@ -51,7 +51,11 @@ In dev, `auto` does not compress on any host, because the host edge does not exi
 
 In dev, `always` leaves responses with a status of 400 or more as they are, so the Nitro error overlay keeps working.
 
-In dev, every response with a status of 200 or more has a `Server-Timing: vitehub-compress` header, also when ViteHub does not compress it. The `desc` value names the decision, such as `identity:dev` for a response that stays as it is. Use it to confirm that the ViteHub step ran.
+In dev, the Nitro wrapper adds `vitehub-compress` to `Server-Timing` for responses it handles with a status of 200 or more. Check `desc` for the decision, such as `identity:dev`, and `dur` for the time in milliseconds. If you call the compressor yourself, [read the decision in code](/docs/compress/server-api#inspect-a-decision).
+
+## Live streams on Web hosts
+
+In `always` mode on Cloudflare, Vercel, Netlify and Deno, ViteHub uses `CompressionStream`. It cannot flush each chunk. ViteHub sends live streams uncompressed when the client allows it. A client that refuses uncompressed data can get [HTTP 406](/docs/compress/limits-and-errors#http-406).
 
 ## Deploy to Node
 
@@ -71,6 +75,4 @@ Cloudflare can recompress a response at the edge and then drop its strong ETag. 
 
 ## Deploy to Vercel, Netlify, or Deno
 
-In `auto` mode, the platform compresses at its edge. In `always` mode, ViteHub compresses in your function with `CompressionStream`, with brotli and gzip. ViteHub removes `zstd` from `encodings`. The platform then sees a body with a `Content-Encoding` header and passes it on.
-
-A live stream passes through as identity in `always` mode on these hosts, because `CompressionStream` cannot flush each chunk. Settled bodies up to 1 MiB are compressed and get the ETag.
+In `auto` mode, the platform compresses at its edge. In `always` mode, ViteHub compresses in your function. Vercel and Netlify support brotli and gzip. Deno supports gzip only.

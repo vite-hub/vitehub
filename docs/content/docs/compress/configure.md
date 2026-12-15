@@ -57,7 +57,7 @@ export default defineConfig({
 | `mode` | `"auto"` | `"auto"` lets the host compress where it can. `"always"` compresses in your server on every host. `"off"` never compresses. |
 | `etag` | `true` | Add a weak ETag to settled bodies up to 1 MiB, and answer a matching request with 304. |
 | `encodings` | `["zstd", "br", "gzip"]` | The codings that ViteHub may pick, in order of preference. |
-| `threshold` | `1024` | The smallest body size in bytes to compress. Use `0` to compress every body. |
+| `threshold` | `1024` bytes | Minimum buffered body size to try compression. Set `0` to try every size. The threshold does not apply when the client refuses uncompressed data. |
 | `exclude` | `[]` | Path prefixes that start with `/`. A request under one of them is not compressed. |
 | `static` | `false` | On Node, opt in to precompress static files at build time through `nitro.compressPublicAssets`. |
 
@@ -75,7 +75,7 @@ Read [Compress hosts](/docs/compress/hosts) for the full table.
 
 ## Skip one route
 
-Send `Cache-Control: no-transform` from a route. ViteHub keeps the body as it is, and still adds a weak ETag and answers a matching request with 304.
+Send `Cache-Control: no-transform` from a route to prevent compression. ETag and 304 handling still apply. A client that refuses uncompressed data can get [HTTP 406](/docs/compress/limits-and-errors#http-406).
 
 ```ts [server/api/raw.get.ts]
 import { defineEventHandler } from 'vite-hub/server'

@@ -245,6 +245,63 @@ describe.each([
       expect(await decode(out)).toBe("tiny")
     })
 
+    it("streams gzip or cancels the live body when the client refuses identity", async () => {
+      const cancel = vi.fn()
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("first"))
+        },
+        cancel,
+      })
+      const { response: out, decision, durationMs } = await create().respondWithDecision(
+        request({ "accept-encoding": "gzip, identity;q=0" }),
+        new Response(body, { headers: { ...html, vary: "Origin" } }),
+      )
+      expect(decision).toBe(canFlush ? "gzip" : "not-acceptable")
+      expect(durationMs).toBeGreaterThanOrEqual(0)
+      expect(out.headers.has("server-timing")).toBe(false)
+      expect(out.headers.get("vary")).toBe("Origin, Accept-Encoding")
+      if (canFlush) {
+        expect(out.status).toBe(200)
+        expect(out.headers.get("content-encoding")).toBe("gzip")
+        await out.body?.cancel()
+      }
+      else {
+        expect(out.status).toBe(406)
+        expect(out.body).toBeNull()
+        expect(cancel).toHaveBeenCalledOnce()
+      }
+    })
+
+    it.each(['W/"v1"', "*"])("checks live encoding before accepting validator %s", async (condition) => {
+      const cancel = vi.fn()
+      const { response, decision } = await create().respondWithDecision(
+        request({ "accept-encoding": "gzip, identity;q=0", "if-none-match": condition }),
+        new Response(new ReadableStream({ cancel }), { headers: { ...html, etag: 'W/"v1"', vary: "Origin" } }),
+      )
+      expect(response.status).toBe(canFlush ? 304 : 406)
+      expect(decision).toBe(canFlush ? "not-modified" : "not-acceptable")
+      expect(response.headers.get("etag")).toBe(canFlush ? 'W/"v1"' : null)
+      expect(response.headers.get("vary")).toBe("Origin, Accept-Encoding")
+      expect(response.body).toBeNull()
+      expect(cancel).toHaveBeenCalledOnce()
+    })
+
+    it("keeps conditional validation for an acceptable buffered encoding", async () => {
+      const compressor = create()
+      const accept = { "accept-encoding": "gzip, identity;q=0" }
+      const initial = await compressor.respond(request(accept), new Response("tiny", { headers: html }))
+      const tag = initial.headers.get("etag") ?? ""
+      expect(tag).toMatch(etagFormat)
+      const { response, decision } = await compressor.respondWithDecision(
+        request({ ...accept, "if-none-match": tag }),
+        new Response("tiny", { headers: html }),
+      )
+      expect(response.status).toBe(304)
+      expect(response.headers.get("etag")).toBe(tag)
+      expect(decision).toBe("not-modified")
+    })
+
     it("never answers 406 on non-2xx responses and preserves their headers", async () => {
       const forbidden = await respond(
         request({ "accept-encoding": "identity;q=0" }),
@@ -834,23 +891,60 @@ describe.each([
 })
 
 describe("resilience, live flush gating, and observability", () => {
+  const failing = createCompressorInternal({
+    gzip: {
+      canFlush: true,
+      encode: async () => { throw new Error("codec encode boom") },
+      stream: () => { throw new Error("codec stream boom") },
+    },
+  })
+
+  it("answers 406 on a codec failure only for a successful response that cannot use identity", async () => {
+    const req = request({ "accept-encoding": "gzip, *;q=0" })
+    const cancel = vi.fn()
+    for (const body of [text, new ReadableStream({ cancel })]) {
+      const { response, decision } = await failing.respondWithDecision(req, new Response(body, { headers: html }))
+      expect(decision).toBe("not-acceptable")
+      expect(response.status).toBe(406)
+      expect(response.body).toBeNull()
+      expect([...response.headers]).toEqual([["vary", "Accept-Encoding"]])
+    }
+    expect(cancel).toHaveBeenCalledOnce()
+    const error = await failing.respond(req, new Response("error", { status: 500, headers: html }))
+    expect(error.status).toBe(500)
+    expect(await error.text()).toBe("error")
+  })
+
+  it("rejects failing encodings even when an existing or generated ETag matches", async () => {
+    const accept = { "accept-encoding": "gzip, identity;q=0" }
+    const cancel = vi.fn()
+    const tagged = { ...html, etag: '"v1"' }
+    const plain = await failing.respond(request(), new Response(text, { headers: html }))
+    const generated = plain.headers.get("etag") ?? ""
+    expect(generated).toMatch(etagFormat)
+    const cases = [
+      { body: text, headers: tagged, condition: tagged.etag },
+      { body: text, headers: html, condition: generated },
+      { body: new ReadableStream({ cancel }), headers: tagged, condition: tagged.etag },
+    ]
+    for (const { body, headers, condition } of cases) {
+      const { response, decision } = await failing.respondWithDecision(
+        request({ ...accept, "if-none-match": condition }),
+        new Response(body, { headers }),
+      )
+      expect(response.status).toBe(406)
+      expect(decision).toBe("not-acceptable")
+      expect(response.body).toBeNull()
+    }
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
   it("falls back to identity bytes without throwing when codec.encode rejects", async () => {
-    const internal = createCompressorInternal({
-      gzip: {
-        canFlush: true,
-        encode: async () => {
-          throw new Error("codec encode boom")
-        },
-        stream: () => {
-          throw new Error("should not stream")
-        },
-      },
-    })
-    const { response, decision } = await internal.respondWithDecision(
+    const { response, decision } = await failing.respondWithDecision(
       request(gzip),
       new Response(text, { headers: { ...html, etag: '"strong"', "accept-ranges": "bytes" } }),
     )
-    expect(decision).toBe("passthrough")
+    expect(decision).toBe("identity:error")
     expect(response.status).toBe(200)
     expect(response.headers.get("content-encoding")).toBeNull()
     expect(response.headers.get("etag")).toBe('"strong"')
@@ -860,22 +954,11 @@ describe("resilience, live flush gating, and observability", () => {
   })
 
   it("falls back to identity stream without throwing when codec.stream throws", async () => {
-    const internal = createCompressorInternal({
-      gzip: {
-        canFlush: true,
-        encode: async () => {
-          throw new Error("should not encode")
-        },
-        stream: () => {
-          throw new Error("codec stream boom")
-        },
-      },
-    })
-    const { response, decision } = await internal.respondWithDecision(
+    const { response, decision } = await failing.respondWithDecision(
       request(gzip),
       new Response(live("hello ", "world"), { headers: { ...html, etag: '"strong"', "accept-ranges": "bytes" } }),
     )
-    expect(decision).toBe("passthrough")
+    expect(decision).toBe("identity:error")
     expect(response.status).toBe(200)
     expect(response.headers.get("content-encoding")).toBeNull()
     expect(response.headers.get("etag")).toBe('"strong"')
