@@ -280,7 +280,7 @@ export async function updateConsoleMemberAccess(memberId: string, access: Consol
 }
 
 /** Give a pending invitation a new expiry. The answer has the link to send again. */
-export async function resendConsoleInvitation(invitationId: string) {
+export async function resendConsoleInvitation(invitationId: string): ReturnType<typeof inviteConsoleMember> {
   const { invitation } = await consoleOperation("invitations.resend", { team: shownTeam(), id: invitationId })
   return { access: memberAccessOf(invitation), created: false, link: invitation.link }
 }
