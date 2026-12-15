@@ -971,7 +971,6 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
           headers.delete("content-length")
           const next = new Request(page, { method: "GET", headers, signal: request.signal })
           return await runFrame(blocked, body, request.headers.get("if-none-match"), async () => {
-            // Nitro binds the GET as the current request before it re-enters this wrapper for preview scoping.
             const result = nitroFetch instanceof Function
               ? await Reflect.apply(nitroFetch, nitroApp, [next, ...rest])
               : await scoped(next, () => call(next))
