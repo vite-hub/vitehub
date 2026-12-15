@@ -7,7 +7,7 @@ import { migrate } from "drizzle-orm/libsql/migrator"
 import { describe, expect, it, vi } from "vitest"
 
 import type { GenericEndpointContext } from "better-auth"
-import { adoptGitHubEmail, bindGitHubInvitations, readConsoleAccount } from "../src/accounts.ts"
+import { adoptGitHubEmail, bindGitHubInvitations, readConsoleAccount, sessionTeam } from "../src/accounts.ts"
 import { createConsoleProjectStore } from "../src/projects.ts"
 
 function context(users: Record<string, { id: string, email: string }>) {
@@ -101,6 +101,34 @@ describe("readConsoleAccount", () => {
     `)
     return db
   }
+
+  it("opens the only other team and keeps empty Personal available for an explicit switch", async () => {
+    const db = await consoleDatabase()
+    const user = { id: "u1" }
+    const { context: ctx } = context({})
+    await db.run(sql`UPDATE organization SET name = 'Mine' WHERE id = 't1'`)
+    const account = await readConsoleAccount(db, user, "t2")
+    expect(account.hiddenPersonalTeamId).toBe("t1")
+    expect(await sessionTeam(user.id, ctx, db)).toBe("t2")
+    expect(account.teams.map(team => team.id)).toEqual(["t1", "t2"])
+    expect((await readConsoleAccount(db, user, "t1")).hiddenPersonalTeamId).toBeUndefined()
+
+    await createConsoleProjectStore(db, secret, "t1").registerSite({ createdBy: user.id, url: "https://docs.example.com" })
+    expect(await sessionTeam(user.id, ctx, db)).toBe("t1")
+    expect((await readConsoleAccount(db, user, "t2")).hiddenPersonalTeamId).toBeUndefined()
+  })
+
+  it("shows Personal again when the person joins a second team or leaves both", async () => {
+    const db = await consoleDatabase()
+    const { context: ctx } = context({})
+    expect((await readConsoleAccount(db, { id: "u1" }, "t2")).hiddenPersonalTeamId).toBe("t1")
+    await db.run(sql`INSERT INTO organization (id, name, slug, created_at) VALUES ('t3', 'Other', 'other', 3)`)
+    await db.run(sql`INSERT INTO member (id, organization_id, user_id, role, created_at) VALUES ('m4', 't3', 'u1', 'member', 4)`)
+    expect(await sessionTeam("u1", ctx, db)).toBe("t1")
+    expect((await readConsoleAccount(db, { id: "u1" }, "t2")).hiddenPersonalTeamId).toBeUndefined()
+    await db.run(sql`DELETE FROM member WHERE user_id = 'u1' AND organization_id != 't1'`)
+    expect(await sessionTeam("u1", ctx, db)).toBe("t1")
+  })
 
   it("answers the teams, the roles in the session's team, and its projects", async () => {
     const db = await consoleDatabase()
