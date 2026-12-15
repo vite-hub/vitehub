@@ -63,7 +63,7 @@ import { attachmentStringBytes, currentInputAttachments, isArrayBufferValue, isA
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 export { isArrayBufferValue, isBlobValue, isUint8ArrayValue } from "./messages.ts"
 import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget } from "./tool-runtime.ts"
-import { agentInvocationTraceIdContextKey, createAgentStreamEventTracer, traceAgentEvent, traceAgentInputAttachments } from "./trace.ts"
+import { agentInvocationTraceIdContextKey, createAgentStreamEventTracer, rememberProviderUsage, traceAgentEvent, traceAgentInputAttachments } from "./trace.ts"
 import { attachmentFetchFailure, inputAttachmentEntry, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
 import type { InputAttachmentOrigin, InputAttachmentsReport } from "./internal/input-attachments.ts"
 
@@ -2641,6 +2641,9 @@ async function* runProvider<
       }).map(event => event.type === "usage" && gateway?.keyLabel
         ? { ...event, usageRecord: { ...event.usageRecord, credentialSource: { label: gateway.keyLabel, source: "explicit" } } }
         : event)
+      if (!auxiliary) for (const event of normalized) {
+        if (event.type === "usage") rememberProviderUsage(context.context, event.usageRecord)
+      }
       const failure = normalized.find(event => event.type === "error" && !event.recoverable)
       if (failure?.type === "error") {
         state.caught = chatgptExpiry ? chatgptProviderError(JSON.stringify(current.value), isChatGPTGateway(options.gateway) ? options.gateway.connection : undefined) ?? agentDiagnostics.AGENT_R1023() : agentDiagnostics.AGENT_R0726({ message: failure.error })
