@@ -86,6 +86,18 @@ describe("blob operations", () => {
     expect(await file?.text()).toBe("replacement")
   })
 
+  it("keeps a concurrent upload when overwrite is false and the metadata is stale", async () => {
+    const pathname = "recent.txt"
+    const data = Buffer.from("original").toString("base64")
+    await run({ operation: "put", pathname, data })
+    const head = vi.spyOn(blob, "head").mockResolvedValueOnce(await blob.head("absent.txt"))
+    try {
+      expect(await run({ operation: "put", pathname, data: "bmV3", overwrite: false })).toMatchObject({ status: 409 })
+    }
+    finally { head.mockRestore() }
+    expect(await run({ operation: "get", pathname })).toMatchObject({ body: { data } })
+  })
+
   it("deletes even when metadata temporarily reports a missing blob", async () => {
     await run({ operation: "put", pathname: "recent.txt", data: Buffer.from("recent").toString("base64") })
     const missing = await blob.head("absent.txt")

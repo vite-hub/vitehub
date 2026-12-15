@@ -10,14 +10,13 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import * as v from "valibot"
 
-import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
+import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { createOperationRegistry, operationExpectedRootsHeader, projectRootHash, runOperation } from "@vite-hub/internal/operations"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { createContentCliContributor, runContentCli } from "../src/cli.ts"
-import { contentSessionsSchema } from "../src/database.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { contentSource, defineContent } from "../src/index.ts"
 import { contentOperations } from "../src/operations.ts"
@@ -862,10 +861,10 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect(help.code).toBe(0)
     expect(help.stdout).toContain("Usage: vitehub content publish [--collection <name>] [--id <id>...] [--message <text>] [--dry-run] [--yes] [--json] [--url <url>]")
     expect(help.stdout).toContain("With --url it calls a deployed app")
-    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, list, get, status, diff, share, revisions, edit, delete, rename, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check, infer, import\n")
+    expect((await run("nope")).stderr).toBe("Unknown content command: nope\nCommands: collections, schema, list, get, status, diff, share, revisions, edit, delete, rename, restore, publish, schedule, scheduled, unschedule, sitemap, previews, head, advance, pin, unpin, check, infer, import, export, load\n")
     const [namespace] = createContentCliContributor().namespaces
     expect(namespace?.name).toBe("content")
-    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "rename", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check", "infer", "import"])
+    expect(namespace?.features.map(feature => feature.name)).toEqual(["collections", "schema", "list", "get", "status", "diff", "share", "revisions", "edit", "delete", "rename", "restore", "publish", "schedule", "scheduled", "unschedule", "sitemap", "previews", "head", "advance", "pin", "unpin", "check", "infer", "import", "export", "load"])
   })
 })
 

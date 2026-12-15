@@ -73,19 +73,15 @@ useDocsSeo({
     <DocsBuiltWith v-if="workspace.layout === 'learn'" class="shrink-0 px-4 py-2" />
   </div>
 
-  <div v-else-if="isStandalone" class="mx-auto w-full max-w-3xl px-4 pb-24 pt-14 sm:px-6 sm:pt-20 lg:px-8 lg:pt-24" :data-path="page.path">
+  <div v-else-if="isStandalone" class="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8" :data-path="page.path">
     <UPageHeader
       :headline="page.eyebrow ?? undefined"
       :title="page.sourceTitle"
       :description="page.tagline ?? undefined"
-      :ui="withDocsTheme('pageHeader', {
-        root: 'border-b border-default px-0 pb-10 pt-0',
-        title: 'text-balance text-[38px] leading-[46px] sm:text-[46px] sm:leading-[54px]',
-        description: 'max-w-2xl text-pretty text-lg leading-8',
-      })"
+      class="!p-0"
     />
 
-    <UPageBody prose class="!max-w-none !px-0 !pb-0 pt-10">
+    <UPageBody prose class="docs-content !max-w-none !px-0 !pb-0 mt-6">
       <DocsMarkdown :document="response.document" />
       <DocsPageCredits v-if="response.credits" :credits="response.credits" class="not-prose mt-10" />
     </UPageBody>

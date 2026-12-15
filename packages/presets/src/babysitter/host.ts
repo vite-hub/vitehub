@@ -7,7 +7,7 @@ import type { AgentInput, AgentCallbackContext } from "@vite-hub/agent";
 import type { GitHubPullRequestFilter } from "@vite-hub/agent/channels";
 import { hasRuntimeType, isRuntimeRecord } from "../internal/runtime-type.ts";
 import { registerAgentProcessHostIntake, type AgentProcessHostContext, type AgentProcessHostInstance } from "@vite-hub/agent/process";
-import { createProcessAgentCapacity, createProcessAgentHost } from "@vite-hub/agent/process";
+import { createProcessAgentCapacity, createProcessAgentHost, readProcessIoPressure } from "@vite-hub/agent/process";
 import { createGitHubAppCredentials, createGitHubHost, type GitHubAppEnvironment, type GitHubHost } from "../github/index.ts";
 import { pullRequestThreadId } from "../github/pull-requests.ts";
 import { forgeErrorStatus, githubInstallationRouting } from "@vite-hub/forge";
@@ -20,6 +20,7 @@ import { createBabysitterRuntime } from "./server.ts";
 import { budgetParks } from "./inbox/store.ts";
 import { presetsErrorDiagnostics } from "../error-diagnostics.ts";
 import { babysitterRepositories } from "./repositories.ts";
+import { createWebhookIntake, createWebhookMonitor } from "./webhooks.ts";
 import { createWebhookRedelivery } from "./webhook-redelivery.ts";
 import { createBabysitterAdmission, resolveBabysitterAdmissionLimits, type BabysitterAdmissionOptions } from "./admission.ts";
 import { createPullRequestWorkspaces, type BabysitterWarmWorkspaces, type PullRequestWorkspaceStatus } from "./pr-workspaces.ts";
@@ -98,7 +99,7 @@ export async function sweepBabysitterWorkspaces(root = tmpdir(), startedAt = per
 /** Builds the GitHub host, process host, inbox, and reconciler for one discovered Babysitter Agent. */
 export async function createBabysitterProcessHost(context: AgentProcessHostContext): Promise<AgentProcessHostInstance> {
   // SAFETY: the Babysitter preset attaches this contribution only to its own configured definitions.
-const agent = context.agent as AgentInput & { options: { filter: GitHubPullRequestFilter; lifecycle?: import("../babysitter.ts").BabysitterLifecycleOptions; concurrency: number; driver?: string; admission: BabysitterAdmissionOptions; install?: import("../babysitter.ts").BabysitterInstall; capacity?: import("../babysitter.ts").BabysitterOptions["capacity"]; placement?: import("../babysitter.ts").BabysitterPlacement; warmWorkspaces?: boolean | BabysitterWarmWorkspaces } };
+const agent = context.agent as AgentInput & { options: { filter: GitHubPullRequestFilter; lifecycle?: import("../babysitter.ts").BabysitterLifecycleOptions; concurrency: number; driver?: string; admission: BabysitterAdmissionOptions; install?: import("../babysitter.ts").BabysitterInstall; capacity?: import("../babysitter.ts").BabysitterOptions["capacity"]; placement?: import("../babysitter.ts").BabysitterPlacement; webhookPressure?: boolean; warmWorkspaces?: boolean | BabysitterWarmWorkspaces } };
   const app = await readGitHubAppEnvironment({}, { webhookSecret: true });
   const credentials = createGitHubAppCredentials(app);
   const repositories = babysitterRepositories(agent.options.filter, signal => credentials.repositories(signal));
@@ -110,6 +111,7 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
     ...(agent.options.placement?.remoteActive ? { remoteActive: () => agent.options.placement?.remoteActive?.() ?? 0 } : {}),
     concurrency: agent.options.concurrency,
   };
+  const webhooks = createWebhookMonitor(agent.options.webhookPressure ? readProcessIoPressure : undefined);
   const hostSample = createProcessAgentCapacity(capacity).adaptive!;
   const host = await createProcessAgentHost({
     name: context.agentName,
@@ -160,6 +162,7 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
     error: host.error,
     wake: () => host.wake(),
     admission: signal => admission(undefined, signal),
+    localPaused: webhooks.localPaused,
     hostCapacity: async ({ active, signal }) => {
       try {
         return await hostSample.sample({ active, concurrency: capacity.concurrency, pending: 0,
@@ -202,17 +205,21 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
   let closing = false;
   return {
     start() {
-      registerAgentProcessHostIntake(context.agentName, async ({ deliveryId, event, payload }) => {
-        const enrolled = repositories.observe(event, payload);
-        if (enrolled) host.event("babysitter.repositories.changed", { event, repositories: repositories.known().length });
-        const result = await inbox.ingest(deliveryId, event, payload);
-        const mainRepair = await runtime?.observeMainRepair(event, payload).catch((error: unknown) => {
-          host.error("babysitter.main_repair.observe_failed", error);
-          return false;
-        });
-        if (result.updated.length || enrolled || mainRepair || event === "installation" || event === "installation_repositories") host.wake("webhook");
-        return Response.json(result, { status: 202 });
-      });
+      registerAgentProcessHostIntake(context.agentName, createWebhookIntake({
+        inbox, monitor: webhooks,
+        observe(event, payload) {
+          const enrolled = repositories.observe(event, payload);
+          if (enrolled) host.event("babysitter.repositories.changed", { event, repositories: repositories.known().length });
+          return enrolled;
+        },
+        async afterCommit(event, payload, result, enrolled) {
+          const mainRepair = await runtime?.observeMainRepair(event, payload).catch((error: unknown) => {
+            host.error("babysitter.main_repair.observe_failed", error);
+            return false;
+          });
+          if (result.updated.length || enrolled || mainRepair || event === "installation" || event === "installation_repositories") host.wake("webhook");
+        },
+      }));
       starting = Promise.resolve()
         .then(() => closing ? 0 : inbox.releaseLeases())
         .then(released => { if (released) host.event("babysitter.leases.released", { released }) },
@@ -270,6 +277,7 @@ const agent = context.agent as AgentInput & { options: { filter: GitHubPullReque
         status: health?.status === "healthy" && !prerequisites?.pause && !schedulerDiagnostics.length && !unavailable.length ? "healthy" : "degraded",
         diagnostics: [...health?.diagnostics ?? [], ...prerequisites?.diagnostics ?? [], ...schedulerDiagnostics, ...readDiagnostics],
         scheduler,
+        webhooks: webhooks.health(),
         release: agent.version,
         framework: { buildRevision },
         concurrency: agent.options.concurrency,

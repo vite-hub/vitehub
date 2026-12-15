@@ -9,6 +9,7 @@ import { withDeclaredAgentWorkspace } from "@vite-hub/agent/server/internal"
 import { babysitter } from "../src/babysitter.ts"
 import { usesProcessHostPreset } from "../../agent/src/discovery.ts"
 import { createAgentProcessHosts } from "../../agent/src/runtime/process.ts"
+import { createChannelWebhookRouteHandler } from "../../agent/src/server/routes.ts"
 import { createLibsqlAgentState } from "../../agent/src/state/sqlite.ts"
 import { githubForge } from "./fixtures/github-forge.ts"
 
@@ -116,6 +117,19 @@ describe("Babysitter webhook intake", () => {
     const invocation = await resolveAgentTriggerInvocation(agent, { ...runtime, request: request("webhook-secret") }, "github.delivery", input)
     expect("response" in invocation && invocation.response.status).toBe(202)
     expect(intake).toHaveBeenCalledWith({ deliveryId: "delivery-1", event: "pull_request", payload: JSON.parse(payload) })
+  })
+
+  it("carries a local monotonic route mark through signature verification", async () => {
+    vi.stubEnv("VITEHUB_GITHUB_WEBHOOK_SECRET", "webhook-secret")
+    const intake = vi.fn(async () => Response.json({ accepted: true }, { status: 202 }))
+    registerAgentProcessHostIntake("babysitter", intake)
+    const handler = createChannelWebhookRouteHandler(agent as never)
+    const state = createLibsqlAgentState({ url: ":memory:" })
+    try {
+      const response = await handler(request("webhook-secret"), "github", { agentName: "babysitter", webhookState: state })
+      expect(response.status).toBe(202)
+      expect(intake).toHaveBeenCalledWith(expect.objectContaining({ routeStartedAt: expect.any(Number) }))
+    } finally { await state.disconnect() }
   })
 
   it("rejects a wrong signature and fails closed without a webhook secret", async () => {

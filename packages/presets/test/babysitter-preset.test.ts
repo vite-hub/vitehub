@@ -107,7 +107,7 @@ afterEach(async () => {
 
 const testHostLogin = "repair-bot";
 
-async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; title?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; stack?: unknown; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
+async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; title?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; stack?: unknown; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; localPaused?: () => boolean; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
   const number = preset.number ?? 12;
   const others = new Map<number, string>();
   const root = await mkdtemp(join(tmpdir(), "vitehub-babysitter-preset-"));
@@ -390,6 +390,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     concurrency: preset.concurrency ?? 1,
     activityAuthors: preset.activityBarrier || preset.verifyHostIdentity ? [testHostLogin] : ["vitehub-agent"],
     admission: preset.admission,
+    localPaused: preset.localPaused,
     error: errors,
     event: events,
     ...(preset.postPushGraceMs === undefined ? {} : { postPushGraceMs: preset.postPushGraceMs }),
@@ -2561,7 +2562,7 @@ describe("Babysitter preset runtime", () => {
       await f.reconcile();
       expect(JSON.stringify(f.operationResults[0])).toContain("evidence changed");
       expect(f.events).toHaveBeenCalledWith("babysitter.pass.evidence_changed", expect.objectContaining({ head_sha: f.pr().head.sha, changes: ["reviews:602"] }));
-      expect(f.events).toHaveBeenCalledWith("babysitter.owner.cancelled", expect.objectContaining({ cause: "Pull request evidence changed.", evidence_changes: ["reviews:602"] }));
+      expect(f.events).toHaveBeenCalledWith("babysitter.owner.cancelled", expect.objectContaining({ cause: "Pull request evidence changed.", evidence_changes: ["reviews:602"], repair_pushed: false }));
       const current = (await f.runtime.inbox.get("acme/app", 12))!;
       expect(current.status).toBe("ready");
       expect(current.lastResult).toBe("Pass interrupted; current webhook state retained.");
@@ -2569,6 +2570,33 @@ describe("Babysitter preset runtime", () => {
       cancellation.mockRestore();
       await f.runtime.inbox.close();
     }
+  });
+
+  it("reports a new review after a verified push without losing the pushed head", async () => {
+    const f = await fixture(false, false, { expectedOperationErrorAt: 0 });
+    f.choose("pushRepair");
+    const push = f.push.getMockImplementation()!;
+    f.push.mockImplementation(async (target, options) => {
+      const head = await push(target, options);
+      await f.runtime.inbox.ingest("push-review", "pull_request_review", {
+        repository: { full_name: "acme/app" }, action: "submitted", pull_request: f.pr(),
+        review: { id: 604, body: "One more finding.", user: { login: "reviewer", type: "User" }, state: "COMMENTED", commit_id: head },
+      });
+      await options?.afterPush?.(head);
+      return head;
+    });
+    try {
+      await f.reconcile();
+      expect(f.events).toHaveBeenCalledWith("babysitter.owner.cancelled", expect.objectContaining({
+        repair_pushed: true, pushed_head: f.pr().head.sha, evidence_changes: expect.arrayContaining(["reviews:604"]),
+      }));
+      expect(f.push).toHaveBeenCalledOnce();
+      const current = (await f.runtime.inbox.get("acme/app", 12))!;
+      expect(current.status).toBe("waiting");
+      expect(current.lastRepair?.head).toBe(f.pr().head.sha);
+      expect(current.reviews["604"]).toBeDefined();
+      expect(current.generation).toBeGreaterThan(current.handled);
+    } finally { await f.runtime.inbox.close(); }
   });
 
   it.each([
@@ -4888,6 +4916,7 @@ describe("Babysitter preset runtime", () => {
     expect(state.handled).toBe(state.generation);
     expect(state.attempts).toBe(0);
     expect(state.wait?.headSha).toBe("b".repeat(40));
+    expect(f.events).toHaveBeenCalledWith("babysitter.owner.finished", expect.objectContaining({ outcome: "waiting", pushed_head: f.pr().head.sha }));
     await f.runtime.inbox.ingest("head-pushed", "pull_request", {
       repository: { full_name: "acme/app" },
       action: "synchronize",
@@ -5404,6 +5433,128 @@ describe("Babysitter preset runtime", () => {
       expect(f.push).toHaveBeenCalledOnce();
       expect(remoteMutated).toBe(false);
     } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("keeps direct merges available under webhook pressure with no remote slots", async () => {
+    const place = vi.fn(() => ({ release() {} }));
+    const f = await fixture(false, false, { merge: "direct", localPaused: () => true, placement: { place, admitted: () => 0 } });
+    try {
+      await f.reconcile();
+      expect(merged(f)).toBe(true);
+      expect(place).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("defers local work under webhook pressure without consuming a pass and resumes after relief", async () => {
+    let paused = true;
+    const f = await fixture(false, false, { localPaused: () => paused });
+    const install = vi.spyOn(githubInstalls, "installGitHubPullRequestWorkspace").mockResolvedValue(undefined);
+    try {
+      await f.reconcile();
+      expect(f.passes).toHaveLength(0);
+      expect(install).not.toHaveBeenCalled();
+      const pr = await f.runtime.inbox.get("acme/app", 12);
+      expect(pr).toMatchObject({ status: "ready", lease: null });
+      expect(pr?.dailyPassBudget?.passes ?? []).toEqual([]);
+      paused = false;
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      expect(install).toHaveBeenCalledOnce();
+    } finally { install.mockRestore(); await f.runtime.inbox.close(); }
+  });
+
+  it("rechecks webhook pressure during checkout and releases a local placement without installing", async () => {
+    let paused = false;
+    const release = vi.fn();
+    const f = await fixture(false, false, { localPaused: () => paused, placement: { place: () => ({ release }) } });
+    const install = vi.spyOn(githubInstalls, "installGitHubPullRequestWorkspace").mockResolvedValue(undefined);
+    f.onCheckout(() => { paused = true; });
+    try {
+      await f.reconcile();
+      expect(release).toHaveBeenCalledOnce();
+      expect(f.passes).toHaveLength(0);
+      expect(install).not.toHaveBeenCalled();
+      expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ status: "waiting", lease: null, wait: { reasonCode: "placement-capacity" } });
+    } finally { install.mockRestore(); await f.runtime.inbox.close(); }
+  });
+
+  it("returns the reserved pass when webhook pressure starts while reporting the first local dispatch", async () => {
+    let paused = false;
+    const f = await fixture(false, false, {
+      verifyHostIdentity: true, localPaused: () => paused, options: { status: { comment: false, checkRun: true } },
+    });
+    const reportRunning = f.runtime.inbox.reportRunning.bind(f.runtime.inbox);
+    const report = vi.spyOn(f.runtime.inbox, "reportRunning").mockImplementationOnce(async claim => {
+      await reportRunning(claim);
+      paused = true;
+    });
+    try {
+      await f.reconcile();
+      expect(report).toHaveBeenCalledOnce();
+      expect(openSession).not.toHaveBeenCalled();
+      const pr = await f.runtime.inbox.get("acme/app", 12);
+      expect(pr).toMatchObject({ status: "waiting", lease: null, wait: { reasonCode: "placement-capacity" } });
+      expect(pr?.dailyPassBudget?.passes).toEqual([]);
+      expect(pr?.progressBudget?.count ?? 0).toBe(0);
+      expect(f.events).toHaveBeenCalledWith("babysitter.daily_pass_budget.released", expect.anything());
+    } finally { report.mockRestore(); await f.runtime.inbox.close(); }
+  });
+
+  it("returns the reserved pass when webhook pressure starts in the first local install queue", async () => {
+    let paused = false;
+    const f = await fixture(false, false, { localPaused: () => paused, options: { install: { concurrency: 1 } } });
+    const install = vi.spyOn(githubInstalls, "installGitHubPullRequestWorkspace").mockImplementationOnce(async (_cwd, signal, _run, options) => {
+      const slots = options!.slots!;
+      const release = await slots.acquire(signal);
+      const queued = slots.acquire(signal);
+      paused = true;
+      release();
+      const free = await queued;
+      free();
+    });
+    try {
+      await f.reconcile();
+      expect(install).toHaveBeenCalledOnce();
+      expect(openSession).not.toHaveBeenCalled();
+      const pr = await f.runtime.inbox.get("acme/app", 12);
+      expect(pr).toMatchObject({ status: "waiting", lease: null, wait: { reasonCode: "placement-capacity" } });
+      expect(pr?.dailyPassBudget?.passes).toEqual([]);
+      expect(pr?.progressBudget?.count ?? 0).toBe(0);
+    } finally { install.mockRestore(); await f.runtime.inbox.close(); }
+  });
+
+  it("keeps the original pass budget entry when webhook pressure starts during a provider retry", async () => {
+    let paused = false;
+    const f = await fixture(false, false, { localPaused: () => paused, providerRetryDelayMs: 1 });
+    const provider = openSession.getMockImplementation()!;
+    openSession.mockImplementationOnce(async (...args: unknown[]) => {
+      const session = await provider(...args);
+      paused = true;
+      return { ...session, start: async () => quotaTurn("429 Too Many Requests") };
+    });
+    try {
+      await f.reconcile();
+      expect(openSession).toHaveBeenCalledTimes(2);
+      expect(f.passes).toHaveLength(1);
+      expect((await f.runtime.inbox.get("acme/app", 12))?.dailyPassBudget?.passes).toHaveLength(1);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("sends new passes to healthy remote capacity under webhook pressure", async () => {
+    const release = vi.fn();
+    const place = vi.fn(() => ({ sandbox: { runtime: "trusted-host" as const, requires: ["sh"] }, release }));
+    const admitted = vi.fn(() => 1);
+    const f = await fixture(false, false, { localPaused: () => true, placement: { place, admitted } });
+    const install = vi.spyOn(githubInstalls, "installGitHubPullRequestWorkspace").mockResolvedValue(undefined);
+    try {
+      await f.reconcile();
+      expect(admitted).toHaveBeenCalledWith(expect.any(AbortSignal), true);
+      expect(place).toHaveBeenCalledWith({ repository: "acme/app", number: 12, localPaused: true });
+      expect(f.passes).toHaveLength(1);
+      expect(install).not.toHaveBeenCalled();
+      expect(release).toHaveBeenCalledOnce();
+    } finally { install.mockRestore(); await f.runtime.inbox.close(); }
   });
 
   it("places a pass in a Sandbox before any host install and releases the placement", async () => {
