@@ -309,8 +309,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="flex min-h-0 min-w-0 flex-col bg-default" aria-label="Page preview">
-    <div class="flex h-11 shrink-0 items-center gap-1.5 border-b border-default px-2 sm:px-3">
+  <section class="@container flex min-h-0 min-w-0 flex-col bg-default" aria-label="Page preview">
+    <div class="flex h-11 shrink-0 items-center gap-1.5 border-b border-default px-2 sm:px-3 @max-lg:h-auto @max-lg:flex-wrap @max-lg:gap-y-0 @max-lg:pt-1.5">
       <Button v-if="overlay" data-variant="ghost" data-size="sm" @click="emit('close')"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">Editor</span></Button>
       <ConsoleTooltip text="Reload">
         <Button aria-label="Reload the preview" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="render"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-rotate-cw" data-slot="leadingIcon" /></Button>
@@ -327,13 +327,15 @@ onBeforeUnmount(() => {
         />
       </div>
       <!-- The tabs rest on the bar's bottom border, so the tab line and the border are one line. -->
-      <ConsoleTabs v-model="viewTab" :items="viewItems" class="self-end" aria-label="Preview" />
-      <ConsoleTabs v-model="viewportTab" :items="viewportItems" class="self-end max-sm:hidden" aria-label="Viewport">
-        <template #leading="{ item }">
-          <Icon :name="item.icon" class="size-4" aria-hidden="true" />
-          <span class="sr-only">{{ item.name }}</span>
-        </template>
-      </ConsoleTabs>
+      <div class="flex self-end gap-1.5 @max-lg:order-last @max-lg:basis-full @max-lg:justify-center">
+        <ConsoleTabs v-model="viewTab" :items="viewItems" class="self-end" aria-label="Preview" />
+        <ConsoleTabs v-model="viewportTab" :items="viewportItems" class="self-end max-sm:hidden" aria-label="Viewport">
+          <template #leading="{ item }">
+            <Icon :name="item.icon" class="size-4" aria-hidden="true" />
+            <span class="sr-only">{{ item.name }}</span>
+          </template>
+        </ConsoleTabs>
+      </div>
       <ConsoleTooltip text="Open in a new tab">
         <Button aria-label="Open the preview in a new tab" data-variant="ghost" data-size="sm" data-square @click="openInTab"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></Button>
       </ConsoleTooltip>

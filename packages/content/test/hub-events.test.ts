@@ -51,6 +51,33 @@ async function setup() {
   return content
 }
 
+it("notifies only the changed ref, once per revision, until the listener stops", async () => {
+  const content = await setup()
+  const posts = content.collection("posts")
+  const drafts: string[] = []
+  const published: string[] = []
+  const stop = content.onChange("draft", id => drafts.push(id))
+  content.onChange("published", id => published.push(id))
+  const input = { data: { title: "First" }, body: "First.\n" }
+  const first = await posts.save("first", input)
+  await posts.save("first", input)
+  expect(drafts).toEqual([first.revision])
+  expect(published).toEqual([])
+  await expect(content.publish({ ifHead: "0".repeat(64) })).rejects.toThrow()
+  expect(published).toEqual([])
+  const live = await content.publish()
+  await content.publish()
+  expect(published).toEqual([live.revision!.id])
+  await posts.remove("first")
+  expect(drafts).toEqual([first.revision, await content.head("draft")])
+  expect(published).toHaveLength(1)
+  stop()
+  await posts.save("second", input)
+  expect(drafts).toHaveLength(2)
+  await content.publish()
+  expect(published).toEqual([live.revision!.id, await content.head("published")])
+})
+
 it("emits content.publish once for each published document and nothing for a draft or an empty publish", async () => {
   const content = await setup()
   await content.collection("posts").save("first", { data: { title: "Private title" }, body: "Secret draft.\n" })

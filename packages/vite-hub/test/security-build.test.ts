@@ -91,7 +91,7 @@ function chunks(text: string): ReadableStream<Uint8Array> {
 describe("security in a built Node server", () => {
   it("adds the headers to routes, errors, and static files, and caps request bodies", async () => {
     const root = await build({ host: "node", poweredBy: false, sameOriginWrites: true, security: { headers: { "X-Frame-Options": "SAMEORIGIN", "X-Robots-Tag": "noindex" }, maxBodySize: "1kb" } })
-    const server = await startBuiltServer(root, {})
+    const server = await startBuiltServer(root, {}, { port: 0 })
     try {
       const page = await server.fetch("/api/page")
       expect(Object.fromEntries([...page.headers].filter(([name]) => name !== "content-type" && name !== "content-length" && name !== "date" && name !== "connection" && name !== "keep-alive"))).toEqual({

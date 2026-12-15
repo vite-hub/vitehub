@@ -689,7 +689,7 @@ async function writeContentArtifact(
     `export default defineContentPreviewPlugin(() => import(${contentModule}).then(module => module.default))`,
     "",
   ].join("\n"))
-  handlers.push({ handler: preview, plugin: true })
+  handlers.push({ handler: preview, plugin: true, position: "start" })
   if (features.sqlite) {
     await writeFileIfChanged(sqlite, [
       `import { sqlite } from ${JSON.stringify(`${options.contentImportBase ?? "@vite-hub/content"}/sqlite`)}`,
