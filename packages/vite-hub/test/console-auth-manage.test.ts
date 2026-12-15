@@ -4,22 +4,21 @@ import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts
 import { fixture } from "../../auth/test/fixtures/console.ts";
 import { consoleEventsFixture } from "../../auth/test/fixtures/console-events.ts";
 import { authConsoleActionOperations, authConsoleReadOperations } from "../src/console/runtime/auth-operations.ts";
-import { canAppointFirstAdmin } from "../src/auth/server.ts";
+import { canAppointFirstAdmin } from "../../auth/src/server.ts";
 import { installConsoleAccess } from "../src/console/runtime/server/access.ts";
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts";
+import { memoryProjectStorage } from "../src/console/runtime/client/projects.ts";
+import { startConsoleProjects } from "../src/console/runtime/client/project-session.ts";
 import { changeAuthConsole, readAuthConsole } from "../src/console/runtime/client/auth-management.ts";
 import { installViteHubConsoleOperations } from "./support/console-operations.ts";
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts";
 import { operationRpcBody, operationRpcFetch, operationRpcRequest, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
 
 const state = vi.hoisted(() => ({ inspect: undefined as unknown, signed: undefined as ((host: AuthConsoleHostOptions) => unknown) | undefined }));
-vi.mock("@vite-hub/auth/server", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@vite-hub/auth/server")>()),
+vi.mock("@vite-hub/auth/server", () => import("../../auth/src/server.ts"));
+vi.mock("../../auth/src/internal/server.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../auth/src/internal/server.ts")>()),
   getAuthConsoleForRequest: (_request: Request, _event: unknown, host: AuthConsoleHostOptions) => state.signed?.(host) ?? state.inspect,
-}));
-vi.mock("../src/console/runtime/client/project-session.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../src/console/runtime/client/project-session.ts")>()),
-  useConsoleProjects: () => ({ current: { value: { id: "p 1", url: "https://app.example.com" } } }),
 }));
 afterEach(() => {
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.console.access"));
@@ -263,6 +262,14 @@ describe("Auth Console operations", () => {
 });
 
 describe("Auth Console client", () => {
+  beforeEach(() => {
+    const projects = startConsoleProjects({
+      base: "", home: "/", mode: "account", navigate: vi.fn(),
+      pageOrigin: "https://console.example.com", storage: memoryProjectStorage(),
+    });
+    projects.current.value = { id: "p 1", url: "https://app.example.com" };
+  });
+
   it("reads and changes Auth through operations, and opens impersonation through the Console in a new tab", async () => {
     const sent: Array<{ body: unknown; path: string }> = [];
     vi.stubGlobal("fetch", operationRpcFetch(async (input: string, init?: RequestInit) => {

@@ -277,10 +277,10 @@ function adminClaimAccess(plugins: BetterAuthOptions["plugins"]): string[] {
   return typeof role === "string" ? [`${adminClaimVariable} gives the ${role} role to the first signed-in user who enters its code.`] : [];
 }
 
-export function createAuthConsole(
+export function createAuthConsole<Options extends BetterAuthOptions>(
   auth: {
     api: object;
-    $context: Promise<AuthContext>;
+    $context: Promise<AuthContext<Options>>;
   },
   policy: AuthConsoleOptions = {},
   events?: AuthEventStore,

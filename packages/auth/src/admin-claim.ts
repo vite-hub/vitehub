@@ -9,7 +9,7 @@ import { authCloudflareEnv } from "./request.ts"
 import { getAuthRuntimeState } from "./runtime-state.ts"
 
 import type { ViteHubContext } from "@vite-hub/runtime"
-import type { AuthContext, BetterAuthPlugin } from "better-auth"
+import type { AuthContext, BetterAuthOptions, BetterAuthPlugin, DBAdapter } from "better-auth"
 
 /** The id of the Better Auth plugin that turns a claim code into the admin role. */
 export const adminClaimPluginId = "vitehub-admin-claim"
@@ -30,8 +30,9 @@ function claimIdentifier(hash: string): string {
   return `vitehub-admin-claim:${hash}`
 }
 
-function claimStorage(context: AuthContext): AuthContext["internalAdapter"] {
-  return createInternalAdapter(context.adapter, {
+function claimStorage<Options extends BetterAuthOptions>(context: AuthContext<Options>): AuthContext["internalAdapter"] {
+  // SAFETY: Better Auth accepts only the base adapter type here. Verification storage never calls the app-specific schema builder.
+  return createInternalAdapter(context.adapter as DBAdapter, {
     options: { ...context.options, secondaryStorage: undefined },
     logger: context.logger,
     generateId: context.generateId,
@@ -43,12 +44,12 @@ async function claimUsed(storage: AuthContext["internalAdapter"], hash: string):
   return Boolean(await storage.findVerificationValue(claimIdentifier(hash)))
 }
 
-export function adminClaimUsed(context: AuthContext, key: string): Promise<boolean> {
+export function adminClaimUsed<Options extends BetterAuthOptions>(context: AuthContext<Options>, key: string): Promise<boolean> {
   return claimUsed(claimStorage(context), key)
 }
 
 /** Reserve one grant in the Auth database, including when sessions use secondary storage. */
-export async function claimAdminOnce(context: AuthContext, hash: string, userId: string, grant: AdminRoleGrant, receipt?: string): Promise<boolean> {
+export async function claimAdminOnce<Options extends BetterAuthOptions>(context: AuthContext<Options>, hash: string, userId: string, grant: AdminRoleGrant, receipt?: string): Promise<boolean> {
   const storage = claimStorage(context)
   const use = async () => {
     if (await claimUsed(storage, hash)) return false
