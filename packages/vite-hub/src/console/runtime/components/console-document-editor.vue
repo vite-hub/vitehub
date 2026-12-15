@@ -5,7 +5,7 @@ import { Button } from "@ui-sdk/vue/button";
 import { DateInput, DateInputSegment } from "@ui-sdk/vue/date-input";
 import { TimeInput, TimeInputSegment } from "@ui-sdk/vue/time-input";
 import { useElementSize, useMediaQuery } from "@vueuse/core";
-import { computed, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
+import { computed, defineAsyncComponent, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
 import { AvatarStack, ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel, CopyButton, Status, StatusIndicator, StatusLabel, useCopy } from "@vite-hub/ui";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import {
@@ -46,9 +46,8 @@ import {
   groupConsoleFieldIssues,
   humanizeConsoleFieldIssues,
 } from "../client/schema-form";
-import { splitConsoleFrontmatter } from "../client/editor";
 import { consoleLiveBodyMatches, useConsoleLiveDocument } from "../client/live";
-import { consoleMarkdownFieldsKey, type ConsoleMarkdownFieldEditor } from "../client/markdown-fields";
+import { consoleMarkdownFieldsKey, splitConsoleFrontmatter, type ConsoleMarkdownFieldEditor } from "../client/markdown-fields";
 import { contentDraftShareUrl } from "@vite-hub/content/client";
 import { isRemoteProject, projectAppUrl, resolveProjectUrl } from "../client/project";
 import { consoleLiveDefinition, consoleLiveLabel, consoleLiveUnavailable, consoleTabSession, useConsoleDocumentPresence } from "../client/presence";
@@ -58,7 +57,7 @@ import ConsoleDocumentDiff from "./console-document-diff.vue";
 import ConsoleDocumentHistory from "./console-document-history.vue";
 import ConsoleDocumentPreview from "./console-document-preview.vue";
 import ConsoleSchemaForm from "./console-schema-form.vue";
-import ConsoleMarkdownEditor from "./console-markdown-editor.vue";
+import type ConsoleMarkdownEditorComponent from "./console-markdown-editor.vue";
 import ConsoleLoading from "./console-loading.vue";
 import ConsoleState from "./console-state.vue";
 import ConsolePropertyRow from "./console-property-row.vue";
@@ -85,6 +84,8 @@ import ConsoleTextarea from "./console-textarea.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleAlert from "./console-alert.vue";
 import ConsoleTabs from "./console-tabs.vue";
+
+const ConsoleMarkdownEditor = defineAsyncComponent(() => import("./console-markdown-editor.vue").then(module => module.default));
 
 const props = defineProps<{
   changes: number;
@@ -167,7 +168,7 @@ const siteConflictLoading = ref(false);
 const siteConflictError = ref<string>();
 const siteConflictShared = ref<ConsoleDocument>();
 const resolvingSite = ref(false);
-const bodyEditor = ref<InstanceType<typeof ConsoleMarkdownEditor>>();
+const bodyEditor = ref<InstanceType<typeof ConsoleMarkdownEditorComponent>>();
 const markdownFields = new Set<ConsoleMarkdownFieldEditor>();
 provide(consoleMarkdownFieldsKey, markdownFields);
 const titleInput = ref<HTMLTextAreaElement>();
