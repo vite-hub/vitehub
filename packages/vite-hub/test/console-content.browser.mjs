@@ -126,7 +126,9 @@ async function fixture(page, collectionDefinitions = collections) {
       } else if (action === "get") {
         controls.reads.push(query);
         value = document && controls.usedIn[document.id] ? { ...document, usedIn: controls.usedIn[document.id] } : (document ?? null);
-      } else if (action === "raw")
+      } else if (action === "preview")
+        value = { token: "preview", parameter: "vitehub-content-preview", expiresAt: new Date(Date.now() + 120_000).toISOString() };
+      else if (action === "raw")
         value = document
           ? { ...document, text: `---\ntitle: ${document.data.title}\n---\n\n${document.body}` }
           : null;
@@ -522,6 +524,33 @@ test(
     }
   },
 );
+
+test("Publishing stays reachable beside the document preview", { timeout: 120_000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    const controls = await fixture(page);
+    Object.assign(controls.documents[0], { state: "changed", url: "/weather" });
+    await page.route(url => url.pathname === "/weather", route => route.fulfill({ contentType: "text/html", body: "<h1>Weather</h1>" }));
+    await page.goto(`${origin}/_vitehub/content/en/weather?preview`);
+    const splitter = page.getByRole("separator", { name: "Resize the preview" });
+    await splitter.waitFor();
+    const preview = page.getByRole("region", { name: "Page preview" });
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await preview.getByRole("button", { name: "Editor" }).waitFor({ timeout: 5000 });
+    await page.setViewportSize({ width: 390, height: 800 });
+    const badge = await preview.getByRole("status").boundingBox();
+    const tabs = await preview.getByRole("tablist", { name: "Preview" }).boundingBox();
+    assert.ok(badge.y + badge.height <= tabs.y, "Preview status stays above the tabs on a phone");
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await splitter.waitFor();
+    await page.getByRole("button", { name: "Publish", exact: true }).click();
+    await page.waitForFunction(() => !document.querySelector(".vitehub-console__pills")?.textContent.includes("changed"));
+    assert.equal(controls.publishes.length, 1);
+  } finally {
+    await browser.close();
+  }
+});
 
 test("Schedule publishing draws the date and time as outlined fields", { timeout: 120_000 }, async () => {
   const browser = await chromium.launch({ headless: true });

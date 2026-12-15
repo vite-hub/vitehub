@@ -77,6 +77,10 @@ export type ConsoleCaller =
   | { via: "console", user: ConsoleCallerUser, team?: { id: string, role?: string }, surface?: "mcp" | "cli", confirmed?: true, readOnly?: true, sections?: readonly string[] }
   | { via: "cli" }
 
+export function isVerifiedConsoleOwner(role: string | undefined, emailVerified: unknown): boolean {
+  return emailVerified === true && Boolean(role?.split(",").includes("owner"))
+}
+
 /** A private key and the name that the app knows its public key by. */
 export interface ConsoleSigningKey {
   /** The `<NAME>` of `VITEHUB_CONSOLE_KEY_<NAME>`, such as `CONSOLE_3F9A12BC` or `CI`. */

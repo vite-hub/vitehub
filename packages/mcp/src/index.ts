@@ -171,6 +171,12 @@ export function defineMcpTool<TInput extends McpToolInput | undefined = undefine
 }
 
 const feedbackTypes = ["missing_capability", "issue", "praise", "other"] as const
+const feedbackGuidance = "Report each distinct problem once, even after a workaround. Omit secrets, personal information, and customer data. If reporting fails, continue the task without retrying or reporting that failure."
+
+/** Add this text to `mcp.instructions` to ask agents for feedback when they connect. Pass the tool name if you renamed the file. */
+export function mcpFeedbackInstructions(toolName = "report_limitation") {
+  return `If ${toolName} is listed, call it for missing capabilities, slow or failed tool calls, misleading results, or unnecessary workarounds on this server. ${feedbackGuidance}`
+}
 
 /** Feedback from an MCP client about the app's tools. */
 export type McpFeedbackReport = {
@@ -194,7 +200,7 @@ export function defineMcpFeedbackTool({ handler, description, annotations, ...op
   const text = (max: number) => v.pipe(v.string(), v.maxLength(max), v.regex(/\S/, "Enter non-blank text."))
   return defineMcpTool({
     ...options,
-    description: description ?? "Send feedback to the developers. Report each limitation once, even after a workaround. Use missing_capability for a missing tool, filter, or data. Use issue for a slow or failing tool or a misleading result. Describe what you needed and what happened. Omit secrets, personal information, and customer data.",
+    description: description ?? `Send feedback to the developers. Use missing_capability for a missing tool, filter, or data. Use issue for a slow or failing tool or a misleading result. Describe what you needed and what happened. ${feedbackGuidance}`,
     annotations: { readOnlyHint: false, destructiveHint: false, ...annotations },
     input: toStandardJsonSchema(v.strictObject({
       feedback_type: v.picklist(feedbackTypes),

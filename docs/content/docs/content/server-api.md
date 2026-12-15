@@ -364,6 +364,36 @@ export async function publishReviewed() {
 
 If any draft digest differs, `publish({ expect })` publishes nothing and throws `WORKSPACE_CONFLICT`. `details` is `{ ref: 'draft', documents }`, with one `{ collection, id, expected, actual }` per mismatch, where `actual` is the current digest or `null` if deleted. Review them and publish with the new digests. A draft that matches `published` is skipped. A concurrent publish of other documents retries and checks `expect` again. Add `ifHead` to reject any other publish.
 
+### Refresh an open page
+
+With the default Blob + Database store, editors can save drafts and publish without Git or a rebuild. A page that reads Content at request time sees the change on the next request. To update a page that is already open, mount this route in a server that supports streaming.
+
+```ts [server/api/changes.get.ts]
+import { defineContentChangesHandler } from 'vite-hub/content'
+import content from '../content'
+
+export default defineContentChangesHandler(content)
+```
+
+Open an `EventSource` in the browser. Refresh the data your page renders when the server sends `refresh`. This Nuxt page uses the `posts` key for `useAsyncData`.
+
+```ts [app/pages/posts.vue] fragment
+let changes: EventSource | undefined
+onMounted(() => {
+  changes = new EventSource('/api/changes')
+  changes.onmessage = () => refreshNuxtData('posts')
+})
+onBeforeUnmount(() => changes?.close())
+```
+
+The stream sends a refresh notice when it opens and when the current view changes. A slow client can receive one notice for several changes. A normal request follows publishes. A [preview cookie](/docs/content/preview) follows draft saves, renames, restores and deletions. A query parameter cannot select drafts. A failed save, an unchanged document or a pending pull request sends no message. The stream carries no document data.
+
+The route uses the same read policy and `user` option as `defineContentHandler()`. It returns 404 with `route: false` or without editable collections. Each connection closes after one minute. The browser reconnects, so the server checks access again and the page catches up on missed changes.
+
+For your own transport, call `const stop = content.onChange('published', listener)` on the server. Call `stop()` when the listener is no longer needed. Use `'draft'` only for authorized previews. The listener receives the new revision ID once per change, even when a publish includes several documents.
+
+Both APIs notify listeners in the same Content runtime. With multiple instances or changes from outside the runtime, use `content.head('published')` to check for a new revision or relay changes through a shared service. A prerendered page still needs a runtime data fetch to replace its static copy.
+
 ### Revisions
 
 ```ts [server/utils/restore-post.ts]

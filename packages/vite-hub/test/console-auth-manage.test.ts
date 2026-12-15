@@ -4,21 +4,21 @@ import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts
 import { fixture } from "../../auth/test/fixtures/console.ts";
 import { consoleEventsFixture } from "../../auth/test/fixtures/console-events.ts";
 import { authConsoleActionOperations, authConsoleReadOperations } from "../src/console/runtime/auth-operations.ts";
+import { canAppointFirstAdmin } from "../../auth/src/server.ts";
 import { installConsoleAccess } from "../src/console/runtime/server/access.ts";
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts";
+import { memoryProjectStorage } from "../src/console/runtime/client/projects.ts";
+import { startConsoleProjects } from "../src/console/runtime/client/project-session.ts";
 import { changeAuthConsole, readAuthConsole } from "../src/console/runtime/client/auth-management.ts";
 import { installViteHubConsoleOperations } from "./support/console-operations.ts";
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts";
 import { operationRpcBody, operationRpcFetch, operationRpcRequest, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
 
 const state = vi.hoisted(() => ({ inspect: undefined as unknown, signed: undefined as ((host: AuthConsoleHostOptions) => unknown) | undefined }));
-vi.mock("@vite-hub/auth/server", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@vite-hub/auth/server")>()),
+vi.mock("@vite-hub/auth/server", () => import("../../auth/src/server.ts"));
+vi.mock("../../auth/src/internal/server.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../auth/src/internal/server.ts")>()),
   getAuthConsoleForRequest: (_request: Request, _event: unknown, host: AuthConsoleHostOptions) => state.signed?.(host) ?? state.inspect,
-}));
-vi.mock("../src/console/runtime/client/project-session.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../src/console/runtime/client/project-session.ts")>()),
-  useConsoleProjects: () => ({ current: { value: { id: "p 1", url: "https://app.example.com" } } }),
 }));
 afterEach(() => {
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.console.access"));
@@ -58,6 +58,74 @@ beforeEach(async () => {
 });
 
 describe("Auth Console operations", () => {
+  it("lets a verified Console owner appoint the first admin once and records the app actor", async () => {
+    const app = await consoleEventsFixture({ operatorRole: "user" });
+    try {
+      const link = await consoleTestKey("FIRST");
+      for (const [key, value] of Object.entries(link.env)) vi.stubEnv(key, value);
+      installConsoleSections("auth-first", ["auth"]);
+      installConsoleAccess({ mode: "token" });
+      state.signed = host => createAuthConsole(app.auth, {}, app.store, host);
+      const send = async (options: { teamRole?: string; verified?: boolean; read?: boolean; role?: string; describe?: boolean; confirmed?: boolean; firstAdmin?: boolean } = {}) =>
+        handleConsoleRpcRequest(await signedRpcRequest({
+          caller: {
+            via: "console",
+            team: { id: "team", role: options.teamRole ?? "owner" },
+            user: { id: "owner", email: "operator@example.com", emailVerified: options.verified === false ? undefined : true },
+            ...(options.read ? { sections: ["auth:read"] } : {}),
+            ...(options.describe ? {} : { surface: "mcp" as const, confirmed: options.confirmed === false ? undefined : true as const }),
+          },
+          input: options.describe ? {} : { userId: app.member.id, role: options.role ?? "admin", ...(options.firstAdmin === false ? {} : { firstAdmin: true }) },
+          operation: options.describe ? "auth.describe" : "auth.set-role",
+          key: link.key,
+        }));
+      const db = app.database.sqlite;
+      expect((await send()).status).toBe(403);
+      db.prepare("UPDATE user SET emailVerified = 1 WHERE id = ?").run(app.operator.id);
+      expect((await send()).status).toBe(403);
+      db.prepare("UPDATE user SET emailVerified = 1 WHERE id = ?").run(app.member.id);
+      expect((await send({ confirmed: false })).status).toBe(409);
+      expect((await send({ read: true })).status).toBe(403);
+      expect((await send({ verified: false })).status).toBe(403);
+      expect((await send({ teamRole: "admin" })).status).toBe(403);
+      expect((await send({ role: "user" })).status).toBe(403);
+      expect((await send({ firstAdmin: false })).status).toBe(403);
+      db.prepare("UPDATE user SET role = 'editor,admin' WHERE id = ?").run(app.member.id);
+      expect((await send()).status).toBe(403);
+      db.prepare("UPDATE user SET role = 'user', banned = 1 WHERE id = ?").run(app.member.id);
+      expect((await send()).status).toBe(403);
+      db.prepare("UPDATE user SET banned = 0 WHERE id = ?").run(app.member.id);
+      state.signed = host => createAuthConsole(app.auth, { roles: false }, app.store, host);
+      expect((await send()).status).toBe(403);
+      state.signed = host => createAuthConsole(app.auth, {}, app.store, host);
+      installConsoleAccess({
+        mode: "token",
+        authorize: async context => await canAppointFirstAdmin(context) ? { sections: ["auth"] } : false,
+      });
+      expect((await send({ describe: true, teamRole: "admin" })).status).toBe(403);
+      expect((await send({ describe: true, verified: false })).status).toBe(403);
+      db.exec("SAVEPOINT no_session");
+      db.prepare("DELETE FROM session WHERE userId = ?").run(app.operator.id);
+      expect((await send({ describe: true })).status).toBe(403);
+      db.exec("ROLLBACK TO no_session; RELEASE no_session");
+      expect(await value(send({ describe: true }))).toMatchObject({ firstAdminRole: "admin" });
+      const attempts = await Promise.all([send(), send()]);
+      expect(attempts.filter(response => response.ok)).toHaveLength(1);
+      expect(await value(Promise.resolve(attempts.find(response => response.ok)!))).toMatchObject({
+        action: "setRole", actor: `user:${app.operator.id}`, target: app.member.id, ok: true,
+      });
+      expect(db.prepare("SELECT role FROM user WHERE id = ?").get(app.member.id)).toMatchObject({ role: "admin" });
+      expect((await app.store.list({ type: "user.role_changed" })).events).toMatchObject([
+        { actor: `user:${app.operator.id}`, userId: app.member.id, metadata: { role: "admin" } },
+      ]);
+      expect((await send({ describe: true })).status).toBe(403);
+      db.prepare("UPDATE user SET role = 'user' WHERE id = ?").run(app.member.id);
+      expect((await send()).status).toBe(403);
+    } finally {
+      app.database.sqlite.close();
+    }
+  });
+
   it("changes an app role through confirmed MCP calls with the app actor's permissions", async () => {
     const { auth, db, operator, member } = await fixture();
     const link = await consoleTestKey("AUTH");
@@ -194,6 +262,14 @@ describe("Auth Console operations", () => {
 });
 
 describe("Auth Console client", () => {
+  beforeEach(() => {
+    const projects = startConsoleProjects({
+      base: "", home: "/", mode: "account", navigate: vi.fn(),
+      pageOrigin: "https://console.example.com", storage: memoryProjectStorage(),
+    });
+    projects.current.value = { id: "p 1", url: "https://app.example.com" };
+  });
+
   it("reads and changes Auth through operations, and opens impersonation through the Console in a new tab", async () => {
     const sent: Array<{ body: unknown; path: string }> = [];
     vi.stubGlobal("fetch", operationRpcFetch(async (input: string, init?: RequestInit) => {

@@ -27,10 +27,10 @@ const vegaCanvasBrowser = fileURLToPath(new URL("vega-canvas.browser.js", import
 function inlineStyles(fileUrl: URL, preserve: ReadonlySet<string> = new Set()): string {
   const css = readFileSync(fileUrl, "utf8");
   return css.replace(
-    /^@import "(\.\.?\/[^"]+\.css)"(?:\s+layer\(([\w-]+)\))?;\n?/gm,
+    /^@import "((?:\.\.?\/[^"]+|comark-ui\/chat\/style)\.css)"(?:\s+layer\(([\w-]+)\))?;\n?/gm,
     (match, spec: string, layer: string | undefined) => {
       if (preserve.has(spec)) return match;
-      const inlined = inlineStyles(new URL(spec, fileUrl));
+      const inlined = inlineStyles(spec.startsWith(".") ? new URL(spec, fileUrl) : new URL(import.meta.resolve(spec)));
       return layer ? `@layer ${layer} {\n${inlined}\n}\n` : `${inlined}\n`;
     },
   );
@@ -63,7 +63,7 @@ export default defineConfig({
     ],
     copy: [{ from: "theme-focus-ring.css", to: "dist" }, { from: "comment-marks.css", to: "dist" }],
     deps: {
-      alwaysBundle: [/@pierre\//, "@vite-hub/icons", "@vite-hub/runtime", "@vite-hub/blob/client", /^comark-(?!chat(?:\/|$))/, "vega-canvas"],
+      alwaysBundle: [/@pierre\//, "@vite-hub/icons", "@vite-hub/runtime", "@vite-hub/blob/client", /^comark-/, "vega-canvas"],
       neverBundle: [
         "vega-loader",
         "#app",

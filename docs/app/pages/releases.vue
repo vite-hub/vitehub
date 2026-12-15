@@ -70,6 +70,10 @@ function removePrimitive(primitive: string) {
   selectedPrimitives.value = selectedPrimitives.value.filter(item => item !== primitive);
 }
 
+function formatChangeCount(count: number, breaking: boolean): string {
+  return `${count} ${breaking ? "breaking " : ""}${count === 1 ? "change" : "changes"}`;
+}
+
 function releaseTagUrl(version: string): string {
   return `https://github.com/vite-hub/vitehub/releases/tag/${version}`;
 }
@@ -157,62 +161,54 @@ const sectionMeta = [
           {{ item.example.primitive }}
         </NuxtLink>
         <h2 class="mt-1 mb-2 text-balance text-xl font-semibold tracking-tight text-highlighted sm:text-2xl">
-          {{ !hasActiveFilters || item.example ? item.release.title : `${item.totalVisible} ${item.totalVisible === 1 ? 'change' : 'changes'} in ${item.release.version}` }}
+          {{ !hasActiveFilters || item.example ? item.release.title : `${formatChangeCount(item.totalVisible, breakingOnly)} in ${item.release.version}` }}
         </h2>
         <p v-if="!hasActiveFilters" class="max-w-prose text-pretty leading-7 text-muted">{{ item.release.highlights[0] }}</p>
         <ReleaseExample v-if="item.example" :example="item.example" />
-        <details v-if="!hasActiveFilters && item.release.highlights.length > 1" class="mt-4">
-          <summary class="w-fit cursor-pointer py-1 text-sm font-medium text-muted hover:text-highlighted">More in {{ item.release.version }}</summary>
-          <ul class="mt-2 list-disc space-y-1.5 pl-5 text-pretty text-sm leading-6 text-default marker:text-dimmed">
-            <li v-for="highlight in item.release.highlights.slice(1)" :key="highlight">{{ highlight }}</li>
-          </ul>
-        </details>
-        <details v-if="item.breaking.length" :key="breakingOnly ? 'guide' : 'summary'" :open="hasActiveFilters" class="mt-4 text-sm">
-          <summary class="w-fit cursor-pointer py-1 font-medium text-highlighted">
-            {{ item.breaking.length }} breaking {{ item.breaking.length === 1 ? 'change' : 'changes' }}
-            <NuxtLink
-              v-if="!breakingOnly"
-              :to="{ query: migrationQuery, hash: `#${item.release.version}` }"
-              class="ml-2 font-normal text-muted underline underline-offset-4 hover:text-highlighted"
-            >
-              View migration guide
-            </NuxtLink>
-          </summary>
-          <ul class="mt-2 divide-y divide-default border-y border-default">
-            <li
-              v-for="(entry, entryIndex) in item.breaking"
-              :key="`${entry.primitive}-${entryIndex}`"
-              class="space-y-1.5 py-3 wrap-anywhere"
-            >
-              <div class="flex items-baseline gap-3 text-xs text-muted">
-                <span class="font-mono">{{ entry.primitive }}</span>
-                <span v-if="entry.action === 'none'">No action needed</span>
-                <NuxtLink v-if="entry.docs" :to="entry.docs" class="underline underline-offset-4">Docs</NuxtLink>
-              </div>
-              <p class="max-w-prose text-pretty leading-relaxed text-default">{{ entry.summary }}</p>
-              <div v-if="entry.codemod" class="flex items-center gap-1.5">
-                <code class="rounded-md bg-muted px-2 py-0.5 font-mono text-xs text-muted">{{ entry.codemod }}</code>
-                <CopyButton :value="entry.codemod" size="xs" aria-label="Copy codemod command" />
-              </div>
-            </li>
-          </ul>
-        </details>
 
-        <div class="mt-4 flex flex-wrap items-center gap-x-5 text-sm text-muted">
+        <div class="flex flex-wrap items-center gap-x-4 text-xs text-muted sm:text-sm">
+          <NuxtLink
+            v-if="item.breaking.length && !breakingOnly"
+            :to="{ query: migrationQuery, hash: `#${item.release.version}` }"
+            class="inline-flex min-h-11 items-center gap-1 font-medium text-highlighted underline-offset-4 hover:underline"
+          >
+            {{ formatChangeCount(item.breaking.length, true) }}
+            <UIcon name="i-lucide-arrow-right" class="size-3.5 max-[375px]:hidden" />
+          </NuxtLink>
           <ULink
             :to="releaseTagUrl(item.release.version)"
             class="inline-flex min-h-11 items-center gap-1 hover:text-highlighted"
           >
-            GitHub release <UIcon name="i-lucide-arrow-up-right" class="size-3.5" />
+            <span>GitHub<span class="max-sm:sr-only"> release</span></span>
+            <UIcon name="i-lucide-arrow-up-right" class="size-3.5 max-[375px]:hidden" />
           </ULink>
           <ULink
             v-if="item.release.pullRequest"
             :to="pullRequestUrl(item.release.pullRequest)"
             class="inline-flex min-h-11 items-center gap-1 hover:text-highlighted"
           >
-            Full changelog in #{{ item.release.pullRequest }} <UIcon name="i-lucide-arrow-up-right" class="size-3.5" />
+            Changelog <UIcon name="i-lucide-arrow-up-right" class="size-3.5 max-[375px]:hidden" />
           </ULink>
         </div>
+
+        <ul v-if="hasActiveFilters && item.breaking.length" class="mt-2 divide-y divide-default border-y border-default text-sm">
+          <li
+            v-for="(entry, entryIndex) in item.breaking"
+            :key="`${entry.primitive}-${entryIndex}`"
+            class="space-y-1.5 py-3 wrap-anywhere"
+          >
+            <div class="flex items-baseline gap-3 text-xs text-muted">
+              <span class="font-mono">{{ entry.primitive }}</span>
+              <span v-if="entry.action === 'none'">No action needed</span>
+              <NuxtLink v-if="entry.docs" :to="entry.docs" class="underline underline-offset-4">Docs</NuxtLink>
+            </div>
+            <p class="max-w-prose text-pretty leading-relaxed text-default">{{ entry.summary }}</p>
+            <div v-if="entry.codemod" class="flex items-center gap-1.5">
+              <code class="rounded-md bg-muted px-2 py-0.5 font-mono text-xs text-muted">{{ entry.codemod }}</code>
+              <CopyButton :value="entry.codemod" size="xs" aria-label="Copy codemod command" />
+            </div>
+          </li>
+        </ul>
 
         <div v-if="hasActiveFilters && !breakingOnly" class="mt-6 space-y-3">
           <template v-for="section in sectionMeta" :key="section.key">

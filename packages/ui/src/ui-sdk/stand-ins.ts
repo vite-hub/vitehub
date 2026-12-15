@@ -2,13 +2,8 @@ import { Button as ButtonPart } from "@ui-sdk/vue/button";
 import { type Component, defineComponent, h, inject, type PropType } from "vue";
 
 import { iconComponentKey } from "../internal/icon-component.ts";
-import { lucideStroke } from "../internal/icon-shapes.ts";
+import { filledIcons, lucideStroke } from "../internal/icon-shapes.ts";
 import { uiSdkIcons } from "./icons.ts";
-
-const filledIcons: ReadonlyMap<string, string> = new Map([
-  ["i-mingcute-add-line", "M13 13v6c-.036.543-.428 1-1 1s-.964-.457-1-1v-6H5c-.543-.036-1-.428-1-1s.457-.964 1-1h6V5c.036-.543.428-1 1-1s.964.457 1 1v6h6c.543.036 1 .428 1 1s-.457.964-1 1Z"],
-  ["i-mingcute-arrow-up-line", "m11 6.757l-3.95 3.95c-.481.423-1.233.381-1.573-.207c-.235-.407-.139-.867.159-1.207l5.657-5.657c.149-.131.254-.207.448-.259c.36-.096.695.021.966.259l5.657 5.657c.298.34.394.8.159 1.207c-.34.588-1.092.63-1.573.207L13 6.757V20c-.036.543-.428 1-1 1s-.964-.457-1-1Z"],
-]);
 
 export function isBuiltInFilledIcon(name: string): boolean {
   return filledIcons.has(name);
