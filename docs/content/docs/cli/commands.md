@@ -13,7 +13,7 @@ The CLI loads your Vite config with Console routes, but without the development 
 
 ## Install and open help
 
-The `vite-hub` package includes the CLI. Commands come from active Vite plugins, so a package that is not set up has no commands.
+The `vite-hub` package includes the CLI. Active Vite plugins add project commands. Outside a project, `vitehub agent --help` and `vitehub connections --help` list the commands that can run without a project config.
 
 ```bash [Terminal]
 pnpm add vite-hub
