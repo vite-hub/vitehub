@@ -11,11 +11,10 @@ export type * from "./types.ts"
 
 /** Creates a response compressor and ETag validator backed by Web `CompressionStream`. */
 export function createCompressor(options: CompressorOptions = {}): Compressor {
-  let internal: ReturnType<typeof createCompressorInternal> | undefined
+  let compressor: Compressor | undefined
+  const resolve = () => compressor ??= createCompressorInternal(createWebCodecs(), options)
   return {
-    respond(request, response) {
-      internal ??= createCompressorInternal(createWebCodecs(), options)
-      return internal.respond(request, response)
-    },
+    respond: (request, response) => resolve().respond(request, response),
+    respondWithDecision: (request, response) => resolve().respondWithDecision(request, response),
   }
 }

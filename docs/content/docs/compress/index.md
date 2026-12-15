@@ -30,15 +30,15 @@ On Node, ViteHub compresses in your server. On Cloudflare, Vercel, Netlify, and 
 
 ## What you get
 
-- [One option](/docs/compress/configure): `compress: true` or an options object with `mode`, `etag`, `encodings`, `threshold`, `exclude`, and `static`.
-- [Weak ETags](/docs/compress/server-api#etag-and-304): settled bodies up to 1 MiB get an ETag, and a matching request gets a 304 reply.
-- [A function for any Response](/docs/compress/server-api#create-a-compressor): `createCompressor()` wraps one `Response`.
-- [Clear errors](/docs/compress/diagnostics): a bad option fails the build with a code and a fix.
+- [Configure Compress](/docs/compress/configure) with `compress: true` or an options object.
+- [Weak ETags](/docs/compress/server-api#etag-and-304) let matching requests skip the body on responses up to 1 MiB.
+- [Inspect a decision](/docs/compress/server-api#inspect-a-decision) with `respondWithDecision()` to see the encoding or why ViteHub skipped compression.
+- [Diagnostics](/docs/compress/diagnostics) explain how to fix invalid options.
 
 ## Limits
 
 - ViteHub compresses Nitro 3 Fetch responses. A native Node `res` handler is outside the wrapper.
-- Web hosts use `CompressionStream`, which cannot flush each chunk. A live stream passes through as identity there.
+- On Web hosts, ViteHub sends live streams uncompressed when allowed. Clients that refuse uncompressed data can get [HTTP 406](/docs/compress/limits-and-errors#http-406).
 - A route with `Cache-Control: no-transform` skips compression.
 
 See [Limits and errors](/docs/compress/limits-and-errors).
@@ -51,7 +51,7 @@ See [Limits and errors](/docs/compress/limits-and-errors).
 ::agent-only
 Use Compress for response compression on Nitro 3. Install it with `vitehub add compress`, then set `compress: true` in the ViteHub options, in `vitehub({ compress: true })` or in `vitehub: { compress: true }` for Nuxt.
 
-Default values: `mode: "auto"`, `etag: true`, `encodings: ["zstd", "br", "gzip"]`, `threshold: 1024`, `exclude: []`, `static: false`. In `auto` mode, Node compresses in the server, and the other hosts leave compression to the host. In `always` mode, ViteHub compresses on every host: zstd runs only on Node, Cloudflare and Deno run only gzip, and Vercel and Netlify run brotli and gzip. In `off` mode, ViteHub does not compress. In dev, `auto` does not compress. In every mode, the weak ETag and 304 wrapper stays on while `etag` is `true`. In dev, responses have a `Server-Timing: vitehub-compress` header, also when they stay as they are.
+The defaults are `mode: "auto"`, `etag: true`, `encodings: ["zstd", "br", "gzip"]`, `threshold: 1024`, `exclude: []`, `static: false`. In `auto` mode, Node compresses in the server, and the other hosts leave compression to the host. In `always` mode, ViteHub compresses on every host. Only Node runs zstd. Cloudflare and Deno run only gzip, and Vercel and Netlify run brotli and gzip. In `off` mode, ViteHub does not compress. In dev, `auto` does not compress. In every mode, the weak ETag and 304 wrapper stays on while `etag` is `true`. In dev, check the `vitehub-compress` metric in `Server-Timing` on responses the wrapper handles.
 
 To skip one route, send `Cache-Control: no-transform`. The response keeps its weak ETag and 304 handling. Do not set `Content-Encoding` yourself on a route that ViteHub compresses.
 
