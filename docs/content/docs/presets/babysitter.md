@@ -260,12 +260,15 @@ Health shows the decision in `admission`, and token use, limits, and the `check`
 
 ## Provider rate limits
 
-On a provider rate limit (HTTP 429), a pass retries `providerRetries` times (default `3`), 10 seconds apart. Then the host starts a cooldown:
+Before a pass uses its daily budget, the host checks the selected model with the provider's status API. Concurrent owners share this inspection for each model, including `failedRepairModel`. If the provider reports that model as incompatible, the host checks again in one minute. Unknown or stale reports let the pass continue. The host skips this inspection for Sandboxes by default. When a placed Sandbox routes calls through the host provider and shares its model catalog, return `sharesHostProvider: true` from `placement.place` to include it.
+
+On a provider rate limit (HTTP 429), a regular pass retries `providerRetries` times (default `3`), 10 seconds apart. Then the host starts a cooldown.
 
 - Model passes stop until it ends. Host work continues: ready pull requests still merge directly and stacks still retarget. Pull requests that need a pass stay queued, unchanged.
 - The pass that ran out of retries waits for the cooldown. It is not reported as failed and does not count against `noProgressBudget`, and neither does a pass cancelled after a rate limit.
-- The first cooldown lasts `providerCooldownMs`. Each next one doubles, up to one hour, and halves the passes that can start, never below two. Passes that fail together count as one.
-- A successful pass removes one step only when it ends at least 30 minutes after the last cooldown, so capacity comes back slowly.
+- When the cooldown ends, one pass tests the provider for all models on the host. A 429 starts the next cooldown immediately. If the pass stops without a result, the next pass can test again. A pass that started before the cooldown cannot clear it.
+- A successful test restores reduced capacity. Each cooldown halves concurrency down to two, subject to the configured limits. A successful pass removes one step only after 30 minutes have passed since the cooldown ended.
+- The first cooldown lasts `providerCooldownMs`. Each next one doubles, up to one hour. Passes that fail together count as one.
 - A pass that the provider fails with a rate limit or a dropped stream within 10 minutes of its start does not count against `dailyPassBudget`, and gives back the exemption it used.
 
 A GitHub rate limit uses a separate breaker that stops every GitHub request of the host, including merges. The error does not say when the limit resets, and a secondary limit lifts within minutes. So the first stop lasts five minutes, and each stop that starts within two hours of the previous one doubles, up to one hour.
