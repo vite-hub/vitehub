@@ -329,6 +329,7 @@ export default defineNuxtConfig({
 | `fixtures` | `fixtures` | The folder of the apps, relative to the app root. |
 | `start` | None | The URL of a docs page whose code blocks give a file before the step that writes it, such as an Installation page. Without it, that file does not exist before its step. |
 | `pnpmWorkspace` | None | The folder of `pnpm-workspace.yaml`, relative to the app root. Set it when fixtures use `catalog:` or `workspace:` specifiers: the build rewrites them to npm versions, and packs the workspace packages that a fixture uses into its snapshot. The packages are the folders that its `packages` patterns match, as pnpm finds them. |
+| `initialPreviews` | None | A map from fixture directory to Vue component path within that fixture, such as `{ "playground-notes": "src/App.vue" }`. Only use trusted files. The docs app loads the component on the client while the unedited example starts. |
 
 The build writes one module that app pages import, and does not add pages:
 

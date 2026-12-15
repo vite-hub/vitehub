@@ -7024,6 +7024,11 @@
           ]
         },
         {
+          "name": "initialState",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
           "name": "path",
           "type": "string | undefined",
           "required": false,
@@ -7042,6 +7047,10 @@
         }
       ],
       "events": [
+        {
+          "name": "initialStateSent",
+          "type": "[]"
+        },
         {
           "name": "update:device",
           "type": "[device: WorkspacePreviewDevice]"

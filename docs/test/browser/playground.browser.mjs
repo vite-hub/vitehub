@@ -290,16 +290,49 @@ async function addressIs(page, path) {
   assert.equal(value, path);
 }
 
-async function uiFrame(page) {
+async function uiFrame(page, selector = "[data-slot='tabs']") {
   for (let attempt = 0; attempt < 240; attempt++) {
     for (const frame of page.frames().filter(candidate => candidate.url().includes("webcontainer-api.io"))) {
-      const found = frame.evaluate(() => !!document.querySelector("[data-slot='tabs']")).catch(() => false);
+      const found = frame.evaluate(selector => !!document.querySelector(selector), selector).catch(() => false);
       if (await Promise.race([found, new Promise(done => setTimeout(done, 1000, false))])) return frame;
     }
     await page.waitForTimeout(500);
   }
-  assert.fail("the preview shows the ViteHub UI app");
+  assert.fail(`the preview shows ${selector}`);
 }
+
+test("syncs Notes before Vite starts and keeps the note after a source edit", { timeout: 15 * 60_000 }, async (t) => {
+  const browser = await chromium.launch({ args: ["--headless=new"] });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const editors = "[data-editor] .ProseMirror[contenteditable=true]";
+  const started = performance.now();
+  await page.goto(`${playground}?example=notes`, { waitUntil: "domcontentloaded" });
+  const local = page.locator(editors);
+  await local.nth(1).filter({ hasText: "Friday in Lisbon" }).waitFor();
+  await local.first().getByText("Friday in Lisbon").click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" at noon");
+  await local.nth(1).filter({ hasText: "Friday in Lisbon at noon" }).waitFor();
+  console.log(`Notes synced an edit in ${((performance.now() - started) / 1000).toFixed(2)} s`);
+  await page.locator("[data-editor=Leo] .collaboration-carets__label", { hasText: "Maya" }).waitFor();
+  await page.getByLabel("Leo page title").fill("Weekend plans");
+  await page.getByLabel("Leo page title").press("Enter");
+  assert.equal(await page.getByLabel("Maya page title").inputValue(), "Weekend plans");
+  await shot(page, "notes-local");
+
+  await replaceWord(page, "Maya", "Ava");
+  await waitForApp(page);
+  const app = await uiFrame(page, editors);
+  await app.locator("[data-editor=Ava]").waitFor();
+  const live = app.locator(editors);
+  await live.nth(1).getByText("Friday in Lisbon at noon").click();
+  await page.keyboard.press("End");
+  assert.equal(await app.getByLabel("Ava page title").inputValue(), "Weekend plans");
+  await page.keyboard.insertText(" sharp");
+  await live.first().filter({ hasText: "Friday in Lisbon at noon sharp" }).waitFor();
+  await shot(page, "notes-live");
+});
 
 test("runs the ViteHub UI template in a browser frame", { timeout: 15 * 60_000 }, async (t) => {
   const browser = await chromium.launch({ args: ["--headless=new"] });

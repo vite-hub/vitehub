@@ -1,6 +1,7 @@
 packages:
   - "docs"
   - "fixtures/tutorials/chat-app"
+  - "fixtures/tutorials/playground-notes"
   - "packages/*"
   - "packages/*/examples/*"
   - "packages/docs/playground"
