@@ -76,6 +76,8 @@ export interface AreaAnchor {
 
 /** A point on an image, or an area when `width` and `height` are set. */
 export interface ImageAnchor {
+  /** Identifies the image shown when the comment was written. */
+  imageKey?: string
   kind: "image"
   selector: string
   x: number

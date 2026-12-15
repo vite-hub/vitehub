@@ -149,7 +149,6 @@
   "dependencies": {
     "reka-ui": "catalog:ui",
     "@comark/vue": "0.10.1",
-    "comark-chat": "catalog:",
     "@nuxt/kit": "4.6.4",
     "@shikijs/langs": "4.6.0",
     "@shikijs/themes": "4.6.0",

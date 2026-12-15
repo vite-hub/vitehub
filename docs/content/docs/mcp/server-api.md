@@ -82,6 +82,21 @@ export default defineMcpFeedbackTool({
 
 The tool rejects blank strings and extra fields. Its default description asks clients to omit sensitive data. Treat reports as untrusted text. Set `description`, `title`, `access`, `scopes`, and `annotations` as for [other tools](#define-a-tool). The default `readOnlyHint` is `false`. If your destination is unavailable, omit the tool in [`resolveTools`](#change-the-tools-for-each-request) to prevent both discovery and calls.
 
+### Ask for feedback when an agent connects
+
+The tool description reaches agents through `tools/list`. To ask for feedback in `initialize` too, include `mcpFeedbackInstructions()` in your server instructions.
+
+```ts
+import { mcpFeedbackInstructions } from 'vite-hub/mcp'
+
+const instructions = [
+  'Start with search_recipes.',
+  mcpFeedbackInstructions(),
+].join('\n')
+```
+
+Set `mcp.instructions` to this string. If the file is `send_feedback.ts`, use `mcpFeedbackInstructions('send_feedback')`. The text asks the agent to call the tool only if listed, once per problem, even after a workaround. It asks the agent to omit sensitive data and continue the task if reporting fails. The agent decides whether to send a report.
+
 ### Send reports to PostHog
 
 With [`@posthog/mcp`](https://www.npmjs.com/package/@posthog/mcp) and `posthog-node` installed, use this file in place of the KV example. Set `POSTHOG_PROJECT_TOKEN` on the server. Keep the tool name in sync with the file name.

@@ -9,7 +9,7 @@ icon: i-vitehub-console
 
 A Vite plugin can add its own read-only section to the ViteHub Console. Declare `vitehub.consoleSections` on the same plugin that contributes `vitehub.operations`, and the Console can show the results as a table, a list of entries or a [component from your plugin](#reuse-a-vue-component). A table can open a detail panel for each item.
 
-Plugin sections appear in the Console sidebar under **More** at `/_vitehub/<id>`.
+Plugin sections appear under **More** in the Console sidebar. On the [development server](/docs/console/development), open `/_vitehub/console/<id>`.
 
 ## Define the operations
 

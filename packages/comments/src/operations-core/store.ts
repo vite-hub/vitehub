@@ -105,6 +105,7 @@ const commentAnchorSchema = v.variant("kind", [
   }),
   v.object({
     height: v.optional(v.number()),
+    imageKey: v.optional(v.string()),
     kind: v.literal("image"),
     selector: v.string(),
     width: v.optional(v.number()),

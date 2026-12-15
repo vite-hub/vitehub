@@ -41,11 +41,11 @@ describe("Console and the prerender crawler", () => {
     }
   })
 
-  it("leaves prerendering alone when plain Vite only registers the RPC", async () => {
+  it("leaves prerendering alone in the default development Console", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-console-rpc-prerender-"))
     try {
       await writeFile(join(root, "package.json"), "{}\n")
-      const plugin = consoleVitePlugin({ rpcOnly: true, sections: [] })
+      const plugin = consoleVitePlugin({ sections: [] })
       const hook = plugin.config
       if (!hook) throw new TypeError("Expected a Console Vite configuration hook.")
       const configure = "handler" in hook ? hook.handler : hook

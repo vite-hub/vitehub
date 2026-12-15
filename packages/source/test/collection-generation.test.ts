@@ -213,14 +213,14 @@ it.each([
     const plugin = join(projectRoot, ".vitehub/content/preview-routes.mjs")
     expect(handlers.some(handler => handler.plugin && handler.handler === plugin)).toBe(generated)
     expect(handlers.flatMap(handler => handler.route ?? [])).toEqual(["/_vitehub/content/github", "/api/content/**"])
+    const config = mergeGeneratedSourceNitroConfig({ plugins: ["async.mjs"] }, handlers)
+    const preview = join(projectRoot, ".vitehub/content/preview.mjs")
+    expect(config.plugins!.slice(0, generated ? 3 : 2)).toEqual(generated ? [plugin, preview, "async.mjs"] : [preview, "async.mjs"])
+    expect(mergeGeneratedSourceNitroConfig(config, handlers).plugins).toEqual(config.plugins)
     if (generated) {
       const source = await readFile(plugin, "utf8")
       expect(source).toContain('import { defineContentPreviewRoutesPlugin } from "vite-hub/content/preview"')
       expect(source).toContain(".then(module => module.default), { app: useRuntimeConfig().app })")
-      const config = mergeGeneratedSourceNitroConfig({ plugins: ["async.mjs"] }, handlers)
-      expect(config.plugins![0]).toBe(plugin)
-      expect(config.plugins).toContain("async.mjs")
-      expect(mergeGeneratedSourceNitroConfig(config, handlers).plugins).toEqual(config.plugins)
     }
     else await expect(access(plugin)).rejects.toMatchObject({ code: "ENOENT" })
   }

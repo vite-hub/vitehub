@@ -2,7 +2,6 @@ import { agentJournalStateUrl, defaultDatabaseD1Binding, explicitWranglerD1Bindi
 import { readProjectWranglerConfig } from "./cloudflare-custom-domain.ts"
 import { assertAgentInvocationsRetention, assertAgentInvocationsUrl, cloudflareAgentJournalHint, defaultJournalNeedsLibsql, hasAgentDefinitions, VITEHUB_AGENT_JOURNAL_STORE, writeAgentInvocationsNitroPlugin } from "./agent-invocations-vite.ts"
 import { isDefaultAgentJournal } from "./agent-invocations-setting.ts"
-import { invariant } from "@vite-hub/internal/invariant"
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs"
 import { mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { findPackageJSON } from "node:module"
@@ -40,7 +39,7 @@ import { installStaleChunkReloadNuxt, staleChunkReloadPluginName } from "./stale
 import { markCmsStoreFeaturesResolved, resolveCmsStoreFeatures, resolveNuxtCmsDiscoveryProject } from "./internal/cms-store-features.ts"
 import { resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { disabledKVConfigModule, disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
-import { consoleDevAccessNotice } from "./console/dev-access-notice.ts"
+import { consoleDevAccessNotice, consoleDevLink } from "./console/dev-access-notice.ts"
 import { importOptionalOwner, isPackageInstalled, requireOptionalOwner, startPackageChecks } from "./internal/optional-owners.ts"
 import { nuxtImageProviderDependency } from "./internal/nuxt-image.ts"
 import { hasSyncDirectory, ownerModules } from "./internal/owner-modules.ts"
@@ -119,12 +118,14 @@ function configuredScanDirs(value: unknown): string[] | undefined {
     : undefined
 }
 
-function publishNuxtDevServer(nuxt: NuxtLike): void {
+function publishNuxtDevServer(nuxt: NuxtLike, access: ConsoleAccessBuild | undefined): void {
   const root = resolve(nuxt.options.rootDir || process.cwd())
   nuxt.hook?.("listen", (_server, listener) => {
     try {
       const url = new URL(listener.url)
       url.pathname = nuxt.options.app?.baseURL || "/"
+      const link = consoleDevLink(access?.mode, url.href)
+      if (link) console.info(link)
       writeViteHubDevServerFile(root, { root, url: url.href })
     }
     catch {
@@ -883,7 +884,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     ...moduleOptions,
     console: moduleOptions.console === false ? false : resolveConsoleOptions(moduleOptions.console),
   } as ViteHubOptions, discoveryProject)), discoveryProject))))
-  const consoleOptions = resolveConsoleOptions(options.console)
+  const consoleOptions = resolveConsoleOptions(options.console, nuxt.options.dev && !nuxt.options.vitehubCliDiscovery && !nuxt.options._prepare)
   const plan = resolveDeploymentPlan(moduleOptions.host)
   const configuredDatabase = options.database === true ? {} : options.database
   const databaseDefinitionRoot = configuredDatabase ? resolveViteHubProjectRoot(rootDir, { projectRoot: configuredDatabase.projectRoot }) : rootDir
@@ -1028,24 +1029,20 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
   }
   let consoleHasPrimaryAuth = false;
   let consoleAccess: ConsoleAccessBuild | undefined
-  if (consoleOptions) {
-    const configuredConsole = resolveConsoleOptions(consoleOptions)
-    invariant(configuredConsole, "resolveConsoleOptions() returns options for a console option that is set")
-    if (!nuxt.options.vitehubCliDiscovery) {
-      const appAuth = effectiveAuth
-        ? requireOptionalOwner(ownerModules.authVite, "auth").resolveAuthViteConfig(undefined, viteRoot, discoveryProject)
-        : undefined;
-      consoleHasPrimaryAuth = Boolean(appAuth);
-      const authIndex = consoleSections.indexOf("auth");
-      if (!appAuth && authIndex !== -1) consoleSections.splice(authIndex, 1);
-      if (appAuth && authIndex === -1) consoleSections.push("auth");
-      assertConsoleAccess(configuredConsole, { auth: appAuth })
-      consoleAccess = resolveConsoleAccessBuild(configuredConsole, { root: rootDir })
-      if (!nuxt.options.dev && !nuxt.options._prepare) assertConsoleProductionAuth(configuredConsole)
-    }
+  if (consoleOptions && !nuxt.options.vitehubCliDiscovery) {
+    const appAuth = effectiveAuth
+      ? requireOptionalOwner(ownerModules.authVite, "auth").resolveAuthViteConfig(undefined, viteRoot, discoveryProject)
+      : undefined;
+    consoleHasPrimaryAuth = Boolean(appAuth);
+    const authIndex = consoleSections.indexOf("auth");
+    if (!appAuth && authIndex !== -1) consoleSections.splice(authIndex, 1);
+    if (appAuth && authIndex === -1) consoleSections.push("auth");
+    assertConsoleAccess(consoleOptions, { auth: appAuth })
+    consoleAccess = resolveConsoleAccessBuild(consoleOptions, { root: rootDir })
+    if (!nuxt.options.dev && !nuxt.options._prepare) assertConsoleProductionAuth(consoleOptions)
   }
   const consoleSiteAccess = resolveConsoleSiteAccess(options.comments, { projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) })
-  const consoleHostedComments = resolveConsoleHostedComments(options.comments, { projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) })
+  const consoleHostedComments = options.console !== undefined && resolveConsoleHostedComments(options.comments, { projectRoot, serverDirs: resolveNuxtServerDirs(nuxt.options) })
   let consoleDocumentEditors: boolean | undefined
   let consoleRateLimitConfig: ResolvedConfig | undefined
   let nitroScanDirs = resolveNuxtNitroScanDirs(nuxt.options)
@@ -1065,7 +1062,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       runtimeCapabilityImports: resolveConsoleRuntimeCapabilityImports(runtimeCapabilityImports, replayPlugins),
       development: nuxt.options.dev === true,
       target: { host: { name: plan.host, preset: nitroPreset }, framework: { name: "nuxt", version: nuxt._version } },
-      site: consoleSiteAccess,
+      site: options.console !== undefined && consoleSiteAccess,
     }
     consoleDocumentEditors = consoleAppModuleHasDocumentEditors(appModule)
     if (await writeConsoleAppModule(appModule) && consoleDevServer) reloadGeneratedServerModule(consoleDevServer, file)
@@ -1318,7 +1315,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
       removeGeneratedHandlersListener()
     })
   }
-  if (nuxt.options.dev && !nuxt.options.vitehubCliDiscovery) publishNuxtDevServer(nuxt)
+  if (nuxt.options.dev && !nuxt.options.vitehubCliDiscovery) publishNuxtDevServer(nuxt, consoleAccess)
   if (options.agent) {
     await requireOptionalOwner(ownerModules.agentVite, "agent").writeAgentNameTypes({
       projectRoot,

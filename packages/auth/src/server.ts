@@ -1,3 +1,5 @@
+import { isVerifiedConsoleOwner, type ConsoleCaller } from "@vite-hub/internal/console-signature"
+import { getAuthConsoleForRequest } from "./internal/server.ts"
 import { findAccessPolicyPlugin } from "./access-policy.ts"
 
 import type { AuthContext } from "better-auth"
@@ -5,6 +7,16 @@ import type { AuthContext } from "better-auth"
 /** Whether the resolved Auth context applies `VITEHUB_MEMBERS`. */
 export function hasAuthMembers(context: Pick<AuthContext, "options">): boolean {
   return Boolean(findAccessPolicyPlugin(context.options.plugins)?.members)
+}
+
+/** In console.authorize, check whether this signed owner can open Auth for first admin setup. */
+export async function canAppointFirstAdmin(context: { request: Request } & (ConsoleCaller | { via?: "agent" })): Promise<boolean> {
+  if (context.via !== "console" || !context.user.email || !isVerifiedConsoleOwner(context.team?.role, context.user.emailVerified)) return false
+  const api = getAuthConsoleForRequest(context.request, undefined, {
+    actor: { email: context.user.email, canAppointFirstAdmin: true },
+  })
+  const [error, allowed] = await api.canAppointFirstAdmin(context.request)
+  return !error && allowed
 }
 
 export {

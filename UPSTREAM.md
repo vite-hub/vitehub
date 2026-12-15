@@ -128,7 +128,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/docs/src/nuxt.ts` | `optionalKatexPlugin` | Not reported (`comark-mathml` 0.14.6 minifies `const KATEX = "katex"` into `` import(/* @vite-ignore */ `katex`) ``, so Rolldown fails when `katex` is not installed). | The lowest supported `comark-ui` depends on a `comark-mathml` release that keeps the optional `katex` import opaque to Rolldown. |
-| `pnpm-workspace.yaml` | `overrides` for `comark-ui` and `comark-zoom` | [comark-ui#557](https://github.com/onmax/comark-ui/pull/557) | comark-ui releases `comark-ui/vue/plugins`. Then the overrides go, the `markdown-ui` catalog ranges and the `comark-ui` peer range of `@vite-hub/docs` move to that release. |
+| `pnpm-workspace.yaml` | `overrides` for `comark-ui` and `comark-zoom` | [comark-ui#564](https://github.com/onmax/comark-ui/pull/564) | When a release includes `comark-ui/chat/vue` and `comark-ui/chat/style.css`, remove both overrides and update the `markdown-ui` catalog ranges and the `comark-ui` peer range of `@vite-hub/docs`. |
 
 ### comarkdown/comark
 

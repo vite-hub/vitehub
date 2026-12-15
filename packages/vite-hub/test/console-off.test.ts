@@ -32,7 +32,7 @@ async function devConsoleRoutes(value: ViteHubOptions["console"]): Promise<strin
 }
 
 describe("console option in development", () => {
-  it("serves only the operation RPC when console is unset", async () => {
+  it("serves the local Console when console is unset", async () => {
     const routes = await devConsoleRoutes(undefined)
     expect(routes).toEqual(["/_vitehub/**", "/_vitehub", "/_vitehub/rpc", "/_vitehub/site"])
   })

@@ -1,8 +1,10 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { resolveConfig } from "vite"
 import { afterEach, expect, it, vi } from "vitest"
 
+import { vitehub } from "../src/index.ts"
 import viteHubNuxt from "../src/nuxt.ts"
 import { createNuxt, nuxtFixture } from "./support/nuxt-nitro-build.ts"
 import { buildConsoleApps } from "../src/console/local-apps.ts"
@@ -48,6 +50,15 @@ it("builds Vue pages as a Console group and standalone pages without a plugin", 
   expect(JSON.stringify(catalog.sectionOverrides)).not.toContain("orders.list")
 })
 
+it("shows a project's Vue page with its discovered primitives in the default Vite Console", async () => {
+  const root = await app("orders")
+  await writeFile(join(root, "package.json"), '{"type":"module"}')
+  await resolveConfig({ root, configFile: false, plugins: [vitehub({ host: "node", cache: true })] }, "serve")
+  const source = await readFile(join(root, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
+  expect(source).toMatch(/installConsoleSections\([^)]*"cache"[^)]*"orders"\]\)/)
+  expect(source).toContain('"kind":"console-app"')
+})
+
 it("prefers index.vue, skips nested components and updates the catalog after a page is removed", async () => {
   const root = await app("shop/activity", "shop/index", "shop/.draft", "shop/parts/row")
   const { sections } = await buildConsoleApps(root, [])
@@ -77,7 +88,7 @@ it("asks for @vitejs/plugin-vue when the app does not install it", async () => {
   await expect(buildConsoleApps(root, [])).rejects.toThrow("the app has no `@vitejs/plugin-vue`")
 })
 
-it("includes the local Vue page and server operation types in the Nuxt app", async () => {
+it.each([undefined, true] as const)("includes the local Vue page and server operation types in the Nuxt app (console: %s)", async (options) => {
   const { app, root } = await nuxtFixture()
   projects.push(root)
   const { nitroConfig, nuxt } = createNuxt(app, true)
@@ -92,7 +103,7 @@ it("includes the local Vue page and server operation types in the Nuxt app", asy
     import { defineOperation } from 'vite-hub/operations'
     export default defineOperation({ description: 'List orders.', kind: 'read', input: v.strictObject({}), run: () => [] })
   `)
-  await viteHubNuxt({ console: true, env: false, host: "node" }, nuxt)
+  await viteHubNuxt({ console: options, env: false, host: "node" }, nuxt)
   await nitroConfig()
   const generated = await readFile(join(app, ".vitehub/nitro/console/app-dev.mjs"), "utf8")
   expect(generated).toContain("Order history")

@@ -90,7 +90,7 @@ export function adminRoleGrant(plugins: readonly BetterAuthPlugin[], variable: s
 }
 
 /** Adds the admin role to a user. It replaces the default role and keeps the other roles. */
-export async function grantAdminRole(context: AuthContext, userId: string, grant: AdminRoleGrant): Promise<boolean> {
+export async function grantAdminRole(context: Pick<AuthContext, "internalAdapter">, userId: string, grant: AdminRoleGrant): Promise<boolean> {
   const user = await context.internalAdapter.findUserById(userId)
   if (!user) return false
   const current: unknown = Reflect.get(user, "role")

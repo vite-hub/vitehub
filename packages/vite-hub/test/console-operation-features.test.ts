@@ -50,11 +50,11 @@ it.each([
   ["dist/console/runtime/server/rpc.js", true, "vite"],
   ["src/console/runtime/server/rpc.ts", false, "nitro"],
   ["dist/console/runtime/server/rpc.js", false, "nitro"],
-] as const)("bundles %s without the operations of a primitive (rpcOnly: %s, host: %s)", async (entry, rpcOnly, host) => {
+] as const)("bundles %s without the operations of a primitive (implicit: %s, host: %s)", async (entry, implicit, host) => {
   for (const enabled of [false, true]) {
     const plugin = host === "nitro"
       ? consoleOperationFeatures(enabled ? ["agents", "auth", "databases", "workspaces"] : [])
-      : vitehub({ host: "node", agent: enabled, auth: enabled, database: enabled, workspace: enabled, ...rpcOnly ? {} : { comments: false, console: true } }).flat()
+      : vitehub({ host: "node", agent: enabled, auth: enabled, database: enabled, workspace: enabled, ...implicit ? {} : { comments: false, console: true } }).flat()
           .find((option): option is Plugin => option !== null && typeof option === "object" && "name" in option && option.name === "vite-hub/console")
     const transform = typeof plugin?.transform === "function" ? plugin.transform : plugin?.transform?.handler
     if (!transform) throw new Error("Expected the Console operation transform.")
