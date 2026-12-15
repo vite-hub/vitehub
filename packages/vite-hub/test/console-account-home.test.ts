@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { Window } from "happy-dom"
+import type { Window } from "happy-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { createApp, defineComponent, nextTick, shallowRef } from "vue"
 
@@ -23,7 +23,8 @@ vi.mock("../src/console/runtime/client/project-session", () => ({
 const copy = vi.fn().mockResolvedValue(true)
 const linkOpen = shallowRef(false)
 const account = shallowRef<ConsoleAccount>()
-const { document, Event } = new Window()
+declare const document: Window["document"]
+declare const Event: Window["Event"]
 let app: ReturnType<typeof createApp> | undefined
 
 function mount(projects: ConsoleAccountProject[], owner = false) {
@@ -39,7 +40,7 @@ function mount(projects: ConsoleAccountProject[], owner = false) {
 
 afterEach(() => {
   app?.unmount()
-  globalThis.document.getElementById("vitehub-account-actions")?.remove()
+  document.getElementById("vitehub-account-actions")?.remove()
   localStorage.clear()
   linkOpen.value = false
   account.value = undefined
@@ -47,9 +48,9 @@ afterEach(() => {
 
 describe("Console Apps list", () => {
   it("offers a first-app prompt once and keeps the setup action on Apps", async () => {
-    const actions = globalThis.document.createElement("div")
+    const actions = document.createElement("div")
     actions.id = "vitehub-account-actions"
-    globalThis.document.body.append(actions)
+    document.body.append(actions)
     const root = mount([], true)
     const button = (label: string) => [...root.querySelectorAll("button")].find(item => item.textContent.trim() === label)!
     button("Copy prompt").click()
@@ -62,7 +63,7 @@ describe("Console Apps list", () => {
     expect(actions.textContent).toContain("Copy setup prompt")
     app?.unmount()
     expect(mount([], true).textContent).not.toContain("Connect your AI")
-    account.value = { ...account.value!, projects: [{ id: "site", url: "https://app.example.com", publicKey: null, keyVariable: null }] }
+    account.value = { ...account.value!, projects: [{ id: "site", url: "https://app.example.com", label: null, publicKey: null, keyVariable: null }] }
     await nextTick()
     actions.querySelector("button")!.click()
     expect(copy).toHaveBeenLastCalledWith("Add the vitehub HTTP MCP server at https://console.example.com/mcp/account. Let me sign in with OAuth, then run whoami.")
