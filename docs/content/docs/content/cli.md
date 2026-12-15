@@ -26,6 +26,8 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 | Command | Use it for |
 | --- | --- |
 | `vitehub content collections` | List collections and singletons with path, fields, and document count per state. |
+| `vitehub content export <file>` | Create an archive of published collections and referenced Blob files. |
+| `vitehub content load <file>` | Check an archive against this app. Add `--yes` to copy missing files and publish documents. |
 | `vitehub content schema <collection>` | Print the fields of one collection with type, required, default, and description, then its paths, format, and URL pattern. |
 | `vitehub content list <collection>` | List one collection's documents with state, title, and field issue count. |
 | `vitehub content get <collection> [id]` | Print one document's stored file and field issues. |
@@ -54,6 +56,24 @@ The commands appear when the app has a Content file. Without `--url`, they call 
 Omit the id for a [singleton](/docs/content/configure#singletons-and-data-files): `vitehub content edit settings` edits `settings.json`.
 
 Every command takes `--json`, `--url <url>`, and `--timeout <ms>`. Without `--url`, it finds this project's dev server through `.vitehub/dev-server.json` or `VITEHUB_DEV_SERVER_URL` (see [Run any operation](/docs/cli/inspect#run-any-operation)). Errors go to stderr. With `--json`, they go to stdout as `{ "error": { "code", "message", "details"? } }`. Failed commands exit with status 1.
+
+## Move published Content
+
+Run the same app code and collection schemas on both servers. Copy static assets with the code. For a starter with sample data, remove the `seed` option and its import in `server/content.ts` before the new server starts. If it already created examples, use a fresh destination or review and remove only the examples in Console. Keep real edits.
+
+Run these commands from the source project. The first command reads the local dev server. The next one checks the destination without writing. Review the counts, then add `--yes` to copy and publish.
+
+```bash [Terminal]
+pnpm vitehub content export site.json --media default:covers/
+pnpm vitehub content load site.json --url https://app.example.com --media default:covers/
+pnpm vitehub content load site.json --url https://app.example.com --media default:covers/ --yes
+```
+
+Omit `--media` if no documents reference Blob files. Repeat it on each command for each public file or folder you allow. Use `default:cover.png` for one file or `default:covers/` for a folder. Only top-level `image()` and `file()` fields select files. A body link, component prop or static path stays as text. Use a public folder dedicated to these files. Each file must fit the 8 MiB limit of the Blob operations.
+
+The export reads one published revision. It excludes drafts, history, schedules and Sources. It refuses localized collections and existing output files. Blob reads happen separately, so pause media edits during the transfer. Keep the archive private. Its SHA-256 checksum detects accidental changes. Only load archives you trust.
+
+Both servers must grant access to read all collections and referenced Blob stores. The destination also needs Content write and publish access and Blob write access. A conflicting file or document stops the check. The load copies missing files first and saves drafts before it publishes them together. If interrupted, retry the same command. It skips matching published documents and files, and can publish matching drafts. Unrelated drafts stay private.
 
 ## Schema
 

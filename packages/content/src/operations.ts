@@ -139,6 +139,38 @@ const collections = defineOperation({
   section: "content",
 })
 
+const snapshot = defineOperation({
+  cli: { command: "export" },
+  description: "Read all declared collections at one published revision. Excludes drafts, history, Sources and Blob data.",
+  input: v.strictObject({}),
+  kind: "read",
+  name: "content.snapshot",
+  run: async (_input, context) => attempt(async () => {
+    const content = await contentRuntime()
+    const access = guard(content, context)
+    const revision = await content.head("published")
+    const documents: Array<{ collection: string, id: string, text: string }> = []
+    for (const collection of content.collections()) {
+      await access.allow("read-draft", collection.name)
+      if (collection.locales) throw invalid(`Cannot export localized collection ${collection.name}.`)
+      if (!revision) continue
+      let cursor: string | undefined
+      do {
+        const page = await collection.list({ revision, limit: 1_000, ...(cursor ? { cursor } : {}) })
+        for (const { id } of page.items) {
+          await access.allow("read-draft", collection.name, id)
+          const raw = await collection.raw(id, { revision })
+          if (!raw) throw notFound(collection.name, id)
+          documents.push({ collection: collection.name, id, text: raw.text })
+        }
+        cursor = page.nextCursor ?? undefined
+      } while (cursor)
+    }
+    return { documents, revision }
+  }),
+  section: "content",
+})
+
 const list = defineOperation({
   cli: { command: "list", positional: ["collection"] },
   description: "List the documents of a collection with their state, title, and field issues. Reads the draft unless ref is published.",
@@ -490,6 +522,7 @@ const save = defineOperation({
     collection: text,
     id: optionalText,
     ifDigest: v.optional(digest),
+    ifPublishedDigest: v.optional(digest),
     lease: v.optional(v.literal("override")),
     message: optionalText,
     text: v.string(),
@@ -514,6 +547,7 @@ const save = defineOperation({
     }
     const options: ContentWriteOptions = { metadata: metadata(context), ...lease }
     if (input.ifDigest !== undefined) options.ifDigest = input.ifDigest
+    if (input.ifPublishedDigest !== undefined) options.ifPublishedDigest = input.ifPublishedDigest
     if (input.message !== undefined) options.message = input.message
     return saveResult(await collection.save(id, { body: parsed.body, data: parsed.frontmatter }, options))
   }),
@@ -589,6 +623,7 @@ const publish = defineOperation({
     collection: optionalText,
     dryRun: v.optional(v.boolean()),
     expect: v.optional(expectations),
+    ifHead: v.optional(v.nullable(text)),
     ids: v.optional(v.pipe(v.array(text), v.minLength(1))),
     message: optionalText,
     sourceOnly: v.optional(v.boolean()),
@@ -636,6 +671,7 @@ const publish = defineOperation({
     if (input.collection !== undefined || input.ids !== undefined || input.sourceOnly !== undefined) throw invalid("A publish names its documents in expect. Do not combine it with collection, ids, or sourceOnly.")
     for (const document of input.expect) await access.allow("publish", document.collection, document.id)
     const options: ContentPublishOptions = { expect: input.expect, metadata: metadata(context) }
+    if (input.ifHead !== undefined) options.ifHead = input.ifHead
     if (input.message !== undefined) options.message = input.message
     const result = await content.publish(options)
     const canRead = (name: string, id: string) => access.can("read-draft", name, id)
@@ -845,4 +881,4 @@ const check = defineOperation({
 })
 
 /** The Content operations. The Console, `vitehub content`, and agents call them. `content.can()` is the policy. */
-export const contentOperations: readonly AnyOperation[] = [collections, schemaOperation, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, renameOperation, restore, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check]
+export const contentOperations: readonly AnyOperation[] = [collections, schemaOperation, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, renameOperation, restore, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check, snapshot]

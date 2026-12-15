@@ -464,6 +464,8 @@ Content contributes `vitehub content` when the app defines `server/content.ts`. 
 
 ```bash
 vitehub content collections
+vitehub content export <file> [--media <store:path>...]
+vitehub content load <file> [--media <store:path>...] [--yes]
 vitehub content schema <collection>
 vitehub content list <collection> [--ref published] [--search <text>]
 vitehub content get <collection> [id] [--ref published]
@@ -488,6 +490,8 @@ vitehub content unpin [source]
 vitehub content check [source] [--sha <sha>]
 vitehub content check [source] --dir <folder> [--page-url <pattern>] [--schema <file>] [--site <url>] [--ignore <path>...] [--title-template <pattern>]
 ```
+
+[Move published Content](https://vitehub.dev/docs/content/cli#move-published-content) with `export` and `load`. Use the same app schema on both servers. Disable sample data before the destination starts. Allow only public Blob files or folders with `--media` on both commands. Check the destination with `load`, then repeat with `--yes` to apply the changes.
 
 `check` prints each finding as `path:line  severity  code  message`, and exits with status 1 when one is an error. Against the app it calls `content.check()`. With `--dir` it checks a folder of the working tree as one Source and needs no app, for CI on content pull requests. `--json` prints the `ContentCheckResult`.
 

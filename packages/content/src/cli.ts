@@ -54,14 +54,14 @@ export interface ContentCliOptions {
 }
 
 type ContentCliOption =
-  | "at" | "collection" | "cursor" | "dir" | "dry-run" | "file" | "id" | "if-digest" | "ignore" | "limit" | "max-age"
+  | "at" | "collection" | "cursor" | "dir" | "dry-run" | "file" | "id" | "if-digest" | "ignore" | "limit" | "max-age" | "media"
   | "message" | "override-lease" | "page-url" | "post" | "pr" | "publish" | "ref" | "revision" | "schema" | "search" | "sha" | "site"
   | "status" | "title-template" | "xml" | "yes"
 
 type ContentCliCommandName =
   | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "rename" | "restore"
   | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "schema" | "previews" | "head" | "advance" | "pin" | "unpin"
-  | "check" | "infer" | "import"
+  | "check" | "infer" | "import" | "export" | "load"
 
 interface ContentCliCommand {
   description: string
@@ -83,6 +83,7 @@ interface ParsedContentArgs {
   ids?: string[]
   ifDigest?: string
   ignore?: string[]
+  media?: string[]
   json: boolean
   limit?: number
   maxAge?: number
@@ -151,6 +152,8 @@ const contentCommands: readonly ContentCliCommand[] = [
   { description: "Check documents for frontmatter that does not match the schema, links to missing pages or headings, and title and description rules. Without a Source name it also checks each document of each collection on --ref (default published) against its fields, and warns about references with no target. With --dir it checks a folder without a running app. Exits 1 on errors.", name: "check", options: ["ref", "sha", "dir", "page-url", "schema", "site", "ignore", "title-template"], positionals: ["source?"] },
   { description: "Read the frontmatter of existing files and print the documents() call that describes them, with each field's type and whether it is optional. --json also lists the files that disagree on a type. It writes no file and needs no running app.", name: "infer", options: [], positionals: ["pattern"] },
   { description: "Save each Markdown, JSON, or YAML file of a folder as a draft of a collection. The id is the file path below the folder, without the extension. A file with field issues is still saved. A file that the draft already holds is skipped. Exits 1 when a write fails.", name: "import", options: ["dry-run", "publish", "message", "override-lease"], positionals: ["collection", "dir"] },
+  { description: "Export one published revision and its referenced Blob files to a new archive.", name: "export", options: ["media"], positionals: ["file"] },
+  { description: "Check an archive against this app. Pass --yes to copy missing files and publish missing documents.", name: "load", options: ["media", "yes"], positionals: ["file"] },
 ]
 
 const optionUsage: Record<ContentCliOption, string> = {
@@ -162,6 +165,7 @@ const optionUsage: Record<ContentCliOption, string> = {
   "file": "[--file <path>|-]",
   "id": "[--id <id>...]",
   "if-digest": "[--if-digest <digest>]",
+  "media": "[--media <store:path>...]",
   "ignore": "[--ignore <path>...]",
   "limit": "[--limit <n>]",
   "max-age": "[--max-age <seconds>]",
@@ -192,6 +196,7 @@ const optionHelp: Record<ContentCliOption, string> = {
   "file": "  --file <path>        Save this file as the draft instead of opening an editor. `-` reads standard input.",
   "id": "  --id <id>            Select only this document of --collection. Repeatable.",
   "if-digest": "  --if-digest <digest> Save only if the draft still has this digest, as `get --json` prints it.",
+  "media": "  --media <store:path> Allow a referenced Blob file or folder (trailing /), such as default:covers/. Repeatable.",
   "ignore": "  --ignore <path>      With --dir: a link target that another route serves, such as /docs/*/diagnostics/**. Repeatable.",
   "limit": "  --limit <n>          Show at most n entries. Defaults to 20 for revisions and 50 for list. Maximum 100.",
   "max-age": "  --max-age <seconds>  How long signed links work: 3600 (one hour) by default, 86400 at most.",
@@ -214,7 +219,7 @@ const optionHelp: Record<ContentCliOption, string> = {
 }
 
 const booleanOptions = Object.entries({ "dry-run": "dryRun", "override-lease": "overrideLease", "post": "post", "publish": "publish", "xml": "xml", "yes": "yes" } as const)
-const valueOptions = ["at", "collection", "cursor", "dir", "file", "id", "if-digest", "ignore", "limit", "max-age", "message", "page-url", "pr", "ref", "revision", "schema", "search", "sha", "site", "status", "title-template"] as const
+const valueOptions = ["at", "collection", "cursor", "dir", "file", "id", "if-digest", "ignore", "limit", "max-age", "media", "message", "page-url", "pr", "ref", "revision", "schema", "search", "sha", "site", "status", "title-template"] as const
 
 function commandUsage(command: ContentCliCommand): string {
   const positionals = command.positionals.map(name => name.endsWith("?") ? ` [${name.slice(0, -1)}]` : ` <${name}>`).join("")
@@ -275,8 +280,9 @@ function setValueOption(parsed: ParsedContentArgs, option: typeof valueOptions[n
     case "if-digest":
       parsed.ifDigest = value
       return
+    case "media":
     case "ignore":
-      (parsed.ignore ??= []).push(value)
+      (parsed[option] ??= []).push(value)
       return
     case "page-url":
       parsed.pageUrl = value
@@ -327,6 +333,7 @@ function parseArgs(command: ContentCliCommand, args: readonly string[]): ParsedC
     else if (name === "to") parsed.to = value
     else if (name === "pattern") parsed.pattern = value
     else if (name === "dir") parsed.dir = value
+    else if (name === "file") parsed.file = value
     else parsed.id = value
   })
   if (parsed.ids && parsed.collection === undefined) throw usageError("--id requires --collection.")
@@ -1097,14 +1104,15 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
     }
     parsed.url = found
   }
+  const target = {
+    env: context.env,
+    fetch: context.fetch ?? options.fetch ?? globalThis.fetch,
+    ...(parsed.timeout ? { timeout: parsed.timeout } : {}),
+    ...(roots ? { roots } : {}),
+    url: parsed.url,
+  }
   const call: ContentDevCall = async <TOperation extends ContentDevOperation>(operation: TOperation, input: ContentDevRequestOptions) => {
-    const result = await callOperation({
-      env: context.env,
-      fetch: context.fetch ?? options.fetch ?? globalThis.fetch,
-      ...(parsed.timeout ? { timeout: parsed.timeout } : {}),
-      ...(roots ? { roots } : {}),
-      url: parsed.url,
-    }, `content.${operation}`, input)
+    const result = await callOperation(target, `content.${operation}`, input)
     if (!result.ok) {
       const failure: ContentCliFailure = { code: result.code, message: result.message }
       if (result.details !== undefined) failure.details = result.details
@@ -1116,6 +1124,19 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
   }
   const print = (result: unknown) => context.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
   switch (command.name) {
+    case "export":
+    case "load": {
+      const { transfer } = await import("./transfer.ts")
+      try {
+        const result = await transfer(command.name, resolve(context.cwd, parsed.file!), parsed.media ?? [], parsed.yes, target, call)
+        if (parsed.json) print(result)
+        else context.stdout.write(`${result.action} ${plural(result.documents, "document")} and ${plural(result.files, "file")}.${result.action === "Checked" ? " Pass --yes to load." : result.pullRequest ? ` ${result.pullRequest.url}` : ""}\n`)
+        return 0
+      }
+      catch (error) {
+        return writeFailure(parsed, context, failureOf(error))
+      }
+    }
     case "import": {
       const { runImport } = await import("./import.ts")
       return await runImport({ collection: parsed.collection!, dir: parsed.dir!, dryRun: parsed.dryRun, json: parsed.json, overrideLease: parsed.overrideLease, publish: parsed.publish, ...parsed.message === undefined ? {} : { message: parsed.message } }, context, call)
