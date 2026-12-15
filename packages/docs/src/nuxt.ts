@@ -456,6 +456,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     }
     const afterContentRead = (source: () => string | Promise<string>): string | Promise<string> => contentReadDone ? contentRead.then(source) : source()
     let sourcePages = new Map<string, string>()
+    let sourcesCleared = false
     function writeSources(files: DocsContentSnapshot["files"]) {
       sourcePages = new Map(files.map(file => [`${file.source}/${file.file}`, file.markdown]))
       rmSync(sourcesDir, { force: true, recursive: true })
@@ -493,7 +494,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
      * build folder after the modules load, so it runs before the build. It returns the paths of the copies.
      */
     async function writeAgentSources(snapshot = read): Promise<string[]> {
-      writeSources(snapshot.files)
+      if (!sourcesCleared || snapshot !== read) writeSources(snapshot.files)
       rmSync(agentDir, { force: true, recursive: true })
       mkdirSync(agentDir, { recursive: true })
       const rawMarkdown = options.rawMarkdown
@@ -516,6 +517,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       if (!nuxt.options.dev) {
         sourcePages.clear()
         read = { manifest, files: [] }
+        sourcesCleared = true
       }
     })
     const indexedPagePaths = docsManifestPages(manifest).filter(docsPageIndexed).map(page => docsAppPath(page.path, config.appBase))

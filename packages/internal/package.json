@@ -118,6 +118,11 @@
       "import": "./dist/source-files.js",
       "default": "./dist/source-files.js"
     },
+    "./strings": {
+      "types": "./dist/strings.d.ts",
+      "import": "./dist/strings.js",
+      "default": "./dist/strings.js"
+    },
     "./deployment": {
       "types": "./dist/deployment.d.ts",
       "import": "./dist/deployment.js",

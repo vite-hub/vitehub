@@ -1588,4 +1588,24 @@ describe("docs Comments", () => {
     const explicit = await setupDocs({}, "/", false, [], { nitro: { prerender: { concurrency: 2 } } }) as Awaited<ReturnType<typeof setupDocs>> & { nitro?: { prerender?: { concurrency?: number } } }
     expect(explicit.nitro?.prerender?.concurrency).toBe(2)
   })
+
+  it("keeps written Content Source files intact when build:before runs twice", async () => {
+    const options = await setupDocs({
+      sources: [files({ "docs/guide/index.md": "---\ntitle: Guide\n---\nHello from source.\n" })],
+      rawMarkdown: markdown => `${markdown}\nRewritten.\n`,
+    })
+    const sourceFile = join(options.buildDir, "docs/sources/docs-0/docs/guide/index.md")
+    const agentFile = join(options.buildDir, "docs/agent/docs_0/docs/guide/index.md")
+    rmSync(join(options.buildDir, "docs/sources"), { force: true, recursive: true })
+
+    await callHook("build:before")
+    expect(existsSync(sourceFile)).toBe(true)
+    expect(readFileSync(sourceFile, "utf8")).toContain("Hello from source.")
+    expect(readFileSync(agentFile, "utf8")).toContain("Rewritten.")
+
+    await callHook("build:before")
+    expect(existsSync(sourceFile)).toBe(true)
+    expect(readFileSync(sourceFile, "utf8")).toContain("Hello from source.")
+    expect(readFileSync(agentFile, "utf8")).toContain("Rewritten.")
+  })
 })

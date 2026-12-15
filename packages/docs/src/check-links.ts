@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, relative, resolve, sep } from "node:path";
 
+import { detachString } from "@vite-hub/internal/strings";
 import { ELEMENT_NODE, parse, walkSync } from "ultrahtml";
 
 import { docsErrorDiagnostics } from "./error-diagnostics.ts";
@@ -90,7 +91,7 @@ export function checkDocsLinks(options: DocsLinkCheckOptions): { pages: number }
     walkSync(parse(readFileSync(file, "utf8")), (node) => {
       if (node.type !== ELEMENT_NODE) return;
       for (const key of ["id", "name"])
-        if (node.attributes[key]) ids.add(detach(decode(node.attributes[key])));
+        if (node.attributes[key]) ids.add(detachString(decode(node.attributes[key])));
       if (!includeLinks) return;
       if (node.name === "base" && node.attributes.href && !base)
         base = decode(node.attributes.href);
@@ -183,9 +184,9 @@ export function checkDocsLinks(options: DocsLinkCheckOptions): { pages: number }
         pendingFragments.push({
           path,
           target,
-          pathname: detach(url.pathname),
-          hash: detach(url.hash),
-          id: detach(id),
+          pathname: detachString(url.pathname),
+          hash: detachString(url.hash),
+          id: detachString(id),
         });
       }
     }
@@ -198,10 +199,6 @@ export function checkDocsLinks(options: DocsLinkCheckOptions): { pages: number }
   }
   if (problems.size) throw docsLinkError([...problems].sort());
   return { pages };
-}
-
-function detach(value: string): string {
-  return value.length ? Buffer.from(value, "utf8").toString("utf8") : "";
 }
 
 function decode(text: string): string {
