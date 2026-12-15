@@ -304,12 +304,20 @@ A fold and the parent's own merge never run at the same time. Other stacked PRs
 wait: a stacked PR whose parent merged into the default branch is retargeted to the
 default branch. With `merge: "direct"`, `repairStackChildren: true` (default `false`)
 repairs a child's checks, conflicts and feedback alongside its open parent, and the
-child waits for it once its reviewed head has nothing left to repair. A provider rate limit is retried `providerRetries` times (default `3`); after that, model
-dispatch waits for `providerCooldownMs` (five minutes by default), doubling per
-consecutive cooldown up to an hour. The pass waits for the cooldown instead of
-failing and spends no no-progress budget. `modelConcurrency` caps model passes.
-Each owner rechecks the durable deadline before dispatch, including after
-workspace setup. Host merges and stack retargets continue during the cooldown.
+child waits for it once its reviewed head has nothing left to repair.
+
+A regular pass retries a provider rate limit `providerRetries` times (default `3`).
+Then model dispatch waits for `providerCooldownMs` (five minutes by default),
+doubling per consecutive cooldown up to an hour. The first pass after a cooldown
+tests the provider alone. A new rate limit starts another cooldown immediately.
+A success restores reduced capacity within `modelConcurrency`. A rate-limited
+pass that waits for the cooldown spends no `noProgressBudget`.
+Each owner checks the durable deadline before dispatch. Direct merges and stack
+retargets continue. If provider inspection reports that a local model is incompatible,
+the host waits one minute before checking it again, without spending a daily pass.
+A placement can return `sharesHostProvider: true` to include a Sandbox that routes
+model calls through the host provider and shares its model catalog.
+
 A failed dependency install continues the pass without dependencies unless
 `install.required` is set; `install.concurrency` sets the install slots.
 `warmWorkspaces` (default `false`) keeps one workspace per open PR in
