@@ -281,4 +281,15 @@ describe("Console setup", { timeout: 30_000 }, () => {
     const off = await setup({ live: false })
     expect(await createContentConsoleActions({ default: off.content }).setup!({ user: ana })).toEqual({})
   })
+
+  it("shares the realtime editor codec across Markdown collections", async () => {
+    const { content } = await setup()
+    const definition = contentRealtime(content)
+    const resolveEditor = definition.editor
+    expect(typeof resolveEditor).toBe("function")
+    if (typeof resolveEditor !== "function") return
+    const postsEditor = await resolveEditor(context("posts/hello"))
+    const aboutEditor = await resolveEditor(context("about"))
+    expect(postsEditor).toBe(aboutEditor)
+  })
 })
