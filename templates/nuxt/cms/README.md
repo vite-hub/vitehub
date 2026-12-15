@@ -3,8 +3,6 @@
 Start a Nuxt publication with an editor on the same development server.
 
 ```sh
-pnpm create vitehub@latest my-journal --template cms --yes
-cd my-journal
 pnpm dev
 ```
 
@@ -34,6 +32,8 @@ Use the origin printed by Nuxt. For production, proxy the same public path on th
 ## Deploy
 
 Keep the SQLite file and Blob directory together on a persistent disk for one Node server. Run `pnpm build`, then `node .output/server/index.mjs`, or build the Dockerfile and mount a volume at `/app/.vitehub/data`. Set `VITEHUB_PUBLIC_URL` to the public origin and `VITEHUB_SECRET` to a persistent secret on the host.
+
+To [preview drafts in production](https://vitehub.dev/docs/content/preview#signing-key), set `VITEHUB_CONTENT_KEY` to 32 random bytes encoded as base64 or hex. Generate it once with `openssl rand -base64 32` and keep it in the host's secret store.
 
 On Cloudflare, provision D1 and R2. On Vercel, configure a [hosted database](https://vitehub.dev/docs/database/hosts) and private Vercel Blob. Apply the included migrations before serving traffic. See [CMS hosts](https://vitehub.dev/docs/cms/hosts) for provisioning and [link the deployed app](https://vitehub.dev/docs/console/get-started#link-a-deployed-app) for signed editorial access. The local editor is only available in development.
 
