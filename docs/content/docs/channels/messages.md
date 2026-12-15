@@ -82,7 +82,8 @@ teams({
 - The Invocation keeps the identity and authority of the first invoker. The steering message is input only, and its header names its author.
 - The Driver, the part that runs the Agent, adds the message to the active run as text: the header and reply lines, then the message. A reply line quotes the message that it answers.
 - Drivers steer with text only. A message with an image, or with a file that stays an attachment, cannot steer. A text file that ViteHub reads into the message steers as text.
-- A message that cannot steer runs as its own Invocation afterwards, as for one invoker. Its Channel delivery record shows one `steer.deferred` event with the `runId` of the active run and a `reason`, such as `attachments` for an image or file attachment, or `not-invoker` when only the invoker can steer.
+- A message that cannot steer runs as its own Invocation afterwards, as for one invoker. Its Channel delivery record shows one `steer.deferred` event with the `runId` of the active run and a `reason`, such as `attachments` for an image or file attachment, `not-invoker` when only the invoker can steer, or `input-command` for a command.
+- A message that runs an [`inputCommands()`](/docs/agents/capabilities/input-commands) command never steers, also from the invoker. Commands run when an Invocation starts, so the message runs as its own Invocation afterwards.
 - Each attempt to submit input to the running Invocation adds an `agent.input.steer` observation with `input.steer.outcome`, which is `accepted`, `deferred`, or `failed`. It also has `input.steer.reason` when available, `channel.delivery.id`, and `input.steer.messageId`. The Console shows it as a step of the run.
 - This applies to inline steering. With durable Workflow delivery, a message from another invoker still queues separately.
 

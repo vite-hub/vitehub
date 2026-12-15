@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineAgent } from "../src/index.ts"
+import { inputCommands } from "../src/capabilities/input-commands.ts"
 import { telegram } from "@vite-hub/channels/adapters"
 import { registerAgentInvocationInputHandler } from "../src/internal/agent-invocation-control.ts"
 import { createChannelWebhookRouteHandler } from "../src/server/internal.ts"
@@ -58,7 +59,7 @@ function post(handler: ReturnType<typeof createChannelWebhookRouteHandler>, chat
   })
 }
 
-function steerAgent(steerFromParticipants: boolean, triggerHistory?: { maxMessages: number, source: "thread" }) {
+function steerAgent(steerFromParticipants: boolean, triggerHistory?: { maxMessages: number, source: "thread" }, capabilities?: ReturnType<typeof inputCommands>[]) {
   const started = deferred<void>()
   const released = deferred<void>()
   const sendInput = vi.fn(() => "accepted" as const)
@@ -77,6 +78,7 @@ function steerAgent(steerFromParticipants: boolean, triggerHistory?: { maxMessag
     }
   })
   const handler = createChannelWebhookRouteHandler(defineAgent({
+    ...(capabilities ? { capabilities } : {}),
     channels: {
       telegram: telegram({
         allowedUserIds: [maxi.id, ana.id],
@@ -151,5 +153,24 @@ describe("steerFromParticipants", () => {
     const deferred = info.mock.calls.flatMap(([line]) => typeof line === "string" && line.includes("\"steer.deferred\"") ? [JSON.parse(line)] : [])
     expect(deferred).toEqual([expect.objectContaining({ reason: "not-invoker", runId: expect.any(String), scope: "vitehub.channel.delivery", sourceId: "8402" })])
     info.mockRestore()
+  })
+
+  it("runs a command from another participant as its own turn instead of steering the active run", async () => {
+    mockTelegramApi()
+    const call = vi.fn(async ({ context }: { context: { reply: (body: string) => Promise<Response> } }) => await context.reply("Started"))
+    const agent = steerAgent(true, undefined, [inputCommands({ commands: { new: { call } } })])
+
+    const first = mention(agent.handler, -601, maxi, 8_601, "Check the import")
+    await agent.started.promise
+    const second = mention(agent.handler, -601, ana, 8_602, "/new Rebuild the team picture")
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect(agent.sendInput).not.toHaveBeenCalled()
+    agent.released.resolve()
+    await Promise.all([first, second])
+
+    expect(agent.sendInput).not.toHaveBeenCalled()
+    expect(call).toHaveBeenCalledTimes(1)
+    expect(call.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ args: "Rebuild the team picture", name: "new" }))
+    expect(agent.run).toHaveBeenCalledTimes(1)
   })
 })

@@ -19,6 +19,7 @@ import {
 } from "../index.ts"
 import { runAgentInline, runAgentWithContext, streamAgentInline } from "../internal/agent-run.ts"
 import { channelAuthorityCapabilityIds, getAccessCapabilityOptions } from "../capabilities/access.ts"
+import { invokesInputCommand } from "../capabilities/input-commands.ts"
 import { assertChatDeliveryOptions } from "../chat-trigger.ts"
 import { createChatMessageTriggerInput, derivedChatTriggerInvoker, markDerivedChatTriggerInvoker, uiMessagesToAgentMessages } from "../chat-message-input.ts"
 import { baseAgentCapabilitiesResolver } from "../capability-runtime.ts"
@@ -1564,6 +1565,7 @@ async function handleChatSdkMessage(
         ? maximumInvocationDeadline
         : Math.min(configuredWaitDeadline, maximumInvocationDeadline ?? Infinity)
       let waitedForActiveTurn = false
+      const runsInputCommand = invokesInputCommand(getAgentCapabilities(agent, registration.channelId), message.text, registration.channelId)
       let lastDeferral: string | undefined
       const recordSteerDeferral = async (runId: string, reason: string) => {
         if (lastDeferral === `${runId}:${reason}`) return
@@ -1604,8 +1606,8 @@ async function handleChatSdkMessage(
           break
         }
         waitedForActiveTurn = true
-        const steersActiveTurn = sameInlineInvoker(active.invoker, invoker) ||
-          (options?.steerFromParticipants === true && active.threadId === thread.id && message.author.isBot !== true)
+        const steersActiveTurn = !runsInputCommand && (sameInlineInvoker(active.invoker, invoker) ||
+          (options?.steerFromParticipants === true && active.threadId === thread.id && message.author.isBot !== true))
         if (active.runId && steersActiveTurn) {
           const [steerMessage] = uiMessagesToAgentMessages([chatSteeringUiMessage(currentMessage, message, options)])
           const activeRunId = active.runId
@@ -1694,7 +1696,7 @@ async function handleChatSdkMessage(
           if (outcome === "unsupported") await waitForInlineChatTurn(active, inlineWaitDeadline)
           else await pollInlineChatTurn(active, inlineWaitDeadline)
         } else {
-          if (active.runId) await recordSteerDeferral(active.runId, "not-invoker")
+          if (active.runId) await recordSteerDeferral(active.runId, runsInputCommand ? "input-command" : "not-invoker")
           await pollInlineChatTurn(active, inlineWaitDeadline)
         }
       }
