@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { runInNewContext } from "node:vm"
 
+import { Empty } from "@vite-hub/ui"
 import { flushPromises, mount } from "@vue/test-utils"
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { describe, expect, it, vi } from "vitest"
@@ -40,6 +41,7 @@ function createHarness(options: { appBase?: string, dev?: boolean, saveData?: bo
   const appBase = options.appBase ?? "/"
   const fetchMock = vi.fn<(url: string) => Promise<DocsSearchSection[]>>(options.fetchImpl ?? (async () => sampleSections))
   const open = vue.ref(false)
+  const online = vue.ref(true)
   const onNuxtReady = vi.fn()
   const shortcuts: Record<string, ShortcutEntry> = {}
   const defineShortcuts = vi.fn((config: Record<string, ShortcutEntry>) => {
@@ -92,6 +94,8 @@ function createHarness(options: { appBase?: string, dev?: boolean, saveData?: bo
     onNuxtReady,
     require: (id: string) => {
       if (id === "vue") return vue
+      if (id === "@vite-hub/ui") return { Empty }
+      if (id === "@vueuse/core") return { useOnline: () => online }
       if (id === "#imports") return { defineShortcuts }
       if (id === "#docs/navigation") return navigation
       if (id === "../utils/docs-search") return utilExports
@@ -144,8 +148,6 @@ function createHarness(options: { appBase?: string, dev?: boolean, saveData?: bo
     global: {
       components: {
         LazyUContentSearch,
-        UEmpty: vue.defineComponent({ props: ["title", "description"], setup: props => () => vue.h("div", [props.title, props.description]) }),
-        UAlert: vue.defineComponent({ props: ["title"], setup: (props, { slots }) => () => vue.h("div", [props.title, slots.actions?.()]) }),
         UButton: vue.defineComponent({ setup: (_, { slots }) => () => vue.h("button", slots.default?.()) }),
       },
       stubs: { UIcon: true, UKbd: true },
@@ -155,6 +157,7 @@ function createHarness(options: { appBase?: string, dev?: boolean, saveData?: bo
   return {
     wrapper,
     open,
+    online,
     fetchMock,
     onNuxtReady,
     defineShortcuts,
@@ -339,8 +342,8 @@ describe("AppSearch lazy loading and shortcut", () => {
       await input.setValue("kv")
       await flushPromises()
       expect(wrapper.get('[role="alert"]').text()).toContain("Search")
-      const retry = wrapper.get('[role="alert"]').get("button")
-      expect(retry.text()).toBe("Try again")
+      const retry = wrapper.get<HTMLButtonElement>('[data-slot="empty-content"] button')
+      expect(retry.text()).toBe("Retry search")
       retry.element.focus()
       await retry.trigger("click")
       await flushPromises()
@@ -349,7 +352,28 @@ describe("AppSearch lazy loading and shortcut", () => {
       expect(document.activeElement).toBe(input.element)
       expect(input.element.value).toBe("kv")
       expect(wrapper.get("a").attributes("href")).toBe("/docs/kv")
-      expect(wrapper.text()).not.toContain("Try again")
+      expect(wrapper.text()).not.toContain("Retry search")
+    }
+    finally {
+      wrapper.unmount()
+    }
+  })
+
+  it("retries the current query on reconnect only while open", async () => {
+    const { wrapper, open, online, fetchMock } = createHarness()
+    fetchMock.mockRejectedValueOnce(new Error("network"))
+    try {
+      online.value = false
+      open.value = true
+      await flushPromises()
+      const input = wrapper.get("input")
+      await input.setValue("queue")
+      expect(wrapper.get('[role="alert"]').text()).toContain("offline")
+      online.value = true
+      await flushPromises()
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      expect(input.element.value).toBe("queue")
+      expect(wrapper.get("a").attributes("href")).toBe("/docs/queue")
     }
     finally {
       wrapper.unmount()

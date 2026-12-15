@@ -158,7 +158,8 @@ describe("landing page", () => {
       "mcp",
     ]);
     for (const primitive of landingPrimitives) {
-      expect(primitive.to).toMatch(/^\/docs\//);
+      if (primitive.id === "cms") expect(primitive.to).toBe("/cms");
+      else expect(primitive.to).toMatch(/^\/docs\//);
       expect(primitive.icon).toMatch(/^i-vitehub-/);
       expect(primitive.text.length).toBeGreaterThan(0);
     }

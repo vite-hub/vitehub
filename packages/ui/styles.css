@@ -26,6 +26,7 @@
 @import "./registry/marker/marker.css";
 @import "./registry/tooltip/tooltip.css";
 @import "./registry/relative-time/relative-time.css";
+@import "./registry/empty/empty.css";
 @import "./registry/filter-search/filter-search.css";
 @import "./registry/device-frame/device-frame.css";
 @import "./registry/code-block/code-block.css";

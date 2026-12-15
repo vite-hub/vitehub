@@ -317,6 +317,20 @@ describe("FilterSearch", () => {
     expect(wrapper.get('[data-slot="filter-search-status"]').text()).toBe("Thinking");
   });
 
+  it("retries the same search and returns focus to the field", async () => {
+    const choices = source();
+    choices.text.value = "suppliers";
+    choices.status.value = "error";
+    const wrapper = mount(FilterSearch, { attachTo: document.body, props: { choices } });
+    expect(wrapper.get('[role="status"]').text()).toBe("Search unavailable");
+    expect(wrapper.get('[data-slot="filter-search-error"]').text()).toBe("Search unavailable");
+    await wrapper.get('[data-slot="filter-search-recovery"] button').trigger("click");
+    expect(choices.submit).toHaveBeenCalledOnce();
+    expect(choices.text.value).toBe("suppliers");
+    expect(document.activeElement).toBe(wrapper.get("input").element);
+    wrapper.unmount();
+  });
+
   it("renders the error and lets the #error slot replace it", async () => {
     const choices = source();
     choices.error.value = new Error("The gateway timed out");
@@ -327,6 +341,7 @@ describe("FilterSearch", () => {
       props: { choices },
       slots: { error: ({ error }: { error: Error | undefined }) => h("strong", `Try again: ${error?.message}`) },
     });
+    expect(custom.find('[data-slot="filter-search-recovery"] button').exists()).toBe(false);
     expect(custom.get('[data-slot="filter-search-error"] strong').text()).toBe("Try again: The gateway timed out");
   });
 
