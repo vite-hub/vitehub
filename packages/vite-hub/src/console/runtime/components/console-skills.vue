@@ -39,6 +39,7 @@ let catalogRequest: AbortController | undefined;
 let fileRequest: AbortController | undefined;
 const agent = computed(() => v.is(v.string(), route.query.agent) ? route.query.agent : undefined);
 const path = computed(() => v.is(v.string(), route.query.path) ? route.query.path : undefined);
+const pins = computed(() => catalog.value?.pins ?? []);
 const paths = computed(() => catalog.value?.files.map(file => file.path) ?? []);
 const skillCount = computed(() => paths.value.filter(path => skillFile.test(path)).length);
 const selectedAgent = computed(() => agent.value ?? catalog.value?.agent);
@@ -148,24 +149,34 @@ onBeforeUnmount(() => { catalogRequest?.abort(); fileRequest?.abort(); });
           </div>
         </div>
         <ConsoleState
-          v-else-if="!paths.length"
+          v-else-if="!paths.length && !pins.length"
           icon="i-vitehub-skills"
-          :title="selectedAgent ? `No bundled Skills for ${selectedAgent}` : 'No bundled Skills'"
-          description="The SKILL.md files of an Agent and their supporting files show here."
+          :title="selectedAgent ? `No Skills for ${selectedAgent}` : 'No Skills'"
+          description="Bundle a Skill folder or pin a revision with skillSource()."
           :prompt="consoleEmptyPrompt('skills')"
           fix="Make the Agent a folder with an `agent.ts` entry, and add a `skills` folder beside it."
           :docs="consoleEmptyDocs('skills')"
         />
-        <main v-else class="skills-browser">
+        <section v-else-if="pins.length" aria-labelledby="pinned-skills" class="overflow-y-auto border-b border-default" :class="{ 'max-h-[35%] shrink-0': paths.length }">
+          <h2 id="pinned-skills" class="sticky top-0 bg-default px-4 py-3 text-xs font-medium text-highlighted">Pinned Skills</h2>
+          <ul class="divide-y divide-default">
+            <li v-for="pin in pins" :key="pin.path" class="grid gap-1 px-4 py-2 text-sm wrap-anywhere sm:grid-cols-[1fr_2fr_2fr] sm:gap-4">
+              <span class="font-medium text-highlighted">{{ pin.name }}</span>
+              <code class="text-xs">{{ pin.revision }}</code>
+              <code class="text-xs text-muted">{{ pin.path }}</code>
+            </li>
+          </ul>
+        </section>
+        <main v-if="!failed && paths.length" class="skills-browser">
           <aside class="skills-browser__tree flex min-h-0 min-w-0 flex-col" aria-label="Bundled Skill files">
             <header class="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-default px-3 text-xs sm:px-4">
-              <span class="font-medium text-highlighted">Files</span>
+              <span class="font-medium text-highlighted">Bundled files</span>
               <span class="tabular-nums text-muted">{{ plural(skillCount, "skill") }} · {{ plural(paths.length, "file") }}</span>
             </header>
             <div class="min-h-0 flex-1 overflow-hidden">
               <ConsoleSkillTree :key="selectedAgent" :paths="paths" :selected="path" @select="selectFile" />
             </div>
-            <p class="border-t border-default px-3 py-2 text-pretty text-xs leading-relaxed text-muted sm:px-4">Bundled with this Agent. Source-mounted Skills are available in the session Workspace.</p>
+            <p class="border-t border-default px-3 py-2 text-pretty text-xs leading-relaxed text-muted sm:px-4">Open the session Workspace to inspect files from Sources.</p>
           </aside>
           <div class="flex min-h-0 min-w-0 flex-col" :aria-busy="fileLoading">
             <ConsoleState v-if="noPreview" icon="i-lucide-file-question" title="No preview for this file" :description="noPreview" />

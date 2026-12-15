@@ -82,6 +82,8 @@ const release = skills({
 
 The file map includes `SKILL.md` and can include text or bytes such as `references/checklist.md` or `assets/logo.png`. Each reader loads the folder once, when the Workspace prepares the startup Source or first reads it. ViteHub checks the revision, folder name, frontmatter and paths before it exposes a file. The build does not call the loader.
 
+Open **Skills** in the Console and select an Agent to check its pinned revisions. The Console shows the Skill name, revision and mount path from the Agent Definition. It does not call the loader. If you also bundle a copy, the file preview shows the bundled files.
+
 Keep credentials inside the loader. Use a revision unique to this library and publication. A revision is an identifier supplied by the library, not a content signature. An installed snapshot can remain in the Workspace after the library revokes access.
 
 ## Bundle Skills with one Agent

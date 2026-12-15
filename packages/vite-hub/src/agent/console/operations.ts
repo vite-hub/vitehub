@@ -138,7 +138,7 @@ const searchQuery = defineConsoleOperation({
 })
 
 const skillsInspect = defineConsoleOperation({
-  description: "Inspect the bundled Skill files of an Agent, or read one exact bundled text file.",
+  description: "List pinned Skill revisions and bundled files for an Agent, or read one bundled text file.",
   input: v.strictObject({ agent: optionalText, path: optionalText }),
   kind: "read",
   name: "skills.inspect",
