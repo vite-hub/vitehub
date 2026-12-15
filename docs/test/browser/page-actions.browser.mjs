@@ -27,3 +27,14 @@ test("page actions and MCP setup fit a narrow touch screen", async (t) => {
     }
   }
 });
+
+test("standalone pages distinguish section headings from body text", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await page.goto(`${base}/about`);
+  const heading = page.getByRole("heading", { level: 2 }).first();
+  const paragraph = page.locator("main p").first();
+  const weight = el => Number(getComputedStyle(el).fontWeight);
+  assert.ok(await heading.evaluate(weight) > await paragraph.evaluate(weight));
+});
