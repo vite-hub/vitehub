@@ -608,6 +608,10 @@ A manual host that turns requests into plain Web `Request` objects must call the
 
 ## Give the first admin role
 
+For a linked app, a Console team owner can [appoint the first admin in Auth → Users](/docs/auth/console#app-roles). No admin environment variable is required. Use a [one-time code](#claim-the-admin-role-with-a-code) for recovery or for an app without Console.
+
+### Grant admin on every sign-in
+
 Set `VITEHUB_ADMINS` to the social accounts and emails that get the admin role, separated by commas. An account entry is `<provider>:<account id>`, the pair that Better Auth stores in the `account` table:
 
 ```bash [Terminal]

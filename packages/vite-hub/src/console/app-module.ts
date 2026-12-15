@@ -115,10 +115,6 @@ export interface ConsoleAppModuleOptions {
   /** The `name` option of `vitehub()`. `project.get` reports it, or the `package.json` name without it. */
   name?: string
   sections: readonly ConsoleSectionId[]
-  /** The sections whose operations the app serves, when they differ from `sections`, such as the development RPC without Console options. */
-  operationSections?: readonly ConsoleSectionId[]
-  /** Visible navigation, when it differs from the sections whose operations need runtime state. */
-  navigationSections?: readonly ConsoleSectionId[]
   /** The discovered Agents, Schedules, operations, and section content. */
   catalog: ConsoleBuildCatalog
   blobStores: readonly string[]
@@ -152,8 +148,6 @@ function renderConsoleAppModule(
     projectRoot,
     name,
     sections: configuredSections,
-    operationSections = configuredSections,
-    navigationSections,
     catalog,
     blobStores,
     invoke = false,
@@ -197,7 +191,7 @@ function renderConsoleAppModule(
   const databaseNames = catalog.content.databases?.kind === "definition-catalog" ? catalog.content.databases.definitions.map(definition => definition.name) : []
   const events = databaseEnabled && hasEventsDatabase(databaseNames)
   const ownOperations = consoleOperationModules
-    .filter(entry => entry.enabled({ documents: documentEditors.length > 0, events, sections: operationSections, site: sections.includes("site") }))
+    .filter(entry => entry.enabled({ documents: documentEditors.length > 0, events, sections: configuredSections, site: sections.includes("site") }))
     .map((entry, index) => ({ binding: `vitehubConsoleOwnOperations${index}`, entry }))
   const agentRealtime = ownOperations.some(({ entry }) => entry.module === generatedModules.consoleAgentOperations) ? runtimeCapabilityImports?.realtime : undefined
   const runtimeImports = [
@@ -232,7 +226,7 @@ function renderConsoleAppModule(
     ...documentEditors.map((editor, index) => `import { ${editor.export} as vitehubConsoleDocumentActions${index} } from ${JSON.stringify(editor.module)}`),
     `installConsoleDevelopment(${JSON.stringify(projectRoot)}, ${JSON.stringify(development)}${development && sections.includes("setup") ? `, ${JSON.stringify(setupDevRoute)}` : ""})`,
     ...accessCode.install,
-    `installConsoleSections(${JSON.stringify(projectRoot)}, ${JSON.stringify(sections)}${navigationSections ? `, ${JSON.stringify(navigationSections)}` : ""})`,
+    `installConsoleSections(${JSON.stringify(projectRoot)}, ${JSON.stringify(sections)})`,
     `installConsoleRuntime(async () => {`,
     `  const [${[...runtimeImports.map(entry => `{ ${entry.bindings} }`), ...agentModules.map(entry => entry.binding)].join(", ")}] = await Promise.all([${[...runtimeImports.map(entry => renderPickedImport(entry.module, entry.bindings)), ...agentModules.map(entry => `import(${JSON.stringify(entry.module)})`)].join(", ")}])`,
     "  return () => {",
