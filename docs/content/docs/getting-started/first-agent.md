@@ -117,7 +117,7 @@ Restart the dev server to discover `server/agents/greeting.ts`.
 pnpm dev
 ```
 
-In another terminal, send a name.
+In another terminal, send a name. Replace `http://localhost:3000` with the URL your dev server prints.
 
 ```bash [commands/request]
 curl -X POST http://localhost:3000/api/greet \

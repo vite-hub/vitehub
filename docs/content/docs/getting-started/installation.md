@@ -32,7 +32,10 @@ pnpm create vitehub@latest
 
 This runs [`vitehub init`](/docs/cli/project#create-a-project). It asks for the folder, framework, host, and features, then shows the changes for you to confirm. In an existing Vite or Nuxt app, it updates your config to register ViteHub. For a full starter app, pass a template such as `pnpm create vitehub@latest my-agent --template agent`.
 
-For this tutorial, choose **Vite**, the **Node.js** host (`node`), and no features. Open the new folder in your terminal, for example `cd my-app` if you named it `my-app`. The app already has `server/api/health.get.ts`. Go to [Check that it works](#check-that-it-works).
+- **New app:** Choose **Vite**, the **Node.js** host (`node`), and no features. Open the new folder in your terminal, for example `cd my-app`. The Vite starter includes `server/api/health.get.ts`.
+- **Existing app:** Open your app folder. The CLI keeps your dev server settings and doesn't add a health route. If the route is missing, create it using the example below.
+
+For either path, go to [Check that it works](#check-that-it-works).
 
 ## Set up the app by hand
 
@@ -142,13 +145,13 @@ import { defineEventHandler } from "vite-hub/server"
 export default defineEventHandler(() => ({ ok: true }))
 ```
 
-Start the dev server.
+Start the dev server with your app's usual command. The Vite starter uses:
 
 ```bash [commands/dev]
 pnpm dev
 ```
 
-In a second terminal, request the route.
+In a second terminal, request the route. Replace `http://localhost:3000` here and in later tutorials with the URL your dev server prints. For example, if your app uses port `4000`, request `http://localhost:4000/api/health`.
 
 ```bash [commands/check]
 curl http://localhost:3000/api/health
@@ -164,7 +167,7 @@ Your server works. On Vite, `/` returns `404` until you add a page.
 
 ### If the check fails
 
-- **If port `3000` is busy**, `--strictPort` stops Vite. Use another port in both the `dev` script and the `curl` command.
+- **If port `3000` is busy in the Vite starter**, `--strictPort` stops Vite. Use another port in both the `dev` script and the `curl` command.
 - **If Vite loads your config as CommonJS**, check for `"type": "module"` in `package.json` or rename the file to `vite.config.mts`.
 - **[`VITE_HUB_B0023`](/docs/development/diagnostics/vite_hub_b0023) in Nuxt** means Nitro 3 is missing. Add `nitro` on Nuxt 4.7 or use Nuxt 5, and remove `server.builder` if set.
 - **`ERR_PNPM_IGNORED_BUILDS`** stops pnpm 11+. Add `esbuild: false` under `allowBuilds` in `pnpm-workspace.yaml` and reinstall.

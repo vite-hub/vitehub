@@ -93,7 +93,7 @@ Restart the dev server to load `kv: true`.
 pnpm dev
 ```
 
-In another terminal, send a setting.
+In another terminal, send a setting. Replace `http://localhost:3000` with the URL your dev server prints.
 
 ```bash [commands/request]
 curl -X POST http://localhost:3000/api/settings \
@@ -113,7 +113,7 @@ If the request fails, check these items.
 
 - **`404` response** means `server/api/settings.post.ts` was not loaded or the request was not `POST`. Check the filename and restart `pnpm dev`.
 - **Missing package error** means `@vite-hub/kv` is not installed. Run `pnpm add @vite-hub/kv` and restart.
-- **Empty `settings`** usually means `-H 'content-type: application/json'` was omitted.
+- **If `settings` has the JSON text as a key instead of `theme`**, repeat the request with `-H 'content-type: application/json'`. Without that header, `curl -d` sends the body as form data.
 
 To verify the Vite production build, stop `pnpm dev`, build and start the server, and repeat the request.
 
