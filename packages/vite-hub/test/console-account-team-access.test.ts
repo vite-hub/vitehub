@@ -160,6 +160,36 @@ describe("Members page app access", () => {
     expect(document.body.textContent).not.toContain("Apps and sections of Bob")
   })
 
+  it("shows which limits the app supports for both a member and a pending invitation", async ({ onTestFinished }) => {
+    const previous = responses["apps.check"]
+    onTestFinished(() => { responses["apps.check"] = previous })
+    const answer = { sections: ["content", "comments"], supportedSectionLimits: ["content:read", "content", "comments:read"] }
+    responses["apps.check"] = { linked: true, status: 200, answer }
+    const wrapper = await render()
+    const group = (name: string) => wrapper.findAllComponents(ConsoleRadioGroup).find(item => String(item.vm.$attrs["aria-labelledby"]).endsWith(`-p1-${name}`))!
+    await wrapper.get("[aria-label='Edit the apps and sections of Bob']").trigger("click")
+    await flushPromises()
+    expect(group("content").props()).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ value: "edit", disabled: true })]) })
+    expect(group("comments").props()).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ value: "full", disabled: true })]) })
+    expect(group("comments").props()).toMatchObject({ modelValue: "read" })
+    const cancel = [...document.body.querySelectorAll("button")].find(button => button.textContent?.trim() === "Cancel")!
+    cancel.click()
+    await flushPromises()
+    answer.supportedSectionLimits.push("content:edit")
+    await wrapper.get("#vitehub-team-invite-email").setValue("grace@example.com")
+    await wrapper.get("[aria-labelledby^='vitehub-team-invite-access ']").trigger("click")
+    await flushPromises()
+    expect(document.body.textContent).toContain("Apps and sections of the invite")
+    expect(group("content").props()).toMatchObject({ items: expect.arrayContaining([expect.objectContaining({ value: "edit", disabled: false })]) })
+    group("content").vm.$emit("update:modelValue", "edit")
+    await flushPromises()
+    document.querySelector<HTMLButtonElement>('button[form="vitehub-member-access"]')!.click()
+    await flushPromises()
+    await wrapper.get("form[novalidate]").trigger("submit")
+    await flushPromises()
+    expect(inputs("invitations.create")).toMatchObject([{ projectSections: { p1: ["comments:read", "content:edit"] } }])
+  })
+
   it("offers Console-stored Env when the linked app does not report Env", async () => {
     const previous = responses["apps.check"]
     responses["apps.check"] = { linked: true, status: 200, answer: { sections: ["comments"] }, consoleEnvValues: true }

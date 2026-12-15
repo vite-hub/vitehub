@@ -22,6 +22,12 @@ export interface ConsoleAccessApp {
   hosted: boolean
 }
 
+/** What an app tells the access editor about section limits. An empty list means no limits are supported. */
+export interface ConsoleAccessReport {
+  sections: string[]
+  supportedSectionLimits?: string[]
+}
+
 const readSuffix = ":read"
 
 export function everyApp(): ConsoleMemberAccess {
@@ -44,11 +50,15 @@ export function sectionIdsOf(list: readonly string[]): string[] {
   return [...new Set(list.map(entry => entry.split(":")[0]!))]
 }
 
+export function sectionLimit(section: string, mode: Exclude<ConsoleSectionMode, "off">): string {
+  return mode === "full" ? section : `${section}:${mode}`
+}
+
 /** Set the mode of one section in a list, and keep the other sections. */
 export function withSectionMode(list: readonly string[], section: string, mode: ConsoleSectionMode): string[] {
   const rest = list.filter(entry => entry.split(":")[0] !== section)
   if (mode === "off") return rest
-  return [...rest, mode === "full" ? section : `${section}:${mode}`]
+  return [...rest, sectionLimit(section, mode)]
 }
 
 export function sectionLabel(section: string): string {
