@@ -101,9 +101,11 @@ describe("WorkspaceEditorHead", () => {
     expect(wrapper.get(".vh-ws-breadcrumb b").text()).toBe("name-tagger.model.ts");
   });
 
-  it.each([["src/style.css", "#"], ["index.html", "<>"]])("shows the icon for %s in the breadcrumb", (path, glyph) => {
+  it.each(["src/style.css", "index.html"])("draws the logo for %s in the breadcrumb", path => {
     const wrapper = mount(WorkspaceEditorHead, { global, props: { path } });
-    expect(wrapper.get(".vh-ws-breadcrumb .vh-ws-file-icon").text()).toBe(glyph);
+    const icon = wrapper.get(".vh-ws-breadcrumb .vh-ws-file-icon");
+    expect(icon.find("path").exists()).toBe(true);
+    expect(icon.find("text").exists()).toBe(false);
   });
 
   it("draws the muted dot for an extension that is a name of Object.prototype", () => {
