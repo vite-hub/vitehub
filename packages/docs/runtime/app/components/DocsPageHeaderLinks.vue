@@ -23,24 +23,52 @@ function openPendingMenu(event: MouseEvent | KeyboardEvent) {
   menuOpen.value = true
 }
 
-async function copyText(text: string, title: string) {
-  if (await copy(text)) toast.add({ title, icon: "i-lucide-check" })
+async function copyUrl(url: string, title: string) {
+  if (await copy(url)) {
+    toast.add({ title, icon: "i-lucide-check" })
+    return
+  }
+  toast.add({
+    title: "Copy failed. Select the URL and copy it manually.",
+    description: url,
+    ui: { description: "select-all break-all" },
+    duration: 0,
+    color: "error",
+  })
 }
 
 const pageMarkdown = () => $fetch<string>(links.value?.markdownPath ?? "", { responseType: "text" })
+const viewMarkdown = computed(() => ({
+  label: "View as Markdown",
+  icon: "i-simple-icons-markdown",
+  to: links.value?.markdownPath,
+  target: "_blank",
+  external: true,
+}))
 
 function copyPageFailed() {
-  toast.add({ title: "Could not copy the page", description: "Open the Markdown view instead.", icon: "i-lucide-x" })
+  toast.add({
+    title: "Could not copy the page",
+    description: "Open the Markdown and copy the text manually.",
+    actions: [viewMarkdown.value],
+    duration: 0,
+    color: "error",
+  })
 }
 
-function mcpItems(server: { name: string, url: string, guide: string | null }) {
+function mcpMenu(server: { name: string, url: string, guide: string | null }) {
   const install = docsMcpInstallLinks(server)
-  return [
-    { label: "Copy MCP server URL", icon: "i-lucide-plug", onSelect: () => copyText(server.url, "MCP server URL copied") },
-    { label: "Add MCP server to Cursor", icon: "i-simple-icons-cursor", to: install.cursor, external: true },
-    { label: "Add MCP server to VS Code", icon: "i-simple-icons-visualstudiocode", to: install.vscode, external: true },
-    ...server.guide ? [{ label: "Set up other AI tools", icon: "i-lucide-book-open", to: server.guide }] : [],
-  ]
+  return {
+    label: "Set up MCP",
+    icon: "i-lucide-plug",
+    content: { collisionPadding: 8 },
+    children: [
+      { label: "Copy MCP server URL", icon: "i-lucide-link", onSelect: () => copyUrl(server.url, "MCP server URL copied") },
+      { label: "Add to Cursor", icon: "i-simple-icons-cursor", to: install.cursor, external: true },
+      { label: "Add to VS Code", icon: "i-simple-icons-visualstudiocode", to: install.vscode, external: true },
+      ...server.guide ? [{ label: "Set up other AI tools", icon: "i-lucide-book-open", to: server.guide }] : [],
+    ],
+  }
 }
 
 const items = computed(() => {
@@ -49,16 +77,14 @@ const items = computed(() => {
 
   return [
     [
-      { label: "View as Markdown", icon: "i-simple-icons-markdown", to: page.markdownPath, target: "_blank", external: true },
-      {
-        label: "Copy Markdown URL",
-        icon: "i-lucide-link",
-        onSelect: () => copyText(page.markdownUrl, "Markdown URL copied"),
-      },
+      viewMarkdown.value,
+      { label: "Copy Markdown URL", icon: "i-lucide-link", onSelect: () => copyUrl(page.markdownUrl, "Markdown URL copied") },
+    ],
+    [
       { label: "Open in ChatGPT", icon: "i-simple-icons-openai", to: page.chatGptUrl, target: "_blank" },
       { label: "Open in Claude", icon: "i-simple-icons-anthropic", to: page.claudeUrl, target: "_blank" },
     ],
-    ...mcp ? [mcpItems(mcp)] : [],
+    ...mcp ? [[mcpMenu(mcp)]] : [],
   ]
 })
 </script>
@@ -80,10 +106,10 @@ const items = computed(() => {
       <LazyUDropdownMenu
         v-model:open="menuOpen"
         hydrate-on-idle
-        size="sm"
+        size="md"
         :items="items"
         :content="{ align: 'end', side: 'bottom', sideOffset: 8 }"
-        :ui="withDocsTheme('dropdownMenu', { item: 'pointer-coarse:min-h-11 pointer-coarse:items-center' })"
+        :ui="withDocsTheme('dropdownMenu', { item: 'items-center gap-2 px-2 pointer-coarse:min-h-11' })"
         @hydrated="menuHydrated = true"
       >
         <UButton
