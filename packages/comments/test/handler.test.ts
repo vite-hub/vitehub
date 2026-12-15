@@ -71,6 +71,14 @@ async function setup(input: { user?: CommentsUser | null, options?: DefineCommen
 }
 
 describe("Comments API", () => {
+  it("keeps the image key when a thread is saved and read back", async () => {
+    const { call } = await setup()
+    const image = { kind: "image", selector: "#slide", imageKey: "1y4kh", x: 50, y: 120 }
+    const created = await call("/threads", { method: "POST", json: { page: "/", anchor: image, body: "Here" } })
+    expect(created.response.ok).toBe(true)
+    expect((await call("/threads?page=/")).body.data).toMatchObject([{ anchor: image }])
+  })
+
   it("uses the normalized current page for session permissions", async () => {
     const { call } = await setup({ options: {
       authorize: ({ subject }) => subject?.kind === "page" && subject.id === "/allowed",
