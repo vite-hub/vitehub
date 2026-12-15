@@ -44,3 +44,26 @@ it.each(["list", "ids"])("polls 50 session summaries using only finish observati
     expect(call[1]).toEqual({ observationNames: ["agent.invocation.finish"] })
   }
 })
+
+it.each(["failed", "cancelled"] as const)("projects measured usage for a %s provider turn", async status => {
+  const store = createMemoryAgentInvocationStore()
+  const timestamp = new Date().toISOString()
+  store.create({
+    createdAt: timestamp,
+    id: "interrupted",
+    observations: [{
+      attributes: { "usage.partial": true, "usage.record": { usage: { totalTokens: 12 } } },
+      name: status === "failed" ? "agent.invocation.error" : "agent.invocation.cancelled",
+      sequence: 1,
+      timestamp,
+      type: "run",
+    }],
+    status,
+    traceId: "trace-interrupted",
+    updatedAt: timestamp,
+  })
+  getConsoleInvocations.mockReturnValue(defineAgentInvocations({ store }))
+  const result = await listConsoleInvocations({ id: ["interrupted"] })
+  expect(result.invocations).toMatchObject([{ status, usage: { totalTokens: 12 } }])
+  expect(result.invocations[0]).not.toHaveProperty("observations")
+})
