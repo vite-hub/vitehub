@@ -2,11 +2,16 @@ export type EmptySize = "xs" | "sm" | "md";
 export type EmptyVariant = "ghost" | "outline";
 
 export interface EmptyProps {
+  title?: string;
+  description?: string;
+  tone?: "neutral" | "error";
   size?: EmptySize;
   variant?: EmptyVariant;
 }
 
 export interface EmptySlots {
+  icon?: () => unknown;
+  actions?: () => unknown;
   default?: () => unknown;
 }
 

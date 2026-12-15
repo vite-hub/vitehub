@@ -163,9 +163,9 @@ describe("@vite-hub/ui package contract", () => {
     expect(commentsCss).toMatch(/\[data-slot=["']?copy-button["']?\]\{[^}]*display:inline-flex/);
   });
 
-  it("keeps AgentSession as a private component module", () => {
-    expect(existsSync(new URL("../dist/parts/components/agent-session.js", import.meta.url))).toBe(true);
-    expect(readFileSync(new URL("../dist/index.js", import.meta.url), "utf8")).toMatch(/from "\.\/(parts\/components\/agent-session|agent-session-[\w-]+)\.js"/);
+  it.each(["agent-session", "empty"])("keeps %s as a private component module", (name) => {
+    expect(existsSync(new URL(`../dist/parts/components/${name}.js`, import.meta.url))).toBe(true);
+    expect(readFileSync(new URL("../dist/index.js", import.meta.url), "utf8")).toMatch(new RegExp(`from "\\./(parts/components/${name}|${name}-[\\w-]+)\\.js"`, "i"));
   });
 
   it("keeps WebContainer, CodeMirror, and xterm out of the root barrel, and loads the editor and terminal on demand", () => {
