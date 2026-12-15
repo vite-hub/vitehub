@@ -47,7 +47,7 @@ describe("webContainerVitePlugin", () => {
     const config: UserConfig & { nitro?: { handlers?: unknown[], routeRules?: Record<string, unknown> } } = { nitro: { routeRules: { "/api/**": { cors: true } } } }
     const hook = webContainerVitePlugin({ routes: ["/play/**"] }).config
     await (typeof hook === "function" ? hook : hook!.handler).call({} as never, config, { command: "build", mode: "production" })
-    expect(config.nitro?.handlers).toContainEqual(expect.objectContaining({ method: "GET", route: "/webcontainer/connect/:id" }))
+    expect(config.nitro?.handlers).toContainEqual({ handler: "#vitehub/web-container/connect", middleware: true })
     expect(config.nitro?.routeRules).toEqual({
       "/api/**": { cors: true },
       "/play": { headers: webContainerHeaders },

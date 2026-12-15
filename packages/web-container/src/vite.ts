@@ -24,6 +24,7 @@ interface NitroRouteRule {
 }
 
 const connectRoute = "/webcontainer/connect/:id"
+const connectPath = /^\/webcontainer\/connect\/[^/]+$/
 const connectPolicies = {
   "Cross-Origin-Opener-Policy": "unsafe-none",
   "Cross-Origin-Embedder-Policy": "unsafe-none",
@@ -75,7 +76,7 @@ export function webContainerVitePlugin(options: WebContainerOptions): Plugin {
 
   function serve(request: IncomingMessage, response: ServerResponse, next: () => void) {
     const pathname = new URL(request.url ?? "/", "http://localhost").pathname
-    if (request.method === "GET" && /^\/webcontainer\/connect\/[^/]+$/.test(pathname)) {
+    if (request.method === "GET" && connectPath.test(pathname)) {
       response.writeHead(200, connectHeaders)
       response.end(connectPage)
       return
@@ -95,10 +96,14 @@ export function webContainerVitePlugin(options: WebContainerOptions): Plugin {
       nitro.routeRules = { ...nitro.routeRules, ...webContainerRouteRules(routes, nitro.routeRules) }
       const handler = "#vitehub/web-container/connect"
       const kit = createNitroServerKit(nitro)
-      kit.addHandler({ handler, method: "GET", route: connectRoute })
+      kit.addHandler({ handler, middleware: true })
       Object.assign(nitro, kit.config)
       const virtual = (nitro.virtual ??= {})
-      virtual[handler] = `export default () => new Response(${JSON.stringify(connectPage)}, { headers: ${JSON.stringify(connectHeaders)} })`
+      virtual[handler] = `export default (event) => {
+  const { method } = event.req;
+  if ((method !== "GET" && method !== "HEAD") || !${connectPath}.test(event.url.pathname)) return;
+  return new Response(method === "HEAD" ? null : ${JSON.stringify(connectPage)}, { headers: ${JSON.stringify(connectHeaders)} });
+}`
       if (command === "build") {
         const modules = (nitro.modules ??= [])
         if (!modules.includes(staticHeaders)) modules.push(staticHeaders)
