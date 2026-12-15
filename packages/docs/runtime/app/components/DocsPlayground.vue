@@ -4,6 +4,7 @@ import { render, webContainer, Workspace, type WorkspaceExample, type WorkspaceR
 import { fetchSnapshot } from "@vite-hub/web-container"
 import { defineConnect, type ConnectConfig } from "@vite-hub/web-container/connect"
 import { docsAppPath } from "#docs/navigation"
+import { docsFilesFooterKey } from "../composables/headerActions"
 import { docsPlaygroundExampleQuery } from "../utils/docs-playground"
 
 import type { DocsWorkspaceData } from "#docs/runnable"
@@ -38,6 +39,7 @@ const tabItems = tabs.map(({ value, label }) => ({ value, label }))
 
 const example = computed(() => [route.query.example, route.query.template].find((value): value is string => typeof value === "string" && examples.some(example => example.id === value)))
 const open = ref(false)
+const filesFooter = inject(docsFilesFooterKey, shallowRef(null))
 
 function keep(id: string) {
   void router.replace({ query: { ...route.query, example: docsPlaygroundExampleQuery(examples, id), template: undefined }, hash: "" })
@@ -64,6 +66,10 @@ function exampleHref(id: string) {
     >
       <template v-for="tab in tabs" :key="tab.value" #[tab.value]>
         <component :is="tab.component" />
+      </template>
+
+      <template #files-footer>
+        <div ref="filesFooter" class="hidden shrink-0 lg:block" />
       </template>
 
       <template #intro>
