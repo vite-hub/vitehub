@@ -1,5 +1,7 @@
+/** DOM client adapter for selectors, element geometry and text quote resolution. */
 import { commentsClientDiagnostics } from "./client-diagnostics.ts"
-import { targets } from "./targets.ts"
+import { commentText } from "./text.ts"
+import { createBoxAnchor, targets } from "./targets.ts"
 import type { AreaAnchor, CommentAnchor, ElementAnchor, ImageAnchor, TextAnchor } from "./client-types.ts"
 
 /** A point in client (viewport) coordinates, such as `event.clientX` and `event.clientY`. */
@@ -50,8 +52,6 @@ export interface DetachedAnchor {
 }
 
 export type AnchorPosition = ResolvedAnchor | DetachedAnchor
-
-const defaultContext = 32
 
 const clamp = (value: number): number => Math.min(1000, Math.max(0, value))
 
@@ -123,30 +123,6 @@ function pointTarget(point: AnchorPoint, options: CreateAnchorOptions): Element 
   return stack.find((element): element is Element => element !== null && (!node || node.contains(element)) && !options.ignore?.(element))
 }
 
-function textNodes(node: Node, into: Text[] = []): Text[] {
-  for (const child of node.childNodes) {
-    if (child.nodeType === 3) into.push(child as Text)
-    else if (child.nodeType === 1) textNodes(child, into)
-  }
-  return into
-}
-
-const FOLLOWING = 4
-
-function textOffset(element: Element, container: Node, offset: number): number {
-  let total = 0
-  const next = container.nodeType === 3 ? undefined : container.childNodes[offset]
-  for (const node of textNodes(element)) {
-    if (container.nodeType === 3) {
-      if (node === container) return total + offset
-    } else if (next ? node === next || next.compareDocumentPosition(node) & FOLLOWING : !container.contains(node) && container.compareDocumentPosition(node) & FOLLOWING) {
-      break
-    }
-    total += node.data.length
-  }
-  return total
-}
-
 function rangeOf(target: Range | Selection): Range | undefined {
   if ("rangeCount" in target) return target.rangeCount > 0 && !target.isCollapsed ? target.getRangeAt(0) : undefined
   return target.collapsed ? undefined : target
@@ -165,15 +141,10 @@ function textAnchor(target: Range | Selection, options: CreateAnchorOptions): Te
   if (options.root && (!options.root.contains(range.startContainer) || !options.root.contains(range.endContainer) || !options.root.contains(element))) {
     throw commentsClientDiagnostics.COMMENTS_R0001({ target: "a selection outside the configured root" })
   }
-  const start = textOffset(element, range.startContainer, range.startOffset)
-  const text = textNodes(element).map(node => node.data).join("")
-  const context = options.context ?? defaultContext
   return {
     kind: "text",
     selector: selectorFor(element, options.root ?? defaultRoot(element)),
-    exact,
-    prefix: text.slice(Math.max(0, start - context), start),
-    suffix: text.slice(start + exact.length, start + exact.length + context),
+    ...commentText.capture(element, range, { context: options.context }),
   }
 }
 
@@ -191,7 +162,7 @@ function boxAnchor(element: Element, options: CreateAnchorOptions, point: Anchor
   if (options.root && !options.root.contains(element)) throw commentsClientDiagnostics.COMMENTS_R0001({ target: "an element outside the configured root" })
   const box = boxOf(element)
   const selector = selectorFor(element, options.root ?? defaultRoot(element))
-  const image = isImage(element) ? { imageKey: targets.imageKey(element) } : undefined
+  const image = isImage(element) ? { image: true, imageKey: targets.imageKey(element) } : undefined
   if (options.area) {
     const x = thousandths(options.area.left - box.left, box.width)
     const y = thousandths(options.area.top - box.top, box.height)
@@ -202,11 +173,11 @@ function boxAnchor(element: Element, options: CreateAnchorOptions, point: Anchor
       width: Math.max(0, thousandths(options.area.left + options.area.width - box.left, box.width) - x),
       height: Math.max(0, thousandths(options.area.top + options.area.height - box.top, box.height) - y),
     }
-    if (area.width > 0 && area.height > 0) return image ? { kind: "image", ...image, ...area } : { kind: "area", ...area }
+    if (area.width > 0 && area.height > 0) return createBoxAnchor({ ...image, ...area })
   }
   const x = point ? thousandths(point.x - box.left, box.width) : 500
   const y = point ? thousandths(point.y - box.top, box.height) : 500
-  return image ? { kind: "image", ...image, selector, x, y } : { kind: "element", selector, x, y }
+  return createBoxAnchor({ ...image, selector, x, y })
 }
 
 /**
@@ -221,43 +192,6 @@ export function createAnchor(target: AnchorTarget, options: CreateAnchorOptions 
   const element = pointTarget(target, options)
   if (!element) throw commentsClientDiagnostics.COMMENTS_R0001({ target: `the point ${Math.round(target.x)}, ${Math.round(target.y)}` })
   return boxAnchor(element, options, target)
-}
-
-interface QuoteMatch {
-  ambiguous: boolean
-  start: number
-  score: number
-}
-
-const minimumContext = 4
-
-function findQuote(text: string, anchor: TextAnchor): QuoteMatch | undefined {
-  const matches: QuoteMatch[] = []
-  for (let at = text.indexOf(anchor.exact); at !== -1; at = text.indexOf(anchor.exact, at + 1)) {
-    const before = text.slice(0, at)
-    const after = text.slice(at + anchor.exact.length)
-    let score = 0
-    while (score < anchor.prefix.length && before.at(-1 - score) === anchor.prefix.at(-1 - score)) score++
-    let tail = 0
-    while (tail < anchor.suffix.length && after[tail] === anchor.suffix[tail]) tail++
-    matches.push({ start: at, score: score + tail, ambiguous: false })
-  }
-  if (matches.length === 1) return matches[0]
-  const needed = Math.min(minimumContext, anchor.prefix.length + anchor.suffix.length)
-  const best = matches.reduce<QuoteMatch | undefined>((top, match) => (!top || match.score > top.score ? match : top), undefined)
-  if (!best || needed === 0 || best.score < needed) return undefined
-  return { ...best, ambiguous: matches.filter(match => match.score === best.score).length > 1 }
-}
-
-function boundary(nodes: Text[], offset: number, end: boolean): { node: Text, offset: number } | undefined {
-  let total = 0
-  for (const node of nodes) {
-    const next = total + node.data.length
-    if (end ? offset > total && offset <= next : offset >= total && offset < next) return { node, offset: offset - total }
-    total = next
-  }
-  const last = nodes.at(-1)
-  return last && offset === total ? { node: last, offset: last.data.length } : undefined
 }
 
 function visible(rect: AnchorRect): boolean {
@@ -283,29 +217,17 @@ const PIN_GUTTER = 8
 const PIN_ROOM = 28 + 2
 
 function resolveText(anchor: TextAnchor, element: Element): TextResolution | undefined {
-  const nodes = textNodes(element)
-  const text = nodes.map(node => node.data).join("")
-  const match = findQuote(text, anchor)
+  const match = commentText.locate(element, anchor)
   if (!match) return undefined
-  const start = match.start
-  const from = boundary(nodes, start, false)
-  const to = boundary(nodes, start + anchor.exact.length, true)
+  const { range } = match
   const own = boxOf(element)
   let rect = own
-  let last = own
-  if (from && to) {
-    const doc = ownerDocument(element) ?? document
-    const range = doc.createRange()
-    range.setStart(from.node, from.offset)
-    range.setEnd(to.node, to.offset)
-    if (typeof range.getBoundingClientRect === "function") {
-      const { left, top, width, height } = range.getBoundingClientRect()
-      if (visible({ left, top, width, height })) rect = { left, top, width, height }
-    }
-    const lines = typeof range.getClientRects === "function" ? [...range.getClientRects()].filter(visible) : []
-    const line = lines.at(-1)
-    last = line ? { left: line.left, top: line.top, width: line.width, height: line.height } : rect
+  if (typeof range.getBoundingClientRect === "function") {
+    const { left, top, width, height } = range.getBoundingClientRect()
+    if (visible({ left, top, width, height })) rect = { left, top, width, height }
   }
+  const lines = typeof range.getClientRects === "function" ? [...range.getClientRects()].filter(visible) : []
+  const last = lines.at(-1) ?? rect
   if (!visible(rect)) return undefined
   const view = ownerDocument(element)?.defaultView
   const block = boxOf(blockOf(element))
@@ -345,20 +267,10 @@ function isClipped(element: Element, x: number, y: number): boolean {
 export function anchorRange(anchor: TextAnchor, root: ParentNode = document): Range | undefined {
   let best: { range: Range, score: number, ambiguous: boolean } | undefined
   for (const element of lookup(root, anchor.selector)) {
-    const nodes = textNodes(element)
-    const match = findQuote(nodes.map(node => node.data).join(""), anchor)
-    const from = match && boundary(nodes, match.start, false)
-    const to = match && boundary(nodes, match.start + anchor.exact.length, true)
-    if (!match || !from || !to) continue
-    if (best && match.score === best.score) {
-      best.ambiguous = true
-      continue
-    }
-    if (best && match.score < best.score) continue
-    const range = (ownerDocument(element) ?? document).createRange()
-    range.setStart(from.node, from.offset)
-    range.setEnd(to.node, to.offset)
-    best = { range, score: match.score, ambiguous: match.ambiguous }
+    const match = commentText.locate(element, anchor)
+    if (!match) continue
+    if (!best || match.score > best.score) best = match
+    else if (match.score === best.score) best.ambiguous = true
   }
   return best && !best.ambiguous ? best.range : undefined
 }

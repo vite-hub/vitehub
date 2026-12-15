@@ -34,12 +34,18 @@ test("the homepage draws only the primitive icons in view", async (t) => {
 test("the CMS demo keeps drafts and comments with their page", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ reducedMotion: "reduce" });
+  const page = await browser.newPage({ reducedMotion: "reduce", colorScheme: "light" });
   await page.goto(new URL("/cms", base).href);
   const demo = page.locator("#editor:not([inert])");
   const title = demo.getByRole("textbox", { name: "Title" });
   const button = (name) => demo.getByRole("button", { name, exact: true });
 
+  await button("home.md").waitFor();
+  assert.equal(await demo.getByText("home.md", { exact: true }).filter({ visible: true }).count(), 1);
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.locator("html.dark").waitFor();
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await page.locator("html.light").waitFor();
   const draftTitle = page.locator("#draft-title");
   await draftTitle.fill("A new heading");
   assert.equal(await title.inputValue(), "A new heading");
@@ -119,11 +125,16 @@ test("the CMS demo keeps drafts and comments with their page", async (t) => {
   assert.equal(await review.locator("mark").innerText(), "A new heading");
   const agent = page.locator("#agent");
   const nextSection = page.locator("#built-on");
+  await nextSection.locator('a[href="/docs/forms"]').waitFor();
+  await nextSection.getByRole("link", { name: "Comark" }).waitFor();
   const top = await nextSection.evaluate(section => section.offsetTop);
   for (const label of ["Claude", "MCP", "ChatGPT"]) {
     await agent.getByRole("tab", { name: label }).click();
     assert.equal(await nextSection.evaluate(section => section.offsetTop), top);
-    await agent.getByText(label === "MCP" ? "ViteHub MCP" : label, { exact: true }).and(agent.locator("div")).waitFor();
+    const panel = agent.locator(".agent-view:visible");
+    assert.equal(await panel.count(), 1);
+    await panel.getByText(label === "MCP" ? "ViteHub MCP" : label, { exact: true }).waitFor();
+    assert.match(await panel.innerText(), label === "MCP" ? /run_operation/ : label === "Claude" ? /Suggestion/ : /ViteHub CMS/);
   }
   await agent.getByRole("link", { name: "Apply to draft" }).click();
   await body.getByText(/GPS routes/).waitFor();
@@ -142,4 +153,26 @@ test("the CMS demo keeps drafts and comments with their page", async (t) => {
   await page.setViewportSize({ width: 320, height: 800 });
   assert.ok(await page.locator("header").getByRole("link", { name: "Docs", exact: true }).isVisible());
   assert.ok(await demo.getByText(/stay in this tab/).isVisible());
+});
+
+test("the CMS preview highlights only the new words until publication", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1360, height: 840 } });
+  await page.clock.install();
+  await page.goto(new URL("/cms", base).href);
+  const demo = page.locator("#editor:not([inert])");
+  await demo.locator(".ProseMirror").waitFor();
+  await demo.scrollIntoViewIfNeeded();
+  await page.evaluate(() => document.fonts.ready);
+  const mark = demo.locator("article mark");
+  const height = await demo.evaluate(el => el.offsetHeight);
+  await page.clock.runFor(10_000);
+  assert.match(await mark.innerText(), /^offline/);
+  assert.equal(await demo.evaluate(el => el.offsetHeight), height);
+  await page.clock.runFor(6_000);
+  await demo.getByRole("button", { name: "Replay" }).waitFor();
+  assert.equal(await mark.count(), 0);
+  assert.match(await demo.locator("article").innerText(), /offline on deck and syncs in port/);
+  assert.equal(await demo.evaluate(el => el.offsetHeight), height);
 });
