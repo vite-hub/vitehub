@@ -4,9 +4,10 @@ import { normalizePackageExports } from "@vite-hub/internal/package-exports"
 
 export default defineConfig({
   pack: {
+    copy: [{ from: "node_modules/is-mcp-ok/dist/panel", to: "dist" }],
     tsconfig: "tsconfig.build.json",
     deps: {
-      alwaysBundle: [/^@vite-hub\/internal/],
+      alwaysBundle: [/^@vite-hub\/internal/, "is-mcp-ok/vite"],
       neverBundle: [/^#vitehub\/mcp\//, "vite", "h3", "ai", "@ai-sdk/mcp"],
       onlyBundle: false,
     },
