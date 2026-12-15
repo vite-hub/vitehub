@@ -243,6 +243,23 @@ finish before a merge, and a failing GitHub Actions check outside
 same check. A pass that assessed the current head and all its feedback lets
 failing `reviewChecks` alone merge.
 
+An external wait without a dependency retries after two hours, or after the
+three-hour cooldown if the head spent its no-progress budget. A service can
+recover without a GitHub event. Only set `wait.requiresHuman: true` when a
+person must act. Omit `wait.wake` and `reviewedHead` in that case. Once checks
+have settled without failures or conflicts, the host waits for feedback, a
+change to the head or base, or a new failure. A human action never records a
+review. A head already reviewed can still merge when its gates open.
+
+With `ciRecovery: false`, the host can also retain a diagnosis after a pass
+parks on a failed GitHub Actions job. This applies to a single failure showing
+an npm 404 for an unscoped public tarball. The repository must be public, the PR
+must leave dependency files unchanged, and the base pnpm catalog must list that
+version or allow the patch update. Every three hours the host checks the same
+tarball with an unauthenticated HEAD request to the npm registry. A 200 updates
+the PR status once to suggest a manual rerun. The check remains failed until
+GitHub reports otherwise. New job evidence or feedback reopens the work.
+
 `deferWhilePending` (default `true`) holds a pass while required checks or
 review checks run, unless a failure or conflict already needs repair; the PR
 wakes once the gates stop. `noProgressBudget` (default `3`, `false` disables it)
