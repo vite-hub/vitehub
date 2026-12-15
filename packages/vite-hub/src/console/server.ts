@@ -12,6 +12,7 @@ import { getConsoleBlob, installConsoleBlob } from "./runtime/server/blob.ts"
 import { getConsoleDefinitions, installConsoleDefinitions } from "./runtime/server/definitions.ts"
 import { getConsoleDatabase, installConsoleDatabase } from "./runtime/server/database.ts"
 
+export { localConsoleUser } from "./runtime/server/access.ts"
 export { agentConsole, type ConsoleInvocationLink, type ConsoleRuntime } from "./runtime/server/agent-console.ts"
 
 export {

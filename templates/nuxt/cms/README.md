@@ -47,9 +47,13 @@ See [CMS hosts](https://vitehub.dev/docs/cms/hosts) for provisioning and [link t
 
 Each deployment uses its own storage. Deploying the code alone starts the examples in an empty store. To [move published content and uploads](https://vitehub.dev/docs/content/cli#move-published-content), remove the `seed` option and its import in `server/content.ts` before the destination starts.
 
-## Let an Agent suggest a headline
+## Draft a headline from a comment
 
-With the dev server running, use another terminal in the project.
+On the unsigned local dev server, open `/posts/crossing` and click **Enable comments**. Press **C**, click the headline and send `Title: Against the tide`. The Headline Agent replies in the thread. Click **Review in Console** to compare the draft with the published post. Only **Publish** changes the public page.
+
+The Agent in `server/comments.ts` responds only to a local editor's `Title:` comment on a post headline. Other comments stay in the thread. In production, comments require a signed Console user and the Agent does not run.
+
+You can also draft the title from another terminal in the project.
 
 ```sh
 pnpm vitehub editor draft crossing "Against the tide"
