@@ -233,6 +233,19 @@ describe("vitehub init --from", () => {
     expect(JSON.parse(await readFile(join(parent, "app", "package.json"), "utf8"))).toEqual({ name: "my-chosen-name" })
   })
 
+  it("keeps the package manager and quotes both paths in a zip confirmation command", async () => {
+    const parent = await createProject({ "package-lock.json": "{}" })
+    await writeFile(join(parent, "source app.zip"), zipOf(baseFiles))
+    const result = await run(["my app", "--from", "source app.zip", "--pm=pnpm", "--no-install", "--json"], parent)
+    expect(result.exitCode).toBe(2)
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      packageManager: "pnpm",
+      rerun: "pnpm dlx vite-hub init 'my app' --from 'source app.zip' --pm pnpm --no-install --yes --json",
+    })
+    expect(result.spawned).toEqual([])
+    expect(existsSync(join(parent, "my app"))).toBe(false)
+  })
+
   it("unpacks a local zip and skips automatic install", async () => {
     const parent = await createProject()
     await writeFile(join(parent, "demo.zip"), zipOf({ "package.json": JSON.stringify({ name: "x", scripts: { dev: "vite dev" } }), "src/main.ts": "export {}\n" }))
