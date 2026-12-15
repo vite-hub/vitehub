@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { isAbsolute, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { gzipSync } from "node:zlib"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -260,6 +260,7 @@ describe("Content snapshot build", () => {
   }
 
   const importBase = join(import.meta.dirname, "../src/index.ts")
+  const externalPackage = (id: string) => !id.startsWith(".") && !id.startsWith("\0") && !isAbsolute(id)
   const contentModule = [
     `import { defineContent } from ${JSON.stringify(importBase)}`,
     "import { files } from \"@vite-hub/source\"",
@@ -308,7 +309,7 @@ describe("Content snapshot build", () => {
     const options = { dev: false, rollupConfig: { plugins: [] as RolldownPlugin[] } }
     plugin.nitro.setup({ options })
     const { rolldown } = await import("vite/rolldown")
-    const bundle = await rolldown({ input: entry, cwd: project, platform: "node", external: [/^node:/, "@vite-hub/kv"], plugins: options.rollupConfig.plugins })
+    const bundle = await rolldown({ input: entry, cwd: project, platform: "node", external: externalPackage, plugins: options.rollupConfig.plugins })
     await bundle.write({ dir: join(project, "dist"), entryFileNames: "entry.mjs" })
     await bundle.close()
 
@@ -326,7 +327,7 @@ describe("Content snapshot build", () => {
     const options = { dev: true, rollupConfig: { plugins: [] as RolldownPlugin[] } }
     plugin.nitro.setup({ options })
     const { rolldown } = await import("vite/rolldown")
-    const bundle = await rolldown({ input: join(project, "server/entry.ts"), cwd: project, platform: "node", external: [/^node:/], plugins: options.rollupConfig.plugins })
+    const bundle = await rolldown({ input: join(project, "server/entry.ts"), cwd: project, platform: "node", external: externalPackage, plugins: options.rollupConfig.plugins })
     const { output } = await bundle.generate({})
     await bundle.close()
     expect(output.map(chunk => chunk.fileName).filter(file => file.includes("vitehub-content-snapshot_"))).toEqual([])

@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { agentWithSkills, codexDriver, defineAgent } from "@vite-hub/agent"
+import { skills } from "@vite-hub/agent/capabilities"
+import { createWorkspace, defineWorkspace } from "@vite-hub/workspace"
+import { skillSource, type SkillSettingsStore } from "../src/skills.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "@vite-hub/agent/server"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { installConsoleAgentDefinitions } from "../src/console/runtime/server/agents.ts"
@@ -27,10 +30,10 @@ function install() {
     invocations,
   })
 }
-function call(query: Record<string, string> = {}) {
+function call(query: Record<string, string> = {}, operation = "skills.inspect") {
   return handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
     method: "POST", headers: { [consoleRpcHeader]: "1", "content-type": "application/json" },
-    body: operationRpcBody("skills.inspect", query),
+    body: operationRpcBody(operation, query),
   }))
 }
 afterEach(() => { vi.unstubAllGlobals(); installConsoleAccess({ mode: "open" }) })
@@ -98,4 +101,78 @@ describe("Console bundled Skills", () => {
     expect(response.status).toBe(200)
     expect(await operationRpcResponseResult(response)).toMatchObject({ ok: true, value: { content: "# Review\n\nRead the evidence.\n" } })
   })
+})
+
+function managedSkills() {
+  const values = new Map<string, string[]>()
+  const store: SkillSettingsStore = {
+    get: async key => [undefined, values.get(key)],
+    set: async (key, value) => {
+      values.set(key, value)
+      return [undefined, undefined]
+    },
+  }
+  const path = "skills/review"
+  const list = vi.fn(() => ["v1", "v2", "broken"])
+  const load = vi.fn(async ({ revision }: { revision: string }) => {
+    if (revision === "broken") throw new Error("private library detail")
+    return { revision, files: { "SKILL.md": `---\nname: review\ndescription: Check work.\n---\n${revision}` } }
+  })
+  function definition(agent: string) {
+    const source = skillSource({ name: "review", revision: "v1", load, revisions: { agent, store, list } })
+    return defineAgent({ driver: codexDriver(), runtime: false, workspace: { materialize: "none" }, capabilities: [skills({ path, source })] })
+  }
+  const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+  installConsoleInvocations(process.cwd(), invocations)
+  installConsoleAgentDefinitions(["stable", "preview"].map(agent => ({ definition: definition(agent), fallbackName: agent })), { invocations })
+  const select = (expected: string, revision: string) => call({ agent: "preview", path, expected, revision }, "skills.select")
+  const workspace = (agent: string) => createWorkspace({
+    name: agent, ...defineWorkspace({ store: { driver: "memory" }, sources: definition(agent).sources }),
+  })
+  return { path, list, load, select, values, workspace }
+}
+
+it("validates a revision, persists it per Agent and rolls back without changing an open Workspace", async () => {
+  const { path, load, select, workspace } = managedSkills()
+  const file = path + "/SKILL.md"
+  const existing = workspace("preview")
+  expect(await existing.readFile(file)).toContain("v1")
+  expect((await select("v1", "v2")).status).toBe(200)
+  expect(load).toHaveBeenCalledTimes(2)
+  expect(await operationRpcResponseResult(await call({ agent: "preview" }))).toMatchObject({
+    value: { pins: [{ revision: "v2", previous: "v1", choices: ["v1", "v2", "broken"] }] },
+  })
+  expect(await workspace("preview").readFile(file)).toContain("v2")
+  expect(await workspace("stable").readFile(file)).toContain("v1")
+  expect(await existing.readFile(file)).toContain("v1")
+  expect((await select("v1", "broken")).status).toBe(409)
+  expect((await select("v2", "v1")).status).toBe(200)
+  expect(await workspace("preview").readFile(file)).toContain("v1")
+})
+
+it("keeps the active revision on invalid, unavailable or read-only selections", async () => {
+  const { list, load, select, values } = managedSkills()
+  expect((await select("v1", "unknown")).status).toBe(400)
+  expect(load).not.toHaveBeenCalled()
+  const broken = await select("v1", "broken")
+  expect(broken.status).toBe(503)
+  expect(await broken.text()).not.toContain("private library detail")
+  installConsoleAccess({ mode: "open", authorize: () => ({ sections: ["skills:read"] }) })
+  list.mockClear()
+  expect(await (await call({ agent: "preview" })).text()).not.toContain("choices")
+  expect((await select("v1", "v2")).status).toBe(403)
+  expect(list).not.toHaveBeenCalled()
+  expect(values.size).toBe(0)
+})
+
+it("serializes edits to a Source and withdraws rollback when the library removes a revision", async () => {
+  const { list, load, select } = managedSkills()
+  const responses = await Promise.all([select("v1", "v2"), select("v1", "v2")])
+  expect(responses.map(response => response.status).sort()).toEqual([200, 409])
+  list.mockReturnValue(["v2"])
+  const catalog = await operationRpcResponseResult(await call({ agent: "preview" }))
+  expect(catalog).toMatchObject({ value: { pins: [{ revision: "v2", choices: ["v2"] }] } })
+  expect(JSON.stringify(catalog)).not.toContain("previous")
+  expect((await select("v2", "v1")).status).toBe(400)
+  expect(load).toHaveBeenCalledTimes(1)
 })

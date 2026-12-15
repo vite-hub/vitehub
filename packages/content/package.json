@@ -98,7 +98,7 @@
     "build": "vp pack",
     "dev": "vp pack --watch",
     "typecheck": "vp run --cache -t @vite-hub/content#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json",
-    "test": "vp run --cache -t @vite-hub/content#build && vp test"
+    "test": "vp run --cache -t @vite-hub/content#build && MIMALLOC_PURGE_DELAY=0 vp test"
   },
   "dependencies": {
     "@mdream/js": "catalog:markdown",

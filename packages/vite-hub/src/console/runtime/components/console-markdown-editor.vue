@@ -391,8 +391,9 @@ function editorMenuItem(instance: Editor, item: ConsoleEditorItem): ConsoleMenuI
   return { ...item, active: action?.active, disabled: action?.disabled, onSelect: action?.onSelect };
 }
 
+const turnIntoOpen = ref(false);
 const turnInto = consoleTurnIntoItems.map(item => ({ ...item }));
-const turnIntoItems = (instance: Editor) => turnInto.map(item => editorMenuItem(instance, item));
+const turnIntoItems = (instance: Editor) => (turnIntoOpen.value ? turnInto.map(item => editorMenuItem(instance, item)) : []);
 const currentBlock = (instance: Editor): ConsoleEditorItem =>
   turnInto.find(item => handlers.value[item.kind]?.isActive(instance, item)) ?? { icon: "i-lucide-pilcrow", label: "Text" };
 const bubbleItems = computed(() => [
@@ -405,6 +406,24 @@ const bubbleItems = computed(() => [
   ],
   [{ "aria-label": "Link", icon: "i-lucide-link", slot: "link", tooltip: { text: "Link" } }],
 ] satisfies EditorToolbarItem[][]);
+const focusOnEscape = withKeys(() => editor.value?.commands.focus(), ["esc"]);
+const toolbarOptions = computed(() => ({
+  items: bubbleItems.value,
+  shouldShow: showBubble,
+  onKeydown: focusOnEscape,
+  ui: {
+    root: "vitehub-bubble z-50",
+    base: "flex items-stretch gap-0.5 rounded-lg border-0 bg-(--vh-floating) p-1 shadow-(--vh-shadow-floating) backdrop-blur-md",
+    group: "flex items-center gap-0.5",
+    separator: "w-px self-stretch bg-(--ui-border)",
+  },
+}));
+const menuOptions = computed(() => ({
+  items: slashItems.value,
+  filterFields: ["label", "keywords"],
+  limit: 24,
+  ui: { content: "vitehub-slash-menu w-72 max-w-72 max-h-[min(24rem,var(--available-height))] scroll-py-1 overflow-y-auto rounded-xl bg-(--vh-floating) text-default shadow-(--vh-shadow-floating) backdrop-blur-md" },
+}));
 
 function menuTrigger(trigger: Record<string, unknown>): Record<string, unknown> {
   const { "data-slot": _slot, ...rest } = trigger;
@@ -434,12 +453,14 @@ function applyLink(): void {
   linkOpen.value = false;
 }
 
+const blockMenuOpen = ref(false);
 const handleNode = shallowRef<{ node: JSONContent | null, pos: number }>();
 function componentActions(getPos: () => number | undefined): ConsoleMenuItem[][] {
   return editor.value ? blockItems(editor.value, getPos) : [];
 }
 
 function blockItems(instance: Editor, componentPos?: () => number | undefined): ConsoleMenuItem[][] {
+  if (!componentPos && !blockMenuOpen.value) return [];
   const handle = handleNode.value;
   const type = componentPos ? "comarkBlock" : handle?.node?.type;
   const getPos = componentPos ?? (() => handle?.pos);
@@ -451,7 +472,7 @@ function blockItems(instance: Editor, componentPos?: () => number | undefined): 
   }
   return [
     [
-      ...(consoleConvertibleNodes.has(type) ? [{ children: turnIntoItems(instance), icon: "i-lucide-repeat-2", label: "Turn into" }] : []),
+      ...(consoleConvertibleNodes.has(type) ? [{ children: turnInto.map(item => editorMenuItem(instance, item)), icon: "i-lucide-repeat-2", label: "Turn into" }] : []),
       action({ icon: "i-lucide-copy-plus", kind: "duplicate", label: "Duplicate" }),
       { icon: "i-lucide-link", label: "Copy link", onSelect: copy },
     ],
@@ -481,6 +502,7 @@ function insertBelow(instance: Editor | undefined, onClick: () => { pos: number 
 }
 
 function toggleBlockMenu(instance: Editor, open: boolean, select: () => unknown): void {
+  blockMenuOpen.value = open;
   if (open) select();
   instance.chain().setMeta("lockDragHandle", open).run();
 }
@@ -521,26 +543,11 @@ watch(editor, (instance) => {
       :editor="editor"
       :aria-busy="hydrating"
       :hidden="hydrating"
-      :toolbar="{
-        items: bubbleItems,
-        shouldShow: showBubble,
-        onKeydown: withKeys(() => editor?.commands.focus(), ['esc']),
-        ui: {
-          root: 'vitehub-bubble z-50',
-          base: 'flex items-stretch gap-0.5 rounded-lg border-0 bg-(--vh-floating) p-1 shadow-(--vh-shadow-floating) backdrop-blur-md',
-          group: 'flex items-center gap-0.5',
-          separator: 'w-px self-stretch bg-(--ui-border)',
-        },
-      }"
-      :menu="{
-        items: slashItems,
-        filterFields: ['label', 'keywords'],
-        limit: 24,
-        ui: { content: 'vitehub-slash-menu w-72 max-w-72 max-h-[min(24rem,var(--available-height))] scroll-py-1 overflow-y-auto rounded-xl bg-(--vh-floating) text-default shadow-(--vh-shadow-floating) backdrop-blur-md' },
-      }"
+      :toolbar="toolbarOptions"
+      :menu="menuOptions"
     >
       <template #turn-into>
-        <Menu :modal="false">
+        <Menu :modal="false" @update:open="turnIntoOpen = $event">
           <MenuTrigger>
             <template #render="{ props: trigger }">
               <Button v-bind="menuTrigger(trigger)" data-variant="ghost" data-size="sm">

@@ -1,16 +1,19 @@
 import { existsSync, readFileSync } from "node:fs"
 
+import { viteHubNitroBase } from "@vite-hub/internal/build/page-tools"
 import { createNoExternalAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { normalizeNitroPreset } from "@vite-hub/internal/deployment"
 import { createDirectoryDefinitionSource, discoverDefinitions, writeFileIfChanged, writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { mcpPublicRouteNeedsSignedAuth } from "@vite-hub/internal/feature-inputs"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
+import { viteHubBasePath } from "@vite-hub/internal/runtime/page-tools-shared"
 import { dirname, relative, resolve } from "pathe"
 
 import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { ViteHubDefinitionSummary, ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
+import type { McpInspectorContext } from "is-mcp-ok/vite"
 import type { Plugin, UserConfig } from "vite"
 import type { McpOptions } from "./index.ts"
 
@@ -39,7 +42,8 @@ export interface McpVitePluginOptions extends McpOptions {
 }
 
 export type McpVitePlugin = Plugin & {
-  nitro: { name: string, setup(nitro: { options: { dev: boolean, preset: string } }): void }
+  devtools: { capabilities: { build: false }, setup(context: McpInspectorContext): Promise<void> }
+  nitro: { name: string, setup(nitro: { options: { baseURL: string, dev: boolean, preset: string } }): void }
   vitehub: ViteHubInspectionPluginMetadata
 }
 
@@ -242,6 +246,15 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
   return {
     name: MCP_VITE_PLUGIN_NAME,
     enforce: "pre",
+    devtools: {
+      capabilities: { build: false },
+      async setup(context) {
+        const { mcpInspector } = await import("is-mcp-ok/vite")
+        const panel = mcpInspector({ endpoint: `${base}${route}` })
+        if (context.viteConfig.plugins.some(plugin => plugin.name === panel.name)) return
+        panel.devtools.setup(context)
+      },
+    },
     vitehub: {
       inspect: () => ({
         definitions: [{
@@ -259,6 +272,7 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
     nitro: {
       name: MCP_VITE_PLUGIN_NAME,
       setup({ options }) {
+        base = viteHubBasePath(options.baseURL)
         unsupportedHost = elicitationUnsupportedHost(options)
         write(writeFileIfChangedSync)
       },
@@ -269,7 +283,7 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
       const configured = (config as UserConfig & { [VITEHUB_SERVER_DIRS]?: string[] })[VITEHUB_SERVER_DIRS]
       serverDirs = configured ?? [resolve(projectRoot, "server")]
       const kit = createNitroServerKit((config as { nitro?: unknown }).nitro)
-      base = typeof kit.config.baseURL === "string" ? kit.config.baseURL.replace(/\/+$/, "") : ""
+      base = viteHubNitroBase(config)
       write(writeFileIfChangedSync)
       kit.addHandler({ handler: handlerFile(), ...auth === true ? { meta: { ...ownAccessRouteMeta } } : {}, route })
       if (publicRoute) kit.addHandler({ handler: publicHandlerFile(), meta: { ...ownAccessRouteMeta }, route: publicRoute })
