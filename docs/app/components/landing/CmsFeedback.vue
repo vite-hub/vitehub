@@ -73,7 +73,7 @@ function clear() {
     >
       <div class="mb-2 flex items-center gap-2">
         <span class="relative size-7 shrink-0"><CommentPin class="top-full left-0" :author="mia" active draft @select="compose" /></span>
-        <strong>Mia</strong>
+        <strong class="shrink-0">Mia</strong>
         <span class="truncate border-l-2 border-warning pl-2 text-muted">{{ pending.quote || title }}</span>
         <UButton v-if="!example" class="ml-auto" size="xs" variant="ghost" aria-label="Close comment" icon="i-lucide-x" @click="emit('interact'); clear()" />
       </div>
