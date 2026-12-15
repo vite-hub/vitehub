@@ -1,3 +1,4 @@
+import { bindConsoleContentAccess } from "@vite-hub/internal/console"
 import { contentDraftSessionKey, contentPageToolId, viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import { consoleImpersonation } from "./access.ts"
@@ -68,6 +69,7 @@ async function openPreview(match: SiteTokenMatch, headers: Headers): Promise<Res
   const actions = await documents.loadConsoleDocumentActions(section)
   const { claims } = match
   const user = { id: claims.sub, name: claims.name, ...(claims.email ? { email: claims.email.toLowerCase() } : {}), ...(claims.image ? { image: claims.image } : {}) }
+  if (section === "content") bindConsoleContentAccess(user, "read")
   const preview: unknown = await documents.runConsoleDocumentAction(() => actions.preview({ collection, id }, { user }))
   const parameter: unknown = Reflect.get(Object(preview), "parameter")
   const token: unknown = Reflect.get(Object(preview), "token")

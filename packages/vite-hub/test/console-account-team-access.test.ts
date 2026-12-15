@@ -90,6 +90,22 @@ describe("Members page app access", () => {
     expect(inputs("members.update")).toEqual([{ id: "m3", role: "admin", team: "t1" }])
   })
 
+  it("asks for app access before creating a member link and starts with no apps", async () => {
+    const wrapper = await render()
+    const submit = () => wrapper.get("form[novalidate]").trigger("submit")
+    await wrapper.get("#vitehub-team-invite-email").setValue("new@example.com")
+    expect(wrapper.get("#vitehub-team-invite-access-value").text()).toBe("Choose access")
+    await submit()
+    await flushPromises()
+    expect(inputs("invitations.create")).toEqual([])
+    document.querySelector<HTMLButtonElement>('button[form="vitehub-member-access"]')!.click()
+    await flushPromises()
+    expect(wrapper.get("#vitehub-team-invite-access-value").text()).toBe("No apps")
+    await submit()
+    await flushPromises()
+    expect(inputs("invitations.create")).toEqual([{ email: "new@example.com", role: "member", team: "t1", projectIds: [], projectSections: {} }])
+  })
+
   it("keeps the access of a pending invite when the form sets none, and says which access the link gives", async () => {
     const wrapper = await render()
     await wrapper.get("#vitehub-team-invite-email").setValue("grace@example.com")
