@@ -23,7 +23,7 @@ const nodeTypes = (element: Element) => Array.from(element.childNodes, (node) =>
 describe("ChoicesInputStatus", () => {
   it("renders a comment placeholder, not an empty text node, when the state has no message", () => {
     expect(nodeTypes(status("idle"))).toEqual([Node.COMMENT_NODE]);
-    expect(status("error").textContent).toBe("Something went wrong");
+    expect(status("error").textContent).toBe("Search unavailable");
   });
 
   it.each([

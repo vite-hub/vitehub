@@ -1,7 +1,0 @@
-{
-  "cloudflare": {
-    "migrations": [
-      "vitehub-realtime-v1"
-    ]
-  }
-}

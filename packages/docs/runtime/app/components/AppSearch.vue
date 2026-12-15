@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Empty } from "@vite-hub/ui"
+import { useOnline } from "@vueuse/core"
 import { defineShortcuts } from "#imports"
 import { docsSectionForPath, docsSectionHome } from "#docs/navigation"
 
@@ -26,6 +28,8 @@ let rank: DocsSearch | undefined
 const { open } = useContentSearch()
 const hasOpened = ref(open.value)
 const inputId = useId()
+const online = useOnline()
+const searchTerm = ref("")
 
 async function load() {
   if (status.value === "loading" || status.value === "ready") return
@@ -34,10 +38,19 @@ async function load() {
   status.value = rank ? "ready" : "error"
 }
 
+function browse() {
+  searchTerm.value = ""
+  document.getElementById(inputId)?.focus()
+}
+
 function retry() {
   document.getElementById(inputId)?.focus()
   void load()
 }
+
+watch(online, (connected) => {
+  if (connected && open.value && status.value === "error") void load()
+})
 
 watch(open, (value) => {
   if (!value) return
@@ -58,8 +71,6 @@ async function search(query: string, options?: { limit?: number }) {
   results.value = rank?.(query, options?.limit ?? 30) ?? []
   return results.value
 }
-
-const searchTerm = ref("")
 
 function searchPath(prefix: string) {
   return prefix.replace(/\s*>$/, "").split(" > ").join(" / ")
@@ -82,8 +93,9 @@ function searchPath(prefix: string) {
     :fuse="{ resultLimit: 30 }"
     :ui="{
       label: searchTerm ? 'sr-only' : '',
-      empty: status === 'error' ? 'hidden' : 'py-0',
-      content: 'order-last',
+      empty: 'py-0',
+      modal: status === 'error' && searchTerm ? 'vh-search-failed' : '',
+      content: status === 'error' && searchTerm ? 'hidden' : 'order-last',
       footer: 'p-0',
       item: 'data-highlighted:not-data-disabled:before:bg-elevated',
     }"
@@ -113,21 +125,26 @@ function searchPath(prefix: string) {
 
     <template #empty>
       <span v-if="status === 'loading'" role="status" class="block py-4">Loading search…</span>
-      <UEmpty
+      <Empty
         v-else-if="status === 'ready'"
-        role="status"
-        variant="naked"
         title="No matching pages"
         description="Try a shorter name or check the spelling."
-      />
+      >
+        <template #icon><UIcon name="i-lucide-search-x" /></template>
+      </Empty>
     </template>
 
     <template v-if="status === 'error'" #footer>
-      <UAlert role="alert" icon="i-lucide-circle-alert" title="Search could not load." orientation="horizontal" class="items-center rounded-none bg-transparent px-4 py-2 ring-0">
+      <Empty
+        tone="error"
+        :title="online ? 'Search unavailable' : 'You’re offline'"
+        :description="!online ? 'Search will retry when you reconnect.' : !searchTerm ? 'You can still browse the sections below.' : undefined"
+      >
         <template #actions>
-          <UButton variant="outline" class="min-h-10 px-3 pointer-coarse:min-h-11" @click="retry">Try again</UButton>
+          <UButton variant="outline" icon="i-lucide-refresh-cw" class="pointer-coarse:min-h-11" @click="retry">Retry search</UButton>
+          <UButton v-if="searchTerm" variant="ghost" class="pointer-coarse:min-h-11" @click="browse">Browse sections</UButton>
         </template>
-      </UAlert>
+      </Empty>
     </template>
   </LazyUContentSearch>
 </template>

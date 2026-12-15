@@ -111,3 +111,28 @@ test("a filter with no Env matches clears from the keyboard", async () => {
     await browser.close();
   }
 });
+
+test("failed Console search fits its actions and retries the same query on touch", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: "dark" });
+  await page.context().addCookies([{ name: "playground-fail", value: "sections=503", url: origin }]);
+  await page.goto(`${origin}/_vitehub/`);
+  await page.getByRole("heading", { name: "Could not load sections" }).waitFor();
+  await page.keyboard.press("/");
+  const dialog = page.getByRole("dialog");
+  const input = dialog.getByLabel("Search the Console");
+  await dialog.getByRole("alert").getByText("Some Console results are unavailable").waitFor();
+  await dialog.getByRole("option").filter({ hasText: "Toggle theme" }).waitFor();
+  const field = await input.boundingBox();
+  await input.fill("data");
+  await dialog.getByRole("option").first().waitFor({ state: "hidden" });
+  assert.ok((await dialog.boundingBox()).height < 330);
+  assert.equal((await input.boundingBox()).y, field.y);
+  await page.context().clearCookies();
+  await dialog.getByRole("button", { name: "Try again" }).tap();
+  await dialog.getByRole("option").filter({ hasText: /database/i }).first().waitFor();
+  assert.equal(await dialog.getByRole("alert").count(), 0);
+  assert.equal(await input.inputValue(), "data");
+  assert.ok(await input.evaluate(element => element === document.activeElement));
+});
