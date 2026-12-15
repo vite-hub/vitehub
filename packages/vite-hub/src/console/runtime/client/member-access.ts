@@ -1,7 +1,7 @@
 /**
  * The app access of a team member or a pending invitation on the Members page: the apps that the person reaches
  * (`projectIds`, `null` for every app), and in some of them the Console sections (`projectSections`). A section entry
- * is a section id for full use, or `<section>:read` to only read it. The app's own rules stay the maximum: these limits
+ * is a section id for full use, `<section>:read` for reads, or `content:edit` for drafts. The app's own rules stay the maximum: these limits
  * only take access away. Only the role `member` has limits; owners and admins reach every app.
  */
 import { consoleSectionDetails, isConsoleBuiltinSectionId } from "../sections"
@@ -12,8 +12,8 @@ export interface ConsoleMemberAccess {
   projectSections: Record<string, string[]>
 }
 
-/** What a member may do in one section of one app: nothing, read, or everything that the app gives. */
-export type ConsoleSectionMode = "off" | "read" | "full"
+/** What a member may do in one section of one app: nothing, read, edit drafts, or everything that the app gives. */
+export type ConsoleSectionMode = "off" | "read" | "edit" | "full"
 
 /** An app of the team, as the access editor shows it. A Hosted Comments app has no key and only has Comments. */
 export interface ConsoleAccessApp {
@@ -35,19 +35,20 @@ export function memberAccessOf(entry: { projectIds: string[] | null, projectSect
 
 export function sectionModeOf(list: readonly string[], section: string): ConsoleSectionMode {
   if (list.includes(`${section}${readSuffix}`)) return "read"
+  if (section === "content" && list.includes("content:edit")) return "edit"
   return list.includes(section) ? "full" : "off"
 }
 
-/** The section ids that a list names, without `:read`, in list order. */
+/** The section ids that a list names, without the access suffix, in list order. */
 export function sectionIdsOf(list: readonly string[]): string[] {
-  return [...new Set(list.map(entry => entry.endsWith(readSuffix) ? entry.slice(0, -readSuffix.length) : entry))]
+  return [...new Set(list.map(entry => entry.split(":")[0]!))]
 }
 
 /** Set the mode of one section in a list, and keep the other sections. */
 export function withSectionMode(list: readonly string[], section: string, mode: ConsoleSectionMode): string[] {
-  const rest = list.filter(entry => entry !== section && entry !== `${section}${readSuffix}`)
+  const rest = list.filter(entry => entry.split(":")[0] !== section)
   if (mode === "off") return rest
-  return [...rest, mode === "read" ? `${section}${readSuffix}` : section]
+  return [...rest, mode === "full" ? section : `${section}:${mode}`]
 }
 
 export function sectionLabel(section: string): string {

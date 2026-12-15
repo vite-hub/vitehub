@@ -19,6 +19,7 @@ export const renameOperation = defineOperation({
   }),
   kind: "write",
   name: "content.rename",
+  scope: () => "edit",
   run: async (input, context): Promise<ContentDevRenameResult> => write(context, async () => {
     const content = await contentRuntime()
     const access = guard(content, context)

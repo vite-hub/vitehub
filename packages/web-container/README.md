@@ -64,7 +64,7 @@ const { url } = await container.preview.ready
 document.querySelector("iframe")!.src = url
 ```
 
-- `run("install")` runs `npm install`. `run("dev")` and `run("build")` run the npm scripts of the app. Pass an array, such as `run(["node", "scripts/seed.js"])`, to run any command line.
+- `run("install")` runs `npm install`. `run("pnpm-install")` uses pnpm with a flat `node_modules` directory. `run("dev")` and `run("build")` run the npm scripts of the app. Pass an array, such as `run(["node", "scripts/seed.js"])`, to run any command line.
 - Only one `run("dev")` may be active, including while it is spawning. Another call rejects until the process exits; call `kill()` and await `exit` before restarting it.
 - A run returns `output` (a stream that you read once), `exit` (the exit code), `text()` (the last 65,536 output characters after exit), `write(input)`, and `kill()`. The stream buffers up to 65,536 characters and drops excess output until its reader catches up, so an idle terminal cannot accumulate unlimited logs. Pass `signal` to kill it with an `AbortController`.
 - `container.preview.ready` resolves with the app server. It rejects if startup fails or the container is torn down before readiness. `run()` passes `PORT=3000` to every process, and `vite dev` with `vitehub()` and `node .output/server/index.mjs` listen on it. Only the server on that port becomes the preview, not the workers that Nitro starts on random ports first. Pass `bootWebContainer({ port })` to use another port, or `env: { PORT }` on one run. Read `url` from it, because the preview origin is not `localhost`. `run()` also passes `NODE_OPTIONS=--disable-warning=ExperimentalWarning`, because Vite loads the WASI build of Rolldown here and Node warns on each load. Pass your own `NODE_OPTIONS` to replace it.
@@ -86,7 +86,7 @@ const container = await bootWebContainer({
 container.on("status", status => renderChecklist(status.stage, status.steps, status.error))
 ```
 
-The stages are `checking`, `unsupported`, `booting`, `mounting`, `installing`, `starting`, `ready`, and `error`. `installing` starts with `run("install")`. `starting` starts with `run("dev")` and becomes `ready` when the preview server is ready.
+The stages are `checking`, `unsupported`, `booting`, `mounting`, `installing`, `starting`, `ready`, and `error`. `installing` starts with `run("install")` or `run("pnpm-install")`. `starting` starts with `run("dev")` and becomes `ready` when the preview server is ready.
 
 To show a notice before the reader clicks run, call `checkWebContainerSupport()`. It checks `crossOriginIsolated` and `SharedArrayBuffer`, not the browser name. `bootWebContainer()` throws `WEB_CONTAINER_UNSUPPORTED` with the same reason.
 

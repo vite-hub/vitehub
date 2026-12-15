@@ -213,13 +213,9 @@ export async function parseOperationInput(operation: AnyOperation, input: unknow
  * A scoped operation answers `"<section>:<scope>"`, such as `"blob:media"`.
  */
 export function operationSection(operation: Pick<AnyOperation, "scope" | "section">, input: unknown): string | false | undefined {
-  const section = operation.section
-  if (section instanceof Function) {
-    // SAFETY: Callers pass input that the operation schema accepted.
-    const resolved = (section as (value: unknown) => string | undefined)(input)
-    return isSectionId(resolved) ? resolved : undefined
-  }
-  if (section === false) return section
+  if (operation.section === false) return false
+  // SAFETY: Callers pass input that the operation schema accepted.
+  const section = operation.section instanceof Function ? (operation.section as (value: unknown) => string | undefined)(input) : operation.section
   if (!isSectionId(section)) return undefined
   if (!operation.scope) return section
   // SAFETY: operation.scope receives input already validated by the operation schema.

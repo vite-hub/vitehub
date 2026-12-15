@@ -133,11 +133,11 @@ const { device, supported } = useWorkspaceDevice(runner);
 
 ### Share links
 
-With `share`, Copy link puts the files in the URL hash as `#code=…`, with the example id as `template`. Opening the link restores those files on their example and shows a notice. A link that opens while the reader has edits asks first, and a hash without `#code=`, such as an anchor, keeps the run. Download saves a zip named after `name` and the example id, such as `vitehub-kv.zip`.
+With `share`, Copy link puts the files in the URL hash as `#code=…`, with the example id as `template`. Opening the link restores those files on their example. A broken link shows a warning. A link that opens while the reader has edits asks first, and a hash without `#code=`, such as an anchor, keeps the run. Download saves a zip named after `name` and the example id, such as `vitehub-kv.zip`.
 
 ### Sidebar
 
-With a `sidebar` slot, the bar shows a sidebar button. Reset, Download, and Copy link move to the bottom of the sidebar.
+Open More actions for Run locally, Download, and Copy link. Reset has its own button. With a `sidebar` slot, the bar shows a sidebar button. Reset, Download, and Copy link move to the bottom of the sidebar.
 
 ## Accessibility
 
@@ -182,6 +182,7 @@ The workspace is a region named by `label`. The bar, the editor, the tabs, and t
 | --- | --- | --- |
 | `bar-lead` | `WorkspaceSlotProps` | Controls at the start of the bar, after the examples menu. |
 | `bar-actions` | `WorkspaceSlotProps` | Controls at the end of the bar, before Reset. |
+| `files-footer` | `WorkspaceSlotProps` | Controls below the file tree. |
 | `sidebar` | `WorkspaceSlotProps` | The content of the sidebar, such as links to the docs. |
 | `guide` | `WorkspaceSlotProps` | The text of the current step. |
 | `banner` | `WorkspaceSlotProps` | A notice under the bar. |
@@ -196,7 +197,7 @@ The workspace is a region named by `label`. The bar, the editor, the tabs, and t
 | Option | Type | Description |
 | --- | --- | --- |
 | `port` | `number` | The port of the dev server. Other servers do not become the preview. |
-| `snapshot` | `(example) => (() => Promise<Uint8Array \| ArrayBuffer>) \| undefined` | The `node_modules` snapshot of an example. Without one, the runner runs `npm install`. |
+| `snapshot` | `(example) => (() => Promise<Uint8Array \| ArrayBuffer>) \| undefined` | The `node_modules` snapshot of an example. A link that changes dependencies or npm settings skips the snapshot and runs `npm install`. |
 | `connect` | `Connect` | The providers of `defineConnect()`. Their tokens reach the dev server as environment variables. |
 
 ### render

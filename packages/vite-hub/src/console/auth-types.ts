@@ -58,7 +58,7 @@ export type ConsoleAuthorizeContext = ConsoleOpenAuthorizeContext | ConsoleSigne
  * What `console.authorize` returns for one request.
  * - `true` allows every Console section.
  * - `{ sections }` allows only these section ids, for example `["content"]`. `"content:read"` allows only the operations of
- *   that section that read. `"blob:media"` allows the Blob operations on the `media` store only. An empty list is `403`.
+ *   that section that read. `"content:edit"` also allows editing drafts without publishing them. `"blob:media"` allows the Blob operations on the `media` store only. An empty list is `403`.
  *   `grants` lists the page tool roles, such as `comments-read`, that Site access gives the person when they open the
  *   site from the Console. The Comments section limits Comments roles even without `grants`.
  * - `false` is `403`. A `Response` is returned as-is.
