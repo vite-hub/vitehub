@@ -1,6 +1,6 @@
 import { contentRealtimeEditor } from "@vite-hub/content/editor"
 import { readRealtimeYDoc, useRealtimeTiptap } from "@vite-hub/realtime/vue"
-import { computed, onBeforeUnmount, shallowRef, watch } from "vue"
+import { computed, onScopeDispose, shallowRef, watch } from "vue"
 
 import type { RealtimeIssue, RealtimeReadOnlyReason, RealtimeUser } from "@vite-hub/realtime"
 import type { RealtimeResetEvent } from "@vite-hub/realtime/vue"
@@ -190,7 +190,7 @@ export function useConsoleLiveDocument(options: {
     return saved.digest
   }
 
-  onBeforeUnmount(() => focus(undefined))
+  onScopeDispose(() => focus(undefined))
 
   return {
     document: realtime.document,
