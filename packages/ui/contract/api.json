@@ -5263,12 +5263,38 @@
       "source": "src/components/primitive-rail.ts",
       "props": [
         {
+          "name": "closeLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Close\""
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "drawer",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
           "name": "label",
           "type": "string",
           "required": true
+        },
+        {
+          "name": "open",
+          "type": "boolean | undefined",
+          "required": false
         }
       ],
-      "events": [],
+      "events": [
+        {
+          "name": "update:open",
+          "type": "[open: boolean]"
+        }
+      ],
       "slots": [
         "default",
         "footer",
@@ -5288,6 +5314,7 @@
       ],
       "types": [
         "PrimitiveRailProps",
+        "PrimitiveRailEmits",
         "PrimitiveRailSlots"
       ]
     },
