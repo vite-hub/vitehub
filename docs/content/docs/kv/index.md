@@ -8,7 +8,7 @@ navigation.order: 1
 icon: i-lucide-database-zap
 ---
 
-::product-hero{install="vitehub add kv" headline="Save a setting, read it from any route." tagline="Call `kv.set()` and `kv.get()` in any route. Use local files in dev, your host's store in production."}
+::product-hero{install="vitehub add kv" headline="Save a setting, read it from any route." tagline="Use `kv.set()` and `kv.get()` with local files in development and your host's store in production."}
   :landing-demo{name="kv"}
 ::
 

@@ -8,7 +8,7 @@ navigation.order: 1
 icon: i-lucide-terminal-square
 ---
 
-::product-hero{install="vitehub add sandbox" headline="Run isolated commands and code packages." tagline="Open a session with `useSandbox()` or run packages with `useSandboxTask()`. `vitehub add sandbox` enables Tasks."}
+::product-hero{install="vitehub add sandbox" headline="Run isolated commands and code packages." tagline="Enable Tasks to run packages with `useSandboxTask()`. Choose a driver to open sessions with `useSandbox()`."}
   :landing-demo{name="sandbox"}
 ::
 
