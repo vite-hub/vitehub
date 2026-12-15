@@ -132,6 +132,12 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | `packages/content/src/source-paths.ts` | `restoreSlugSegments` | Not reported. `comark-content` 0.7 keeps accents and `&` in derived paths. | `comark-content` derives the same ASCII path segments as `slugify`. |
 | `packages/content/src/content-hub.ts` | `contentHub` (the type assertion) | Not reported. `comark-content` 0.7 types `search`, `query`, and `media` only through plugin markers. | `contentHub` types the methods of the plugins that the instances use. |
 
+### words-with-agents/vite-doctor
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `patches/vite-doctor@0.3.3.patch` | `patchedDependencies` entry for `vite-doctor@0.3.3` in `pnpm-workspace.yaml` | [vite-doctor#999](https://github.com/words-with-agents/vite-doctor/pull/999) | ViteHub moves to a `vite-doctor` release that includes #999. Then remove the patch file and the `patchedDependencies` entry. |
+
 ## Upstream closed, remove after the fix is in the lowest supported version
 
 The upstream work is finished or replaced. Check the lowest supported version of the dependency, as the rules above say.
