@@ -61,6 +61,7 @@ import { nonDefaultBase, stackRetargetBase, resolveStackRetargetBase, directMerg
 import { babysitterModelAdmission, type BabysitterAdmissionResult } from "./admission.ts";
 import { boundedMergeReady } from "./merge-ready.ts";
 import { createBabysitterInstaller } from "./install.ts";
+import { diagnosedWait, recheckDiagnosis } from "./ci-diagnosis.ts";
 import { hasFailedActions, rerunFailedActions } from "./ci-recovery.ts";
 import { createBabysitterStatusRecovery, isWorkerBlocker } from "./status-recovery.ts";
 import { providerSessionDecision, workspaceDecision, type PullRequestWorkspaceEntry, type PullRequestWorkspaces } from "./pr-workspaces.ts";
@@ -1555,18 +1556,15 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     signal?.throwIfAborted();
     return checksDependencyEvidence(await provider.checks.list(repo, wake.headSha, { signal }));
   }
-  /**
-   * Only a wait for another pull request ends by itself, when it merges or closes. Every other external
-   * blocker gets a fresh pass after two hours: the blocker may be fixed already, such as an install
-   * error the host repaired, or may never change, such as the checks of an old base commit. A host defect is the exception: only a
-   * new worker release fixes it, and that release wakes the wait.
-   */
-  async function externalWait(observed: Snapshot, wake: PullRequestWake | undefined, reason: string) {
+  async function externalWait(observed: Snapshot, wake: PullRequestWake | undefined, reason: string, manual = false) {
     const retryAt = Date.now() + externalRetryMs;
     if (!wake) {
       await statusRecovery.recordWorkerBlocker(observed, reason);
       const wait = { ...createCheckWait(observed, waitPolicy), kind: "external" as const, reason };
-      return isWorkerBlocker({ lastResult: observed.lastResult, wait: { ...wait, headSha: observed.pr?.head?.sha ?? "" } }) ? wait : { ...wait, retryAt };
+      if (isWorkerBlocker({ lastResult: observed.lastResult, wait: { ...wait, headSha: observed.pr?.head?.sha ?? "" } })) return wait;
+      const diagnosis = manual && !conflicted(observed) && !wait.knownFailures?.length && !hasPendingChecks(observed, waitPolicy)
+        ? mergeReviewEvidenceKey(observed, waitPolicy) : undefined;
+      return { ...wait, retryAt, diagnosis };
     }
     if (!repositorySource.known().includes(wake.repository.toLowerCase())) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_WAKE_REPOSITORY_UNKNOWN();
     const evidence = await dependencyEvidence(wake);
@@ -1579,7 +1577,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   async function recoverFailedCiWaits(step: (name: string, subject?: string) => void, signal: AbortSignal) {
     for (const snapshot of await pullRequestInbox.waitsToEvaluate(false, true)) {
       step("ci-recovery", `${snapshot.repository}#${snapshot.number}`);
-      if (snapshot.generation > snapshot.handled || isWorkerBlocker(snapshot) || !hasFailedActions(snapshot)) continue;
+      if (snapshot.generation > snapshot.handled || snapshot.wait?.diagnosis || isWorkerBlocker(snapshot) || !hasFailedActions(snapshot)) continue;
       const head = snapshot.pr?.head?.sha;
       if (!head) continue;
       if (snapshot.progressBudget?.exhausted && snapshot.progressBudget.head === head && (snapshot.wait?.retryAt ?? 0) > Date.now()) continue;
@@ -1649,7 +1647,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         reasons = reasons.filter(reason => reason !== "ready-to-merge");
       }
       signal.throwIfAborted();
-      if (snapshot.wait?.retryAt !== undefined && snapshot.wait.retryAt <= Date.now()) reasons.push("merge-retry");
+      const diagnosis = reasons.length ? undefined : await recheckDiagnosis(snapshot, waitPolicy, readOnePage, checkSignal);
+      if (diagnosis === "changed") reasons.push("ci-diagnosis-changed");
+      if (!diagnosis && snapshot.wait?.retryAt !== undefined && snapshot.wait.retryAt <= Date.now()) reasons.push("merge-retry");
       if (snapshot.wait?.wake) {
         const dependencyKey = `dependency:${snapshot.repository}#${snapshot.number}`;
         const nextReadKey = `dependency-next:${snapshot.repository}#${snapshot.number}`;
@@ -1669,7 +1669,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           && snapshot.pr?.state === "open" && snapshot.wait.headSha === snapshot.pr.head?.sha
           && snapshot.generation > snapshot.handled
           && await retestOnCurrentBase(snapshot, owner, checkSignal);
-        await pullRequestInbox.acknowledgeWait(snapshot, signal, decision === true ? undefined : decision);
+        const update = diagnosis === "changed" ? undefined : diagnosis;
+        if (!await pullRequestInbox.acknowledgeWait(snapshot, signal, decision === true ? undefined : decision, update)) continue;
+        if (update?.action) schedulerEvent("babysitter.ci.tarball_available", { ...owner, head_sha: snapshot.wait?.headSha });
         schedulerEvent("babysitter.wait.kept", { ...owner, head_sha: snapshot.pr?.head?.sha, avoided_invocation: true,
           ...retested && { reason: "retest-on-current-base" } });
       } else if (await pullRequestInbox.wake(snapshot, `evaluated:${snapshot.generation}:${snapshot.revision ?? 0}`, { signal })) {
@@ -3162,9 +3164,13 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           const reportedAssessment = (passResult?.wait?.kind !== "external" || merge.mode === "direct") && !pushedHead && disposition === "park" && passResult?.reviewedHead === pullRequest.headRefOid
             && current?.pr?.head?.sha === pullRequest.headRefOid && await pullRequestInbox.holdsClaimedHead(inboxClaim);
           const rejectedAssessment = reportedAssessment && await hasRepairableActionsFailure(current, passSignal);
+          const diagnosed = rejectedAssessment && !ciRecoveryEnabled && passResult && !(mainRepairPrefix && pullRequest.headRefName.startsWith(mainRepairPrefix))
+            ? await diagnosedWait(inboxClaim.snapshot, passResult, waitPolicy, readOnePage, passSignal) : undefined;
           const assessed = reportedAssessment && !rejectedAssessment;
           if (assessed) await recordAssessment(inboxClaim.snapshot, { head: pullRequest.headRefOid, evidenceKey: mergeReviewEvidenceKey(inboxClaim.snapshot, waitPolicy) });
           else if (pushedHead && passResult?.reviewedHead === pushedHead && passResult.wait?.kind !== "external") await recordAssessment(inboxClaim.snapshot);
+          const manual = !assessed && disposition === "park" && current?.pr?.head?.sha === pullRequest.headRefOid && passResult?.wait?.kind === "external"
+            ? passResult.wait : undefined;
           let recorded = false;
           const terminal = current?.status === "terminal";
           if (terminal) {
@@ -3172,11 +3178,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           } else if (pushedHead) {
             outcome = "waiting";
             recorded = await parkOnPushedHead(inboxClaim, resultText, pushedHead, [...verifiedPushHeads], passResult?.wait, reviewDrivenPush());
-          } else if (!assessed && disposition === "park" && current?.pr?.head?.sha === pullRequest.headRefOid && passResult?.wait?.kind === "external") {
+          } else if (diagnosed || manual) {
             outcome = "waiting";
             await pullRequestInbox.setMeta(`review-assessment:${repository}#${number}`, null);
             recorded = await pullRequestInbox.finish(inboxClaim, { text: resultText, progress: { kind: "no-progress" },
-              wait: { ...await externalWait(inboxClaim.snapshot, passResult.wait.wake, passResult.wait.reason), headSha: pullRequest.headRefOid } });
+              wait: !diagnosed && manual ? { ...await externalWait(inboxClaim.snapshot, manual.wake, manual.reason, !passResult?.reviewedHead), headSha: pullRequest.headRefOid } : diagnosed });
           } else if (assessed || disposition === "park" && current?.pr?.head?.sha === pullRequest.headRefOid && (hasPendingChecks(inboxClaim.snapshot, waitPolicy)
             || !rejectedAssessment && (passResult?.wait?.kind === "checks" && passResult.wait.headSha === pullRequest.headRefOid))) {
             outcome = "waiting";
