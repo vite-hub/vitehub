@@ -183,7 +183,7 @@ defineExpose({ applySuggestion });
           <LandingCmsScene :scene="covers[draft.cover]!" class="aspect-[2.6] w-full" />
           <div class="p-5 lg:px-8 lg:py-6">
             <p class="mb-2 font-mono text-xs text-muted">FIELD NOTES / 0{{ selected + 1 }}</p>
-            <h3 class="font-serif text-4xl tracking-tight lg:text-5xl">{{ draft.title || "Untitled" }}</h3>
+            <h2 class="font-serif text-4xl tracking-tight lg:text-5xl">{{ draft.title || "Untitled" }}</h2>
             <p class="mt-3 font-serif text-lg/6 whitespace-pre-line">{{ draft.text }}</p>
             <p class="mt-2 font-serif text-lg/6 whitespace-pre-line">{{ draft.ending }}</p>
           </div>

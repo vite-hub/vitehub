@@ -41,7 +41,7 @@ test("the CMS demo keeps drafts and page comments with their post", async (t) =>
   const button = (name) => demo.getByRole("button", { name, exact: true });
 
   await title.fill("A new heading");
-  assert.equal(await demo.locator("article h3").innerText(), "A new heading");
+  assert.equal(await demo.locator("article h2").innerText(), "A new heading");
   const review = page.locator("#review");
   assert.equal(await review.locator("blockquote").innerText(), "The crossing");
   await review.getByRole("textbox", { name: "Page comment" }).fill("Could we change this heading?");
