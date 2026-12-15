@@ -65,3 +65,20 @@ it("cancels unused reads but keeps the new foreground request alive", async () =
   expect(signals.get("c")?.aborted).toBe(true)
   pending.resolve()
 })
+
+it("replaces a read invalidated while still loading", async () => {
+  const scope = effectScope()
+  const pending = deferred()
+  const load = vi.fn(() => pending.promise)
+  const review = scope.run(() => useAdjacentQueries({
+    items: () => ["a", "b"], current: () => "a", key: item => item,
+    queries: key => [{ key, load }],
+  }))!
+  await nextTick()
+  review.refresh()
+  await nextTick()
+  expect(load).toHaveBeenCalledTimes(1)
+  pending.resolve()
+  await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+  scope.stop()
+})

@@ -5,7 +5,8 @@
 import { randomUUID } from "@vite-hub/internal/browser-environment"
 import { computed, shallowRef, watch } from "vue"
 
-import { localTransaction } from "./client/local.ts"
+import { localTransaction, submitted } from "./client/local.ts"
+import { syncErrors } from "./errors.ts"
 
 import type { DraftRecord } from "./delivery.ts"
 
@@ -14,7 +15,7 @@ export function useDraft(account: () => string | undefined, key: () => string) {
   const text = shallowRef("")
   const error = shallowRef<unknown>()
   const ready = shallowRef(false)
-  const revision = shallowRef<string>()
+  let editor: { committed?: DraftRecord } = {}
   const scope = computed(() => {
     const owner = account()
     return owner ? [owner, key()] : undefined
@@ -25,7 +26,7 @@ export function useDraft(account: () => string | undefined, key: () => string) {
   function restore(value?: DraftRecord) {
     restoring = true
     record = value
-    revision.value = value?.revision
+    editor = { committed: value }
     text.value = value?.text ?? ""
     restoring = false
   }
@@ -49,20 +50,22 @@ export function useDraft(account: () => string | undefined, key: () => string) {
     watch(text, (value) => {
       const id = scope.value
       if (restoring || !ready.value || !id) return
-      const previous = record?.revision
+      const owner = editor
       const next = { key: id, text: value, revision: randomUUID() }
       record = next
-      saving = localTransaction<void>(["draft"], (tx, finish) => {
+      saving = saving.then(() => localTransaction<void>(["draft"], (tx, finish) => {
         const store = tx.objectStore("draft")
         const read = store.get(id)
         read.onsuccess = () => {
-          if (previous !== read.result?.revision) return tx.abort()
+          const previous = owner.committed
+          const revision = previous && !submitted.has(previous) ? previous.revision : undefined
+          if (revision !== read.result?.revision) return tx.abort()
           store.put(next, id)
           finish()
         }
-      }).then(() => {
+      })).then(() => {
+        owner.committed = next
         if (scope.value !== id) return
-        revision.value = next.revision
         error.value = undefined
       }, (cause) => {
         if (scope.value === id) error.value = cause
@@ -76,7 +79,7 @@ export function useDraft(account: () => string | undefined, key: () => string) {
     async snapshot() {
       const current = record
       await saving
-      if (!current || current !== record || current.revision !== revision.value) throw new Error("The draft changed or could not be saved.")
+      if (!current || current !== record || current !== editor.committed) throw syncErrors.SYNC_DRAFT_CHANGED()
       return current
     },
     clear(sent: DraftRecord) {

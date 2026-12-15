@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { chromium } from "playwright-core"
 import { build } from "vite"
 
-test("a second tab delivers a committed draft and never sends unsubmitted edits", async (t) => {
+async function fixture(t) {
   const bundle = await build({
     configFile: false, logLevel: "silent",
     define: { "process.env.NODE_ENV": JSON.stringify("production") },
@@ -15,6 +15,11 @@ test("a second tab delivers a committed draft and never sends unsubmitted edits"
   t.after(() => browser.close())
   const context = await browser.newContext()
   await context.route("https://example.test/**", route => route.fulfill({ contentType: "text/html", body: "<main></main>" }))
+  return { context, output }
+}
+
+test("a second tab delivers a committed draft and never sends unsubmitted edits", async (t) => {
+  const { context, output } = await fixture(t)
   async function tab() {
     const page = await context.newPage()
     await page.goto("https://example.test/")
@@ -38,9 +43,10 @@ test("a second tab delivers a committed draft and never sends unsubmitted edits"
     const { sender, editor } = window
     editor.text.value = "send this"
     const draft = await editor.snapshot()
-    const id = await sender.enqueue("thread", { text: draft.text }, draft)
-    editor.clear(draft)
+    const submission = sender.enqueue("thread", { text: draft.text }, draft)
     editor.text.value = "still editing"
+    const id = await submission
+    editor.clear(draft)
     await editor.snapshot()
     return id
   })
@@ -76,4 +82,25 @@ test("a second tab delivers a committed draft and never sends unsubmitted edits"
   })
   await reopened.waitForFunction(() => window.attempts.length === 2)
   assert.deepEqual(await reopened.evaluate(() => window.attempts), [retry, retry])
+})
+
+test("an account reopened offline resumes a paused operation only after reconnecting", async (t) => {
+  const { context, output } = await fixture(t)
+  const page = await context.newPage()
+  await page.goto("https://example.test/")
+  await page.addScriptTag({ content: output.output[0].code })
+  await page.evaluate(async () => {
+    window.sender = window.sync.useDelivery({ name: "pause", account: () => "one", send: async () => ({ paused: true }) })
+    await window.sender.enqueue("thread", "pending")
+  })
+  await page.waitForFunction(() => window.sender.entries.value[0]?.paused)
+  await context.setOffline(true)
+  await page.reload()
+  await page.addScriptTag({ content: output.output[0].code })
+  await page.evaluate(() => {
+    window.sender = window.sync.useDelivery({ name: "pause", account: () => "one", send: async () => ({ sent: true }) })
+  })
+  await page.waitForFunction(() => window.sender.entries.value[0]?.paused)
+  await context.setOffline(false)
+  await page.waitForFunction(() => !window.sender.entries.value.length)
 })

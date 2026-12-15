@@ -41,18 +41,20 @@ export function useAdjacentQueries<Item>(options: AdjacentOptions<Item>) {
 
   const running = new Map<string, AbortController>()
   const done = new Set<string>()
+  let invalidation = 0
   let queued: AdjacentQuery[] = []
   let slots = 0
   function pump() {
     while (running.size < slots && queued.length) {
       const query = queued.shift()!
+      const started = invalidation
       const controller = new AbortController()
       running.set(query.key, controller)
       void Promise.resolve().then(() => query.load(controller.signal)).then(() => {
-        if (!controller.signal.aborted) done.add(query.key)
+        if (started === invalidation && !controller.signal.aborted) done.add(query.key)
       }, () => done.delete(query.key)).finally(() => {
         running.delete(query.key)
-        if (controller.signal.aborted) generation.value++
+        if (controller.signal.aborted || started !== invalidation) generation.value++
         pump()
       })
     }
@@ -104,6 +106,7 @@ export function useAdjacentQueries<Item>(options: AdjacentOptions<Item>) {
     step,
     settle: () => { target.value = undefined },
     refresh() {
+      invalidation++
       done.clear()
       generation.value++
     },

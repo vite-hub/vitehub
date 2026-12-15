@@ -1,3 +1,11 @@
+/**
+ * Transactions complete only after the browser commits the change. Track the submitted
+ * snapshot by object identity so only its own editor can continue from a removed revision.
+ */
+import type { DraftRecord } from "../delivery.ts"
+
+export const submitted = new WeakSet<DraftRecord>()
+
 let opening: Promise<IDBDatabase> | undefined
 
 function openLocal() {

@@ -6,7 +6,8 @@
 import { backoffDelay, createBrowserEnvironment, randomUUID } from "@vite-hub/internal/browser-environment"
 import { shallowRef, watch } from "vue"
 
-import { localTransaction } from "./client/local.ts"
+import { localTransaction, submitted } from "./client/local.ts"
+import { syncErrors } from "./errors.ts"
 
 export interface DeliveryEntry<Input> {
   id: string
@@ -77,6 +78,7 @@ export function useDelivery<Input>(options: DeliveryOptions<Input>) {
         finish(list)
       }
     })
+    if (draft) submitted.add(draft)
     if (before === generation && account === options.account()) {
       entries.value = rows
       error.value = undefined
@@ -84,11 +86,12 @@ export function useDelivery<Input>(options: DeliveryOptions<Input>) {
     return rows
   }
 
-  if (typeof window !== "undefined") watch(options.account, (account, _, cleanup) => {
+  if (typeof window !== "undefined") watch(options.account, (owner, _, cleanup) => {
     generation++
     entries.value = []
     error.value = undefined
-    if (!account) return
+    if (!owner) return
+    const account = owner
     const current = generation
     const active = () => generation === current && options.account() === account
     let cancel: (() => void) | undefined
@@ -129,7 +132,7 @@ export function useDelivery<Input>(options: DeliveryOptions<Input>) {
         if (!active()) return
         const entry = claimed
         if (!entry) {
-          resume = false
+          if (online) resume = false
           if (!again && (rows.length || env.isVisible())) cancel = env.schedule(wake, rows.length ? delay : 60_000)
           continue
         }
@@ -238,7 +241,7 @@ export function useDelivery<Input>(options: DeliveryOptions<Input>) {
     dismiss: (id: string) => revise(id, true),
     async enqueue(group: string, input: Input, draft?: DraftRecord) {
       const account = options.account()
-      if (!account || (draft && draft.key[0] !== account)) throw new Error("Sign in to the same account to send.")
+      if (!account || (draft && draft.key[0] !== account)) throw syncErrors.SYNC_ACCOUNT_CHANGED()
       const id = randomUUID()
       await update(account, rows => {
         rows.push({ id, group, input, account, attempts: 0, createdAt: Date.now(), next: 0 })
