@@ -17,6 +17,7 @@ export interface ConnectionsConsoleItem {
   account?: string
   connectedAt?: number
   credential: ConnectionInspection["credential"]
+  credentialLabel?: string
   expiresAt?: number
   keyError?: ConnectionInspection["keyError"]
   /** Declared scopes that the grant lacks. */
@@ -24,6 +25,7 @@ export interface ConnectionsConsoleItem {
   name: string
   provider: string
   refreshedAt?: number
+  setupCommand?: string
   status: ConnectionStatus
 }
 
@@ -59,20 +61,31 @@ function time(value: Date | undefined): number | undefined {
   return value?.getTime()
 }
 
+const credentialLabels = {
+  "api-key": "API key",
+  "app-password": "App password",
+  chatgpt: "ChatGPT",
+  oauth2: "OAuth 2.0",
+}
+
 function item(connection: ConnectionInspection): ConnectionsConsoleItem {
-  const account = connection.account?.email ?? (connection.account?.handle ? `@${connection.account.handle}` : connection.account?.id)
+  const { account: identity, credential, status } = connection
+  const account = identity?.email?.trim() || (identity?.handle ? `@${identity.handle}` : identity?.id)
+  const needsSetup = status === "disconnected" || status === "revoked"
+  const credentialLabel = connection.keySource === "fallback" ? "Fallback API key" : credentialLabels[credential]
   return {
     id: connection.name,
-    ...(account ? { account } : {}),
+    ...(account ? { account } : { credentialLabel: needsSetup && credential === "oauth2" ? "—" : credentialLabel }),
     ...(connection.connectedAt ? { connectedAt: time(connection.connectedAt) } : {}),
-    credential: connection.credential,
+    credential,
     ...(connection.expiresAt ? { expiresAt: time(connection.expiresAt) } : {}),
     ...(connection.keyError ? { keyError: connection.keyError } : {}),
     missingScopes: connection.scopes.missing,
     name: connection.name,
     provider: connection.provider,
     ...(connection.refreshedAt ? { refreshedAt: time(connection.refreshedAt) } : {}),
-    status: connection.status,
+    ...(needsSetup && credential !== "oauth2" ? { setupCommand: credential === "chatgpt" ? "vitehub connections connect" : "vitehub connections set-key" } : {}),
+    status,
   }
 }
 

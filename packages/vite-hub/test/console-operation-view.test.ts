@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { parseConsoleContributedSection, parseConsoleSectionContent } from "../src/console/runtime/definitions.ts"
-import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationItems, operationLink, operationStatus, operationTime, operationValue } from "../src/console/runtime/client/operation-view.ts"
+import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationItems, operationLink, operationSecondary, operationStatus, operationTime, operationValue } from "../src/console/runtime/client/operation-view.ts"
 import { consoleCommentsTransport, consoleCommentSubjectLabel, isConsoleCommentThread, readConsoleCommentSession } from "../src/console/runtime/client/comment-thread.ts"
 import { consoleProject, setConsoleProject } from "../src/console/runtime/client/project.ts"
 import { ConsoleRequestError, requestConsoleOperation } from "../src/console/runtime/client/request.ts"
@@ -205,6 +205,23 @@ describe("operation view", () => {
   })
 })
 
+describe("the Connections section", () => {
+  it("shows each account beside its connection and keeps provider and key errors on the relevant cells", async () => {
+    const { connectionsConsoleSection } = await import("@vite-hub/connections/vite")
+    const view = parseConsoleContributedSection(describeViteHubConsoleSection(connectionsConsoleSection))?.view
+    if (view?.kind !== "operation-view") throw new Error("Missing Connections view")
+    const [name, account, status] = view.columns
+    expect(operationSecondary({ name: "work", provider: "google" }, name!)).toBe("google")
+    expect(operationSecondary({ name: "google", provider: "google" }, name!)).toBe("")
+    expect(operationCell({ account: "me@example.com" }, account!)).toBe("me@example.com")
+    expect(operationSecondary({ credentialLabel: "API key" }, account!)).toBe("API key")
+    expect(operationSecondary({ status: "disconnected", keyError: "CONNECTIONS_INVALID_PROVIDER" }, status!)).toBe("CONNECTIONS_INVALID_PROVIDER")
+    expect(operationSecondary({ status: "connected" }, status!)).toBe("")
+    expect(view.actionHint).toBe("setupCommand")
+    expect(view.notice).toBe("")
+  })
+})
+
 describe("the Forms section", () => {
   it("links a page with its query and escapes as stored, and shows a feedback message", async () => {
     const { formsConsoleSection } = await import("@vite-hub/forms/vite")
@@ -223,5 +240,6 @@ describe("operationCellTitle", () => {
     expect(operationCell({ text: long }, column).endsWith("…")).toBe(true)
     expect(operationCellTitle({ text: long }, column)).toBe(long)
     expect(operationCellTitle({ text: "short" }, column)).toBeUndefined()
+    expect(operationCellTitle({ text: "short" }, column, true)).toBe("short")
   })
 })
