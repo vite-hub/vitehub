@@ -371,6 +371,11 @@ export interface ConsoleMcpConnection {
   lastUsedAt: number | null
 }
 
+export function consoleAgentPrompt(mcpUrl: string, firstApp = false): string {
+  const prompt = `Add the vitehub HTTP MCP server at ${mcpUrl}. Let me sign in with OAuth, then run whoami.`
+  return firstApp ? `${prompt} Confirm my team with me before helping me link my first app.` : prompt
+}
+
 export async function listConsoleMcpConnections(): Promise<ConsoleMcpConnection[]> {
   return (await consoleOperation("mcp-connections.list", {})).connections
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { useMediaQuery } from "@vueuse/core";
+import { useLocalStorage, useMediaQuery } from "@vueuse/core";
 import { computed, onMounted, ref, shallowRef, watch } from "vue";
 
 import { useCopy } from "@vite-hub/ui";
@@ -9,17 +9,13 @@ import type { ConsoleAccountAppStatus, ConsoleAccountCheck, ConsoleAccountProjec
 import { accountAppStatusLabels, loadConsoleTeam } from "../client/account";
 import { consoleAppIdentity } from "../client/app-identity";
 import { consoleAuthorAvatarUrl, consoleCommentsSiteUrl, consoleSiteAccessUrl } from "../client/project-link";
-import { accountProjectPath, canManageConsoleProjects, consoleProjectDisplayName, linkAccountProject, openAccountProject, showConsoleAccountPage, useConsoleProjects } from "../client/project-session";
+import { accountProjectPath, canManageConsoleProjects, consoleProjectDisplayName, openAccountProject, showConsoleAccountPage, useConsoleProjects } from "../client/project-session";
 import { consoleProjectHost, consoleProjectTarget } from "../client/projects";
-import { consoleLinkPrompt } from "../client/prompts/link";
 import ConsoleAccountRename from "./console-account-rename.vue";
 import { useConsoleToast } from "../client/toast";
 import ConsoleWelcome from "./console-welcome.vue";
-import ConsoleAccountLinkKind from "./console-account-link-kind.vue";
-import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
 import ConsoleAppLogo from "./console-app-logo.vue";
-import ConsoleCopyPrompt from "./console-copy-prompt.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import Icon from "./console-icon.vue";
@@ -124,21 +120,13 @@ function appActions(row: AppRow): ConsoleMenuItem[][] {
   return [[...open, copy], ...(manage.value ? [[{ icon: "i-lucide-pencil", label: "Rename app", onSelect: () => askRename(app) }], [{ icon: "i-lucide-unlink", label: "Unlink app", color: "error" as const, onSelect: () => askUnlink(app) }]] : [])];
 }
 
-const url = ref("");
-const kind = ref<"app" | "site">("app");
-const linkPrompt = consoleLinkPrompt();
-const busy = ref(false);
-const problem = ref<string>();
-
 const linked = computed(() => apps.value.length > 0);
+const seen = useLocalStorage(`vitehub-console:welcome:${account.value?.user.id}`, false);
+const dismissed = ref(seen.value);
+const welcome = computed(() => manage.value && !linked.value && !dismissed.value);
 const connected = computed(() => apps.value.some(app => app.publicKey === null || props.status[app.id] === "connected"));
 const checking = computed(() => apps.value.some(app => props.status[app.id] === "checking"));
 const setupApp = computed(() => apps.value.find(app => ["setup", "unconfigured", "unreachable"].includes(props.status[app.id] ?? "checking")));
-const steps = computed(() => [
-  { id: "link", done: linked.value },
-  { id: "connect", done: connected.value },
-] as const);
-const active = computed(() => steps.value.find(step => !step.done)?.id);
 const doneKey = computed(() => `vitehub-console:setup-done:${account.value?.teamId ?? ""}`);
 const finished = ref(readFinished());
 const setupDone = computed(() => linked.value && (!manage.value || connected.value || finished.value));
@@ -170,6 +158,7 @@ function openApp(event: MouseEvent, id: string): void {
 }
 
 onMounted(async () => {
+  if (manage.value) seen.value = true;
   const details = await loadConsoleTeam().catch(() => undefined);
   shared.value = Boolean(details && (details.members.length > 1 || details.invitations.length > 0));
 });
@@ -177,35 +166,19 @@ onMounted(async () => {
 function name(app: ConsoleAccountProject): string {
   return consoleProjectDisplayName(app);
 }
-
-function stepLabel(index: number, done: boolean): string {
-  return done ? "Completed:" : `Step ${index + 1} of ${steps.value.length}:`;
-}
-
-async function link(): Promise<void> {
-  if (busy.value) return;
-  busy.value = true;
-  problem.value = undefined;
-  try {
-    await linkAccountProject(url.value, undefined, kind.value === "site" ? "site" : undefined);
-  }
-  catch (error) {
-    problem.value = error instanceof Error ? error.message : "Try again.";
-    busy.value = false;
-  }
-}
 </script>
 
 <template>
-  <div class="grid grid-cols-1 gap-10" :class="{ 'max-w-2xl': !setupDone }">
-    <ConsoleWelcome v-if="team && account" :user-id="account.user.id" :team="team.name" :app="rows[0]?.identity.name" :manage="manage" />
+  <ConsoleWelcome v-if="manage" :intro="welcome" :first-app="!linked" @skip="dismissed = true" @manual="projects.linkOpen.value = true" />
+  <div v-if="!welcome" class="grid grid-cols-1 gap-10" :class="{ 'max-w-2xl': linked && !setupDone }">
     <header v-if="!manage && !linked" class="grid gap-1">
       <h2 class="text-xl font-semibold text-highlighted">No apps shared with you yet</h2>
       <p class="text-sm text-muted">Ask an owner or admin of {{ teamName }} for access. Your apps will appear here.</p>
     </header>
+    <ConsoleEmpty v-else-if="!linked" variant="naked" class="py-16" icon="i-lucide-layout-grid" title="No apps yet" description="Link your first app to see it here." :actions="[{ label: 'Link app', onClick: () => { projects.linkOpen.value = true; } }]" />
     <header v-else-if="!setupDone" class="grid gap-1">
-      <h2 class="text-xl font-semibold text-balance text-highlighted">{{ linked ? "Connect your first app" : "Link your first app" }}</h2>
-      <p v-if="linked" class="text-sm text-pretty text-muted">When the app accepts its token, its Console opens here for everyone in {{ teamName }}.</p>
+      <h2 class="text-xl font-semibold text-balance text-highlighted">Connect your first app</h2>
+      <p class="text-sm text-pretty text-muted">When the app accepts its token, its Console opens here for everyone in {{ teamName }}.</p>
     </header>
 
     <section v-if="setupDone" class="grid grid-cols-1 gap-4" aria-labelledby="vitehub-account-title">
@@ -292,54 +265,9 @@ async function link(): Promise<void> {
       <ConsoleAccountRename v-if="renaming" v-model:open="renameOpen" :project-id="renaming.id" :label="renaming.label" :reported="reportedName(renaming)" />
     </section>
 
-    <section v-if="manage && !setupDone" aria-label="Setup steps">
-      <ol class="vitehub-account-steps">
-        <li class="vitehub-account-step" :data-done="steps[0].done || undefined" :data-active="active === 'link' || undefined" :aria-current="active === 'link' ? 'step' : undefined">
-          <div class="vitehub-account-step__track" aria-hidden="true">
-            <span class="vitehub-account-step__mark"><Icon v-if="steps[0].done" name="i-lucide-check" class="size-3.5" /><template v-else>1</template></span>
-            <span class="vitehub-account-step__line" />
-          </div>
-          <div class="vitehub-account-step__body">
-            <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(0, steps[0].done) }} </span>{{ kind === "site" ? "Register your site" : "Add the Console to your config" }}</h3>
-            <p v-if="!steps[0].done" class="vitehub-account-step__text">
-              {{ kind === "site" ? "Enter the URL of the site you want to review. The Console then shows the script for its pages." : "After you deploy, copy your app’s URL and paste it below. Include the base path if your app has one." }}
-            </p>
-            <template v-if="active === 'link'">
-              <div class="vitehub-account-step__wide grid gap-4">
-                <ConsoleAccountLinkKind v-model="kind" class="sm:max-w-sm" />
-                <ConsoleCopyPrompt v-if="kind === 'app'" :prompt="linkPrompt" by-hand="Show config for Nuxt, Vite or Nitro">
-                  <ConsoleAccountSnippet />
-                </ConsoleCopyPrompt>
-                <form class="grid gap-3" @submit.prevent="link">
-                  <div class="grid gap-1.5">
-                    <label for="vitehub-home-link-url" class="text-[13px] font-medium text-highlighted">{{ kind === 'site' ? 'Site URL' : 'App URL' }}</label>
-                    <ConsoleInput id="vitehub-home-link-url" v-model="url" type="url" inputmode="url" autocomplete="url" placeholder="https://app.example.com" required :aria-invalid="problem ? true : undefined" :aria-describedby="problem ? 'vitehub-home-link-problem' : undefined" class="w-full" input-class="pointer-coarse:h-11" />
-                    <p v-if="problem" id="vitehub-home-link-problem" role="alert" class="text-[13px] text-error">{{ problem }}</p>
-                  </div>
-                  <Button data-variant="solid" data-size="sm" type="submit" class="justify-center justify-self-start max-sm:w-full pointer-coarse:h-11" :disabled="busy" :aria-busy="busy || undefined"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-link" data-slot="leadingIcon" /><span data-slot="label">{{ kind === 'site' ? 'Register site' : 'Link app' }}</span></Button>
-                </form>
-              </div>
-            </template>
-          </div>
-        </li>
-
-        <li class="vitehub-account-step" :data-done="steps[1].done || undefined" :data-active="active === 'connect' || undefined" :aria-current="active === 'connect' ? 'step' : undefined">
-          <div class="vitehub-account-step__track" aria-hidden="true">
-            <span class="vitehub-account-step__mark"><Icon v-if="steps[1].done" name="i-lucide-check" class="size-3.5" /><template v-else>2</template></span>
-          </div>
-          <div class="vitehub-account-step__body">
-            <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(1, steps[1].done) }} </span>Connect your app</h3>
-            <p v-if="!steps[1].done" class="vitehub-account-step__text">
-              <template v-if="active === 'connect' && checking">Checking the app…</template>
-              <template v-else-if="kind === 'site'">Add the Comments script to your pages.</template>
-              <template v-else>Set one environment variable on the app, then redeploy.</template>
-            </p>
-            <Button v-if="active === 'connect' && setupApp" class="justify-self-start" data-variant="solid" data-size="sm" @click="openAccountProject(setupApp.id)"><Icon name="i-lucide-key-round" data-slot="leadingIcon" /><span data-slot="label">{{ status[setupApp.id] === 'setup' ? `Show the variable for ${name(setupApp)}` : `Open ${name(setupApp)}` }}</span></Button>
-          </div>
-        </li>
-
-      </ol>
-
+    <section v-if="manage && linked && !setupDone" aria-label="Setup steps">
+      <p class="mb-3 text-sm text-muted">{{ checking ? "Checking the app…" : "Set one environment variable on the app, then redeploy." }}</p>
+      <Button v-if="setupApp" class="justify-self-start" data-variant="solid" data-size="sm" @click="openAccountProject(setupApp.id)"><Icon name="i-lucide-key-round" data-slot="leadingIcon" /><span data-slot="label">{{ status[setupApp.id] === 'setup' ? `Show the variable for ${name(setupApp)}` : `Open ${name(setupApp)}` }}</span></Button>
       <div v-if="!shared" class="vitehub-account-invite">
         <Icon name="i-lucide-user-plus" class="vitehub-account-icon shrink-0 text-muted" aria-hidden="true" />
         <p class="min-w-0 flex-1 text-[13px] leading-5 text-muted"><span class="font-medium text-highlighted">Invite your team.</span> People in {{ teamName }} open the same apps.</p>
@@ -350,74 +278,6 @@ async function link(): Promise<void> {
 </template>
 
 <style>
-.vitehub-account-steps {
-  display: grid;
-}
-
-.vitehub-account-step {
-  display: grid;
-  gap: 1rem;
-  grid-template-columns: 1.5rem minmax(0, 1fr);
-}
-
-/* The rail joins the marks, like a timeline. Each step leaves 1.75rem before the next mark. */
-.vitehub-account-step__track {
-  align-items: center;
-  display: flex;
-  flex-direction: column;
-}
-
-.vitehub-account-step__line {
-  background: var(--border);
-  flex: 1;
-  margin-block: 0.375rem;
-  min-height: 1rem;
-  width: 1px;
-}
-
-.vitehub-account-step[data-done] .vitehub-account-step__line {
-  background: var(--ui-border-accented);
-}
-
-.vitehub-account-step__mark {
-  align-items: center;
-  border: 1px solid var(--ui-border-accented);
-  border-radius: 999px;
-  color: var(--muted-foreground);
-  display: inline-flex;
-  flex-shrink: 0;
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  font-weight: 500;
-  height: 1.5rem;
-  justify-content: center;
-  width: 1.5rem;
-}
-
-.vitehub-account-step[data-active] .vitehub-account-step__mark {
-  background: var(--foreground);
-  border-color: var(--foreground);
-  color: var(--background);
-}
-
-.vitehub-account-step[data-done] .vitehub-account-step__mark {
-  background: var(--ui-bg-accented);
-  border-color: transparent;
-  color: var(--foreground);
-}
-
-.vitehub-account-step__body {
-  display: grid;
-  gap: 0.75rem;
-  min-width: 0;
-  padding-bottom: 1.75rem;
-}
-
-/* A completed step is one line, so the open step and its form come first. */
-.vitehub-account-step[data-done] .vitehub-account-step__body {
-  padding-bottom: 0.75rem;
-}
-
 .vitehub-account-invite {
   align-items: center;
   display: flex;
@@ -437,45 +297,6 @@ async function link(): Promise<void> {
     grid-column: 2;
     justify-self: start;
   }
-}
-
-/* On a phone, the code and the form use the width under the step number too, so the open step has no rail. */
-@media (max-width: 639px) {
-  .vitehub-account-step__wide {
-    margin-inline-start: -2.5rem;
-    width: calc(100% + 2.5rem);
-  }
-
-  .vitehub-account-step[data-active] .vitehub-account-step__line {
-    visibility: hidden;
-  }
-}
-
-.vitehub-account-step:last-child .vitehub-account-step__body {
-  padding-bottom: 0;
-}
-
-.vitehub-account-step__title {
-  color: var(--foreground);
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.5rem;
-}
-
-.vitehub-account-step__title + .vitehub-account-step__text {
-  margin-top: -0.625rem;
-}
-
-.vitehub-account-step__text {
-  color: var(--muted-foreground);
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-  text-wrap: pretty;
-}
-
-.vitehub-account-step[data-done] .vitehub-account-step__title {
-  color: var(--muted-foreground);
-  font-weight: 500;
 }
 
 /* Rows, not a table: one bordered list, a hairline between rows. Members and Settings use it too. */

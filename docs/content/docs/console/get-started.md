@@ -98,7 +98,9 @@ If someone invited you, open the invitation link, sign in and accept. The Consol
 
 Otherwise, sign in with GitHub or a passkey. If you have no team, choose **Just me** to create a team named Personal or **Create a team** to give it a name and an optional logo. You can create more teams and invite people under **Members**.
 
-Choose **Take a tour** on the Apps page to repeat the introduction. **Settings** holds your name, GitHub sign-in, and passkeys. Invitations are links that you send yourself, because the Console sends no email.
+If you manage an empty team, choose **Copy prompt** and paste it into your coding agent. Sign in and confirm your team before you link the first app. You can also choose **Link an app manually** or **Skip to dashboard**. On later visits, use **Copy setup prompt** on the **Apps** page.
+
+**Settings** holds your name, GitHub sign-in, and passkeys. Invitations are links that you send yourself, because the Console sends no email.
 
 ## Self-host the Console
 
