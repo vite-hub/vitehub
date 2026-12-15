@@ -65,6 +65,7 @@ import { z } from 'zod'
 
 export default defineMcpTool({
   description: 'Add two numbers.',
+  annotations: { readOnlyHint: true },
   input: z.object({ a: z.number(), b: z.number() }),
   handler: ({ a, b }) => ({ sum: a + b }),
 })
@@ -72,6 +73,7 @@ export default defineMcpTool({
 
 - The file name is the tool name, so this tool is called `add`.
 - `description` tells the Agent what the tool does and when to use it.
+- `readOnlyHint: true` tells clients that `add` changes no data. Use it only for read-only tools.
 - `input` is a Standard Schema that also gives its JSON Schema, such as a Zod 4 object. The server checks the arguments before your handler runs.
 - Returning an object sends the result to the Agent as both JSON text and `structuredContent`.
 
@@ -86,12 +88,24 @@ List the tools that the build found:
 vitehub inspect definitions --kind mcp-tool
 ```
 
+In a Vite app, Vite DevTools lets you inspect every tool the server lists. **Run** is available only for tools with `annotations.readOnlyHint: true`, such as `add`.
+
+If you already use Vite DevTools, skip the setup.
+
+```bash pm [commands/install-devtools]
+pnpm add -D @vitejs/devtools
+```
+
+In `vite.config.ts`, add `import { DevTools } from '@vitejs/devtools'`. Add `DevTools()` next to `vitehub(...)` in `plugins`.
+
+Start the dev server with `pnpm dev`. Open **MCP client** in the Vite DevTools dock. Under **Tools**, select **add**. Enter `2` for `a` and `3` for `b`. Select **Run** to get `{ "sum": 5 }`. Open **Doctor** to check the tool definitions.
+
 ::
 
 ::tutorial-step{title="Connect an Agent"}
 ## Connect an Agent
 
-Start the dev server with `pnpm dev`, then add the server to Claude Code:
+If the dev server is not running, start it with `pnpm dev`. Add the server to Claude Code.
 
 ```bash [commands/connect]
 claude mcp add --transport http my-app http://localhost:3000/mcp
