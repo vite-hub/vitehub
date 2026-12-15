@@ -323,6 +323,12 @@ function parseCgroupNumber(value: string): number | undefined {
   return /^\d+$/.test(parsed) && Number.isFinite(number) ? number : undefined
 }
 
+/** Fraction of time at least one task was stalled on Linux I/O over ten seconds, when available. */
+export async function readProcessIoPressure(signal: AbortSignal): Promise<number | undefined> {
+  const value = await readOptionalCgroupFile("/proc/pressure/io", signal)
+  return value === undefined ? undefined : parsePressure(value)
+}
+
 function parsePressure(value: string): number {
   const match = /^some\s+.*?avg10=([\d.]+)/m.exec(value)
   return match ? Number(match[1]) / 100 : 0

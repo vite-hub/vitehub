@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Reading list</title>
+    <style>
+      body { max-width: 40rem; margin: 8vh auto; padding: 1rem; font: 1.3rem/1.6 Georgia, serif; color-scheme: light dark; }
+      a { color: inherit; text-underline-offset: .2em; }
+    </style>
+  </head>
+  <body>
+    <h1>Reading list</h1>
+    <p role="status">Loading posts…</p>
+    <ul></ul>
+    <script type="module">
+      const status = document.querySelector("[role=status]")
+      const list = document.querySelector("ul")
+      try {
+        const response = await fetch("/api/content/list", { credentials: "omit" })
+        if (!response.ok) throw new Error(response.statusText)
+        const documents = await response.json()
+        for (const post of documents.filter(doc => doc.meta.source === "posts")) {
+          const item = document.createElement("li")
+          const link = document.createElement("a")
+          link.href = new URL(post.path, __CMS_URL__)
+          link.textContent = post.data.title
+          item.append(link)
+          list.append(item)
+        }
+        status.textContent = list.children.length ? "" : "No published posts yet."
+      } catch {
+        status.textContent = "Could not load posts. Check the CMS server and reload this page."
+      }
+    </script>
+  </body>
+</html>

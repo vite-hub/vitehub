@@ -35,7 +35,7 @@ async function setup(concurrent = false) {
     logger: { disabled: true },
     database: drizzleAdapter(db, { provider: "sqlite", schema: authSqliteSchema }),
     databaseHooks: { session: { create: { async before(session, context) {
-      return { data: { ...session, activeOrganizationId: await sessionTeam(session.userId, context) } }
+      return { data: { ...session, activeOrganizationId: await sessionTeam(session.userId, context, db) } }
     } } } },
     plugins: [
       organization(),

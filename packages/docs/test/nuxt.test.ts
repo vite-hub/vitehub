@@ -20,7 +20,7 @@ import { checkDocsLinks } from "../src/check-links.ts"
 type Hook = (...args: never[]) => unknown
 const hooks = new Map<string, Hook[]>()
 const templates = new Map<string, () => string>()
-const handlers: Array<{ route: string, method?: string, handler?: string, middleware?: boolean }> = []
+const handlers: Array<{ route?: string, method?: string, handler?: string, middleware?: boolean }> = []
 let templateDir = "/build"
 const updateTemplates = vi.hoisted(() => vi.fn<(options: { filter: (template: { filename: string }) => boolean }) => Promise<void>>())
 const logger = vi.hoisted(() => ({ error: vi.fn(), warn: vi.fn(), info: vi.fn() }))
@@ -35,7 +35,7 @@ vi.mock("@nuxt/kit", () => ({
     templates.set(template.filename, template.getContents)
     return { dst: `/build/${template.filename}` }
   },
-  addServerHandler: (handler: { route: string, method?: string, handler?: string, middleware?: boolean }) => handlers.push(handler),
+  addServerHandler: (handler: typeof handlers[number]) => handlers.push(handler),
   addComponent: vi.fn(),
   addComponentsDir: vi.fn(),
   addImportsDir: vi.fn(),
@@ -461,7 +461,7 @@ describe("docs Nuxt setup", () => {
   it("gives app pages a Markdown copy unless markdownPages is false", async () => {
     const markdown = (handler: { route?: string, handler?: string }) => handler.handler?.endsWith("runtime/server/markdown.js")
     expect((await setupDocs({})).runtimeConfig.public.docs.markdownPages).toBe(true)
-    expect(handlers.filter(markdown)).toEqual([expect.objectContaining({ middleware: true, route: "/**" })])
+    expect(handlers.filter(markdown)).toEqual([expect.objectContaining({ middleware: true })])
     handlers.length = 0
     expect((await setupDocs({ markdownPages: false })).runtimeConfig.public.docs.markdownPages).toBe(false)
     expect(handlers.filter(markdown)).toEqual([])
@@ -1287,7 +1287,7 @@ describe("docs Nuxt setup", () => {
     expect(routes).toEqual(expect.arrayContaining(["/blog", "/docs/kv", "/api/_docs/page/docs/kv.json", "/api/_docs/search.json", "/sitemap.xml", "/raw/docs/kv.md", "/sitemap.md", "/llms.txt", "/llms-full.txt"]))
     expect(routes.some(path => path.startsWith("/portal"))).toBe(false)
     expect(handlers.flatMap(handler => handler.route ? [`${handler.method ?? "all"} ${handler.route}`] : []).sort()).toEqual([
-      "all /**", "all /**", "all /api/_docs/page/**", "all /api/_docs/search.json", "all /mcp", "all /sitemap.xml",
+      "all /api/_docs/page/**", "all /api/_docs/search.json", "all /mcp", "all /sitemap.xml",
       "get /llms-full.txt", "get /llms.txt", "get /sitemap.md",
       "head /llms-full.txt", "head /llms.txt", "head /sitemap.md",
     ])

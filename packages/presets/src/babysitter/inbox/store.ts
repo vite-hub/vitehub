@@ -1024,15 +1024,18 @@ export class PullRequestInbox {
       await this.put(tx, s); return s
     }, signal)
   }
-  async ingest(id: string, event: string, value: unknown, signal?: AbortSignal): Promise<GitHubInboxDeliveryResult> {
+  async ingest(id: string, event: string, value: unknown, signal?: AbortSignal, marks?: { parsed: number; transaction: number; persist: number }): Promise<GitHubInboxDeliveryResult> {
     const payload = parseDelivery(value)
+    if (marks) marks.parsed = performance.now()
     return await this.transaction(async tx => {
+      if (marks) marks.transaction = performance.now()
       const t = this.tables
       if ((await tx.execute(`SELECT id FROM ${t.deliveries} WHERE scope=? AND id=?`, [this.scope, id])).length) return { accepted: true, duplicate: true, queued: [], updated: [] }
       const repository = String(payload.repository?.full_name ?? '').toLowerCase()
       const queued: number[] = []
       const updated: number[] = []
       const finish = async (reason?: string): Promise<GitHubInboxDeliveryResult> => {
+        if (marks) marks.persist = performance.now()
         const result: GitHubInboxDeliveryResult = { accepted: true, queued, updated }
         if (reason) Object.assign(result, { ignored: true, reason })
         await tx.execute(`INSERT INTO ${t.deliveries} (scope, id, event, received, payload, result) VALUES (?,?,?,?,?,?)`, [this.scope, id, event, this.clock(), JSON.stringify(payload), JSON.stringify(result)])

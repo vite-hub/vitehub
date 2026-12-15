@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { MultiFileDiff } from "@vite-hub/ui";
-import { computed } from "vue";
+import { computed, defineAsyncComponent } from "vue";
 
 import { consoleDocumentText } from "../client/documents";
 import ConsoleEmpty from "./console-empty.vue";
 
 import type { ConsoleDocumentFormat } from "../client/documents";
+
+const MultiFileDiff = defineAsyncComponent(() => import("./console-lazy-views").then(module => module.MultiFileDiff));
 
 type Version = string | { body: string, data: Record<string, unknown> } | null;
 

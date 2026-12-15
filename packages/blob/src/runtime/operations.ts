@@ -310,7 +310,10 @@ async function runOperation(operation: BlobDevOperation, input: BlobOperationInp
       const bytes = decodeUpload(input.data)
       const existed = await headOrUndefined(selected.storage, pathname)
       if (existed && input.overwrite === false) throw blobErrorDiagnostics.BLOB_EXISTS({ pathname, store: selected.name })
-      const object = unwrap(await selected.storage.put(pathname, bytes, input.contentType ? { contentType: input.contentType } : {}))
+      const object = unwrap(await selected.storage.put(pathname, bytes, {
+        ...(input.contentType ? { contentType: input.contentType } : {}),
+        ...(input.overwrite === false ? { overwrite: false } : {}),
+      }))
       const result: BlobDevPutResult = { created: !existed, object: serializeBlobDevObject(object), store: selected.name }
       return result
     }

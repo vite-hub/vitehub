@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { contentDraftSessionKey } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import start from "../src/page/content.ts"
 
@@ -61,11 +62,36 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
 
 describe("the Draft action of the Content tool", () => {
+  it("reopens the Content tool on each saved draft without putting its token in the URL", async () => {
+    vi.useFakeTimers()
+    const search = "?lang=en&vitehub-content-preview="
+    const session = { token: "frame-token", etag: "first", collection: "posts", id: "hello" }
+    sessionStorage.setItem(contentDraftSessionKey, JSON.stringify(session))
+    const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 204, headers: { etag: "second" } }))
+      .mockResolvedValueOnce(new Response(null, { status: 204, headers: { etag: "third" } }))
+    vi.stubGlobal("fetch", fetch)
+    vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => {})
+    for (const [index, etag] of ["first", "second"].entries()) {
+      open(search)
+      start(context().value, script)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(fetch).toHaveBeenNthCalledWith(index + 1, `${page}${search}`, expect.objectContaining({ headers: { "if-none-match": etag } }))
+      const form = document.forms[index]!
+      expect(form.action).toBe(`${page}${search}&vitehub=content`)
+      expect(new FormData(form).get("vitehub-content-preview")).toBe(JSON.stringify({ token: session.token }))
+    }
+    open("?vitehub-content-published=")
+    start(context().value, script)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it("gives the pill one Draft action, pressed in the draft view, and the notice", () => {
     open("?vitehub-content-preview=")
     const { bar, notice, value } = context()

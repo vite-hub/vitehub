@@ -532,7 +532,9 @@ const consoleAccountTeamSchema = v.object({
 })
 
 const consoleAccountSchema = v.object({
+  defaultTeamInvitation: v.optional(v.object({ id: v.string(), teamName: v.string() })),
   hasEmail: v.boolean(),
+  hiddenPersonalTeamId: v.optional(v.string()),
   projects: v.array(consoleAccountProjectSchema),
   roles: v.array(v.string()),
   teamId: v.optional(v.string()),
@@ -577,6 +579,8 @@ interface ConsoleAccountBoot {
   showPath: (path: string) => void
   boot?: string
 }
+
+const signInSearch = "?welcome"
 
 function isOpenPath(options: ConsoleAccountBoot): boolean {
   return options.pathname.replace(/\/+$/, "") === `${options.home.replace(/\/+$/, "")}/open`
@@ -650,11 +654,14 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
   }
   const started = startConsoleProjects({ account, base: "", home: options.home, mode: "account", navigate: options.navigate, pageOrigin: options.pageOrigin, storage })
   if (options.boot === "shell") started.openingView = "shell"
-  const invitation = consoleInvitationOf(options.pathname)
+  const welcome = options.pathname === options.home && search === signInSearch
+  if (welcome) address = options.home
+  const invitation = welcome ? account?.defaultTeamInvitation?.id : consoleInvitationOf(options.pathname)
   const page = accountPageOf(options)
   consoleInviteRequested.value = Boolean(account && page === "team" && new URLSearchParams(search).get("invite") === "1")
   const returnTo = openPath ? consoleOpenReturnPath(options.home, search)
-    : page === "settings" && (options.hash === "#connect-ai" || options.hash === "#vitehub-settings-api-keys") ? `/settings${options.hash}` : undefined
+    : page === "settings" && (options.hash === "#connect-ai" || options.hash === "#vitehub-settings-api-keys") ? `/settings${options.hash}`
+    : !account && options.pathname === options.home && !search && !options.hash ? `${options.home}${signInSearch}` : undefined
   if (!account || invitation) started.gate.value = { kind: "account", ...(invitation ? { invitation } : {}), ...(returnTo ? { returnTo } : {}) }
   else if (mcpCallback) {
     started.gate.value = { kind: "mcp-callback", search: options.search ?? "" }
@@ -702,6 +709,7 @@ function accountProjectStorage(account: ConsoleAccount, active: string | undefin
 }
 
 function opensFromStored(account: ConsoleAccount, options: ConsoleAccountBoot): boolean {
+  if (options.pathname === options.home && options.search === signInSearch) return false
   const home = options.home.replace(/\/+$/, "")
   if (options.pathname.replace(/\/+$/, "") === `${home}${consoleMcpCallbackPath}`) return false
   if (isOpenPath(options)) return consoleOpenLink(options.search ?? "", account.projects) !== undefined
@@ -839,7 +847,7 @@ export function openAccountProject(id: string): void {
   projects.navigate(rememberAccountProjectPath(projects, id))
 }
 
-/** Set the active team only when the person opens a destination from the switcher. */
+/** Set the active team only when the person opens a destination from the switcher or account menu. */
 export async function openConsoleTeam(team: string, path: string): Promise<void> {
   const { switchConsoleTeam } = await import("./account")
   await switchConsoleTeam(team)

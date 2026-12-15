@@ -355,6 +355,7 @@ export default defineConfig({
           "console-mcp-connection.vue",
           "console-mcp-content.vue",
           "console-skills.vue",
+          "console-skill-pin.vue",
           "console-skill-tree.vue",
           "console-skill-file.vue",
           "console-loading.vue",

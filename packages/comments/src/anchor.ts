@@ -1,3 +1,4 @@
+/** Comment anchor helpers shared by overlay clients and applications with their own viewer. */
 import { targets } from "./targets.ts"
 import type { ElementAnchor } from "./types.ts"
 
@@ -7,7 +8,11 @@ export type PinAnchor = ElementAnchor & Required<Pick<ElementAnchor, "label" | "
 /** The attribute that Content's `contentField()` writes on an element that renders a field. */
 export const fieldAttribute = "data-content-field"
 
-export { createCommentTargets } from "./targets.ts"
+export { createCommentInk, markerColors, markerTips } from "./ink.ts"
+export { decodeInk, encodeInk, InkSchema } from "./ink-codec.ts"
+export type { Ink } from "./ink.ts"
+export { createCommentText } from "./text.ts"
+export { createBoxAnchor, createCommentTargets } from "./targets.ts"
 
 function attributeSelector(name: string, value: string): string {
   return `[${name}=${targets.attr(value)}]`

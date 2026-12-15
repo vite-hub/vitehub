@@ -13,7 +13,7 @@ import { interactiveTerminal } from "../interactive.ts"
 import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, readFeatureId, setupDiff, shellQuote } from "./add.ts"
 import { isSetupFailure, setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { defaultFromDir, type FromProject, readFromProject, writeFromProject } from "./init-from.ts"
-import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, templatePnpmWorkspace, templateSource, templateVersion } from "./init-template.ts"
+import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, templateManifest, templatePnpmWorkspace, templateSource, templateVersion } from "./init-template.ts"
 import { askOption, pickableFeatures, terminalPrompts } from "./init-wizard.ts"
 import { declinedBuilds, installPackages, planPnpmBuilds, writePnpmBuilds } from "./install.ts"
 import { gitignoreWith, ignoredFolders } from "./link.ts"
@@ -716,10 +716,11 @@ function planTemplate(args: TemplateInputs, root: string, context: Pick<ViteHubC
     nextSteps: [
       ...(root === resolve(context.rootDir) ? [] : [`cd ${shellQuote(args.dir)}`]),
       ...(args.install ? [] : [`Install the packages: ${install}`]),
-      info.framework === "vite"
+      ...(info.adminPath ? [] : [info.framework === "vite"
         ? "Read README.md for the rest of the setup."
-        : "Read README.md for the rest of the setup, such as database migrations and the owner claim.",
+        : "Read README.md for the rest of the setup, such as database migrations and the owner claim."]),
       `Start the dev server: ${runScript(packageManager, "dev")}`,
+      ...(info.adminPath ? [`Open ${info.adminPath} on the dev server to edit the site.`] : []),
     ],
     packageManager,
     root,
@@ -738,19 +739,8 @@ async function applyTemplate(plan: SetupInitTemplatePlan, version: string, insta
     if (result.exitCode !== 0) throw setupFailure(cliErrorDiagnostics.SETUP_INIT_TEMPLATE_DOWNLOAD_FAILED({ command: plan.download.command, exitCode: result.exitCode ?? result.signal }), setupExitCodes.error)
     if (!isCompleteTemplate(target)) throw setupFailure(cliErrorDiagnostics.SETUP_INIT_TEMPLATE_MISSING({ source: plan.source, template: plan.template, version }), setupExitCodes.error)
     const manifestFile = join(target, "package.json")
-    const manifest: JsonValue = JSON.parse(await readFile(manifestFile, "utf8"))
-    if (isRecord(manifest)) {
-      const updated: Record<string, JsonValue> = { ...manifest, name: packageNameOf(plan.root) }
-      for (const field of ["dependencies", "devDependencies", "optionalDependencies"]) {
-        const dependencies = manifest[field]
-        if (!isRecord(dependencies)) continue
-        updated[field] = Object.fromEntries(Object.entries(dependencies).map(([name, range]) => [
-          name,
-          name === "vite-hub" || name.startsWith("@vite-hub/") ? version : range,
-        ]))
-      }
-      await writeFile(manifestFile, `${JSON.stringify(updated, null, 2)}\n`)
-    }
+    const source = await readFile(manifestFile, "utf8")
+    await writeFile(manifestFile, templateManifest(source, packageNameOf(plan.root), version))
     if (plan.packageManager === "pnpm" && !pnpmWorkspaceFile(target)) {
       await writeFile(join(target, "pnpm-workspace.yaml"), templatePnpmWorkspace[plan.template])
     }
