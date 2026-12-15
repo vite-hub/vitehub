@@ -20,8 +20,8 @@ async function emptySections(sections: readonly string[]): Promise<Set<string>> 
     const definitions = getConsoleAgents().map(name => getConsoleAgentDefinition(name, "inspect"))
     if (sections.includes("channels") && !definitions.some(definition => hasEntries(definition?.channels))) empty.add("channels")
     if (sections.includes("skills")) {
-      const { inspectAgentSkillFiles } = await import("@vite-hub/agent/server/internal")
-      if (!definitions.some(definition => definition && inspectAgentSkillFiles(definition).length)) empty.add("skills")
+      const { hasConsoleSkills } = await import("../../../agent/console/skills.get.ts")
+      if (!definitions.some(definition => definition && hasConsoleSkills(definition))) empty.add("skills")
     }
   }
   return empty
