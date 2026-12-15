@@ -416,6 +416,10 @@ export const CommentComposer = defineComponent({
       void findPeople(field);
     }
 
+    const pastedReply = ref<string>();
+    watch(() => props.busy, (busy) => {
+      if (!busy) pastedReply.value = undefined;
+    });
     function paste(event: ClipboardEvent) {
       const field = textarea();
       const data = event.clipboardData;
@@ -428,7 +432,12 @@ export const CommentComposer = defineComponent({
       event.preventDefault();
       emit("update:modelValue", text);
       void nextTick(() => {
-        if (form.isConnected && field.value === text) form.requestSubmit();
+        if (!form.isConnected || field.value !== text) return;
+        if (props.variant === "reply") pastedReply.value = text;
+        form.requestSubmit();
+        void nextTick(() => {
+          if (!props.busy) pastedReply.value = undefined;
+        });
       });
     }
 
@@ -602,7 +611,7 @@ export const CommentComposer = defineComponent({
                 addFiles(list);
                 return [];
               },
-              modelValue: props.modelValue,
+              modelValue: props.busy && pastedReply.value === props.modelValue ? "" : props.modelValue,
               placeholder: props.placeholder ?? placeholders[props.variant],
               submitLabel: props.submitLabel ?? sendLabels[props.variant],
               onSubmit: submit,

@@ -119,6 +119,32 @@ describe("comment paste", () => {
     expect(wrapper.emitted("update:modelValue")).toBeUndefined();
   });
 
+  it("sends a relative file path but leaves a link next to it in the draft", async () => {
+    const wrapper = keep(mount(CommentCardComposer, { attachTo: document.body, global }));
+    const field = wrapper.get("textarea").element;
+    expect(paste(field, "Check ./README.md and example.org/help")).toBe(false);
+    expect(paste(field, "Check ../docs/README.md")).toBe(true);
+    await flushPromises();
+    expect(wrapper.emitted("submit")).toHaveLength(1);
+  });
+
+  it("hides a pasted reply during the save and restores it on failure", async () => {
+    const save = Promise.withResolvers<void>();
+    const onReply = vi.fn(() => save.promise);
+    const wrapper = keep(mount(CommentThread, { attachTo: document.body, global, props: { onReply, thread: thread(1), user: ana } }));
+    const field = wrapper.get("[data-variant=reply] textarea").element as HTMLTextAreaElement;
+    expect(paste(field, "Keep this")).toBe(true);
+    await flushPromises();
+    expect(field.readOnly).toBe(true);
+    expect(field.value).toBe("");
+    expect(paste(field, "Another")).toBe(false);
+    save.reject(new Error("Cannot save"));
+    await flushPromises();
+    expect(field.readOnly).toBe(false);
+    expect(field.value).toBe("Keep this");
+    expect(onReply).toHaveBeenCalledTimes(1);
+  });
+
   it("leaves links in the draft and submits replacement text without stale mentions", async () => {
     const wrapper = keep(mount(CommentCardComposer, {
       attachTo: document.body,

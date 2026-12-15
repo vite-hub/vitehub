@@ -11,6 +11,10 @@ Vue primitives for AI chat, traces, diffs, and file trees. The styled components
 
 Markdown images and image attachments use compact thumbnails with an expanded preview. The preview preserves the full aspect ratio and supports Escape, focus return, and opening the original image. Prompt attachments have a separate Remove button.
 
+Use `useAgentAttachments({ accept, maxFiles, maxSize, onReject })` for Vue drafts. For a standalone frame, `createAttachmentList({ accepts, maxFiles, maxSize, onReject })` from `@vite-hub/ui/headless` takes an `accepts(file)` predicate. Read `files.value` for the pending files and their image previews. Call `remove(id)` to release one preview, or `clear()` when the frame closes. Vue releases the previews when the scope ends.
+
+A custom timestamp can call `injectRelativeNow()` from `@vite-hub/ui/headless` to read the same clock as `RelativeTime`. It returns a read-only ref when the Nuxt plugin or `provideRelativeNow()` supplies a clock, otherwise `undefined`.
+
 ## Choose an entry point
 
 | Import                  | Use it for                                                                                | Application responsibility                                                                     |
