@@ -41,7 +41,8 @@ for (const template of selectedTemplates) {
       for (const [asset, contentType] of [[css, /^text\/css\b/i], [script, /^(?:application|text)\/(?:java|ecma)script\b/i]] as const) {
         if (!asset) continue
         const url = new URL(asset.replaceAll("&amp;", "&"), response.url)
-        const assetResponse = await fetch(url, { signal: AbortSignal.timeout(60_000) })
+        const accept = asset === css ? "text/css,*/*;q=0.1" : "*/*"
+        const assetResponse = await fetch(url, { headers: { accept }, signal: AbortSignal.timeout(60_000) })
         expect(assetResponse.status, url.href).toBe(200)
         expect(assetResponse.headers.get("content-type"), url.href).toMatch(contentType)
         expect((await assetResponse.arrayBuffer()).byteLength, url.href).toBeGreaterThan(0)
