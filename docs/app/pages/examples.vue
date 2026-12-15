@@ -4,70 +4,52 @@ import { examples } from "~/data/examples";
 useSeoMeta({
   title: "Projects and templates",
   ogTitle: "Projects and templates",
-  description: "Explore open source ViteHub projects to read real application code, or start your own app from a published GitHub template.",
+  description: "Read the source of a ViteHub app, try a template in your browser or copy it on GitHub.",
 });
 
-const catalogs = [
-  {
-    kind: "project",
-    title: "Projects",
-    to: "/projects",
-    icon: "i-lucide-git-branch",
-    description: "Read the source of complete apps.",
-  },
-  {
-    kind: "template",
-    title: "Templates",
-    to: "/templates",
-    icon: "i-lucide-layout-grid",
-    description: "Copy a working app to start your own.",
-  },
-] as const;
-
 const published = examples.filter(example => example.status === "published");
-
-const publishedOf = (kind: "project" | "template") => published.filter(example => example.kind === kind);
-
-const publishedNames = (kind: "project" | "template") => publishedOf(kind)
-  .map(example => example.name)
-  .join(", ");
+const catalogs = [
+  { title: "Projects", to: "/projects", entries: published.filter(example => example.kind === "project") },
+  { title: "Templates", to: "/templates", entries: published.filter(example => example.kind === "template") },
+];
 </script>
 
 <template>
-  <main class="mx-auto w-full max-w-5xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
-    <h1 class="text-balance text-3xl font-semibold text-highlighted sm:text-4xl">Projects and templates</h1>
+  <div class="mx-auto w-full max-w-4xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
+    <h1 class="text-balance text-3xl font-semibold tracking-tight text-highlighted sm:text-4xl">Projects and templates</h1>
+    <p class="mt-2 max-w-prose text-pretty text-sm leading-6 text-muted">
+      Read the source of a working ViteHub app. To start your own, try a template in your browser or copy one on GitHub.
+    </p>
 
-    <ul class="mt-8 grid gap-4 sm:grid-cols-2">
-      <UPageCard
-        v-for="catalog in catalogs"
-        :key="catalog.kind"
-        as="li"
-        :to="catalog.to"
-        :icon="catalog.icon"
-        :title="catalog.title"
-        :description="catalog.description"
-      >
-        <template #footer>
-          <p class="text-xs leading-5 text-dimmed">{{ publishedNames(catalog.kind) }}</p>
-        </template>
-      </UPageCard>
-    </ul>
-
-    <details class="mt-8 rounded-lg border border-default">
-      <summary class="min-h-11 cursor-pointer rounded-lg px-4 py-3 text-sm font-medium text-highlighted hover:bg-elevated">
-        Compare examples
-      </summary>
-      <div class="space-y-6 border-t border-default px-4 py-5">
-        <section v-for="catalog in catalogs" :key="catalog.kind">
-          <h2 class="text-sm font-semibold text-highlighted">{{ catalog.title }}</h2>
-          <dl class="mt-3 space-y-4">
-            <div v-for="example in publishedOf(catalog.kind)" :key="example.slug">
-              <dt class="text-sm font-medium text-highlighted">{{ example.name }}</dt>
-              <dd class="mt-1 text-sm leading-6 text-muted">{{ example.description }}</dd>
-            </div>
-          </dl>
-        </section>
-      </div>
-    </details>
-  </main>
+    <section v-for="catalog in catalogs" :key="catalog.to" class="mt-6">
+      <h2 class="text-lg font-semibold">
+        <NuxtLink :to="catalog.to" class="inline-flex min-h-11 items-center gap-2 text-highlighted underline-offset-4 hover:underline">
+          {{ catalog.title }}
+          <UIcon name="i-lucide-arrow-right" class="size-4" aria-hidden="true" />
+        </NuxtLink>
+      </h2>
+      <ul class="divide-y divide-default border-t border-default">
+        <li
+          v-for="example in catalog.entries"
+          :key="example.slug"
+          class="grid items-baseline gap-x-6 py-4 text-sm sm:grid-cols-[minmax(0,1fr)_auto]"
+        >
+          <div>
+            <h3 class="font-medium text-highlighted">{{ example.name }}</h3>
+            <p class="mt-1 max-w-prose text-pretty leading-6 text-muted">{{ example.description }}</p>
+          </div>
+          <ULink
+            :to="example.action.to"
+            external
+            :target="example.action.kind === 'open' ? undefined : '_blank'"
+            rel="noopener noreferrer"
+            :aria-label="`${example.action.label} for ${example.name}`"
+            class="inline-flex items-center justify-self-start font-medium text-highlighted underline underline-offset-4 max-sm:min-h-11 pointer-coarse:min-h-11"
+          >
+            {{ example.action.label }}
+          </ULink>
+        </li>
+      </ul>
+    </section>
+  </div>
 </template>

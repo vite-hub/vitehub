@@ -261,6 +261,8 @@ catalogs:
     tinyglobby: ^0.2.17
 
 overrides:
+  # Use the shared MCP client from https://github.com/words-with-agents/is-mcp-ok/pull/55 until it ships on npm.
+  vite-hub>is-mcp-ok: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836
   # Keep the preview out of published manifests until https://github.com/onmax/comark-ui/pull/564 ships.
   comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@b56fef2
   comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@b56fef2

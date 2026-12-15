@@ -33,10 +33,18 @@ const accounts: Record<Person, { balance: string, name: string, owner: string }[
   sam: [],
 }
 
+const monthlyReview = {
+  description: "Review household spending for one month.",
+  mimeType: "text/markdown",
+  name: "monthly-review/SKILL.md",
+  title: "Monthly review",
+  uri: "skill://monthly-review/SKILL.md",
+}
+
 const ledgerItems: Record<ConsoleMcpListKind, Record<string, unknown>[]> = {
   "prompts": [{ arguments: [{ description: "A month, such as 2026-10.", name: "month", required: true }], description: "Summarize the household's spending for one month.", name: "monthly_summary", title: "Monthly summary" }],
   "resource-templates": [{ description: "One account by id.", mimeType: "application/json", name: "account", uriTemplate: "ledger://accounts/{id}" }],
-  "resources": [{ description: "Who this connection acts as.", mimeType: "text/markdown", name: "profile", title: "Your profile", uri: "ledger://me" }],
+  "resources": [monthlyReview, { description: "Who this connection acts as.", mimeType: "text/markdown", name: "profile", title: "Your profile", uri: "ledger://me" }],
   "tools": [
     {
       annotations: { readOnlyHint: true },
@@ -127,6 +135,10 @@ function failure(status: number, code: ConsoleDiagnosticCode, message: string): 
 }
 
 function answer(connection: FixtureConnection, request: { arguments?: Record<string, unknown>, name?: string, uri?: string }, kind: "call" | "prompt" | "read"): Record<string, unknown> | { error: { code: number, message: string } } {
+  if (kind === "read" && request.uri === monthlyReview.uri) {
+    const text = `---\nname: monthly-review\ndescription: ${monthlyReview.description}\n---\n\nAsk which month to review. Use the monthly_summary prompt with that month. Include only accounts visible to the signed-in person.`
+    return { contents: [{ mimeType: monthlyReview.mimeType, text, uri: request.uri }] }
+  }
   if (kind === "read") return { contents: [{ mimeType: "text/markdown", text: `# ${connection.identity?.name ?? connection.label}\n\nSigned in as ${connection.identity?.email ?? "an API key"}.`, uri: request.uri }] }
   if (kind === "prompt") return { messages: [{ content: { text: `Summarize the household's spending for ${String(request.arguments?.month ?? "this month")}.`, type: "text" }, role: "user" }] }
   if (request.name === "get_finances") {

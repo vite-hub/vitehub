@@ -27,7 +27,7 @@ function thrown(work: () => unknown): unknown {
 }
 
 it("gives each split Content code a fix and its own docs page", () => {
-  expect(splitCodes).toHaveLength(58)
+  expect(splitCodes).toHaveLength(59)
   for (const code of splitCodes) {
     const create = Reflect.get(contentErrorDiagnostics, code) as ((params: object) => { fix?: string, docs?: string }) | undefined
     expect(create, code).toBeInstanceOf(Function)
@@ -54,6 +54,7 @@ it.each([
   ["CONTENT_LIVE_INVALID", () => defineContent({ source: guide, live: true as never })],
   ["CONTENT_PLUGINS_PARSE_PLUGIN", () => defineContent({ source: guide, plugins: [{ name: "knap", pre() {} } as never] })],
   ["CONTENT_ROUTE_INVALID", () => defineContent({ source: guide, route: "public" as never })],
+  ["CONTENT_SEED_INVALID", () => defineContent({ collections: { posts: documents({ path: "posts/*.md", fields }) }, seed: true as never })],
   ["CONTENT_SEO_FIELD_INVALID", () => seo({ image: "image" as never })],
   ["CONTENT_SEO_OPTIONS_INVALID", () => defineContent({ source: guide, seo: { sitemap: "yes" as never } })],
   ["CONTENT_SOURCE_OPTIONS_INVALID", () => contentSource(guide, { url: "docs/:id" })],
