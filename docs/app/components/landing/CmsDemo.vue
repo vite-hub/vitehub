@@ -5,7 +5,7 @@ import { useDocumentVisibility, useElementVisibility, useIntervalFn, useMounted,
 
 const MarkdownEditor = defineAsyncComponent(() => import("@vite-hub/ui/markdown-editor").then(module => module.MarkdownEditor));
 
-defineProps<{ covers: { background: string; foreground: string; src: string; alt: string }[] }>();
+const props = defineProps<{ previewRelease: boolean; covers: { background: string; foreground: string; src: string; alt: string }[] }>();
 
 useDocsKitCss();
 const mounted = useMounted();
@@ -52,6 +52,29 @@ const preview = computed(() => showPublished.value ? post.value.published : draf
 watch(draft, () => {
   showPublished.value = false;
 }, { deep: true });
+
+const commands = [
+  "npx create-vitehub journal --from cms.zip --yes",
+  "cd journal",
+  "pnpm install",
+  "pnpm dev",
+].join("\n");
+const downloading = ref(false);
+const downloadFailed = ref(false);
+
+async function download() {
+  const publishedPosts = entries.value.map(({ slug, published }) => ({ slug, ...published, cover: props.covers[published.cover]! }));
+  downloading.value = true;
+  downloadFailed.value = false;
+  try {
+    const { downloadJournal } = await import("./cms-archive");
+    await downloadJournal(publishedPosts);
+  } catch {
+    downloadFailed.value = true;
+  } finally {
+    downloading.value = false;
+  }
+}
 
 function publish() {
   showPublished.value = false;
@@ -340,6 +363,27 @@ function applySuggestion() {
       </div>
     </div>
   </section>
+
+  <section id="local" class="feature scroll-mt-12">
+    <div class="min-w-0 md:order-last">
+      <h2 class="font-serif text-4xl tracking-tight text-balance">Run Field Notes locally.</h2>
+      <p class="mt-4 text-pretty">Download the Nuxt site with the posts and covers you published in this tab. Drafts and comments stay here.</p>
+      <p v-if="previewRelease" class="mt-3 text-sm text-muted">Preview build. The local editor and sample posts need the upcoming ViteHub release.</p>
+      <UButton class="mt-5 min-h-11 px-4" size="lg" icon="i-lucide-download" :loading="downloading" :disabled="!mounted" @click="download">Download cms.zip</UButton>
+      <p v-if="downloadFailed" role="alert" class="mt-2 text-sm text-error">The download failed. Your edits are still here. Try again.</p>
+      <p class="mt-5 text-sm">Run these commands in the folder with <code>cms.zip</code>.</p>
+      <div class="mt-2 flex items-start gap-1 rounded-lg border border-accented py-3 pr-2 pl-4">
+        <pre class="min-w-0 flex-1 text-xs/5 whitespace-pre-wrap sm:leading-6"><code>{{ commands }}</code></pre>
+        <CopyButton :value="commands" aria-label="Copy setup commands" />
+      </div>
+      <p class="mt-3 text-sm text-muted">In a second terminal in <code>journal</code>, run <code>pnpm vitehub editor draft crossing "Into the wind"</code>. Open <code>/admin</code> on the dev server to review and publish the Agent’s draft.</p>
+    </div>
+    <video class="site aspect-video w-full" controls playsinline preload="none"
+      aria-label="Create a site, start the dev server and publish an Agent draft in Console"
+      poster="/images/cms/walkthrough.webp" src="/images/cms/walkthrough.mp4">
+      <track kind="captions" label="English" srclang="en" src="/images/cms/walkthrough.vtt" default>
+    </video>
+  </section>
 </template>
 
 <style scoped>
@@ -365,7 +409,8 @@ function applySuggestion() {
     grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   }
 
-  #review {
+  #review,
+  #local {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
 }
