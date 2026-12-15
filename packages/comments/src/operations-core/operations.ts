@@ -2,17 +2,19 @@ import { defineOperation, operationAccessAllows } from "@vite-hub/internal/opera
 import { clientAddressKey, createClientRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import * as v from "valibot"
+import { agentIdentity } from "whoacted"
 
 import { outboxAccountHeader } from "../client-files.ts"
-import { authorOf, guestFromHeaders } from "../identity.ts"
+import { authorOf, guestFromHeaders, personOf } from "../identity.ts"
 import { commentThreadSummary, commentThreadsText, describeCommentThread, hiddenThreadsNote } from "../thread-text.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
 import { isPagePath, pagePathOf } from "./path.ts"
 import { commentsRuntime } from "./server.ts"
-import { attachmentThread, base64, can, createThread, deniedError, earlierReply, earlierThread, editMessage, fail, maximumAttachmentBytes, maximumAttachments, maximumCommentBodyLength, maximumMentions, personOf, readAttachment, replyToThread, requestIdSchema, retried, retriedReply, storeAttachment, suggest, threadChanged } from "./service.ts"
+import { attachmentThread, base64, can, createThread, deniedError, earlierReply, earlierThread, editMessage, fail, maximumAttachmentBytes, maximumAttachments, maximumCommentBodyLength, maximumMentions, readAttachment, replyToThread, requestIdSchema, retried, retriedReply, storeAttachment, suggest, threadChanged } from "./service.ts"
 
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
 import type { AnyOperation, OperationContext } from "@vite-hub/internal/operations"
+import type { CommentWriter } from "./actions.ts"
 import type { CommentAction, CommentsPolicyGate, CommentsUser } from "./define.ts"
 import type { CommentsAttachmentBody, CommentsRuntime } from "./service.ts"
 import type { CommentThreadSummary } from "../thread-text.ts"
@@ -103,8 +105,27 @@ async function digest(value: string): Promise<string> {
   return Array.from(bytes.subarray(0, 16), byte => byte.toString(16).padStart(2, "0")).join("")
 }
 
-function actorOf(actor: OperationContext["actor"]): CommentActor | undefined {
-  return actor ? { id: actor.id, ...(actor.label ? { name: actor.label } : {}) } : undefined
+const originLabel = v.optional(v.pipe(v.string(), v.trim(), v.maxLength(160)))
+const originSchema = v.object({
+  harness: originLabel,
+  model: originLabel,
+  session: v.optional(v.object({
+    harness: originLabel,
+    thread: v.optional(v.pipe(v.string(), v.maxLength(2048))),
+  })),
+})
+
+function originOf(actor: OperationContext["actor"]) {
+  if (!actor) return {}
+  const { id, label, meta } = actor
+  const parsed = v.safeParse(originSchema, meta)
+  const { harness, model, session } = parsed.success ? parsed.output : {}
+  const { name, via } = agentIdentity(label || id, harness)
+  return {
+    client: { id, ...(label && { name: label }) },
+    actor: { id, ...(label || harness ? { name } : {}), ...(via ? { via } : {}), ...(model ? { model } : {}) },
+    session,
+  }
 }
 
 /**
@@ -116,6 +137,9 @@ export interface CommentsCaller {
   /** The signed-in user, or null. A guest is null here; the request headers name it. */
   user: CommentsUser | null
   actor?: CommentActor
+  /** The connected client before any agent declarations. Only this identity goes to the access policy. */
+  client?: CommentActor
+  session?: CommentWriter["session"]
   /** What the transport checked before, for the default policy. */
   gate: CommentsPolicyGate
   /** The Console admitted the caller to its Comments section. `authorize` gets it as `console`. */
@@ -127,7 +151,6 @@ export interface CommentsCaller {
 
 async function caller(context: OperationContext): Promise<CommentsCaller> {
   const runtime = await commentsRuntime()
-  const actor = actorOf(context.actor)
   const development = runtime.development ?? context.development === true
   const signed = context.access.via === "console" ? context.access.user : undefined
   const consoleUser: ConsoleCallerUser | undefined = signed && {
@@ -143,7 +166,7 @@ async function caller(context: OperationContext): Promise<CommentsCaller> {
     ...identity,
     console: true,
     runtime,
-    ...(actor ? { actor } : {}),
+    ...originOf(context.actor),
     ...(context.request ? { request: context.request } : {}),
     ...(context.waitUntil ? { waitUntil: context.waitUntil } : {}),
   }
@@ -155,7 +178,7 @@ interface Target {
 }
 
 async function permitted(who: CommentsCaller, action: CommentAction, target: Target = {}): Promise<boolean> {
-  return can(who.runtime, { action, user: who.user, ...(who.actor ? { actor: who.actor } : {}), ...(who.console ? { console: true } : {}), ...target }, who.gate)
+  return can(who.runtime, { action, user: who.user, ...(who.actor ? { actor: who.client ?? who.actor } : {}), ...(who.console ? { console: true } : {}), ...target }, who.gate)
 }
 
 async function allow(who: CommentsCaller, action: CommentAction, target?: Target): Promise<void> {
@@ -192,8 +215,12 @@ async function limitGuest(who: CommentsCaller): Promise<void> {
   throw Object.assign(fail(commentsErrorDiagnostics.COMMENTS_GUEST_RATE_LIMITED({ retryAfter }), 429), { retryAfter })
 }
 
+function writerOf(who: CommentsCaller): CommentWriter {
+  return { by: author(who), actor: who.actor, session: who.session }
+}
+
 function writeOptions(who: CommentsCaller) {
-  return { console: who.console, gate: who.gate, user: who.user, ...(who.request ? { request: who.request } : {}), ...(who.waitUntil ? { waitUntil: who.waitUntil } : {}) }
+  return { writer: writerOf(who), console: who.console, gate: who.gate, user: who.user, ...(who.request ? { request: who.request } : {}), ...(who.waitUntil ? { waitUntil: who.waitUntil } : {}) }
 }
 
 async function load(who: CommentsCaller, threadIdValue: string): Promise<CommentThread> {
@@ -396,11 +423,11 @@ export const commentActions = {
     if (deletesThread) {
       const deleted = await who.runtime.store.deleteThread(found.id, owns ? ownerId : undefined)
       if (deleted === false) throw fail(commentsErrorDiagnostics.COMMENTS_R0009({ action: "delete" }), 403)
-      await threadChanged(who.runtime, found)
+      await threadChanged(who.runtime, found, "thread.deleted", writerOf(who))
       return null
     }
     const next = await who.runtime.store.deleteMessage(found.id, target.id, Date.now())
-    await threadChanged(who.runtime, next)
+    await threadChanged(who.runtime, next, "message.deleted", writerOf(who), target.id)
     return next
   },
 
@@ -408,7 +435,7 @@ export const commentActions = {
     const found = await load(who, input.threadId)
     await allow(who, "resolve", { thread: found })
     const next = await who.runtime.store.setStatus(found.id, status, author(who), Date.now(), status === "resolved" ? who.actor : undefined)
-    await threadChanged(who.runtime, next)
+    await threadChanged(who.runtime, next, status === "open" ? "thread.reopened" : "thread.resolved", writerOf(who))
     return next
   },
 
@@ -441,7 +468,7 @@ export const commentActions = {
         }
         if (thread.status !== "resolved" || thread.messages.some(message => message.createdAt > (thread.resolvedAt ?? 0))) {
           thread = await who.runtime.store.setStatus(thread.id, "resolved", by, Date.now(), who.actor)
-          await threadChanged(who.runtime, thread)
+          await threadChanged(who.runtime, thread, "thread.resolved", writerOf(who))
         }
         resolved.push(thread)
       }

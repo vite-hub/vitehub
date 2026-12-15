@@ -323,7 +323,7 @@ export type BabysitterPassWake =
 
 export type BabysitterPassWait =
   | { kind: "checks"; headSha: string }
-  | { kind: "external"; reason: string; wake?: BabysitterPassWake };
+  | { kind: "external"; reason: string; wake?: BabysitterPassWake; requiresHuman?: true };
 
 export interface BabysitterPassResult {
   disposition: "park" | "retry";

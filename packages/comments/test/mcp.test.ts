@@ -280,7 +280,8 @@ describe("Comments MCP tools", () => {
   })
 
   it("lists, reads, replies to, and resolves threads as the Console user", async () => {
-    const { comments, tools, call } = await setup()
+    const onAction = vi.fn()
+    const { comments, tools, call } = await setup({ onAction })
     expect(Object.keys(tools)).toEqual(["comments_list_threads", "comments_get_thread", "comments_reply", "comments_resolve_thread"])
     expect(Object.values(tools).every(tool => tool.section === "comments")).toBe(true)
     const [, thread] = await comments.create({
@@ -312,7 +313,9 @@ describe("Comments MCP tools", () => {
     const [, after] = await comments.get(thread!.id)
     expect(after?.messages.at(-1)?.author).toEqual({ id: "ben", name: "Ben" })
     expect(after?.resolvedBy).toEqual({ id: "ben", name: "Ben" })
+    onAction.mockClear()
     expect((await call("comments_resolve_thread", { id: thread!.id, resolved: false })).text).toBe(`Thread ${thread!.id} is open.`)
+    expect(onAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: "thread.reopened", threadId: thread!.id, principal: { id: "ben", name: "Ben" } }))
   })
 
   it("filters by a full URL of the page as well as a path", async () => {

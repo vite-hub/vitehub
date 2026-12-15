@@ -4,6 +4,19 @@ import { chromium } from "playwright-core";
 
 const base = process.env.DOCS_URL ?? "http://127.0.0.1:4870";
 
+test("short article and tutorial titles share a row with Copy page on phones", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  for (const path of ["/docs/getting-started", "/docs/getting-started/first-agent"]) {
+    await page.goto(base + path);
+    await page.evaluate(() => document.fonts.ready);
+    const title = await page.getByRole("heading", { level: 1 }).boundingBox();
+    const copy = await page.getByRole("button", { name: "Copy page as Markdown" }).boundingBox();
+    assert.ok(copy.x >= title.x + title.width && copy.y < title.y + title.height && title.y < copy.y + copy.height, path);
+  }
+});
+
 test("page actions and MCP setup fit a narrow touch screen", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());

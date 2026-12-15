@@ -45,6 +45,7 @@ function parseWait(value: unknown): BabysitterPassWait | undefined {
   if (value.kind === "external" && hasRuntimeType(value.reason, "string") && value.reason.trim()) {
     const wake = parseWake(value.wake);
     const wait = { kind: "external" as const, reason: value.reason.trim() };
+    if (value.wake === undefined && value.requiresHuman === true) return { ...wait, requiresHuman: true };
     if (wake) Object.assign(wait, { wake });
     return wait;
   }
@@ -85,7 +86,10 @@ export function createBabysitterPassResultSchema(
           !wait.wake
         )
           report?.({ code: "invalid-wake", field: "wait.wake" });
-        const reviewedHead = validSha(value.reviewedHead) ? value.reviewedHead : undefined;
+        const manual = wait?.kind === "external" && wait.requiresHuman;
+        if (isRuntimeRecord(value.wait) && value.wait.requiresHuman !== undefined && !manual)
+          report?.({ code: "invalid-wait", field: "wait.requiresHuman" });
+        const reviewedHead = !manual && validSha(value.reviewedHead) ? value.reviewedHead : undefined;
         if (value.reviewedHead !== undefined && !reviewedHead)
           report?.({ code: "invalid-reviewed-head", field: "reviewedHead" });
         const normalized: BabysitterPassResult = { disposition: value.disposition, text };
