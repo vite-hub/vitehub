@@ -9,9 +9,5 @@ useSeoMeta({
 </script>
 
 <template>
-  <ExampleCatalog
-    kind="template"
-    title="Templates"
-    description="Working ViteHub apps to copy and build on."
-  />
+  <ExampleCatalog kind="template" title="Templates" />
 </template>
