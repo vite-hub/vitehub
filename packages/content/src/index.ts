@@ -303,7 +303,7 @@ export type ContentCanContext<TCollection extends string = string> = ContentActi
 export type ContentAuthorize<TCollection extends string = string> =
   (context: ContentAuthorizeContext<TCollection>) => boolean | Promise<boolean>
 
-const authorizeConsoleContent: ContentAuthorize = ({ user, actor, action }) => {
+export const authorizeConsoleContent: ContentAuthorize = ({ user, actor, action }) => {
   if (!user || actor) return false
   const access = readConsoleContentAccess(user)
   return access === "write" || (access === "edit" && action !== "publish") || (access === "read" && (action === "read" || action === "read-draft"))
