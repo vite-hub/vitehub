@@ -1,15 +1,15 @@
 ---
 title: ViteHub Console
-description: Inspect and run your app from console.vitehub.dev, the vitehub CLI, or an agent on the ViteHub MCP. All three call one signed route of your app.
+description: Inspect your app on its development server or open deployed apps with your team at console.vitehub.dev.
 navigation.title: Overview
 navigation.order: 1
 navigation.group: Start
 icon: i-lucide-monitor-dot
 ---
 
-The ViteHub Console at [console.vitehub.dev](https://console.vitehub.dev) shows what your apps run, such as their Agents, KV keys, Blob objects, and Content, in one place for your whole team.
+Start your Vite or Nuxt development server and open the [local Console](/docs/console/development) at `/_vitehub/console/`. Inspect the Agents, KV keys, Blob objects, and other data your app uses. After deployment, your team can open linked apps at [console.vitehub.dev](https://console.vitehub.dev).
 
-Your app serves no Console page, MCP server, or sign-in of its own. It serves one route, and three clients call it:
+These clients use the same Operations endpoint on your app.
 
 | Client | Use it to |
 | --- | --- |
@@ -19,11 +19,12 @@ Your app serves no Console page, MCP server, or sign-in of its own. It serves on
 
 Every action is an **operation** like `kv.list` or `content.publish`. An operation you define becomes a Console action, a CLI command, and an MCP tool at once.
 
-## The route of your app
+## The routes of your app
 
 | Route | Use |
 | --- | --- |
-| `POST /_vitehub/rpc` | The Operations endpoint. Each request carries one operation call and requires a [signed request](/docs/console/signed-requests). |
+| `GET /_vitehub/console/` | The Console page on the development server only. |
+| `POST /_vitehub/rpc` | The Operations endpoint. Each request carries one operation call. Deployments require [signed requests](/docs/console/signed-requests). |
 | `GET /_vitehub/site` | Takes the signed tokens of the Console in the browser: [Site access](/docs/console/site-access#how-the-app-checks-a-visit), [impersonation, and Content preview](/docs/console/site-access#impersonation-and-content-preview). |
 
 The build includes routes and server code only for the sections your app turns on, so an app without Agents has no Agent routes.
@@ -36,7 +37,7 @@ Console data can hold user prompts, model output, tool activity, Blob metadata, 
 
 | Page | Read it to |
 | --- | --- |
-| [Get started](/docs/console/get-started) | Turn on the endpoint and link your app. |
+| [Get started](/docs/console/get-started) | Open the local Console and link your deployed app. |
 | [Sections](/docs/console/sections) | See what each section shows and changes. |
 | [Agents in the Console](/docs/console/agents) | Start, inspect, and cancel Agent sessions. |
 | [Operations](/docs/console/operations) | Add custom actions to the Console, CLI, and MCP. |

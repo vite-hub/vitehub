@@ -5,6 +5,27 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 
 describe("Console package assets", () => {
+  it("ships the local Console with its scripts, styles, and fonts", () => {
+    const root = fileURLToPath(new URL("../dist/console-local", import.meta.url))
+    const html = readFileSync(resolve(root, "index.html"), "utf8")
+    expect(html).toContain('name="vitehub-console-mode" content="local"')
+    expect(html).toContain("data-vitehub-page-tools")
+    const urls = Array.from(html.matchAll(/(?:src|href)="(?!data:)([^"]+)"/g), match => match[1]!)
+    expect(urls.some(url => url.endsWith(".js"))).toBe(true)
+    expect(urls.some(url => url.endsWith(".css"))).toBe(true)
+    for (const url of urls) {
+      expect(url).toMatch(/^\/_vitehub\/console\/assets\//)
+      expect(existsSync(resolve(root, url.slice("/_vitehub/console/".length))), url).toBe(true)
+    }
+    expect(globSync("assets/*.woff2", { cwd: root }).length).toBeGreaterThan(0)
+  })
+
+  it("ships the selected Console grammars without the full Shiki language catalog", () => {
+    const root = fileURLToPath(new URL("../dist/console-local", import.meta.url))
+    expect(globSync("assets/chunks/typescript-*.js", { cwd: root })).not.toHaveLength(0)
+    expect(globSync("assets/chunks/emacs-lisp-*.js", { cwd: root })).toEqual([])
+  })
+
   it("ships the relative imports used by copied Vue components and TypeScript helpers", () => {
     const runtime = fileURLToPath(new URL("../dist/console/runtime", import.meta.url))
     const files = globSync("**/*.{vue,ts}", { cwd: runtime })

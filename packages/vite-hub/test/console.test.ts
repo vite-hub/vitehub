@@ -360,18 +360,18 @@ describe("Agent invocation console", () => {
     }
   })
 
-  it("starts development Setup without a Console client package", async () => {
+  it("shows all discovered sections in the default development Console", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-setup-client-"))
     try {
       await writeFile(join(root, "package.json"), "{}\n")
-      const plugin = consoleVitePlugin({ rpcOnly: true, sections: [] })
+      const plugin = consoleVitePlugin({ sections: [] })
       const config = { root, nitro: { handlers: [], plugins: [], publicAssets: [] } }
       await callPluginHook(plugin.config, {}, [config, { command: "serve", mode: "development" }])
       await callPluginHook(plugin.configResolved, {}, [withViteLogger({ ...config, base: "/" })])
 
       expect(config.nitro.plugins).toEqual([expect.stringMatching(/runtime\/operation-loader\.js$/)])
       const generated = await readFile(consoleAppFile(plugin), "utf8")
-      expect(generated).toContain(`installConsoleSections(${JSON.stringify(root)}, ["setup","kv"], ["setup"])`)
+      expect(generated).toContain(`installConsoleSections(${JSON.stringify(root)}, ["setup","kv"])`)
       expect(generated).toContain(`true, "/__vitehub/setup")`)
       expect(generated).not.toContain("installConsoleBuild")
     }
@@ -380,7 +380,7 @@ describe("Agent invocation console", () => {
     }
   })
 
-  it.each(["open", "signed", "rpc-only"] as const)("leaves application OAuth discovery routes alone with %s Console access", async (mode) => {
+  it.each(["open", "signed", "implicit"] as const)("leaves application OAuth discovery routes alone with %s Console access", async (mode) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-console-discovery-"))
     try {
       const applicationHandlers = [
@@ -390,11 +390,10 @@ describe("Agent invocation console", () => {
         "/.well-known/oauth-authorization-server/**",
       ].map((route, index) => ({ handler: `/application/discovery-${index}.js`, route }))
       const plugin = consoleVitePlugin({
-        console: mode === "rpc-only" ? undefined : mode === "open" ? { auth: false } : {},
-        rpcOnly: mode === "rpc-only",
+        console: mode === "implicit" ? undefined : mode === "open" ? { auth: false } : {},
       })
       const config = { base: "/early/", root, nitro: { baseURL: "/", handlers: [...applicationHandlers] }, vitehubCliDiscovery: true }
-      await callPluginHook(plugin.config, {}, [config, { command: mode === "rpc-only" ? "serve" : "build", mode: "production" }])
+      await callPluginHook(plugin.config, {}, [config, { command: mode === "implicit" ? "serve" : "build", mode: "production" }])
       const resolved = { ...config, base: "/portal/" }
       await callPluginHook(plugin.configResolved, {}, [withViteLogger(resolved)])
 
