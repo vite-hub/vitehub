@@ -131,10 +131,9 @@ export function createCommentText() {
 
   function locate(element: Element, anchor: Quote, { skip, rendered }: { skip?: string, rendered?: boolean } = {}) {
     const nodes = textNodes(element, skip)
-    const text = nodes.map(node => node.data).join("")
-    const match = rendered && !text.includes(anchor.exact)
+    const match = rendered
       ? renderedMatch(nodes, anchor)
-      : findQuote(text, anchor)
+      : findQuote(nodes.map(node => node.data).join(""), anchor)
     if (!match) return
     const from = boundary(nodes, match.start, false)
     const to = boundary(nodes, match.end, true)

@@ -495,6 +495,15 @@ describe("standalone comment anchors", () => {
     expect(text.capture(block, range).exact).toBe("Available ")
   })
 
+  it("scores rendered quotes by context even when one match is literal", () => {
+    page("<p>First: New York. Second: New  York.</p>")
+    const block = document.querySelector("p")!
+    const quote = { exact: "New York", prefix: "Second: ", suffix: "" }
+    const text = createCommentText()
+    expect(text.locate(block, quote)?.range.toString()).toBe("New York")
+    expect(text.locate(block, quote, { rendered: true })?.range.toString()).toBe("New  York")
+  })
+
   it("matches the rendered math symbol and its whitespace without taking the k in stock", () => {
     page("<p>stock<math><mi>k</mi><annotation>secret</annotation><mn>2</mn></math></p>")
     const block = document.querySelector("p")!

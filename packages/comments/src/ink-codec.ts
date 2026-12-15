@@ -44,12 +44,12 @@ function simplify(points: Point[], tolerance: number): Point[] {
     const [first, last] = stack.pop()!
     const [ax, ay] = points[first]!
     const [bx, by] = points[last]!
-    const length = Math.hypot(bx - ax, by - ay) || 1
+    const length = Math.hypot(bx - ax, by - ay)
     let farthest = -1
     let distance = tolerance
     for (let i = first + 1; i < last; i++) {
       const [px, py] = points[i]!
-      const off = Math.abs((bx - ax) * (ay - py) - (ax - px) * (by - ay)) / length
+      const off = length === 0 ? Math.hypot(px - ax, py - ay) : Math.abs((bx - ax) * (ay - py) - (ax - px) * (by - ay)) / length
       if (off > distance) [farthest, distance] = [i, off]
     }
     if (farthest < 0) continue

@@ -178,7 +178,15 @@ export function createCommentInk() {
       return group
     }
     const path = document.createElementNS(svgNamespace, "path")
-    path.setAttribute("class", tipOf(stroke))
+    const tip = tipOf(stroke)
+    path.setAttribute("class", tip)
+    path.setAttribute("fill", "none")
+    path.setAttribute("stroke-linecap", tip === "marker" ? "butt" : "round")
+    path.setAttribute("stroke-linejoin", "round")
+    if (tip === "marker") {
+      path.setAttribute("stroke-opacity", "0.4")
+      path.style.mixBlendMode = "multiply"
+    }
     path.setAttribute("stroke", stroke.color)
     path.setAttribute("stroke-width", String(widthOf(stroke)))
     path.setAttribute("d", strokePath(stroke))

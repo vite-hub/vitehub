@@ -15,8 +15,6 @@ const styles = `:host{position:absolute;left:0;top:0;width:0;height:0;z-index:21
 .layer{position:fixed;inset:0;touch-action:none}
 .layer[data-frozen]{position:absolute;pointer-events:none}
 svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
-path{fill:none;stroke-linecap:round;stroke-linejoin:round}
-path.marker{stroke-opacity:.4;stroke-linecap:butt;mix-blend-mode:multiply}
 input{position:fixed;z-index:1;box-sizing:border-box;margin:0;border:0;outline:0;font:${labelFont(markerTips.text.width)};caret-color:currentColor;box-shadow:${labelShadow},0 0 0 2px rgb(255 255 255 / 90%)}`
 
 export interface MarkerOptions {
