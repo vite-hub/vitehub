@@ -65,6 +65,7 @@ import { z } from 'zod'
 
 export default defineMcpTool({
   description: 'Add two numbers.',
+  annotations: { readOnlyHint: true },
   input: z.object({ a: z.number(), b: z.number() }),
   handler: ({ a, b }) => ({ sum: a + b }),
 })
@@ -72,6 +73,7 @@ export default defineMcpTool({
 
 - The file name is the tool name, so this tool is called `add`.
 - `description` tells the Agent what the tool does and when to use it.
+- `readOnlyHint: true` tells clients that `add` changes no data. Use it only for read-only tools.
 - `input` is a Standard Schema that also gives its JSON Schema, such as a Zod 4 object. The server checks the arguments before your handler runs.
 - Returning an object sends the result to the Agent as both JSON text and `structuredContent`.
 
@@ -86,7 +88,9 @@ List the tools that the build found:
 vitehub inspect definitions --kind mcp-tool
 ```
 
-In a Vite app, you can also run the tool from Vite DevTools. If you already use Vite DevTools, skip the setup.
+In a Vite app, Vite DevTools lets you inspect every tool the server lists. **Run** is available only for tools with `annotations.readOnlyHint: true`, such as `add`.
+
+If you already use Vite DevTools, skip the setup.
 
 ```bash pm [commands/install-devtools]
 pnpm add -D @vitejs/devtools

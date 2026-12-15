@@ -708,7 +708,7 @@ catalogs:
       version: 0.2.17
 
 overrides:
-  '@vite-hub/mcp>is-mcp-ok': https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@72eccdb
+  '@vite-hub/mcp>is-mcp-ok': https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@755239c
   comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@b56fef2
   comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@b56fef2
   mdast-util-from-markdown>micromark: 4.0.2
@@ -3610,8 +3610,8 @@ importers:
         specifier: catalog:unjs
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
       is-mcp-ok:
-        specifier: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@72eccdb
-        version: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@72eccdb(vue@3.5.47(typescript@6.0.3))
+        specifier: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@755239c
+        version: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@755239c(vue@3.5.47(typescript@6.0.3))
       nostics:
         specifier: catalog:runtime
         version: 1.4.0
@@ -16723,8 +16723,8 @@ packages:
       vue:
         optional: true
 
-  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@72eccdb:
-    resolution: {integrity: sha512-di3aZDrTRzOxw4xGKWFfT2BcR/gHnUmqAq358b4i6gJy/+3GTqUXXH7cgycygVTEuCRjYeXZE9WHyFqXD+pdJQ==, tarball: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@72eccdb}
+  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@755239c:
+    resolution: {integrity: sha512-Pu+C2mPav6oyyuLpR2KpVnSGunZYJDf61YKmp0gAgkPeeUczU9CSbTj14YDSfowONIT8PSTSNcWPYSLSbpwVxw==, tarball: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@755239c}
     version: 0.3.1
     engines: {node: '>=22.12.0'}
     hasBin: true
@@ -39916,7 +39916,7 @@ snapshots:
     optionalDependencies:
       vue: 3.5.47(typescript@6.0.3)
 
-  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@72eccdb(vue@3.5.47(typescript@6.0.3)):
+  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@755239c(vue@3.5.47(typescript@6.0.3)):
     optionalDependencies:
       vue: 3.5.47(typescript@6.0.3)
 
