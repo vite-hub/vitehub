@@ -14,7 +14,8 @@ import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { GenericEndpointContext } from "better-auth"
-import { adoptGitHubEmail, bindGitHubInvitations, githubInvitationEmail, passkeySignUp, sessionTeam } from "../src/accounts.ts"
+import { adoptGitHubEmail, bindGitHubInvitations, githubInvitationEmail, passkeySignUp, readConsoleAccount, sessionTeam } from "../src/accounts.ts"
+import { acceptConsoleInvitation } from "../src/invitation-apps.ts"
 
 import signInMethods from "../server/api/sign-in-methods.get.ts"
 
@@ -78,7 +79,7 @@ async function createConsoleAuth() {
   const definition = defineAuth(() => options)
   const auth = () => createAuthForRequest(definition, new Request(origin))
   const users = async () => (await (await auth().$context).adapter.findMany<{ email: string }>({ model: "user" })).map(user => user.email)
-  return { auth, users }
+  return { auth, db, users }
 }
 
 type ConsoleAuth = ReturnType<Awaited<ReturnType<typeof createConsoleAuth>>["auth"]>
@@ -265,6 +266,37 @@ describe("an invitation to a GitHub login that had not signed in", () => {
 
     expect((await stored())?.email).toBe("201@github.invalid")
     expect((await accept(auth(), signIn.cookie, id)).status).not.toBe(200)
+  })
+
+  it("opens the configured team only after the person accepts its invitation", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "github-org:acme")
+    stubGitHub({ id: 201, email: "octo@example.com", membership: 200 })
+    const { auth, db } = await createConsoleAuth()
+    const { id, teamId } = await waitingInvitation(auth(), 201)
+    const signIn = async () => {
+      const { cookie } = await githubSignIn(auth())
+      const response = await auth().handler(new Request(`${origin}/api/auth/get-session`, { headers: { cookie } }))
+      const { session, user } = await response.json() as { session: { activeOrganizationId: string }, user: { id: string, email: string, emailVerified: boolean } }
+      return readConsoleAccount(db, user, session.activeOrganizationId)
+    }
+
+    vi.stubEnv("VITEHUB_CONSOLE_DEFAULT_TEAM", teamId)
+    const first = await signIn()
+    expect(first.defaultTeamInvitation).toEqual({ id, teamName: "Acme" })
+    expect(first.teams).toEqual([])
+    expect(first.teamId).toBeUndefined()
+    const { adapter } = await auth().$context
+    for (const slug of ["studio", "shop"]) {
+      const other = await adapter.create<Record<string, unknown>, { id: string }>({ model: "organization", data: { createdAt: new Date(), name: slug, slug } })
+      await adapter.create({ model: "member", data: { createdAt: new Date(), userId: first.user.id, organizationId: other.id, role: "member" } })
+    }
+    const before = await signIn()
+    expect(before.teamId).toBeDefined()
+    expect(await acceptConsoleInvitation(db, id, first.user.id)).toMatchObject({ team: { id: teamId } })
+    expect(await signIn()).toMatchObject({ teamId, roles: ["member"] })
+
+    vi.stubEnv("VITEHUB_CONSOLE_DEFAULT_TEAM", "")
+    expect((await signIn()).teamId).toBe(before.teamId)
   })
 
   it("binds when a passkey account links GitHub", async () => {

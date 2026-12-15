@@ -18,6 +18,10 @@ const siteHost = computed(() => {
   return site ? consoleProjectHost(site) : undefined;
 });
 const account = computed(() => projects.account.value);
+const invitedTeam = computed(() => {
+  const invite = account.value?.defaultTeamInvitation;
+  return invite && invite.id === props.invitation ? invite.teamName : undefined;
+});
 const methods = shallowRef<ConsoleSignInMethods>();
 const busy = ref<"github" | "passkey" | "create" | "accept">();
 const problem = ref<string>();
@@ -36,7 +40,8 @@ async function run(kind: NonNullable<typeof busy.value>, action: () => Promise<v
   try {
     await action();
     if (kind === "github") return;
-    if (props.invitation && kind !== "accept") window.location.reload();
+    if (kind === "accept") reloadConsoleAccount();
+    else if (props.invitation) window.location.reload();
     else finishConsoleSignIn();
   }
   catch (error) {
@@ -70,8 +75,8 @@ const invitationPath = computed(() => props.invitation ? `/invite/${encodeURICom
 <template>
   <template v-if="account && invitation">
     <div class="grid gap-1.5">
-      <h1 class="vitehub-project-gate__title">Join a team</h1>
-      <p v-if="account.hasEmail" class="vitehub-project-gate__text">You are signed in as {{ account.user.name }}. Accept the invitation to open the apps of its team.</p>
+      <h1 class="vitehub-project-gate__title wrap-anywhere">Join {{ invitedTeam ?? "a team" }}</h1>
+      <p v-if="account.hasEmail" class="vitehub-project-gate__text">You are signed in as {{ account.user.name }}. Accept the invitation to open the team’s apps.</p>
       <p v-else-if="methods?.github" class="vitehub-project-gate__text">Your account has no email. Connect GitHub to add the invited email and return here to accept.</p>
       <p v-else-if="methods" class="vitehub-project-gate__text">Your account has no email, and this Console has no GitHub sign-in. Sign in with an account that has the invited email, or ask the person who runs this Console for help.</p>
       <p v-else class="vitehub-project-gate__text">Your account needs the invited email to join this team.</p>

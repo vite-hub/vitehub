@@ -128,6 +128,25 @@ describe("readConsoleAccount", () => {
     expect(await sessionTeam("u1", db)).toBe("t1")
   })
 
+  it("shows a live default team invitation only to its verified recipient before they join", async ({ onTestFinished }) => {
+    const db = await consoleDatabase()
+    const user = { id: "u1", email: "ada@example.com", emailVerified: true }
+    await db.run(sql`INSERT INTO organization (id, name, slug, created_at) VALUES ('t3', 'Studio', 'studio', 3)`)
+    await db.run(sql`INSERT INTO invitation (id, organization_id, email, status, expires_at, inviter_id, created_at) VALUES
+      ('expired', 't3', 'ada@example.com', 'pending', 1, 'u2', 1),
+      ('canceled', 't3', 'ada@example.com', 'canceled', 4102444800000, 'u2', 2),
+      ('other', 't3', 'eve@example.com', 'pending', 4102444800000, 'u2', 3),
+      ('join', 't3', 'Ada@Example.com', 'pending', 4102444800000, 'u2', 4)`)
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    vi.stubEnv("VITEHUB_CONSOLE_DEFAULT_TEAM", "other")
+    expect(await readConsoleAccount(db, user, "t1")).not.toHaveProperty("defaultTeamInvitation")
+    vi.stubEnv("VITEHUB_CONSOLE_DEFAULT_TEAM", "t3")
+    expect(await readConsoleAccount(db, user, "t1")).toMatchObject({ teamId: "t1", defaultTeamInvitation: { id: "join", teamName: "Studio" } })
+    expect(await readConsoleAccount(db, { ...user, emailVerified: false }, "t1")).not.toHaveProperty("defaultTeamInvitation")
+    await db.run(sql`DELETE FROM invitation WHERE id = 'join'`)
+    expect(await readConsoleAccount(db, user, "t1")).not.toHaveProperty("defaultTeamInvitation")
+  })
+
   it("answers the teams, the roles in the session's team, and its projects", async () => {
     const db = await consoleDatabase()
     const shop = await createConsoleProjectStore(db, secret, "t2").create({ createdBy: "u1", url: "https://shop.example.com" })

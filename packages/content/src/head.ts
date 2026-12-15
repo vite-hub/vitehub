@@ -71,23 +71,16 @@ export interface ContentHeadOptions {
   markdown?: boolean | { prefix?: string }
 }
 
-export interface ContentHeadMeta {
-  name?: string
-  property?: string
-  content: string
-}
+export type ContentHeadMeta =
+  | { name: string, property?: never, content: string }
+  | { property: string, name?: never, content: string }
 
-export interface ContentHeadLink {
-  rel: string
-  href: string
-  /** The locale of an `alternate` link, or `x-default` for the page to show when no locale matches. */
-  hreflang?: string
-  /** The media type of an `alternate` link, such as `application/rss+xml`. */
-  type?: string
-  title?: string
-}
+export type ContentHeadLink =
+  | { rel: "canonical", href: string, hreflang?: never, type?: never, title?: never }
+  | { rel: "alternate", href: string, hreflang: string, type?: never, title?: never }
+  | { rel: "alternate", href: string, hreflang?: never, type: "application/rss+xml" | "text/markdown", title?: string }
 
-export interface ContentHeadScript {
+export type ContentHeadScript = {
   type: "application/ld+json"
   /** Serialized JSON with `<` escaped, safe inside a script element. */
   innerHTML: string
