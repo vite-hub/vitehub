@@ -4974,6 +4974,9 @@ importers:
       happy-dom:
         specifier: 21.0.4
         version: 21.0.4
+      is-mcp-ok:
+        specifier: catalog:runtime
+        version: 0.2.0
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0

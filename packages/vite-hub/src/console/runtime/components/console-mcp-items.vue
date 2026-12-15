@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { consoleInitials } from "../client/format";
 import { Button } from "@ui-sdk/vue/button";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 
+import { consoleMcpChecks, type ConsoleMcpChecks as McpChecks } from "../client/mcp-checks";
 import { consoleMcpAccount, consoleMcpPromptSchema, consoleMcpToolHints, requestConsoleMcp } from "../client/mcp-client";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
+import ConsoleMcpChecks from "./console-mcp-checks.vue";
 import ConsoleMcpContent from "./console-mcp-content.vue";
 import ConsoleSchemaForm from "./console-schema-form.vue";
 import ConsoleState from "./console-state.vue";
@@ -33,9 +35,10 @@ const emit = defineEmits<{
 const selected = defineModel<string | undefined>("selected");
 
 type Item = Record<string, unknown>;
-interface Result { error?: unknown, outcome?: ConsoleMcpOutcome, pending?: boolean }
+interface Result { checks?: McpChecks, error?: unknown, outcome?: ConsoleMcpOutcome, pending?: boolean }
 
-const items = ref<Item[]>([]);
+const items = shallowRef<Item[]>([]);
+const checks = shallowRef<McpChecks>();
 const templates = ref<Item[]>([]);
 const loading = ref(false);
 const error = ref<unknown>();
@@ -94,6 +97,7 @@ async function load(): Promise<void> {
   try {
     const pages = async (kind: ConsoleMcpListKind) => {
       const response = await requestConsoleMcp("mcp-client.items", { id: props.connection.id, kind }, controller.signal);
+      if (kind === "tools" && !controller.signal.aborted) checks.value = consoleMcpChecks({ server: response.connection.server, tools: response.items });
       emit("connection", response.connection);
       return response.items;
     };
@@ -139,15 +143,20 @@ async function run(): Promise<void> {
   if (toolsReadOnly.value || !current.value || running.value) return;
   const ids = [...runAs.value];
   results.value = Object.fromEntries(ids.map(id => [id, { pending: true }]));
+  const batch = results.value;
+  const name = text(current.value.name);
   await Promise.all(ids.map(async (id) => {
     const call = input(id);
     try {
       const outcome = await requestConsoleMcp(call.operation, call.input);
-      results.value = { ...results.value, [id]: { outcome } };
+      const checks = call.operation === "mcp-client.call" && outcome.result
+        ? consoleMcpChecks({ name, result: outcome.result, tools: id === props.connection.id ? items.value : undefined })
+        : undefined;
+      batch[id] = { checks, outcome };
       emit("connection", outcome.connection);
     }
     catch (cause) {
-      results.value = { ...results.value, [id]: { error: cause } };
+      batch[id] = { error: cause };
       emit("failed");
     }
   }));
@@ -174,6 +183,11 @@ onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
+  <ConsoleMcpChecks
+    v-if="checks && !loading && !error"
+    :report="checks"
+    class="border-b border-default px-4 py-2"
+  />
   <div class="grid min-h-0 flex-1" :class="hasEntries && 'lg:grid-cols-[minmax(15rem,18rem)_minmax(0,1fr)]'">
     <!-- The list. On a narrow screen it gives way to the selected item. -->
     <section
@@ -300,7 +314,10 @@ onBeforeUnmount(() => request?.abort());
               <div data-slot="skeleton" aria-hidden="true" class="h-20 w-full" />
             </div>
             <ConsoleState v-else-if="result.error" compact :error="result.error" title="The request failed" />
-            <ConsoleMcpContent v-else-if="result.outcome" :outcome="result.outcome" />
+            <template v-else-if="result.outcome">
+              <ConsoleMcpChecks v-if="result.checks" :report="result.checks" />
+              <ConsoleMcpContent :outcome="result.outcome" />
+            </template>
           </article>
         </div>
       </div>

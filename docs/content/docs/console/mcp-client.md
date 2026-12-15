@@ -15,6 +15,14 @@ The page suggests the servers that the apps of your active team announce in thei
 
 The Console reads all pages of a list of tools, resources or prompts in one MCP session. A list of more than 20 pages fails with [`CONSOLE_MCP_LIST_TOO_LONG`](/docs/development/diagnostics/console_mcp_list_too_long).
 
+## Check client compatibility
+
+Open **Tools** and expand **Tool list compatibility**. Choose a client to see which parts of a tool it changes or drops and how to fix each issue. The token estimate covers the tool list and the server instructions.
+
+After you run a tool, expand **Result compatibility** to see how clients handle that answer. With **Run as**, each account has its own report. The token estimate covers the text of the answer, or its structured content if it has no text.
+
+[is-mcp-ok](https://ismcpok.dev) runs in your browser on the data the Console already received. It uses client rules and estimates Claude tokens. It does not send data to those clients, run tools again, or measure billed usage.
+
 ## Private MCP servers
 
 The Console refuses private addresses, such as `localhost` and `10.0.0.8`. To use an MCP server that listens only on your computer or network:
