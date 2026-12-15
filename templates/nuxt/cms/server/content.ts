@@ -3,6 +3,7 @@ import { documents, singleton } from "vite-hub/content/collections"
 import { z } from "zod"
 import seed from "./seed.json"
 
+export const postDate = z.iso.date()
 export const coverTypes = ["image/jpeg", "image/png", "image/webp", "image/avif"]
 export const coverMaxMB = 8
 export const isCoverPath = (path: string) => !/^_?vitehub\//i.test(path)
@@ -25,7 +26,7 @@ export default defineContent({
       url: "/posts/:id",
       fields: {
         title,
-        date: z.iso.date(),
+        date: postDate,
         cover: z.string().regex(/^\/images\/[a-zA-Z0-9_/-]+\.(webp|png|jpe?g|avif)$/).optional(),
         image: optional(image({ accept: coverTypes, maxSize: `${coverMaxMB}MB` })),
         alt: z.string().optional(),

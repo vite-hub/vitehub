@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer"
 import { blob } from "vite-hub/blob"
 import { renderContentHtml } from "vite-hub/content"
 import { defineEventHandler, getQuery, HTTPError } from "vite-hub/server"
-import content, { coverMaxMB, coverTypes, isCoverPath } from "../content"
+import content, { coverMaxMB, coverTypes, isCoverPath, postDate } from "../content"
 
 async function previewCover(id: string, pathname: string) {
   const frame = content.preview.frame()
@@ -24,7 +24,7 @@ export default defineEventHandler(async (event) => {
   return {
     collection, id, url, data,
     html: await renderContentHtml(doc),
-    date: "date" in data ? data.date : undefined,
+    date: "date" in data ? postDate.safeParse(data.date).data : undefined,
     cover: "image" in data && data.image ? `/api/covers/${encodeURIComponent(id)}` : "cover" in data ? data.cover : undefined,
     previewCover: "image" in data && data.image ? await previewCover(id, data.image.pathname) : undefined,
     alt: "alt" in data ? data.alt : undefined,

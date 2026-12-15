@@ -1,6 +1,6 @@
 import { renderContentHtml } from "vite-hub/content"
 import { defineEventHandler } from "vite-hub/server"
-import content from "../content"
+import content, { postDate } from "../content"
 
 export default defineEventHandler(async () => {
   const [home, posts] = await Promise.all([
@@ -9,9 +9,9 @@ export default defineEventHandler(async () => {
   ])
   return {
     home: home && { data: home.data, html: home.body.trim() ? await renderContentHtml(home) : "" },
-    posts: posts.sort((a, b) => b.data.date.localeCompare(a.data.date)).map(({ id, url, data }) => ({
-      id, url: url!, title: data.title, date: data.date, alt: data.alt,
+    posts: posts.map(({ id, url, data }) => ({
+      id, url: url!, title: data.title, date: postDate.safeParse(data.date).data, alt: data.alt,
       cover: data.image ? `/api/covers/${encodeURIComponent(id)}` : data.cover,
-    })),
+    })).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "")),
   }
 })

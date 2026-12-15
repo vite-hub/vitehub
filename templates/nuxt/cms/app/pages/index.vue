@@ -25,7 +25,7 @@ useHead(() => contentHead({ data: { ...journal.value?.home?.data, title: props.s
       <li v-for="(post, index) in journal.posts" :key="post.id" :class="{ 'lg:col-span-2 lg:row-span-2': !index }">
         <NuxtLink :to="post.url" class="group block">
           <img v-if="post.cover" :src="base + post.cover.slice(1)" :alt="post.alt ?? ''" :loading="index ? 'lazy' : 'eager'" class="mb-4 aspect-video w-full object-cover" />
-          <PostDate :date="post.date" />
+          <PostDate v-if="post.date" :date="post.date" />
           <h2 class="mt-1 text-3xl tracking-tight text-balance underline-offset-4 group-hover:underline decoration-1" :class="{ 'lg:text-6xl': !index }">
             {{ post.title }}
           </h2>
