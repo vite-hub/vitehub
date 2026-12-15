@@ -6,7 +6,7 @@ export default defineOperation({
   section: "content",
   kind: "write",
   input: z.object({ id: z.string().min(1), title: z.string().trim().min(1) }),
-  cli: { namespace: "editor", positional: ["id", "title"], format: result => result },
+  cli: { namespace: "editor", positional: ["id", "title"], format: result => `${result}\n` },
   mcp: false,
   async run({ id, title }, { development, surface, access }) {
     if (!development || surface !== "cli" || (access.mode !== "open" && access.mode !== "local")) {
