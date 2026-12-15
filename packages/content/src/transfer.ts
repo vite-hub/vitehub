@@ -3,15 +3,16 @@ import { createHash } from "node:crypto"
 import { readFile, writeFile } from "node:fs/promises"
 
 import { isPlainRecord } from "@vite-hub/internal/object"
-import { callOperation } from "@vite-hub/internal/operations"
+import { callOperationFromCli } from "@vite-hub/internal/operations"
 import { isVitehubOwnedPath } from "@vite-hub/internal/owned-paths"
 import { ViteHubError } from "@vite-hub/runtime"
 import * as v from "valibot"
 
 import { parseDocumentFile } from "./documents.ts"
 import { sameValue } from "./frontmatter.ts"
+import { contentWriteRequestBytes } from "./results.ts"
 
-import type { OperationTarget } from "@vite-hub/internal/operations"
+import type { CliOperationCall } from "@vite-hub/internal/operations"
 import type { ContentCliFailure, ContentDevCall } from "./cli.ts"
 import type { ContentDevSchemaResult } from "./results.ts"
 
@@ -39,6 +40,11 @@ function invalid(message: string): never {
 
 function failed(failure: ContentCliFailure): never {
   throw Object.assign(new Error(failure.message), failure)
+}
+
+function checkRequest(input: unknown, name: string) {
+  const envelopeBytes = 256
+  if (Buffer.byteLength(JSON.stringify(input)) + envelopeBytes > contentWriteRequestBytes) invalid(`${name} exceeds the Content request limit. No files or documents were written.`)
 }
 
 function checksum(value: unknown): string {
@@ -78,8 +84,8 @@ function references(doc: Document, schema: ContentDevSchemaResult, media: string
   return files
 }
 
-async function getBlob(target: OperationTarget, location: Location) {
-  const result = await callOperation(target, "blob.get", location)
+async function getBlob(target: CliOperationCall, location: Location) {
+  const result = await callOperationFromCli(target, "blob.get", location)
   if (!result.ok) {
     if (result.code === "BLOB_NOT_FOUND") return null
     failed(result)
@@ -89,15 +95,15 @@ async function getBlob(target: OperationTarget, location: Location) {
   return parsed.output
 }
 
-async function readSnapshot(target: OperationTarget) {
-  const response = await callOperation(target, "content.snapshot", {})
+async function readSnapshot(target: CliOperationCall) {
+  const response = await callOperationFromCli(target, "content.snapshot", {})
   if (!response.ok) failed(response)
   const result = v.safeParse(snapshot, response.value)
   if (!result.success) invalid("Invalid Content snapshot.")
   return result.output
 }
 
-export async function transfer(action: "export" | "load", file: string, media: string[], yes: boolean, target: OperationTarget, call: ContentDevCall) {
+export async function transfer(action: "export" | "load", file: string, media: string[], yes: boolean, target: CliOperationCall, call: ContentDevCall) {
   const source = action === "load" ? await readArchive(file) : undefined
   const content = source?.content ?? await readSnapshot(target)
   const schemas = new Map<string, ContentDevSchemaResult>()
@@ -139,13 +145,15 @@ export async function transfer(action: "export" | "load", file: string, media: s
   }
   if (locations.size) invalid("Missing referenced files in Content archive.")
   const { revision: ifHead } = await readSnapshot(target)
-  const pending: Document[] = []
+  const pending: Array<Document & { ifDigest: null, ifPublishedDigest: null }> = []
   const expect: Array<{ collection: string, id: string, digest: string }> = []
   for (const { collection, id, text } of content.documents) {
     const { result, failure } = await call("diff", { collection, id })
     if (failure) {
       if (failure.code !== "CONTENT_NOT_FOUND") failed(failure)
-      pending.push({ collection, id, text })
+      const save = { collection, id, text, ifDigest: null, ifPublishedDigest: null }
+      checkRequest(save, `${collection}/${id}`)
+      pending.push(save)
       continue
     }
     const format = schemas.get(collection)!.format
@@ -154,15 +162,17 @@ export async function transfer(action: "export" | "load", file: string, media: s
     if (!result.published) expect.push({ collection, id, digest: result.draft.digest })
   }
   const documents = pending.length + expect.length
+  const additions = pending.map(({ collection, id }) => ({ collection, id, digest: `sha256-${"0".repeat(64)}` }))
+  checkRequest({ expect: [...expect, ...additions], ifHead }, "The list of documents to publish")
   if (!yes) return { action: "Checked", documents, files: missing.length }
   for (const asset of missing) {
     const { store, pathname, contentType, data } = asset
-    const result = await callOperation(target, "blob.put", { store, pathname, contentType, data, overwrite: false })
+    const result = await callOperationFromCli(target, "blob.put", { store, pathname, contentType, data, overwrite: false })
     if (!result.ok) failed(result)
     if (checksum(await getBlob(target, { store, pathname })) !== checksum(asset)) invalid(`Could not verify Blob file ${key(asset)}.`)
   }
   for (const doc of pending) {
-    const { result, failure } = await call("save", { ...doc, ifDigest: null, ifPublishedDigest: null })
+    const { result, failure } = await call("save", doc)
     if (failure) failed(failure)
     expect.push({ collection: doc.collection, id: doc.id, digest: result.digest })
   }

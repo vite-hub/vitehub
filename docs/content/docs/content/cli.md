@@ -19,7 +19,7 @@ pnpm vitehub content publish --collection posts --id hello
 pnpm vitehub content schedule --collection posts --id hello --at 2026-10-20T09:00:00+02:00
 ```
 
-The commands appear when the app has a Content file. Without `--url`, they call the running dev server. With `--url https://app.example.com`, they call the deployed app directly. The app must have the [Console](/docs/console) on. The CLI [signs each call](/docs/console/signed-requests) with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`, even after `vitehub login`.
+The commands appear when the app has a Content file. Without `--url`, they call the running dev server. With `--url https://app.example.com`, they target a deployed app with the [Console](/docs/console) on. The [transfer commands](#move-published-content) can use your Console membership. Other commands call the app directly and [sign each call](/docs/console/signed-requests) with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`.
 
 ## Commands
 
@@ -61,6 +61,10 @@ Every command takes `--json`, `--url <url>`, and `--timeout <ms>`. Without `--ur
 
 Run the same app code and collection schemas on both servers. Copy static assets with the code. For a starter with sample data, remove the `seed` option and its import in `server/content.ts` before the new server starts. If it already created examples, use a fresh destination or review and remove only the examples in Console. Keep real edits.
 
+For a deployed server that uses Console membership, [link the app](/docs/cli/project#link-the-app-in-the-console) and run `pnpm vitehub login`. Use the exact linked URL with `--url`. Both the Console and the app must support [CLI forwarding](/docs/console/signed-requests). Choose the right team with `VITEHUB_CONSOLE_TEAM` if needed.
+
+Run the commands in a shell without `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`. A configured private key takes precedence and signs as the CLI. A missing link or unavailable forwarding also sends the request directly to the app. A direct request carries no member identity, so a member-only Content policy refuses it.
+
 Run these commands from the source project. The first command reads the local dev server. The next one checks the destination without writing. Review the counts, then add `--yes` to copy and publish.
 
 ```bash [Terminal]
@@ -71,9 +75,9 @@ pnpm vitehub content load site.json --url https://app.example.com --media defaul
 
 Omit `--media` if no documents reference Blob files. Repeat it on each command for each public file or folder you allow. Use `default:cover.png` for one file or `default:covers/` for a folder. Only top-level `image()` and `file()` fields select files. A body link, component prop or static path stays as text. Use a public folder dedicated to these files. Each file must fit the 8 MiB limit of the Blob operations.
 
-The export reads one published revision. It excludes drafts, history, schedules and Sources. It refuses localized collections and existing output files. Blob reads happen separately, so pause media edits during the transfer. Keep the archive private. Its SHA-256 checksum detects accidental changes. Only load archives you trust.
+The export reads one published revision. It excludes drafts, history, schedules and Sources. It refuses invalid published documents, localized collections and existing output files. Blob reads happen separately, so pause media edits during the transfer. Keep the archive private. Its SHA-256 checksum detects accidental changes. Only load archives you trust.
 
-Both servers must grant access to read all collections and referenced Blob stores. The destination also needs Content write and publish access and Blob write access. A conflicting file or document stops the check. The load copies missing files first and saves drafts before it publishes them together. If interrupted, retry the same command. It skips matching published documents and files, and can publish matching drafts. Unrelated drafts stay private.
+Both servers must grant access to read all collections and referenced Blob stores. The destination also needs Content write and publish access and Blob write access. A conflicting file or document stops the check. Each document save and the complete list of publish digests must fit the 1,088 KiB request limit. The CLI checks these sizes before it writes anything. The load copies missing files first and saves drafts before it publishes them together. If interrupted, retry the same command. It skips matching published documents and files, and can publish matching drafts. Unrelated drafts stay private.
 
 ## Schema
 

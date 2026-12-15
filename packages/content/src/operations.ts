@@ -8,6 +8,7 @@ import * as v from "valibot"
 import { compileDocumentsPath, parseDocumentFile, renderDocumentFile } from "./documents.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { dispatchContentRender } from "./preview.ts"
+import { contentWriteRequestBytes } from "./results.ts"
 import { renameOperation } from "./operations-rename.ts"
 import { contentMissingReferences, contentReferenceFields, contentUsedIn, documentReferences } from "./reference.ts"
 import { redactRenameRevision } from "./renames.ts"
@@ -154,17 +155,14 @@ const snapshot = defineOperation({
       await access.allow("read-draft", collection.name)
       if (collection.locales) throw invalid(`Cannot export localized collection ${collection.name}.`)
       if (!revision) continue
-      let cursor: string | undefined
-      do {
-        const page = await collection.list({ revision, limit: 1_000, ...(cursor ? { cursor } : {}) })
-        for (const { id } of page.items) {
-          await access.allow("read-draft", collection.name, id)
-          const raw = await collection.raw(id, { revision })
-          if (!raw) throw notFound(collection.name, id)
-          documents.push({ collection: collection.name, id, text: raw.text })
-        }
-        cursor = page.nextCursor ?? undefined
-      } while (cursor)
+      const files = await content.checkDocuments(collection.name, revision, async (id) => {
+        await access.allow("read-draft", collection.name, id)
+        return true
+      })
+      for (const { id, issues, text } of files) {
+        if (issues?.length) throw invalid(`Cannot export invalid published document ${collection.name}/${id}. Run vitehub content check.`)
+        documents.push({ collection: collection.name, id, text })
+      }
     }
     return { documents, revision }
   }),
@@ -528,7 +526,7 @@ const save = defineOperation({
     text: v.string(),
   }),
   kind: "write",
-  maxRequestBytes: 1024 * 1024 + 64 * 1024,
+  maxRequestBytes: contentWriteRequestBytes,
   name: "content.save",
   scope: () => "edit",
   run: async (input, context): Promise<ContentDevSaveResult> => write(context, async () => {
@@ -629,6 +627,7 @@ const publish = defineOperation({
     sourceOnly: v.optional(v.boolean()),
   }),
   kind: "destructive",
+  maxRequestBytes: contentWriteRequestBytes,
   name: "content.publish",
   readOnlyWhen: input => input.dryRun === true,
   run: async (input, context): Promise<ContentDevPublishResult> => attempt(async () => {

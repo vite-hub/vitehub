@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -6,10 +7,12 @@ import { z } from "zod"
 
 import { blob } from "@vite-hub/blob"
 import { setBlobRuntimeConfig } from "@vite-hub/blob/runtime/state"
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { bindConsoleContentAccess } from "@vite-hub/internal/console"
+import { consoleCallerHeader, createConsoleKeyPair } from "@vite-hub/internal/console-signature"
+import { consoleTeamHeader, createOperationRegistry, operationConfirmationHeader, runOperation } from "@vite-hub/internal/operations"
 
 import { blobOperations } from "../../blob/src/operations.ts"
-import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcBody, operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 import { runContentCli } from "../src/cli.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { defineContent, image, optional } from "../src/index.ts"
@@ -32,8 +35,10 @@ async function app(beforeCall?: (operation: string) => Promise<void>) {
   cleanup.push(() => rm(root, { force: true, recursive: true }))
   const store = { base: join(root, "blobs"), driver: "fs" } as const
   setBlobRuntimeConfig({ store, stores: { default: store } })
+  const workspace = await historyWorkspace(cleanup)
   const content = defineContent({
-    workspace: await historyWorkspace(cleanup),
+    authorize: "console",
+    workspace,
     logger: false,
     collections: {
       posts: documents({ path: "posts/**/*.md", fields: { title: z.string(), cover: optional(image()) } }),
@@ -42,22 +47,35 @@ async function app(beforeCall?: (operation: string) => Promise<void>) {
   })
   cleanup.push(() => content.dispose())
   vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: content }))
-  const fetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+  const consoleRoute = vi.fn(async () => ({ authorization: "Bearer example", target: "https://console.example.com/p/site", team: "editors" }))
+  const sections = ["content", "blob:default"]
+  const env: NodeJS.ProcessEnv = { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }
+  const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const { input, operation } = operationRpcRequest(init?.body)
     await beforeCall?.(operation)
+    if (String(url).startsWith("https:")) {
+      const headers = new Headers(init?.headers)
+      const member = String(url) === "https://console.example.com/p/site/_vitehub/rpc" && headers.get("authorization") === "Bearer example" && headers.get(consoleTeamHeader) === "editors"
+      const user = member ? { id: "editor" } : null
+      if (user) bindConsoleContentAccess(user, "write")
+      return operationRpcResponse(init?.body, await runOperation(registry, operation, input, {
+        access: { mode: "token", sections, via: member ? "console" : "cli" },
+        surface: "cli", user,
+      }))
+    }
     return operationRpcResponse(init?.body, await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, development: true, surface: "cli", user: null }))
   })
   const run = async (...args: string[]) => {
     let stdout = ""
     let stderr = ""
     const code = await runContentCli(args, {
-      cwd: root, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, rootDir: "/app",
+      consoleRoute, cwd: root, env, rootDir: "/app",
       stderr: { write: chunk => !!(stderr += String(chunk)) },
       stdout: { write: chunk => !!(stdout += String(chunk)) },
     }, { fetch })
     return { code, stderr, stdout }
   }
-  return { content, fetch, file: join(root, "transfer.json"), posts: content.collection("posts"), run }
+  return { consoleRoute, content, env, fetch, sections, workspace, file: join(root, "transfer.json"), posts: content.collection("posts"), run }
 }
 
 async function exported() {
@@ -153,4 +171,64 @@ it("pins the destination head and resumes interrupted loads without publishing o
   expect(await load()).toMatchObject({ code: 0 })
   expect(await destination.posts.get("one")).toMatchObject({ data: { title: "Live" } })
   expect(await destination.posts.get("other")).toMatchObject({ data: { title: "Another editor" } })
+})
+
+it("routes every transfer call through the signed-in Console member and confirms only an explicit load", async () => {
+  const file = await exported()
+  const { consoleRoute, fetch, run, file: next } = await app()
+  const remote = ["--url", "https://app.example.com", ...media]
+  expect(await run("load", file, ...remote)).toMatchObject({ code: 0 })
+  expect(fetch.mock.calls.every(([, init]) => new Headers(init?.headers).get(operationConfirmationHeader) === "required")).toBe(true)
+  fetch.mockClear()
+  expect(await run("load", file, ...remote, "--yes")).toMatchObject({ code: 0, stderr: "" })
+  expect(fetch.mock.calls.every(([, init]) => new Headers(init?.headers).get(operationConfirmationHeader) === "confirmed")).toBe(true)
+  expect(fetch.mock.calls.map(([, init]) => operationRpcRequest(init?.body).operation)).toEqual(expect.arrayContaining(["content.schema", "content.snapshot", "blob.get", "blob.put", "content.save", "content.publish"]))
+  expect(await run("export", next, ...remote)).toMatchObject({ code: 0 })
+  expect(consoleRoute).toHaveBeenCalledTimes(3)
+  expect(consoleRoute).toHaveBeenCalledWith("https://app.example.com", expect.any(AbortSignal))
+  expect(fetch.mock.calls.every(([url]) => String(url) === "https://console.example.com/p/site/_vitehub/rpc")).toBe(true)
+})
+
+it("refuses a member who has Content access without access to the selected Blob store", async () => {
+  const file = await exported()
+  const { content, run, sections } = await app()
+  sections.pop()
+  const result = await run("load", file, ...media, "--url", "https://app.example.com", "--yes", "--json")
+  expect(result).toMatchObject({ code: 1, stdout: expect.stringContaining("blob:default") })
+  expect(await content.head("draft")).toBeNull()
+  expect(await blob.get(cover.pathname)).toEqual([undefined, null])
+})
+
+it("keeps a direct CLI signature separate from a Console member", async () => {
+  const { consoleRoute, env, fetch, run, file } = await app()
+  env.VITEHUB_CONSOLE_PRIVATE_KEY_TEST = (await createConsoleKeyPair()).privateKey
+  const result = await run("export", file, "--url", "https://app.example.com", "--json")
+  expect(result).toMatchObject({ code: 1, stdout: expect.stringContaining("CONTENT_FORBIDDEN") })
+  expect(consoleRoute).not.toHaveBeenCalled()
+  expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get(consoleCallerHeader)).toBe(Buffer.from('{"via":"cli"}').toString("base64url"))
+  await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" })
+})
+
+it("rejects published files that no longer match the source schema instead of omitting them", async () => {
+  const { content, file, posts, run, workspace } = await app()
+  await posts.save("old", { data: { title: "Formerly valid" } })
+  await content.publish()
+  const changed = defineContent({ workspace, logger: false, collections: { posts: documents({ path: "posts/**/*.md", fields: { required: z.string() } }) } })
+  cleanup.push(() => changed.dispose())
+  vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: changed }))
+  expect(await run("export", file)).toMatchObject({ code: 1, stderr: expect.stringContaining("posts/old") })
+  await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" })
+})
+
+it("accepts a thousand publish expectations and rejects oversized transfers before any write", async () => {
+  const expectList = Array.from({ length: 1_000 }, (_, i) => ({ collection: "posts", id: String(i), digest: `sha256-${"0".repeat(64)}` }))
+  const bytes = Buffer.byteLength(operationRpcBody("content.publish", { expect: expectList, ifHead: null }))
+  expect(registry.get("content.publish")?.maxRequestBytes).toBeGreaterThan(bytes)
+  const { content, file, run } = await app()
+  const documents = [{ collection: "posts", id: "big", text: "é".repeat(600_000) }]
+  const payload = { version: 1, content: { documents, revision: "published" }, files: [] }
+  const sha256 = createHash("sha256").update(JSON.stringify(payload)).digest("hex")
+  await writeFile(file, JSON.stringify({ payload, sha256 }))
+  expect(await run("load", file, "--yes")).toMatchObject({ code: 1, stderr: expect.stringContaining("request limit") })
+  expect(await content.head("draft")).toBeNull()
 })

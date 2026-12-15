@@ -6,14 +6,14 @@ import { createTwoFilesPatch, FILE_HEADERS_ONLY } from "diff"
 
 import { findViteHubDevServerUrl, hasCliJsonFlag, readCliCommandArgs, readCliOptionValue } from "@vite-hub/internal/cli"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
-import { callOperation } from "@vite-hub/internal/operations"
+import { callOperationFromCli } from "@vite-hub/internal/operations"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentPreviewComment, postContentPreviewComment } from "./preview-comment.ts"
 import { renderContentSitemap } from "./sitemap.ts"
 
-import type { ViteHubCliContext, ViteHubCliContributor, ViteHubCliStreams } from "@vite-hub/internal/cli"
+import type { ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliContributor, ViteHubCliStreams } from "@vite-hub/internal/cli"
 import type { JsonSchema } from "comark-content"
 import type { ContentCheckResult } from "./check.ts"
 import type { ContentDocumentStatus, ContentRef } from "./collections-types.ts"
@@ -40,7 +40,7 @@ import type {
   ContentDevUnscheduleResult,
 } from "./results.ts"
 
-export type ContentCliContext = Pick<ViteHubCliContext, "cwd" | "env" | "fetch" | "rootDir"> & ViteHubCliStreams
+export type ContentCliContext = Pick<ViteHubCliContext, "consoleRoute" | "cwd" | "env" | "fetch" | "rootDir"> & ViteHubCliStreams
 
 export interface ContentCliOptions {
   /** Ask the user to confirm a publish or schedule. Defaults to a prompt on an interactive terminal; without one, `--yes` is required. */
@@ -233,8 +233,10 @@ function writeUsage(command: ContentCliCommand, stream: ViteHubCliStreams["stdou
     "",
     command.description,
     "The command runs the content.* operation of the running app, so it reads and writes the same Workspace Store",
-    "as the app. Without --url it calls the dev server. With --url it calls a deployed app; set",
-    "VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> to sign the calls.",
+    "as the app. Without --url it calls the dev server. With --url it calls a deployed app.",
+    command.name === "export" || command.name === "load"
+      ? "Use vitehub login for a linked app. An explicit private key signs as the CLI without a member."
+      : "Set VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> to sign the calls.",
     ...command.name === "check" ? ["With --dir, check reads a folder instead and needs no running app."] : command.name === "infer" ? ["infer reads files of the working folder and needs no running app."] : [],
     "",
     "Options:",
@@ -1095,24 +1097,24 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
   }
   if (command.name === "check" && parsed.dir !== undefined) return await runLocalCheck(parsed, context)
   if (command.name === "infer") return await runInfer(parsed, context)
-  const roots = parsed.url ? undefined : projectRoots(context.rootDir)
-  if (!parsed.url) {
-    const found = findViteHubDevServerUrl(roots ?? [], context.env)
-    if (!found) {
-      const error = contentErrorDiagnostics.CONTENT_R0015({ message: `No dev server is running for ${context.rootDir}.` })
-      return writeFailure(parsed, context, { code: error.code, fix: error.fix, message: error.message })
-    }
-    parsed.url = found
+  if (!parsed.url && !findViteHubDevServerUrl(projectRoots(context.rootDir), context.env)) {
+    const error = contentErrorDiagnostics.CONTENT_R0015({ message: `No dev server is running for ${context.rootDir}.` })
+    return writeFailure(parsed, context, { code: error.code, fix: error.fix, message: error.message })
   }
+  const moving = command.name === "export" || command.name === "load"
+  const resolveRoute = moving && context.consoleRoute
+  let route: Promise<ViteHubCliConsoleRoute | undefined> | undefined
   const target = {
     env: context.env,
     fetch: context.fetch ?? options.fetch ?? globalThis.fetch,
+    rootDir: context.rootDir,
+    ...(moving ? { confirmed: parsed.yes } : {}),
+    ...(resolveRoute ? { consoleRoute: (url: string, signal: AbortSignal) => route ??= resolveRoute(url, signal) } : {}),
     ...(parsed.timeout ? { timeout: parsed.timeout } : {}),
-    ...(roots ? { roots } : {}),
-    url: parsed.url,
+    ...(parsed.url ? { url: parsed.url } : {}),
   }
   const call: ContentDevCall = async <TOperation extends ContentDevOperation>(operation: TOperation, input: ContentDevRequestOptions) => {
-    const result = await callOperation(target, `content.${operation}`, input)
+    const result = await callOperationFromCli(target, `content.${operation}`, input)
     if (!result.ok) {
       const failure: ContentCliFailure = { code: result.code, message: result.message }
       if (result.details !== undefined) failure.details = result.details

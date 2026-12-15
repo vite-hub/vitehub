@@ -396,7 +396,7 @@ export type DefineContentOptions<
 }
 
 /** Document operations added by `collections`. */
-export interface ContentDocumentsRuntime<TCollections extends ContentCollections = ContentCollections> {
+export interface ContentDocumentsRuntime<TCollections extends ContentCollections = ContentCollections> extends Pick<ContentCollectionsRuntime, "checkDocuments"> {
   /** Whether the caller has the separate, unrestricted draft render grant. Defaults to false. */
   canRenderDraft(caller: Pick<ContentAuthorizeContext, "user" | "actor">): Promise<boolean>
   /**
@@ -1024,6 +1024,7 @@ export function defineContent<
     },
     collections: () => documentsRuntime ? [...documentsRuntime.collections.values()] : [],
     head: async ref => documentsRuntime ? await documentsRuntime.head(ref) : null,
+    checkDocuments: (name, revision, canRead) => requireDocuments().checkDocuments(name, revision, canRead),
     onChange: (ref, listener) => requireDocuments().events.onChange(ref, listener),
     // SAFETY: Each method forwards its arguments unchanged, so the overloads of ContentSessions hold.
     sessions: {
