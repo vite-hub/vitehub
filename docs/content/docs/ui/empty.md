@@ -1,11 +1,27 @@
 ---
 title: Empty
-description: Show why a list has no results, announce a failed request and give the reader a way to try again.
+description: "Explain why a list has no results, or let the reader retry a failed request."
+navigation.order: 17
 navigation.group: Parts
 icon: i-lucide-inbox
 ---
 
-Use `Empty` from `@vite-hub/ui` when a list has no results or a request fails. Show a loading message while the request runs. Keep any results that still work.
+Use `Empty` when a list has no results or a request fails. Select **Retry search** to see how a successful search with no matches differs from a failure.
+
+::example{name="EmptyExample" height=16}
+::
+
+## Installation
+
+[Install ViteHub UI](/docs/ui/installation). The Nuxt module imports `Empty` for you. In Vue with Vite, import it from `vite-hub/ui`.
+
+```ts
+import { Empty } from "vite-hub/ui";
+```
+
+## Usage
+
+Show a loading message while the request runs. Keep any results that still work.
 
 ```vue
 <Empty v-if="failed" tone="error" title="Couldn’t load files">
@@ -16,9 +32,11 @@ Use `Empty` from `@vite-hub/ui` when a list has no results or a request fails. S
 <Empty v-else-if="!files.length" title="No matching files" description="Try a shorter name." />
 ```
 
+## Accessibility
+
 The title and description use a status region. An error uses an alert and shows a warning icon. The `actions` slot sits outside the announcement. Use the `icon` slot to replace the decorative icon. The default slot replaces the whole layout.
 
-## API
+## API Reference
 
 ### Empty
 

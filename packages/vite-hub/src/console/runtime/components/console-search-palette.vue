@@ -892,8 +892,8 @@ onBeforeUnmount(() => {
       <DialogContent
         :final-focus="finalFocus"
         initial-focus="input"
-        class="fixed top-4 left-1/2 m-0 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 flex-col gap-0 overflow-hidden rounded-xl border-0 bg-default p-0 text-sm/6 text-default shadow-(--vh-shadow-dialog) sm:top-[max(2rem,calc(50dvh-14rem))] sm:max-h-[calc(100dvh-4rem)] sm:max-w-3xl"
-        :class="shownGroups.length ? 'h-full sm:h-[28rem]' : 'h-fit'"
+        class="vitehub-console__search-dialog fixed top-4 left-1/2 m-0 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 flex-col gap-0 overflow-hidden rounded-xl border-0 bg-default p-0 text-sm/6 text-default shadow-(--vh-shadow-dialog) sm:max-h-[calc(100dvh-4rem)] sm:max-w-3xl"
+        :class="shownGroups.length ? 'h-full sm:h-(--search-height)' : 'h-fit'"
       >
         <DialogTitle class="sr-only">Search console</DialogTitle>
         <DialogDescription class="sr-only">Run actions and search pages, documents, Agents, definitions, KV keys, and sessions.</DialogDescription>
@@ -1000,6 +1000,13 @@ onBeforeUnmount(() => {
 </template>
 
 <style>
+@media (min-width: 40rem) {
+  .vitehub-console__search-dialog {
+    --search-height: calc(112 * var(--spacing));
+    top: max(8 * var(--spacing), (100dvh - var(--search-height)) / 2);
+  }
+}
+
 .vitehub-console__search-footer {
   align-items: center;
   color: var(--ui-text-dimmed);
