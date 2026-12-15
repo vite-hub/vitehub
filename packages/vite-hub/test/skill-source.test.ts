@@ -9,6 +9,19 @@ const markdown = "---\nname: release\ndescription: Check a release.\n---\n\n# Re
 const files = { "SKILL.md": markdown, "references/checklist.md": "Run the tests.", "assets/logo.png": new Uint8Array([137, 80]) }
 
 describe("skillSource", () => {
+  it("rejects an incomplete stored selection before loading files", async () => {
+    const load = vi.fn(async () => ({ revision: "v3", files }))
+    const source = skillSource({
+      name: "release", revision: "v3", load,
+      revisions: {
+        agent: "review", list: () => ["v3"],
+        store: { get: async () => [undefined, ["v3"]], set: async () => [undefined, undefined] },
+      },
+    })
+    await expect(source.getKeys({ rootDir: "/" })).rejects.toMatchObject({ code: "SKILL_REVISION_INVALID" })
+    expect(load).not.toHaveBeenCalled()
+  })
+
   it("loads a complete revision on first use and mounts it through skills()", async () => {
     const load = vi.fn(async () => ({ revision: "v3", files }))
     const source = skillSource({ name: "release", revision: "v3", load })
