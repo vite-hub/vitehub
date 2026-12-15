@@ -1,3 +1,4 @@
+/** Serve the packaged Console in development. Relative links preserve the app base when the host strips it. */
 import "#vitehub/console/app"
 import { readFile, stat } from "node:fs/promises"
 import { createRequire } from "node:module"
@@ -8,14 +9,13 @@ import { consoleDevelopmentContext } from "./development.ts"
 import { assertConsoleRequest, consoleRequestError, consoleRoute, type ConsoleRoute } from "./request.ts"
 import { sitePageHeaders } from "./site-pages.ts"
 
-const assetTypes: Record<string, string> = {
-  ".css": "text/css",
-  ".js": "text/javascript",
-  ".svg": "image/svg+xml",
-  ".woff2": "font/woff2",
-}
+const assetTypes = new Map([
+  [".css", "text/css"],
+  [".js", "text/javascript"],
+  [".svg", "image/svg+xml"],
+  [".woff2", "font/woff2"],
+])
 
-/** The packaged Console, served only in development. Relative links keep the app base even when a host strips it. */
 export function localConsolePage(path: string): ConsoleRoute | undefined {
   const { projectRoot } = consoleDevelopmentContext()
   if (!projectRoot) return
@@ -26,7 +26,7 @@ export function localConsolePage(path: string): ConsoleRoute | undefined {
     const head = consoleRequest(event).method === "HEAD"
     const extension = extname(path)
     if (path.startsWith("/assets/") && extension) {
-      const type = assetTypes[extension]
+      const type = assetTypes.get(extension)
       const file = join(root, path)
       if (!type || !/^\/assets\/(?:[\w-]+\/)*[\w.-]+$/.test(path) || !(await stat(file, { throwIfNoEntry: false }))?.isFile()) {
         throw consoleRequestError(404, "Console asset not found.")
