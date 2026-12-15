@@ -138,4 +138,8 @@ test("the CMS demo keeps drafts and comments with their page", async (t) => {
   assert.equal(await title.inputValue(), "Log every mile at sea");
   assert.equal(await review.locator("mark").innerText(), "Log every mile at sea");
   assert.ok(await button("Publish").isDisabled());
+
+  await page.setViewportSize({ width: 320, height: 800 });
+  assert.ok(await page.locator("header").getByRole("link", { name: "Docs", exact: true }).isVisible());
+  assert.ok(await demo.getByText(/stay in this tab/).isVisible());
 });

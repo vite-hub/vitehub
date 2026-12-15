@@ -206,7 +206,7 @@ function applySuggestion() {
             </UButton>
             <UButton v-if="manual" variant="ghost" size="xs" icon="i-lucide-rotate-ccw" aria-label="Reset demo" title="Reset demo" @click="reset" />
             <div ref="publishButton" class="ml-1 rounded-md">
-              <UButton :disabled="!changed || !draft.title.trim()" title="Publish in this demo" @click="takeOver(); publish()">Publish</UButton>
+              <UButton :disabled="!changed || !draft.title.trim()" aria-describedby="demo-scope" title="Publish in this demo" @click="takeOver(); publish()">Publish</UButton>
             </div>
           </div>
         </div>
@@ -214,6 +214,7 @@ function applySuggestion() {
           <div class="mb-3 flex items-center gap-2 text-xs text-muted" role="status">
             <span class="size-2 rounded-full" :class="changed ? 'bg-amber-400' : 'bg-success'" />
             {{ changed ? "Draft" : "Published" }}
+            <span id="demo-scope" class="ml-auto">Demo edits stay in this tab.</span>
           </div>
           <UTextarea v-model="draft.title" aria-label="Title" variant="none" autoresize :rows="1" maxlength="70" class="w-full" :ui="{ base: 'p-0 text-3xl md:text-3xl font-semibold tracking-tight' }" placeholder="Untitled" />
           <div ref="paragraph" class="ui-sdk mt-3 min-h-28 flex-1 text-base/6" :class="{ writing: showing && frame >= timeline.edit && frame < timeline.check }">
@@ -296,8 +297,8 @@ function applySuggestion() {
 
   <section id="drafts" :inert="!mounted" class="feature">
     <div>
-      <h2 class="font-serif text-4xl tracking-tight text-balance">Preview drafts on the real page.</h2>
-      <p class="mt-4 text-pretty">Edit the headline and switch to Published to check what readers see.</p>
+      <h2 class="font-serif text-4xl tracking-tight text-balance">Preview a draft on your site.</h2>
+      <p class="mt-4 text-pretty">Change the headline, then switch to Published to compare.</p>
       <UButton data-motion-press to="/docs/content/preview" variant="outline" trailing-icon="i-lucide-arrow-right" class="mt-5">Set up previews</UButton>
     </div>
     <div class="site">
@@ -329,8 +330,8 @@ function applySuggestion() {
 
   <section id="review" :inert="!mounted" class="feature">
     <div class="md:order-last">
-      <h2 class="font-serif text-4xl tracking-tight text-balance">Leave feedback on the published site.</h2>
-      <p class="mt-4 text-pretty">Select a phrase on the live page and click Comment. Your note appears next to the draft in the editor.</p>
+      <h2 class="font-serif text-4xl tracking-tight text-balance">Comment on the published page.</h2>
+      <p class="mt-4 text-pretty">Select a phrase and click Comment to leave a note as Mia. Your note appears in the editor.</p>
       <UButton data-motion-press to="/docs/comments" variant="outline" trailing-icon="i-lucide-arrow-right" class="mt-5">Set up Comments</UButton>
     </div>
     <div class="site">
@@ -352,8 +353,8 @@ function applySuggestion() {
 
   <section id="agent" :inert="!mounted" class="feature">
     <div>
-      <h2 class="font-serif text-4xl tracking-tight text-balance">Let any AI agent save drafts.</h2>
-      <p class="mt-4 text-pretty">Ask your agent to rewrite an opening via ViteHub MCP, then confirm publishing.</p>
+      <h2 class="font-serif text-4xl tracking-tight text-balance">Review an agent’s draft.</h2>
+      <p class="mt-4 text-pretty">An agent can call <code>content.save</code> through ViteHub MCP. You decide when to publish.</p>
       <UButton data-motion-press to="/docs/console/mcp#connect-an-agent" variant="outline" trailing-icon="i-lucide-arrow-right" class="mt-5">Connect an agent</UButton>
     </div>
     <div class="site" :class="{ 'bg-muted/50': agent === 'Claude' }">
@@ -376,10 +377,7 @@ function applySuggestion() {
               </div>
             </MessageHeader>
             <div class="flex items-center gap-2 rounded-lg border border-default px-3 py-2 text-xs">
-              <UIcon name="i-simple-icons-modelcontextprotocol" />
-              <code>content.save</code>
-              <span class="text-muted">home.md</span>
-              <UIcon name="i-lucide-check" class="ml-auto text-success" />
+              <span class="text-muted">Suggested opening for home.md</span>
             </div>
             <div class="grid">
               <div class="col-start-1 row-start-1 overflow-clip rounded-lg font-mono text-xs/5" :class="{ invisible: agent !== 'MCP' }" :inert="agent !== 'MCP'">

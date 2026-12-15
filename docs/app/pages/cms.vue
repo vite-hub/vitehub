@@ -20,24 +20,18 @@ const hosts = [
   { name: "Node.js", icon: "i-simple-icons-nodedotjs" },
 ];
 const primitives = landingPrimitives.filter(item => ["database", "blob", "auth", "realtime", "comments", "agent"].includes(item.id));
-const problems = [
-  { scene: "clipboard", title: "Manual edits only", text: "You paste each AI edit into the CMS." },
-  { scene: "preview", title: "Previews you can't trust", text: "Headlines fit in the editor, then cover the image on your site." },
-  { scene: "feedback", title: "Feedback in three places", text: "Comments land in chat, email and docs instead of on the page." },
-  { scene: "delay", title: "A queue to go live", text: "Even a typo fix waits for the whole site to rebuild." },
-];
 </script>
 
 <template>
   <div class="relative isolate bg-default text-highlighted">
-    <header class="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-4 sm:px-10 sm:py-7">
+    <header class="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-1.5 sm:px-10 sm:py-4">
       <NuxtLink to="/" class="flex items-center gap-1.5 font-semibold sm:text-lg tracking-tight">
         <img src="/vitehub-mark.svg" width="23" height="21" alt="" class="dark:invert" />
         ViteHub <span class="font-normal text-muted">CMS</span>
       </NuxtLink>
       <nav class="flex items-center gap-3 text-sm font-medium sm:gap-5">
-        <NuxtLink to="/docs/cms" class="hover:underline max-[360px]:hidden">Docs</NuxtLink>
-        <NuxtLink to="/docs/cms/hosts" class="hover:underline">Hosting</NuxtLink>
+        <NuxtLink to="/docs/cms" class="inline-flex min-h-11 items-center hover:underline">Docs</NuxtLink>
+        <NuxtLink to="/docs/cms/hosts" class="inline-flex min-h-11 items-center hover:underline">Hosting</NuxtLink>
       </nav>
     </header>
     <div class="mx-auto px-4 pt-8 text-center sm:pt-12 lg:pt-16 lg:pb-20">
@@ -70,22 +64,6 @@ const problems = [
           </span>
         </span>
       </NuxtLink>
-
-      <section class="mx-auto my-24 max-w-6xl px-6 sm:my-32">
-        <h2 class="mx-auto max-w-4xl text-center font-serif text-4xl text-balance tracking-tight sm:text-6xl">
-          Why does a small edit need a developer?
-        </h2>
-        <p class="mx-auto mt-5 max-w-xl text-center text-lg text-balance">
-          ViteHub CMS lets writers and agents save drafts, review edits, and publish without a rebuild.
-        </p>
-        <div class="mt-14 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
-          <div v-for="problem in problems" :key="problem.title">
-            <LandingCmsProblemArt :scene="problem.scene" />
-            <h3 class="font-medium">{{ problem.title }}</h3>
-            <p class="mt-2 text-pretty text-muted">{{ problem.text }}</p>
-          </div>
-        </div>
-      </section>
     </LandingCmsDemo>
     <section id="built-on" class="mx-auto my-24 max-w-5xl px-6 sm:my-32">
       <h2 class="text-center font-serif text-4xl tracking-tight sm:text-5xl">Built on ViteHub</h2>
@@ -102,7 +80,7 @@ const problems = [
       <h2 class="mb-6 font-serif text-4xl tracking-tight">Before you publish</h2>
       <details class="border-t border-default py-4">
         <summary class="cursor-pointer font-medium">Can two people edit at once?</summary>
-        <p class="mt-3 max-w-prose">Yes, with <NuxtLink to="/docs/content/editing-together#live-editing" class="underline">Realtime on Node or Cloudflare</NuxtLink>. The demo simulates two writers. Your changes stay in this tab.</p>
+        <p class="mt-3 max-w-prose">Yes, with <NuxtLink to="/docs/content/editing-together#live-editing" class="underline">Realtime on Node or Cloudflare</NuxtLink>. The demo simulates two writers.</p>
       </details>
       <details class="border-t border-default py-4">
         <summary class="cursor-pointer font-medium">Where do my drafts live?</summary>
@@ -128,6 +106,9 @@ const problems = [
 }
 
 .headline + p .iconify {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
   vertical-align: -0.125em;
 }
 
