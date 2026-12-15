@@ -1,9 +1,9 @@
 import { describeCommentContext } from "../context.ts"
 import { commentsPageScope } from "../page.ts"
+import { commentPersonName } from "../thread-text.ts"
 import { installedComments } from "./plugin.ts"
 
 import type { ViteHubConsoleRecord } from "@vite-hub/internal/console"
-import type { CommentUser } from "../types.ts"
 
 function excerpt(text: string): string {
   const line = text.replace(/\s+/g, " ").trim()
@@ -18,7 +18,6 @@ export async function readCommentsConsoleRecords(): Promise<ViteHubConsoleRecord
   if (error) return []
   const threads = listed.filter(thread => thread.subject.kind === "page")
   const ordered = [...threads.filter(thread => thread.status === "open"), ...threads.filter(thread => thread.status !== "open")]
-  const author = (person: CommentUser) => `${person.name ?? person.id}${person.guest ? " (guest)" : ""}`
   return ordered.map((thread) => {
     const first = thread.messages[0]
     const page = thread.subject.id
@@ -28,18 +27,18 @@ export async function readCommentsConsoleRecords(): Promise<ViteHubConsoleRecord
       cells: {
         comment: first ? excerpt(first.body) : "",
         page: `\`${page}\``,
-        author: author(thread.author),
+        author: commentPersonName(thread.author, thread.actor),
         replies: String(Math.max(0, thread.messages.length - 1)),
         status: thread.status === "open" ? "Open" : "Resolved",
         updated: new Date(thread.updatedAt).toISOString(),
       },
       link: { href: `${page}?comment=${thread.n}`, label: "Open on page" },
-      activity: thread.messages.map(message => ({ author: author(message.author), at: new Date(message.createdAt).toISOString(), text: message.body })),
+      activity: thread.messages.map(message => ({ author: commentPersonName(message.author, message.actor), at: new Date(message.createdAt).toISOString(), text: message.body })),
       fields: [
         { label: "Page", value: page },
         ...(anchor.kind === "element" ? [{ label: "Anchor", value: anchor.field ? `Content field ${anchor.field}` : anchor.label ?? anchor.selector }] : []),
         ...describeCommentContext(thread.context ?? null),
-        ...(thread.resolvedBy ? [{ label: "Resolved by", value: `${thread.resolvedActor ? `${thread.resolvedActor.name ?? thread.resolvedActor.id} for ` : ""}${author(thread.resolvedBy)}` }] : []),
+        ...(thread.resolvedBy ? [{ label: "Resolved by", value: commentPersonName(thread.resolvedBy, thread.resolvedActor) }] : []),
       ],
     }
   })

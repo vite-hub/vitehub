@@ -718,6 +718,24 @@ it("gives authorize the user that identify builds for the request, not the Conso
   expect(seen.at(-1)).toBeNull()
 })
 
+it("keeps the connected client and the declared harness separate without forwarding arbitrary metadata", async () => {
+  const onAction = vi.fn()
+  setup(defineComments({ authorize: ({ actor }) => actor?.name === "Gateway", onAction }))
+  const result = await runOperation(registry, "comments.create", input, {
+    access: { mode: "auth", sections: "all" },
+    actor: { id: "client", label: "Gateway", meta: { harness: "Codex", model: "example", session: { thread: "t3-thread://v2/env/private" } } },
+    surface: "mcp",
+    user: member,
+  })
+  const actor = { id: "client", name: "Codex", model: "example", via: "Gateway" }
+  expect(result).toMatchObject({ ok: true, value: { author: { id: member.id }, actor, messages: [{ actor }] } })
+  expect(JSON.stringify(result)).not.toContain("private")
+  expect(onAction).toHaveBeenCalledWith(expect.objectContaining({
+    action: "thread.created", client: "Gateway", principal: { id: member.id, name: member.name },
+    agent: { harness: "Codex", model: "example", session: { thread: "t3-thread://v2/env/private" } },
+  }))
+})
+
 describe("comments.resolve", () => {
   function agentCall(name: string, value: unknown) {
     return runOperation(registry, name, value, {
