@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { diagnosedWait, recheckDiagnosis } from "../src/babysitter/ci-diagnosis.ts";
 import { PullRequestInbox, type Snapshot } from "../src/babysitter/inbox/store.ts";
 import { checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failureKeys, hasPendingChecks, pushCause, reviewCheckRunning, reviewPushBudgetWork, shouldKeepWaiting, wakeReasons, type BabysitterWaitPolicy } from "../src/babysitter/wait.ts";
 import { feedbackFingerprints, snapshotCheckEvidence } from "../src/babysitter/merge.ts";
@@ -364,5 +365,54 @@ describe("Babysitter stacked PRs", () => {
     expect(stackRetargetBase(pr, [parent("closed", false, "main")])).toBeUndefined();
     expect(stackRetargetBase(pr, [parent("closed", true, "feat/grandparent")])).toBe("feat/grandparent");
     expect(stackRetargetBase({ ...pr, base: { ...pr.base, ref: "main" } }, [parent("closed", true, "main")])).toBeUndefined();
+  });
+});
+
+describe("Public npm tarball waits", () => {
+  const url = "https://registry.npmjs.org/example/-/example-0.1.3.tgz";
+  const line = `npm error 404 Not Found - GET ${url} - Not found`;
+  const result = { disposition: "park", text: line, reviewedHead: head } as const;
+  const signal = new AbortController().signal;
+  async function evidence(excerpt = line) {
+    return await parked(s => {
+      s.pr!.base!.sha = "c".repeat(40);
+      s.checks["check_run:1"]!.app = { slug: "github-actions" };
+      s.checks["check_run:1"]!.html_url = "https://github.com/acme/app/actions/runs/10/job/22";
+      s.ciEvidence = [{ status: "available", checkId: 1, jobId: 22, runId: 10, headSha: head, excerpt }];
+      s.refresh = false;
+    });
+  }
+  function reads(spec = "^0.1.2", files: unknown[] = []) {
+    return vi.fn().mockResolvedValueOnce({ full_name: repository, private: false })
+      .mockResolvedValueOnce({ files })
+      .mockResolvedValueOnce({ encoding: "base64", content: Buffer.from(`catalog:\n  example: ${spec}`).toString("base64") });
+  }
+  it.each(["404 Not Found", line.replace("npmjs.org", "npmjs.org.example"), line.replace("https://", "https://user@"),
+    line.replace("tgz", "tgz?token=x"), line.replace("/example/", "/@private/example/"), line.replace("/-/example", "/-/different")])
+  ("ignores a noncanonical failure in a log even when the pass quotes a registry URL (%s)", async excerpt => {
+    const read = reads();
+    expect(await diagnosedWait(await evidence(excerpt), result, policy, read, signal)).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("declines private or incomplete evidence, changed inputs and versions outside the base catalog", async () => {
+    const snapshot = await evidence();
+    for (const read of [vi.fn().mockResolvedValue({ full_name: repository, private: true }), reads("^0.2.0"), reads("^0.1.4"),
+      reads(undefined, [{ filename: "src/other", previous_filename: "pkg/package.json" }]), reads(undefined, Array(300).fill({ filename: "src/index.ts" }))]) {
+      expect(await diagnosedWait(snapshot, result, policy, read, signal)).toBeUndefined();
+    }
+    const wait = await diagnosedWait(snapshot, result, policy, reads(), signal);
+    expect(wait?.diagnosis).toBeTruthy();
+    snapshot.wait = { ...wait!, retryAt: 0 };
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network unavailable"));
+    try {
+      expect(await recheckDiagnosis(snapshot, policy, vi.fn().mockResolvedValue({ full_name: repository, private: true }), signal)).toEqual({ retryAt: expect.any(Number) });
+      expect(fetch).not.toHaveBeenCalled();
+      expect(await recheckDiagnosis(snapshot, policy, reads(), signal)).toEqual({ retryAt: expect.any(Number) });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      snapshot.ciEvidence![0]!.excerpt = "Unexpected assertion failure";
+      expect(await recheckDiagnosis(snapshot, policy, reads(), signal)).toBe("changed");
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally { fetch.mockRestore(); }
   });
 });
