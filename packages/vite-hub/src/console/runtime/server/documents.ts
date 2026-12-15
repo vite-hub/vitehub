@@ -1,7 +1,7 @@
 import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 
 import { consoleState } from "../../internal.ts"
-import { readConsoleAccessUser, withConsoleAccess, type ConsoleAccess, type ConsoleAccessRoute } from "./access.ts"
+import { consoleAccessWrites, readConsoleAccessUser, withConsoleAccess, type ConsoleAccess, type ConsoleAccessRoute } from "./access.ts"
 import { assertConsoleRequest, consoleRequestError, consoleRequestJSON, consoleRequestURL } from "./request.ts"
 import { getConsoleSections } from "./sections.ts"
 
@@ -141,7 +141,14 @@ export async function readConsoleDocumentSection(section: string, access: Consol
     actions.setup ? runConsoleDocumentAction(() => actions.setup!(user)) : undefined,
   ])
   const setup = parseConsoleDocumentSetup({ ...built, ...runtime })
-  return setup ? { collections: [...collections], setup } : { collections: [...collections] }
+  const writable = !access.readOnly && consoleAccessWrites(access, section)
+  return {
+    collections: writable ? [...collections] : collections.map(collection => ({
+      ...collection,
+      access: { ...collection.access, write: false, publish: false },
+    })),
+    ...(setup ? { setup } : {}),
+  }
 }
 
 function isActionName(value: unknown): value is ConsoleDocumentActionName {
