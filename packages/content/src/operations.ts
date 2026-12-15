@@ -497,6 +497,7 @@ const save = defineOperation({
   kind: "write",
   maxRequestBytes: 1024 * 1024 + 64 * 1024,
   name: "content.save",
+  scope: () => "edit",
   run: async (input, context): Promise<ContentDevSaveResult> => write(context, async () => {
     const content = await contentRuntime()
     const access = guard(content, context)
@@ -537,6 +538,7 @@ const remove = defineOperation({
   }),
   kind: "destructive",
   name: "content.remove",
+  scope: () => "edit",
   run: async (input, context): Promise<ContentDevRemoveResult> => write(context, async () => {
     const content = await contentRuntime()
     const access = guard(content, context)
@@ -564,6 +566,7 @@ const restore = defineOperation({
   }),
   kind: "write",
   name: "content.restore",
+  scope: () => "edit",
   run: async (input, context): Promise<ContentDevSaveResult> => write(context, async () => {
     const content = await contentRuntime()
     const access = guard(content, context)

@@ -97,6 +97,22 @@ describe("the member access editor", () => {
     kept.wrapper.unmount()
   })
 
+  it("offers Edit only on Content and replaces the grant when an admin changes access", async () => {
+    const { wrapper, model } = render({ projectIds: ["p1"], projectSections: { p1: ["comments", "content:edit"] } }, vi.fn(async () => ["content", "comments"]))
+    await flushPromises()
+    const groups = wrapper.findAllComponents(ConsoleRadioGroup)
+    const content = groups.find(group => String(group.vm.$attrs["aria-labelledby"]).endsWith("-p1-content"))!
+    expect(content.props()).toMatchObject({ modelValue: "edit" })
+    expect(groups.filter(group => group.text().includes("Edit"))).toHaveLength(1)
+    content.vm.$emit("update:modelValue", "full")
+    await flushPromises()
+    expect(model().projectSections.p1).toEqual(["comments", "content"])
+    content.vm.$emit("update:modelValue", "edit")
+    await flushPromises()
+    expect(model().projectSections.p1).toEqual(["comments", "content:edit"])
+    wrapper.unmount()
+  })
+
   it("offers a Hosted Comments app only Comments, without asking it", async () => {
     const { wrapper, radio, loadSections } = render({ projectIds: ["h1"], projectSections: {} })
     radio("Sections of Notes")!.vm.$emit("update:modelValue", "pick")

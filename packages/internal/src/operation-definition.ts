@@ -89,7 +89,7 @@ export interface OperationFields<Input, Output, CallerInput = unknown> {
   /** One sentence. Becomes the CLI help line and the MCP tool description. */
   description: string
   /**
-   * The part of a string `section` that one call uses, such as the Blob store that the input names. The call then needs
+   * The part of the resolved `section` that one call uses, such as the Blob store that the input names. The call then needs
    * the section (every scope) or `"<section>:<scope>"` (only this scope). A scope that is empty, is `read`, or has a
    * `:` needs the whole section.
    */
@@ -199,7 +199,7 @@ function checkDefinition(definition: unknown, pending = false): void {
   if (String(definition.description) !== definition.description || !definition.description) throw invalidDefinition(name, "add a one sentence description.")
   const { section } = definition
   if (!(unnamed && section === undefined) && section !== false && !(section instanceof Function) && !isSectionId(section)) throw invalidDefinition(name, "section must be a Console section id, a function, or false; section ids cannot contain ':'.")
-  if (definition.scope !== undefined && (!(definition.scope instanceof Function) || (!unnamed && String(section) !== section))) throw invalidDefinition(name, "scope must be a function, and it needs a section id.")
+  if (definition.scope !== undefined && (!(definition.scope instanceof Function) || section === false)) throw invalidDefinition(name, "scope must be a function, and it needs a section id.")
   if (!kinds.has(String(definition.kind))) throw invalidDefinition(name, 'kind must be "read", "write", or "destructive".')
   const input = definition.input
   if (!isObject(input) || !isObject(input["~standard"]) || !(input["~standard"].validate instanceof Function)) throw invalidDefinition(name, "input must be a Standard Schema, such as a valibot object.")

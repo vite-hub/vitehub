@@ -6,7 +6,7 @@ import { confirmInput, defineConsoleOperation, teamInput } from "./define.ts"
 
 /**
  * The Console sections that a member reaches in some apps, by app id: a section id such as `site`, or `<section>:read` to
- * only read it. Each app keeps its own rules: a list can only take sections away. An app with no entry keeps the sections
+ * only read it, or `content:edit` for drafts. Each app keeps its own rules: a list can only take sections away. An app with no entry keeps the sections
  * that the app gives a member.
  */
 export type ConsoleProjectSections = Record<string, string[]>
@@ -58,7 +58,7 @@ const sectionList = v.pipe(
 )
 const projectSections = v.pipe(
   v.record(v.string(), sectionList),
-  v.description("The Console sections that the member reaches, by app id, such as { \"<app id>\": [\"comments:read\", \"site\"] }. A section id gives the section, and <section>:read only reads it. For Comments this also limits the toolbar on the site. Use comments:read to view threads or comments for full access. The site section manages guest invites separately. Each app must be in projectIds. An app without an entry keeps what the app gives a member. The app's own rules still apply: a list only takes sections away. An empty object removes every limit. Only for the role member."),
+  v.description("The Console sections that the member reaches, by app id, such as { \"<app id>\": [\"comments:read\", \"site\"] }. A section id gives the section, and <section>:read only reads it. Use content:edit to edit drafts without publishing or scheduling changes. For Comments this also limits the toolbar on the site. Use comments:read to view threads or comments for full access. The site section manages guest invites separately. Each app must be in projectIds. An app without an entry keeps what the app gives a member. The app's own rules still apply: a list only takes sections away. An empty object removes every limit. Only for the role member."),
 )
 
 export const membersList = defineConsoleOperation<{ members: ConsoleMemberEntry[], team: { id: string, name: string, role: string } }>()({
