@@ -1,3 +1,4 @@
+import { revisionControl, skillRevisions } from "./skills/revisions.ts"
 import { defineErrors } from "@vite-hub/runtime"
 import { files as sourceFiles } from "@vite-hub/source/internal/files"
 import { parseYAML } from "confbox/yaml"
@@ -196,24 +197,45 @@ export function defineSkill(files: SkillFiles): Skill {
 export interface SkillSourceOptions {
   name: string
   revision: string
+  /** Allow this Agent to select a published revision for new readers without a deployment. */
+  revisions?: {
+    agent: string
+    store: SkillSettingsStore
+    list: () => MaybePromise<readonly string[]>
+  }
   load: (request: { revision: string, signal?: AbortSignal }) => Promise<{ revision: string, files: SkillFiles }>
 }
 
 /** A Source for `skills()`. Each reader loads and validates the whole folder on its first read. */
-export function skillSource({ name, revision, load }: SkillSourceOptions): FileSource & { materialize: "startup" } {
+export function skillSource({ name, revision, load, revisions }: SkillSourceOptions): FileSource & { materialize: "startup" } {
   const readers = new WeakMap<SourceContext, Promise<FileSource>>()
+  const selections = new WeakMap<SourceContext, Promise<string>>()
+  const control = revisions && revisionControl(name, revision, revisions, open)
 
-  async function open(ctx: SourceContext) {
-    const result = await load({ revision, signal: ctx.signal })
-    if (result.revision !== revision) throw skillErrors.SKILL_REVISION_MISMATCH({ name, revision })
+  async function open(id: string, signal?: AbortSignal) {
+    const result = await load({ revision: id, signal })
+    if (result.revision !== id) throw skillErrors.SKILL_REVISION_MISMATCH({ name, revision: id })
     const skill = createSkill(result.files, name)
     return sourceFiles(Object.fromEntries(skill.files.map(file => [file.path, file.text ?? file.bytes])))
+  }
+
+  function current(ctx: SourceContext) {
+    if (!control) return Promise.resolve(revision)
+    let selected = selections.get(ctx)
+    if (!selected) {
+      selected = control.read().then(state => state.revision).catch(error => {
+        selections.delete(ctx)
+        throw error
+      })
+      selections.set(ctx, selected)
+    }
+    return selected
   }
 
   function read(ctx: SourceContext) {
     let reader = readers.get(ctx)
     if (!reader) {
-      reader = open(ctx).catch((error) => {
+      reader = current(ctx).then(id => open(id, ctx.signal)).catch((error) => {
         readers.delete(ctx)
         throw error
       })
@@ -225,8 +247,9 @@ export function skillSource({ name, revision, load }: SkillSourceOptions): FileS
   return {
     name: "skill",
     materialize: "startup",
-    fingerprint: { name, revision },
-    async resolveRevision() { return { id: revision, immutable: true } },
+    fingerprint: { name, revision, ...(control && { agent: control.agent }) },
+    ...(control && { [skillRevisions]: control, cache: false as const }),
+    async resolveRevision(ctx) { return { id: await current(ctx), immutable: true } },
     async getKeys(ctx) { return (await read(ctx)).getKeys(ctx) },
     async getItem(key, ctx) { return (await read(ctx)).getItem(key, ctx) },
   }

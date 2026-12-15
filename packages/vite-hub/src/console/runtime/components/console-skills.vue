@@ -12,6 +12,7 @@ import ConsolePageHeader from "./console-page-header.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleState from "./console-state.vue";
+import ConsoleSkillPin from "./console-skill-pin.vue";
 import ConsoleSkillTree from "./console-skill-tree.vue";
 import ConsoleSkillFilePreview from "./console-skill-file.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
@@ -157,14 +158,19 @@ onBeforeUnmount(() => { catalogRequest?.abort(); fileRequest?.abort(); });
           fix="Make the Agent a folder with an `agent.ts` entry, and add a `skills` folder beside it."
           :docs="consoleEmptyDocs('skills')"
         />
-        <section v-else-if="pins.length" aria-labelledby="pinned-skills" class="overflow-y-auto border-b border-default" :class="{ 'max-h-1/3 shrink-0': paths.length }">
-          <h2 id="pinned-skills" class="sticky top-0 bg-default px-4 py-3 text-xs font-medium text-highlighted">Pinned Skills</h2>
+        <section v-else-if="pins.length && selectedAgent" aria-labelledby="pinned-skills" class="overflow-y-auto border-b border-default" :class="{ 'max-h-1/3 shrink-0': paths.length }">
+          <div class="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 bg-default px-4 py-3 text-xs">
+            <h2 id="pinned-skills" class="font-medium text-highlighted">Pinned Skills</h2>
+            <span v-if="pins.some(pin => pin.choices?.length)" class="text-muted">Changes apply to new Workspaces.</span>
+          </div>
           <ul class="divide-y divide-default">
-            <li v-for="pin in pins" :key="pin.path" class="grid gap-1 px-4 py-2 text-sm wrap-anywhere sm:grid-cols-[1fr_2fr_2fr] sm:gap-4">
-              <span class="font-medium text-highlighted">{{ pin.name }}</span>
-              <code class="text-xs">{{ pin.revision }}</code>
-              <code class="text-xs text-muted">{{ pin.path }}</code>
-            </li>
+            <ConsoleSkillPin
+              v-for="pin in pins"
+              :key="[selectedAgent, pin.path, pin.revision].join('/')"
+              :agent="selectedAgent"
+              :pin="pin"
+              @refresh="loadCatalog"
+            />
           </ul>
         </section>
         <main v-if="!failed && paths.length" class="skills-browser">

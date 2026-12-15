@@ -1,5 +1,6 @@
 import * as v from "valibot"
 
+import { consoleAccessWrites } from "../../console/runtime/server/access.ts"
 import { consoleState } from "../../console/internal.ts"
 import { consoleOperationRequestBytes, defineConsoleOperation, legacyEvent, optionalCount, optionalText, record, text } from "../../console/runtime/server/operations.ts"
 
@@ -142,7 +143,16 @@ const skillsInspect = defineConsoleOperation({
   input: v.strictObject({ agent: optionalText, path: optionalText }),
   kind: "read",
   name: "skills.inspect",
-  run: async input => (await import("./skills.get.ts")).inspectConsoleSkills(input),
+  run: async (input, { access }) => (await import("./skills.get.ts")).inspectConsoleSkills(input, !access.readOnly && consoleAccessWrites(access, "skills")),
+  section: "skills",
+})
+
+const skillsSelect = defineConsoleOperation({
+  description: "Select a published Skill revision for new Workspaces of one Agent. Pass the current revision as expected.",
+  input: v.strictObject({ agent: text, path: text, expected: text, revision: v.pipe(text, v.minLength(1)) }),
+  kind: "write",
+  name: "skills.select",
+  run: async input => (await import("./skills.get.ts")).selectConsoleSkill(input),
   section: "skills",
 })
 
@@ -181,6 +191,7 @@ export const agentConsoleOperations: readonly AnyOperation[] = [
   invocationsWorkspace,
   searchQuery,
   skillsInspect,
+  skillsSelect,
   statusGet,
 ]
 

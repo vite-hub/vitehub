@@ -16,7 +16,7 @@ export const consoleFeatureOperations = {
       channels: ["replay"],
       invocations: ["cancel", "capabilities", "delete", "get", "list", "undo", "usage", "workspace"],
       search: ["query"],
-      skills: ["inspect"],
+      skills: ["inspect", "select"],
       status: ["get"],
     },
   },
