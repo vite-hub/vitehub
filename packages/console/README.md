@@ -6,6 +6,18 @@ This package is private and in progress. `vitehub console deploy` comes next.
 
 To run the Console from the published Docker image, follow [Self-host the Console](https://vitehub.dev/docs/console/self-host).
 
+## Check an upgrade
+
+Run the candidate image against the existing SQLite volume with a read-only mount. Set `IMAGE` to the candidate image with its SHA-256 digest and `VOLUME` to the Docker volume mounted at `/data`. The command runs without Console secrets and never starts the server.
+
+```sh
+docker run --rm --mount "type=volume,source=$VOLUME,target=/data,readonly" "$IMAGE" node upgrade-check.mjs
+```
+
+The command prints one JSON object. Exit code 0 means the SQLite history matches the candidate and startup permits every pending migration. Review `pending`, the migrations that remove data in `destructive`, and the counts in `reconnect.apps` and `reconnect.mcp`. Those app links and MCP connections must be set up again after the upgrade. A migration can remove data even when the check passes.
+
+Exit code 1 means stop. `blocked` lists migrations that would remove data without the Console's approval. An `error` means the file is missing, unreadable, corrupt or has an incompatible migration history. Check the volume and the image digest. If SQLite needs to recover a journal, stop writes and check a consistent backup. Run the check again with writes stopped before you replace the container. Always back up the volume separately.
+
 ## How it works
 
 1. A person signs in with GitHub or a passkey. A new account gets a personal team. People can make more teams and invite others.
