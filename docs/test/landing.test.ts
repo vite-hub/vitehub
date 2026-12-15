@@ -4,6 +4,7 @@ import { agentPromptMaxLength } from "@vite-hub/ui";
 import { H3 } from "h3";
 import { array, parse, record, string } from "valibot";
 import { describe, expect, it } from "vitest";
+import { cmsAvailability } from "../app/components/landing/cms-availability";
 import {
   agentStory,
   closing,
@@ -21,6 +22,13 @@ const homeMarkdown = readFileSync(resolve(import.meta.dirname, "../content/index
 const landingComponent = (name: string) => readFileSync(resolve(import.meta.dirname, "../app/components/landing", name), "utf8");
 
 describe("landing page", () => {
+  it("only offers the unreleased CMS download in local development", () => {
+    expect(cmsAvailability("0.13.0", false)).toBe("preview");
+    expect(cmsAvailability("0.13.0", true)).toBe("checkout");
+    expect(cmsAvailability("1.0.0", false)).toBe("released");
+    expect(cmsAvailability("1.0.0", true)).toBe("released");
+  });
+
   it("offers the agent prompt first, then the package commands", () => {
     expect(installOptions).not.toHaveProperty("skill");
     expect(installOptions.prompt.label).toBe("Prompt");

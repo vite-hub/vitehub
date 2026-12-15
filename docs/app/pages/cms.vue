@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { CopyButton } from "@vite-hub/ui";
 import { version } from "vite-hub/package.json";
+import { cmsAvailability } from "../components/landing/cms-availability";
 
 definePageMeta({ header: false });
 
@@ -8,7 +9,7 @@ const title = "ViteHub CMS for Vite and Nuxt";
 const description = "Try editing a post in ViteHub CMS. Preview a draft and publish it without rebuilding your site.";
 useSeoMeta({ title, description, ogTitle: title, ogDescription: description, ogImage: "https://vitehub.dev/images/cms/coast.webp" });
 
-const previewRelease = version === "0.13.0";
+const availability = cmsAvailability(version, import.meta.dev);
 const command = "npx create-vitehub journal --template cms --yes";
 const sail = { background: "bay", foreground: "boat", src: "/images/cms/sail.webp", alt: "A red sail in a breaking wave" };
 const terns = { background: "bluffs", foreground: "flock", src: "/images/cms/terns.webp", alt: "Terns above the cliffs" };
@@ -50,17 +51,17 @@ const problems = [
         Run it on your own host and publish without rebuilding your site.
       </p>
       <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
-        <UButton v-if="previewRelease" size="xl" variant="outline" class="min-h-12 px-5 text-base" to="#editor" icon="i-lucide-pencil-line">Try the editor</UButton>
+        <UButton v-if="availability !== 'released'" size="xl" variant="outline" class="min-h-12 px-5 text-base" to="#editor" icon="i-lucide-pencil-line">Try the editor</UButton>
         <div v-else class="flex min-h-12 min-w-0 items-center gap-3 rounded-lg border border-accented bg-default py-2 pr-2 pl-4">
           <code class="min-w-0 text-left text-xs sm:text-base">{{ command }}</code>
           <CopyButton :value="command" aria-label="Copy setup command" />
         </div>
-        <UButton size="xl" class="min-h-12 px-5 text-base" to="#local" trailing-icon="i-lucide-arrow-down">Run it locally</UButton>
+        <UButton size="xl" class="min-h-12 px-5 text-base" to="#local" trailing-icon="i-lucide-arrow-down">{{ availability === "preview" ? "Watch the walkthrough" : "Run it locally" }}</UButton>
       </div>
     </div>
 
     <LandingCmsScene :scene="coast" hero class="coast relative -z-10 aspect-video w-full dark:invert dark:hue-rotate-180 lg:absolute lg:top-0" />
-    <LandingCmsDemo :covers="covers" :preview-release="previewRelease">
+    <LandingCmsDemo :covers="covers" :availability="availability">
       <NuxtLink to="/docs/cms/hosts" class="group relative mx-auto block max-w-2xl px-3 text-center" aria-label="Explore CMS hosting options">
         <svg viewBox="0 0 400 48" class="w-full text-muted" stroke="currentColor" fill="none" aria-hidden="true">
           <path d="M200 0 C200 26 50 12 50 46 M200 0 C200 26 150 12 150 46 M200 0 C200 26 250 12 250 46 M200 0 C200 26 350 12 350 46" stroke-width=".65" />

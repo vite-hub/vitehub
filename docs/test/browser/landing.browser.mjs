@@ -107,19 +107,35 @@ test("the CMS demo keeps drafts and page comments with their post", async (t) =>
   await article.getByRole("heading", { name: "At sea" }).waitFor();
   await article.getByRole("img", { name: "Terns above the cliffs" }).waitFor();
   const downloadButton = page.getByRole("button", { name: "Download cms.zip" });
-  assert.equal(await downloadButton.count(), 1);
-  const pending = page.waitForEvent("download");
-  await downloadButton.click();
-  const download = await pending;
-  assert.equal(download.suggestedFilename(), "cms.zip");
-  const files = await readZipFiles(await readFile(await download.path()));
-  const seed = new TextDecoder().decode(files["cms/server/seed.json"]);
-  assert.doesNotMatch(seed, /Another draft|Could we change this heading|slipped past the lighthouse/);
-  const crossing = JSON.parse(seed)["posts/crossing.md"];
-  assert.equal(parse(crossing.split(/^---$/m)[1]).title, "A new heading");
-  assert.match(crossing, /## At sea/);
-  assert.match(crossing, /\/images\/cms\/terns.webp/);
-  assert.ok(files["cms/public/images/cms/terns.webp"].length);
+  const local = page.locator("#local");
+  assert.equal(await local.locator("video").count(), 1);
+  if (await page.getByRole("link", { name: "Watch the walkthrough" }).count()) {
+    assert.equal(await downloadButton.count(), 0);
+    assert.doesNotMatch(await page.locator("body").innerText(), /--from cms.zip|--template cms|pnpm vitehub editor/);
+  } else {
+    const setup = await local.innerText();
+    assert.match(setup, /--from cms.zip/);
+    if (setup.includes("Local checkout preview")) {
+      assert.match(setup, /node packages\/create-vitehub\/src\/index.ts/);
+      assert.doesNotMatch(setup, /pnpm install/);
+    } else {
+      assert.match(await page.locator("body").innerText(), /--template cms/);
+      assert.match(setup, /cd journal\s+pnpm install\s+pnpm dev/);
+    }
+    assert.equal(await downloadButton.count(), 1);
+    const pending = page.waitForEvent("download");
+    await downloadButton.click();
+    const download = await pending;
+    assert.equal(download.suggestedFilename(), "cms.zip");
+    const files = await readZipFiles(await readFile(await download.path()));
+    const seed = new TextDecoder().decode(files["cms/server/seed.json"]);
+    assert.doesNotMatch(seed, /Another draft|Could we change this heading|slipped past the lighthouse/);
+    const crossing = JSON.parse(seed)["posts/crossing.md"];
+    assert.equal(parse(crossing.split(/^---$/m)[1]).title, "A new heading");
+    assert.match(crossing, /## At sea/);
+    assert.match(crossing, /\/images\/cms\/terns.webp/);
+    assert.ok(files["cms/public/images/cms/terns.webp"].length);
+  }
 
   await button("Reset demo").click();
   assert.equal(await title.inputValue(), "The crossing");

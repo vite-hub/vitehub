@@ -3,9 +3,11 @@ import { AvatarStack, CopyButton } from "@vite-hub/ui";
 import { Markdown } from "@comark/vue";
 import { useDocumentVisibility, useElementVisibility, useIntervalFn, useMounted, usePreferredReducedMotion } from "@vueuse/core";
 
+import type { cmsAvailability } from "./cms-availability";
+
 const MarkdownEditor = defineAsyncComponent(() => import("@vite-hub/ui/markdown-editor").then(module => module.MarkdownEditor));
 
-const props = defineProps<{ previewRelease: boolean; covers: { background: string; foreground: string; src: string; alt: string }[] }>();
+const props = defineProps<{ availability: ReturnType<typeof cmsAvailability>; covers: { background: string; foreground: string; src: string; alt: string }[] }>();
 
 useDocsKitCss();
 const mounted = useMounted();
@@ -53,7 +55,7 @@ watch(draft, () => {
   showPublished.value = false;
 }, { deep: true });
 
-const commands = [
+const commands = props.availability === "checkout" ? "node packages/create-vitehub/src/index.ts journal --from cms.zip --yes" : [
   "npx create-vitehub journal --from cms.zip --yes",
   "cd journal",
   "pnpm install",
@@ -366,17 +368,25 @@ function applySuggestion() {
 
   <section id="local" class="feature scroll-mt-12">
     <div class="min-w-0 md:order-last">
-      <h2 class="font-serif text-4xl tracking-tight text-balance">Run Field Notes locally.</h2>
-      <p class="mt-4 text-pretty">Download the Nuxt site with the posts and covers you published in this tab. Drafts and comments stay here.</p>
-      <p v-if="previewRelease" class="mt-3 text-sm text-muted">Preview build. The local editor and sample posts need the upcoming ViteHub release.</p>
-      <UButton class="mt-5 min-h-11 px-4" size="lg" icon="i-lucide-download" :loading="downloading" :disabled="!mounted" @click="download">Download cms.zip</UButton>
-      <p v-if="downloadFailed" role="alert" class="mt-2 text-sm text-error">The download failed. Your edits are still here. Try again.</p>
-      <p class="mt-5 text-sm">Run these commands in the folder with <code>cms.zip</code>.</p>
-      <div class="mt-2 flex items-start gap-1 rounded-lg border border-accented py-3 pr-2 pl-4">
-        <pre class="min-w-0 flex-1 text-xs/5 whitespace-pre-wrap sm:leading-6"><code>{{ commands }}</code></pre>
-        <CopyButton :value="commands" aria-label="Copy setup commands" />
-      </div>
-      <p class="mt-3 text-sm text-muted">In a second terminal in <code>journal</code>, run <code>pnpm vitehub editor draft crossing "Into the wind"</code>. Open <code>/admin</code> on the dev server to review and publish the Agent’s draft.</p>
+      <template v-if="availability === 'preview'">
+        <h2 class="font-serif text-4xl tracking-tight text-balance">From CLI to Console.</h2>
+        <p class="mt-4 text-pretty">Watch a developer create Field Notes, start the dev server and review an Agent’s draft before publishing it.</p>
+        <p class="mt-3 text-sm text-muted">The starter will be available in an upcoming ViteHub release. Try the editor above in the meantime.</p>
+      </template>
+      <template v-else>
+        <h2 class="font-serif text-4xl tracking-tight text-balance">Run Field Notes locally.</h2>
+        <p class="mt-4 text-pretty">Download the Nuxt site with the posts and covers you published in this tab. Drafts and comments stay here.</p>
+        <p v-if="availability === 'checkout'" class="mt-3 text-sm text-muted">Local checkout preview. The npm release lacks the CMS runtime. Link the packages from this checkout before starting the site.</p>
+        <UButton class="mt-5 min-h-11 px-4" size="lg" icon="i-lucide-download" :loading="downloading" :disabled="!mounted" @click="download">Download cms.zip</UButton>
+        <p v-if="downloadFailed" role="alert" class="mt-2 text-sm text-error">The download failed. Your edits are still here. Try again.</p>
+        <p v-if="availability === 'checkout'" class="mt-5 text-sm">Place <code>cms.zip</code> in the ViteHub repository root and run this command there.</p>
+        <p v-else class="mt-5 text-sm">Run these commands in the folder with <code>cms.zip</code>.</p>
+        <div class="mt-2 flex items-start gap-1 rounded-lg border border-accented py-3 pr-2 pl-4">
+          <pre class="min-w-0 flex-1 text-xs/5 whitespace-pre-wrap sm:leading-6"><code>{{ commands }}</code></pre>
+          <CopyButton :value="commands" aria-label="Copy setup commands" />
+        </div>
+        <p v-if="availability === 'released'" class="mt-3 text-sm text-muted">In a second terminal in <code>journal</code>, run <code>pnpm vitehub editor draft crossing "Into the wind"</code>. Open <code>/admin</code> on the dev server to review and publish the Agent’s draft.</p>
+      </template>
     </div>
     <video class="site aspect-video w-full" controls playsinline preload="none"
       aria-label="Create a site, start the dev server and publish an Agent draft in Console"
