@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { CopyButton } from "@vite-hub/ui";
+import { cmsAvailability, cmsTemplateCommand } from "../components/landing/cms-availability";
 import { landingPrimitives } from "../components/landing/content";
 
 definePageMeta({ header: false });
@@ -8,7 +9,8 @@ const title = "ViteHub CMS for Vite and Nuxt";
 const description = "Try editing a page in ViteHub CMS. Preview a draft and publish it without rebuilding your site.";
 useSeoMeta({ title, description, ogTitle: title, ogDescription: description, ogImage: "https://vitehub.dev/images/cms/coast.webp" });
 
-const command = "npx create-vitehub --features content";
+const availability = cmsAvailability(import.meta.dev);
+const command = cmsTemplateCommand(availability === "released");
 const sail = { background: "bay", foreground: "boat", src: "/images/cms/sail.webp", alt: "A red sail in a breaking wave" };
 const terns = { background: "bluffs", foreground: "flock", src: "/images/cms/terns.webp", alt: "Terns above the cliffs" };
 const coast = { background: "horizon", foreground: "cliffs", src: "/images/cms/coast.webp", alt: "A lighthouse at sunset" };
@@ -56,16 +58,17 @@ const extensions = ([
         Run it on your own host and publish without rebuilding your site.
       </p>
       <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
-        <div class="flex min-h-12 min-w-0 items-center gap-3 rounded-lg border border-accented bg-default py-2 pr-2 pl-4">
+        <UButton v-if="availability !== 'released'" size="xl" variant="outline" class="min-h-12 px-5 text-base" to="#editor" icon="i-lucide-pencil-line">Try the editor</UButton>
+        <div v-else class="flex min-h-12 min-w-0 items-center gap-3 rounded-lg border border-accented bg-default py-2 pr-2 pl-4">
           <code class="min-w-0 text-left text-xs sm:text-base">{{ command }}</code>
           <CopyButton :value="command" aria-label="Copy setup command" />
         </div>
-        <UButton size="xl" class="min-h-12 px-5 text-base" to="/docs/content/get-started" trailing-icon="i-lucide-arrow-up-right">Create a CMS</UButton>
+        <UButton size="xl" class="min-h-12 px-5 text-base" to="#local" trailing-icon="i-lucide-arrow-down">{{ availability === "preview" ? "See the CLI" : "Run it locally" }}</UButton>
       </div>
     </div>
 
     <LandingCmsScene :scene="coast" hero class="coast relative -z-10 aspect-video w-full dark:invert dark:hue-rotate-180 lg:absolute lg:top-0" />
-    <LandingCmsDemo :covers="covers">
+    <LandingCmsDemo :covers="covers" :availability="availability">
       <NuxtLink to="/docs/cms/hosts" class="group relative mx-auto block max-w-2xl px-3 text-center" aria-label="Explore CMS hosting options">
         <svg viewBox="0 0 400 48" class="w-full text-muted" stroke="currentColor" fill="none" aria-hidden="true">
           <path d="M200 0 C200 26 50 12 50 46 M200 0 C200 26 150 12 150 46 M200 0 C200 26 250 12 250 46 M200 0 C200 26 350 12 350 46" stroke-width=".65" />

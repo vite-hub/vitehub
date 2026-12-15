@@ -238,6 +238,7 @@ export default defineNuxtConfig({
     },
   },
   vite: {
+    optimizeDeps: { include: ["yaml"] },
     resolve: {
       alias: [
         { find: "debug", replacement: fileURLToPath(new URL("./app/shims/debug.ts", import.meta.url)) },

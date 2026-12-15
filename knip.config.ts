@@ -70,7 +70,7 @@ const viteHubAppEntries = [
   "server/databases/**/index.{ts,mts,js,mjs}",
   "server/sandbox-tasks/**/index.{ts,mts,js,mjs}",
   "server/{auth,comments,content}.{ts,mts,js,mjs}",
-  "server/{forms,mcp,sync,webhooks}/**/*.{ts,mts,js,mjs}",
+  "server/{forms,mcp,operations,sync,webhooks}/**/*.{ts,mts,js,mjs}",
   "server/databases/**/seed.{ts,mts,js,mjs}",
   "server.auth.{ts,mts,js,mjs}",
   "src/database.ts",
@@ -292,6 +292,10 @@ const config: KnipConfiguration = {
     "templates/vite/starter": { entry: appEntries("templates/vite/starter"), ignoreBinaries: ["vite"] },
     "templates/nuxt/*": { ignoreDependencies: ["vue-tsc"] },
     "templates/nuxt/agent": { entry: matching("templates/nuxt/agent", ["app/components/*.vue", "app/composables/*.ts", ...viteHubAppEntries, "server/connections-actor.ts"]), ignoreDependencies: ["vue-tsc", "@chat-adapter/slack", "chat"], paths: { "@/*": ["app/*"], "~/*": ["app/*"] } },
+    "templates/nuxt/cms": {
+      entry: [...appEntries("templates/nuxt/cms"), "app/components/**/*.vue", "reader/vite.config.mjs"],
+      ignoreDependencies: ["vue-tsc"],
+    },
     "templates/nuxt/dashboard": { entry: [...matching("templates/nuxt/dashboard", viteHubAppEntries), "app/components/**/*.vue", "app/composables/*.ts", "server/mcp.ts"], ignoreDependencies: ["vue-tsc"], paths: { "@/*": ["app/*"], "~~/*": ["./*"] } },
     "templates/nuxt/jobs": {
       entry: [
