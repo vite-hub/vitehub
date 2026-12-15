@@ -2,6 +2,7 @@ export {
   PrimitiveRail,
   PrimitiveRailGroup,
   PrimitiveRailItem,
+  type PrimitiveRailEmits,
   type PrimitiveRailGroupProps,
   type PrimitiveRailGroupSlots,
   type PrimitiveRailItemProps,
