@@ -1073,6 +1073,57 @@ importers:
         specifier: ^3.4.1
         version: 3.4.1(typescript@6.0.3)
 
+  fixtures/tutorials/playground-notes:
+    dependencies:
+      '@floating-ui/dom':
+        specifier: 1.8.0
+        version: 1.8.0
+      '@tiptap/extension-drag-handle':
+        specifier: 3.35.0
+        version: 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/extension-collaboration@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(@tiptap/y-tiptap@3.3.1(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.43.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))(yjs@13.6.33))(@tiptap/extension-node-range@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(@tiptap/y-tiptap@3.3.1(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.43.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))
+      '@tiptap/extension-drag-handle-vue-3':
+        specifier: 3.35.0
+        version: 3.35.0(@tiptap/extension-drag-handle@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/extension-collaboration@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(@tiptap/y-tiptap@3.3.1(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.43.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))(yjs@13.6.33))(@tiptap/extension-node-range@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(@tiptap/y-tiptap@3.3.1(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.43.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)))(@tiptap/pm@3.35.0)(@tiptap/vue-3@3.35.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(vue@3.5.47(typescript@6.0.3)))(vue@3.5.47(typescript@6.0.3))
+      '@tiptap/extension-node-range':
+        specifier: 3.35.0
+        version: 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)
+      '@tiptap/vue-3':
+        specifier: catalog:realtime
+        version: 3.35.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(vue@3.5.47(typescript@6.0.3))
+      '@vite-hub/kit':
+        specifier: workspace:*
+        version: link:../../../packages/kit
+      '@vite-hub/realtime':
+        specifier: workspace:*
+        version: link:../../../packages/realtime
+      '@vite-hub/ui':
+        specifier: workspace:*
+        version: link:../../../packages/ui
+      '@vite-hub/workspace':
+        specifier: workspace:*
+        version: link:../../../packages/workspace
+      '@vitejs/plugin-vue':
+        specifier: ^6.0.11
+        version: 6.0.11(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(vue@3.5.47(typescript@6.0.3))
+      ai:
+        specifier: 7.1.4
+        version: 7.1.4(zod@4.6.7)
+      drizzle-orm:
+        specifier: catalog:database
+        version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.2.0)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.6.0(typescript@6.0.3))(zod@4.6.7)
+      nitro:
+        specifier: catalog:unjs
+        version: 3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a)
+      vite:
+        specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1)'
+      vite-hub:
+        specifier: workspace:*
+        version: link:../../../packages/vite-hub
+      vue:
+        specifier: 3.5.47
+        version: 3.5.47(typescript@6.0.3)
+
   packages/agent:
     dependencies:
       '@ai-sdk/openai':
@@ -3880,6 +3931,9 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
+      '@vite-hub/web-container':
+        specifier: workspace:*
+        version: link:../web-container
       '@vite-hub/workspace':
         specifier: workspace:*
         version: link:../workspace

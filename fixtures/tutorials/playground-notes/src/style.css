@@ -1,0 +1,7 @@
+@import "@vite-hub/kit/styles/tokens.css";
+@import "@vite-hub/kit/styles/default.css" layer(kit);
+@import "vite-hub/ui/styles/core.css";
+
+body {
+  margin: 0;
+}
