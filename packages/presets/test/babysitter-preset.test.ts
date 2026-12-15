@@ -15,6 +15,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { fixtureSession, type OpenFixtureOptions } from "../../agent/test/fixtures/harness-session.ts";
 
 const openSession = vi.hoisted(() => vi.fn());
+const inspectProvider = vi.hoisted(() => vi.fn());
 function quotaTurn(reason: string) {
   return {
     id: "quota-turn",
@@ -25,7 +26,7 @@ function quotaTurn(reason: string) {
 }
 
 const threadComment = { databaseId: 501, body: "Review feedback", author: { login: "reviewer", __typename: "User" }, createdAt: "2026-11-07T00:00:00Z", url: "https://github.com/acme/app/pull/12#discussion_r501" };
-vi.mock("../../agent/src/internal/driver-harness.ts", () => ({ driverHarness: () => ({ open: openSession }) }));
+vi.mock("../../agent/src/internal/driver-harness.ts", () => ({ driverHarness: () => ({ open: openSession, inspect: inspectProvider }) }));
 vi.mock("../../agent/src/internal/provider-runtime-packages.ts", () => ({
   resolveInstalledProviderExecutable: () => "/bin/true",
 }));
@@ -99,6 +100,7 @@ const hostedConsoleLink = (project: string, path: string): string => `https://co
 const roots: string[] = [];
 afterEach(async () => {
   vi.clearAllMocks();
+  inspectProvider.mockReset();
   remoteSandboxes.clear();
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
@@ -3141,6 +3143,22 @@ describe("Babysitter preset runtime", () => {
       }
     });
 
+    it("defers an incompatible repair model even when the regular model is supported", async () => {
+      const f = await fixture(false, false, { options: { ciRecovery: false, failedRepairModel: "retry-model" } });
+      inspectProvider.mockResolvedValue({
+        checkedAt: new Date().toISOString(), status: "ready", enabled: true, installed: true,
+        auth: { status: "authenticated" }, models: [{ slug: "regular-model" }],
+      });
+      headCheckRuns(f, [{ id: 1, name: "test", status: "completed", conclusion: "failure" }]);
+      try {
+        await registerRepair(f);
+        await f.reconcile();
+        expect(openSession).not.toHaveBeenCalled();
+        expect((await f.runtime.inbox.get("acme/app", 12))?.dailyPassBudget?.passes ?? []).toEqual([]);
+        expect(f.events).toHaveBeenCalledWith("babysitter.provider.model_unavailable", expect.objectContaining({ model: "retry-model" }));
+      } finally { await f.runtime.inbox.close(); }
+    });
+
     it("rejects a blank failedRepairModel", () => {
       expect(() => defineAgent({ extends: babysitter, options: { failedRepairModel: " " } })).toThrow(/failedRepairModel must be/);
     });
@@ -3790,6 +3808,86 @@ describe("Babysitter preset runtime", () => {
       expect(state.status).toBe("waiting");
       expect(state.wait?.headSha).toBe("b".repeat(40));
       expect(state.lease).toBeNull();
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("starts one recovery probe for six ready PRs and never retries the probe on a 429", async () => {
+    const f = await fixture(false, false, { concurrency: 6, providerRetryDelayMs: 1 });
+    const provider = openSession.getMockImplementation()!;
+    openSession.mockImplementation(async (...args: unknown[]) => {
+      const session = await provider(...args);
+      return { ...session, start: async () => quotaTurn("429 Too Many Requests") };
+    });
+    try {
+      await f.runtime.inbox.seed("acme/app", f.pr());
+      for (let n = 13; n <= 17; n++) await f.openPullRequest(n);
+      await f.runtime.inbox.setMeta("provider-quota-blocked-until", Date.now() - 1);
+      await f.runtime.inbox.setMeta("provider-quota-strikes", 2);
+      await f.reconcile();
+      expect(f.events).toHaveBeenCalledWith("babysitter.queue.selected", expect.objectContaining({ selected: 6 }));
+      expect(openSession).toHaveBeenCalledOnce();
+      expect(await f.runtime.inbox.metaNumber("provider-quota-strikes")).toBe(3);
+      expect(await f.runtime.inbox.metaNumber("provider-quota-blocked-until")).toBeGreaterThan(Date.now());
+      for (let n = 12; n <= 17; n++) {
+        const pr = await f.runtime.inbox.get("acme/app", n);
+        expect(pr?.lease).toBeNull();
+        expect(pr?.dailyPassBudget?.passes ?? []).toEqual([]);
+        expect(pr?.progressBudget?.count ?? 0).toBe(0);
+      }
+    } finally { await f.runtime.inbox.close(); }
+  }, 30_000);
+
+  it("merges a ready PR directly while the provider waits for a recovery probe", async () => {
+    const f = await fixture(false, false, { merge: "direct" });
+    try {
+      await f.runtime.inbox.setMeta("provider-quota-blocked-until", Date.now() - 1);
+      await f.runtime.inbox.setMeta("provider-quota-strikes", 2);
+      await f.reconcile();
+      expect(merged(f)).toBe(true);
+      expect(openSession).not.toHaveBeenCalled();
+      expect(inspectProvider).not.toHaveBeenCalled();
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("checks model compatibility before the first charged pass and shares the check across owners", async () => {
+    const f = await fixture(false, false, { concurrency: 2 });
+    inspectProvider.mockResolvedValue({
+      checkedAt: new Date().toISOString(), status: "ready", enabled: true, installed: true,
+      auth: { status: "authenticated" }, models: [{ slug: "another-model" }],
+    });
+    try {
+      await f.openPullRequest(13);
+      await f.reconcile();
+      expect(inspectProvider).toHaveBeenCalledOnce();
+      expect(f.prepare).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
+      for (const n of [12, 13]) {
+        const pr = await f.runtime.inbox.get("acme/app", n);
+        expect(pr).toMatchObject({ status: "waiting", lease: null, wait: { retryAt: expect.any(Number) } });
+        expect(pr?.dailyPassBudget?.passes ?? []).toEqual([]);
+        expect(pr?.progressBudget?.count ?? 0).toBe(0);
+      }
+      expect(await f.runtime.inbox.metaNumber("provider-quota-strikes")).toBeUndefined();
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it.each([true, false])("limits model compatibility checks to Sandboxes that share the host provider (%s)", async sharesHostProvider => {
+    const release = vi.fn();
+    const place = () => ({ sandbox: { runtime: "trusted-host" as const, requires: ["sh"] }, sharesHostProvider, release });
+    const f = await fixture(false, false, { placement: { place } });
+    inspectProvider.mockResolvedValue({
+      checkedAt: new Date().toISOString(), status: "ready", enabled: true, installed: true,
+      auth: { status: "authenticated" }, models: [{ slug: "another-model" }],
+    });
+    try {
+      await f.reconcile();
+      expect(release).toHaveBeenCalledOnce();
+      expect(inspectProvider).toHaveBeenCalledTimes(sharesHostProvider ? 1 : 0);
+      expect(openSession).toHaveBeenCalledTimes(sharesHostProvider ? 0 : 1);
+      if (sharesHostProvider) {
+        expect(sandboxDefinitions).not.toHaveBeenCalled();
+        expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ status: "waiting", lease: null });
+      }
     } finally { await f.runtime.inbox.close(); }
   });
 
