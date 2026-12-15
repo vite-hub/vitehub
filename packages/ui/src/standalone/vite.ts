@@ -6,7 +6,7 @@ import { invariant } from "@vite-hub/internal/invariant";
 import * as v from "valibot";
 import { normalizePath, type Plugin } from "vite";
 
-import { iconShapes } from "../internal/icon-shapes.ts";
+import { filledIcons, iconShapes } from "../internal/icon-shapes.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const source = resolve(here, "..");
@@ -30,6 +30,8 @@ const icons: Record<string, string> = Object.fromEntries([
   "arrow-up",
   "arrow-up-right",
   "check",
+  "chevron-left",
+  "chevron-right",
   "circle-alert",
   "copy",
   "ellipsis",
@@ -89,6 +91,7 @@ export function standaloneUI(): Plugin {
           invariant(icon, `the pinned Lucide set has the icon "${name}" of the fixed icon list`);
           return [className, iconShapes(name, icon.body)];
         }));
+        for (const [className, d] of filledIcons) bodies[className] = [["path", { d, fill: "currentColor" }]];
         return `export const icons = ${JSON.stringify(bodies)};`;
       },
     },
