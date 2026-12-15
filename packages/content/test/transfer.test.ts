@@ -10,9 +10,11 @@ import { setBlobRuntimeConfig } from "@vite-hub/blob/runtime/state"
 import { bindConsoleContentAccess } from "@vite-hub/internal/console"
 import { consoleCallerHeader, createConsoleKeyPair } from "@vite-hub/internal/console-signature"
 import { consoleTeamHeader, createOperationRegistry, operationConfirmationHeader, runOperation } from "@vite-hub/internal/operations"
+import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { blobOperations } from "../../blob/src/operations.ts"
 import { operationRpcBody, operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { runContentCli } from "../src/cli.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { defineContent, image, optional } from "../src/index.ts"
@@ -25,17 +27,18 @@ const media = ["--media", "default:covers/"]
 const cover = { pathname: "covers/post.png", contentType: "image/png" }
 
 afterEach(async () => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   setBlobRuntimeConfig(undefined)
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-async function app(beforeCall?: (operation: string) => Promise<void>) {
+async function app(beforeCall?: (operation: string) => Promise<void>, workspaceName?: string) {
   const root = await mkdtemp(join(tmpdir(), "vitehub-transfer-"))
   cleanup.push(() => rm(root, { force: true, recursive: true }))
   const store = { base: join(root, "blobs"), driver: "fs" } as const
   setBlobRuntimeConfig({ store, stores: { default: store } })
-  const workspace = await historyWorkspace(cleanup)
+  const workspace = workspaceName ?? await historyWorkspace(cleanup)
   const content = defineContent({
     authorize: "console",
     workspace,
@@ -106,6 +109,46 @@ it("moves only published documents and referenced media, leaving unrelated draft
   const published = await content.head("published")
   expect(await load()).toMatchObject({ code: 0 })
   expect(await content.head("published")).toBe(published)
+})
+
+it("skips matching published files added or updated on main after the draft branch forked", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  const github = createFakeGitHub()
+  vi.stubGlobal("fetch", github.fetch)
+  github.commit("main", { "posts/a.md": "---\ntitle: Old\n---\n" })
+  const workspace = `transfer-github-${process.pid}`
+  registerWorkspace(workspace, {
+    store: { driver: "github", repo: "onmax/repo", token: "token", branch: "main", root: "", refs: { published: "main", draft: "vitehub/content" } },
+    rules: { "**": { write: false } },
+  })
+  const { file, posts, run } = await app(undefined, workspace)
+  await posts.save("b", { data: { title: "Pending" } })
+  const draft = github.head("vitehub/content")
+  github.commit("main", { "posts/a.md": "---\ntitle: Updated\n---\n", "posts/c.md": "---\ntitle: New\n---\n" })
+  vi.advanceTimersByTime(6_000)
+  const published = github.head("main")
+  expect(await posts.raw("a", { ref: "draft" })).toMatchObject({ text: expect.stringContaining("Old") })
+  expect(await posts.raw("c", { ref: "draft" })).toBeNull()
+  expect(await run("export", file)).toMatchObject({ code: 0 })
+  expect(await run("load", file)).toMatchObject({ code: 0, stdout: expect.stringContaining("Checked 0 documents") })
+  expect(await run("load", file, "--yes")).toMatchObject({ code: 0, stdout: expect.stringContaining("Loaded 0 documents") })
+  expect(github.head("main")).toBe(published)
+  expect(github.head("vitehub/content")).toBe(draft)
+  github.commit("main", { "posts/a.md": "---\ntitle: Another edit\n---\n" })
+  vi.advanceTimersByTime(6_000)
+  expect(await run("load", file, "--yes")).toMatchObject({ code: 1, stderr: expect.stringContaining("Conflicting document posts/a") })
+})
+
+it("refuses a real edit or deletion of a matching published document", async () => {
+  const { content, file, posts, run } = await app()
+  await posts.save("a", { data: { title: "Published" } })
+  await content.publish()
+  expect(await run("export", file)).toMatchObject({ code: 0 })
+  await posts.save("a", { data: { title: "Pending" } })
+  expect(await run("load", file, "--yes")).toMatchObject({ code: 1, stderr: expect.stringContaining("Conflicting document posts/a") })
+  await posts.remove("a")
+  expect(await run("load", file, "--yes")).toMatchObject({ code: 1, stderr: expect.stringContaining("Conflicting document posts/a") })
+  expect(await posts.status("a")).toMatchObject({ state: "deleted" })
 })
 
 it("verifies the archive before a write and checks without --yes", async () => {

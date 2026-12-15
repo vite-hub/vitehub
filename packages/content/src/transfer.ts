@@ -158,8 +158,9 @@ export async function transfer(action: "export" | "load", file: string, media: s
     }
     const format = schemas.get(collection)!.format
     const matches = (stored: string) => stored === text || sameValue(parseDocumentFile(text, format), parseDocumentFile(stored, format))
-    if (!result.draft || !matches(result.draft.text) || result.published && !matches(result.published.text)) invalid(`Conflicting document ${collection}/${id}.`)
-    if (!result.published) expect.push({ collection, id, digest: result.draft.digest })
+    if (result.state === "published" && result.published && matches(result.published.text)) continue
+    if (result.state !== "draft" || result.published || !result.draft || !matches(result.draft.text)) invalid(`Conflicting document ${collection}/${id}.`)
+    expect.push({ collection, id, digest: result.draft.digest })
   }
   const documents = pending.length + expect.length
   const additions = pending.map(({ collection, id }) => ({ collection, id, digest: `sha256-${"0".repeat(64)}` }))
