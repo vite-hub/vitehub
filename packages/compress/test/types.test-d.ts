@@ -13,6 +13,7 @@ import type {
   CompressOption,
   CompressOptions,
   CompressPolicy,
+  CompressResult,
   Compressor,
   CompressorOptions,
   Encoding,
@@ -55,6 +56,7 @@ describe("@vite-hub/compress types", () => {
     expectTypeOf<keyof typeof RootEntry>().toEqualTypeOf<"createCompressor" | "notModified">()
     expectTypeOf<Compressor>().toEqualTypeOf<{
       respond(request: Request, response: Response): Promise<Response>
+      respondWithDecision(request: Request, response: Response): Promise<CompressResult>
     }>()
     expectTypeOf<CompressorOptions>().toEqualTypeOf<{
       encodings?: Encoding[]

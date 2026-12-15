@@ -17,7 +17,7 @@ icon: i-lucide-sliders-horizontal
 | `collections` | `Record<string, documents(...) \| singleton(...)>` | Editable collections and singletons in Markdown, JSON, or YAML. Each is an instance that serves published documents. See [Document collections](#document-collections) and [Singletons and data files](#singletons-and-data-files). |
 | `store` | `{ database?, blob?, workspace?, type?, repo?, branch?, draftBranch?, root?, publish? }` | Names the resources of the default store, or picks the GitHub store. Plain literal values only. See [CMS options](/docs/cms/configure#options). Not with `workspace`. |
 | `workspace` | `string` | Your own Workspace for `collections`. Without it, `collections` use the default store. It needs retained history. Not with `store`. |
-| `authorize` | `({ user, actor?, collection, action, id? }) => boolean \| Promise<boolean>` | Access policy that every Content reader and surfaces check with `content.can()`. See [Access](#access). |
+| `authorize` | `'console'` or `({ user, actor?, collection, action, id? }) => boolean \| Promise<boolean>` | Access policy that every Content reader and surfaces check with `content.can()`. See [Access](#access). |
 | `route` | `boolean` | The `/api/content/**` route. `true` (default) serves it. `false` serves no `/api/content/**`. |
 | `access` | `'public'` | Serves `/api/content/**` and every other reader to everyone without asking `authorize` for `read`. `authorize` still decides writes and publishing. See [Public access](#public-access). |
 | `live` | `'auto' \| false` | Live co-editing of Markdown. `auto` (default) turns it on when Realtime is on and the host has a room driver. See [Live editing](/docs/content/editing-together#live-editing). |
@@ -404,6 +404,18 @@ A runtime can combine read-only `sources` with `collections`. They share one nam
 ::copy-prompt
 Add an `authorize` function to `defineContent()` in this app that decides who may read, edit, and publish. Follow https://vitehub.dev/docs/content/configure#access
 ::
+
+Set `authorize: 'console'` to manage every collection from the [Members page](/docs/console/account/members). The signed member’s Content section decides access after the app applies `console.authorize`. **Off** hides Content, **Read** lets the member open drafts, and **Full** also lets them add, edit, remove, and publish documents. A read-only request can only read.
+
+```ts [server/content.ts] fragment
+export default defineContent({
+  access: 'public',
+  authorize: 'console',
+  collections: { posts },
+})
+```
+
+Here `access: 'public'` opens published pages to visitors. An app session, an Agent, a direct CLI key, or an unsigned local Console gets no access from `'console'`. Use a function for those callers or for different rules per collection.
 
 `authorize` decides what a user may do. Every reader of published Content asks it for `read` on each request: `/api/content/**`, the [SEO routes](/docs/content/seo) except `/robots.txt`, and [preview URLs](/docs/content/preview). The [Console content editor](/docs/content/console) and the [Agent Capability](/docs/content/agent-capability) call it through `content.can()` for one collection. The Agent Capability passes the Auth user behind the Actor as `user`, and the Actor as `actor`.
 

@@ -1,3 +1,4 @@
+import { readConsoleContentAccess } from "@vite-hub/internal/console"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { warnDiagnostic } from "./diagnostic-log.ts"
@@ -300,6 +301,12 @@ export type ContentCanContext<TCollection extends string = string> = ContentActi
 export type ContentAuthorize<TCollection extends string = string> =
   (context: ContentAuthorizeContext<TCollection>) => boolean | Promise<boolean>
 
+const authorizeConsoleContent: ContentAuthorize = ({ user, actor, action }) => {
+  if (!user || actor) return false
+  const access = readConsoleContentAccess(user)
+  return access === "write" || (access === "read" && (action === "read" || action === "read-draft"))
+}
+
 type ContentCollections = Record<string, ContentCollectionDefinition<any>>
 type CollectionName<TCollections> = Extract<keyof TCollections, string>
 type CollectionOf<TDefinition> =
@@ -351,10 +358,11 @@ export type DefineContentOptions<
    */
   collections?: TCollections
   /**
-   * Policy for Content surfaces, such as `cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles. Without
+   * Set "console" to use the signed Console member's Content section. Read allows drafts, Full also writes and publishes.
+   * For app users or Agents, pass a function such as `cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles. Without
    * it, `content.can()` denies every action.
    */
-  authorize?: ContentAuthorize<CollectionName<TCollections>>
+  authorize?: "console" | ContentAuthorize<CollectionName<TCollections>>
   /** Opt in to `content.render` for callers allowed to see every draft, even those denied by document-level policy. */
   authorizeDraftRender?: (caller: Pick<ContentAuthorizeContext, "user" | "actor">) => boolean | Promise<boolean>
   /**
@@ -582,10 +590,10 @@ export function defineContent<
   const hasCollections = Object.keys(collections ?? {}).length > 0
   const defaultStore = options.workspace === undefined && (hasCollections || store !== undefined) ? contentStoreDefaults(store) : undefined
   const workspace = options.workspace ?? defaultStore?.workspace
-  if (authorize !== undefined && typeof authorize !== "function") {
+  if (authorize !== undefined && authorize !== "console" && typeof authorize !== "function") {
     throw contentErrorDiagnostics.CONTENT_AUTHORIZE_INVALID()
   }
-  const policy = authorize
+  const policy = authorize === "console" ? authorizeConsoleContent : authorize
   for (const plugin of options.plugins ?? []) {
     if (isComarkParsePlugin(plugin)) {
       throw contentErrorDiagnostics.CONTENT_PLUGINS_PARSE_PLUGIN({ name: plugin.name })
