@@ -7,8 +7,8 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 
-import { build, buildSync } from "esbuild"
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import { build, buildSync, stop } from "esbuild"
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { getRun } from "workflow/api"
 import { createWorld, setWorld } from "workflow/runtime"
 import { isRuntimeRecord } from "../src/internal/runtime-type.ts"
@@ -74,6 +74,21 @@ const vp = resolve(import.meta.dirname, "../../../node_modules/.bin/vp")
 const buildOutputTestTimeout = 60_000
 const tempNodeModuleBuildDirs = new Set([".vite-temp"])
 const tempDirs: string[] = []
+const playgroundBuildTargets = [
+  "-F", "@vite-hub/workflow...",
+  "-F", "@vite-hub/agent...",
+  "-F", "@vite-hub/source...",
+  "-F", "@vite-hub/email...",
+  "-F", "@vite-hub/schedule...",
+]
+
+function childBuildEnv(extra: Record<string, string> = {}) {
+  return {
+    ...process.env,
+    MIMALLOC_PURGE_DELAY: process.env.MIMALLOC_PURGE_DELAY ?? "0",
+    ...extra,
+  }
+}
 
 function nativeHash(name: string): string {
   return createHash("sha256").update(name).digest("hex")
@@ -94,6 +109,483 @@ async function writeViteHubWorkflowOwnership(workflowRoot: string, files: string
   }
   await writeFile(join(workflowRoot, ".vitehub-owned"), `${JSON.stringify(ownership)}\n`)
 }
+
+describe("Vite workflow provider outputs", () => {
+  let builtDefaultPlayground: string | undefined
+
+  beforeAll(async () => {
+    await execFileAsync(vp, ["run", "--cache", "--concurrency-limit=1", ...playgroundBuildTargets, "build"], {
+      cwd: resolve(playgroundDir, "../.."),
+      env: childBuildEnv(),
+      maxBuffer: 16 * 1024 * 1024,
+    })
+  }, 240_000)
+
+  afterAll(async () => {
+    if (builtDefaultPlayground) {
+      await rm(builtDefaultPlayground, { force: true, recursive: true })
+      builtDefaultPlayground = undefined
+    }
+  }, buildOutputTestTimeout)
+
+  async function cloneBuiltDefaultPlayground(prefix: string) {
+    if (!builtDefaultPlayground) {
+      const workspaceDir = await createWorkspaceTempDir("vitehub-workflow-built-default-", false)
+      const rootDir = await populatePlaygroundCopy(workspaceDir)
+      await execFileAsync(vp, ["build"], {
+        cwd: rootDir,
+        timeout: buildOutputTestTimeout,
+        env: childBuildEnv({ VITEHUB_VITE_MODE: "workflow" }),
+      })
+      builtDefaultPlayground = workspaceDir
+    }
+    const workspaceDir = await createWorkspaceTempDir(prefix)
+    await cp(builtDefaultPlayground, workspaceDir, { force: true, recursive: true, verbatimSymlinks: true })
+    return join(workspaceDir, "vite")
+  }
+
+  it("copies only the files the Workflow runtime needs into deployment outputs", async () => {
+    const rootDir = await createPlaygroundCopy("vitehub-workflow-output-files-")
+    const workspaceDir = dirname(rootDir)
+    const agentDir = join(rootDir, "server", "agents", "reviewer")
+    await mkdir(join(agentDir, "workspace"), { recursive: true })
+    await mkdir(join(rootDir, "notes"), { recursive: true })
+    await writeFile(join(agentDir, "agent.ts"), `import { agentWorkflow, defineAgent } from "@vite-hub/agent"\nexport default defineAgent({ runtime: agentWorkflow() })\n`)
+    await writeFile(join(rootDir, "server", "agents", "docs-reader.ts"), [
+      `import { agentWorkflow, defineAgent } from "@vite-hub/agent"`,
+      `import { glob } from "@vite-hub/source"`,
+      `export default defineAgent({ runtime: agentWorkflow(), workspace: { sources: { docs: glob({ cwd: "docs", include: "**/*.md" }) } } })`,
+      "",
+    ].join("\n"))
+    await mkdir(join(rootDir, "docs"), { recursive: true })
+    await writeFile(join(rootDir, "docs", "guide.md"), "Deployed guide.\n")
+    await writeFile(join(rootDir, "docs", "draft.txt"), "not a Source file\n")
+    await writeFile(join(agentDir, "workspace", "context.md"), "Deployed workspace context.\n")
+    await writeFile(join(agentDir, "workspace", ".env"), "WORKSPACE_SECRET=fake-test-value\n")
+    for (const dir of [rootDir, workspaceDir]) {
+      await writeFile(join(dir, ".env"), "APP_SECRET=fake-test-value\n")
+      await writeFile(join(dir, ".env.local"), "VERCEL_OIDC_TOKEN=fake-test-value\n")
+    }
+    await writeFile(join(rootDir, "notes", "private.txt"), "not part of the app\n")
+    await writeFile(join(rootDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
+
+    await execFileAsync(vp, ["build"], {
+      cwd: rootDir,
+      env: childBuildEnv({ VITEHUB_VITE_MODE: "workflow" }),
+    })
+
+    const outputs = [join(rootDir, ".vercel", "output", "functions"), createDefaultCloudflareOutputRoot(rootDir)]
+    const entries = (await Promise.all(outputs.map(listOutputEntries))).flat()
+    expect(entries.some(entry => entry.includes(join(".vitehub", "workflow", "sources")))).toBe(true)
+    expect(entries.filter(entry => basename(entry).startsWith(".env"))).toEqual([])
+    expect(entries.filter(entry => /(?:^|[\\/])(?:notes|node_modules|pnpm-lock\.yaml|\.vercel|\.vitest-tmp)(?:[\\/]|$)/.test(entry.split(join(".vitehub", "workflow", "sources"))[1] ?? ""))).toEqual([])
+    for (const output of [join(rootDir, ".vercel", "output", "functions", "__server.func"), createDefaultCloudflareOutputRoot(rootDir)]) {
+      const sources = join(output, ".vitehub", "workflow", "sources")
+      const contexts = (await listOutputEntries(sources)).filter(entry => entry.endsWith(join("reviewer", "workspace", "context.md")))
+      expect(contexts).toHaveLength(1)
+      await expect(readFile(join(sources, contexts[0]!), "utf8")).resolves.toBe("Deployed workspace context.\n")
+      const docs = (await listOutputEntries(sources)).filter(entry => entry.includes(join("agent-sources", "server", "agents", "docs-reader")))
+      expect(docs.filter(entry => entry.endsWith(join("docs", "guide.md")))).toHaveLength(1)
+      expect(docs.filter(entry => entry.endsWith("draft.txt"))).toEqual([])
+    }
+  }, buildOutputTestTimeout * 2)
+
+  it("builds the playground and emits cloudflare and vercel workflow outputs", async () => {
+    const rootDir = await createPlaygroundCopy("vitehub-workflow-vite-playground-")
+    const agentDir = join(rootDir, "server", "agents", "nuxt")
+    const boxedAgentDir = join(rootDir, "server", "agents", "boxed")
+    const inlineAgentDir = join(rootDir, "server", "agents", "inline")
+    const optionalDevtoolsFixture = join(rootDir, "node_modules", "optional-vite-devtools-fixture")
+    const flatAgent = join(rootDir, "server", "agents", "flat.ts")
+    await mkdir(agentDir, { recursive: true })
+    await mkdir(boxedAgentDir, { recursive: true })
+    await mkdir(join(agentDir, "workspace"), { recursive: true })
+    await mkdir(join(agentDir, "skills", "review"), { recursive: true })
+    await mkdir(join(rootDir, "server", "agents", "skills", "shared"), { recursive: true })
+    await mkdir(join(rootDir, "server", "agents", "workspace"), { recursive: true })
+    await mkdir(inlineAgentDir, { recursive: true })
+    await mkdir(optionalDevtoolsFixture, { recursive: true })
+    await writeFile(join(optionalDevtoolsFixture, "package.json"), JSON.stringify({ main: "index.js", name: "optional-vite-devtools-fixture", type: "module" }))
+    await writeFile(join(optionalDevtoolsFixture, "index.js"), `export const optionalDevtools = import("@vitejs/devtools-vite")\n`)
+    await writeFile(join(agentDir, "repository-host-context.md"), "Repository host context loaded through Vite raw semantics.\n")
+    await writeFile(join(agentDir, "workspace", "context.md"), "Deployed workspace context.\n")
+    await writeFile(join(agentDir, "review.template.md"), "Review {{ data.repository }} through a bundled Markdown template.\n")
+    await writeFile(join(agentDir, "agent.ts"), [
+      `import { defineAgent } from "@vite-hub/agent"`,
+      `import repositoryHostContext from "./repository-host-context.md?raw"`,
+      `import renderReview from "./review.template.md"`,
+      `import { optionalDevtools } from "optional-vite-devtools-fixture"`,
+      "",
+      "export default defineAgent({",
+      "  workspace: {},",
+      `  run: async () => [repositoryHostContext, await renderReview({ repository: "ViteHub" }), optionalDevtools].join("\\n"),`,
+      "})",
+      "",
+    ].join("\n"))
+    await writeFile(join(agentDir, "instructions.md"), "Keep answers concise.\n@./shared.md\n`@./inline-example.md`\n```md\n@./fenced-example.md\n```\n    @./indented-example.md\n")
+    await writeFile(join(agentDir, "shared.md"), "Use shared policy.\n")
+    await writeFile(join(agentDir, "skills", "review", "SKILL.md"), "# Review skill\n")
+    await writeFile(join(boxedAgentDir, "agent.ts"), [
+      `import { defineAgent } from "@vite-hub/agent"`,
+      "",
+      "export default defineAgent({",
+      `  driver: { run: () => "fixture" },`,
+      "})",
+      "",
+    ].join("\n"))
+    await writeFile(join(rootDir, "server", "agents", "skills", "shared", "SKILL.md"), "# Shared directory must not leak\n")
+    await writeFile(flatAgent, `export default defineAgent({ workspace: {}, run: () => "flat agent" })\n`)
+    await writeFile(join(rootDir, "server", "agents", "instructions.md"), "Use flat Agent instructions.\n")
+    await writeFile(join(inlineAgentDir, "agent.ts"), [
+      `import { defineAgent } from "@vite-hub/agent"`,
+      "",
+      "export default defineAgent({",
+      `  runtime: false,`,
+      `  run: () => "inline agent",`,
+      "})",
+      "",
+    ].join("\n"))
+
+    await execFileAsync(vp, ["build"], {
+      cwd: rootDir,
+      env: childBuildEnv({ VITEHUB_VITE_MODE: "workflow" }),
+    })
+
+    const cloudflareWorker = join(rootDir, "dist", "vite", "index.js")
+    const cloudflareWorkerBundle = join(rootDir, "dist", "vite", "worker.mjs")
+    const cloudflareConfig = join(rootDir, "dist", "vite", "wrangler.json")
+    const vercelConfig = join(rootDir, ".vercel", "output", "config.json")
+    const vercelServer = join(rootDir, ".vercel", "output", "functions", "__server.func", "index.mjs")
+    const wrangler = JSON.parse(await readFile(cloudflareConfig, "utf8"))
+    const className = getCloudflareWorkflowClassName("welcome")
+    const agentClassName = getCloudflareWorkflowClassName("nuxt")
+    const agentRecoveryName = "vitehub-agent-invocation-recovery-nuxt"
+    const agentRecoveryClassName = getCloudflareWorkflowClassName(agentRecoveryName)
+    const boxedAgentClassName = getCloudflareWorkflowClassName("boxed")
+    const cliDevAgentClassName = getCloudflareWorkflowClassName("cli-dev")
+    const flatAgentClassName = getCloudflareWorkflowClassName("flat")
+
+    expect(existsSync(cloudflareWorker)).toBe(true)
+    expect(existsSync(cloudflareWorkerBundle)).toBe(true)
+    expect(wrangler.workflows).toContainEqual({
+      binding: "WORKFLOW_77656C636F6D65",
+      class_name: className,
+      name: "workflow--77656c636f6d65",
+    })
+    expect(wrangler.workflows).toContainEqual({
+      binding: getCloudflareWorkflowBindingName("boxed"),
+      class_name: boxedAgentClassName,
+      name: getCloudflareWorkflowName("boxed"),
+    })
+    expect(wrangler.workflows).toContainEqual({
+      binding: getCloudflareWorkflowBindingName("nuxt"),
+      class_name: agentClassName,
+      name: getCloudflareWorkflowName("nuxt"),
+    })
+    expect(wrangler.workflows).toContainEqual({
+      binding: getCloudflareWorkflowBindingName(agentRecoveryName),
+      class_name: agentRecoveryClassName,
+      name: getCloudflareWorkflowName(agentRecoveryName),
+    })
+    expect(wrangler.workflows).toContainEqual({
+      binding: getCloudflareWorkflowBindingName("cli-dev"),
+      class_name: cliDevAgentClassName,
+      name: getCloudflareWorkflowName("cli-dev"),
+    })
+    expect(wrangler.workflows).toContainEqual({
+      binding: getCloudflareWorkflowBindingName("flat"),
+      class_name: flatAgentClassName,
+      name: getCloudflareWorkflowName("flat"),
+    })
+    expect(wrangler.workflows).toHaveLength(9)
+    const cloudflareWorkerContents = await readFile(cloudflareWorker, "utf8")
+    expect(cloudflareWorkerContents).toContain("waitUntil as viteHubWaitUntil")
+    expect(cloudflareWorkerContents).toContain(`export class ${className} extends WorkflowEntrypoint`)
+    expect(cloudflareWorkerContents).toContain(`export class ${agentClassName} extends WorkflowEntrypoint`)
+    expect(cloudflareWorkerContents).toContain(`export class ${agentRecoveryClassName} extends WorkflowEntrypoint`)
+    expect(cloudflareWorkerContents).toContain(`export class ${boxedAgentClassName} extends WorkflowEntrypoint`)
+    expect(cloudflareWorkerContents).toContain(`export class ${cliDevAgentClassName} extends WorkflowEntrypoint`)
+    expect(cloudflareWorkerContents).toContain(`export class ${flatAgentClassName} extends WorkflowEntrypoint`)
+    expect(cloudflareWorkerContents).toContain('runViteHubWorkflowDefinition("welcome"')
+    expect(cloudflareWorkerContents).toContain('runViteHubWorkflowDefinition("nuxt"')
+    expect(cloudflareWorkerContents).toContain(`runViteHubWorkflowDefinition(${JSON.stringify(agentRecoveryName)}`)
+    expect(cloudflareWorkerContents).not.toContain('runViteHubWorkflowDefinition("inline"')
+    const cloudflareWorkerBundleContents = await readFile(cloudflareWorkerBundle, "utf8")
+    expect(cloudflareWorkerBundleContents).toContain("runViteHubWorkflowDefinition")
+    expect(cloudflareWorkerBundleContents).toContain("/api/workflows/welcome")
+    expect(cloudflareWorkerBundleContents).not.toContain("/api/queues/welcome")
+    expect(cloudflareWorkerBundleContents).toContain("NonRetryableError")
+    expect(cloudflareWorkerBundleContents).toContain("cloudflare:workflows")
+    expect(cloudflareWorkerBundleContents).toContain("Repository host context loaded through Vite raw semantics.")
+    expect(cloudflareWorkerBundleContents).toContain("bundled Markdown template")
+    expect(cloudflareWorkerBundleContents).toContain("./.vitehub/workflow/sources/")
+    expect(cloudflareWorkerBundleContents).not.toMatch(/\b(?:from\s*|import\s*\(\s*)["']@vite-hub\/workspace(?:\/[^"']*)?["']/)
+    const registry = await readFile(join(rootDir, ".vitehub", "workflow", "registry-runtime.mjs"), "utf8")
+    expect(registry).toContain("runAgentWorkflowDefinition")
+    expect(registry).toContain('agentIdentity: event.payload?.agentIdentity || { name: "nuxt" }')
+    expect(registry).toContain(`[${JSON.stringify(agentRecoveryName)}]: Object.assign(async () => {`)
+    expect(registry).toContain("{ internalAgentInvocationRecovery: true })")
+    expect(registry).toContain("workspaceAgentWithSourceRoot")
+    expect(registry).toContain("agentWithColocatedSkills")
+    expect(registry).toContain('agentWithColocatedInstructions("default" in loaded ? loaded.default : loaded, "Use flat Agent instructions.\\n")')
+    expect(registry).toContain("workspaceAgentWithSourceRoot(agentWithColocatedSkills(agentWithColocatedInstructions(")
+    expect(registry).toContain("__vitehubAgentSkill:.agents/skills/review/SKILL.md")
+    expect(registry).toContain("/.vitehub/workflow/sources/")
+    expect(registry).toContain("/server/agents/nuxt/workspace")
+    expect(registry).not.toContain(JSON.stringify(join(agentDir, "workspace")))
+    expect(registry).toContain("Keep answers concise")
+    expect(registry).not.toContain("Use shared policy")
+    expect(registry).toContain("Use flat Agent instructions.")
+    expect(registry).toContain("/server/agents/workspace")
+    expect(registry).not.toContain(JSON.stringify(join(rootDir, "server", "agents", "workspace")))
+    expect(registry).toContain("@./shared.md")
+    expect(registry).toContain("@./inline-example.md")
+    expect(registry).toContain("@./fenced-example.md")
+    expect(registry).toContain("@./indented-example.md")
+    expect(registry).not.toContain("Shared directory must not leak")
+    expect(await readFile(vercelConfig, "utf8")).toContain("\"/__server\"")
+    expect(existsSync(vercelServer)).toBe(true)
+    const vercelServerContents = await readFile(vercelServer, "utf8")
+    expect(vercelServerContents).toContain("./.vitehub/workflow/sources/")
+    const cloudflareWorkspacePath = cloudflareWorkerBundleContents.match(/\.\/\.vitehub\/workflow\/sources\/[^"'\\\n]+\/server\/agents\/nuxt\/workspace/)?.[0]
+    const vercelWorkspacePath = vercelServerContents.match(/\.\/\.vitehub\/workflow\/sources\/[^"'\\\n]+\/server\/agents\/nuxt\/workspace/)?.[0]
+    expect(cloudflareWorkspacePath).toBeDefined()
+    expect(vercelWorkspacePath).toBeDefined()
+    await expect(readFile(resolve(dirname(cloudflareWorkerBundle), cloudflareWorkspacePath!, "context.md"), "utf8"))
+      .resolves.toBe("Deployed workspace context.\n")
+    await expect(readFile(resolve(dirname(vercelServer), vercelWorkspacePath!, "context.md"), "utf8"))
+      .resolves.toBe("Deployed workspace context.\n")
+    expect(await readFile(vercelServer, "utf8")).toContain("Repository host context loaded through Vite raw semantics.")
+    expect(await readFile(vercelServer, "utf8")).toContain("bundled Markdown template")
+  }, buildOutputTestTimeout)
+
+  it("does not emit Cloudflare workflow artifacts for Vercel provider overrides", async () => {
+    const rootDir = await createPlaygroundCopy("vitehub-workflow-vercel-override-")
+    await rm(join(rootDir, "server", "agents"), { recursive: true, force: true })
+    const viteConfig = join(rootDir, "vite.config.ts")
+    await writeFile(viteConfig, (await readFile(viteConfig, "utf8"))
+      .replace("const baseConfig = {", `const baseConfig = {\n    resolve: { alias: { "@": resolve(import.meta.dirname, ".") } },`)
+      .replace(`      plugins: [${playgroundWorkflowPlugin()}],`, `      plugins: [{ name: "email-definition-alias", config: () => ({ resolve: { alias: { "#vitehub/email/definition": resolve(import.meta.dirname, "server/email.ts") } } }) }, ${playgroundWorkflowPlugin()}, { name: "nitro:main", config() {} }],`)
+      .replaceAll(playgroundWorkflowPlugin(), playgroundWorkflowPlugin('{ driver: "vercel" }')))
+    const generatedWorkflow = join(rootDir, "server", "workflows", "monthly-recap.ts")
+    await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
+    await writeFile(join(rootDir, "server", "email.ts"), [
+      'export const outboxRuntimeId = "disabled"',
+      'export const emailPreview = undefined',
+      'export const renderEmailTemplate = undefined',
+      'export default { driver: () => ({ send: async () => ({}) }) }',
+    ].join("\n"))
+    await rm(join(rootDir, "server", "workflows", "welcome"), { force: true, recursive: true })
+    await writeFile(join(rootDir, "server", "workflows", "welcome.ts"), "export default defineWorkflow({ run: async (_event, step) => await step.do('greet', async () => 'hello') })\n")
+    await writeFile(generatedWorkflow, "import { email } from '@vite-hub/email'\nexport default defineWorkflow({ run: async (event, step) => await step.do('send', async () => { await email.send(event.payload); return event.payload }) })\n")
+    const buildVercel = async () => await execFileAsync(process.execPath, ["--input-type=module", "-e", `import { build } from ${JSON.stringify(import.meta.resolve("vite"))}; await build()`], {
+      cwd: rootDir,
+      env: childBuildEnv({ VITEHUB_HOST: "vercel", VITEHUB_VITE_MODE: "workflow" }),
+    })
+    await buildVercel()
+
+    expect(existsSync(join(rootDir, "dist", "vite"))).toBe(false)
+    expect(existsSync(join(rootDir, ".vercel", "output", "config.json"))).toBe(true)
+    const nativeFileName = (name: string) => `${nativeHash(name)}.ts`
+    await expect(readdir(join(rootDir, ".vitehub", "workflow", "vercel-native")).then(files => files.sort()))
+      .resolves.toEqual([nativeFileName("monthly-recap"), nativeFileName("welcome")].sort())
+    const generatedNativeFile = join(rootDir, ".vitehub", "workflow", "vercel-native", nativeFileName("monthly-recap"))
+    const generatedNative = await readFile(generatedNativeFile, "utf8")
+    expect(generatedNative).toContain('"use workflow"')
+    expect(generatedNative).toContain('"use step"')
+    expect(generatedNative).not.toContain("vitehub.email.definition")
+    const registry = await readFile(join(rootDir, ".vitehub", "workflow", "registry.mjs"), "utf8")
+    const nativeExport = `${getCloudflareWorkflowClassName("monthly-recap")}Native`
+    expect(registry).toContain(`workflow//./.vitehub/workflow/vercel-native/${nativeHash("monthly-recap")}//${nativeExport}`)
+    expect(existsSync(join(rootDir, ".vercel", "output", "functions", "__workflow.func"))).toBe(false)
+    const startupPlugin = await readFile(join(rootDir, ".vitehub", "nitro", "workflow", "build-plugin.mjs"), "utf8")
+    expect(startupPlugin).toContain("setWorkflowRuntimeRegistry(registry)")
+    expect(startupPlugin).toContain("setVercelWorkflowRuntimeModules(workflowApi, workflowRuntime)")
+    expect(existsSync(join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow", "v1", "flow.func", "index.mjs"))).toBe(true)
+    const combinedFlow = await readFile(join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow", "v1", "flow.func", "index.mjs"), "utf8")
+    expect(combinedFlow).toContain("//ViteHubWelcome")
+    expect(combinedFlow).toMatch(/globalThis\[(?:\/\*.*?\*\/\s*)?Symbol\.for\(["']vitehub\.email\.definition["']\)\]\s*=/)
+    expect(existsSync(join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow", "v1", "webhook", "[token].func", "index.mjs"))).toBe(true)
+    expect(await readFile(join(rootDir, ".vercel", "output", "config.json"), "utf8")).toContain("/.well-known/workflow/v1/webhook/")
+
+    await rm(generatedWorkflow)
+    await buildVercel()
+    await expect(readdir(join(rootDir, ".vitehub", "workflow", "vercel-native"))).resolves.toEqual([nativeFileName("welcome")])
+    expect(existsSync(generatedNativeFile)).toBe(false)
+    await expect(readFile(join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow", "v1", "flow.func", "index.mjs"), "utf8"))
+      .resolves.toMatch(/globalThis\[(?:\/\*.*?\*\/\s*)?Symbol\.for\(["']vitehub\.email\.definition["']\)\]\s*=/)
+    const rebuiltConfig: unknown = JSON.parse(await readFile(join(rootDir, ".vercel", "output", "config.json"), "utf8"))
+    if (!isRuntimeRecord(rebuiltConfig) || !Array.isArray(rebuiltConfig.routes)) throw new TypeError("Expected rebuilt Vercel routes.")
+    const rebuiltRoutes = rebuiltConfig.routes
+    const workflowRoutes = rebuiltRoutes.filter(route => JSON.stringify(route).includes("/.well-known/workflow/v1/"))
+    expect(workflowRoutes).toEqual([...new Set(workflowRoutes.map(route => JSON.stringify(route)))].map(route => JSON.parse(route)))
+
+  }, buildOutputTestTimeout * 2)
+
+  it("does not emit provider deployment artifacts for OpenWorkflow provider overrides", async () => {
+    const rootDir = await createPlaygroundCopy("vitehub-workflow-openworkflow-override-")
+    const viteConfig = join(rootDir, "vite.config.ts")
+    await writeFile(
+      viteConfig,
+      (await readFile(viteConfig, "utf8")).replaceAll(
+        playgroundWorkflowPlugin(),
+        playgroundWorkflowPlugin('{ driver: "openworkflow", postgres: { url: "postgres://example" } }'),
+      ),
+    )
+
+    await execFileAsync(vp, ["build"], {
+      cwd: rootDir,
+      env: childBuildEnv({ VITEHUB_VITE_MODE: "workflow" }),
+    })
+
+    expect(existsSync(join(rootDir, ".vercel"))).toBe(false)
+    expect(existsSync(join(rootDir, "dist", "vite"))).toBe(false)
+  }, buildOutputTestTimeout)
+
+  it("cleans Cloudflare workflow output when switching to OpenWorkflow", async () => {
+    const rootDir = await cloneBuiltDefaultPlayground("vitehub-workflow-cloudflare-to-openworkflow-")
+    const viteConfig = join(rootDir, "vite.config.ts")
+
+    const cloudflareDir = join(rootDir, "dist", "vite")
+    const nitroOutput = join(rootDir, ".vercel", "output", "nitro.json")
+    const wranglerConfig = join(cloudflareDir, "wrangler.json")
+    const wrangler = JSON.parse(await readFile(wranglerConfig, "utf8"))
+    await writeFile(nitroOutput, "{\"preset\":\"vercel\"}\n")
+    await writeFile(join(cloudflareDir, "sibling-output.mjs"), "export default {}\n")
+    await writeFile(wranglerConfig, `${JSON.stringify({ ...wrangler, vars: { USER_OWNED: "true" } }, null, 2)}\n`)
+    await writeFile(
+      viteConfig,
+      (await readFile(viteConfig, "utf8")).replaceAll(
+        playgroundWorkflowPlugin(),
+        playgroundWorkflowPlugin('{ driver: "openworkflow", postgres: { url: "postgres://example" } }'),
+      ),
+    )
+
+    await execFileAsync(vp, ["build"], {
+      cwd: rootDir,
+      timeout: buildOutputTestTimeout,
+      env: childBuildEnv({ VITEHUB_VITE_MODE: "workflow" }),
+    })
+
+    expect(existsSync(join(cloudflareDir, "index.js"))).toBe(false)
+    expect(existsSync(join(cloudflareDir, "worker.mjs"))).toBe(false)
+    await expect(readFile(join(cloudflareDir, "sibling-output.mjs"), "utf8")).resolves.toBe("export default {}\n")
+    await expect(readFile(nitroOutput, "utf8")).resolves.toBe("{\"preset\":\"vercel\"}\n")
+    await expect(readFile(wranglerConfig, "utf8").then(JSON.parse)).resolves.toEqual({
+      vars: { USER_OWNED: "true" },
+    })
+  }, buildOutputTestTimeout * 2)
+
+  it("preserves sibling Cloudflare output when switching to OpenWorkflow", async () => {
+    const rootDir = await cloneBuiltDefaultPlayground("vitehub-workflow-cloudflare-sibling-")
+    const viteConfig = join(rootDir, "vite.config.ts")
+
+    const cloudflareDir = join(rootDir, "dist", "vite")
+    const wranglerConfig = join(cloudflareDir, "wrangler.json")
+    const wrangler = JSON.parse(await readFile(wranglerConfig, "utf8"))
+    await writeFile(join(cloudflareDir, "index.js"), "export default { fetch() {} }\n")
+    await writeFile(wranglerConfig, `${JSON.stringify({ ...wrangler, r2_buckets: [{ binding: "ASSETS", bucket_name: "assets" }] }, null, 2)}\n`)
+    await writeFile(
+      viteConfig,
+      (await readFile(viteConfig, "utf8")).replaceAll(
+        playgroundWorkflowPlugin(),
+        playgroundWorkflowPlugin('{ driver: "openworkflow", postgres: { url: "postgres://example" } }'),
+      ),
+    )
+
+    await execFileAsync(vp, ["build"], {
+      cwd: rootDir,
+      timeout: buildOutputTestTimeout,
+      env: childBuildEnv({ VITEHUB_VITE_MODE: "workflow" }),
+    })
+
+    expect(existsSync(join(cloudflareDir, "worker.mjs"))).toBe(false)
+    await expect(readFile(join(cloudflareDir, "index.js"), "utf8")).resolves.toBe("export default { fetch() {} }\n")
+    await expect(readFile(wranglerConfig, "utf8").then(JSON.parse)).resolves.toEqual({
+      compatibility_date: "2026-04-20",
+      compatibility_flags: ["nodejs_compat"],
+      main: "index.js",
+      observability: { enabled: true },
+      r2_buckets: [{ binding: "ASSETS", bucket_name: "assets" }],
+    })
+  }, buildOutputTestTimeout * 2)
+})
+
+it("gives a Schedule function the Vercel Workflow IDs of the flow function on every build", { timeout: buildOutputTestTimeout * 3 }, async () => {
+  const rootDir = join(await createWorkspaceTempDir("vitehub-workflow-schedule-ids-"), "app")
+  await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
+  await mkdir(join(rootDir, "src"), { recursive: true })
+  await linkNodeModules(resolvePlaygroundNodeModules(), join(rootDir, "node_modules"))
+  await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "schedule-workflow-ids", private: true, type: "module" }))
+  await writeFile(join(rootDir, "vite.config.ts"), [
+    `import { defineConfig } from "vite"`,
+    `import { hubSchedule } from "@vite-hub/schedule/vite"`,
+    `import { hubWorkflow } from "@vite-hub/workflow/vite"`,
+    "",
+    `export default defineConfig({`,
+    `  appType: "custom",`,
+    `  build: { outDir: "dist/client", ssr: true, rolldownOptions: { input: "src/server.ts" } },`,
+    `  resolve: { alias: { "@app": new URL("./src", import.meta.url).pathname } },`,
+    `  plugins: [hubWorkflow({ driver: "vercel" }), hubSchedule()],`,
+    `})`,
+    "",
+  ].join("\n"))
+  await writeFile(join(rootDir, "src", "server.ts"), `export default { fetch: () => new Response("ok") }\n`)
+  await writeFile(join(rootDir, "src", "message.ts"), `export const message = "hello from a Vite alias"\n`)
+  await writeFile(join(rootDir, "server", "workflows", "report.ts"), `import { defineWorkflow } from "@vite-hub/workflow"
+import { message } from "@app/message"
+export default defineWorkflow({ run: async (_event, step) => await step.do("render", async () => message) })
+`)
+  await writeFile(join(rootDir, "src", "nightly.schedule.ts"), `import { defineSchedule } from "@vite-hub/schedule"\nimport { useWorkflow } from "@vite-hub/workflow"\n\nexport default defineSchedule({\n  cron: "0 3 * * *",\n  run: async () => {\n    const [error] = await useWorkflow("report").start("Ava")\n    if (error) throw error\n  },\n})\n`)
+
+  const ids = (text: string) => [...new Set(text.match(/(?:workflow|step)\/\/\.\/\.vitehub\/workflow\/vercel-native\/[^"]+?\/\/\w+/g))].sort()
+  const build = async () => {
+    await execFileAsync(process.execPath, ["--input-type=module", "-e", `import { build } from ${JSON.stringify(import.meta.resolve("vite"))}; await build()`], {
+      cwd: rootDir,
+      env: childBuildEnv({ VITEHUB_HOST: "vercel" }),
+    })
+    const functions = join(rootDir, ".vercel", "output", "functions")
+    const manifest = await readFile(join(functions, ".well-known", "workflow", "v1", "manifest.json"), "utf8")
+    const scheduleFile = join(functions, "api", "vitehub", "schedules", "vercel", "nightly.func", "index.mjs")
+    const flowFile = join(functions, ".well-known", "workflow", "v1", "flow.func", "index.mjs")
+    const schedule = await readFile(scheduleFile, "utf8")
+    return { flowFile, flowIds: ids(manifest), manifest, schedule, scheduleFile, scheduleIds: ids(schedule) }
+  }
+
+  const first = await build()
+  const second = await build()
+  expect(first.flowIds).toHaveLength(2)
+  expect(second.flowIds).toEqual(first.flowIds)
+  const generatedId = `workflow//./.vitehub/workflow/vercel-native/${nativeHash("report")}//${getCloudflareWorkflowClassName("report")}Native`
+  for (const { manifest, schedule, scheduleIds } of [first, second]) {
+    expect(scheduleIds).toContain(generatedId)
+    expect(first.flowIds).toEqual(expect.arrayContaining(scheduleIds))
+    expect(manifest).toContain(generatedId)
+    expect(schedule).not.toContain("schedule-generations")
+  }
+  vi.stubEnv("CRON_SECRET", "schedule-test-secret")
+  vi.stubEnv("WORKFLOW_TARGET_WORLD", "local")
+  vi.stubEnv("WORKFLOW_LOCAL_DATA_DIR", join(rootDir, "workflow-data"))
+  const world = await createWorld()
+  setWorld(world)
+  try {
+    const flow = await import(pathToFileURL(second.flowFile).href)
+    world.registerHandler?.("__wkf_workflow_", flow.POST)
+    await world.start?.()
+    const { default: runSchedule } = await import(pathToFileURL(second.scheduleFile).href)
+    const response = { statusCode: 0, end: vi.fn() }
+    await runSchedule({ headers: { authorization: "Bearer schedule-test-secret" } }, response)
+    expect(response.statusCode).toBe(204)
+    const { data: [run] } = await world.runs.list({ resolveData: "none" })
+    expect(run).toMatchObject({ workflowName: generatedId })
+    await expect(getRun(run!.runId).returnValue).resolves.toBe("hello from a Vite alias")
+  }
+  finally {
+    setWorld(undefined)
+    await world.close?.()
+    vi.unstubAllEnvs()
+  }
+})
 
 it("attaches startup Skills before deriving the generated Agent Workflow workspace", async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-startup-skills-")
@@ -827,82 +1319,6 @@ it("keeps Vercel Workflow and step IDs stable across staged builds", { timeout: 
   expect(second.server).toContain(durableWorkflowId)
 })
 
-it("gives a Schedule function the Vercel Workflow IDs of the flow function on every build", { timeout: buildOutputTestTimeout * 3 }, async () => {
-  const rootDir = join(await createWorkspaceTempDir("vitehub-workflow-schedule-ids-"), "app")
-  await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
-  await mkdir(join(rootDir, "src"), { recursive: true })
-  await linkNodeModules(resolvePlaygroundNodeModules(), join(rootDir, "node_modules"))
-  await writeFile(join(rootDir, "package.json"), JSON.stringify({ name: "schedule-workflow-ids", private: true, type: "module" }))
-  await writeFile(join(rootDir, "vite.config.ts"), [
-    `import { defineConfig } from "vite"`,
-    `import { hubSchedule } from "@vite-hub/schedule/vite"`,
-    `import { hubWorkflow } from "@vite-hub/workflow/vite"`,
-    "",
-    `export default defineConfig({`,
-    `  appType: "custom",`,
-    `  build: { outDir: "dist/client", ssr: true, rolldownOptions: { input: "src/server.ts" } },`,
-    `  resolve: { alias: { "@app": new URL("./src", import.meta.url).pathname } },`,
-    `  plugins: [hubWorkflow({ driver: "vercel" }), hubSchedule()],`,
-    `})`,
-    "",
-  ].join("\n"))
-  await writeFile(join(rootDir, "src", "server.ts"), `export default { fetch: () => new Response("ok") }\n`)
-  await writeFile(join(rootDir, "src", "message.ts"), `export const message = "hello from a Vite alias"\n`)
-  await writeFile(join(rootDir, "server", "workflows", "report.ts"), `import { defineWorkflow } from "@vite-hub/workflow"
-import { message } from "@app/message"
-export default defineWorkflow({ run: async (_event, step) => await step.do("render", async () => message) })
-`)
-  await writeFile(join(rootDir, "src", "nightly.schedule.ts"), `import { defineSchedule } from "@vite-hub/schedule"\nimport { useWorkflow } from "@vite-hub/workflow"\n\nexport default defineSchedule({\n  cron: "0 3 * * *",\n  run: async () => {\n    const [error] = await useWorkflow("report").start("Ava")\n    if (error) throw error\n  },\n})\n`)
-
-  const ids = (text: string) => [...new Set(text.match(/(?:workflow|step)\/\/\.\/\.vitehub\/workflow\/vercel-native\/[^"]+?\/\/\w+/g))].sort()
-  const build = async () => {
-    await execFileAsync(process.execPath, ["--input-type=module", "-e", `import { build } from ${JSON.stringify(import.meta.resolve("vite"))}; await build()`], {
-      cwd: rootDir,
-      env: { ...process.env, VITEHUB_HOST: "vercel" },
-    })
-    const functions = join(rootDir, ".vercel", "output", "functions")
-    const manifest = await readFile(join(functions, ".well-known", "workflow", "v1", "manifest.json"), "utf8")
-    const scheduleFile = join(functions, "api", "vitehub", "schedules", "vercel", "nightly.func", "index.mjs")
-    const flowFile = join(functions, ".well-known", "workflow", "v1", "flow.func", "index.mjs")
-    const schedule = await readFile(scheduleFile, "utf8")
-    return { flowFile, flowIds: ids(manifest), manifest, schedule, scheduleFile, scheduleIds: ids(schedule) }
-  }
-
-  const first = await build()
-  const second = await build()
-  expect(first.flowIds).toHaveLength(2)
-  expect(second.flowIds).toEqual(first.flowIds)
-  const generatedId = `workflow//./.vitehub/workflow/vercel-native/${nativeHash("report")}//${getCloudflareWorkflowClassName("report")}Native`
-  for (const { manifest, schedule, scheduleIds } of [first, second]) {
-    expect(scheduleIds).toContain(generatedId)
-    expect(first.flowIds).toEqual(expect.arrayContaining(scheduleIds))
-    expect(manifest).toContain(generatedId)
-    expect(schedule).not.toContain("schedule-generations")
-  }
-  vi.stubEnv("CRON_SECRET", "schedule-test-secret")
-  vi.stubEnv("WORKFLOW_TARGET_WORLD", "local")
-  vi.stubEnv("WORKFLOW_LOCAL_DATA_DIR", join(rootDir, "workflow-data"))
-  const world = await createWorld()
-  setWorld(world)
-  try {
-    const flow = await import(pathToFileURL(second.flowFile).href)
-    world.registerHandler?.("__wkf_workflow_", flow.POST)
-    await world.start?.()
-    const { default: runSchedule } = await import(pathToFileURL(second.scheduleFile).href)
-    const response = { statusCode: 0, end: vi.fn() }
-    await runSchedule({ headers: { authorization: "Bearer schedule-test-secret" } }, response)
-    expect(response.statusCode).toBe(204)
-    const { data: [run] } = await world.runs.list({ resolveData: "none" })
-    expect(run).toMatchObject({ workflowName: generatedId })
-    await expect(getRun(run!.runId).returnValue).resolves.toBe("hello from a Vite alias")
-  }
-  finally {
-    setWorld(undefined)
-    await world.close?.()
-    vi.unstubAllEnvs()
-  }
-})
-
 it("restores prior owned native output when Email installation fails", { timeout: buildOutputTestTimeout }, async () => {
   const rootDir = await createWorkspaceTempDir("vitehub-workflow-email-rollback-")
   const workflowDir = join(rootDir, "server", "workflows")
@@ -1373,7 +1789,7 @@ function resolvePlaygroundNodeModules() {
   return existsSync(nodeModules) ? nodeModules : resolve(playgroundDir, "../../node_modules")
 }
 
-async function createWorkspaceTempDir(prefix: string) {
+async function createWorkspaceTempDir(prefix: string, track = true) {
   const baseDir = join(playgroundDir, ".vitest-tmp")
   const workspacePackagesDir = resolve(playgroundDir, "../../packages")
   await mkdir(baseDir, { recursive: true })
@@ -1381,7 +1797,7 @@ async function createWorkspaceTempDir(prefix: string) {
     await symlink(workspacePackagesDir, join(baseDir, "packages"), "dir")
   }
   const rootDir = await mkdtemp(join(baseDir, prefix))
-  tempDirs.push(rootDir)
+  if (track) tempDirs.push(rootDir)
   await writeFile(join(rootDir, "pnpm-workspace.yaml"), "packages: []\n")
   return rootDir
 }
@@ -1411,8 +1827,7 @@ async function linkNodeModuleEntry(source: string, target: string) {
   await symlink(resolved, target, info.isDirectory() ? "dir" : "file")
 }
 
-async function createPlaygroundCopy(prefix: string) {
-  const workspaceDir = await createWorkspaceTempDir(prefix)
+async function populatePlaygroundCopy(workspaceDir: string) {
   const rootDir = join(workspaceDir, "vite")
   const nodeModules = resolvePlaygroundNodeModules()
 
@@ -1428,397 +1843,21 @@ async function createPlaygroundCopy(prefix: string) {
   return rootDir
 }
 
+async function createPlaygroundCopy(prefix: string) {
+  const workspaceDir = await createWorkspaceTempDir(prefix)
+  return await populatePlaygroundCopy(workspaceDir)
+}
+
 afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 }, buildOutputTestTimeout)
+
+afterAll(async () => {
+  await stop()
+})
 
 async function listOutputEntries(dir: string): Promise<string[]> {
   if (!existsSync(dir)) return []
   const entries = await readdir(dir, { recursive: true, withFileTypes: true })
   return entries.map(entry => relative(dir, join(entry.parentPath, entry.name)))
 }
-
-describe("Vite workflow provider outputs", () => {
-  beforeAll(async () => {
-    await execFileAsync(vp, ["run", "--cache", "-t", "vite-hub#build"], { cwd: resolve(playgroundDir, "../.."), maxBuffer: 16 * 1024 * 1024 })
-  }, 240_000)
-
-  it("copies only the files the Workflow runtime needs into deployment outputs", async () => {
-    const rootDir = await createPlaygroundCopy("vitehub-workflow-output-files-")
-    const workspaceDir = dirname(rootDir)
-    const agentDir = join(rootDir, "server", "agents", "reviewer")
-    await mkdir(join(agentDir, "workspace"), { recursive: true })
-    await mkdir(join(rootDir, "notes"), { recursive: true })
-    await writeFile(join(agentDir, "agent.ts"), `import { agentWorkflow, defineAgent } from "@vite-hub/agent"\nexport default defineAgent({ runtime: agentWorkflow() })\n`)
-    await writeFile(join(rootDir, "server", "agents", "docs-reader.ts"), [
-      `import { agentWorkflow, defineAgent } from "@vite-hub/agent"`,
-      `import { glob } from "@vite-hub/source"`,
-      `export default defineAgent({ runtime: agentWorkflow(), workspace: { sources: { docs: glob({ cwd: "docs", include: "**/*.md" }) } } })`,
-      "",
-    ].join("\n"))
-    await mkdir(join(rootDir, "docs"), { recursive: true })
-    await writeFile(join(rootDir, "docs", "guide.md"), "Deployed guide.\n")
-    await writeFile(join(rootDir, "docs", "draft.txt"), "not a Source file\n")
-    await writeFile(join(agentDir, "workspace", "context.md"), "Deployed workspace context.\n")
-    await writeFile(join(agentDir, "workspace", ".env"), "WORKSPACE_SECRET=fake-test-value\n")
-    for (const dir of [rootDir, workspaceDir]) {
-      await writeFile(join(dir, ".env"), "APP_SECRET=fake-test-value\n")
-      await writeFile(join(dir, ".env.local"), "VERCEL_OIDC_TOKEN=fake-test-value\n")
-    }
-    await writeFile(join(rootDir, "notes", "private.txt"), "not part of the app\n")
-    await writeFile(join(rootDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n")
-
-    await execFileAsync(vp, ["build"], {
-      cwd: rootDir,
-      env: { ...process.env, VITEHUB_VITE_MODE: "workflow" },
-    })
-
-    const outputs = [join(rootDir, ".vercel", "output", "functions"), createDefaultCloudflareOutputRoot(rootDir)]
-    const entries = (await Promise.all(outputs.map(listOutputEntries))).flat()
-    expect(entries.some(entry => entry.includes(join(".vitehub", "workflow", "sources")))).toBe(true)
-    expect(entries.filter(entry => basename(entry).startsWith(".env"))).toEqual([])
-    expect(entries.filter(entry => /(?:^|[\\/])(?:notes|node_modules|pnpm-lock\.yaml|\.vercel|\.vitest-tmp)(?:[\\/]|$)/.test(entry.split(join(".vitehub", "workflow", "sources"))[1] ?? ""))).toEqual([])
-    for (const output of [join(rootDir, ".vercel", "output", "functions", "__server.func"), createDefaultCloudflareOutputRoot(rootDir)]) {
-      const sources = join(output, ".vitehub", "workflow", "sources")
-      const contexts = (await listOutputEntries(sources)).filter(entry => entry.endsWith(join("reviewer", "workspace", "context.md")))
-      expect(contexts).toHaveLength(1)
-      await expect(readFile(join(sources, contexts[0]!), "utf8")).resolves.toBe("Deployed workspace context.\n")
-      const docs = (await listOutputEntries(sources)).filter(entry => entry.includes(join("agent-sources", "server", "agents", "docs-reader")))
-      expect(docs.filter(entry => entry.endsWith(join("docs", "guide.md")))).toHaveLength(1)
-      expect(docs.filter(entry => entry.endsWith("draft.txt"))).toEqual([])
-    }
-  }, buildOutputTestTimeout * 2)
-
-  it("builds the playground and emits cloudflare and vercel workflow outputs", async () => {
-    const rootDir = await createPlaygroundCopy("vitehub-workflow-vite-playground-")
-    const agentDir = join(rootDir, "server", "agents", "nuxt")
-    const boxedAgentDir = join(rootDir, "server", "agents", "boxed")
-    const inlineAgentDir = join(rootDir, "server", "agents", "inline")
-    const optionalDevtoolsFixture = join(rootDir, "node_modules", "optional-vite-devtools-fixture")
-    const flatAgent = join(rootDir, "server", "agents", "flat.ts")
-    await mkdir(agentDir, { recursive: true })
-    await mkdir(boxedAgentDir, { recursive: true })
-    await mkdir(join(agentDir, "workspace"), { recursive: true })
-    await mkdir(join(agentDir, "skills", "review"), { recursive: true })
-    await mkdir(join(rootDir, "server", "agents", "skills", "shared"), { recursive: true })
-    await mkdir(join(rootDir, "server", "agents", "workspace"), { recursive: true })
-    await mkdir(inlineAgentDir, { recursive: true })
-    await mkdir(optionalDevtoolsFixture, { recursive: true })
-    await writeFile(join(optionalDevtoolsFixture, "package.json"), JSON.stringify({ main: "index.js", name: "optional-vite-devtools-fixture", type: "module" }))
-    await writeFile(join(optionalDevtoolsFixture, "index.js"), `export const optionalDevtools = import("@vitejs/devtools-vite")\n`)
-    await writeFile(join(agentDir, "repository-host-context.md"), "Repository host context loaded through Vite raw semantics.\n")
-    await writeFile(join(agentDir, "workspace", "context.md"), "Deployed workspace context.\n")
-    await writeFile(join(agentDir, "review.template.md"), "Review {{ data.repository }} through a bundled Markdown template.\n")
-    await writeFile(join(agentDir, "agent.ts"), [
-      `import { defineAgent } from "@vite-hub/agent"`,
-      `import repositoryHostContext from "./repository-host-context.md?raw"`,
-      `import renderReview from "./review.template.md"`,
-      `import { optionalDevtools } from "optional-vite-devtools-fixture"`,
-      "",
-      "export default defineAgent({",
-      "  workspace: {},",
-      `  run: async () => [repositoryHostContext, await renderReview({ repository: "ViteHub" }), optionalDevtools].join("\\n"),`,
-      "})",
-      "",
-    ].join("\n"))
-    await writeFile(join(agentDir, "instructions.md"), "Keep answers concise.\n@./shared.md\n`@./inline-example.md`\n```md\n@./fenced-example.md\n```\n    @./indented-example.md\n")
-    await writeFile(join(agentDir, "shared.md"), "Use shared policy.\n")
-    await writeFile(join(agentDir, "skills", "review", "SKILL.md"), "# Review skill\n")
-    await writeFile(join(boxedAgentDir, "agent.ts"), [
-      `import { defineAgent } from "@vite-hub/agent"`,
-      "",
-      "export default defineAgent({",
-      `  driver: { run: () => "fixture" },`,
-      "})",
-      "",
-    ].join("\n"))
-    await writeFile(join(rootDir, "server", "agents", "skills", "shared", "SKILL.md"), "# Shared directory must not leak\n")
-    await writeFile(flatAgent, `export default defineAgent({ workspace: {}, run: () => "flat agent" })\n`)
-    await writeFile(join(rootDir, "server", "agents", "instructions.md"), "Use flat Agent instructions.\n")
-    await writeFile(join(inlineAgentDir, "agent.ts"), [
-      `import { defineAgent } from "@vite-hub/agent"`,
-      "",
-      "export default defineAgent({",
-      `  runtime: false,`,
-      `  run: () => "inline agent",`,
-      "})",
-      "",
-    ].join("\n"))
-
-    await execFileAsync(vp, ["build"], {
-      cwd: rootDir,
-      env: { ...process.env, VITEHUB_VITE_MODE: "workflow" },
-    })
-
-    const cloudflareWorker = join(rootDir, "dist", "vite", "index.js")
-    const cloudflareWorkerBundle = join(rootDir, "dist", "vite", "worker.mjs")
-    const cloudflareConfig = join(rootDir, "dist", "vite", "wrangler.json")
-    const vercelConfig = join(rootDir, ".vercel", "output", "config.json")
-    const vercelServer = join(rootDir, ".vercel", "output", "functions", "__server.func", "index.mjs")
-    const wrangler = JSON.parse(await readFile(cloudflareConfig, "utf8"))
-    const className = getCloudflareWorkflowClassName("welcome")
-    const agentClassName = getCloudflareWorkflowClassName("nuxt")
-    const agentRecoveryName = "vitehub-agent-invocation-recovery-nuxt"
-    const agentRecoveryClassName = getCloudflareWorkflowClassName(agentRecoveryName)
-    const boxedAgentClassName = getCloudflareWorkflowClassName("boxed")
-    const cliDevAgentClassName = getCloudflareWorkflowClassName("cli-dev")
-    const flatAgentClassName = getCloudflareWorkflowClassName("flat")
-
-    expect(existsSync(cloudflareWorker)).toBe(true)
-    expect(existsSync(cloudflareWorkerBundle)).toBe(true)
-    expect(wrangler.workflows).toContainEqual({
-      binding: "WORKFLOW_77656C636F6D65",
-      class_name: className,
-      name: "workflow--77656c636f6d65",
-    })
-    expect(wrangler.workflows).toContainEqual({
-      binding: getCloudflareWorkflowBindingName("boxed"),
-      class_name: boxedAgentClassName,
-      name: getCloudflareWorkflowName("boxed"),
-    })
-    expect(wrangler.workflows).toContainEqual({
-      binding: getCloudflareWorkflowBindingName("nuxt"),
-      class_name: agentClassName,
-      name: getCloudflareWorkflowName("nuxt"),
-    })
-    expect(wrangler.workflows).toContainEqual({
-      binding: getCloudflareWorkflowBindingName(agentRecoveryName),
-      class_name: agentRecoveryClassName,
-      name: getCloudflareWorkflowName(agentRecoveryName),
-    })
-    expect(wrangler.workflows).toContainEqual({
-      binding: getCloudflareWorkflowBindingName("cli-dev"),
-      class_name: cliDevAgentClassName,
-      name: getCloudflareWorkflowName("cli-dev"),
-    })
-    expect(wrangler.workflows).toContainEqual({
-      binding: getCloudflareWorkflowBindingName("flat"),
-      class_name: flatAgentClassName,
-      name: getCloudflareWorkflowName("flat"),
-    })
-    expect(wrangler.workflows).toHaveLength(9)
-    const cloudflareWorkerContents = await readFile(cloudflareWorker, "utf8")
-    expect(cloudflareWorkerContents).toContain("waitUntil as viteHubWaitUntil")
-    expect(cloudflareWorkerContents).toContain(`export class ${className} extends WorkflowEntrypoint`)
-    expect(cloudflareWorkerContents).toContain(`export class ${agentClassName} extends WorkflowEntrypoint`)
-    expect(cloudflareWorkerContents).toContain(`export class ${agentRecoveryClassName} extends WorkflowEntrypoint`)
-    expect(cloudflareWorkerContents).toContain(`export class ${boxedAgentClassName} extends WorkflowEntrypoint`)
-    expect(cloudflareWorkerContents).toContain(`export class ${cliDevAgentClassName} extends WorkflowEntrypoint`)
-    expect(cloudflareWorkerContents).toContain(`export class ${flatAgentClassName} extends WorkflowEntrypoint`)
-    expect(cloudflareWorkerContents).toContain('runViteHubWorkflowDefinition("welcome"')
-    expect(cloudflareWorkerContents).toContain('runViteHubWorkflowDefinition("nuxt"')
-    expect(cloudflareWorkerContents).toContain(`runViteHubWorkflowDefinition(${JSON.stringify(agentRecoveryName)}`)
-    expect(cloudflareWorkerContents).not.toContain('runViteHubWorkflowDefinition("inline"')
-    const cloudflareWorkerBundleContents = await readFile(cloudflareWorkerBundle, "utf8")
-    expect(cloudflareWorkerBundleContents).toContain("runViteHubWorkflowDefinition")
-    expect(cloudflareWorkerBundleContents).toContain("/api/workflows/welcome")
-    expect(cloudflareWorkerBundleContents).not.toContain("/api/queues/welcome")
-    expect(cloudflareWorkerBundleContents).toContain("NonRetryableError")
-    expect(cloudflareWorkerBundleContents).toContain("cloudflare:workflows")
-    expect(cloudflareWorkerBundleContents).toContain("Repository host context loaded through Vite raw semantics.")
-    expect(cloudflareWorkerBundleContents).toContain("bundled Markdown template")
-    expect(cloudflareWorkerBundleContents).toContain("./.vitehub/workflow/sources/")
-    expect(cloudflareWorkerBundleContents).not.toMatch(/\b(?:from\s*|import\s*\(\s*)["']@vite-hub\/workspace(?:\/[^"']*)?["']/)
-    const registry = await readFile(join(rootDir, ".vitehub", "workflow", "registry-runtime.mjs"), "utf8")
-    expect(registry).toContain("runAgentWorkflowDefinition")
-    expect(registry).toContain('agentIdentity: event.payload?.agentIdentity || { name: "nuxt" }')
-    expect(registry).toContain(`[${JSON.stringify(agentRecoveryName)}]: Object.assign(async () => {`)
-    expect(registry).toContain("{ internalAgentInvocationRecovery: true })")
-    expect(registry).toContain("workspaceAgentWithSourceRoot")
-    expect(registry).toContain("agentWithColocatedSkills")
-    expect(registry).toContain('agentWithColocatedInstructions("default" in loaded ? loaded.default : loaded, "Use flat Agent instructions.\\n")')
-    expect(registry).toContain("workspaceAgentWithSourceRoot(agentWithColocatedSkills(agentWithColocatedInstructions(")
-    expect(registry).toContain("__vitehubAgentSkill:.agents/skills/review/SKILL.md")
-    expect(registry).toContain("/.vitehub/workflow/sources/")
-    expect(registry).toContain("/server/agents/nuxt/workspace")
-    expect(registry).not.toContain(JSON.stringify(join(agentDir, "workspace")))
-    expect(registry).toContain("Keep answers concise")
-    expect(registry).not.toContain("Use shared policy")
-    expect(registry).toContain("Use flat Agent instructions.")
-    expect(registry).toContain("/server/agents/workspace")
-    expect(registry).not.toContain(JSON.stringify(join(rootDir, "server", "agents", "workspace")))
-    expect(registry).toContain("@./shared.md")
-    expect(registry).toContain("@./inline-example.md")
-    expect(registry).toContain("@./fenced-example.md")
-    expect(registry).toContain("@./indented-example.md")
-    expect(registry).not.toContain("Shared directory must not leak")
-    expect(await readFile(vercelConfig, "utf8")).toContain("\"/__server\"")
-    expect(existsSync(vercelServer)).toBe(true)
-    const vercelServerContents = await readFile(vercelServer, "utf8")
-    expect(vercelServerContents).toContain("./.vitehub/workflow/sources/")
-    const cloudflareWorkspacePath = cloudflareWorkerBundleContents.match(/\.\/\.vitehub\/workflow\/sources\/[^"'\\\n]+\/server\/agents\/nuxt\/workspace/)?.[0]
-    const vercelWorkspacePath = vercelServerContents.match(/\.\/\.vitehub\/workflow\/sources\/[^"'\\\n]+\/server\/agents\/nuxt\/workspace/)?.[0]
-    expect(cloudflareWorkspacePath).toBeDefined()
-    expect(vercelWorkspacePath).toBeDefined()
-    await expect(readFile(resolve(dirname(cloudflareWorkerBundle), cloudflareWorkspacePath!, "context.md"), "utf8"))
-      .resolves.toBe("Deployed workspace context.\n")
-    await expect(readFile(resolve(dirname(vercelServer), vercelWorkspacePath!, "context.md"), "utf8"))
-      .resolves.toBe("Deployed workspace context.\n")
-    expect(await readFile(vercelServer, "utf8")).toContain("Repository host context loaded through Vite raw semantics.")
-    expect(await readFile(vercelServer, "utf8")).toContain("bundled Markdown template")
-  }, buildOutputTestTimeout)
-
-  it("does not emit Cloudflare workflow artifacts for Vercel provider overrides", async () => {
-    const rootDir = await createPlaygroundCopy("vitehub-workflow-vercel-override-")
-    await rm(join(rootDir, "server", "agents"), { recursive: true, force: true })
-    const viteConfig = join(rootDir, "vite.config.ts")
-    await writeFile(viteConfig, (await readFile(viteConfig, "utf8"))
-      .replace("const baseConfig = {", `const baseConfig = {\n    resolve: { alias: { "@": resolve(import.meta.dirname, ".") } },`)
-      .replace(`      plugins: [${playgroundWorkflowPlugin()}],`, `      plugins: [{ name: "email-definition-alias", config: () => ({ resolve: { alias: { "#vitehub/email/definition": resolve(import.meta.dirname, "server/email.ts") } } }) }, ${playgroundWorkflowPlugin()}, { name: "nitro:main", config() {} }],`)
-      .replaceAll(playgroundWorkflowPlugin(), playgroundWorkflowPlugin('{ driver: "vercel" }')))
-    const generatedWorkflow = join(rootDir, "server", "workflows", "monthly-recap.ts")
-    await mkdir(join(rootDir, "server", "workflows"), { recursive: true })
-    await writeFile(join(rootDir, "server", "email.ts"), [
-      'export const outboxRuntimeId = "disabled"',
-      'export const emailPreview = undefined',
-      'export const renderEmailTemplate = undefined',
-      'export default { driver: () => ({ send: async () => ({}) }) }',
-    ].join("\n"))
-    await rm(join(rootDir, "server", "workflows", "welcome"), { force: true, recursive: true })
-    await writeFile(join(rootDir, "server", "workflows", "welcome.ts"), "export default defineWorkflow({ run: async (_event, step) => await step.do('greet', async () => 'hello') })\n")
-    await writeFile(generatedWorkflow, "import { email } from '@vite-hub/email'\nexport default defineWorkflow({ run: async (event, step) => await step.do('send', async () => { await email.send(event.payload); return event.payload }) })\n")
-    const buildVercel = async () => await execFileAsync(process.execPath, ["--input-type=module", "-e", `import { build } from ${JSON.stringify(import.meta.resolve("vite"))}; await build()`], {
-      cwd: rootDir,
-      env: { ...process.env, VITEHUB_HOST: "vercel", VITEHUB_VITE_MODE: "workflow" },
-    })
-    await buildVercel()
-
-    expect(existsSync(join(rootDir, "dist", "vite"))).toBe(false)
-    expect(existsSync(join(rootDir, ".vercel", "output", "config.json"))).toBe(true)
-    const nativeFileName = (name: string) => `${nativeHash(name)}.ts`
-    await expect(readdir(join(rootDir, ".vitehub", "workflow", "vercel-native")).then(files => files.sort()))
-      .resolves.toEqual([nativeFileName("monthly-recap"), nativeFileName("welcome")].sort())
-    const generatedNativeFile = join(rootDir, ".vitehub", "workflow", "vercel-native", nativeFileName("monthly-recap"))
-    const generatedNative = await readFile(generatedNativeFile, "utf8")
-    expect(generatedNative).toContain('"use workflow"')
-    expect(generatedNative).toContain('"use step"')
-    expect(generatedNative).not.toContain("vitehub.email.definition")
-    const registry = await readFile(join(rootDir, ".vitehub", "workflow", "registry.mjs"), "utf8")
-    const nativeExport = `${getCloudflareWorkflowClassName("monthly-recap")}Native`
-    expect(registry).toContain(`workflow//./.vitehub/workflow/vercel-native/${nativeHash("monthly-recap")}//${nativeExport}`)
-    expect(existsSync(join(rootDir, ".vercel", "output", "functions", "__workflow.func"))).toBe(false)
-    const startupPlugin = await readFile(join(rootDir, ".vitehub", "nitro", "workflow", "build-plugin.mjs"), "utf8")
-    expect(startupPlugin).toContain("setWorkflowRuntimeRegistry(registry)")
-    expect(startupPlugin).toContain("setVercelWorkflowRuntimeModules(workflowApi, workflowRuntime)")
-    expect(existsSync(join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow", "v1", "flow.func", "index.mjs"))).toBe(true)
-    const combinedFlow = await readFile(join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow", "v1", "flow.func", "index.mjs"), "utf8")
-    expect(combinedFlow).toContain("//ViteHubWelcome")
-    expect(combinedFlow).toMatch(/globalThis\[(?:\/\*.*?\*\/\s*)?Symbol\.for\(["']vitehub\.email\.definition["']\)\]\s*=/)
-    expect(existsSync(join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow", "v1", "webhook", "[token].func", "index.mjs"))).toBe(true)
-    expect(await readFile(join(rootDir, ".vercel", "output", "config.json"), "utf8")).toContain("/.well-known/workflow/v1/webhook/")
-
-    await rm(generatedWorkflow)
-    await buildVercel()
-    await expect(readdir(join(rootDir, ".vitehub", "workflow", "vercel-native"))).resolves.toEqual([nativeFileName("welcome")])
-    expect(existsSync(generatedNativeFile)).toBe(false)
-    await expect(readFile(join(rootDir, ".vercel", "output", "functions", ".well-known", "workflow", "v1", "flow.func", "index.mjs"), "utf8"))
-      .resolves.toMatch(/globalThis\[(?:\/\*.*?\*\/\s*)?Symbol\.for\(["']vitehub\.email\.definition["']\)\]\s*=/)
-    const rebuiltConfig: unknown = JSON.parse(await readFile(join(rootDir, ".vercel", "output", "config.json"), "utf8"))
-    if (!isRuntimeRecord(rebuiltConfig) || !Array.isArray(rebuiltConfig.routes)) throw new TypeError("Expected rebuilt Vercel routes.")
-    const rebuiltRoutes = rebuiltConfig.routes
-    const workflowRoutes = rebuiltRoutes.filter(route => JSON.stringify(route).includes("/.well-known/workflow/v1/"))
-    expect(workflowRoutes).toEqual([...new Set(workflowRoutes.map(route => JSON.stringify(route)))].map(route => JSON.parse(route)))
-
-  }, buildOutputTestTimeout * 2)
-
-  it("does not emit provider deployment artifacts for OpenWorkflow provider overrides", async () => {
-    const rootDir = await createPlaygroundCopy("vitehub-workflow-openworkflow-override-")
-    const viteConfig = join(rootDir, "vite.config.ts")
-    await writeFile(
-      viteConfig,
-      (await readFile(viteConfig, "utf8")).replaceAll(
-        playgroundWorkflowPlugin(),
-        playgroundWorkflowPlugin('{ driver: "openworkflow", postgres: { url: "postgres://example" } }'),
-      ),
-    )
-
-    await execFileAsync(vp, ["build"], {
-      cwd: rootDir,
-      env: { ...process.env, VITEHUB_VITE_MODE: "workflow" },
-    })
-
-    expect(existsSync(join(rootDir, ".vercel"))).toBe(false)
-    expect(existsSync(join(rootDir, "dist", "vite"))).toBe(false)
-  }, buildOutputTestTimeout)
-
-  it("cleans Cloudflare workflow output when switching to OpenWorkflow", async () => {
-    const rootDir = await createPlaygroundCopy("vitehub-workflow-cloudflare-to-openworkflow-")
-    const viteConfig = join(rootDir, "vite.config.ts")
-
-    await execFileAsync(vp, ["build"], {
-      cwd: rootDir,
-      timeout: buildOutputTestTimeout,
-      env: { ...process.env, VITEHUB_VITE_MODE: "workflow" },
-    })
-
-    const cloudflareDir = join(rootDir, "dist", "vite")
-    const nitroOutput = join(rootDir, ".vercel", "output", "nitro.json")
-    const wranglerConfig = join(cloudflareDir, "wrangler.json")
-    const wrangler = JSON.parse(await readFile(wranglerConfig, "utf8"))
-    await writeFile(nitroOutput, "{\"preset\":\"vercel\"}\n")
-    await writeFile(join(cloudflareDir, "sibling-output.mjs"), "export default {}\n")
-    await writeFile(wranglerConfig, `${JSON.stringify({ ...wrangler, vars: { USER_OWNED: "true" } }, null, 2)}\n`)
-    await writeFile(
-      viteConfig,
-      (await readFile(viteConfig, "utf8")).replaceAll(
-        playgroundWorkflowPlugin(),
-        playgroundWorkflowPlugin('{ driver: "openworkflow", postgres: { url: "postgres://example" } }'),
-      ),
-    )
-
-    await execFileAsync(vp, ["build"], {
-      cwd: rootDir,
-      timeout: buildOutputTestTimeout,
-      env: { ...process.env, VITEHUB_VITE_MODE: "workflow" },
-    })
-
-    expect(existsSync(join(cloudflareDir, "index.js"))).toBe(false)
-    expect(existsSync(join(cloudflareDir, "worker.mjs"))).toBe(false)
-    await expect(readFile(join(cloudflareDir, "sibling-output.mjs"), "utf8")).resolves.toBe("export default {}\n")
-    await expect(readFile(nitroOutput, "utf8")).resolves.toBe("{\"preset\":\"vercel\"}\n")
-    await expect(readFile(wranglerConfig, "utf8").then(JSON.parse)).resolves.toEqual({
-      vars: { USER_OWNED: "true" },
-    })
-  }, buildOutputTestTimeout * 2)
-
-  it("preserves sibling Cloudflare output when switching to OpenWorkflow", async () => {
-    const rootDir = await createPlaygroundCopy("vitehub-workflow-cloudflare-sibling-")
-    const viteConfig = join(rootDir, "vite.config.ts")
-
-    await execFileAsync(vp, ["build"], {
-      cwd: rootDir,
-      timeout: buildOutputTestTimeout,
-      env: { ...process.env, VITEHUB_VITE_MODE: "workflow" },
-    })
-
-    const cloudflareDir = join(rootDir, "dist", "vite")
-    const wranglerConfig = join(cloudflareDir, "wrangler.json")
-    const wrangler = JSON.parse(await readFile(wranglerConfig, "utf8"))
-    await writeFile(join(cloudflareDir, "index.js"), "export default { fetch() {} }\n")
-    await writeFile(wranglerConfig, `${JSON.stringify({ ...wrangler, r2_buckets: [{ binding: "ASSETS", bucket_name: "assets" }] }, null, 2)}\n`)
-    await writeFile(
-      viteConfig,
-      (await readFile(viteConfig, "utf8")).replaceAll(
-        playgroundWorkflowPlugin(),
-        playgroundWorkflowPlugin('{ driver: "openworkflow", postgres: { url: "postgres://example" } }'),
-      ),
-    )
-
-    await execFileAsync(vp, ["build"], {
-      cwd: rootDir,
-      timeout: buildOutputTestTimeout,
-      env: { ...process.env, VITEHUB_VITE_MODE: "workflow" },
-    })
-
-    expect(existsSync(join(cloudflareDir, "worker.mjs"))).toBe(false)
-    await expect(readFile(join(cloudflareDir, "index.js"), "utf8")).resolves.toBe("export default { fetch() {} }\n")
-    await expect(readFile(wranglerConfig, "utf8").then(JSON.parse)).resolves.toEqual({
-      compatibility_date: "2026-04-20",
-      compatibility_flags: ["nodejs_compat"],
-      main: "index.js",
-      observability: { enabled: true },
-      r2_buckets: [{ binding: "ASSETS", bucket_name: "assets" }],
-    })
-  }, buildOutputTestTimeout * 2)
-
-})
