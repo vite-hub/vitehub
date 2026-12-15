@@ -1451,6 +1451,8 @@ export class PullRequestInbox {
         }
         s.lease = null; s.leaseUntil = 0; s.lastResult = result.text
         this.recordProgress(s, claim, result.progress)
+        if (s.wait.kind === 'external' && !s.wait.wake && s.wait.retryAt !== undefined && s.progressBudget?.exhausted && s.progressBudget.head === pinnedHead)
+          s.wait.retryAt = Math.max(s.wait.retryAt, (s.progressBudget.exhaustedAt ?? this.clock()) + progressCooldownMs)
         s.status = 'waiting'; s.handled = Math.max(s.handled, claim.generation); s.reasons = s.generation > claim.generation ? s.reasons : []
         s.revision = (s.revision ?? 0) + 1
         await this.put(tx, s)
@@ -1546,11 +1548,20 @@ export class PullRequestInbox {
     return rows.flatMap(row => this.parseRow(row, value => this.cleanSnapshot(parseSnapshot(value))) ?? []).filter(snapshot => snapshot.generation > snapshot.handled || includeExternal && (snapshot.wait?.wake || snapshot.wait?.retryAt !== undefined) || includeIdle && !snapshot.wait?.wake)
   }
   /** Records that the host evaluated a wait's new events and the wait still holds. */
-  async acknowledgeWait(observed: Snapshot, signal?: AbortSignal, mergeBlocker?: string): Promise<boolean> {
+  async acknowledgeWait(observed: Snapshot, signal?: AbortSignal, mergeBlocker?: string, diagnosis?: { retryAt: number; action?: string }): Promise<boolean> {
     return await this.transaction(async tx => {
       const s = await this.getIn(tx, observed.repository, observed.number)
       if (!s?.wait || s.lease || s.status === 'terminal' || s.generation !== observed.generation
         || (s.revision ?? 0) !== (observed.revision ?? 0)) return false
+      if (diagnosis && s.wait.diagnosis) {
+        s.wait.retryAt = diagnosis.retryAt
+        if (diagnosis.action) {
+          s.wait.reasonCode = 'action'
+          s.wait.reason = diagnosis.action
+          s.lastResult = diagnosis.action
+        }
+        s.revision = (s.revision ?? 0) + 1
+      }
       if (mergeBlocker && (s.wait.reason === 'checks' || s.wait.reasonCode?.startsWith('merge'))) {
         s.wait.reasonCode = 'merge'
         s.wait.reason = mergeBlocker
