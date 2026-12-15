@@ -13,12 +13,6 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
-### unjs/unimport
-
-| File | Symbol | Upstream | Remove when |
-| --- | --- | --- | --- |
-| `test/registry-install/install.mjs` | `nuxtFiles` | [unimport](https://github.com/unjs/unimport) | The Nuxt UI registry app builds with the unpinned resolver and resolves `LazyIcon` from `#components`. |
-
 ### Vue Router
 
 | File | Symbol | Upstream | Remove when |
@@ -156,6 +150,12 @@ The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than ever
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/agent/src/vite.ts` | `resolveWorkerPackageAliases` | [pkce-challenge#50](https://github.com/crouchcd/pkce-challenge/pull/50) (merged 2026-07-30) | The lowest supported `@ai-sdk/mcp` depends on `pkce-challenge` 6.0.1 or newer, which has a `workerd` export. `pkce-challenge` 6.0.1 is released, but `@ai-sdk/mcp` 2.0.114 still depends on `^5.0.1`, and ViteHub pins `@ai-sdk/mcp` `2.0.114`. |
+
+### nuxt/nuxt
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `test/registry-install/install.mjs` | `nuxtFiles` (the `unimport` override) | [nuxt#37601](https://github.com/nuxt/nuxt/pull/37601) | The fixture uses a Nuxt build that waits for component registration before it resolves `LazyIcon` with unimport 7.2. |
 
 ### nuxt/ui
 
