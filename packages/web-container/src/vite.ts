@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Plugin } from "vite"
 
+import { createNitroServerKit } from "@vite-hub/internal/nitro-kit"
 import { cloudflareWebContainerHeaders } from "./cloudflare.ts"
 import { webContainerErrorDiagnostics } from "./error-diagnostics.ts"
 import { matchesWebContainerRoute, normalizeWebContainerPath, webContainerHeaders } from "./routes.ts"
@@ -19,6 +21,12 @@ export interface WebContainerOptions {
 interface NitroRouteRule {
   headers?: Record<string, string>
   [key: string]: unknown
+}
+
+const connectRoute = "/webcontainer/connect/:id"
+const connectPolicies = {
+  "Cross-Origin-Opener-Policy": "unsafe-none",
+  "Cross-Origin-Embedder-Policy": "unsafe-none",
 }
 
 /** Checks the routes and returns a copy. Throws a coded error for a missing or relative route. */
@@ -45,19 +53,33 @@ export function webContainerRouteRules(routes: readonly string[], existing: Reco
       rules[pattern] = { ...rule, headers: { ...rule.headers, ...webContainerHeaders } }
     }
   }
+  if (matchesWebContainerRoute(connectRoute, routes)) {
+    const rule = existing[connectRoute]
+    rules[connectRoute] = { ...rule, headers: { ...rule?.headers, ...connectPolicies } }
+  }
   return rules
 }
 
 /**
  * Makes the WebContainer pages cross-origin isolated. `vitehub({ webContainer })` adds it for you. It sets the headers in
  * `vite dev` and `vite preview`, and adds Nitro route rules for the built server and for Nuxt.
+ * The connection page for a preview in a new tab must keep its cross-origin opener, even when `routes` includes `/**`.
  */
 export function webContainerVitePlugin(options: WebContainerOptions): Plugin {
   const routes = resolveWebContainerRoutes(options)
   const staticHeaders = cloudflareWebContainerHeaders(routes, Object.keys(webContainerRouteRules(routes)))
 
-  function setHeaders(request: IncomingMessage, response: ServerResponse, next: () => void) {
+  const connectModule = readFileSync(new URL(import.meta.resolve("@webcontainer/api/connect")), "utf8")
+  const connectPage = `<!doctype html><title>Connect preview</title><body><script type="module">${connectModule}\nsetupConnect()</script>`
+  const connectHeaders = { "Content-Type": "text/html; charset=utf-8", ...connectPolicies }
+
+  function serve(request: IncomingMessage, response: ServerResponse, next: () => void) {
     const pathname = new URL(request.url ?? "/", "http://localhost").pathname
+    if (request.method === "GET" && /^\/webcontainer\/connect\/[^/]+$/.test(pathname)) {
+      response.writeHead(200, connectHeaders)
+      response.end(connectPage)
+      return
+    }
     if (matchesWebContainerRoute(pathname, routes)) {
       for (const [name, value] of Object.entries(webContainerHeaders)) response.setHeader(name, value)
     }
@@ -68,19 +90,25 @@ export function webContainerVitePlugin(options: WebContainerOptions): Plugin {
     name: "@vite-hub/web-container/vite",
     config(config, { command }) {
       // SAFETY: Nitro reads its options from the `nitro` key of the Vite config.
-      const viteConfig = config as typeof config & { nitro?: { modules?: unknown[], routeRules?: Record<string, NitroRouteRule> } }
+      const viteConfig = config as typeof config & { nitro?: { modules?: unknown[], routeRules?: Record<string, NitroRouteRule>, virtual?: Record<string, unknown> } }
       const nitro = (viteConfig.nitro ??= {})
       nitro.routeRules = { ...nitro.routeRules, ...webContainerRouteRules(routes, nitro.routeRules) }
+      const handler = "#vitehub/web-container/connect"
+      const kit = createNitroServerKit(nitro)
+      kit.addHandler({ handler, method: "GET", route: connectRoute })
+      Object.assign(nitro, kit.config)
+      const virtual = (nitro.virtual ??= {})
+      virtual[handler] = `export default () => new Response(${JSON.stringify(connectPage)}, { headers: ${JSON.stringify(connectHeaders)} })`
       if (command === "build") {
         const modules = (nitro.modules ??= [])
         if (!modules.includes(staticHeaders)) modules.push(staticHeaders)
       }
     },
     configureServer(server) {
-      server.middlewares.use(setHeaders)
+      server.middlewares.use(serve)
     },
     configurePreviewServer(server) {
-      server.middlewares.use(setHeaders)
+      server.middlewares.use(serve)
     },
   }
 }
