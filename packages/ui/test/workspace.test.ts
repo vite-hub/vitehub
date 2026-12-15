@@ -294,6 +294,25 @@ describe("WorkspacePreview", () => {
     expect(wrapper.get("iframe").element).not.toBe(frame.element);
   });
 
+  it("delivers the note once to the preview origin", async () => {
+    const url = "https://abc.webcontainer.io";
+    const wrapper = mount(WorkspacePreview, { props: { url, initialState: "Lisbon" }, attachTo: document.body });
+    const frame = wrapper.get("iframe").element as HTMLIFrameElement;
+    Object.defineProperty(frame, "contentWindow", { value: { parent: window } });
+    const initial = (origin: string) => {
+      const { port1, port2 } = new MessageChannel();
+      const received = new Promise(resolve => { port1.onmessage = ({ data }) => resolve(data.state); });
+      window.dispatchEvent(new MessageEvent("message", {
+        data: { type: "vitehub:preview", initial: true }, origin, ports: [port2], source: frame.contentWindow,
+      }));
+      return received.finally(() => port1.close());
+    };
+    expect(await initial("https://elsewhere.example")).toBeUndefined();
+    expect(await initial(url)).toBe("Lisbon");
+    expect(await initial(url)).toBeUndefined();
+    wrapper.unmount();
+  });
+
   it("follows the page address and goes Back and Forward through the preview script", async () => {
     const wrapper = mount(WorkspacePreview, { props: { path: "/", url: "https://abc.webcontainer.io" }, attachTo: document.body });
     expect(wrapper.get("[aria-label='Go back']").attributes()).toHaveProperty("disabled");

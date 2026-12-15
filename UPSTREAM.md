@@ -13,6 +13,13 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### Vite+
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/browser/vite.config.ts` | `browser` | Not reported. | A combined `vp pack` build emits `drivers/cdp.d.ts` even when `internal/host-driver` imports the driver before its entry resolves. |
+| `packages/i18n/vite.config.ts` | `i18n` | Not reported. | A combined `vp pack` build emits `runtime.d.ts` even when `index` imports the runtime before its entry resolves. |
+
 ### babel/babel
 
 | File | Symbol | Upstream | Remove when |
@@ -31,6 +38,7 @@ The upstream issue or pull request is still open.
 | --- | --- | --- | --- |
 | `packages/agent/src/internal/channel-simulation.ts` | `createSimulatedChatAdapter` | [webcontainer-core#1169](https://github.com/stackblitz/webcontainer-core/issues/1169) | A WebContainer keeps `AsyncLocalStorage` after the first `await`. Then the `AsyncLocalStorage.snapshot()` in the `initialize` override is not needed. |
 | `packages/auth/src/web-container-cookies.ts` | `withWebContainerCookies` | Not reported. | The WebContainer preview proxy keeps `HttpOnly` `Set-Cookie` headers. Then Auth does not need to clear `HttpOnly`. |
+| `packages/realtime/src/vite.ts` | `hubRealtime.configureServer` | Not reported. | The WebContainer preview proxy omits `Sec-WebSocket-Protocol` when the browser requests no subprotocol. An empty value makes the WebSocket server reject the upgrade. |
 
 ### vercel/chat
 

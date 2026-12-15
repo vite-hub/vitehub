@@ -90,6 +90,7 @@ export default defineNuxtConfig({
   docs: {
     runnable: {
       fixtures: "../fixtures/tutorials",
+      initialPreviews: { "playground-notes": "src/App.vue" },
       start: "/docs/getting-started/installation",
       pnpmWorkspace: "..",
     },
