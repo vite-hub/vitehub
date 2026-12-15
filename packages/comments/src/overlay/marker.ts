@@ -1,41 +1,14 @@
-/** The tips, as Drop has them: each one's key and width in CSS pixels, a stroke's width or a label's font size. */
-export const markerTips = {
-  marker: { label: "Marker", key: "B", width: 14 },
-  pen: { label: "Pen", key: "P", width: 3 },
-  arrow: { label: "Arrow", key: "A", width: 3 },
-  text: { label: "Text", key: "T", width: 20 },
-} as const
-export type MarkerTip = keyof typeof markerTips
+/** Marker interaction and screenshot capture for the overlay. Geometry and painting are shared with embedded frames. */
+import { commentInk, markerTips } from "../ink.ts"
+import type { MarkerStroke, MarkerTip } from "../ink.ts"
 
-/** Drop's ink colors. The marker's ink is see-through and multiplies, so the words under it stay dark. */
-export const markerColors = { pink: "#ec4899", amber: "#f59e0b", blue: "#2563eb", green: "#16a34a" } as const
-export type MarkerColor = keyof typeof markerColors
+export { markerColors, markerTips } from "../ink.ts"
+export type { MarkerBox, MarkerColor, MarkerStroke, MarkerTip } from "../ink.ts"
+export const { markerPath, markerBox, strokePath, labelBox, labelInk, drawInk } = commentInk
 
-/** A stroke or a label, in viewport pixels. A stroke without a tip is a marker's. */
-export interface MarkerStroke {
-  tip?: MarkerTip
-  color: string
-  points: Array<[number, number]>
-  /** An arrow drawn with Shift: its shaft does not bow. */
-  straight?: boolean
-  /** A label's words. Its one point is the middle of its left edge. */
-  text?: string
-}
-
-export interface MarkerBox {
-  left: number
-  top: number
-  width: number
-  height: number
-}
-
-type Point = [number, number]
-
+const { tipOf, tipCursor, labelFont, labelShadow, paintLabel, drawStroke, extendStroke, shortArrow } = commentInk
 const svgNamespace = "http://www.w3.org/2000/svg"
-const tipOf = (stroke: MarkerStroke): MarkerTip => stroke.tip ?? "marker"
-const widthOf = (stroke: MarkerStroke): number => markerTips[tipOf(stroke)].width
-const labelFont = `600 ${markerTips.text.width}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`
-const labelShadow = "0 1px 1.5px rgb(0 0 0 / 30%)"
+type Point = [number, number]
 
 const styles = `:host{position:absolute;left:0;top:0;width:0;height:0;z-index:2147482999}
 :host([frozen]){z-index:2147482998}
@@ -43,177 +16,8 @@ const styles = `:host{position:absolute;left:0;top:0;width:0;height:0;z-index:21
 .layer[data-frozen]{position:absolute;pointer-events:none}
 svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 path{fill:none;stroke-linecap:round;stroke-linejoin:round}
-path.marker{stroke-width:${markerTips.marker.width}px;stroke-opacity:.4;stroke-linecap:butt;mix-blend-mode:multiply}
-path.pen{stroke-width:${markerTips.pen.width}px}
-path.arrow{stroke-width:${markerTips.arrow.width}px}
-.label{filter:drop-shadow(${labelShadow})}
-.label text{font:${labelFont};white-space:pre}
-input{position:fixed;z-index:1;box-sizing:border-box;margin:0;border:0;outline:0;font:${labelFont};caret-color:currentColor;box-shadow:${labelShadow},0 0 0 2px rgb(255 255 255 / 90%)}`
-
-const point = ([x, y]: Point) => `${x.toFixed(1)} ${y.toFixed(1)}`
-
-/** A smooth path through the points: quadratic curves through their midpoints. */
-export function markerPath(points: ReadonlyArray<Point>): string {
-  const [first, ...rest] = points
-  if (!first) return ""
-  if (rest.length === 0) return `M${point(first)}l0.1 0`
-  let path = `M${point(first)}`
-  for (let index = 1; index < points.length - 1; index++) {
-    const here = points[index]!
-    const next = points[index + 1]!
-    path += `Q${point(here)} ${point([(here[0] + next[0]) / 2, (here[1] + next[1]) / 2])}`
-  }
-  return `${path}L${point(points[points.length - 1]!)}`
-}
-
-function arrowParts(from: Point, to: Point, straight = false) {
-  const dx = to[0] - from[0]
-  const dy = to[1] - from[1]
-  const length = Math.hypot(dx, dy) || 1
-  const bow = straight ? 0 : Math.min(18, length * 0.08)
-  const control: Point = [(from[0] + to[0]) / 2 - (dy / length) * bow, (from[1] + to[1]) / 2 + (dx / length) * bow]
-  const angle = Math.atan2(to[1] - control[1], to[0] - control[0])
-  const head = Math.min(14, length * 0.4) + markerTips.arrow.width
-  const side = (turn: number): Point => [to[0] - head * Math.cos(angle + turn), to[1] - head * Math.sin(angle + turn)]
-  return { control, left: side(-0.5), right: side(0.5) }
-}
-
-/** The path of a marker, pen, or arrow stroke. */
-export function strokePath(stroke: MarkerStroke): string {
-  if (tipOf(stroke) !== "arrow") return markerPath(stroke.points)
-  const from = stroke.points[0]
-  const to = stroke.points[stroke.points.length - 1]
-  if (!from || !to) return ""
-  const { control, left, right } = arrowParts(from, to, stroke.straight)
-  return `M${point(from)}Q${point(control)} ${point(to)}M${point(left)}L${point(to)}L${point(right)}`
-}
-
-let measurer: CanvasRenderingContext2D | null | undefined
-function textWidth(text: string): number {
-  measurer ??= document.createElement("canvas").getContext("2d")
-  if (!measurer) return text.length * markerTips.text.width * 0.55
-  measurer.font = labelFont
-  return measurer.measureText(text).width
-}
-
-/**
- * The pill of a label: its box in viewport pixels, the padding before its words, and its corner radius. Labels are
- * measured on a canvas, so the SVG on the page and the screenshot agree.
- */
-export function labelBox(stroke: MarkerStroke): MarkerBox & { padding: number, radius: number } {
-  const size = markerTips.text.width
-  const padding = Math.round(size * 0.45)
-  const height = Math.round(size * 1.5)
-  const [x, y] = stroke.points[0] ?? [0, 0]
-  return { left: x, top: y - height / 2, width: Math.ceil(textWidth(stroke.text ?? "")) + padding * 2, height, padding, radius: Math.round(size * 0.35) }
-}
-
-/** The color of a label's words: near-black or white, whichever reads on its ink. */
-export function labelInk(hex: string): string {
-  const [r, g, b] = [1, 3, 5].map((index) => {
-    const value = Number.parseInt(hex.slice(index, index + 2), 16) / 255
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
-  }) as [number, number, number]
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? "#0a0a0a" : "#ffffff"
-}
-
-/** The box around the ink, with half a stroke's width on each side and an arrow's bow and head, or `undefined` without ink. */
-export function markerBox(strokes: readonly MarkerStroke[]): MarkerBox | undefined {
-  const boxes = strokes.flatMap((stroke): MarkerBox[] => {
-    if (tipOf(stroke) === "text") {
-      const box = labelBox(stroke)
-      return [{ left: box.left, top: box.top, width: box.width, height: box.height + 2 }]
-    }
-    const half = widthOf(stroke) / 2
-    let points: Point[] = stroke.points
-    const from = stroke.points[0]
-    const to = stroke.points[stroke.points.length - 1]
-    if (tipOf(stroke) === "arrow" && from && to) {
-      const { control, left, right } = arrowParts(from, to, stroke.straight)
-      points = [from, control, to, left, right]
-    }
-    return points.map(([x, y]) => ({ left: x - half, top: y - half, width: half * 2, height: half * 2 }))
-  })
-  if (boxes.length === 0) return undefined
-  const left = Math.min(...boxes.map(box => box.left))
-  const top = Math.min(...boxes.map(box => box.top))
-  const right = Math.max(...boxes.map(box => box.left + box.width))
-  const bottom = Math.max(...boxes.map(box => box.top + box.height))
-  return { left, top, width: right - left, height: bottom - top }
-}
-
-function tipCursor(tip: MarkerTip, color: string): string {
-  if (tip === "arrow") return "crosshair"
-  if (tip === "text") return "text"
-  const width = markerTips[tip].width
-  const size = Math.max(8, width + 4)
-  const svg = `<svg xmlns="${svgNamespace}" width="${size}" height="${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${Math.max(2, width / 2)}" fill="${color}" fill-opacity="${tip === "marker" ? 0.4 : 0.9}" stroke="#0a0a0a" stroke-opacity=".55"/></svg>`
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${size / 2} ${size / 2}, crosshair`
-}
-
-function paintLabel(group: SVGGElement, stroke: MarkerStroke) {
-  const box = labelBox(stroke)
-  const rect = document.createElementNS(svgNamespace, "rect")
-  const text = document.createElementNS(svgNamespace, "text")
-  for (const [name, value] of Object.entries({ x: box.left, y: box.top, width: box.width, height: box.height, rx: box.radius })) rect.setAttribute(name, String(value))
-  rect.setAttribute("fill", stroke.color)
-  text.setAttribute("x", String(box.left + box.padding))
-  text.setAttribute("y", String(stroke.points[0]![1]))
-  text.setAttribute("dominant-baseline", "central")
-  text.setAttribute("fill", labelInk(stroke.color))
-  text.textContent = stroke.text ?? ""
-  group.replaceChildren(rect, text)
-}
-
-function drawStroke(stroke: MarkerStroke, svg: SVGSVGElement): SVGElement {
-  if (tipOf(stroke) === "text") {
-    const group = document.createElementNS(svgNamespace, "g")
-    group.setAttribute("class", "label")
-    paintLabel(group, stroke)
-    svg.append(group)
-    return group
-  }
-  const path = document.createElementNS(svgNamespace, "path")
-  path.setAttribute("class", tipOf(stroke))
-  path.setAttribute("stroke", stroke.color)
-  path.setAttribute("d", strokePath(stroke))
-  svg.append(path)
-  return path
-}
-
-/** Draws the ink on a canvas in viewport pixels, as the layer shows it. */
-export function drawInk(context: CanvasRenderingContext2D, strokes: readonly MarkerStroke[]): void {
-  for (const stroke of strokes) {
-    context.save()
-    if (tipOf(stroke) === "text") {
-      const box = labelBox(stroke)
-      const scale = context.getTransform().a
-      context.shadowColor = "rgb(0 0 0 / 30%)"
-      context.shadowBlur = 1.5 * scale
-      context.shadowOffsetY = scale
-      context.fillStyle = stroke.color
-      context.beginPath()
-      context.roundRect(box.left, box.top, box.width, box.height, box.radius)
-      context.fill()
-      context.shadowColor = "transparent"
-      context.font = labelFont
-      context.textBaseline = "middle"
-      context.fillStyle = labelInk(stroke.color)
-      context.fillText(stroke.text ?? "", box.left + box.padding, stroke.points[0]![1])
-    }
-    else {
-      const marker = tipOf(stroke) === "marker"
-      context.globalAlpha = marker ? 0.4 : 1
-      context.globalCompositeOperation = marker ? "multiply" : "source-over"
-      context.strokeStyle = stroke.color
-      context.lineWidth = widthOf(stroke)
-      context.lineCap = marker ? "butt" : "round"
-      context.lineJoin = "round"
-      context.stroke(new Path2D(strokePath(stroke)))
-    }
-    context.restore()
-  }
-}
+path.marker{stroke-opacity:.4;stroke-linecap:butt;mix-blend-mode:multiply}
+input{position:fixed;z-index:1;box-sizing:border-box;margin:0;border:0;outline:0;font:${labelFont(markerTips.text.width)};caret-color:currentColor;box-shadow:${labelShadow},0 0 0 2px rgb(255 255 255 / 90%)}`
 
 export interface MarkerOptions {
   tip: () => MarkerTip
@@ -368,17 +172,7 @@ export function startMarker(options: MarkerOptions): MarkerSession {
       return
     }
     if (!current) return
-    const next: Point = [event.clientX, event.clientY]
-    const first = current.points[0]!
-    if (current.tip === "arrow" || event.shiftKey) {
-      if (event.shiftKey) current.straight = true
-      else delete current.straight
-      current.points = [first, current.tip === "marker" && event.shiftKey ? [next[0], first[1]] : next]
-    }
-    else {
-      const last = current.points[current.points.length - 1]!
-      if (Math.hypot(next[0] - last[0], next[1] - last[1]) > 2) current.points.push(next)
-    }
+    extendStroke(current, [event.clientX, event.clientY], event.shiftKey)
     current.element.setAttribute("d", strokePath(current))
   })
   const end = (event: PointerEvent) => {
@@ -396,9 +190,7 @@ export function startMarker(options: MarkerOptions): MarkerSession {
     if (!current) return
     const stroke = current
     current = undefined
-    const from = stroke.points[0]!
-    const to = stroke.points[stroke.points.length - 1]!
-    if (stroke.tip === "arrow" && Math.hypot(to[0] - from[0], to[1] - from[1]) < 10) return stroke.element.remove()
+    if (shortArrow(stroke)) return stroke.element.remove()
     strokes.push(stroke)
     options.onChange()
   }

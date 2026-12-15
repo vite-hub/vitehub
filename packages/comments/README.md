@@ -140,7 +140,7 @@ The agent can work from the text alone. For Console members with read access thr
 | `@vite-hub/comments/card.js` | `mountCommentCard(target, options)` mounts a composer or thread in an element or shadow root. The browser module includes Vue and the card styles. |
 | `@vite-hub/comments/client` | Framework-free client, transport types, `createAnchor()`, `resolveAnchor()`, and `commentsAgentPrompt()` (also exported as `commentsPagePrompt()`) for **Copy prompt**. |
 | `@vite-hub/comments/testing` | In-memory client transport for tests and examples. |
-| `@vite-hub/comments/anchor` | DOM anchoring: `createAnchor()`, `placeAnchor()`, `selectorOf()`, `labelOf()`. |
+| `@vite-hub/comments/anchor` | DOM anchors, text quotes and drawing tools for custom viewers and frames. |
 | `@vite-hub/comments/database` | `commentsSchema`, the Drizzle tables, and `commentsTables`, the statements that create them. |
 | `@vite-hub/comments/realtime` | `commentsRealtime()`, the presence room Realtime Definition. |
 | `@vite-hub/comments/runtime` | `createCommentsHandler()` and `defineCommentsPlugin()` for a manual Nitro setup; `commentsMcpTools()` and `mcpToolResult()` for an app's own MCP server. |
@@ -228,7 +228,15 @@ Scripts embedded in a frame can use `createCommentTargets()` from `@vite-hub/com
 
 `resolveAnchor()` never guesses. A selector that names more than one element is ambiguous, so the anchor is detached. A text anchor tries every match and takes the one that holds the quote. A quote that occurs more than once needs enough text around it to match, else the anchor is detached. A resolved anchor has `clipped: true` when a scroll container or an `overflow: hidden` ancestor cuts the spot off. Hide the pin then.
 
-Offsets are in thousandths of the element box: `500` is the middle. A pin follows its element when the window resizes.
+Offsets are in thousandths of the element box. A pin at `500` stays in the middle when the window resizes. Use `createBoxAnchor({ selector, x, y, width, height, imageKey })` when you already have those measurements. Omit the dimensions for a point.
+
+### Custom viewers
+
+The factories in `@vite-hub/comments/anchor` run in a frame without a client or a server. Keep each factory in the document it annotates.
+
+- `createCommentText().capture(block, range)` returns the quote and up to 32 characters on either side. Pass the result to `locate(block, quote)` and use the range only when the match exists and is unambiguous. Both calls accept a `skip` selector for hidden source text. If the viewer trims its selection, pass `trim: true` to `capture` to keep the spaces in the context. Pass `rendered: true` to `locate` to handle spacing and MathML glyphs in a browser selection.
+- `createCommentTargets().strokeTarget(surface, anchor)` remembers the image or named view under the first stroke. Check `containsArea` against its saved rectangle before using that target for the finished drawing.
+- `createCommentInk().capture(strokes, box)` keeps points relative to a rectangle in pixels. Use `replay(ink, svg, width, height)` when the rectangle changes size. `encodeInk(ink)` returns a metadata string or `null` if a simplified drawing still exceeds 4,000 characters. `decodeInk(value)` validates stored drawings before use.
 
 ## Client
 

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest"
 
+import { createCommentInk, decodeInk, encodeInk, type Ink } from "../src/anchor.ts"
 import { labelBox, labelInk, markerBox, markerColors, shareStyles, strokePath } from "../src/overlay/marker.ts"
 
 describe("the Marker's ink", () => {
@@ -61,5 +62,39 @@ describe("the screenshot's SVG", () => {
     expect(other.className).toBe("_s1")
     expect(svg.firstElementChild?.localName).toBe("style")
     expect(svg.firstElementChild?.textContent).toBe("._s0{color:red!important;margin-top:4px!important;}\n._s1{color:blue!important;}\n")
+  })
+})
+
+describe("standalone ink", () => {
+  it("uses the chosen width on the page and keeps Shift strokes horizontal", () => {
+    const renderer = new Function(`return (${createCommentInk.toString()})()`)() as ReturnType<typeof createCommentInk>
+    const stroke: Ink["strokes"][number] = { tool: "marker", width: 32, color: "#ec4899", points: [[10, 20]] }
+    renderer.extendStroke(stroke, [20, 35], true)
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg")
+    const path = renderer.drawStroke(stroke, svg)
+    expect(path.getAttribute("stroke-width")).toBe("32")
+    expect(path.getAttribute("d")).toBe("M10.0 20.0L20.0 20.0")
+    expect(renderer.labelBox({ ...stroke, tool: "text", width: 36, text: "Note" }).height).toBe(54)
+    const saved = renderer.capture([stroke], { left: 5, top: 5, width: 40, height: 40 })!
+    expect(saved.strokes[0]?.points).toEqual([[5, 15], [15, 15]])
+    renderer.replay(saved, svg, 20, 80)
+    expect(svg.lastElementChild?.getAttribute("stroke-width")).toBe("16")
+    expect(svg.lastElementChild?.getAttribute("d")).toBe("M2.5 30.0L7.5 30.0")
+  })
+
+  it("reads existing delta encoded ink and rejects incomplete or invalid strokes", () => {
+    const encoded = '[100,50,[["arrow","#2563eb",8,1,"",[5,4,50,-2]],["text","#ec4899",20,0,"Hi",[4,4]]]]'
+    const ink = decodeInk(encoded)!
+    expect(ink.strokes[0]?.points).toEqual([[5, 4], [55, 2]])
+    expect(encodeInk(ink)).toBe(encoded)
+    expect(decodeInk(encoded.replace(",50,-2", ",50"))).toBeNull()
+    expect(decodeInk(encoded.replace("#2563eb", "bad"))).toBeNull()
+    expect(decodeInk("{")).toBeNull()
+  })
+
+  it("simplifies long paths to fit a metadata value without moving the ends", () => {
+    const points = Array.from({ length: 2000 }, (_, i): [number, number] => [i, i])
+    const encoded = encodeInk({ w: 2000, h: 2000, strokes: [{ tool: "pen", width: 3, color: "#2563eb", points }] })
+    expect(decodeInk(encoded)?.strokes[0]?.points).toEqual([[0, 0], [1999, 1999]])
   })
 })
