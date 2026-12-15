@@ -19,7 +19,7 @@ import type { BabysitterMainRepair } from "./babysitter/main-repair.ts";
 import { validCounterparts, type BabysitterCounterpartRequest, type BabysitterCounterparts } from "./babysitter/counterpart.ts";
 import { channelAdapter, defineChannelTrigger } from "@vite-hub/agent/channels";
 import { channelEnvValue } from "@vite-hub/channels/server";
-import { agentProcessHostIntake, withAgentProcessHost, type AgentProcessHostContribution } from "@vite-hub/agent/process";
+import { agentProcessHostIntake, agentWebhookRouteStartedAt, withAgentProcessHost, type AgentProcessHostContribution } from "@vite-hub/agent/process";
 import { hasRuntimeType, isRuntimeRecord } from "./internal/runtime-type.ts";
 import { githubAuthorAssociations } from "./babysitter/pull-request-filter.ts";
 
@@ -63,15 +63,16 @@ export interface BabysitterPlacementLease {
 /** Chooses a host for each pass before the Babysitter installs dependencies on this one. */
 export interface BabysitterPlacement {
   /** Throw `BabysitterPlacementCapacityError` when no host can take the pass now; the PR waits and is claimed again. */
-  place(pullRequest: { repository: string; number: number }): BabysitterPlacementLease | Promise<BabysitterPlacementLease>;
+  place(pullRequest: { repository: string; number: number; localPaused?: boolean }): BabysitterPlacementLease | Promise<BabysitterPlacementLease>;
   /** Passes currently placed on other hosts. They hold a concurrency slot but no local memory. */
   remoteActive?(): number;
   /**
    * Slots that hosts admit now, counting passes already running. A reconcile claims at most this
    * many PRs minus the active owners, so it never claims work that `place` must turn away.
+   * While localPaused is true count only active local passes and available remote slots.
    * Stop the capacity check and discard a pending shared probe when the signal aborts.
    */
-  admitted?(signal?: AbortSignal): number | Promise<number>;
+  admitted?(signal?: AbortSignal, localPaused?: boolean): number | Promise<number>;
 }
 
 /** Where the Babysitter reports its state on each PR. Both need a verified GitHub App identity. */
@@ -96,6 +97,8 @@ export interface BabysitterOptions {
    * skip the host install; the Sandbox installs through `refreshDependencies` when it provides one.
    */
   placement?: BabysitterPlacement;
+  /** Pause new local passes when slow webhooks coincide with high Linux I/O pressure. Defaults to false. */
+  webhookPressure?: boolean;
   /**
    * Select PRs with the same rules as the GitHub Channel, with two differences. A PR passes when it
    * matches either `author.allow` or `authorAssociation.allow`; a match on either deny list rejects it.
@@ -399,7 +402,8 @@ const babysitterIntake = channelAdapter("babysitter-github", {
         }
         const intake = agentProcessHostIntake(context.agentIdentity?.name ?? "");
         if (!intake) return Response.json({ accepted: false, reason: "Babysitter host is not running" }, { status: 503 });
-        return await intake({ deliveryId, event, payload: input.payload });
+        const routeStartedAt = input[agentWebhookRouteStartedAt];
+        return await intake({ deliveryId, event, payload: input.payload, ...hasRuntimeType(routeStartedAt, "number") ? { routeStartedAt } : {} });
       },
     }),
   },
@@ -511,6 +515,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     admission: {},
     lifecycle: {},
     placement: undefined,
+    webhookPressure: false,
     ciRecovery: true,
     warmWorkspaces: false,
     repairStackChildren: false,
@@ -519,7 +524,7 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     providerCooldownMs: 5 * 60_000,
     status: {},
   },
-  configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, dailyPassBudget, dailyPushBudget, priorityLabels, mainRepairBranchPrefix, mainRepair, counterparts, providerRetries, deferWhilePending, install, concurrency, admission, placement, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
+  configure: ({ filter, lifecycle, driver, failedRepairModel, merge, reviewChecks, noFindingsReviews, mentionAllowlist, ignoreFeedbackAuthors, noProgressBudget, reviewPushBudget, minorReviewRounds, reviewConvergencePushes, ignoreAssessedBotThreads, dailyPassBudget, dailyPushBudget, priorityLabels, mainRepairBranchPrefix, mainRepair, counterparts, providerRetries, deferWhilePending, install, concurrency, admission, placement, webhookPressure, ciRecovery, warmWorkspaces, repairStackChildren, status, modelConcurrency, providerCooldownMs }) => {
     if (!Number.isSafeInteger(concurrency) || concurrency < 1) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "concurrency", expected: "a positive integer" });
     }
@@ -600,6 +605,9 @@ export const babysitter: BabysitterAgent = defineAgent<BabysitterOptions, Babysi
     }
     if (!Number.isSafeInteger(providerCooldownMs) || providerCooldownMs < 1000 || providerCooldownMs > 60 * 60_000) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "providerCooldownMs", expected: "an integer from 1000 to 3600000" });
+    }
+    if (!hasRuntimeType(webhookPressure, "boolean")) {
+      throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "webhookPressure", expected: "a boolean" });
     }
     if (placement !== undefined && (!isRuntimeRecord(placement) || typeof placement.place !== "function" || (placement.remoteActive !== undefined && typeof placement.remoteActive !== "function"))) {
       throw presetsErrorDiagnostics.PRESETS_BABYSITTER_OPTION_INVALID({ option: "placement", expected: "{ place, remoteActive? } functions" });

@@ -68,8 +68,11 @@ export function getAgentProcessHostContribution(agent: unknown): AgentProcessHos
   return isRuntimeRecord(marker) ? contributions().get(marker) : undefined
 }
 
-/** Handles a verified webhook delivery for a running host. */
-export type AgentProcessHostIntake = (delivery: { deliveryId: string, event: string, payload: unknown }) => Promise<Response>
+/** Non-serialized performance.now() timestamp from the local webhook request handler. */
+export const agentWebhookRouteStartedAt: unique symbol = Symbol.for("vitehub.agentWebhookRouteStartedAt")
+
+/** Handles a verified webhook delivery for a running host. Forwarded deliveries have no local route time. */
+export type AgentProcessHostIntake = (delivery: { deliveryId: string, event: string, payload: unknown, routeStartedAt?: number }) => Promise<Response>
 
 function intakes(): Map<string, AgentProcessHostIntake> {
   const scope: Record<PropertyKey, unknown> = globalThis
