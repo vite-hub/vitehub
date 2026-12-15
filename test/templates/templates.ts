@@ -9,7 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
-import { array, object, parse, picklist, string } from "valibot"
+import { array, object, optional, parse, picklist, string } from "valibot"
 
 import { createVercelBridge } from "../local/vercel-bridge.mjs"
 import { repoRoot, run, stopProcessGroup } from "../consumer/packed-app.ts"
@@ -20,7 +20,7 @@ export const modes = ["dev", "docker", "cloudflare", "vercel", "url"] as const
 export type Mode = typeof modes[number]
 export type TemplateFramework = "vite" | "nuxt"
 
-const manifestSchema = object({ description: string(), primitives: array(string()), title: string() })
+const manifestSchema = object({ description: string(), homeTitle: optional(string()), primitives: array(string()), title: string() })
 
 export const templates = (["nuxt", "vite"] as const satisfies readonly TemplateFramework[])
   .flatMap((framework) => {
@@ -47,7 +47,7 @@ export const selectedTemplates = templates.filter(template => (requested.length 
 
 export const templateEnv: Record<string, Record<string, string>> = {}
 
-const ports: Record<string, number> = { agent: 29642, dashboard: 29641, jobs: 29643, starter: 29644 }
+const ports: Record<string, number> = { agent: 29642, cms: 29645, dashboard: 29641, jobs: 29643, starter: 29644 }
 
 async function portIsFree(port: number) {
   const server = createServer()
@@ -190,12 +190,13 @@ async function startVercelServices(template: Template, port: number, origin: str
   await stop()
   try {
     await run("docker", ["network", "create", name], repoRoot)
+    const database = hasDatabase(template) ? await startLibsql(name) : {}
+    if (!template.primitives.some(id => id === "kv" || id === "workflow")) return { env: database, stop }
     const redisPort = await freeHostPort()
     await run("docker", ["run", "--detach", "--rm", "--name", `${name}-redis`, "--network", name, "--publish", `127.0.0.1:${redisPort}:6379`, redisImage], repoRoot)
     const kvPort = await freeHostPort()
     await run("docker", ["run", "--detach", "--rm", "--name", `${name}-upstash`, "--network", name, "--publish", `127.0.0.1:${kvPort}:80`, "--env", "SRH_MODE=env", "--env", `SRH_TOKEN=${token}`, "--env", `SRH_CONNECTION_STRING=redis://${name}-redis:6379`, upstashRestImage], repoRoot)
     const kvUrl = `http://127.0.0.1:${kvPort}`
-    const database = hasDatabase(template) ? await startLibsql(name) : {}
     const deadline = Date.now() + 60_000
     while ((await fetch(kvUrl, { body: "[\"PING\"]", headers: { "authorization": `Bearer ${token}`, "content-type": "application/json" }, method: "POST" }).catch(() => undefined))?.ok !== true) {
       if (Date.now() > deadline) throw new Error(`The local Upstash REST endpoint ${kvUrl} did not answer in 60 seconds.`)
@@ -292,14 +293,15 @@ export async function startTemplate(template: Template, mode: Mode): Promise<Tem
   if (mode === "vercel") {
     await buildTemplate(template, "vercel")
     const isStarter = template.name === "starter"
-    const services = isJobs || isStarter ? await startVercelServices(template, port, origin) : undefined
+    const services = isJobs || isStarter || template.name === "cms" ? await startVercelServices(template, port, origin) : undefined
     const stopServices = () => services?.stop()
     const defaults = { ...productionEnv, ...services?.env }
-    const blob = isJobs || isStarter || (isAgent && process.env.VERCEL_BLOB_API_URL) ? undefined : await startVercelBlobEmulator()
+    let blob: BlobEmulator | undefined
     const stop = async () => {
       await Promise.all([stopServices(), blob?.close()])
     }
     try {
+      if (!isJobs && !isStarter && !(isAgent && process.env.VERCEL_BLOB_API_URL)) blob = await startVercelBlobEmulator()
       if (hasDatabase(template)) await vitehub(template, ["database", "migrate"], { ...process.env, ...defaults })
       const bridge = await createVercelBridge({
         env: { ...defaults, ...blob ? { BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_templates_local", VERCEL_BLOB_API_URL: `${blob.url}/api/blob` } : {} },
