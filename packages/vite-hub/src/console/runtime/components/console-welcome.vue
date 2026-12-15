@@ -26,7 +26,7 @@ async function copyPrompt() {
 </script>
 
 <template>
-  <section :class="intro ? 'grid min-h-[65svh] content-center justify-items-center gap-6 text-center' : 'contents'">
+  <section :class="intro ? 'grid min-h-96 content-center justify-items-center gap-6 text-center sm:min-h-120' : 'contents'">
     <template v-if="intro">
       <ConsoleMark class="size-8" />
       <div class="grid max-w-sm gap-2">
