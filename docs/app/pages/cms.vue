@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { CopyButton } from "@vite-hub/ui";
+import { landingPrimitives } from "../components/landing/content";
 
 definePageMeta({ header: false });
 
 const title = "ViteHub CMS for Vite and Nuxt";
-const description = "Try editing a post in ViteHub CMS. Preview a draft and publish it without rebuilding your site.";
+const description = "Try editing a page in ViteHub CMS. Preview a draft and publish it without rebuilding your site.";
 useSeoMeta({ title, description, ogTitle: title, ogDescription: description, ogImage: "https://vitehub.dev/images/cms/coast.webp" });
 
 const command = "npx create-vitehub --features content";
@@ -18,6 +19,7 @@ const hosts = [
   { name: "Docker", icon: "i-simple-icons-docker" },
   { name: "Node.js", icon: "i-simple-icons-nodedotjs" },
 ];
+const primitives = landingPrimitives.filter(item => ["database", "blob", "auth", "realtime", "comments", "agent"].includes(item.id));
 </script>
 
 <template>
@@ -34,7 +36,7 @@ const hosts = [
     </header>
     <div class="mx-auto px-4 pt-8 text-center sm:pt-12 lg:pt-16 lg:pb-20">
       <h1 class="headline text-balance">
-        Edit a post. See it live.
+        Edit a page. See it live.
       </h1>
       <p class="mx-auto mt-4 max-w-xl text-sm text-balance sm:text-base">
         A free, open-source CMS for <span class="whitespace-nowrap"><UIcon name="i-simple-icons-vite" /> Vite</span>
@@ -63,6 +65,17 @@ const hosts = [
         </span>
       </NuxtLink>
     </LandingCmsDemo>
+    <section id="built-on" class="mx-auto my-24 max-w-5xl px-6 sm:my-32">
+      <h2 class="text-center font-serif text-4xl tracking-tight sm:text-5xl">Built on ViteHub</h2>
+      <p class="mx-auto mt-4 max-w-xl text-center text-balance">The CMS uses ViteHub to store drafts and files. Use the same primitives in your app, or add sign-in, live editing and agents.</p>
+      <div class="mt-10 grid gap-x-8 sm:grid-cols-2 lg:grid-cols-3">
+        <NuxtLink v-for="item in primitives" :key="item.id" :to="item.to" class="flex items-center gap-3 border-t border-default py-5 hover:bg-muted">
+          <UIcon :name="item.icon" class="size-6 shrink-0" />
+          <span><strong class="block font-medium">{{ item.name }}</strong><span class="text-sm text-muted">{{ item.description }}</span></span>
+          <UIcon name="i-lucide-arrow-up-right" class="ml-auto size-4 text-muted" />
+        </NuxtLink>
+      </div>
+    </section>
     <section class="mx-auto max-w-4xl px-6 pb-20">
       <h2 class="mb-6 font-serif text-4xl tracking-tight">Before you publish</h2>
       <details class="border-t border-default py-4">
@@ -81,9 +94,7 @@ const hosts = [
         <summary class="cursor-pointer font-medium">Who can publish?</summary>
         <p class="mt-3 max-w-prose">You set the <NuxtLink class="underline" to="/docs/cms/access">editor roles</NuxtLink> in your app. Until you grant access, the hosted Console shows no collections.</p>
       </details>
-      <NuxtLink to="/docs/cms" class="mt-6 inline-flex items-center gap-1 text-sm font-medium hover:underline">
-        Read the CMS docs <UIcon name="i-lucide-arrow-right" />
-      </NuxtLink>
+      <UButton data-motion-press to="/docs/cms" variant="outline" trailing-icon="i-lucide-arrow-right" class="mt-6">Read the CMS docs</UButton>
     </section>
   </div>
 </template>

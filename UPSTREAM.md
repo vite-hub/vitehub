@@ -20,6 +20,12 @@ The upstream issue or pull request is still open.
 | `packages/browser/vite.config.ts` | `browser` | Not reported. | A combined `vp pack` build emits `drivers/cdp.d.ts` even when `internal/host-driver` imports the driver before its entry resolves. |
 | `packages/i18n/vite.config.ts` | `i18n` | Not reported. | A combined `vp pack` build emits `runtime.d.ts` even when `index` imports the runtime before its entry resolves. |
 
+### babel/babel
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `test/consumer/packed-app.ts` | `workspaceConfig` | [Babel Core 7.29.20](https://www.npmjs.com/package/@babel/core/v/7.29.20) requires `@babel/helpers@^7.29.20`. | Both packed Nuxt apps can install the matching helpers without the Babel 7 pin. |
+
 ### Vue Router
 
 | File | Symbol | Upstream | Remove when |
