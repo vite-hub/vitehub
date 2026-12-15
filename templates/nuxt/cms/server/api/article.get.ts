@@ -17,16 +17,16 @@ async function previewCover(id: string, pathname: string) {
 
 export default defineEventHandler(async (event) => {
   const page = await content.resolve(String(getQuery(event).path))
-  if (page?.collection !== "posts" && page?.collection !== "pages") throw new HTTPError({ status: 404 })
-  const doc = await content.collection(page.collection).get(page.id)
+  const post = page?.collection === "posts" ? await content.collection("posts").get(page.id) : null
+  const doc = page?.collection === "pages" ? await content.collection("pages").get(page.id) : post
   if (!doc) throw new HTTPError({ status: 404 })
   const { data, collection, id, url } = doc
   return {
     collection, id, url, data,
     html: await renderContentHtml(doc),
-    date: "date" in data ? postDate.safeParse(data.date).data : undefined,
-    cover: "image" in data && data.image ? `/api/covers/${encodeURIComponent(id)}` : "cover" in data ? data.cover : undefined,
-    previewCover: "image" in data && data.image ? await previewCover(id, data.image.pathname) : undefined,
-    alt: "alt" in data ? data.alt : undefined,
+    date: post ? postDate.safeParse(post.data.date).data : undefined,
+    cover: post?.data.image ? `/api/covers/${encodeURIComponent(id)}` : post?.data.cover,
+    previewCover: post?.data.image ? await previewCover(id, post.data.image.pathname) : undefined,
+    alt: post?.data.alt,
   }
 })
