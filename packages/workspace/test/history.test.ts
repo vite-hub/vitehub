@@ -617,8 +617,8 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     expect(await workspace.history.refs()).toEqual([])
   })
 
-  it("batches object lookups in revision view preload and rejects reads after deletion", async () => {
-    const { blob, facade, queries, store } = await setup(driver, "drop-1", true)
+  it("batches object lookups in revision view preload and preserves deletion and binary isolation", async () => {
+    const { blob, facade, fresh, queries } = await setup(driver, "drop-1", true)
     const workspace = facade()
     const files: Record<string, string> = {}
     for (let index = 0; index < 30; index++) files[`docs/doc-${index}.md`] = `Document ${index}`
@@ -634,11 +634,17 @@ describe.each(["libsql", "d1", "d1-http"] as const)("retained history on %s", { 
     const contents = await Promise.all(paths.map(path => view.readFile(path)))
 
     expect(contents).toEqual(paths.map(path => files[path]))
-    expect(queries.length).toBeLessThanOrEqual(2)
+    expect(queries.length).toBeLessThanOrEqual(3)
     expect(getSpy).toHaveBeenCalledTimes(31)
 
+    await view.preload?.(["docs/dup-a.md", "docs/dup-b.md"])
+    const firstBinary = await view.readFile("docs/dup-a.md", { encoding: "binary" })
+    firstBinary[0] = 0
+    const secondBinary = await view.readFile("docs/dup-b.md", { encoding: "binary" })
+    expect(new TextDecoder().decode(secondBinary)).toBe("Shared body")
+
     await view.preload?.(["docs/doc-0.md"])
-    await store.delete()
+    await fresh().delete()
     await expect(view.readFile("docs/doc-0.md")).rejects.toMatchObject({ code: "WORKSPACE_NOT_FOUND" })
   })
 })

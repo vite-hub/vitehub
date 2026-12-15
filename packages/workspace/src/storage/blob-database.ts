@@ -95,7 +95,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   #ready?: Promise<string>
   #draft?: Promise<{ store: WorkspaceStore, head: WorkspaceRevision | null }>
   #dirty = false
-  #deletedLocally = false
+  #activeCheck?: Promise<void>
   #baseline?: WorkspaceSnapshot
   #queue: Promise<void> = Promise.resolve()
   #backend?: Promise<Backend>
@@ -212,7 +212,15 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
   }
 
   async #assertActive() {
-    if (await this.#isDeleted()) this.#deleted()
+    if (!this.#activeCheck) {
+      const check = (async () => {
+        if (await this.#isDeleted()) this.#deleted()
+      })().finally(() => {
+        if (this.#activeCheck === check) this.#activeCheck = undefined
+      })
+      this.#activeCheck = check
+    }
+    await this.#activeCheck
   }
 
   async #revision(id: string): Promise<HistoryRevisionRow> {
@@ -349,20 +357,23 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
         }
       },
       readFile: async <TOptions extends import("../core/types.ts").ReadFileOptions | undefined = undefined>(path: string, options?: TOptions) => {
-        if (this.#deletedLocally) this.#deleted()
+        await this.#assertActive()
         const normalized = normalizeHistoryPath(path)
         const file = Object.hasOwn(row.entries, normalized) ? row.entries[normalized] : undefined
-        const cached = file ? preloadedBytes.get(file.digest) : undefined
-        if (cached && file) {
+        if (!file) throw workspaceError(`[vitehub] Workspace file does not exist: ${path}.`)
+        const cached = preloadedBytes.get(file.digest)
+        if (cached) {
           cached.remaining--
+          let bytes = cached.bytes
           if (cached.remaining <= 0) {
             preloadedBytes.delete(file.digest)
             preloadedTotalBytes = Math.max(0, preloadedTotalBytes - cached.bytes.byteLength)
           }
-          return decodeFile(cached.bytes, options)
+          else if (options?.encoding === "binary") {
+            bytes = cached.bytes.slice()
+          }
+          return decodeFile(bytes, options)
         }
-        await this.#assertActive()
-        if (!file) throw workspaceError(`[vitehub] Workspace file does not exist: ${path}.`)
         let key = resolvedKeys.get(file.digest)
         if (!key) {
           key = await (await this.#index()).objectKey(workspace, file.digest)
@@ -535,7 +546,7 @@ class ContentAddressedWorkspaceStore implements BlobDatabaseWorkspaceStore {
     const index = await this.#index()
     const blob = await this.#blob()
     await index.tombstone(workspace)
-    this.#deletedLocally = true
+    this.#activeCheck = undefined
     for (const key of await index.objects(workspace)) {
       await this.#removeObject(`${workspace}/sha256/${key}`)
     }
