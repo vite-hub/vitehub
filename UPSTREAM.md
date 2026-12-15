@@ -138,6 +138,12 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | `packages/content/src/source-paths.ts` | `restoreSlugSegments` | Not reported. `comark-content` 0.7 keeps accents and `&` in derived paths. | `comark-content` derives the same ASCII path segments as `slugify`. |
 | `packages/content/src/content-hub.ts` | `contentHub` (the type assertion) | Not reported. `comark-content` 0.7 types `search`, `query`, and `media` only through plugin markers. | `contentHub` types the methods of the plugins that the instances use. |
 
+### vitest-dev/vitest
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `vitest.shared.ts` | `keepConfigWorkerLimit` | Not reported (Vitest 5.1.2 applies `VITEST_MAX_WORKERS` after the config, so a higher value overrides `fileParallelism: false` and a lower `maxWorkers`, and suites that must run serial run in parallel). | `VITEST_MAX_WORKERS` no longer overrides `fileParallelism: false` or a lower `maxWorkers` in the config. |
+
 ## Upstream closed, remove after the fix is in the lowest supported version
 
 The upstream work is finished or replaced. Check the lowest supported version of the dependency, as the rules above say.

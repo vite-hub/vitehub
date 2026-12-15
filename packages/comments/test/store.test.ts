@@ -2,7 +2,7 @@ import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createCommentsStore } from "../src/operations-core/store.ts"
+import { countCommentThreads, createCommentsStore } from "../src/operations-core/store.ts"
 import { ada, anchor, commentsMigration, createD1LimitedDatabase, grace } from "./harness.ts"
 
 import type { Client } from "@libsql/client"
@@ -28,8 +28,9 @@ async function countedStore() {
       }
     },
   }) satisfies Client
-  const store = createCommentsStore(drizzle({ client: counted }) as unknown as CommentsDatabase)
-  return { calls, store }
+  const db = drizzle({ client: counted }) as unknown as CommentsDatabase
+  const store = createCommentsStore(db)
+  return { calls, db, store }
 }
 
 let next = 0
@@ -357,4 +358,22 @@ it("keeps the client, the model and the session link of the agent that replies",
   const reply = await store.addMessage(started.id, { ...message("Reply"), actor })
   expect(reply.messages.at(-1)?.actor).toEqual(actor)
   expect((await store.getById(started.id))?.messages.at(-1)?.actor).toEqual(actor)
+})
+
+it("counts only the requested subjects and scopes, without fetching replies or counting the same id twice", async () => {
+  const { db, calls, store } = await countedStore()
+  const first = await store.createThread(thread("First"))
+  await store.addMessage(first.id, message("Reply"))
+  await store.createThread({ ...thread("Second"), scope: "other" })
+  const resolved = await store.createThread(thread("Resolved"))
+  await store.setStatus(resolved.id, "resolved", ada, Date.now())
+  await store.createThread({ ...thread("Other kind"), subject: { kind: "image", id: "/" } })
+  calls.count = 0
+  const ids = ["/", ...Array.from({ length: 100 }, (_, i) => String(i)), "/"]
+  expect(await countCommentThreads(db, { ids, kinds: ["page"], status: "open" })).toEqual(new Map([["/", 2]]))
+  expect(calls.count).toBe(2)
+  expect(await countCommentThreads(db, { ids: ["/"], kinds: ["page"], scope: "site", status: "open" })).toEqual(new Map([["/", 1]]))
+  const kinds = ["page", ...Array.from({ length: 50 }, (_, i) => String(i)), "image", "page"]
+  expect(await countCommentThreads(db, { ids, kinds, status: "open" })).toEqual(new Map([["/", 3]]))
+  expect(await countCommentThreads(db, { ids: [], kinds: ["page"] })).toEqual(new Map())
 })
