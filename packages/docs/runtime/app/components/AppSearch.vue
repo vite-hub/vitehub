@@ -71,30 +71,63 @@ function searchPath(prefix: string) {
     v-if="hasOpened"
     v-model:search-term="searchTerm"
     shortcut=""
-    :input="{ id: inputId }"
+    placeholder="Search docs…"
+    :input="{ id: inputId, 'aria-label': 'Search docs', autocomplete: 'off', spellcheck: false }"
+    :color-mode="!searchTerm"
     :links="searchTerm ? [] : links"
     :navigation="navigation"
     :search="search"
     :search-status="status"
     :search-delay="0"
     :fuse="{ resultLimit: 30 }"
-    :ui="{ empty: status === 'error' ? 'hidden' : '' }"
+    :ui="{
+      label: searchTerm ? 'sr-only' : '',
+      empty: status === 'error' ? 'hidden' : 'py-0',
+      content: 'order-last',
+      footer: 'p-0',
+      item: 'data-highlighted:not-data-disabled:before:bg-elevated',
+    }"
   >
+    <template #close>
+      <UButton variant="ghost" aria-label="Close search" class="size-10 justify-center p-0 pointer-coarse:size-11" @click="open = false">
+        <UKbd class="hidden min-w-8 normal-case sm:pointer-fine:inline-flex">Esc</UKbd>
+        <UIcon name="i-lucide-x" class="size-5 shrink-0 sm:pointer-fine:hidden" />
+      </UButton>
+    </template>
+
+    <template #group-label="{ group, label }">
+      {{ group.id === 'links' ? 'Browse docs' : label }}
+    </template>
+
     <template #item-label="{ item }">
-      <span v-if="item.prefix" class="vh-search-path">{{ searchPath(item.prefix) }}</span>
       <span class="vh-search-title">{{ item.label }}</span>
     </template>
 
-    <template #empty="{ searchTerm: term }">
-      <span v-if="status === 'loading'" role="status">Loading search…</span>
-      <span v-else-if="status === 'ready'">No pages match “{{ term }}”.</span>
+    <template #item-description="{ item }">
+      {{ item.prefix ? searchPath(item.prefix) : item.description }}
+    </template>
+
+    <template #item-trailing>
+      <UIcon name="i-lucide-corner-down-left" class="invisible hidden size-4 text-muted group-data-highlighted:visible sm:pointer-fine:block" />
+    </template>
+
+    <template #empty>
+      <span v-if="status === 'loading'" role="status" class="block py-4">Loading search…</span>
+      <UEmpty
+        v-else-if="status === 'ready'"
+        role="status"
+        variant="naked"
+        title="No matching pages"
+        description="Try a shorter name or check the spelling."
+      />
     </template>
 
     <template v-if="status === 'error'" #footer>
-      <div class="flex items-center justify-between gap-3 px-4 py-2 text-sm">
-        <span role="alert">Search could not load.</span>
-        <button type="button" class="cursor-pointer rounded px-2 py-1 font-medium text-highlighted underline" @click="retry">Try again</button>
-      </div>
+      <UAlert role="alert" icon="i-lucide-circle-alert" title="Search could not load." orientation="horizontal" class="items-center rounded-none bg-transparent px-4 py-2 ring-0">
+        <template #actions>
+          <UButton variant="outline" class="min-h-10 px-3 pointer-coarse:min-h-11" @click="retry">Try again</UButton>
+        </template>
+      </UAlert>
     </template>
   </LazyUContentSearch>
 </template>

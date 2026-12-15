@@ -122,11 +122,18 @@ function createHarness(options: { appBase?: string, dev?: boolean, saveData?: bo
       })
       return () => vue.h("div", { "data-test": "content-search", "data-status": props.searchStatus, "data-shortcut": props.shortcut }, [
         vue.h("input", {
-          id: props.input.id,
+          ...props.input,
           value: props.searchTerm,
           onInput: (event: Event) => emit("update:searchTerm", (event.target as HTMLInputElement).value),
         }),
-        results.value.length ? results.value.map(item => vue.h("a", { href: item.id }, item.title)) : slots.empty?.({ searchTerm: props.searchTerm }),
+        slots.close?.(),
+        results.value.length ? results.value.map(result => {
+          const item = { label: result.title, prefix: result.titles.join(" > ") + " >", description: result.content }
+          return vue.h("a", { href: result.id }, [
+            slots["item-label"]?.({ item }),
+            vue.h("span", slots["item-description"]?.({ item })),
+          ])
+        }) : slots.empty?.({ searchTerm: props.searchTerm }),
         slots.footer?.(),
       ])
     },
@@ -134,7 +141,15 @@ function createHarness(options: { appBase?: string, dev?: boolean, saveData?: bo
 
   const wrapper = mount(componentExports.default!, {
     attachTo: document.body,
-    global: { components: { LazyUContentSearch } },
+    global: {
+      components: {
+        LazyUContentSearch,
+        UEmpty: vue.defineComponent({ props: ["title", "description"], setup: props => () => vue.h("div", [props.title, props.description]) }),
+        UAlert: vue.defineComponent({ props: ["title"], setup: (props, { slots }) => () => vue.h("div", [props.title, slots.actions?.()]) }),
+        UButton: vue.defineComponent({ setup: (_, { slots }) => () => vue.h("button", slots.default?.()) }),
+      },
+      stubs: { UIcon: true, UKbd: true },
+    },
   })
 
   return {
@@ -292,6 +307,28 @@ describe("AppSearch lazy loading and shortcut", () => {
     }
   })
 
+  it("leads with the title, keeps long queries in the input and offers a named close control", async () => {
+    const { wrapper, open } = createHarness()
+    try {
+      open.value = true
+      await flushPromises()
+      const input = wrapper.get('input[aria-label="Search docs"]')
+      await input.setValue("queue")
+      await flushPromises()
+      expect(wrapper.get("a").findAll("span").map(span => span.text())).toEqual(["Queue", "Docs"])
+      const query = "missing".repeat(50)
+      await input.setValue(query)
+      await flushPromises()
+      expect(wrapper.get('[role="status"]').text()).toContain("Try a shorter name")
+      expect(wrapper.text()).not.toContain(query)
+      await wrapper.get('button[aria-label="Close search"]').trigger("click")
+      expect(open.value).toBe(false)
+    }
+    finally {
+      wrapper.unmount()
+    }
+  })
+
   it("retries in place and returns focus to the same query", async () => {
     const { wrapper, open, fetchMock } = createHarness()
     fetchMock.mockRejectedValueOnce(new Error("offline"))
@@ -302,7 +339,7 @@ describe("AppSearch lazy loading and shortcut", () => {
       await input.setValue("kv")
       await flushPromises()
       expect(wrapper.get('[role="alert"]').text()).toContain("Search")
-      const retry = wrapper.get("button")
+      const retry = wrapper.get('[role="alert"]').get("button")
       expect(retry.text()).toBe("Try again")
       retry.element.focus()
       await retry.trigger("click")
@@ -312,7 +349,7 @@ describe("AppSearch lazy loading and shortcut", () => {
       expect(document.activeElement).toBe(input.element)
       expect(input.element.value).toBe("kv")
       expect(wrapper.get("a").attributes("href")).toBe("/docs/kv")
-      expect(wrapper.find("button").exists()).toBe(false)
+      expect(wrapper.text()).not.toContain("Try again")
     }
     finally {
       wrapper.unmount()
