@@ -59,7 +59,7 @@ const stateText: Record<BootStepState, string> = {
 function failureCopy(failure: WebContainerFailure): { title: string, body: string } {
   switch (failure.kind) {
     case "install":
-      return { body: failure.exitCode === undefined ? failure.error.message : `npm install exited with code ${failure.exitCode}. The output shows which package failed.`, title: "Install failed" };
+      return { body: failure.exitCode === undefined ? failure.error.message : `The install command exited with code ${failure.exitCode}. The output shows which package failed.`, title: "Install failed" };
     case "server":
       return { body: failure.exitCode === undefined ? failure.error.message : `The dev server exited with code ${failure.exitCode}. Your edits are kept.`, title: "The dev server stopped" };
     case "unsupported":

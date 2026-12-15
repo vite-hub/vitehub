@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url"
 
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { createViteHubConsoleActionError } from "@vite-hub/internal/console"
-import { runOperation } from "@vite-hub/internal/operations"
+import { operationAccessAllows, operationSection, runOperation } from "@vite-hub/internal/operations"
 import { github } from "@vite-hub/source"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -147,9 +147,9 @@ describe("Console document editor route", () => {
     const permissions = () => documents("get", { collection: "posts", id: "hello" })
     signAs = request => signer.sign(request)
     await expect(permissions()).resolves.toMatchObject({ body: { value: [] } })
-    const sign = (section: string) => {
+    const sign = (section: string, ...others: string[]) => {
       signAs = async request => signedRpcRequest({
-        body: await request.text(), key: signer.key, url: request.url, caller: { via: "console", user, sections: [section] },
+        body: await request.text(), key: signer.key, url: request.url, caller: { via: "console", user, sections: [section, ...others] },
       })
     }
     sign("kv")
@@ -157,10 +157,38 @@ describe("Console document editor route", () => {
     sign("content:read")
     const read = { body: { value: [{ access: { read: true, write: false, publish: false } }] } }
     await expect(permissions()).resolves.toMatchObject(read)
+    sign("content:edit", "content", "content:read")
+    await expect(permissions()).resolves.toMatchObject(read)
+    sign("content:edit", "content")
+    const edit = { body: { value: [{ access: { read: true, write: true, publish: false } }] } }
+    await expect(permissions()).resolves.toMatchObject(edit)
+    installConsoleAccess({ mode: "token", authorize: () => ({ sections: ["content:read"] }) })
+    await expect(permissions()).resolves.toMatchObject(read)
     sign("content")
+    installConsoleAccess({ mode: "token", authorize: () => ({ sections: ["content:edit"] }) })
+    await expect(permissions()).resolves.toMatchObject(edit)
+    installConsoleAccess({ mode: "token", authorize: () => true })
     await expect(permissions()).resolves.toMatchObject({ body: { value: [{ access: { read: true, write: true, publish: true } }] } })
     installConsoleAccess({ mode: "token", authorize: () => ({ sections: ["content:read"] }) })
     await expect(permissions()).resolves.toMatchObject(read)
+  })
+
+  it("lets a draft editor save and preview but never publish through a custom editor", async () => {
+    const change = vi.fn(() => "done")
+    install(fakeActions({ save: change, remove: change, preview: change, publish: change, schedule: change, unschedule: change }))
+    installConsoleAccess({ mode: "open", authorize: () => ({ sections: ["content:edit"] }) })
+    await expect(call("definitions.list", { section: "content" })).resolves.toMatchObject({
+      body: { value: { collections: [{ access: { read: true, write: true, publish: false } }] } },
+    })
+    for (const action of ["save", "remove", "preview"]) expect((await documents(action, {})).status).toBe(200)
+    for (const action of ["publish", "schedule", "unschedule"]) expect((await documents(action, {})).status).toBe(403)
+    expect(change).toHaveBeenCalledTimes(3)
+  })
+
+  it("limits the Content operations of a draft editor to reads and draft changes", () => {
+    const access = { mode: "token", sections: ["content:read", "content:edit"] } as const
+    const changes = contentOperations.filter(operation => operation.kind !== "read" && operationAccessAllows(access, operationSection(operation, {}), operation))
+    expect(changes.map(operation => operation.name).sort()).toEqual(["content.remove", "content.rename", "content.restore", "content.save"])
   })
 
   it("passes a null user when the access mode has none", async () => {

@@ -53,7 +53,7 @@ export async function listConsoleSections(access: ConsoleAccess): Promise<Consol
     return { ...section, view: { ...section.view, personalOnly, personalReadOnly: !consoleAccessWrites(access, "webhooks:personal") } }
   })
   const result: ConsoleSectionsResponse = { sections }
-  const readOnly = sections.filter(section => !consoleAccessWrites(access, section))
+  const readOnly = sections.filter(section => !consoleAccessWrites(access, section === "content" ? "content:edit" : section))
   if (readOnly.length) result.readOnly = readOnly
   if (access.sections !== "all") result.scoped = true
   if (contributions.length) result.contributions = contributions

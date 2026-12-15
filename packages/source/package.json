@@ -48,6 +48,11 @@
       "import": "./dist/drizzle.js",
       "default": "./dist/drizzle.js"
     },
+    "./internal/files": {
+      "types": "./dist/internal/files.d.ts",
+      "import": "./dist/internal/files.js",
+      "default": "./dist/internal/files.js"
+    },
     "./internal/registry": {
       "types": "./dist/internal/registry.d.ts",
       "import": "./dist/internal/registry.js",

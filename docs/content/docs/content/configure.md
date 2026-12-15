@@ -405,7 +405,7 @@ A runtime can combine read-only `sources` with `collections`. They share one nam
 Add an `authorize` function to `defineContent()` in this app that decides who may read, edit, and publish. Follow https://vitehub.dev/docs/content/configure#access
 ::
 
-Set `authorize: 'console'` to manage every collection from the [Members page](/docs/console/account/members). The signed member’s Content section decides access after the app applies `console.authorize`. **Off** hides Content, **Read** lets the member open drafts, and **Full** also lets them add, edit, remove, and publish documents. A read-only request can only read.
+Set `authorize: 'console'` to manage every collection from the [Members page](/docs/console/account/members). The signed member’s Content section decides access after the app applies `console.authorize`. **Off** hides Content. **Read** lets the member open drafts. **Edit** also lets them add, change, rename, restore, and remove drafts. **Full** also lets them publish and schedule changes. A read-only request can only read.
 
 ```ts [server/content.ts] fragment
 export default defineContent({

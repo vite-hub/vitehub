@@ -25,11 +25,14 @@ const appModes = [
   { label: "App's sections", value: "app" },
   { label: "Choose sections", value: "pick" },
 ];
-const sectionModes = [
+const contentModes = [
   { label: "Off", value: "off" },
   { label: "Read", value: "read" },
+  { label: "Edit", value: "edit" },
   { label: "Full", value: "full" },
 ];
+
+const sectionModes = contentModes.filter(mode => mode.value !== "edit");
 
 const listed = computed(() => accessApps(props.apps, access.value));
 const problem = computed(() => accessProblem(access.value, listed.value));
@@ -64,7 +67,7 @@ function setAppMode(app: ConsoleAccessApp, value: string): void {
 }
 
 function isSectionMode(value: string): value is ConsoleSectionMode {
-  return value === "off" || value === "read" || value === "full";
+  return value === "off" || value === "read" || value === "edit" || value === "full";
 }
 
 function setSection(id: string, section: string, mode: string): void {
@@ -117,7 +120,8 @@ for (const app of listed.value) {
             <p v-if="!reported.get(app.id)?.loading && !sectionsOf(app).length" class="text-xs text-muted">{{ app.name }} reports no sections.</p>
             <div v-for="section in sectionsOf(app)" :key="section" class="flex flex-wrap items-center justify-between gap-2">
               <span :id="`${base}-${app.id}-${section}`" class="text-sm text-default">{{ sectionLabel(section) }}<span v-if="reported.get(app.id)?.sections && !app.hosted && !reported.get(app.id)?.sections?.includes(section)" class="text-xs text-muted"> · Not in the app now</span></span>
-              <ConsoleRadioGroup :model-value="sectionModeOf(access.projectSections[app.id] ?? [], section)" :items="sectionModes" variant="segmented" :aria-labelledby="`${base}-${app.id}-${section}`" :disabled="disabled" @update:model-value="setSection(app.id, section, $event ?? 'off')" />
+              <ConsoleRadioGroup :model-value="sectionModeOf(access.projectSections[app.id] ?? [], section)" :items="section === 'content' ? contentModes : sectionModes" variant="segmented" :aria-labelledby="`${base}-${app.id}-${section}`" :disabled="disabled" @update:model-value="setSection(app.id, section, $event ?? 'off')" />
+              <p v-if="section === 'content'" class="basis-full text-xs text-muted">Edit lets members change drafts. Full also lets them publish and schedule changes.</p>
             </div>
           </div>
         </li>

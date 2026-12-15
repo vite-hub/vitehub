@@ -18,6 +18,7 @@ const documentsAction = defineConsoleOperation({
     ? typeof body === "object" && body !== null && "action" in body && (body.action === "report" || body.action === "release")
     : consoleDocumentReadActions.has(action),
   name: "documents.action",
+  scope: ({ action, section }) => section === "content" && ["save", "remove", "rename", "restore", "session", "preview"].includes(action) ? "edit" : undefined,
   run: async ({ action, body, section }, context) => {
     const documents = await import("../../console/runtime/server/documents.ts")
     if (body === undefined) {

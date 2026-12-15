@@ -56,7 +56,7 @@ export function consoleAuthorizedSections(result: unknown): readonly ConsoleSect
   if (!Array.isArray(sectionsValue)) return
   const sections: unknown[] = sectionsValue
   if (!sections.every(isSectionId)) return
-  return Object.freeze([...new Set(sections)])
+  return Object.freeze([...new Set(sections.flatMap(section => section === "content:edit" ? ["content:read", section] : [section]))])
 }
 
 /**
@@ -79,8 +79,13 @@ export function consoleAuthorizedGrants(result: unknown): readonly string[] | un
  * section or a scope that the app does not grant.
  */
 export function narrowConsoleSections(allowed: "all" | readonly string[], requested: readonly string[]): readonly string[] {
+  const edit = requested.includes("content:edit") && !requested.includes("content:read")
   const modes = new Map<string, "read" | "write">()
   for (const entry of requested) {
+    if (entry === "content:edit") {
+      modes.set("content", "read")
+      continue
+    }
     const read = entry.endsWith(readOnlySectionSuffix)
     const section = read ? entry.slice(0, -readOnlySectionSuffix.length) : entry
     if (read || !modes.has(section)) modes.set(section, read ? "read" : "write")
@@ -89,6 +94,7 @@ export function narrowConsoleSections(allowed: "all" | readonly string[], reques
   return Object.freeze([...new Set(grants.flatMap((grant) => {
     const read = grant.endsWith(readOnlySectionSuffix)
     const base = read ? grant.slice(0, -readOnlySectionSuffix.length) : grant
+    if (edit && (grant === "content" || grant === "content:edit")) return ["content:read", "content:edit"]
     const separator = base.indexOf(":")
     const mode = modes.get(separator === -1 ? base : base.slice(0, separator))
     if (!mode) return []
