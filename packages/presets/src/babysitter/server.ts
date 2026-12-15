@@ -3124,6 +3124,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   }
                   await assertLease();
                   if (checkRuns && !modelDispatched) await pullRequestInbox.reportRunning(inboxClaim);
+                  if (!modelDispatched && !placementLease?.sandbox) localPass.check();
                   modelDispatched = true;
                   dispatching = true;
                   if (workerSettings.sandbox && !placementLease?.sandbox) startExecuting();
@@ -3147,7 +3148,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   if (executing) { executing = false; executingModelPasses--; }
                 }
               }).catch(async (error: unknown) => {
-                if (recordedPass && isProviderFailure(error) && pullRequestInbox.now() - recordedPass.at < providerFailureReleaseMs
+                const deferred = !modelDispatched && isBabysitterPlacementCapacityError(error);
+                if (recordedPass && (deferred || isProviderFailure(error) && pullRequestInbox.now() - recordedPass.at < providerFailureReleaseMs)
                   && await pullRequestInbox.releaseModelPass(inboxClaim, recordedPass.at, recordedPass.exemption)) {
                   schedulerEvent("babysitter.daily_pass_budget.released", { ...owner, head_sha: pullRequest.headRefOid, ...recordedPass.exemption ? { exemption: recordedPass.exemption } : {},
                     reason: (error instanceof Error ? error.message : String(error)).slice(0, 160) });

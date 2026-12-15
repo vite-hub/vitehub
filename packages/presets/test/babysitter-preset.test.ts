@@ -5479,6 +5479,45 @@ describe("Babysitter preset runtime", () => {
     } finally { install.mockRestore(); await f.runtime.inbox.close(); }
   });
 
+  it("returns the reserved pass when webhook pressure starts while reporting the first local dispatch", async () => {
+    let paused = false;
+    const f = await fixture(false, false, {
+      verifyHostIdentity: true, localPaused: () => paused, options: { status: { comment: false, checkRun: true } },
+    });
+    const reportRunning = f.runtime.inbox.reportRunning.bind(f.runtime.inbox);
+    const report = vi.spyOn(f.runtime.inbox, "reportRunning").mockImplementationOnce(async claim => {
+      await reportRunning(claim);
+      paused = true;
+    });
+    try {
+      await f.reconcile();
+      expect(report).toHaveBeenCalledOnce();
+      expect(openSession).not.toHaveBeenCalled();
+      const pr = await f.runtime.inbox.get("acme/app", 12);
+      expect(pr).toMatchObject({ status: "waiting", lease: null, wait: { reasonCode: "placement-capacity" } });
+      expect(pr?.dailyPassBudget?.passes).toEqual([]);
+      expect(pr?.progressBudget?.count ?? 0).toBe(0);
+      expect(f.events).toHaveBeenCalledWith("babysitter.daily_pass_budget.released", expect.anything());
+    } finally { report.mockRestore(); await f.runtime.inbox.close(); }
+  });
+
+  it("keeps the original pass budget entry when webhook pressure starts during a provider retry", async () => {
+    let paused = false;
+    const f = await fixture(false, false, { localPaused: () => paused, providerRetryDelayMs: 1 });
+    const provider = openSession.getMockImplementation()!;
+    openSession.mockImplementationOnce(async (...args: unknown[]) => {
+      const session = await provider(...args);
+      paused = true;
+      return { ...session, start: async () => quotaTurn("429 Too Many Requests") };
+    });
+    try {
+      await f.reconcile();
+      expect(openSession).toHaveBeenCalledTimes(2);
+      expect(f.passes).toHaveLength(1);
+      expect((await f.runtime.inbox.get("acme/app", 12))?.dailyPassBudget?.passes).toHaveLength(1);
+    } finally { await f.runtime.inbox.close(); }
+  });
+
   it("sends new passes to healthy remote capacity under webhook pressure", async () => {
     const release = vi.fn();
     const place = vi.fn(() => ({ sandbox: { runtime: "trusted-host" as const, requires: ["sh"] }, release }));
