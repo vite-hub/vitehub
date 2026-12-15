@@ -15,6 +15,12 @@ export default defineMcpTool({
 
 Turn it on with `vitehub({ auth: true, mcp: true })` and `mcpOAuth()` from `vite-hub/auth/mcp`, or with `vitehub({ mcp: { auth: false } })` to let anyone call every tool. User docs: [MCP server](https://vitehub.dev/docs/mcp).
 
+## Vite DevTools
+
+With `DevTools()` from `@vitejs/devtools` in your Vite plugins, ViteHub adds **MCP client** to the dock during development. Open **Tools** to run a tool or **Doctor** to check the tool definitions. The panel uses the prebuilt client from `is-mcp-ok`. Your app does not need Vue.
+
+The client uses `mcp.route` under Nitro's `baseURL` and keeps the server's access checks. If you also set `publicRoute`, the client still uses `route`. An explicit `mcpInspector()` from `is-mcp-ok/vite` takes precedence.
+
 ## Contract
 
 - The tool name is the file path below `mcp/tools/` without the extension. A name that MCP does not allow fails the build with `MCP_B0002`.
