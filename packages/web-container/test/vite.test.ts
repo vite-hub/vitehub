@@ -29,7 +29,11 @@ describe("webContainerRouteRules", () => {
       "/play/**": { headers: { "x-frame-options": "DENY", ...webContainerHeaders }, prerender: true },
       "/tutorial": { headers: webContainerHeaders },
     })
-    expect(webContainerRouteRules(["/**"])).toEqual({ "/": { headers: webContainerHeaders }, "/**": { headers: webContainerHeaders } })
+    expect(webContainerRouteRules(["/**"])).toEqual({
+      "/": { headers: webContainerHeaders },
+      "/**": { headers: webContainerHeaders },
+      "/webcontainer/connect/:id": { headers: { "Cross-Origin-Opener-Policy": "unsafe-none", "Cross-Origin-Embedder-Policy": "unsafe-none" } },
+    })
   })
 })
 
@@ -39,10 +43,11 @@ describe("webContainerVitePlugin", () => {
     expect(() => webContainerVitePlugin({ routes: ["playground"] })).toThrow(/must start with "\/"/)
   })
 
-  it("adds the Nitro route rules, next to the rules of the app", async () => {
-    const config: UserConfig & { nitro?: { routeRules?: Record<string, unknown> } } = { nitro: { routeRules: { "/api/**": { cors: true } } } }
+  it("adds the preview connection handler and keeps the Nitro rules of the app", async () => {
+    const config: UserConfig & { nitro?: { handlers?: unknown[], routeRules?: Record<string, unknown> } } = { nitro: { routeRules: { "/api/**": { cors: true } } } }
     const hook = webContainerVitePlugin({ routes: ["/play/**"] }).config
     await (typeof hook === "function" ? hook : hook!.handler).call({} as never, config, { command: "build", mode: "production" })
+    expect(config.nitro?.handlers).toContainEqual({ handler: "#vitehub/web-container/connect", middleware: true })
     expect(config.nitro?.routeRules).toEqual({
       "/api/**": { cors: true },
       "/play": { headers: webContainerHeaders },
@@ -70,14 +75,24 @@ describe("webContainerVitePlugin", () => {
     }
   }
 
+  async function expectPreviewConnection(origin: string) {
+    const response = await fetch(new URL("/webcontainer/connect/abc12345", origin))
+    expect(response.status).toBe(200)
+    expect(response.headers.get("content-type")).toContain("text/html")
+    expect(response.headers.get("cross-origin-opener-policy")).toBe("unsafe-none")
+    expect(response.headers.get("cross-origin-embedder-policy")).toBe("unsafe-none")
+    expect(await response.text()).toContain("setupConnect()")
+  }
+
   const isolated = { coep: webContainerHeaders["Cross-Origin-Embedder-Policy"], coop: webContainerHeaders["Cross-Origin-Opener-Policy"] }
   const plain = { coep: null, coop: null }
 
-  it("sets the isolation headers only on configured routes in vite dev", async () => {
+  it("keeps the preview connection open inside an isolated route in vite dev", async () => {
     const server = await createServer({
+      appType: "mpa",
       configFile: false,
       logLevel: "silent",
-      plugins: [webContainerVitePlugin({ routes: ["/playground/**"] })],
+      plugins: [webContainerVitePlugin({ routes: ["/playground/**", "/webcontainer/**"] })],
       root,
       server: { host: "127.0.0.1", port: 0 },
     })
@@ -86,6 +101,8 @@ describe("webContainerVitePlugin", () => {
       const origin = server.resolvedUrls!.local[0]!
       expect(await headersOf(origin, "/playground/")).toEqual(isolated)
       expect(await headersOf(origin, "/")).toEqual(plain)
+      expect(await headersOf(origin, "/webcontainer/connect/abc12345/extra")).toEqual(isolated)
+      await expectPreviewConnection(origin)
     }
     finally {
       await server.close()
@@ -97,6 +114,7 @@ describe("webContainerVitePlugin", () => {
     await writeFile(join(root, "dist/index.html"), "<!doctype html><title>home</title>")
     await writeFile(join(root, "dist/playground/index.html"), "<!doctype html><title>playground</title>")
     const server = await preview({
+      appType: "mpa",
       configFile: false,
       logLevel: "silent",
       plugins: [webContainerVitePlugin({ routes: ["/playground/**"] })],
@@ -107,6 +125,7 @@ describe("webContainerVitePlugin", () => {
       const origin = server.resolvedUrls!.local[0]!
       expect(await headersOf(origin, "/playground/")).toEqual(isolated)
       expect(await headersOf(origin, "/")).toEqual(plain)
+      await expectPreviewConnection(origin)
     }
     finally {
       await server.close()

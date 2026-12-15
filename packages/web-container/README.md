@@ -43,6 +43,8 @@ In Nuxt, set `vitehub: { webContainer: { routes: ["/playground/**"] } }` in `nux
 
 ViteHub sends the headers in `vite dev`, in `vite preview`, and from the built server through Nitro route rules. `/playground` matches that path only. `/playground/**` matches it and every path below it. In Nuxt, a link into or out of these routes loads a new document, because a page keeps the headers it loaded with.
 
+To open a preview in a new tab, keep the playground tab open. ViteHub serves `/webcontainer/connect/:id` at the origin root, even if the app has a base path. If you use a reverse proxy, forward this path to Vite or Nitro without changing the path or its response headers.
+
 ## Boot an app and open its preview
 
 ```ts
