@@ -550,7 +550,23 @@ export function docsMcpInstallLinks(server: { name: string, url: string }): { cu
 }
 
 function searchWords(text: string): string[] {
-  return text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  return text.match(/[\p{L}\p{N}]+/gu) ?? []
+}
+
+const identifierBoundary = /[\p{Ll}\p{N}](?=\p{Lu})|\p{Lu}(?=\p{Lu}\p{Ll})/gu
+
+function indexWords(text: string): string[] {
+  const words = new Set<string>()
+  for (const word of searchWords(text)) {
+    const lower = word.toLowerCase()
+    words.add(lower)
+    if (word === lower) continue
+    const spaced = word.replace(identifierBoundary, "$& ")
+    if (spaced !== word) {
+      for (const part of spaced.split(" ")) words.add(part.toLowerCase())
+    }
+  }
+  return [...words]
 }
 
 function allowedTypos(word: string): number {
@@ -595,6 +611,7 @@ function wordMatch(query: string, words: readonly string[], fuzzy: boolean): num
 interface SearchEntry {
   record: DocsSearchSection
   order: number
+  originalTitle: string
   title: string[]
   keywords: string[]
   trail: string[]
@@ -616,14 +633,16 @@ export function createDocsSearch(records: readonly DocsSearchSection[]): (query:
   const entries: SearchEntry[] = records.map((record, order) => ({
     record,
     order,
-    title: searchWords(record.title),
-    keywords: searchWords((record.keywords ?? []).join(" ")),
-    trail: searchWords(record.titles.join(" ")),
-    content: [...new Set(searchWords(record.content))],
+    originalTitle: searchWords(record.title.toLowerCase()).join(" "),
+    title: indexWords(record.title),
+    keywords: indexWords((record.keywords ?? []).join(" ")),
+    trail: indexWords(record.titles.join(" ")),
+    content: indexWords(record.content),
   }))
   return (query, limit) => {
-    const words = [...new Set(searchWords(query))]
+    const words = [...new Set(searchWords(query.toLowerCase()))]
     if (!words.length) return []
+    const phrase = words.join(" ")
     const hits: { entry: SearchEntry, inTitles: number, score: number, nested: boolean }[] = []
     for (const entry of entries) {
       const titleWeight = entry.record.level === 1 ? pageTitleWeight : headingWeight
@@ -644,7 +663,7 @@ export function createDocsSearch(records: readonly DocsSearchSection[]): (query:
         score += best
       }
       if (missed) continue
-      const exact = entry.title.join(" ") === words.join(" ")
+      const exact = entry.originalTitle === phrase
       if (exact) score += titleWeight / 2
       hits.push({ entry, inTitles, score, nested: entry.record.panel === true && !exact })
     }
