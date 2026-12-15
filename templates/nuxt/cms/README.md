@@ -35,7 +35,15 @@ Keep the SQLite file and Blob directory together on a persistent disk for one No
 
 To [preview drafts in production](https://vitehub.dev/docs/content/preview#signing-key), set `VITEHUB_CONTENT_KEY` to 32 random bytes encoded as base64 or hex. Generate it once with `openssl rand -base64 32` and keep it in the host's secret store.
 
-On Cloudflare, provision D1 and R2. On Vercel, configure a [hosted database](https://vitehub.dev/docs/database/hosts) and private Vercel Blob. Apply the included migrations before serving traffic. See [CMS hosts](https://vitehub.dev/docs/cms/hosts) for provisioning and [link the deployed app](https://vitehub.dev/docs/console/get-started#link-a-deployed-app) for signed editorial access. The local editor is only available in development.
+On Cloudflare, provision D1 and R2 and apply the included migrations before serving traffic.
+
+On Vercel, use a [hosted libSQL database](https://vitehub.dev/docs/database/hosts#select-a-hosted-database-for-vercel).
+
+1. Create a Turso database. Set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in the Vercel project for the build and runtime.
+2. Connect a private Vercel Blob store to the project. Verify that Vercel sets `BLOB_READ_WRITE_TOKEN`.
+3. With the same Turso variables in your shell, run `pnpm exec vitehub database migrate --remote` before serving traffic.
+
+See [CMS hosts](https://vitehub.dev/docs/cms/hosts) for provisioning and [link the deployed app](https://vitehub.dev/docs/console/get-started#link-a-deployed-app) for signed editorial access. The local editor is only available in development.
 
 Each deployment uses its own storage. Deploying the code alone starts the examples in an empty store. To [move published content and uploads](https://vitehub.dev/docs/content/cli#move-published-content), remove the `seed` option and its import in `server/content.ts` before the destination starts.
 
