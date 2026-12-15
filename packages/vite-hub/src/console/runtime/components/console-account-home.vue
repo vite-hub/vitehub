@@ -263,7 +263,7 @@ async function link(): Promise<void> {
                         <span v-if="commentsOf(row)?.open" class="vitehub-apps__count">{{ commentsOf(row)?.open }}</span>
                       </a>
                     </ConsoleTooltip>
-                    <a data-slot="button" data-size="sm" data-variant="ghost" :href="row.visit" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
+                    <a data-slot="button" data-size="sm" data-variant="outline" :href="row.visit" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
                   </span>
                   <ConsoleMenu :items="appActions(row)" :content="{ align: 'end' }">
                     <Button data-variant="ghost" data-size="sm" class="justify-center pointer-coarse:size-11" :aria-label="`More actions for ${row.identity.name}`"><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>

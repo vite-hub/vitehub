@@ -314,7 +314,7 @@ onBeforeUnmount(() => controller?.abort());
                     </component>
                     <span v-if="column.secondary" class="block text-xs text-muted empty:hidden">{{ operationSecondary(item, column) }}</span>
                   </td>
-                  <td v-if="hasActions && !readOnly" class="px-2 py-1 text-right whitespace-nowrap @2xl:w-px @max-2xl:order-4 @max-2xl:mt-1 @max-2xl:ml-auto @max-2xl:p-0">
+                  <td v-if="hasActions && !readOnly" class="space-x-1.5 px-2 py-1 text-right whitespace-nowrap @2xl:w-px @max-2xl:order-4 @max-2xl:mt-1 @max-2xl:ml-auto @max-2xl:p-0">
                     <code v-if="view.actionHint && operationValue(item, view.actionHint)" class="text-xs text-muted">{{ operationValue(item, view.actionHint) }}</code>
                     <!-- Above the row button, so an action does not open the item. -->
                     <Button
@@ -322,7 +322,7 @@ onBeforeUnmount(() => controller?.abort());
                       :key="action.label"
                       class="relative"
                       :aria-label="`${action.label} ${operationCell(item, view.columns[0]!)}`"
-                      data-variant="ghost"
+                      data-variant="outline"
                       data-size="xs"
                       :disabled="acting.has(itemId(item))"
                       @click="ask(item, action)"

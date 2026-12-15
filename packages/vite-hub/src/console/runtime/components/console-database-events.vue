@@ -141,9 +141,9 @@ onBeforeUnmount(() => {
             <td class="max-sm:col-start-2 max-sm:row-start-1 max-sm:text-right sm:px-3 sm:py-2" :class="item.state === 'failed' ? 'text-error' : ''">{{ item.state }}</td>
             <td class="tabular-nums max-sm:col-start-2 max-sm:row-start-3 max-sm:text-right max-sm:text-xs max-sm:text-muted sm:px-3 sm:py-2"><span class="sm:hidden">Attempts </span>{{ item.attempts }}</td>
             <td class="text-muted max-sm:col-start-1 max-sm:row-start-3 max-sm:text-xs sm:whitespace-nowrap sm:px-3 sm:py-2">{{ time(item) }}</td>
-            <td v-if="canRetry || canReplay" class="whitespace-nowrap text-right max-sm:col-span-2 max-sm:empty:hidden sm:px-3 sm:py-2">
-              <Button v-if="canRetry && item.state === 'failed'" data-variant="ghost" data-size="sm" :disabled="busy" @click="retry(item)"><span data-slot="label">Retry</span></Button>
-              <Button v-if="canReplay && item.state !== 'pending'" data-variant="ghost" data-size="sm" :disabled="busy" @click="replaying = item"><span data-slot="label">Replay</span></Button>
+            <td v-if="canRetry || canReplay" class="space-x-1.5 whitespace-nowrap text-right max-sm:col-span-2 max-sm:empty:hidden sm:px-3 sm:py-2">
+              <Button v-if="canRetry && item.state === 'failed'" data-variant="outline" data-size="sm" :disabled="busy" @click="retry(item)"><span data-slot="label">Retry</span></Button>
+              <Button v-if="canReplay && item.state !== 'pending'" data-variant="outline" data-size="sm" :disabled="busy" @click="replaying = item"><span data-slot="label">Replay</span></Button>
             </td>
           </tr>
         </tbody>

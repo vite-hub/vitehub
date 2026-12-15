@@ -214,7 +214,7 @@ const meta = computed(() => {
           <span class="truncate text-xs tabular-nums" :class="missing ? 'text-warning' : 'text-dimmed'">{{ meta }}</span>
         </span>
         <span v-if="!disabled" class="flex shrink-0 gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
-          <Button :id="inputId" data-variant="ghost" data-size="xs" :disabled="choosing" :aria-busy="choosing || undefined" @click="choose"><Icon v-if="choosing" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Replace</span></Button>
+          <Button :id="inputId" data-variant="outline" data-size="xs" :disabled="choosing" :aria-busy="choosing || undefined" @click="choose"><Icon v-if="choosing" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Replace</span></Button>
           <Button :aria-label="`Remove ${label.toLowerCase()}`" data-variant="ghost" data-size="xs" data-square @click="remove"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
         </span>
       </div>

@@ -452,7 +452,7 @@ onBeforeUnmount(() => {
                     <td class="text-right">
                       <Button
                         :title="description?.actions.revokeSession.reason"
-                        data-variant="ghost"
+                        data-variant="outline"
                         data-size="xs"
                         :disabled="!description?.actions.revokeSession.enabled"
                         @click="
@@ -503,7 +503,7 @@ onBeforeUnmount(() => {
                     <td class="text-muted">{{ authDate(client.lastUsed) }}</td>
                     <td class="text-right">
                       <Button
-                        data-variant="ghost"
+                        data-variant="outline"
                         data-size="xs"
                         :disabled="!description?.actions.revokeConsent.enabled"
                         @click="

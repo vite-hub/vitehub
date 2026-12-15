@@ -279,7 +279,7 @@ onBeforeUnmount(() => {
               <ConsoleTooltip :text="`Signed in ${consoleDateTime(pass.createdAt)}`">
                 <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">Used {{ lastUsed(pass) }}</span>
               </ConsoleTooltip>
-              <Button :aria-label="`Revoke ${pass.person.name} on ${pass.device}`" data-variant="ghost" data-size="xs" @click="askRevoke({ kind: 'session', session: pass })"><span data-slot="label">Revoke</span></Button>
+              <Button :aria-label="`Revoke ${pass.person.name} on ${pass.device}`" data-variant="outline" data-size="xs" @click="askRevoke({ kind: 'session', session: pass })"><span data-slot="label">Revoke</span></Button>
             </li>
           </ul>
           <p v-else class="px-3 py-4 text-center text-sm text-pretty text-muted">
@@ -305,7 +305,7 @@ onBeforeUnmount(() => {
                 <span class="text-pretty text-xs text-dimmed">{{ grantSummary("guest", item.grants, grants) }}<span class="whitespace-nowrap sm:hidden"> · {{ expiresIn(item.expiresAt) }}</span></span>
               </span>
               <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">{{ expiresIn(item.expiresAt) }}</span>
-              <Button :aria-label="`Revoke the invite for ${item.name}`" data-variant="ghost" data-size="xs" @click="askRevoke({ kind: 'invite', invite: item })"><span data-slot="label">Revoke</span></Button>
+              <Button :aria-label="`Revoke the invite for ${item.name}`" data-variant="outline" data-size="xs" @click="askRevoke({ kind: 'invite', invite: item })"><span data-slot="label">Revoke</span></Button>
             </li>
           </ul>
         </section>
