@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { CopyButton } from "@vite-hub/ui";
-import { cmsAvailability, cmsCli } from "../components/landing/cms-availability";
+import { cmsAvailability, cmsTemplateCommand } from "../components/landing/cms-availability";
 
 definePageMeta({ header: false });
 
@@ -9,7 +9,7 @@ const description = "Try editing a post in ViteHub CMS. Preview a draft and publ
 useSeoMeta({ title, description, ogTitle: title, ogDescription: description, ogImage: "https://vitehub.dev/images/cms/coast.webp" });
 
 const availability = cmsAvailability(import.meta.dev);
-const command = `${cmsCli} --template cms --yes`;
+const command = cmsTemplateCommand(availability === "released");
 const sail = { background: "bay", foreground: "boat", src: "/images/cms/sail.webp", alt: "A red sail in a breaking wave" };
 const terns = { background: "bluffs", foreground: "flock", src: "/images/cms/terns.webp", alt: "Terns above the cliffs" };
 const coast = { background: "horizon", foreground: "cliffs", src: "/images/cms/coast.webp", alt: "A lighthouse at sunset" };
@@ -55,7 +55,7 @@ const problems = [
           <code class="min-w-0 text-left text-xs sm:text-base">{{ command }}</code>
           <CopyButton :value="command" aria-label="Copy setup command" />
         </div>
-        <UButton size="xl" class="min-h-12 px-5 text-base" to="#local" trailing-icon="i-lucide-arrow-down">{{ availability === "preview" ? "Watch the walkthrough" : "Run it locally" }}</UButton>
+        <UButton size="xl" class="min-h-12 px-5 text-base" to="#local" trailing-icon="i-lucide-arrow-down">{{ availability === "preview" ? "See the CLI" : "Run it locally" }}</UButton>
       </div>
     </div>
 

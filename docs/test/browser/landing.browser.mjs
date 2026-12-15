@@ -114,9 +114,9 @@ test("the CMS demo keeps drafts and page comments with their post", async (t) =>
   const downloadButton = page.getByRole("button", { name: "Download cms.zip" });
   const local = page.locator("#local");
   assert.equal(await local.locator("video").count(), 1);
-  if (await page.getByRole("link", { name: "Watch the walkthrough" }).count()) {
+  if (await page.getByRole("link", { name: "See the CLI" }).count()) {
     assert.equal(await downloadButton.count(), 0);
-    assert.doesNotMatch(await page.locator("body").innerText(), /--from cms.zip|--template cms|pnpm vitehub editor/);
+    assert.doesNotMatch(await page.locator("body").innerText(), /--from cms.zip|npx create-vitehub@/);
   } else {
     const setup = await local.innerText();
     assert.match(setup, /--from cms.zip/);
@@ -152,4 +152,35 @@ test("the CMS demo keeps drafts and page comments with their post", async (t) =>
   assert.equal(await title.inputValue(), "The crossing");
   assert.equal(await review.locator("blockquote").innerText(), "The crossing");
   assert.ok(await button("Publish").isDisabled());
+});
+
+test("the CMS terminal shows a complete transcript with reduced motion and can replay on demand", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 320, height: 720 } });
+  await page.goto(new URL("/cms#local", base).href);
+  await page.locator("#editor:not([inert])").waitFor();
+  const local = page.locator("#local");
+  const terminal = local.locator("figure");
+  assert.equal(await terminal.getByRole("button").count(), 0);
+  assert.match(await terminal.innerText(), /--template cms --yes/);
+  assert.match(await terminal.innerText(), /cd journal && pnpm dev/);
+  assert.match(await terminal.innerText(), /Headline Agent saved “Against the tide” as a draft/);
+  assert.ok(await terminal.getByText("Draft for review").isVisible());
+  assert.ok(await terminal.evaluate(element => element.scrollWidth <= element.clientWidth));
+
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const control = (action) => terminal.getByRole("button", { name: `${action} terminal animation` });
+  await control("Pause").click();
+  assert.ok(await terminal.getByText("Published", { exact: true }).isVisible());
+  await control("Resume").click();
+  await control("Replay").click();
+  await control("Pause").click();
+  assert.ok(await terminal.getByText("Published", { exact: true }).isVisible());
+
+  const video = local.locator("video");
+  assert.ok(await video.isHidden());
+  await local.locator("summary").click();
+  assert.ok(await video.isVisible());
+  assert.equal(await video.locator("track[kind=captions]").count(), 1);
 });

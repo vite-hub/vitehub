@@ -13,6 +13,7 @@ const props = defineProps<{ availability: ReturnType<typeof cmsAvailability>; co
 useDocsKitCss();
 const mounted = useMounted();
 const editor = useTemplateRef("editor");
+const walkthrough = useTemplateRef("walkthrough");
 const visible = useElementVisibility(editor);
 const visibility = useDocumentVisibility();
 const reduced = usePreferredReducedMotion();
@@ -372,7 +373,7 @@ function applySuggestion() {
     <div class="min-w-0 md:order-last">
       <template v-if="availability === 'preview'">
         <h2 class="font-serif text-4xl tracking-tight text-balance">From CLI to Console.</h2>
-        <p class="mt-4 text-pretty">Watch a developer create Field Notes, start the dev server and review an Agent’s draft before publishing it.</p>
+        <p class="mt-4 text-pretty">Start Field Notes and its editor on one dev server. The Agent can save a draft. You decide when to publish it.</p>
         <p class="mt-3 text-sm text-muted">The starter will be available in an upcoming ViteHub release. Try the editor above in the meantime.</p>
       </template>
       <template v-else>
@@ -387,14 +388,20 @@ function applySuggestion() {
           <pre class="min-w-0 flex-1 text-xs/5 whitespace-pre-wrap sm:leading-6"><code>{{ commands }}</code></pre>
           <CopyButton :value="commands" aria-label="Copy setup commands" />
         </div>
-        <p v-if="availability === 'released'" class="mt-3 text-sm text-muted">In a second terminal in <code>journal</code>, run <code>pnpm vitehub editor draft crossing "Into the wind"</code>. Open <code>/admin</code> on the dev server to review and publish the Agent’s draft.</p>
+        <p v-if="availability === 'released'" class="mt-3 text-sm text-muted">In a second terminal in <code>journal</code>, run <code>pnpm vitehub editor draft crossing "Against the tide"</code>. Open <code>/admin</code> on the dev server to review and publish the Agent’s draft.</p>
       </template>
     </div>
-    <video class="site aspect-video w-full" controls playsinline preload="none"
-      aria-label="Create a site, start the dev server and publish an Agent draft in Console"
-      poster="/images/cms/walkthrough.webp" src="/images/cms/walkthrough.mp4">
-      <track kind="captions" label="English" srclang="en" src="/images/cms/walkthrough.vtt" default>
-    </video>
+    <div class="min-w-0">
+      <LandingCmsTerminal :released="availability === 'released'" />
+      <details class="mt-2" @toggle="walkthrough?.pause()">
+        <summary class="cursor-pointer py-3 text-sm font-medium">Watch the full walkthrough (51s)</summary>
+        <video ref="walkthrough" class="site aspect-video w-full" controls playsinline preload="none"
+          aria-label="Create a site, start the dev server and publish an Agent draft in Console"
+          poster="/images/cms/walkthrough.webp" src="/images/cms/walkthrough.mp4">
+          <track kind="captions" label="English" srclang="en" src="/images/cms/walkthrough.vtt" default>
+        </video>
+      </details>
+    </div>
   </section>
 </template>
 

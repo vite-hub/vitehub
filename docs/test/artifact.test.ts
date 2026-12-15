@@ -183,8 +183,9 @@ describe("Cloudflare docs artifact", () => {
     const archive = resolve(docsRoot, ".output/public/examples/cms.zip");
     if (cmsAvailability(false) === "preview") {
       expect(existsSync(archive)).toBe(false);
-      expect(html).toContain("Watch the walkthrough");
-      expect(html).not.toMatch(/Download cms.zip|--from cms.zip|--template cms|pnpm vitehub editor/);
+      expect(html).toContain("See the CLI");
+      expect(html).toContain("Terminal preview");
+      expect(html).not.toMatch(/Download cms.zip|--from cms.zip|Copy setup command|npx create-vitehub@/);
     } else {
       expect(existsSync(archive)).toBe(true);
       expect(html).toContain("Download cms.zip");
