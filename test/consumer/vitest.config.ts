@@ -2,9 +2,12 @@ import { resolve } from "node:path"
 
 import { defineConfig } from "vitest/config"
 
+import { keepConfigWorkerLimit } from "../../vitest.shared.ts"
+
 import { testLayerIncludes } from "../layers.ts"
 
 export default defineConfig({
+  plugins: [keepConfigWorkerLimit(1)],
   test: {
     environment: "node",
     env: {

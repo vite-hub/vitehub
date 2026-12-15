@@ -159,9 +159,10 @@ describe("docs redirects registration", () => {
 });
 
 describe("docs legacy fragment middleware", () => {
-  it("skips loading the fragment map when no hash is present", async () => {
+  it("skips the fragment map for empty hashes and links outside the docs", async () => {
     expect(await legacyFragmentMiddleware({ path: "/docs/console", hash: "" })).toBeUndefined();
     expect(await legacyFragmentMiddleware({ path: "/docs/console", hash: "#" })).toBeUndefined();
+    expect(await legacyFragmentMiddleware({ path: "/playground", hash: "#code=shared" })).toBeUndefined();
     expect(legacyFragmentsImports).toBe(0);
     expect(navigateToMock).not.toHaveBeenCalled();
   });

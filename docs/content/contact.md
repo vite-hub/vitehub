@@ -1,20 +1,20 @@
 ---
 title: Contact ViteHub
-description: Where to ask for ViteHub help, report bugs and security issues, and fix the docs.
+description: Report a security issue in private, ask for help on Discord, or file a bug on GitHub.
 ---
-
-ViteHub is an open-source project. It has no sales desk, paid support, or hosted customer accounts. Pick the channel that fits your need, so maintainers get enough context and sensitive data stays out of public threads.
-
-## Questions and implementation help
-
-Ask in the [ViteHub Discord community](https://chat.vitehub.dev) for help with code, design, or choosing between Server Primitives and Agents. Include your ViteHub version, host or framework, the expected behavior, and a small example if you can. Remove tokens, personal data, private code, and provider credentials before you post.
-
-## Bugs and documentation
-
-Open a [GitHub issue](https://github.com/vite-hub/vitehub/issues) for a bug you can reproduce or a gap in the docs. Search existing issues first. Then describe what happened, what you expected, and the smallest command or repository that shows it. You can also send doc fixes as pull requests.
 
 ## Security reports
 
-Do not post a possible vulnerability in Discord or a public issue. Follow the [ViteHub security policy](https://github.com/vite-hub/vitehub/security/policy) to open a private channel before you share the report or proof. Include the affected versions and a safe reproduction. Do not include credentials or data from systems you do not own or may not test.
+Follow the [ViteHub security policy](https://github.com/vite-hub/vitehub/security/policy) to open a private channel. Do not post details or proof of a possible vulnerability on Discord or in a public issue.
 
-ViteHub has no support phone number or postal address. If the project gets a legal entity, mailing address, or support email, update this page and the site's structured identity data together.
+Include the affected versions and a safe way to reproduce the problem. Leave out credentials. Only include data from systems you own and have permission to test.
+
+## Questions and implementation help
+
+Ask the [ViteHub community on Discord](https://chat.vitehub.dev) for help with code, design, or choosing between Server Primitives and Agents. Include your ViteHub version, host or framework, what you expected, and a small example if possible. Remove tokens, provider credentials, personal data, and private code before you post.
+
+## Bugs and documentation
+
+Search [GitHub issues](https://github.com/vite-hub/vitehub/issues) for the bug or gap in the docs. If no issue matches, open one with the smallest command or repository that reproduces the problem. Describe what you expected and what happened. You can also send a pull request to fix the docs.
+
+ViteHub is an open-source project with no sales desk, paid support, hosted customer accounts, support phone number, or postal address.

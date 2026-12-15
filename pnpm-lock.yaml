@@ -482,8 +482,8 @@ catalogs:
       specifier: ^9.0.0
       version: 9.0.0
     is-mcp-ok:
-      specifier: 0.2.0
-      version: 0.2.0
+      specifier: 0.3.1
+      version: 0.3.1
     my-bad:
       specifier: 1.3.1
       version: 1.3.1
@@ -502,6 +502,9 @@ catalogs:
     valibot:
       specifier: ^1.6.0
       version: 1.6.0
+    whoacted:
+      specifier: 0.1.0
+      version: 0.1.0
     zod:
       specifier: ^4.6.7
       version: 4.6.7
@@ -705,7 +708,6 @@ catalogs:
       version: 0.2.17
 
 overrides:
-  vite-hub>is-mcp-ok: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836
   comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@b56fef2
   comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@b56fef2
   mdast-util-from-markdown>micromark: 4.0.2
@@ -2057,6 +2059,9 @@ importers:
       valibot:
         specifier: catalog:runtime
         version: 1.6.0(typescript@6.0.3)
+      whoacted:
+        specifier: catalog:runtime
+        version: 0.1.0
     devDependencies:
       '@electric-sql/pglite':
         specifier: catalog:database
@@ -3605,7 +3610,7 @@ importers:
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
       is-mcp-ok:
         specifier: catalog:runtime
-        version: 0.2.0
+        version: 0.3.1(vue@3.5.47(typescript@6.0.3))
       nostics:
         specifier: catalog:runtime
         version: 1.4.0
@@ -4976,8 +4981,8 @@ importers:
         specifier: 21.0.4
         version: 21.0.4
       is-mcp-ok:
-        specifier: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836
-        version: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836(vue@3.5.47(typescript@6.0.3))
+        specifier: catalog:runtime
+        version: 0.3.1(vue@3.5.47(typescript@6.0.3))
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0
@@ -5665,6 +5670,64 @@ importers:
       '@emulators/core':
         specifier: 0.14.0
         version: 0.14.0
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+      vue-tsc:
+        specifier: ^3.4.1
+        version: 3.4.1(typescript@6.0.3)
+
+  templates/nuxt/cms:
+    dependencies:
+      '@tailwindcss/vite':
+        specifier: ^4.3.5
+        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))
+      '@vite-hub/agent':
+        specifier: '*'
+        version: link:../../../packages/agent
+      '@vite-hub/blob':
+        specifier: '*'
+        version: link:../../../packages/blob
+      '@vite-hub/cms':
+        specifier: '*'
+        version: link:../../../packages/cms
+      '@vite-hub/content':
+        specifier: '*'
+        version: link:../../../packages/content
+      '@vite-hub/database':
+        specifier: '*'
+        version: link:../../../packages/database
+      '@vite-hub/kit':
+        specifier: '*'
+        version: link:../../../packages/kit
+      '@vite-hub/workspace':
+        specifier: '*'
+        version: link:../../../packages/workspace
+      drizzle-orm:
+        specifier: 1.0.0-rc.6
+        version: 1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.2.0)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.6.0(typescript@6.0.3))(zod@4.6.7)
+      nitro:
+        specifier: ^3.0.261103-rc
+        version: 3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a)
+      nuxt:
+        specifier: ^4.7.0
+        version: 4.7.0(eac8080597fd9f4bc782e6b7fb17d38d)
+      tailwindcss:
+        specifier: ^4.3.5
+        version: 4.3.5
+      vite-hub:
+        specifier: '*'
+        version: link:../../../packages/vite-hub
+      vue:
+        specifier: 3.5.47
+        version: 3.5.47(typescript@6.0.3)
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      drizzle-kit:
+        specifier: 1.0.0-rc.6
+        version: 1.0.0-rc.6(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.2.0)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.6.0(typescript@6.0.3))(zod@4.6.7))(oxc-parser@0.160.0)
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -16707,14 +16770,8 @@ packages:
     resolution: {integrity: sha512-qP1vozQRI+BMOPcjFzrjXuQvdak2pHNUMZoeG2eRbiSqyvbEf/wQtEOTOX1guk6E3t36RkaqiSt8A/6YElNxLQ==}
     engines: {node: '>=12'}
 
-  is-mcp-ok@0.2.0:
-    resolution: {integrity: sha512-PFTfp/ilda0gGr4FO8CAfoh8hYy9igALG/sB/Yhw4QEzAVV5RQYYNRCDRPcglK3yYf594dhDKEUcS6DM6dPJkQ==}
-    engines: {node: '>=22.12.0'}
-    hasBin: true
-
-  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836:
-    resolution: {integrity: sha512-dXx4Tx3+QzE1hFechXTQOebzQiHIg5qmcjPXGX3J4KryYeLgdGiqsqKQGQhSdCc0AjEbMODTXvaQKeo6DL7VoA==, tarball: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836}
-    version: 0.3.0
+  is-mcp-ok@0.3.1:
+    resolution: {integrity: sha512-CEG/JgRRoRcGH9ULHl+H2XkyR+HO4aF55VLSS3E60KnP8c+t7TBU9CoW0ve0ko+FfalGZMZYRIrJOLK843X0BQ==}
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
@@ -20311,6 +20368,9 @@ packages:
     resolution: {integrity: sha512-oGLe46MIrCRqX7ytPUf66EAYvdeMIZYn3WaocqqKZAxrBpkqHfL/qvTyJ/bTk5+AqHCjXmrv3CEWgy368zhRUg==}
     engines: {node: ^20.17.0 || >=22.9.0}
     hasBin: true
+
+  whoacted@0.1.0:
+    resolution: {integrity: sha512-I85lCkGKw8UWkvagBrEKMa/7EvGFtuvFqzpsf84I1d7INTW3O8J0nKfvSi4iKzz0H11qSo9cSVX4++UG5zh+Ww==}
 
   whoasks@0.1.0:
     resolution: {integrity: sha512-xvAKA3/U9Wyydr9U2TAU1Q/qGOmS7oXemZX4RdzhHFi+fEm7zXCzLndupUBA9z+m91YjI1J7e9a8X9cKucCV7Q==}
@@ -39898,9 +39958,7 @@ snapshots:
 
   is-interactive@2.0.0: {}
 
-  is-mcp-ok@0.2.0: {}
-
-  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@4f18836(vue@3.5.47(typescript@6.0.3)):
+  is-mcp-ok@0.3.1(vue@3.5.47(typescript@6.0.3)):
     optionalDependencies:
       vue: 3.5.47(typescript@6.0.3)
 
@@ -49257,6 +49315,8 @@ snapshots:
     dependencies:
       isexe: 4.0.0
     optional: true
+
+  whoacted@0.1.0: {}
 
   whoasks@0.1.0(h3@2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)):
     dependencies:

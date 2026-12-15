@@ -4,6 +4,7 @@ import { agentPromptMaxLength } from "@vite-hub/ui";
 import { H3 } from "h3";
 import { array, parse, record, string } from "valibot";
 import { describe, expect, it } from "vitest";
+import { cmsAvailability } from "../app/components/landing/cms-availability";
 import {
   agentStory,
   closing,
@@ -21,6 +22,16 @@ const homeMarkdown = readFileSync(resolve(import.meta.dirname, "../content/index
 const landingComponent = (name: string) => readFileSync(resolve(import.meta.dirname, "../app/components/landing", name), "utf8");
 
 describe("landing page", () => {
+  it("only publishes the CMS download for a verified CLI and runtime", () => {
+    expect(cmsAvailability(false, "0.13.0")).toBe("preview");
+    expect(cmsAvailability(true, "0.13.0")).toBe("checkout");
+    expect(cmsAvailability(false, "1.0.0", null)).toBe("preview");
+    expect(cmsAvailability(false, "1.0.0-rc.1", "1.0.0")).toBe("preview");
+    expect(cmsAvailability(false, "1.0.1", "1.0.0")).toBe("preview");
+    expect(cmsAvailability(false, "1.0.0", "1.0.0")).toBe("released");
+    expect(cmsAvailability(true, "1.0.0", "1.0.0")).toBe("released");
+  });
+
   it("offers the agent prompt first, then the package commands", () => {
     expect(installOptions).not.toHaveProperty("skill");
     expect(installOptions.prompt.label).toBe("Prompt");
@@ -173,6 +184,7 @@ describe("landing page", () => {
       homeHero.title,
       homeHero.description,
       installOptions.prompt.text,
+      ...installOptions.packages.map((option) => option.command),
       homeHero.start.label,
       homeHero.docs.label,
       homeHero.nuxthub.label,
@@ -183,6 +195,8 @@ describe("landing page", () => {
       closing.release,
       ...closing.links.map((link) => link.label),
       ...landingPrimitiveGroups.map((group) => group.label),
+      ...landingPrimitives.map((primitive) => `[${primitive.name}](${primitive.to})`),
+      ...agentStory.notes.map(({ doc }) => `[${doc.label}](${doc.to})`),
     ];
     for (const text of words) expect(homeMarkdown, text).toContain(text);
   });

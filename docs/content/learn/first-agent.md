@@ -1,6 +1,7 @@
 ---
 title: First Agent
 description: Add an offline greeting Agent to your app, call it from a server route, and check its response.
+tagline: Send a name to /api/greet and get a greeting back.
 layout: learn
 fixture: first-agent
 lesson: /docs/getting-started/first-agent

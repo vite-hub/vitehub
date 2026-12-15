@@ -20,13 +20,7 @@ const availablePrimitives = computed(() => {
   return [...set].sort();
 });
 
-const primitiveItems = computed(() =>
-  availablePrimitives.value.map(primitive => ({
-    label: primitive,
-    value: primitive,
-  })),
-);
-
+const primitiveFilter = useTemplateRef("primitiveFilter");
 const initial = parseReleasesQuery(route.query, availablePrimitives.value);
 const selectedPrimitives = ref<string[]>(initial.primitives);
 const breakingOnly = ref<boolean>(initial.breakingOnly);
@@ -64,10 +58,12 @@ watch([selectedPrimitives, breakingOnly], ([primitives, breaking]) => {
 function clearFilters() {
   selectedPrimitives.value = [];
   breakingOnly.value = false;
+  primitiveFilter.value?.triggerRef?.focus();
 }
 
 function removePrimitive(primitive: string) {
   selectedPrimitives.value = selectedPrimitives.value.filter(item => item !== primitive);
+  primitiveFilter.value?.triggerRef?.focus();
 }
 
 function formatChangeCount(count: number, breaking: boolean): string {
@@ -91,35 +87,26 @@ const sectionMeta = [
 </script>
 
 <template>
-  <main class="mx-auto w-full max-w-4xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
-    <header class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+  <div class="mx-auto w-full max-w-4xl px-4 pt-6 pb-10 sm:px-6 sm:pt-10 sm:pb-14 lg:px-8">
+    <header class="flex items-center justify-between gap-3">
       <h1 class="text-3xl font-semibold tracking-tight text-highlighted sm:text-4xl">
         Releases
       </h1>
+      <UButton v-if="hasActiveFilters && filteredReleases.length" variant="ghost" label="Clear filters" @click="clearFilters" />
     </header>
 
-    <section aria-label="Release filters" class="mt-5 space-y-3">
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div class="min-w-0 flex-1">
-          <USelectMenu
-            v-model="selectedPrimitives"
-            :items="primitiveItems"
-            multiple
-            value-key="value"
-            placeholder="Filter by primitive…"
-            aria-label="Filter releases by primitive"
-            class="w-full"
-          />
-        </div>
-        <div class="flex shrink-0 items-center justify-between gap-4 sm:justify-end">
-          <USwitch v-model="breakingOnly" label="Breaking only" />
-          <UButton
-            v-if="hasActiveFilters"
-            variant="ghost"
-            label="Clear"
-            @click="clearFilters"
-          />
-        </div>
+    <section aria-label="Release filters" class="mt-4 space-y-3">
+      <div class="flex flex-wrap items-center gap-3">
+        <USelectMenu
+          ref="primitiveFilter"
+          v-model="selectedPrimitives"
+          :items="availablePrimitives"
+          multiple
+          placeholder="All primitives"
+          aria-label="Filter releases by primitive"
+          class="min-w-48 flex-1"
+        />
+        <USwitch v-model="breakingOnly" label="Breaking only" />
       </div>
 
       <div v-if="selectedPrimitives.length" class="flex flex-wrap items-center gap-1.5">
@@ -136,7 +123,7 @@ const sectionMeta = [
       </div>
     </section>
 
-    <div v-if="filteredReleases.length" class="mt-10 ml-1 sm:ml-36">
+    <div v-if="filteredReleases.length" class="mt-6 ml-1 sm:mt-8 sm:ml-36">
       <article
         v-for="item in filteredReleases"
         :id="item.release.version"
@@ -164,7 +151,6 @@ const sectionMeta = [
           {{ !hasActiveFilters || item.example ? item.release.title : `${formatChangeCount(item.totalVisible, breakingOnly)} in ${item.release.version}` }}
         </h2>
         <p v-if="!hasActiveFilters" class="max-w-prose text-pretty leading-7 text-muted">{{ item.release.highlights[0] }}</p>
-        <ReleaseExample v-if="item.example" :example="item.example" />
 
         <div class="flex flex-wrap items-center gap-x-4 text-xs text-muted sm:text-sm">
           <NuxtLink
@@ -190,6 +176,8 @@ const sectionMeta = [
             Changelog <UIcon name="i-lucide-arrow-up-right" class="size-3.5 max-[375px]:hidden" />
           </ULink>
         </div>
+
+        <ReleaseExample v-if="item.example" :example="item.example" />
 
         <ul v-if="hasActiveFilters && item.breaking.length" class="mt-2 divide-y divide-default border-y border-default text-sm">
           <li
@@ -258,5 +246,5 @@ const sectionMeta = [
         </template>
       </UEmpty>
     </div>
-  </main>
+  </div>
 </template>

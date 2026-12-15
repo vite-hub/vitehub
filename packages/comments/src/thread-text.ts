@@ -1,9 +1,12 @@
+import { formatAuthor } from "whoacted"
+
 import { describeCommentContext } from "./context.ts"
 
-import type { CommentThread, CommentUser } from "./types.ts"
+import type { CommentActor, CommentThread, CommentUser } from "./types.ts"
 
-export function commentPersonName(person: CommentUser): string {
-  return `${person.name ?? person.id}${person.guest ? " (guest)" : ""}`
+export function commentPersonName(person: CommentUser, actor?: CommentActor): string {
+  const account = `${person.name ?? person.id}${person.guest ? " (guest)" : ""}`
+  return formatAuthor(account, actor?.name ?? actor?.id)
 }
 
 const share = (value: number) => `${Number((value / 10).toFixed(1))}%`
@@ -33,11 +36,11 @@ export function describeCommentThread(thread: CommentThread): string {
     ...describeCommentContext(thread.context ?? null).map(field => `${field.label}: ${field.value}`),
     "",
     ...thread.messages.flatMap(message => [
-      `${commentPersonName(message.author)}, ${new Date(message.createdAt).toISOString()}: ${message.body}`,
+      `${commentPersonName(message.author, message.actor)}, ${new Date(message.createdAt).toISOString()}: ${message.body}`,
       ...(message.attachments.length ? [`Attachments: ${message.attachments.join(", ")}`] : []),
     ]),
   ]
-  if (thread.resolvedBy) lines.push("", `Resolved by ${thread.resolvedActor ? `${thread.resolvedActor.name ?? thread.resolvedActor.id} for ` : ""}${commentPersonName(thread.resolvedBy)} at ${new Date(thread.resolvedAt ?? thread.updatedAt).toISOString()}`)
+  if (thread.resolvedBy) lines.push("", `Resolved by ${commentPersonName(thread.resolvedBy, thread.resolvedActor)} at ${new Date(thread.resolvedAt ?? thread.updatedAt).toISOString()}`)
   return lines.join("\n")
 }
 
@@ -90,7 +93,7 @@ export function commentThreadSummary(thread: CommentThread): CommentThreadSummar
     status: thread.status,
     anchor: commentAnchorLabel(thread.anchor),
     comment: thread.messages[0]?.body ?? "",
-    author: thread.author.name ?? thread.author.id,
+    author: commentPersonName(thread.author, thread.actor),
     replies: Math.max(0, thread.messages.length - 1),
     components: thread.context?.components?.map(component => component.name) ?? [],
     updatedAt: thread.updatedAt,

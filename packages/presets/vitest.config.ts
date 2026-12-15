@@ -2,9 +2,12 @@ import { fileURLToPath } from "node:url"
 
 import { defineConfig } from "vitest/config"
 
+import { keepConfigWorkerLimit } from "../../vitest.shared.ts"
+
 const agentSource = (path: string) => fileURLToPath(new URL(`../agent/src/${path}`, import.meta.url))
 
 export default defineConfig({
+  plugins: [keepConfigWorkerLimit(1)],
   resolve: {
     alias: [
       { find: /^@vite-hub\/agent$/, replacement: agentSource("index.ts") },

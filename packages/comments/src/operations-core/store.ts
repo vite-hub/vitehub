@@ -1,5 +1,5 @@
 import { canStageHubEvent, emitCommittedHubEvent, emitHubEvent, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
-import { and, asc, desc, eq, gt, inArray, is, isNotNull, lt, lte, or, sql } from "drizzle-orm"
+import { and, asc, count, desc, eq, gt, inArray, is, isNotNull, lt, lte, or, sql } from "drizzle-orm"
 import { PgTable } from "drizzle-orm/pg-core"
 import * as v from "valibot"
 import type { SQL, SQLWrapper } from "drizzle-orm"
@@ -47,9 +47,9 @@ export const defaultListLimit = 200
 export const maximumListLimit = 500
 const candidateLimit = 200
 
-function chunks<T>(items: readonly T[]): T[][] {
+function chunks<T>(items: readonly T[], size = chunkSize): T[][] {
   const result: T[][] = []
-  for (let index = 0; index < items.length; index += chunkSize) result.push(items.slice(index, index + chunkSize))
+  for (let index = 0; index < items.length; index += size) result.push(items.slice(index, index + size))
   return result
 }
 
@@ -308,6 +308,32 @@ export interface CommentsStore {
    */
   knownUsers: (query: string, limit: number, canRead: (thread: CommentThread) => Promise<boolean>) => Promise<CommentUser[]>
   knownUsersByIds: (ids: readonly string[], canRead: (thread: CommentThread) => Promise<boolean>) => Promise<CommentUser[]>
+}
+
+/**
+ * Count threads by subject id across the requested kinds without loading messages.
+ * Call on the server with subjects the reader can access. Counts span scopes unless a scope is supplied.
+ */
+export async function countCommentThreads(db: Pick<CommentsDatabase, "select">, query: {
+  ids: readonly string[]
+  kinds: readonly string[]
+  status?: CommentStatus
+  scope?: string
+}, threads = commentThreads): Promise<Map<string, number>> {
+  const counts = new Map<string, number>()
+  const ids = [...new Set(query.ids)]
+  for (const kinds of chunks([...new Set(query.kinds)], chunkSize / 2)) {
+    for (const part of chunks(ids, chunkSize - kinds.length)) {
+      const rows = await db.select({ id: threads.subjectId, total: count() }).from(threads).where(and(
+        inArray(threads.subjectKind, kinds),
+        inArray(threads.subjectId, part),
+        query.status && eq(threads.status, query.status),
+        query.scope === undefined ? undefined : eq(threads.scope, query.scope),
+      )).groupBy(threads.subjectId)
+      for (const row of rows) counts.set(row.id, (counts.get(row.id) ?? 0) + row.total)
+    }
+  }
+  return counts
 }
 
 export function createCommentsStore(database: CommentsDatabase, tables: CommentsTables = { commentCounters, commentMessages, commentThreads }): CommentsStore {

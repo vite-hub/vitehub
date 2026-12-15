@@ -28,8 +28,8 @@ const pageUi = computed(() => ({
   right: hasCodePanel.value ? "hidden xl:block xl:!col-span-1 xl:!w-full" : "hidden xl:block xl:!col-span-1 xl:!w-[calc(100%+0.5rem)]",
 }))
 const headerUi = {
-  root: "!px-0 !pt-10 !pb-0",
-  title: "text-[2rem] sm:text-[2rem] leading-[1.15] tracking-[-0.025em] font-semibold text-highlighted text-balance",
+  root: "!px-0 !pt-6 sm:!pt-10 !pb-0",
+  title: "max-sm:flex-auto wrap-anywhere text-[1.75rem] sm:text-[2rem] leading-[1.15] tracking-[-0.025em] font-semibold text-highlighted text-balance",
   description: "mt-2 max-w-[34rem] text-[1.0625rem] leading-[1.7] text-muted text-pretty",
 }
 const outlineUi = {
@@ -40,8 +40,8 @@ const outlineUi = {
   content: "!min-h-0 !overflow-visible",
 }
 const mobileTocUi = {
-  root: "xl:hidden !static !px-0 !mx-0 mb-6",
-  container: "!border-s-0 !border-b !border-default !ps-0 !py-3",
+  root: "xl:hidden !static !px-0 !mx-0",
+  container: "!border-s-0 !border-b !border-default !ps-0 !py-2",
   trigger: "!py-1 pointer-coarse:min-h-11 text-sm font-medium text-muted",
   content: "!pb-2",
   link: "!text-muted hover:!text-highlighted",
@@ -69,7 +69,7 @@ const mobileTocUi = {
       <UPageBody
         ref="body"
         prose
-        class="docs-content vh-article-body !px-0 !pb-16"
+        class="docs-content vh-article-body max-xl:mt-5 !px-0 !pb-16"
         :class="{ 'docs-tutorial-content': tutorial }"
       >
         <!-- Code is comark-ui's code block, except beside a code panel, which reads the file name bar of DocsCodePre. -->

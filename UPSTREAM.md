@@ -13,6 +13,12 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### babel/babel
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `test/consumer/packed-app.ts` | `workspaceConfig` | [Babel Core 7.29.20](https://www.npmjs.com/package/@babel/core/v/7.29.20) requires `@babel/helpers@^7.29.20`. | Both packed Nuxt apps can install the matching helpers without the Babel 7 pin. |
+
 ### Vue Router
 
 | File | Symbol | Upstream | Remove when |
@@ -131,6 +137,12 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | `packages/content/src/content-source.ts` | `markdownFrontmatter` (the `parseFrontmatter` call in `read`) | Not reported. Comark 0.10 ignores invalid YAML frontmatter and logs a warning. | The Comark frontmatter plugin can fail on invalid YAML. Then Content does not need to parse the frontmatter a second time. |
 | `packages/content/src/source-paths.ts` | `restoreSlugSegments` | Not reported. `comark-content` 0.7 keeps accents and `&` in derived paths. | `comark-content` derives the same ASCII path segments as `slugify`. |
 | `packages/content/src/content-hub.ts` | `contentHub` (the type assertion) | Not reported. `comark-content` 0.7 types `search`, `query`, and `media` only through plugin markers. | `contentHub` types the methods of the plugins that the instances use. |
+
+### vitest-dev/vitest
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `vitest.shared.ts` | `keepConfigWorkerLimit` | Not reported (Vitest 5.1.2 applies `VITEST_MAX_WORKERS` after the config, so a higher value overrides `fileParallelism: false` and a lower `maxWorkers`, and suites that must run serial run in parallel). | `VITEST_MAX_WORKERS` no longer overrides `fileParallelism: false` or a lower `maxWorkers` in the config. |
 
 ## Upstream closed, remove after the fix is in the lowest supported version
 
