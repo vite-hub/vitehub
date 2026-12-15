@@ -2,6 +2,8 @@ import { h, type VNode } from "vue";
 
 const colors = {
   astro: ["#7c3aed", "#a78bfa"],
+  css: ["#0369a1", "#38bdf8"],
+  html: ["#c2410c", "#fb923c"],
   js: ["#a16207", "#eab308"],
   json: ["#a16207", "#eab308"],
   md: ["#0284c7", "#38bdf8"],
@@ -20,6 +22,8 @@ function color(type: keyof typeof colors): string {
 const glyphs: Record<string, readonly [glyph: string, color: keyof typeof colors]> = {
   astro: ["A", "astro"],
   cjs: ["JS", "js"],
+  css: ["#", "css"],
+  html: ["&lt;&gt;", "html"],
   js: ["JS", "js"],
   json: ["{}", "json"],
   jsonc: ["{}", "json"],

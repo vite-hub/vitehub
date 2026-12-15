@@ -101,6 +101,11 @@ describe("WorkspaceEditorHead", () => {
     expect(wrapper.get(".vh-ws-breadcrumb b").text()).toBe("name-tagger.model.ts");
   });
 
+  it.each([["src/style.css", "#"], ["index.html", "<>"]])("shows the icon for %s in the breadcrumb", (path, glyph) => {
+    const wrapper = mount(WorkspaceEditorHead, { global, props: { path } });
+    expect(wrapper.get(".vh-ws-breadcrumb .vh-ws-file-icon").text()).toBe(glyph);
+  });
+
   it("draws the muted dot for an extension that is a name of Object.prototype", () => {
     const wrapper = mount(WorkspaceEditorHead, { global, props: { path: "notes.constructor" } });
     expect(wrapper.get(".vh-ws-breadcrumb .vh-ws-file-icon").html()).toContain("·");
@@ -133,12 +138,14 @@ describe("WorkspaceFileTree", () => {
   });
 
   it("gives each file type its icon", async () => {
-    const wrapper = mount(WorkspaceFileTree, { attachTo: document.body, props: { paths: ["a.ts", "b.vue", "c.json", "d.bin"] } });
+    const wrapper = mount(WorkspaceFileTree, { attachTo: document.body, props: { paths: ["a.ts", "b.vue", "c.json", "d.bin", "style.css", "index.html"] } });
     const root = wrapper.get("file-tree-container").element.shadowRoot!;
     const icon = (path: string) => root.querySelector(`[data-item-path='${path}'] [data-item-section='icon'] use`)?.getAttribute("href");
     await vi.waitFor(() => expect(icon("a.ts")).toBe("#vh-ws-file-ts"));
     expect(icon("b.vue")).toBe("#vh-ws-file-vue");
     expect(icon("c.json")).toBe("#vh-ws-file-json");
+    expect(icon("style.css")).toBe("#vh-ws-file-css");
+    expect(icon("index.html")).toBe("#vh-ws-file-html");
     expect(icon("d.bin")).toBe("#vh-ws-file-other");
     wrapper.unmount();
   });
