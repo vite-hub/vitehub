@@ -1,5 +1,5 @@
 /**
- * Keep an exhausted manual wait until its evidence changes. No wait counts as a review.
+ * Keep an explicit manual wait until its evidence changes. No wait counts as a review.
  * Bind the wait to one failed Actions job and unchanged dependency inputs on the base.
  * Only GitHub evidence selects the package. A registry response never clears a check.
  */
@@ -74,15 +74,11 @@ export async function recheckDiagnosis(snapshot: Snapshot, policy: BabysitterWai
   const wait = snapshot.wait;
   if (!wait?.diagnosis) return;
   if (snapshot.refresh || snapshot.pr?.mergeable === false || snapshot.pr?.mergeable_state === "dirty") return "changed";
-  const due = (wait.retryAt ?? Infinity) <= Date.now();
-  const retryAt = Date.now() + progressCooldownMs;
-  if (wait.kind === "external") {
-    if (mergeReviewEvidenceKey(snapshot, policy) !== wait.diagnosis) return "changed";
-    return due && snapshot.progressBudget?.exhausted && snapshot.progressBudget.head === wait.headSha ? { retryAt } : undefined;
-  }
+  if (wait.kind === "external") return mergeReviewEvidenceKey(snapshot, policy) === wait.diagnosis ? undefined : "changed";
   const failure = failedTarball(snapshot);
   if (failure?.key !== wait.diagnosis) return "changed";
-  if (!due) return;
+  if ((wait.retryAt ?? Infinity) > Date.now()) return;
+  const retryAt = Date.now() + progressCooldownMs;
   if (wait.reasonCode !== "action") {
     const probe = AbortSignal.any([signal, AbortSignal.timeout(3_000)]);
     try {

@@ -955,17 +955,40 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
-  it("keeps an exhausted external wait without treating it as a review and wakes on human feedback", async () => {
-    let gateOpen = false;
-    const reason = "A maintainer needs to verify the screenshots and report back.";
+  it("retries an exhausted external wait for a service outage without a GitHub event", async () => {
+    const reason = "The verification service is unavailable.";
     const f = await fixture(false, false, {
-      merge: { strategy: "direct", ready: () => gateOpen || "approval pending" }, options: { noProgressBudget: 1 },
+      merge: { strategy: "direct", ready: () => "verification pending" }, options: { noProgressBudget: 1 },
       result: { disposition: "park", text: reason, wait: { kind: "external", reason } },
     });
     const now = vi.spyOn(Date, "now");
     try {
       await f.reconcile();
+      const started = Date.now();
+      const waiting = await f.runtime.inbox.get("acme/app", 12);
+      expect(waiting?.progressBudget?.exhausted).toBe(true);
+      expect(waiting?.wait?.retryAt).toBeTypeOf("number");
+      now.mockReturnValue(started + 2 * 60 * 60_000 + 1);
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      now.mockReturnValue(started + 3 * 60 * 60_000 + 1);
+      await f.reconcile();
+      expect(f.passes).toHaveLength(2);
+    } finally { now.mockRestore(); await f.runtime.inbox.close(); }
+  });
+
+  it.each([1, 3])("keeps an explicit human action pending until feedback without granting a review (budget %i)", async noProgressBudget => {
+    let gateOpen = false;
+    const reason = "A maintainer needs to verify the screenshots and report back.";
+    const f = await fixture(false, false, {
+      merge: { strategy: "direct", ready: () => gateOpen || "approval pending" }, options: { noProgressBudget },
+      result: { disposition: "park", text: reason, wait: { kind: "external", reason, requiresHuman: true } },
+    });
+    const now = vi.spyOn(Date, "now");
+    try {
+      await f.reconcile();
       const inbox = f.runtime.inbox;
+      expect((await inbox.get("acme/app", 12))?.wait?.retryAt).toBeUndefined();
       for (let cycle = 0; cycle < 11; cycle++) {
         now.mockReturnValue(Date.now() + 3 * 60 * 60_000 + 1);
         await f.reconcile();
@@ -1206,9 +1229,9 @@ describe("Babysitter preset runtime", () => {
     } finally { await f.runtime.inbox.close(); }
   });
 
-  it("uses resolved thread evidence for a pushed external wait", async () => {
+  it.each([undefined, true])("uses resolved thread evidence for a pushed external wait (requiresHuman %s)", async requiresHuman => {
     const f = await fixture(false, false, { resolveAfterPush: "PRRT_1",
-      result: { disposition: "park", text: "Release pending", wait: { kind: "external", reason: "Release pending" } } });
+      result: { disposition: "park", text: "Release pending", wait: { kind: "external", reason: "Release pending", requiresHuman } } });
     f.choose("pushRepair");
     let resolved = false;
     const command = f.command.getMockImplementation()!;
@@ -1231,7 +1254,10 @@ describe("Babysitter preset runtime", () => {
       await f.runtime.inbox.ingest("resolved-push", "pull_request", { repository: { full_name: "acme/app" }, action: "synchronize", pull_request: f.pr() });
       await f.reconcile();
       expect(f.passes).toHaveLength(1);
-      expect((await f.runtime.inbox.get("acme/app", 12))?.wait?.kind).toBe("external");
+      const wait = (await f.runtime.inbox.get("acme/app", 12))?.wait;
+      expect(wait?.kind).toBe("external");
+      if (requiresHuman) expect(wait?.retryAt).toBeUndefined();
+      else expect(wait?.retryAt).toBeTypeOf("number");
     } finally { await f.runtime.inbox.close(); }
   });
 

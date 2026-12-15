@@ -243,12 +243,13 @@ finish before a merge, and a failing GitHub Actions check outside
 same check. A pass that assessed the current head and all its feedback lets
 failing `reviewChecks` alone merge.
 
-When a pass requests a manual action with an external wait, without a
-`reviewedHead` or an explicit dependency, the host normally checks again after
-two hours. Once the head spends its no-progress budget and no check needs work,
-the host keeps that wait until feedback, the head, the base or a failure changes.
-The request for a human action never records a review. A head already reviewed
-can still merge when its gates open.
+An external wait without a dependency retries after two hours, or after the
+three-hour cooldown if the head spent its no-progress budget. A service can
+recover without a GitHub event. Only set `wait.requiresHuman: true` when a
+person must act. Omit `wait.wake` and `reviewedHead` in that case. Once checks
+have settled without failures or conflicts, the host waits for feedback, a
+change to the head or base, or a new failure. A human action never records a
+review. A head already reviewed can still merge when its gates open.
 
 With `ciRecovery: false`, the host can also retain a diagnosis after a pass
 parks on a failed GitHub Actions job. This applies to a single failure showing

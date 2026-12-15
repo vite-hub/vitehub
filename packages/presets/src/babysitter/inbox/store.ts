@@ -1451,6 +1451,8 @@ export class PullRequestInbox {
         }
         s.lease = null; s.leaseUntil = 0; s.lastResult = result.text
         this.recordProgress(s, claim, result.progress)
+        if (s.wait.kind === 'external' && !s.wait.wake && s.wait.retryAt !== undefined && s.progressBudget?.exhausted && s.progressBudget.head === pinnedHead)
+          s.wait.retryAt = Math.max(s.wait.retryAt, (s.progressBudget.exhaustedAt ?? this.clock()) + progressCooldownMs)
         s.status = 'waiting'; s.handled = Math.max(s.handled, claim.generation); s.reasons = s.generation > claim.generation ? s.reasons : []
         s.revision = (s.revision ?? 0) + 1
         await this.put(tx, s)

@@ -1355,7 +1355,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       const allowedWake = wait.wake && repositorySource.known().includes(wait.wake.repository.toLowerCase()) ? wait.wake : undefined;
       waiting = { ...waiting, kind: "external", reason: wait.reason, ...(allowedWake ? { wake: allowedWake } : {}) };
       try {
-        waiting = await externalWait(observed, wait.wake, wait.reason);
+        const pinned = wait.requiresHuman && observed.pr ? { ...observed, pr: { ...observed.pr, head: { ...observed.pr.head, sha: head } } } : observed;
+        waiting = await externalWait(pinned, wait.wake, wait.reason, wait.requiresHuman);
       } catch (error) {
         schedulerEvent("babysitter.external_wait.setup_failed", { repository: observed.repository, pull_request: observed.number,
           reason: error instanceof Error ? error.message : String(error) });
@@ -1562,9 +1563,9 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       await statusRecovery.recordWorkerBlocker(observed, reason);
       const wait = { ...createCheckWait(observed, waitPolicy), kind: "external" as const, reason };
       if (isWorkerBlocker({ lastResult: observed.lastResult, wait: { ...wait, headSha: observed.pr?.head?.sha ?? "" } })) return wait;
-      const diagnosis = manual && !conflicted(observed) && !wait.knownFailures?.length && !hasPendingChecks(observed, waitPolicy)
-        ? mergeReviewEvidenceKey(observed, waitPolicy) : undefined;
-      return { ...wait, retryAt, diagnosis };
+      if (manual && !conflicted(observed) && !wait.knownFailures?.length && !hasPendingChecks(observed, waitPolicy))
+        return { ...wait, diagnosis: mergeReviewEvidenceKey(observed, waitPolicy) };
+      return { ...wait, retryAt };
     }
     if (!repositorySource.known().includes(wake.repository.toLowerCase())) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_WAKE_REPOSITORY_UNKNOWN();
     const evidence = await dependencyEvidence(wake);
@@ -3169,7 +3170,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           const assessed = reportedAssessment && !rejectedAssessment;
           if (assessed) await recordAssessment(inboxClaim.snapshot, { head: pullRequest.headRefOid, evidenceKey: mergeReviewEvidenceKey(inboxClaim.snapshot, waitPolicy) });
           else if (pushedHead && passResult?.reviewedHead === pushedHead && passResult.wait?.kind !== "external") await recordAssessment(inboxClaim.snapshot);
-          const manual = !assessed && disposition === "park" && current?.pr?.head?.sha === pullRequest.headRefOid && passResult?.wait?.kind === "external"
+          const external = !assessed && disposition === "park" && current?.pr?.head?.sha === pullRequest.headRefOid && passResult?.wait?.kind === "external"
             ? passResult.wait : undefined;
           let recorded = false;
           const terminal = current?.status === "terminal";
@@ -3178,11 +3179,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           } else if (pushedHead) {
             outcome = "waiting";
             recorded = await parkOnPushedHead(inboxClaim, resultText, pushedHead, [...verifiedPushHeads], passResult?.wait, reviewDrivenPush());
-          } else if (diagnosed || manual) {
+          } else if (diagnosed || external) {
             outcome = "waiting";
             await pullRequestInbox.setMeta(`review-assessment:${repository}#${number}`, null);
             recorded = await pullRequestInbox.finish(inboxClaim, { text: resultText, progress: { kind: "no-progress" },
-              wait: !diagnosed && manual ? { ...await externalWait(inboxClaim.snapshot, manual.wake, manual.reason, !passResult?.reviewedHead), headSha: pullRequest.headRefOid } : diagnosed });
+              wait: !diagnosed && external ? { ...await externalWait(inboxClaim.snapshot, external.wake, external.reason, external.requiresHuman), headSha: pullRequest.headRefOid } : diagnosed });
           } else if (assessed || disposition === "park" && current?.pr?.head?.sha === pullRequest.headRefOid && (hasPendingChecks(inboxClaim.snapshot, waitPolicy)
             || !rejectedAssessment && (passResult?.wait?.kind === "checks" && passResult.wait.headSha === pullRequest.headRefOid))) {
             outcome = "waiting";
