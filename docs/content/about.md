@@ -1,23 +1,21 @@
 ---
 title: About ViteHub
-description: What ViteHub builds, how the project works, and where its source and docs live.
+description: ViteHub is an open-source framework for running server code and Agents on your own host.
 ---
 
-ViteHub is an open-source project for Vite apps that need server features without locking into one framework or host. It provides Server Primitives for storage, databases, queues, workflows, schedules, sandboxes, email, authentication, and more. Call them from server code or use them in Agents through Capabilities, Workspaces, Sources, Triggers, and Channels.
+You choose where your app runs, which model and storage providers it uses, and how to manage credentials, security, and operations. Installing ViteHub creates no account on vitehub.dev and sends no app data to a shared ViteHub service.
 
 ## What the project is for
 
-Use ViteHub when you want one API that you can inspect, in local development and on supported production hosts:
+Use the same server API in a local Vite app and on supported production hosts. For example, a route can save a setting in KV or add a job to a queue. An Agent can use the same Server Primitives through Capabilities.
 
-- Definitions stay in your repository.
-- You can read the generated host files before you deploy.
+- Your definitions stay in your repository.
 - Runtime helpers keep provider bindings out of your app code.
-- Coding agents can read installed types, generated files, CLI help, and public docs instead of a private dashboard.
-
-ViteHub is a framework and a set of packages, not a managed agent service. Installing it creates no account on vitehub.dev and sends no app data to a shared ViteHub runtime. Each app chooses its own hosts, model and storage providers, credentials, security rules, and operations.
+- You can inspect the generated host files before you deploy.
+- Coding agents can read installed types, generated files, CLI help, and public docs.
 
 ## Open development
 
-Source code, issues, releases, and history live in the [ViteHub GitHub repository](https://github.com/vite-hub/vitehub). Packages are on npm as `vite-hub` and `@vite-hub/*` under the Apache 2.0 license. The docs at vitehub.dev cover the current API, supported hosts, and provider-specific limits.
+The [ViteHub repository](https://github.com/vite-hub/vitehub) contains the source, issues, releases, and project history. The npm packages `vite-hub` and `@vite-hub/*` use the Apache 2.0 license.
 
-For questions, bug reports, doc fixes, or private security reports, visit the [ViteHub contact page](/contact).
+Check the [docs](/docs) for the current API, supported hosts, and provider limits. [Contact ViteHub](/contact) for help, bug reports, documentation fixes, or private security reports.

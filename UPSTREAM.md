@@ -13,6 +13,12 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### babel/babel
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `test/consumer/packed-app.ts` | `workspaceConfig` | [Babel Core 7.29.20](https://www.npmjs.com/package/@babel/core/v/7.29.20) requires `@babel/helpers@^7.29.20`. | Both packed Nuxt apps can install the matching helpers without the Babel 7 pin. |
+
 ### Vue Router
 
 | File | Symbol | Upstream | Remove when |

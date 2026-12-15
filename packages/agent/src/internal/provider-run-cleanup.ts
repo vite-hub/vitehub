@@ -30,6 +30,7 @@ import type { Session, Turn } from "ai-harnesses"
 import type { WorkspaceSession } from "@vite-hub/workspace"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { setAgentWorkspaceDiff } from "../agent-workspace-runtime.ts"
+import { traceAgentEvent } from "../trace.ts"
 import type { StreamEvent } from "../messages.ts"
 import type { AgentAdapterRunContext, AgentProviderLaunchCommand } from "../types.ts"
 import { workspaceAutoCommitDisabled, workspaceDefinitionWithAutoCommitRules } from "../workspace-agent.ts"
@@ -599,6 +600,12 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
     if (state.completed && state.caught === undefined && !exitCallbackPending && !exitCallbackFailed && cleanupErrors.every(providerCleanupTimedOut)) {
       return { error: cleanupError.message, recoverable: true, type: "error" }
     }
-    else throw cleanupError
+    await traceAgentEvent({ ...state.context, run: state.context.runtime.run }, {
+      activity: { owner: "vitehub", phase: "teardown" },
+      attributes: { "provider.turn.completed": state.completed, "error.recoverable": false },
+      name: "agent.provider.cleanup.error",
+      type: "error",
+    })
+    throw cleanupError
   }
 }

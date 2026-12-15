@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { camelize, capitalize, ref } from "vue"
+import { camelize, capitalize } from "vue"
 import { pageBlocks } from "#docs/components"
 import { docsAppPath, docsRawPath, isDocsWorkspaceLayout, normalizeDocsPath } from "#docs/navigation"
 import { articleLayout } from "#docs/shell"
@@ -21,8 +21,6 @@ const isRoot = page.path === manifest.root?.path
 const isStartLink = isDocsStartLink(useDocsConfig(), page.path)
 const loadWorkspace = isDocsWorkspaceLayout(page.layout) ? workspaces[page.path] : undefined
 const workspace = loadWorkspace && (await loadWorkspace()).default
-const playgroundReady = ref(false)
-if (workspace?.layout === "playground") onNuxtReady(() => { playgroundReady.value = true })
 const layout = isDocsWorkspaceLayout(page.layout) || (page.layout !== "home" && (response.section || isRoot || isStartLink)) ? "docs" : articleLayout
 if (import.meta.client && route.meta.layout !== layout) {
   if (useNuxtApp().isHydrating) onNuxtReady(() => setPageLayout(layout))
@@ -69,23 +67,19 @@ useDocsSeo({
   <!-- The layout's UMain is the page's only main landmark. -->
   <div v-if="workspace" :key="page.path" class="vh-docs-workspace-page">
     <LazyDocsLearn v-if="workspace.layout === 'learn'" :response="response" :data="workspace" />
-    <LazyDocsPlayground v-else :hydrate-when="playgroundReady" :response="response" :data="workspace" />
+    <LazyDocsPlayground v-else hydrate-on-idle :response="response" :data="workspace" />
     <DocsBuiltWith v-if="workspace.layout === 'learn'" class="shrink-0 px-4 py-2" />
   </div>
 
-  <div v-else-if="isStandalone" class="mx-auto w-full max-w-3xl px-4 pb-24 pt-14 sm:px-6 sm:pt-20 lg:px-8 lg:pt-24" :data-path="page.path">
+  <div v-else-if="isStandalone" class="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8" :data-path="page.path">
     <UPageHeader
       :headline="page.eyebrow ?? undefined"
       :title="page.sourceTitle"
       :description="page.tagline ?? undefined"
-      :ui="withDocsTheme('pageHeader', {
-        root: 'border-b border-default px-0 pb-10 pt-0',
-        title: 'text-balance text-[38px] leading-[46px] sm:text-[46px] sm:leading-[54px]',
-        description: 'max-w-2xl text-pretty text-lg leading-8',
-      })"
+      class="!p-0"
     />
 
-    <UPageBody prose class="!max-w-none !px-0 !pb-0 pt-10">
+    <UPageBody prose class="docs-content !max-w-none !px-0 !pb-0 mt-6">
       <DocsMarkdown :document="response.document" />
       <DocsPageCredits v-if="response.credits" :credits="response.credits" class="not-prose mt-10" />
     </UPageBody>

@@ -1,3 +1,4 @@
+import type { CommentActionHook } from "./actions.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
 import type { CommentActor, CommentMessage, CommentMetadata, CommentSubject, CommentThread, CommentUser } from "./types.ts"
 
@@ -190,6 +191,8 @@ export interface CommentsDefinition {
    * answer does not wait for it. Errors are logged, not returned.
    */
   onComment?: (event: CommentMessageEvent) => void | Promise<void>
+  /** Receives each committed thread or message change with a known writer. Keep the session private. Failures are logged. */
+  onAction?: CommentActionHook
   /**
    * Stores an uploaded file and returns its key, which messages keep in `attachments`. Without it, Comments stores the
    * file in the Blob store of the app under `comments/`.

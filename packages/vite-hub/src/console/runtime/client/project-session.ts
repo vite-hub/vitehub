@@ -533,6 +533,7 @@ const consoleAccountTeamSchema = v.object({
 
 const consoleAccountSchema = v.object({
   hasEmail: v.boolean(),
+  hiddenPersonalTeamId: v.optional(v.string()),
   projects: v.array(consoleAccountProjectSchema),
   roles: v.array(v.string()),
   teamId: v.optional(v.string()),
@@ -839,7 +840,7 @@ export function openAccountProject(id: string): void {
   projects.navigate(rememberAccountProjectPath(projects, id))
 }
 
-/** Set the active team only when the person opens a destination from the switcher. */
+/** Set the active team only when the person opens a destination from the switcher or account menu. */
 export async function openConsoleTeam(team: string, path: string): Promise<void> {
   const { switchConsoleTeam } = await import("./account")
   await switchConsoleTeam(team)

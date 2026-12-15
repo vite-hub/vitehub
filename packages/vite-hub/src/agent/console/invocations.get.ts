@@ -80,7 +80,10 @@ async function summaryWithUsage(
   invocations: AgentInvocations,
   summary: AgentInvocationSummary,
 ): Promise<ConsoleInvocationSummary> {
-  const invocation = await invocations.get(summary.id, { observationNames: ["agent.invocation.finish"] })
+  const observationNames = ["agent.invocation.finish"]
+  if (summary.status === "cancelled") observationNames.push("agent.invocation.cancelled")
+  if (summary.status === "failed") observationNames.push("agent.invocation.error")
+  const invocation = await invocations.get(summary.id, { observationNames })
   if (!invocation) return summary
   const usage = invocationUsage(invocation)
   return {

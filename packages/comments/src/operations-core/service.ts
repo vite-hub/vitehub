@@ -5,11 +5,12 @@ import { logFailure } from "@vite-hub/internal/runtime/request-log"
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
 import type { SharedRateLimit } from "@vite-hub/internal/runtime/client-rate-limit"
 
+import { reportAction, type CommentActionEvent, type CommentWriter } from "./actions.ts"
 import { builtinCommentSubjects, commentRolesAllow, commentsRoleAllows, defaultPolicy, deniedForMissingPolicy } from "./define.ts"
 import { commentsErrorDiagnostics } from "./errors.ts"
 import { isPagePath } from "./path.ts"
 import { foldName } from "../fold-name.ts"
-import { guestIdPrefix } from "../identity.ts"
+import { isGuestId, personOf } from "../identity.ts"
 import { replyMessageId } from "../reply-id.ts"
 
 import type {
@@ -98,7 +99,11 @@ export interface CommentsRuntime {
 }
 
 /** Runs the hooks that follow a change of a thread: the pull request sync and the notice to its open pages. */
-export async function threadChanged(runtime: CommentsRuntime, thread: CommentThread): Promise<void> {
+export async function threadChanged(runtime: CommentsRuntime, thread: CommentThread, action: CommentActionEvent["action"], writer?: CommentWriter, messageId?: string): Promise<void> {
+  await reportAction(runtime.definition.onAction, {
+    threadId: thread.id, action, writer, messageId,
+    at: action === "thread.deleted" ? Date.now() : thread.updatedAt,
+  })
   runtime.forge?.changed(thread.id)
   await runtime.changed?.(thread).catch(() => undefined)
 }
@@ -106,24 +111,6 @@ export async function threadChanged(runtime: CommentsRuntime, thread: CommentThr
 /** An error with the HTTP status that the operation RPC answers. */
 export function fail(error: Error, status: number): Error {
   return Object.assign(error, { status })
-}
-
-export function isGuestId(id: string): boolean {
-  return id.startsWith(guestIdPrefix)
-}
-
-/**
- * Public identity for stored comments and notifications; policies keep the full user. A guest id gets the `guest:`
- * prefix, so a guest stays a guest in the Database and never owns the messages of a person with the same id.
- */
-export function personOf(user: CommentUser): CommentUser {
-  const guest = user.guest === true || isGuestId(user.id)
-  return {
-    id: guest && !isGuestId(user.id) ? `${guestIdPrefix}${user.id}` : user.id,
-    ...(user.name ? { name: user.name } : {}),
-    ...(user.image ? { image: user.image } : {}),
-    ...(guest ? { guest: true } : {}),
-  }
 }
 
 export function subjectDefinition(runtime: CommentsRuntime, kind: string): CommentSubjectDefinition | undefined {
@@ -359,6 +346,7 @@ export interface CreateThreadInput {
 }
 
 export interface WriteOptions {
+  writer?: CommentWriter
   /** The person whose `@` suggestions the mentions came from. Default: the author. */
   user?: CommentsUser | null
   /** What the server checked about `user`, for the mention checks. */
@@ -419,7 +407,7 @@ export async function createThread(runtime: CommentsRuntime, input: CreateThread
   })
   if (created.id !== threadId) return retried(created, input, options.canRead)
   await announce(runtime, created, created.messages[0], mentioned, mentioned, { comment: true, ...(options.request ? { request: options.request } : {}), ...(options.waitUntil ? { waitUntil: options.waitUntil } : {}) })
-  await threadChanged(runtime, created)
+  await threadChanged(runtime, created, "thread.created", options.writer)
   return created
 }
 
@@ -481,7 +469,7 @@ export async function replyToThread(runtime: CommentsRuntime, thread: CommentThr
   }
   const message = next.messages.find(entry => entry.id === id)!
   await announce(runtime, next, message, mentioned, mentioned, { comment: true, ...(options.request ? { request: options.request } : {}), ...(options.waitUntil ? { waitUntil: options.waitUntil } : {}) })
-  await threadChanged(runtime, next)
+  await threadChanged(runtime, next, "message.replied", options.writer, message.id)
   return { message, thread: next }
 }
 
@@ -494,7 +482,7 @@ export async function editMessage(runtime: CommentsRuntime, thread: CommentThrea
   const next = await runtime.store.editMessage(thread.id, target.id, { body, mentions: mentioned.map(person => person.id), now: Date.now() })
   const fresh = mentioned.filter(person => !target.mentions.includes(person.id))
   await announce(runtime, next, next.messages.find(entry => entry.id === target.id), mentioned, fresh, { comment: false, ...(options.waitUntil ? { waitUntil: options.waitUntil } : {}) })
-  await threadChanged(runtime, next)
+  await threadChanged(runtime, next, "message.edited", options.writer, target.id)
   return next
 }
 

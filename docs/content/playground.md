@@ -1,5 +1,6 @@
 ---
 title: Playground
+tagline: ""
 description: Edit and run a ViteHub app in your browser. Start from an example, then share a link or download the files.
 layout: playground
 start: false
@@ -19,6 +20,7 @@ examples:
 
 - The app runs in a WebContainer, a Node.js runtime inside the browser tab. The first start downloads the dependencies of the app.
 - A share link keeps your files in the part of the URL after `#`, which the browser does not send to a server.
-- Download saves the files of the app as a zip, so you can run it on your machine.
-- Run locally gives one `vitehub init --from` command that copies the app, with your edits, to a folder on your machine.
-- Connect adds a token for GitHub, a deploy host, or a model provider. The token stays in this tab, and the app gets it as an environment variable.
+- **Download files** saves a zip of the app.
+- **Run locally** gives you a `vitehub init --from` command to copy the app and your edits to a folder on your computer.
+- **Copy link** on desktop includes your edits. Anyone with the link can read them.
+- **Connect** gives the app a GitHub, hosting or model provider token as an environment variable. The token stays in this tab.
