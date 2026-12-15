@@ -847,8 +847,9 @@ function hasPreviewCookie(event: ContentPreviewEvent): boolean {
 }
 
 /**
- * A Nitro plugin that scopes each request carrying the preview cookie to the draft ref. It wraps Nitro's request
- * entry, so the scope covers route rules, middleware, cached routes, and every handler. During a preview request
+ * A Nitro plugin that scopes each request carrying the preview cookie to the draft ref. It wraps H3's fetch entry
+ * because Nitro can capture its own fetch before async plugins finish. The scope covers route rules, middleware,
+ * cached routes, and every handler. During a preview request
  * Nitro's cache is bypassed: cached handlers, `cache`/`swr` route rules, and cached functions neither read nor write
  * an entry. Requests without the cookie pass straight through.
  *
@@ -937,13 +938,17 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
       if (!ran) return forbidden("The preview expired. Open the preview again.")
       return ran.tag ? taggedResponse(privateResponse(ran.result), ran.tag) : privateResponse(ran.result)
     }
-    if (nitroApp.fetch instanceof Function) {
-      const fetch = nitroApp.fetch
-      nitroApp.fetch = (request: unknown, ...rest: unknown[]) => {
+    const h3 = nitroApp.h3
+    const owner = isObjectOrFunction(h3) && h3.fetch instanceof Function ? h3 : nitroApp
+    if (owner.fetch instanceof Function) {
+      const fetch = owner.fetch
+      const nitroFetch = owner !== nitroApp ? nitroApp.fetch : undefined
+      owner.fetch = (request: unknown, ...rest: unknown[]) => {
+        const call = (next: unknown) => Reflect.apply(fetch, owner, [next, ...rest])
         if (isObjectOrFunction(request)) {
           const ref = renderRequests.get(request)
           if (ref) {
-            const next = () => Reflect.apply(fetch, nitroApp, [request, ...rest])
+            const next = () => call(request)
             return withPreview(() => undefined, (preview) => {
               const frame = frames.get(preview)
               if (!frame) return
@@ -954,7 +959,7 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
         }
         const url = request instanceof Request && String(request.method).toUpperCase() === "POST" ? frameUrl(request.url, request.headers, secureRequest(request)) : undefined
         if (!(request instanceof Request) || !isFrameRequest(request.method, url)) {
-          return scoped(request, () => Reflect.apply(fetch, nitroApp, [request, ...rest]))
+          return scoped(request, () => call(request))
         }
         return (async () => {
           const blocked = crossSite(request.headers, url)
@@ -965,7 +970,12 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
           headers.delete("content-type")
           headers.delete("content-length")
           const next = new Request(page, { method: "GET", headers, signal: request.signal })
-          return await runFrame(blocked, body, request.headers.get("if-none-match"), async () => frameAnswer(await scoped(next, () => Reflect.apply(fetch, nitroApp, [next, ...rest])), page, frameHop(url)))
+          return await runFrame(blocked, body, request.headers.get("if-none-match"), async () => {
+            const result = nitroFetch instanceof Function
+              ? await Reflect.apply(nitroFetch, nitroApp, [next, ...rest])
+              : await scoped(next, () => call(next))
+            return frameAnswer(result, page, frameHop(url))
+          })
         })()
       }
       return
