@@ -20,7 +20,7 @@ describe("hubSource app base", () => {
       const options: InlineConfig & { nitro: NitroConfig } = { root, configFile: false, nitro: { plugins: ["async.mjs"] }, plugins: [hubSource()] }
       const config = await resolveConfig(options, "serve", "development")
       const nitro = Reflect.get(config, "nitro") as { plugins: string[] }
-      expect(nitro.plugins[0]).toBe(join(root, ".vitehub/content/preview-routes.mjs"))
+      expect(nitro.plugins.slice(0, 3)).toEqual([join(root, ".vitehub/content/preview-routes.mjs"), join(root, ".vitehub/content/preview.mjs"), "async.mjs"])
       expect(nitro.plugins.filter(plugin => plugin === "async.mjs")).toEqual(["async.mjs"])
     }
     finally {

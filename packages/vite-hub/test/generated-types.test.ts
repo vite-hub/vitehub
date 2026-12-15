@@ -666,6 +666,7 @@ describe("framework generated types", () => {
     expect(handlers).toEqual([{
       handler: join(root, ".vitehub/content/preview.mjs"),
       plugin: true,
+      position: "start",
     }, {
       handler: join(root, ".vitehub/content/types.mjs"),
       plugin: true,
@@ -767,7 +768,7 @@ export default defineContent({ route: publicRoute, source: { async items() { ret
     const { root } = await createNestedProject()
     await mkdir(join(root, "server"), { recursive: true })
     const file = join(root, "server/content.ts")
-    const preview = { handler: join(root, ".vitehub/content/preview.mjs"), plugin: true }
+    const preview = { handler: join(root, ".vitehub/content/preview.mjs"), plugin: true, position: "start" }
     const write = async (options: string) => await writeFile(file, `import { defineContent } from "vite-hub/content"
 export default defineContent(${options})
 `)
