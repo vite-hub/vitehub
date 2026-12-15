@@ -139,7 +139,7 @@
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/gateways": "workspace:*",
     "comark": "^0.10.0",
-    "comark-ui": "^0.15.4",
+    "comark-ui": "catalog:markdown-ui",
     "nuxt": "^4.7.0 || >=5.0.0-0",
     "vue": "catalog:vue-compat"
   },

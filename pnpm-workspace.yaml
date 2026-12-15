@@ -125,7 +125,7 @@ catalogs:
     "@comark/plugin-shiki": ^0.10.1
     comark: ^0.10.1
     comark-content: 0.7.0
-    comark-ui: ^0.15.4
+    comark-ui: ^0.15.4 || ^0.16.0
     comark-zoom: ^0.15.4
   # The Nitro versions that ViteHub supports as a peer: the workspace pin and the one that Nuxt 5 nightly uses.
   # A caret on an RC matches only that RC until Nitro 3 is stable, so each supported RC is listed.

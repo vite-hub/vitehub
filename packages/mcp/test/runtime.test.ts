@@ -4,7 +4,7 @@ import { HTTPError } from "h3"
 import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { defineMcpFeedbackTool, defineMcpTool, McpToolError } from "../src/index.ts"
+import { defineMcpFeedbackTool, defineMcpTool, mcpFeedbackInstructions, McpToolError } from "../src/index.ts"
 import { createMcpHandler, toMcpToolResult } from "../src/runtime.ts"
 
 import type { H3Event } from "h3"
@@ -146,6 +146,21 @@ describe("MCP feedback", () => {
   const name = "report_limitation"
   const report = { feedback_type: "missing_capability", summary: "No bulk lookup", details: "I made one call per item.", tool_name: "lookup", task_completed: true }
 
+  it("lets the app request feedback at connection time without assuming the tool is visible", async () => {
+    const handler = vi.fn()
+    const tools = { [name]: defineMcpFeedbackTool({ handler }) }
+    const instructions = ["Start with search.", mcpFeedbackInstructions()].join("\n")
+    const options = { tools, instructions, hooks: { resolveTools: () => ({}) } }
+    const { body } = await rpc(options, "initialize")
+    expect(body.result.instructions).toContain("Start with search.\nIf report_limitation is listed")
+    expect(body.result.instructions).toContain("once, even after a workaround")
+    expect(body.result.instructions).toContain("Omit secrets, personal information, and customer data")
+    expect(body.result.instructions).toContain("without retrying or reporting that failure")
+    expect((await rpc(options, "tools/list")).body.result.tools).toEqual([])
+    expect(handler).not.toHaveBeenCalled()
+    expect(mcpFeedbackInstructions("send_feedback")).toContain("If send_feedback is listed")
+  })
+
   it("lists a write tool and acknowledges one report from the signed-in caller", async () => {
     const caller = { clientId: "client", clientName: "Example", scopes: ["feedback:write"], user: { id: "u1" } }
     const handler = vi.fn(async () => "Queued.")
@@ -154,6 +169,7 @@ describe("MCP feedback", () => {
     const listed = await rpc(options, "tools/list")
     expect(listed.body.result.tools).toMatchObject([{
       name,
+      description: expect.stringContaining("without retrying or reporting that failure"),
       annotations: { readOnlyHint: false },
       securitySchemes: [{ type: "oauth2", scopes: caller.scopes }],
       inputSchema: {

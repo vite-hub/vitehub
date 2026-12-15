@@ -924,9 +924,10 @@ describe("published declaration diagnostics", () => {
 
   it("provides install specs for Docs' required external peers", async () => {
     const manifest = await readManifest(join(repoRoot, "packages/docs/package.json"))
+    const peers = await resolvedPeerDependencySpecs(manifest.peerDependencies || {})
     const peerSpecs = await requiredPeerSpecs()
-    expect(peerSpecs).toHaveProperty("comark-ui", manifest.peerDependencies?.["comark-ui"])
-    for (const name of Object.keys(manifest.peerDependencies || {})) {
+    expect(peerSpecs).toHaveProperty("comark-ui", peers["comark-ui"])
+    for (const name of Object.keys(peers)) {
       if (manifest.peerDependenciesMeta?.[name]?.optional) continue
       expect(peerSpecs, `Missing required peer spec for ${name}`).toHaveProperty(name)
     }

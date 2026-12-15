@@ -1,4 +1,5 @@
 import { commentsClientDiagnostics } from "./client-diagnostics.ts"
+import { targets } from "./targets.ts"
 import type { AreaAnchor, CommentAnchor, ElementAnchor, ImageAnchor, TextAnchor } from "./client-types.ts"
 
 /** A point in client (viewport) coordinates, such as `event.clientX` and `event.clientY`. */
@@ -67,12 +68,13 @@ function defaultRoot(node: Node): ParentNode {
   return root.nodeType === 11 ? root as ShadowRoot : ownerDocument(node) ?? document
 }
 
-function attr(value: string): string {
-  return `"${value.replace(/["\\]/g, "\\$&")}"`
+function selectorForRoot(root: Element): string {
+  return `:scope${targets.viewSelector(root, root) ?? ""}`
 }
 
 function lookup(root: ParentNode, selector: string): Element[] {
-  if (selector === ":scope" && root.nodeType === 1) return [root as Element]
+  const element = elementOfNode(root)
+  if (element && (selector === ":scope" || selector === selectorForRoot(element))) return [element]
   try {
     return [...root.querySelectorAll(selector)]
   } catch {
@@ -85,57 +87,21 @@ function isOnly(root: ParentNode, selector: string, element: Element): boolean {
   return found.length === 1 && found[0] === element
 }
 
-const autoIds = [
-  /^:[\w-]+:$/,
-  /^«[^»]*»$/,
-  /^_r_[\w-]+_$/,
-  /^radix-/,
-  /^headlessui-/,
-  /^reka-/,
-  /^v-\d/,
-  /^data-v-/,
-  /^ember\d/,
-  /^[\da-f-]{8,}$/i,
-]
-
-function isAutoId(id: string): boolean {
-  if (autoIds.some(pattern => pattern.test(id))) return true
-  const digits = id.replace(/\D/g, "").length
-  return id.length >= 6 && digits / id.length > 0.5
-}
-
-function stableSelector(element: Element, root: ParentNode): string | undefined {
-  const candidates: string[] = []
-  const commentId = element.getAttribute("data-comment-id")
-  if (commentId) candidates.push(`[data-comment-id=${attr(commentId)}]`)
-  const id = element.getAttribute("id")
-  if (id && !isAutoId(id)) candidates.push(/^[A-Za-z][\w-]*$/.test(id) ? `#${id}` : `[id=${attr(id)}]`)
-  const testId = element.getAttribute("data-testid")
-  if (testId) candidates.push(`[data-testid=${attr(testId)}]`)
-  return candidates.find(candidate => isOnly(root, candidate, element))
-}
-
-function segment(element: Element): string {
-  const tag = element.localName
-  const parent = element.parentElement
-  if (!parent) return tag
-  const same = [...parent.children].filter(child => child.localName === tag)
-  return same.length > 1 ? `${tag}:nth-of-type(${same.indexOf(element) + 1})` : tag
-}
-
 /**
  * The shortest selector that names the element: a stable attribute, else a path from the nearest stable
  * ancestor or from the top of the page, cut as soon as it is unique.
  */
 export function selectorFor(element: Element, root: ParentNode = defaultRoot(element)): string {
-  if (element === root) return ":scope"
-  const own = stableSelector(element, root)
+  if (element === root) return selectorForRoot(element)
+  const view = targets.viewSelector(element, root)
+  if (view) return view
+  const own = targets.stableSelector(element, root)
   if (own) return own
   const parts: string[] = []
   let node: Element | null = element
   while (node && node !== root) {
-    const stable = node === element ? undefined : stableSelector(node, root)
-    parts.unshift(stable ?? segment(node))
+    const stable = node === element ? undefined : targets.stableSelector(node, root)
+    parts.unshift(stable ?? targets.segment(node))
     const path = parts.join(" > ")
     if (stable || isOnly(root, path, element)) return path
     node = node.parentElement
@@ -225,7 +191,7 @@ function boxAnchor(element: Element, options: CreateAnchorOptions, point: Anchor
   if (options.root && !options.root.contains(element)) throw commentsClientDiagnostics.COMMENTS_R0001({ target: "an element outside the configured root" })
   const box = boxOf(element)
   const selector = selectorFor(element, options.root ?? defaultRoot(element))
-  const kind = isImage(element) ? "image" : undefined
+  const image = isImage(element) ? { imageKey: targets.imageKey(element) } : undefined
   if (options.area) {
     const x = thousandths(options.area.left - box.left, box.width)
     const y = thousandths(options.area.top - box.top, box.height)
@@ -236,11 +202,11 @@ function boxAnchor(element: Element, options: CreateAnchorOptions, point: Anchor
       width: Math.max(0, thousandths(options.area.left + options.area.width - box.left, box.width) - x),
       height: Math.max(0, thousandths(options.area.top + options.area.height - box.top, box.height) - y),
     }
-    if (area.width > 0 && area.height > 0) return kind ? { kind, ...area } : { kind: "area", ...area }
+    if (area.width > 0 && area.height > 0) return image ? { kind: "image", ...image, ...area } : { kind: "area", ...area }
   }
   const x = point ? thousandths(point.x - box.left, box.width) : 500
   const y = point ? thousandths(point.y - box.top, box.height) : 500
-  return kind ? { kind, selector, x, y } : { kind: "element", selector, x, y }
+  return image ? { kind: "image", ...image, selector, x, y } : { kind: "element", selector, x, y }
 }
 
 /**
@@ -416,7 +382,7 @@ export function resolveAnchor(anchor: CommentAnchor, root: ParentNode = document
     return best && !best.ambiguous ? best.position : { detached: true }
   }
   const element = found.length === 1 ? found[0] : undefined
-  if (!element) return { detached: true }
+  if (!element || (anchor.kind === "image" && !targets.matchesImage(element, anchor.imageKey))) return { detached: true }
   const box = boxOf(element)
   if (!visible(box)) return { detached: true }
   const width = "width" in anchor && anchor.width ? anchor.width / 1000 * box.width : 0

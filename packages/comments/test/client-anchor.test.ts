@@ -406,3 +406,62 @@ describe("configured root boundaries", () => {
     expect(resolved(resolveAnchor(anchor, root)).clipped).toBe(false)
   })
 })
+
+describe("changing views", () => {
+  it.each([false, true])("keeps image marks on their source across swaps (replace=%s)", (replace) => {
+    const box = { left: 0, top: 0, width: 200, height: 100 }
+    const show = (src: string) => {
+      if (replace || !document.querySelector("img")) page('<img id="frame" alt="Preview">')
+      const image = document.querySelector("img")!
+      image.setAttribute("src", src)
+      place(image, box)
+      return image
+    }
+    const original = "data:image/png;base64,AAAA"
+    const image = show(original)
+    const anchors = [createAnchor(image), createAnchor(image, { area: box })]
+    expect(JSON.stringify(anchors)).not.toContain(original)
+    show("data:image/png;base64,AAAB")
+    for (const anchor of anchors) expect(resolveAnchor(anchor)).toEqual({ detached: true })
+    const restored = show(original)
+    for (const anchor of anchors) expect(resolved(resolveAnchor(anchor)).element).toBe(restored)
+  })
+
+  it("checks a view ID on the configured root itself", () => {
+    page('<section data-comment-id="first"></section>')
+    const root = document.querySelector("section")!
+    place(root, { left: 0, top: 0, width: 100, height: 40 })
+    const anchor = createAnchor(root, { root })
+    root.dataset.commentId = "second"
+    expect(resolveAnchor(anchor, root)).toEqual({ detached: true })
+    root.dataset.commentId = "first"
+    expect(resolved(resolveAnchor(anchor, root)).element).toBe(root)
+  })
+
+  it("keeps a control in its view when the framework generates new IDs", () => {
+    function show(view: string, id: number) {
+      page(`<section data-comment-id="${view}"><button id="v-${id}" data-testid="save"><span>Save</span></button></section>`)
+      const label = document.querySelector("span")!
+      place(label, { left: 0, top: 0, width: 100, height: 40 })
+      return label
+    }
+    const anchor = createAnchor(show("monthly", 1))
+    expect(anchor).toMatchObject({ selector: '[data-comment-id="monthly"] [data-testid="save"] > span' })
+    show("yearly", 2)
+    expect(resolveAnchor(anchor)).toEqual({ detached: true })
+    const restored = show("monthly", 3)
+    expect(resolved(resolveAnchor(anchor)).element).toBe(restored)
+  })
+
+  it("scopes even a unique control to the view that names it", () => {
+    page('<section data-comment-id="first"><button id="save">Save</button></section>')
+    const button = document.querySelector("button")!
+    place(button, { left: 0, top: 0, width: 100, height: 40 })
+    const anchor = createAnchor(button)
+    const view = document.querySelector("section")!
+    view.dataset.commentId = "second"
+    expect(resolveAnchor(anchor)).toEqual({ detached: true })
+    view.dataset.commentId = "first"
+    expect(resolved(resolveAnchor(anchor)).element).toBe(button)
+  })
+})

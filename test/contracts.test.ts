@@ -233,6 +233,13 @@ describe("package manifest contracts", () => {
     expect(catalogRange("@better-auth/drizzle-adapter", peerDependencies!["@better-auth/drizzle-adapter"]!)).toBe(catalogRange("better-auth", peerDependencies!["better-auth"]!))
   })
 
+  it.each(["content", "cms", "docs"])("@vite-hub/%s accepts the Comark UI version it tests", (name) => {
+    const peer = readPackageManifest(name).peerDependencies!["comark-ui"]!
+    const range = catalogRange("comark-ui", peer)
+    const { version } = readJson(object({ version: string() }), join(packageDir(name), "node_modules/comark-ui/package.json"))
+    expect(semver.satisfies(version, range), `comark-ui@${version} must satisfy ${range}`).toBe(true)
+  })
+
   it("declares Drizzle peer ranges whose highest published match is the version that ViteHub tests", () => {
     const published = ["0.45.4", "1.0.0-rc.4", "1.0.0-rc.4-fb12281", "1.0.0-rc.5", "1.0.0-rc.5-169397b", "1.0.0-rc.5-5935859", "1.0.0-rc.5-ab785fc", "1.0.0-rc.6"]
     const peers = ["drizzle-orm", "drizzle-kit"] as const
