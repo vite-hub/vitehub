@@ -1,8 +1,12 @@
 <script setup lang="ts">
+import { Markdown } from "@comark/vue";
 import { useDocumentVisibility, useElementVisibility, useIntervalFn, useMounted, usePreferredReducedMotion } from "@vueuse/core";
+
+const MarkdownEditor = defineAsyncComponent(() => import("@vite-hub/ui/markdown-editor").then(module => module.MarkdownEditor));
 
 defineProps<{ covers: { background: string; foreground: string; src: string; alt: string }[] }>();
 
+useDocsKitCss();
 const mounted = useMounted();
 const editor = useTemplateRef("editor");
 const visible = useElementVisibility(editor);
@@ -20,8 +24,7 @@ const posts = [
 ];
 
 function journal() {
-  return posts.map(({ slug, ...page }, index) => {
-    const published = { ...page, ending: "" };
+  return posts.map(({ slug, ...published }, index) => {
     const comments = index ? [] : [{ body: "What time did we leave the harbour?", resolved: false }];
     return { slug, published, draft: { ...published }, comments, note: "" };
   });
@@ -33,7 +36,7 @@ const post = computed(() => entries.value[selected.value]!);
 const draft = computed(() => post.value.draft);
 const changed = computed(() => {
   const { draft, published } = post.value;
-  return draft.title !== published.title || draft.text !== published.text || draft.ending !== published.ending || draft.cover !== published.cover;
+  return draft.title !== published.title || draft.text !== published.text || draft.cover !== published.cover;
 });
 
 function publish() {
@@ -63,7 +66,7 @@ const action = computed(() => {
 const playback = useIntervalFn(() => {
   const tick = ++frame.value;
   if (tick >= timeline.title && tick < timeline.title + headline.length) draft.value.title = headline.slice(0, tick - timeline.title + 1);
-  if (tick >= timeline.paragraph && tick < timeline.paragraph + ending.length) draft.value.ending = ending.slice(0, tick - timeline.paragraph + 1);
+  if (tick >= timeline.paragraph && tick < timeline.paragraph + ending.length) draft.value.text = `${post.value.published.text}\n\n${ending.slice(0, tick - timeline.paragraph + 1)}`;
   if (tick === timeline.resolve) post.value.comments[0]!.resolved = true;
   if (tick === timeline.live) {
     publish();
@@ -109,7 +112,7 @@ function comment() {
 function applySuggestion(text: string) {
   takeOver();
   selected.value = 0;
-  draft.value.text = text;
+  draft.value.text = draft.value.text.replace(/^[^\n]*/, () => text);
 }
 
 defineExpose({ applySuggestion });
@@ -143,12 +146,22 @@ defineExpose({ applySuggestion });
         <div class="mb-5 flex items-center gap-2 text-xs text-muted">
           <UIcon name="i-lucide-pencil-line" /> {{ changed || showing ? "Draft" : "Published" }}
         </div>
-        <div ref="titleField">
+        <div ref="titleField" class="relative">
+          <span v-if="showing && frame < timeline.review" aria-hidden="true" class="pointer-events-none absolute top-0 left-0 text-3xl font-semibold tracking-tight text-transparent">{{ draft.title }}<span class="border-l-2 border-info" /></span>
           <UTextarea v-model="draft.title" aria-label="Title" variant="none" autoresize :rows="1" maxlength="70" class="w-full" :ui="{ base: 'p-0 text-3xl md:text-3xl font-semibold tracking-tight' }" placeholder="Untitled" />
         </div>
-        <UTextarea v-model="draft.text" aria-label="Excerpt" variant="none" autoresize :rows="2" maxlength="320" class="mt-3 w-full" :ui="{ base: 'p-0 text-base/6 md:text-base/6' }" placeholder="Start writing…" />
-        <div ref="paragraph" class="mt-2">
-          <UTextarea v-model="draft.ending" aria-label="Last paragraph" variant="none" autoresize :rows="2" maxlength="240" class="w-full" :ui="{ base: 'p-0 text-base/6 md:text-base/6' }" placeholder="Add a paragraph…" />
+        <div ref="paragraph" class="ui-sdk mt-3 min-h-28 text-base/6" :class="{ writing: showing && frame >= timeline.paragraph && frame < timeline.check }">
+          <MarkdownEditor v-if="mounted" :key="post.slug" v-model="draft.text" v-slot="{ editor }">
+            <button
+              type="button"
+              class="mt-2 cursor-pointer text-sm text-muted hover:text-highlighted"
+              @vue:mounted="editor.view.dom.setAttribute('aria-label', 'Post body')"
+              @click="editor.view.focus(); editor.chain().focus('end').splitBlock().insertContent('/').run()"
+            >
+              Type / to insert a block
+            </button>
+          </MarkdownEditor>
+          <p v-else>{{ draft.text }}</p>
         </div>
         <fieldset class="mt-4">
           <legend class="mb-2 text-xs text-muted">Cover image</legend>
@@ -184,8 +197,9 @@ defineExpose({ applySuggestion });
           <div class="p-5 lg:px-8 lg:py-6">
             <p class="mb-2 font-mono text-xs text-muted">FIELD NOTES / 0{{ selected + 1 }}</p>
             <h2 class="font-serif text-4xl tracking-tight lg:text-5xl">{{ draft.title || "Untitled" }}</h2>
-            <p class="mt-3 font-serif text-lg/6 whitespace-pre-line">{{ draft.text }}</p>
-            <p class="mt-2 font-serif text-lg/6 whitespace-pre-line">{{ draft.ending }}</p>
+            <div class="vh-typeset mt-3 font-serif text-lg/6">
+              <Suspense><Markdown :value="draft.text" /></Suspense>
+            </div>
           </div>
         </article>
       </div>
@@ -214,6 +228,11 @@ defineExpose({ applySuggestion });
 <style scoped>
 .demo {
   width: min(94%, 74rem);
+}
+
+.writing :deep(.ProseMirror > p:last-child)::after {
+  content: "";
+  border-left: 2px solid var(--ui-error);
 }
 
 .avatar {

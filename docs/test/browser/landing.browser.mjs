@@ -42,6 +42,16 @@ test("the CMS demo keeps drafts and page comments with their post", async (t) =>
 
   await title.fill("A new heading");
   assert.equal(await demo.locator("article h2").innerText(), "A new heading");
+  const body = demo.getByRole("textbox", { name: "Post body" });
+  await body.click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("/head");
+  await page.getByRole("option", { name: "Heading 2" }).waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("At sea");
+  await demo.locator("article").getByRole("heading", { name: "At sea", level: 2 }).waitFor();
   const review = page.locator("#review");
   assert.equal(await review.locator("blockquote").innerText(), "The crossing");
   await review.getByRole("textbox", { name: "Page comment" }).fill("Could we change this heading?");
@@ -54,6 +64,7 @@ test("the CMS demo keeps drafts and page comments with their post", async (t) =>
   assert.equal(await button("Reopen").count(), 0);
   await post.selectOption({ label: "crossing.md" });
   assert.equal(await title.inputValue(), "A new heading");
+  await body.getByRole("heading", { name: "At sea", level: 2 }).waitFor();
   assert.ok(await button("Reopen").isVisible());
   await button("Publish").click();
   assert.equal(await review.locator("blockquote").innerText(), "A new heading");
