@@ -276,7 +276,7 @@ describe("Auth Console with real Better Auth plugins", () => {
     const inspect = createAuthConsole({
       api: auth.api,
       $context: Promise.resolve({
-        options: ctx.options,
+        ...ctx,
         adapter: {
           ...ctx.adapter,
           findMany<T>(query: Parameters<typeof ctx.adapter.findMany>[0]) {
