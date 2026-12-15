@@ -304,7 +304,7 @@ export type ContentAuthorize<TCollection extends string = string> =
 const authorizeConsoleContent: ContentAuthorize = ({ user, actor, action }) => {
   if (!user || actor) return false
   const access = readConsoleContentAccess(user)
-  return access === "write" || (access === "read" && (action === "read" || action === "read-draft"))
+  return access === "write" || (access === "edit" && action !== "publish") || (access === "read" && (action === "read" || action === "read-draft"))
 }
 
 type ContentCollections = Record<string, ContentCollectionDefinition<any>>

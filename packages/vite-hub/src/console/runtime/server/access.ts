@@ -188,7 +188,8 @@ async function checkConsoleAccess(event: ConsoleRequestEvent): Promise<ConsoleAc
   }
   const access = consoleAccessGrant.issue(mode, { mode, sections, ...(grants ? { grants } : {}), ...(user ? { user } : {}), ...(via ? { via } : {}), ...(team ? { team } : {}), ...(surface ? { surface } : {}), ...(confirmed ? { confirmed } : {}), ...(readOnly ? { readOnly } : {}), ...(signature ? { signature } : {}) })
   if (user && consoleAccessAllows(access, "content")) {
-    bindConsoleContentAccess(user, !readOnly && consoleAccessWrites(access, "content") ? "write" : "read")
+    const edit = !readOnly && consoleAccessWrites(access, "content:edit")
+    bindConsoleContentAccess(user, !edit ? "read" : consoleAccessWrites(access, "content") ? "write" : "edit")
   }
   return access
 }
@@ -321,7 +322,7 @@ export function consoleRealtimeAccess(section: ConsoleSectionId): ConsoleRealtim
     },
     async authorize({ event, mode }) {
       const allowed = await access(event)
-      return Boolean(allowed && (mode === "read" || consoleAccessWrites(allowed, section)))
+      return Boolean(allowed && (mode === "read" || (!allowed.readOnly && consoleAccessWrites(allowed, section === "content" ? "content:edit" : section))))
     },
     async user({ event }) {
       const allowed = await access(event)
