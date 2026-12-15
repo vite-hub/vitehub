@@ -53,6 +53,7 @@ Sign-in uses Better Auth with `authDatabase()`, `organization()`, and `passkey()
 - **Passkeys**: the first passkey makes the account, with the name the person types. The account cannot accept an invitation until it has an email. A signed-in person adds passkeys and, if configured, connects GitHub from the account menu.
 - **Members only**: by default, anyone can sign up. To let in only your company, set `VITEHUB_MEMBERS` (see [Let only members sign in](#let-only-members-sign-in)).
 - **Teams**: every session opens a team. The first sign-in makes a personal team with the person as `owner`. Owners and admins link and unlink projects and invite people. Members open the projects. An invitation is a link to `/invite/<id>` for the recipient's email, valid for 48 hours. The Console sends no email.
+- **Default team**: set `VITEHUB_CONSOLE_DEFAULT_TEAM` to a team ID from `vitehub teams list`. Members open that team when they sign in. On the Console home page, people who sign in with the invited, verified email can accept a pending invitation or choose **Not now**.
 
 When a passkey account has no email, it uses a placeholder on the reserved `passkey.invalid` domain. The Console omits the placeholder from signed app callers, Site access tokens and member sessions, CLI sign-in and `whoami`, and the MCP `whoami` tool. OAuth UserInfo is unchanged.
 
@@ -169,6 +170,7 @@ The contract with an app's page tools loader:
 | `VITEHUB_CONSOLE_SECRET` | The key that encrypts the private keys of the project links, at least 32 characters. Create it with `openssl rand -hex 32`. If it changes, the Console cannot open the keys, and teams must link their projects again. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Optional. GitHub sign-in. |
 | `VITEHUB_MEMBERS` | Optional. Who may sign up and sign in, such as `github-org:acme`. Unset lets anyone sign up. See [Let only members sign in](#let-only-members-sign-in). |
+| `VITEHUB_CONSOLE_DEFAULT_TEAM` | Optional. The team ID to open for its members on sign-in. This setting grants no access. |
 | `VITEHUB_CONSOLE_ALLOW_PRIVATE` | `true` lets the Console link private addresses, such as `localhost`, `10.0.0.8`, or `*.internal`, over `https:` or `http:`. Off by default, so a person who links a project cannot make the Console fetch an address in its own network. The check reads the host name: a public name that resolves to a private address passes it. |
 | `VITEHUB_CONSOLE_COMMENTERS` | Optional. The emails, comma-separated, of the people who may comment on the Console's own pages. A signed-in account is not enough. Without it, nobody may. |
 | `VITEHUB_CONSOLE_ENV_VALUES` | Optional. `1` stores env values in this Console. Off by default. The operator can read the stored values. See [Env values](#env-values). |
