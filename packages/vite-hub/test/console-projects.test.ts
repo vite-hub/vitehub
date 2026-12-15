@@ -330,6 +330,26 @@ describe("account Console", () => {
     expect(boot.showPath).toHaveBeenLastCalledWith("/settings")
   })
 
+  it("offers the default team invitation once after sign-in and keeps explicit destinations", async () => {
+    const { module, state } = await account(async () => Response.json(projectGet))
+    const invited = { ...state.account.value, defaultTeamInvitation: { id: "studio", teamName: "Studio" } }
+    const boot = { home: "/", navigate: vi.fn(), pageOrigin: "https://console.example.com", pathname: "/", showPath: vi.fn() }
+    vi.stubGlobal("fetch", withAccount(() => undefined, async () => Response.json(projectGet)))
+    await module.startConsoleAccount(boot)
+    expect(module.consoleSignInReturnPath()).toBe("/?welcome")
+
+    vi.stubGlobal("fetch", withAccount(() => invited, async () => Response.json(projectGet)))
+    const gate = () => module.useConsoleProjects().gate.value
+    expect(await module.startConsoleAccount({ ...boot, search: "?welcome" })).toBe("/")
+    expect(gate()).toEqual({ kind: "account", invitation: "studio" })
+    await module.startConsoleAccount(boot)
+    expect(gate()).toEqual({ kind: "opening" })
+    await module.startConsoleAccount({ ...boot, pathname: "/invite/other" })
+    expect(gate()).toEqual({ kind: "account", invitation: "other" })
+    await module.startConsoleAccount({ ...boot, search: "?app=p-1" })
+    expect(gate()).toEqual({ kind: "opening" })
+  })
+
   it("carries the Invite action through app navigation and consumes it on Members", async () => {
     const { module, state } = await account(async () => Response.json(projectGet))
     vi.stubGlobal("fetch", withAccount(() => state.account.value, async () => Response.json(projectGet)))
