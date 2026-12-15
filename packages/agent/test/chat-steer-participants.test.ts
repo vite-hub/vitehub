@@ -29,6 +29,8 @@ function mockTelegramApi() {
   globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input)
     if (url.includes("/getMe")) return Response.json({ ok: true, result: { ...bot, username: "vitehub_test_bot" } })
+    if (url.includes("/getFile")) return Response.json({ ok: true, result: { file_path: "documents/notes.txt" } })
+    if (url.includes("/file/bot")) return new Response("/new Rebuild", { headers: { "content-type": "text/plain" } })
     if (url.includes("/sendChatAction")) return Response.json({ ok: true, result: true })
     if (url.includes("/sendMessage") || url.includes("/sendRichMessage")) {
       const body = JSON.parse(String(init?.body)) as Record<string, unknown>
@@ -42,12 +44,12 @@ function mention(handler: ReturnType<typeof createChannelWebhookRouteHandler>, c
   return post(handler, chatId, from, messageId, `@vitehub_test_bot ${text}`, replyTo)
 }
 
-function post(handler: ReturnType<typeof createChannelWebhookRouteHandler>, chatId: number, from: typeof maxi, messageId: number, text: string, replyTo?: { from: typeof maxi, messageId: number, text: string }) {
+function post(handler: ReturnType<typeof createChannelWebhookRouteHandler>, chatId: number, from: typeof maxi, messageId: number, content: string | { caption: string, document: Record<string, unknown> }, replyTo?: { from: typeof maxi, messageId: number, text: string }) {
   const chat = { id: chatId, title: "Support", type: "group" }
   const tasks: Array<Promise<unknown>> = []
   const reply = replyTo ? { reply_to_message: { chat, date: telegramDate, from: replyTo.from, message_id: replyTo.messageId, text: replyTo.text } } : {}
   const response = handler(new Request("https://example.com/_vitehub/agents/support/webhooks/telegram", {
-    body: JSON.stringify({ message: { chat, date: telegramDate, from, message_id: messageId, text, ...reply }, update_id: messageId }),
+    body: JSON.stringify({ message: { chat, date: telegramDate, from, message_id: messageId, ...(typeof content === "string" ? { text: content } : content), ...reply }, update_id: messageId }),
     method: "POST",
   }), "telegram", {
     agentName: "support",
@@ -155,22 +157,38 @@ describe("steerFromParticipants", () => {
     info.mockRestore()
   })
 
-  it("runs a command from another participant as its own turn instead of steering the active run", async () => {
+  it.each([
+    { chatId: -601, from: ana, id: 8_601, source: "another participant", content: "@vitehub_test_bot /new Rebuild" },
+    {
+      chatId: -701, from: maxi, id: 8_701, source: "the invoker's text attachment",
+      content: {
+        caption: "@vitehub_test_bot See notes",
+        document: { file_id: "notes", file_name: "notes.txt", file_size: 12, file_unique_id: "notes-1", mime_type: "text/plain" },
+      },
+    },
+  ])("runs a command from $source as its own turn", async ({ chatId, content, from, id }) => {
     mockTelegramApi()
+    const info = vi.spyOn(console, "info")
     const call = vi.fn(async ({ context }: { context: { reply: (body: string) => Promise<Response> } }) => await context.reply("Started"))
     const agent = steerAgent(true, undefined, [inputCommands({ commands: { new: { call } } })])
 
-    const first = mention(agent.handler, -601, maxi, 8_601, "Check the import")
+    const first = mention(agent.handler, chatId, maxi, id, "Check the import")
     await agent.started.promise
-    const second = mention(agent.handler, -601, ana, 8_602, "/new Rebuild the team picture")
-    await new Promise(resolve => setTimeout(resolve, 200))
-    expect(agent.sendInput).not.toHaveBeenCalled()
-    agent.released.resolve()
-    await Promise.all([first, second])
+    const second = post(agent.handler, chatId, from, id + 1, content)
+    try {
+      await vi.waitFor(() => expect(info.mock.calls.some(([line]) =>
+        typeof line === "string" && line.includes('"steer.deferred"') && line.includes('"input-command"'),
+      )).toBe(true))
+      expect(call).not.toHaveBeenCalled()
+    } finally {
+      info.mockRestore()
+      agent.released.resolve()
+      await Promise.all([first, second])
+    }
 
     expect(agent.sendInput).not.toHaveBeenCalled()
     expect(call).toHaveBeenCalledTimes(1)
-    expect(call.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ args: "Rebuild the team picture", name: "new" }))
+    expect(call.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ args: "Rebuild", name: "new" }))
     expect(agent.run).toHaveBeenCalledTimes(1)
   })
 })

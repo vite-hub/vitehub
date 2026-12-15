@@ -19,7 +19,7 @@ import {
 } from "../index.ts"
 import { runAgentInline, runAgentWithContext, streamAgentInline } from "../internal/agent-run.ts"
 import { channelAuthorityCapabilityIds, getAccessCapabilityOptions } from "../capabilities/access.ts"
-import { invokesInputCommand } from "../capabilities/input-commands.ts"
+import { getInputCommandTarget, invokesInputCommand } from "../capabilities/input-commands.ts"
 import { assertChatDeliveryOptions } from "../chat-trigger.ts"
 import { createChatMessageTriggerInput, derivedChatTriggerInvoker, markDerivedChatTriggerInvoker, uiMessagesToAgentMessages } from "../chat-message-input.ts"
 import { baseAgentCapabilitiesResolver } from "../capability-runtime.ts"
@@ -1565,7 +1565,8 @@ async function handleChatSdkMessage(
         ? maximumInvocationDeadline
         : Math.min(configuredWaitDeadline, maximumInvocationDeadline ?? Infinity)
       let waitedForActiveTurn = false
-      const runsInputCommand = invokesInputCommand(getAgentCapabilities(agent, registration.channelId), message.text, registration.channelId)
+      const commandTarget = getInputCommandTarget({ messages: uiMessagesToAgentMessages([currentMessage]) })
+      const runsInputCommand = commandTarget && invokesInputCommand(getAgentCapabilities(agent, registration.channelId), commandTarget.text, registration.channelId)
       let lastDeferral: string | undefined
       const recordSteerDeferral = async (runId: string, reason: string) => {
         if (lastDeferral === `${runId}:${reason}`) return
