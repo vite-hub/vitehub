@@ -18,7 +18,7 @@ pnpm vitehub login
 pnpm vitehub logs list --url https://app.example.com
 ```
 
-The app must be linked in that Console, such as by [`vitehub deploy`](/docs/cli/project#link-the-app-in-the-console) or `vitehub apps link`, and both the Console and the deployed app must support CLI forwarding. If the Console does not support forwarding, has no matching link, or a `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` is set, the CLI calls the app directly. The [Content CLI](/docs/content/cli) and the Workspace checkout commands `vitehub pull` and `vitehub push` always call the app directly and still need a private key for signed requests.
+The app must be linked in that Console, such as by [`vitehub deploy`](/docs/cli/project#link-the-app-in-the-console) or `vitehub apps link`, and both the Console and the deployed app must support CLI forwarding. If the Console does not support forwarding, has no matching link, or a `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>` is set, the CLI calls the app directly. The [Content transfer commands](/docs/content/cli#move-published-content) use forwarding for `export` and `load`. Other Content commands and the Workspace checkout commands `vitehub pull` and `vitehub push` still use a private key to sign direct requests.
 
 Discovery and the operation share the `--timeout` budget. If discovery fails, the CLI warns and calls the app directly if time remains. Once a call is sent through the Console, the CLI does not retry it directly.
 

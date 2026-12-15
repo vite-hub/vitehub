@@ -7,7 +7,7 @@ import { build, loadNuxt } from "nuxt"
 import { writeTypes } from "nuxt/kit"
 import { expect, it } from "vitest"
 
-import type { Nitro } from "nitro/types"
+import type { Nitro, PrerenderRoute } from "nitro/types"
 
 it.each([false, true])("sets up a path-mounted Nuxt consumer (Nuxt UI first: %s)", async (uiFirst) => {
   const root = await mkdtemp(join(tmpdir(), "docs-consumer-"))
@@ -41,10 +41,16 @@ it.each([false, true])("sets up a path-mounted Nuxt consumer (Nuxt UI first: %s)
       "/portal/.well-known/mcp/server-card.json", "https://docs.example.com/portal/sitemap.xml",
     ]))
     expect(discovery.routes).toContainEqual({ path: "/docs/guide", raw: "/portal/raw/docs/guide.md" })
+    const raw: PrerenderRoute = { route: "/raw/docs/guide.md", contentType: "text/markdown; charset=utf-8", contents: "Hello" }
+    expect(nitro.options.prerender.routes).toContain(raw.route)
+    await nitro.hooks.callHook("prerender:generate", raw, nitro)
+    expect(raw.skip).not.toBe(true)
     expect(nitro.options.handlers).toEqual(expect.arrayContaining([
       expect.objectContaining({ route: "/api/_docs/page/**" }),
       expect.objectContaining({ route: "/api/_docs/search.json" }),
       expect.objectContaining({ route: "/mcp" }),
+      expect.objectContaining({ middleware: true, route: "/**", handler: expect.stringMatching(/runtime\/server\/trailing-slash\.js$/) }),
+      expect.objectContaining({ middleware: true, route: "/**", handler: expect.stringMatching(/runtime\/server\/markdown\.js$/) }),
     ]))
     const styles = nuxt.options.build.templates.find(template => template.filename === "docs/docs.css")
     const theme = /@import "([^"]+\/(?:theme|vitehub)\.css)"/.exec(String(await styles?.getContents?.({} as never)))?.[1]

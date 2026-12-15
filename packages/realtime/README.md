@@ -86,6 +86,8 @@ const connection = computed(() =>
 
 Open the page in two tabs. Each tab first reports `Realtime: connecting`, then `Document synced`. Edits sync between them, and `realtime.people.value` reports the connected people.
 
+For a demo with two editors on one page, pass `{ local: true }` to both calls to `useRealtimeTiptap`. Editors with the same definition and document ID share content and presence in that page. They do not connect to a server, load an Auth session, or save to Workspace. Reloading clears the document.
+
 `realtime.extensions` also draws other people's carets and selections with TipTap's CollaborationCaret classes. Pass `carets: { render, selectionRender }` to change their markup, or `carets: false` to leave them out:
 
 ```ts

@@ -90,6 +90,7 @@ export default defineNuxtConfig({
   docs: {
     runnable: {
       fixtures: "../fixtures/tutorials",
+      initialPreviews: { "playground-notes": "src/App.vue" },
       start: "/docs/getting-started/installation",
       pnpmWorkspace: "..",
     },
@@ -237,6 +238,7 @@ export default defineNuxtConfig({
     },
   },
   vite: {
+    optimizeDeps: { include: ["yaml"] },
     resolve: {
       alias: [
         { find: "debug", replacement: fileURLToPath(new URL("./app/shims/debug.ts", import.meta.url)) },

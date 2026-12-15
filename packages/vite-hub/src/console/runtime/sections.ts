@@ -190,7 +190,7 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("auth", "Auth", "i-vitehub-auth", "auth", "Manage users, sessions, organizations, and approved OAuth clients.", { feature: "auth" }),
   primitive("env", "Env", consoleSectionDetails.env.icon, "env", "Declare public, build-time, server runtime, and secret values behind typed accessors.", { feature: "env" }),
   primitive("agents", "Agents", consoleSectionDetails.agents.icon, "agents", "Define a server-side Agent, choose how it runs, and connect it to your application.", { feature: "agent", setup: "getting-started/first-agent" }),
-  primitive("skills", "Skills", consoleSectionDetails.skills.icon, "agents/capabilities/skills", "Inspect the bundled Skill files that each Agent receives.", { setup: "agents/capabilities/skills" }),
+  primitive("skills", "Skills", consoleSectionDetails.skills.icon, "agents/capabilities/skills", "Inspect pinned Skill revisions and bundled files for each Agent.", { setup: "agents/capabilities/skills" }),
   primitive("logs", "Logs", consoleSectionDetails.logs.icon, "logs", "Read structured logs from local capture or an existing backend.", { setup: "logs/configure" }),
   primitive("usage", "Usage", consoleSectionDetails.usage.icon, "console/agents", "Review the token use and cost that Agent Invocations record.", { setup: "agents" }),
   primitive("channels", "Channels", consoleSectionDetails.channels.icon, "channels/conversations", "Read and export the conversations that Agents have in Telegram, Slack, and other Channels.", { setup: "channels/agent-channels" }),

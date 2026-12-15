@@ -164,6 +164,28 @@ describe("custom document adapters", () => {
     second.close()
   })
 
+  it("syncs fields normalized in place by adapter.save into the live Y.Map", async () => {
+    const memory = createMemoryAdapter({ page: { body: "hello", fields: { meta: { tags: [" a "] }, title: " Initial " } } })
+    memory.adapter.save.mockImplementation(async (_context, document) => {
+      if (typeof document.fields?.title === "string") document.fields.title = document.fields.title.trim()
+      const meta = document.fields?.meta as { tags?: string[] } | undefined
+      if (meta?.tags) meta.tags[0] = meta.tags[0]!.trim()
+      return { digest: "v2", issues: undefined, stored: document }
+    })
+    const server = createTestServer(liveDefinition(memory.adapter))
+    const client = await server.connect("page")
+    await settle()
+    await pace()
+
+    client.doc.getMap("fields").set("title", " Draft ")
+    await vi.advanceTimersByTimeAsync(2_000)
+    await settle()
+
+    expect(client.doc.getMap("fields").toJSON()).toEqual({ meta: { tags: ["a"] }, title: "Draft" })
+    expect(readRealtimeStatus(client.doc)).toMatchObject({ digest: "v2", error: null })
+    client.close()
+  })
+
   it("records a failed save in status and retries with backoff", async () => {
     const memory = createMemoryAdapter({ page: { body: "Start" } })
     memory.adapter.save.mockRejectedValueOnce(new Error("Database unavailable"))

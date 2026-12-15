@@ -16,7 +16,7 @@ export const consoleFeatureOperations = {
       channels: ["replay"],
       invocations: ["cancel", "capabilities", "delete", "get", "list", "undo", "usage", "workspace"],
       search: ["query"],
-      skills: ["inspect"],
+      skills: ["inspect", "select"],
       status: ["get"],
     },
   },
@@ -42,7 +42,7 @@ export const consoleFeatureOperations = {
   },
   contentOperations: {
     fix: "Add a Content Definition in `server/content.ts`.",
-    operations: { content: ["advance", "check", "collections", "diff", "head", "list", "pin", "previews", "publish", "remove", "rename", "render", "resolve", "restore", "revisions", "save", "schedule", "schedules", "schema", "share", "show", "sitemap", "status", "unpin", "unschedule"] },
+    operations: { content: ["advance", "check", "collections", "diff", "head", "list", "pin", "previews", "publish", "remove", "rename", "render", "resolve", "restore", "revisions", "save", "schedule", "schedules", "schema", "share", "show", "sitemap", "snapshot", "status", "unpin", "unschedule"] },
   },
   databaseConsoleOperations: {
     fix: setFeature("database"),
