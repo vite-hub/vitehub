@@ -106,9 +106,15 @@ Then only active members of that organization can sign up and sign in:
 
 Set the list before people sign up. The list also takes emails, `@<email domain>`, and `github:<account id>`. See [Configure Auth](/docs/auth/configure).
 
+### Open a default team on sign-in
+
+Run `vitehub teams list` as a member of the team. Set `VITEHUB_CONSOLE_DEFAULT_TEAM` in `.env` to the team's ID. Members now open that team when they sign in, even if they belong to several teams.
+
+Invite people to the team as usual. When they sign in from the Console home page with the invited, verified email, they can accept a pending invitation or choose **Not now**. Signing in through a GitHub organization alone grants no team access. Everyone else keeps their usual team.
+
 ### Apply configuration changes
 
-Compose passes `VITEHUB_MEMBERS` and the GitHub credentials from `.env` to the service. Run `docker compose up -d --no-build` after editing `.env` to apply the new values.
+Compose passes `VITEHUB_MEMBERS`, `VITEHUB_CONSOLE_DEFAULT_TEAM`, and the GitHub credentials from `.env` to the service. Run `docker compose up -d --no-build` after editing `.env` to apply the new values.
 
 For `docker run`, stop and remove the old container with `docker stop vitehub-console && docker rm vitehub-console`. Run the [same command](#with-docker-run) again with the updated `.env` and the same volume. A restart alone does not apply the new values.
 
@@ -297,6 +303,7 @@ On startup, the Console also keeps the three newest SQLite backups under `/data/
 | `VITEHUB_CONSOLE_SECRET` | Required. Encrypts the keys of app links. |
 | `VITEHUB_TRUST_PROXY` | `1` behind a proxy that sends `X-Forwarded-*`. |
 | `VITEHUB_MEMBERS` | Who may sign up, such as `github-org:acme`. |
+| `VITEHUB_CONSOLE_DEFAULT_TEAM` | [Team ID to open for members on sign-in](#open-a-default-team-on-sign-in). |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | GitHub sign-in. |
 | `VITEHUB_CONSOLE_ALLOW_PRIVATE` | `true` allows links to private addresses. |
 | `PORT`, `HOST` | The listen port and address. The image uses `3000` and `0.0.0.0`. |
