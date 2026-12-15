@@ -21,7 +21,7 @@ export function isBabysitterPlacementCapacityError(error: unknown): error is Bab
 }
 
 /** Recheck local capacity after checkout and after waiting for a shared install slot. */
-export function localPassAdmission(slots: GitHubInstallSlots, paused?: () => boolean) {
+export function localPassAdmission(slots: GitHubInstallSlots, paused?: () => boolean): { check(): void; initial: GitHubInstallSlots } {
   function check() {
     if (paused?.()) throw new BabysitterPlacementCapacityError("Local passes are paused while slow webhooks coincide with high I/O pressure.");
   }

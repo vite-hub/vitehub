@@ -69,7 +69,7 @@ export function getAgentProcessHostContribution(agent: unknown): AgentProcessHos
 }
 
 /** Non-serialized performance.now() timestamp from the local webhook request handler. */
-export const agentWebhookRouteStartedAt = Symbol.for("vitehub.agentWebhookRouteStartedAt")
+export const agentWebhookRouteStartedAt: unique symbol = Symbol.for("vitehub.agentWebhookRouteStartedAt")
 
 /** Handles a verified webhook delivery for a running host. Forwarded deliveries have no local route time. */
 export type AgentProcessHostIntake = (delivery: { deliveryId: string, event: string, payload: unknown, routeStartedAt?: number }) => Promise<Response>
