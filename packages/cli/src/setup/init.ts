@@ -10,7 +10,7 @@ import { minVersion, satisfies, subset, validRange } from "semver"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
 import { interactiveTerminal } from "../interactive.ts"
-import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, setupDiff, shellQuote } from "./add.ts"
+import { flattenOptions, mergeValue, planSetupAdd, readAddArgs, readFeatureId, setupDiff, shellQuote } from "./add.ts"
 import { isSetupFailure, setupExitCodes, type SetupFailure, setupFailure, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { defaultFromDir, type FromProject, readFromProject, writeFromProject } from "./init-from.ts"
 import { gigetPackage, initTemplateInfo, initTemplates, isCompleteTemplate, templatePnpmWorkspace, templateSource, templateVersion } from "./init-template.ts"
@@ -38,8 +38,6 @@ import { isRecord } from "@vite-hub/internal/object"
 const usage = `vitehub init <dir> --host <host> --features <id,id,...> [--option <feature.key=value>]... [--framework vite|nuxt] [--nuxt-nightly] [--pm pnpm|npm|yarn|bun] [--no-install] [--dry-run] --yes [--json]
        vitehub init <dir> --template ${initTemplates.join("|")} [--pm pnpm|npm|yarn|bun] [--no-install] [--dry-run] --yes [--json]
        vitehub init <dir> --from <url|file.zip> [--pm pnpm|npm|yarn|bun] [--no-install] [--dry-run] --yes [--json]`
-
-const initCommandPrefix = "pnpm dlx vite-hub init"
 
 const initHosts = ["cloudflare", "vercel", "netlify", "deno", "node"] as const satisfies readonly ViteHubHost[]
 type InitHost = typeof initHosts[number]
@@ -120,7 +118,6 @@ function oneOf<T extends string>(flag: string, value: string, choices: readonly 
 /** Reads the arguments. Throws `CLI_R0003` for an unknown flag or value. */
 export function readInitArgs(args: readonly string[]): SetupInitArgs {
   const parsed: SetupInitArgs = { dryRun: false, help: false, install: true, json: false, nuxtNightly: false, options: [], yes: false }
-  let features: string | undefined
   for (let index = 0; index < args.length; index++) {
     const arg = args[index]!
     const [flag, inline] = arg.startsWith("--") && arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, undefined]
@@ -129,14 +126,17 @@ export function readInitArgs(args: readonly string[]): SetupInitArgs {
       if (next === undefined || (inline === undefined && next.startsWith("--"))) throw invalid(`${flag} needs a value.`)
       return next
     }
-    if (flag === "--json") parsed.json = true
-    else if (flag === "--dry-run") parsed.dryRun = true
-    else if (flag === "--yes" || flag === "-y") parsed.yes = true
-    else if (flag === "--no-install") parsed.install = false
-    else if (flag === "--nuxt-nightly") parsed.nuxtNightly = true
-    else if (flag === "-h" || flag === "--help") parsed.help = true
+    if (arg === "--json") parsed.json = true
+    else if (arg === "--dry-run") parsed.dryRun = true
+    else if (arg === "--yes" || arg === "-y") parsed.yes = true
+    else if (arg === "--no-install") parsed.install = false
+    else if (arg === "--nuxt-nightly") parsed.nuxtNightly = true
+    else if (arg === "-h" || arg === "--help") parsed.help = true
     else if (flag === "--host") parsed.host = oneOf("--host", value(), initHosts)
-    else if (flag === "--features") features = value()
+    else if (flag === "--features") {
+      const ids = value().split(",").map(item => item.trim()).filter(Boolean)
+      parsed.features = [...new Set(ids.map(id => readFeatureId(id, usage)))]
+    }
     else if (flag === "--option") parsed.options.push(value())
     else if (flag === "--framework") parsed.framework = oneOf("--framework", value(), frameworks)
     else if (flag === "--pm") parsed.pm = oneOf("--pm", value(), packageManagers)
@@ -146,13 +146,12 @@ export function readInitArgs(args: readonly string[]): SetupInitArgs {
     else if (parsed.dir === undefined) parsed.dir = arg
     else throw invalid(`Pass one folder, not ${JSON.stringify(parsed.dir)} and ${JSON.stringify(arg)}.`)
   }
-  if (parsed.from !== undefined && (parsed.template || parsed.framework || parsed.host || features !== undefined || parsed.options.length || parsed.nuxtNightly)) {
+  if (parsed.from !== undefined && (parsed.template || parsed.framework || parsed.host || parsed.features !== undefined || parsed.options.length || parsed.nuxtNightly)) {
     throw invalid("--from cannot be used with --template, --framework, --host, --features, --option, or --nuxt-nightly. The project sets them.")
   }
-  if (parsed.template && (parsed.framework || parsed.host || features !== undefined || parsed.options.length || parsed.nuxtNightly)) {
+  if (parsed.template && (parsed.framework || parsed.host || parsed.features !== undefined || parsed.options.length || parsed.nuxtNightly)) {
     throw invalid("--template cannot be used with --framework, --host, --features, --option, or --nuxt-nightly. The template sets them.")
   }
-  if (features !== undefined) parsed.features = readAddArgs(features.split(",").map(item => item.trim()).filter(Boolean)).features
   if (parsed.nuxtNightly && parsed.framework === "vite") throw invalid("--nuxt-nightly needs --framework nuxt.")
   if (parsed.nuxtNightly) parsed.framework = "nuxt"
   return parsed
@@ -172,29 +171,29 @@ interface InitCommandParts {
   pm?: SetupPackageManager
 }
 
-function initCommand(parts: InitCommandParts, extra: readonly string[]): string {
-  const options = parts.options ?? []
+function initSourceArgs(args: SetupInitArgs, parts: InitCommandParts): string[] {
+  if (args.from !== undefined) return ["--from", args.from]
+  if (args.template) return ["--template", args.template]
   return [
-    initCommandPrefix,
-    shellQuote(parts.dir),
-    "--host",
-    shellQuote(parts.host ?? "<host>"),
-    "--features",
-    shellQuote(parts.features?.join(",") ?? "<id,id,...>"),
-    ...options.flatMap(option => ["--option", shellQuote(option)]),
+    "--host", parts.host ?? "<host>",
+    "--features", parts.features?.join(",") ?? "<id,id,...>",
+    ...(parts.options ?? []).flatMap(option => ["--option", option]),
     ...(parts.framework === "nuxt" ? ["--framework", "nuxt"] : []),
     ...(parts.nuxtNightly ? ["--nuxt-nightly"] : []),
-    ...(parts.pm && parts.pm !== "pnpm" ? ["--pm", parts.pm] : []),
-    ...extra,
-  ].join(" ")
+  ]
 }
 
 function rerunInit(args: SetupInitArgs, parts: InitCommandParts): string {
-  return initCommand(parts, [
+  const pm = args.pm ?? (parts.pm === "pnpm" ? undefined : parts.pm)
+  return [
+    "pnpm dlx vite-hub init",
+    shellQuote(parts.dir),
+    ...initSourceArgs(args, parts).map(shellQuote),
+    ...(pm ? ["--pm", pm] : []),
     ...(args.install ? [] : ["--no-install"]),
     "--yes",
     ...(args.json ? ["--json"] : []),
-  ])
+  ].join(" ")
 }
 
 function packageNameOf(root: string): string {
@@ -640,14 +639,14 @@ async function readInputs(args: SetupInitArgs, prompts?: InitPrompts, context: P
     if (args.dir !== undefined) return { ...args, dir: args.dir, from: args.from }
     throw setupFailure(cliErrorDiagnostics.SETUP_INPUT_NEEDED({ message: `[vitehub] Pass the app folder, such as \`vitehub init my-app --from <url|file.zip>\`, when running without an interactive terminal.${npmCreateHint(context.env)}` }), setupExitCodes.inputNeeded, {
       missing: [{ field: "dir" }],
-      rerun: fromCommand({ ...args, dir: "<dir>", from: args.from }),
+      rerun: rerunInit(args, { dir: "<dir>" }),
     })
   }
   if (args.template) {
     if (args.dir !== undefined) return { ...args, dir: args.dir, template: args.template }
     throw setupFailure(cliErrorDiagnostics.SETUP_INPUT_NEEDED({ message: `[vitehub] Pass the app folder, such as \`vitehub init my-app --template ${args.template}\`, when running without an interactive terminal.${npmCreateHint(context.env)}` }), setupExitCodes.inputNeeded, {
       missing: [{ field: "dir" }],
-      rerun: templateCommand({ ...args, dir: "<dir>", template: args.template }),
+      rerun: rerunInit(args, { dir: "<dir>" }),
     })
   }
   const missing: (SetupMissing & { sentence: string })[] = []
@@ -665,7 +664,6 @@ async function readInputs(args: SetupInitArgs, prompts?: InitPrompts, context: P
       ...(args.features ? { features: args.features } : {}),
       ...(args.host ? { host: args.host } : {}),
       ...(args.framework ? { framework: args.framework } : {}),
-      ...(args.pm ? { pm: args.pm } : {}),
     }),
   })
 }
@@ -695,32 +693,6 @@ function writeResult(plan: SetupInitPlan, context: ViteHubCliContext): void {
   else context.stdout.write(`${plan.mode === "create" ? "Created" : "Set up"} ${plan.root} for ${plan.host}${features}.\n`)
   context.stdout.write(`${stackLines(plan.stack).join("\n")}\n`)
   context.stdout.write(`\nNext steps:\n${plan.nextSteps.map(step => `- ${step}`).join("\n")}\n`)
-}
-
-function templateCommand(args: TemplateInputs): string {
-  return [
-    initCommandPrefix,
-    shellQuote(args.dir),
-    "--template",
-    args.template,
-    ...(args.pm && args.pm !== "pnpm" ? ["--pm", args.pm] : []),
-    ...(args.install ? [] : ["--no-install"]),
-    "--yes",
-    ...(args.json ? ["--json"] : []),
-  ].join(" ")
-}
-
-function fromCommand(args: FromInputs): string {
-  return [
-    initCommandPrefix,
-    shellQuote(args.dir),
-    "--from",
-    shellQuote(args.from),
-    ...(args.pm && args.pm !== "pnpm" ? ["--pm", args.pm] : []),
-    ...(args.install ? [] : ["--no-install"]),
-    "--yes",
-    ...(args.json ? ["--json"] : []),
-  ].join(" ")
 }
 
 async function checkTemplateDir(root: string): Promise<void> {
@@ -812,7 +784,7 @@ async function runTemplate(args: TemplateInputs, prompts: InitPrompts | undefine
       if (!args.json) writeTemplatePlan(plan, args.install, context)
       throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub init` writes files and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, {
         data: plan,
-        rerun: templateCommand(args),
+        rerun: rerunInit(args, { dir: args.dir, pm: plan.packageManager }),
       })
     }
     writeTemplatePlan(plan, args.install, context)
@@ -899,7 +871,7 @@ async function runFrom(args: FromInputs, prompts: InitPrompts | undefined, conte
       if (!args.json) writeFromPlan(plan, args.install, context)
       throw setupFailure(cliErrorDiagnostics.CLI_R0004({ message: "[vitehub] `vitehub init` writes files and was not confirmed. Without a terminal, pass --yes." }), setupExitCodes.inputNeeded, {
         data: plan,
-        rerun: fromCommand(args),
+        rerun: rerunInit(args, { dir: args.dir, pm: plan.packageManager }),
       })
     }
     writeFromPlan(plan, args.install, { ...context, stdout: context.stderr })

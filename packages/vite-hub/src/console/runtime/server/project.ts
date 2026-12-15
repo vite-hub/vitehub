@@ -56,6 +56,8 @@ export interface ConsoleProject {
   comments?: { open: number }
   /** The installed Console sections that the caller may open. */
   sections: string[]
+  /** The limits the app understands for the visible sections. Each member still needs the app's own grant. */
+  supportedSectionLimits?: string[]
   /** The installed operations that the caller may call. Each call checks its section again. */
   operations: string[]
   /**
@@ -78,6 +80,7 @@ export async function readConsoleProject(context: OperationContext & { access: C
   const { access } = context
   const installed = getConsoleSections()
   const sections = allowedConsoleSections(access, installed)
+  const supportedSectionLimits = sections.flatMap(section => section === "content" ? ["content:read", "content:edit", "content"] : [`${section}:read`, section])
   const registry = consoleOperationRegistry()
   const callable = registry.list()
     .filter(operation => consoleOperationGranted(access, operation))
@@ -90,7 +93,7 @@ export async function readConsoleProject(context: OperationContext & { access: C
   const comments = sections.includes("comments") && operations.includes("comments.list")
     ? await countOpenComments(registry, context)
     : undefined
-  return { protocol: 1, ...(name ? { name } : {}), vitehub: consoleState().vitehub ?? "0.0.0", ...(build ? { build } : {}), ...(comments ? { comments } : {}), sections, operations, ...(reference ? { reference } : {}), ...(navigation ? { navigation } : {}) }
+  return { protocol: 1, ...(name ? { name } : {}), vitehub: consoleState().vitehub ?? "0.0.0", ...(build ? { build } : {}), ...(comments ? { comments } : {}), sections, supportedSectionLimits, operations, ...(reference ? { reference } : {}), ...(navigation ? { navigation } : {}) }
 }
 
 async function countOpenComments(registry: ReturnType<typeof consoleOperationRegistry>, context: OperationContext & { access: ConsoleAccess }): Promise<{ open: number } | undefined> {

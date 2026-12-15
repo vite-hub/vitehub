@@ -1,40 +1,54 @@
 ---
 title: Invocations
-description: Run, stream, and observe one request to an Agent, validate its input, invoke Triggers, and cancel an Invocation.
+description: Run, stream, cancel, validate, inspect, and troubleshoot one request to an Agent.
 navigation.order: 12
 navigation.group: Define
 icon: i-lucide-play-circle
 navigation.kind: Guide
 ---
 
-An Agent Invocation is one request to an Agent. ViteHub prepares its input, Invoker, Capabilities, Workspace, and Driver, then returns or streams the result.
+An Agent Invocation is one request to an Agent. ViteHub validates input, resolves the Invoker, prepares Capabilities and Workspace context, runs the Driver, and returns or streams the result.
 
-Start with [Agent Definitions](/docs/agents/agent-definitions). For a complete browser-to-model example, follow [Build a chat app](/docs/agents/build-a-chat-app).
+Start with [Agent Definitions](/docs/agents/agent-definitions) to write an Agent file, or follow [Build a chat app](/docs/agents/build-a-chat-app) for a complete browser-to-model example.
+
+| Task | Section |
+| --- | --- |
+| Call an Agent and wait for the reply | [Run an Agent](#run-an-agent) |
+| Stream text or UI messages to a client | [Stream an Agent](#stream-an-agent) |
+| Stop a running or pending Invocation | [Cancel an invocation](#cancel-an-invocation) |
+| Validate caller input before the Driver runs | [Validate input](#validate-input) |
+| Fire a Capability event such as `chat.message` | [Invoke a Trigger](#invoke-a-trigger) |
+| Inspect outcomes, traces, OTLP, and storage | [Observe the outcome](#observe-the-outcome) |
+| Debug error codes and failed runs | [Errors](#errors) |
 
 ## What happens during an Invocation
 
+Every Invocation moves through six stages.
+
 | Stage | What happens |
 | --- | --- |
-| Entry | A route, Channel, schedule, webhook, CLI command, or another caller provides input. |
+| Entry | A route, Channel, schedule, webhook, CLI command, or script supplies input. |
 | Invoker | ViteHub resolves the trusted [Agent Invoker](/docs/agents/trusted-invokers). |
-| Capabilities | The Definition and invocation context select the abilities for this request. |
+| Capabilities | The Definition and invocation context pick the active abilities for this request. |
 | Context | ViteHub prepares tools, policy, context values, and the Workspace Scope. |
 | Execution | The Agent Driver runs the prepared request. |
 | Result | ViteHub returns or streams the output and records events and usage. |
 
-A Capability is an ability attached to an Agent, such as chat or a tool; only those selected for the Invocation add anything. The Driver runs the model or provider CLI.
+A Capability attaches tools or behavior (such as chat) to an Agent, and only Capabilities active for the request participate. The Driver executes the model, function, or coding CLI.
 
-| Term | Describes |
+Keep these related concepts separate.
+
+| Concept | What it covers |
 | --- | --- |
-| Channel | Message origin and delivery facts around an Invocation. |
-| Workflow Run | Durable work that a provider stores and retries. An Agent turn that stops during its Driver fails and does not run again. |
-| Agent Memory | Persistent context stored outside the Invocation. |
+| Channel | Message origin and delivery facts around an Invocation. A Channel can start many Invocations. |
+| Workflow Run | Durable server work that a host stores and retries. An Agent turn that stops during its Driver fails instead of replaying the Driver. |
+| Agent Memory | Persistent notes stored across separate Invocations. |
 
-A Channel can start many Invocations, and a Workflow Run can carry one, but each keeps its own record. `vitehub agent get` shows the resolved Definition, and `vitehub agent dev` talks to the Agent through a running Vite dev server. [Runtime policy, approvals, and traces](/docs/agents/runtime-policy) covers run records.
+Run `vitehub agent get` to inspect a resolved Definition without calling a model, and `vitehub agent dev` to test an Agent through a running Vite dev server. See [Runtime policy, approvals, and traces](/docs/agents/runtime-policy) for run records.
 
 ## Run an Agent
 
-`runAgent(agent, input, options?)` runs the Agent in the calling process and waits for its output. It returns an `[error, result]` tuple and does not throw for a failed run:
+`runAgent(agent, input, options?)` runs an Agent inline in the calling process and waits for the final result. It returns an `[error, result]` tuple and does not throw when a run fails.
 
 ```ts fragment
 import { runAgent } from 'vite-hub/agent'
@@ -47,22 +61,20 @@ if (error) throw error
 result.text // the final text
 ```
 
-The success value is an `AgentRunResult`:
+The success value is an `AgentRunResult`.
 
 | Field | Value |
 | --- | --- |
-| `text` | The final text. `runAgent()` consumes a streamed output or a `Response` body before it returns. |
-| `output` | The typed Agent output: the `driver.output` schema value, the `driver.ask` answers, the `intercept` value, or the value that a `run` Driver returns. A model Driver without a schema sets no `output`. |
-| `usage`, `usageRecord`, `finishReason`, `warnings` | Facts that the Driver reports. |
-| `raw` | The Driver result, or the `Response` that the Agent returned. |
+| `text` | Final text. `runAgent()` drains streamed output or a `Response` body before returning. |
+| `output` | Typed output from `driver.output`, `driver.ask`, `intercept`, or a `driver.run` return value. Model Drivers without an output schema leave this unset. |
+| `usage`, `usageRecord`, `finishReason`, `warnings` | Execution facts reported by the Driver. |
+| `raw` | Underlying Driver result or returned `Response`. |
 
-`error.code` is `AGENT_RUN_FAILED`, `AGENT_RUN_CANCELLED`, or `AGENT_MODEL_GATEWAY_UNAUTHENTICATED`, and `error.cause` has the original failure, for example a `CHANNEL_DELIVERY_REQUIRED` error or an invalid `data` error. See [Errors](#errors).
+On failure, `error.code` is `AGENT_RUN_FAILED`, `AGENT_RUN_CANCELLED`, or `AGENT_MODEL_GATEWAY_UNAUTHENTICATED`. Read `error.cause` on the server for the underlying error, such as `CHANNEL_DELIVERY_REQUIRED` or a `data` validation error. See [Errors](#errors).
 
 ### Pass the host Runtime Context
 
-In a route, pass the host [Runtime Context](/docs/reference/context) as `runtimeContext`. It carries request metadata, the runtime config, and the host `waitUntil`:
-
-The route reads the signed-in user with a helper of the app:
+Inside an HTTP route, pass the host [Runtime Context](/docs/reference/context) as `runtimeContext`. It carries request metadata, runtime configuration, and the host `waitUntil`.
 
 ```ts [server/utils/auth.ts]
 import { HTTPError } from 'vite-hub/server'
@@ -114,19 +126,15 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-The `support` Agent uses a model, so it needs an AI key. To run it in dev and tests with no key, see [Run Agents with no AI key](/docs/agents/no-ai-key).
-
-`requireAuthenticatedUser` is an application helper from `server/utils/auth.ts`, omitted here. Implement it with your authentication provider so it rejects unauthenticated requests and returns the trusted user's `id` and `email`. It is not a ViteHub export. Authenticate the request before passing trusted identity or access facts. `context.invoker` is the current input field for an [Agent Invoker](/docs/agents/trusted-invokers).
-
-The option is `runtimeContext`, not `context`, because `input.context` already holds the Invocation context values that instructions and hooks read, such as `context.customInstructions`.
-
-Without `runtimeContext`, `runAgent()` creates a fresh memo cache and run ID, uses the `unknown` runtime, and waits for background work that the run registers with `waitUntil()` before it returns. A background failure returns `AGENT_RUN_FAILED`; an invocation failure takes precedence if both fail. When `runtimeContext.waitUntil` is set, the host keeps background work alive and `runAgent()` does not wait for it.
-
-`runAgent()` runs the Agent inline, whatever its `runtime` setting. The generated Agent routes and Channels start Workflow runs for Agents that have one. To start a durable run that you inspect or cancel later, use [`startAgentInvocation()`](/docs/agents/controlled-child-invocations).
+- `support` uses a model Driver, so it needs an AI key. To run it in dev and tests with no key, see [Run Agents with no AI key](/docs/agents/no-ai-key).
+- `requireAuthenticatedUser` in `server/utils/auth.ts` is an application helper, not a ViteHub export. Authenticate the request before passing `context.invoker`, which sets the trusted [Agent Invoker](/docs/agents/trusted-invokers).
+- The third-argument option is named `runtimeContext` (not `context`) because `input.context` holds Invocation context values read by instructions and hooks, such as `context.customInstructions`.
+- Without `runtimeContext`, `runAgent()` creates a fresh memo cache and run ID, uses the `unknown` runtime, and waits for `waitUntil()` background work before returning. A background failure returns `AGENT_RUN_FAILED`, though an invocation failure takes priority if both fail. When `runtimeContext.waitUntil` is present, the host owns background work and `runAgent()` returns right away.
+- `runAgent()` always runs inline, regardless of the Agent's `runtime` setting. Generated Agent routes and Channels start Workflow runs for Workflow-backed Agents. Use [`startAgentInvocation()`](/docs/agents/controlled-child-invocations) to start a run you can inspect or cancel later.
 
 ## Stream an Agent
 
-Use `streamAgent(agent, input, options?)` when a chat UI or internal consumer needs incremental output. It returns `[error, stream]`.
+Use `streamAgent(agent, input, options?)` when a chat UI or server consumer needs incremental output. It returns `[error, stream]`.
 
 ```ts [server/api/support-stream.post.ts]
 import { defineEventHandler, HTTPError, readValidatedBody } from 'vite-hub/server'
@@ -147,7 +155,7 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-`output: 'ui-message-stream'` returns a `Response` with an AI SDK UI message stream that a chat client reads. Without `output`, `streamAgent()` returns an `AsyncIterable<StreamEvent>` of typed ViteHub stream events:
+`output: 'ui-message-stream'` returns a `Response` carrying an AI SDK UI message stream for chat clients. Omit `output` to get an `AsyncIterable<StreamEvent>` of typed ViteHub events.
 
 ```ts fragment
 const [error, events] = await streamAgent(support, { prompt })
@@ -157,15 +165,46 @@ for await (const event of events) {
 }
 ```
 
-The tuple covers the start of the Invocation. An error during stream consumption reaches the reader of the stream. If the AI Gateway rejects the model Driver's credentials, the typed `error` event has `code: 'AGENT_MODEL_GATEWAY_UNAUTHENTICATED'`.
+- The `[error, stream]` tuple covers startup. Later errors during stream reads reach the stream consumer, and an AI Gateway credential rejection emits a typed `error` event with `code: 'AGENT_MODEL_GATEWAY_UNAUTHENTICATED'`.
+- Streaming routes must pass a real host `waitUntil` through `runtimeContext`, because work scheduled while reading or cancelling the stream happens after the route returns. See [Runtime Context](/docs/reference/context#background-work-and-cleanup).
+- The stream finishes when the consumer reads to the end, cancels it, or receives an error. Stopping reads early also stops observing completion.
 
-Streaming routes must provide a real host `waitUntil` lifetime in `runtimeContext`. A drain before returning cannot cover work scheduled when the caller consumes or cancels the stream. See [Runtime Context](/docs/reference/context#background-work-and-cleanup).
+## Cancel an invocation
 
-The stream ends when the caller reads all of it, cancels it, or gets an error. A caller that stops reading also stops observing completion.
+You can stop a run in two ways.
+
+- **In-process callers** pass an `AbortSignal` as `abortSignal` in the input to `runAgent()` or `streamAgent()`. `runAgent()` reports cancellation as `AGENT_RUN_CANCELLED` with the abort reason in `error.cause`. Once `streamAgent()` has returned a stream, its startup tuple stays successful. Handle cancellation while reading the stream. The reader can throw the original abort reason.
+- **Journaled runs across requests or processes** call `invocations.cancel(id)`. A `requested` outcome confirms only that the cancellation was recorded or delivered locally, so check the final journal status to confirm the run stopped.
+
+Model-backed and provider-backed Drivers stop automatically when cancelled. A custom `driver.run` callback must abort its own I/O using `input.abortSignal`, because ViteHub cannot force-stop user code. After dispatch, cancelling a custom `run` Driver reports `notEnforcedBy: 'run'`.
+
+See [cancellation outcomes and durable requests](/docs/agents/invocation-storage#cancel-an-invocation) for cross-process polling, CLI cancel commands, and failure handling.
+
+## Validate input
+
+Choose between schema validation for structured caller payloads and an `agent:input` hook for cross-caller checks.
+
+- **Structured values** Set `defineAgent({ data })` to a Standard Schema. ViteHub validates `input.data` before hooks and the Driver run, and returns `AGENT_RUN_FAILED` with the validation error in `error.cause` when invalid. See [Accept structured data](/docs/agents/agent-definitions#accept-structured-data).
+- **Trusted context checks** Add an `agent:input` hook to guard invariants when several trusted callers invoke the same Agent. Always validate untrusted HTTP request bodies in the route first.
+
+```ts [server/agents/review.ts]
+import { defineAgent } from 'vite-hub/agent'
+
+export default defineAgent({
+  driver: { run: () => 'ok' },
+  hooks: {
+    'agent:input'({ input }) {
+      if (!input.context?.pullRequest) {
+        throw new Error('Missing context.pullRequest')
+      }
+    },
+  },
+})
+```
 
 ## Invoke a Trigger
 
-A Trigger is a named event that a Capability defines and shapes, such as `chat.message`. Send it with `runAgentTrigger()` or `streamAgentTrigger()`. This example invokes the Chat Capability's `chat.message` Trigger:
+A Trigger is a named event defined by a Capability, such as `chat.message`. Call it with `runAgentTrigger()` or `streamAgentTrigger()`.
 
 ```ts [server/api/support-chat.post.ts]
 import { defineEventHandler, readValidatedBody } from 'vite-hub/server'
@@ -199,9 +238,9 @@ export default defineEventHandler(async (event) => {
 })
 ```
 
-The Agent must attach the [Chat Capability](/docs/agents/capabilities/chat) to register `chat.message`. The consumer supplies the product event. The Capability prepares the Agent input and policy before the Driver starts. `streamAgentTrigger()` returns a `Response` that the route returns as it is: the AI SDK UI message stream, or the `Response` of a handled Trigger. Pass `output: 'events'` to get the typed Agent events instead.
+The Agent must attach the [Chat Capability](/docs/agents/capabilities/chat) to register `chat.message`. The Capability shapes the product event and policy before the Driver runs. `streamAgentTrigger()` returns a `Response` ready for your route (the AI SDK UI message stream or an early Trigger `Response`). Pass `output: 'events'` to read typed Agent events instead.
 
-To save the chat when the reply ends, pass `onFinish`. Give `originalMessages` too, and `messages` holds the whole thread:
+To save the thread after the reply finishes, pass `onFinish` together with `originalMessages` so `messages` contains the full conversation.
 
 ```ts [server/api/support-chat.post.ts] fragment
 return streamAgentTrigger(support, getRuntimeContext(event), 'chat.message', { messages }, {
@@ -212,36 +251,13 @@ return streamAgentTrigger(support, getRuntimeContext(event), 'chat.message', { m
 })
 ```
 
-`onFinish` receives the AI SDK finish event. Check `outcome.status` before saving: a failed or aborted turn can contain partial messages. `isCancelled` marks a client disconnect before the outcome is known. If the last original message is from the assistant, the stream extends it and keeps its ID. A Response returned by a trigger before the Agent runs passes through without calling `onFinish`.
+Check `outcome.status` in `onFinish` before persisting because a failed or aborted turn can hold partial messages. `isCancelled` flags a client disconnect before the final outcome is known. If the last original message is from the assistant, the stream extends it and preserves its ID. A `Response` returned by a Trigger before the Agent runs passes through without calling `onFinish`.
 
-Read [Triggers](/docs/agents/triggers) for when to use this path instead of direct invocation.
-
-## Validate input
-
-An `agent:input` hook checks that trusted input is present before the Driver runs.
-
-```ts [server/agents/review.ts]
-import { defineAgent } from 'vite-hub/agent'
-
-export default defineAgent({
-  driver: { run: () => 'ok' },
-  hooks: {
-    'agent:input'({ input }) {
-      if (!input.context?.pullRequest) {
-        throw new Error('Missing context.pullRequest')
-      }
-    },
-  },
-})
-```
-
-Validate untrusted request data in the route. The hook protects the Agent when several trusted callers run the same Definition.
-
-Set `defineAgent({ data })` when callers pass structured values. ViteHub validates `input.data` with the schema before hooks and the Driver run, and `runAgent()` returns `AGENT_RUN_FAILED` with the validation error as `error.cause` for invalid data. See [Accept structured data](/docs/agents/agent-definitions#accept-structured-data).
+Read [Triggers](/docs/agents/triggers) to decide between Triggers and direct `runAgent()` calls.
 
 ## Observe the outcome
 
-Hooks record what each run did. `agent:finish` gets the normalized duration, result kind, and usage. `agent:error` gets each failed Invocation.
+Use `agent:finish` and `agent:error` hooks to record metrics, notify Channels, or ship telemetry. `agent:finish` receives normalized duration, result kind, and usage. `agent:error` runs on every failed Invocation.
 
 ```ts [server/agents/support.ts] fragment
 import { defineAgent } from 'vite-hub/agent'
@@ -260,35 +276,25 @@ export default defineAgent({
 })
 ```
 
-When a Channel (a message source such as Slack or GitHub) started the Invocation, both hooks also get `event.message`. Its methods act on the provider message, for example to reply or add a label. With `dryRun: true` in the input, ViteHub records write calls in the trace instead of calling the provider. See [Act on the Channel message in hooks](/docs/channels/hooks#act-on-the-channel-message-in-hooks).
-
-Error hooks get the raw `event.error`, only for protected server diagnostics, and the sanitized `event.publicError` for logs, HTTP responses, or Channel replies. See [Agent public errors](/docs/reference/errors-diagnostics#agent-public-errors) for stable codes and redaction rules.
-
-To keep evidence across restarts, use [Invocation storage](/docs/agents/invocation-storage). Each Invocation also has an in-memory metadata trace in `runtime.trace` and `runtime.traceLog`. It stays in the process and is not kept across a Workflow boundary.
-
-`agent.invocation.finish` has `result.text` for a text result, and `result.output` for a plain object or array, such as `driver.ask` answers.
+- When a Channel (such as Slack or GitHub) started the Invocation, both hooks also receive `event.message` to reply or update the provider message. Setting `dryRun: true` in input records write calls in the trace without calling the provider. See [Act on the Channel message in hooks](/docs/channels/hooks#act-on-the-channel-message-in-hooks).
+- In `agent:error`, keep raw `event.error` for protected server logs and use sanitized `event.publicError` for HTTP responses, public logs, or Channel replies. See [Agent public errors](/docs/reference/errors-diagnostics#agent-public-errors).
+- Every Invocation keeps an in-memory metadata trace in `runtime.trace` and `runtime.traceLog` for the current process (not carried across a Workflow boundary). For durable history across restarts, use [Invocation storage](/docs/agents/invocation-storage).
+- `agent.invocation.finish` sets `result.text` for text replies and `result.output` for plain objects or arrays such as `driver.ask` answers.
+- When the caller cancels reading the output, finish events set `event.invocation.cancelled` to `true`.
 
 ### Child Invocations
 
-An Invocation that starts while another runs its Driver or an outcome hook, such as `runAgent()` inside `agent:finish`, is its child. A child without its own trace joins the parent trace:
+An Invocation started while another runs its Driver or an outcome hook (such as calling `runAgent()` inside `agent:finish`) becomes a child. Without its own trace, it joins the parent trace.
 
-- Both records share the `traceId`. Each child observation has `trace.parentId`, the parent record `id`.
-- The parent records `agent.invocation.child.start` and `agent.invocation.child.finish`, with `agent.invocation.child.id`, `agent.invocation.child.run.id`, and `agent.invocation.child.agent.name`. Finish also has `agent.invocation.child.status` and `agent.invocation.child.durationMs`.
-- The child's `agent.invocation.start` has the same attributes for its parent under `agent.invocation.parent.*`.
+- Parent and child share `traceId`, and each child observation records `trace.parentId` set to the parent record `id`.
+- The parent records `agent.invocation.child.start` and `agent.invocation.child.finish` with `agent.invocation.child.id`, `agent.invocation.child.run.id`, and `agent.invocation.child.agent.name` (plus `status` and `durationMs` on finish).
+- The child's `agent.invocation.start` records the same parent fields under `agent.invocation.parent.*`.
 
-When the caller cancels reading the output, finish events set `event.invocation.cancelled` to `true`, so finish effects can tell it from a normal finish.
-
-Capability timing events show whether a slow run comes from integration setup or the model. The `configure`, `prepare`, `bind`, `input`, `resolve`, `output`, and `close` callbacks each emit one `agent.capability.<phase>` event when they settle. It measures only the callback with a monotonic clock, without before and after hooks or trace persistence. Fields:
-
-- `agent.capability.id` and `agent.capability.phase`
-- `agent.capability.outcome`: `success`, `error`, or `cancelled` (the callback failed while the abort signal of the effective Invocation input was set)
-- `agent.capability.durationMs`
-
-Timing events carry available Invocation, run, and trace IDs, but no callback arguments, results, configuration, or error messages, and follow normal retention. A missing event means unavailable, not zero. ViteHub does not wait for trace sinks, so a failed write cannot change callback results or stop cleanup. The host owns sink flushing and retention.
+Capability lifecycle callbacks (`configure`, `prepare`, `bind`, `input`, `resolve`, `output`, `close`) emit one `agent.capability.<phase>` timing event when they settle so you can tell slow setup from slow model calls. Each event uses a monotonic clock for the callback alone (excluding hooks and trace writes) and records `agent.capability.id`, `agent.capability.phase`, `agent.capability.outcome` (`success`, `error`, or `cancelled` when failed under an aborted signal), and `agent.capability.durationMs`, plus available Invocation, run, and trace IDs. No arguments, results, configs, or error messages are included. Missing events mean unavailable (not zero), and trace sink failures never alter callbacks or block cleanup.
 
 ### Export traces with OTLP
 
-The `otlp()` Capability sends completed Invocation traces to any OTLP/HTTP JSON receiver:
+Add the `otlp()` Capability to export completed Invocation traces to any OTLP/HTTP JSON receiver.
 
 ```ts [server/agents/support.ts]
 import { defineAgent } from 'vite-hub/agent'
@@ -308,11 +314,11 @@ export default defineAgent({
 })
 ```
 
-- Pass the base endpoint; ViteHub appends `/v1/logs` and `/v1/traces`.
-- With `live: true`, new Trace Events go out in batches as correlated OTLP LogRecords during the run, then one completed trace. Without it, only the completed trace goes out, with Trace Events as span events.
-- Only metadata is sent by default. For a trusted receiver, turn on `content.inputs`, `content.outputs`, or `content.instructions` independently.
+- Pass the base endpoint URL. ViteHub appends `/v1/logs` and `/v1/traces`.
+- Set `live: true` to batch Trace Events as correlated OTLP LogRecords during the run before sending the final trace. Without `live`, only the completed trace is exported with Trace Events as span events.
+- Only metadata is exported by default. Turn on `content.inputs`, `content.outputs`, or `content.instructions` individually for trusted receivers.
 
-The export runs through `runtime.waitUntil()`, so a failed delivery does not replace the Agent result. See [`otlp()`](/docs/agents/capabilities/otlp) for batching, deduplication, and privacy.
+Exports run through `runtime.waitUntil()`, so a failed delivery never replaces the Agent result. See [`otlp()`](/docs/agents/capabilities/otlp) for batching, deduplication, and privacy.
 
 ### Store invocation history
 
@@ -348,15 +354,31 @@ Prune finished records before you compact a local SQLite journal, and read [disk
 
 Use `createD1AgentInvocationStore()` with a host D1 binding. See [D1 schema, retention, and row limits](/docs/agents/invocation-storage#store-invocations-in-cloudflare-d1).
 
+## Inspect invocations in the console
+
+Open the [ViteHub Console](/docs/console) to browse saved sessions and inspect invocation events. The Console reads your app's Operations endpoint, which production builds omit when `console` is unset or `false`.
+
+See the Console guide for Vite and Nuxt setup, production limits, usage tables, and route authorization. A journal set on `defineAgent({ invocations })` or `agent.invocations` stays authoritative when Console is on.
+
+## See Invocations on each request
+
+With the `evlog` Nitro module enabled (through `vitehub({ observability })` or manually), every HTTP request that starts or resumes an Invocation adds an `agent` field to its wide event.
+
+```json
+{ "path": "/api/agents/support/chat", "status": 200, "agent": { "invocations": 1, "invocationIds": ["sha256_5e1b7c0a9d3f4e2b8c6a1d0f7e9b3c5a2d4f6e8b0c1a3d5f7e9b2c4a6d8f0e1b"] } }
+```
+
+`invocations` counts each Invocation once, and `invocationIds` lists up to the first 20 IDs. Open any ID with `invocations.get(id)` or in Console. Agents with no journal add nothing.
+
 ## Append delivery evidence
 
-`invocations.appendObservation()` records proof of an external delivery, such as a delivered report. Its idempotent observation ID stops retries from adding a second record. It does not change the run status. See the [append contract](/docs/agents/invocation-storage#append-delivery-evidence) for capacity limits and retries.
+Call `invocations.appendObservation()` to attach proof of an external delivery (such as a sent report) to a run. Its idempotent observation ID prevents retries from creating duplicates without changing run status. See [append delivery evidence](/docs/agents/invocation-storage#append-delivery-evidence) for capacity limits and retry rules.
 
 ## Import a session that ran elsewhere
 
-Codex and Claude Code often run outside the app: on a laptop, in CI, or on an eval runner. Each CLI writes a session file. `@vite-hub/agent/sessions` reads that file and writes it to a journal store as a finished Invocation with the session's own timestamps. The Console then shows its messages, thinking, commands, file changes, and usage like a run of the app.
+When Codex, Claude Code, or another CLI runs outside your app (on a laptop, in CI, or in an eval runner), `@vite-hub/agent/sessions` reads its session file and writes it into your journal as a finished Invocation with the original timestamps. Console then displays its messages, reasoning, commands, file edits, and token usage like an in-app run.
 
-The example below needs a native Codex session file, not the event log saved by [`driver.sessionLog`](/docs/agents/agent-drivers#keep-the-session-log). The native Codex and Claude Code readers do not read provider runtime event logs.
+This example reads a native Codex rollout file, not the runtime event log saved by [`driver.sessionLog`](/docs/agents/agent-drivers#keep-the-session-log). Native Codex and Claude Code readers do not parse provider runtime event logs.
 
 ```ts
 import { readFile } from 'node:fs/promises'
@@ -369,11 +391,11 @@ const session = readCodexSession(await readFile(rolloutPath, 'utf8'))
 const { id } = await importAgentSession(store, session, { agentName: 'coder', runId: 'eval-42', title: 'Add a health route' })
 ```
 
-`readClaudeCodeSession()` reads `$CLAUDE_CONFIG_DIR/projects/<project>/<session>.jsonl`, and `readCodexSession()` reads `$CODEX_HOME/sessions/**/rollout-*.jsonl`. The record id is `agentInvocationId(runId, agentName)`. Importing the same `agentName` and `runId` again replaces the record, so the store must implement `delete()`. Pass `configuration` to record the skills, MCP servers, and Workspace the session had, and `cost` to record a price, because the CLIs report only tokens.
+`readClaudeCodeSession()` parses `$CLAUDE_CONFIG_DIR/projects/<project>/<session>.jsonl`, and `readCodexSession()` parses `$CODEX_HOME/sessions/**/rollout-*.jsonl`. The stored ID is `agentInvocationId(runId, agentName)`. Re-importing the same `agentName` and `runId` replaces the record, so the store must implement `delete()`. Pass `configuration` to attach skills, MCP servers, and Workspace metadata, and pass `cost` to store pricing since CLIs report only tokens.
 
-For any harness, use the event log saved by [`driver.sessionLog`](/docs/agents/agent-drivers#keep-the-session-log). Choose a fresh file for each Invocation. ViteHub appends events and the reader rejects files with multiple sessions. Read the file after the Invocation ends. An interrupted turn imports as failed, with streamed text shown as commentary.
+For any harness, read the NDJSON event log saved by [`driver.sessionLog`](/docs/agents/agent-drivers#keep-the-session-log). Use a fresh file per Invocation because ViteHub appends events and the reader rejects multi-session files. Read the file after the Invocation ends. Interrupted turns import as failed with streamed text shown as commentary.
 
-`readProviderRuntimeSession(text)` takes the harness ID from the log. If the log identifies the harness only as `acp`, pass the actual ID to `readProviderRuntimeSession(text, provider)` or `readAgentSession(provider, text)`. The log does not record the original prompt, so the imported Invocation has no prompt. Commands without an exit code keep it unknown.
+`readProviderRuntimeSession(text)` detects the harness ID from the log. When the log identifies the harness only as `acp`, pass the real ID to `readProviderRuntimeSession(text, provider)` or `readAgentSession(provider, text)`. Because the log omits the original prompt, imported runs have no prompt, and commands without an exit code keep it unknown.
 
 ```ts
 import { readFile } from 'node:fs/promises'
@@ -382,59 +404,37 @@ import { readAgentSession } from '@vite-hub/agent/sessions'
 const session = readAgentSession('gemini', await readFile('./events.jsonl', 'utf8'))
 ```
 
-## See Invocations on each request
-
-With the evlog Nitro module, added through `vitehub({ observability })` or by hand, each request that starts or resumes an Invocation, such as a chat or webhook request, gets an `agent` field on its wide event:
-
-```json
-{ "path": "/api/agents/support/chat", "status": 200, "agent": { "invocations": 1, "invocationIds": ["sha256_5e1b7c0a9d3f4e2b8c6a1d0f7e9b3c5a2d4f6e8b0c1a3d5f7e9b2c4a6d8f0e1b"] } }
-```
-
-`invocations` counts each Invocation once. `invocationIds` lists the first 20 Invocation IDs. Open one with `invocations.get(id)` or in the Console. An Agent without an Invocation journal adds nothing.
-
-## Cancel an invocation
-
-`invocations.cancel(id)` asks ViteHub to stop a run. A `requested` outcome confirms only the request; read the final journal status to confirm the stop.
-
-Model and provider Drivers get an abort signal. A custom `run` Driver must stop its own I/O, because ViteHub cannot stop that callback; it reports `notEnforcedBy: 'run'` after dispatch. See [cancellation outcomes and durable requests](/docs/agents/invocation-storage#cancel-an-invocation) for behavior across processes and for failure handling.
-
-## Inspect invocations in the console
-
-Open the app in the [ViteHub Console](/docs/console) to browse retained sessions and inspect invocation events. The Console calls the app's Operations endpoint. A production build has no endpoint when `console` is omitted or set to `false`.
-
-The Console guide covers Vite and Nuxt setup, the journal that it reads, production limits, usage records, and route authorization. A journal from `defineAgent({ invocations })` or `agent.invocations` remains authoritative when the Console is enabled.
-
 ## Control child work
 
-Use [`startAgentInvocation()`](/docs/agents/controlled-child-invocations) when trusted parent code must inspect or cancel a child after it starts. A model-facing Capability tool can use that controller for child control, or `runAgent()` for the result.
+Use [`startAgentInvocation()`](/docs/agents/controlled-child-invocations) when trusted parent code needs to inspect or cancel a child Invocation after starting it. A model-facing Capability tool can use that controller for managed child work or `runAgent()` when it only needs the result.
 
 ## Scheduled results and process recovery
 
 ### Get a final result for a Schedule
 
-Pass the schedule context as `runAgent(agent, input, { schedule })`. This adds metadata to `context.schedule` and reads all Driver output before it returns. The final response, completion hooks, and capacity release finish together. Set `driver.output.schema` for a validated result. Stream and schema errors fail the Invocation.
+Pass the schedule context as `runAgent(agent, input, { schedule })`. This adds metadata to `context.schedule` and drains all Driver output before returning so the response, finish hooks, and capacity release settle together. Set `driver.output.schema` for a validated return value. Stream and schema errors fail the Invocation.
 
-A Schedule run has no user session. For an Agent with `invoker: authenticated()`, name the Auth user in the input: `{ prompt, context: { invoker: { id: user.id, kind: 'authUser' } } }`. See [Auth can provide the invoker](/docs/agents/invokers#auth-can-provide-the-invoker).
+Schedule runs have no user session. For an Agent using `invoker: authenticated()`, identify the Auth user in input as `{ prompt, context: { invoker: { id: user.id, kind: 'authUser' } } }`. See [Auth can provide the invoker](/docs/agents/invokers#auth-can-provide-the-invoker).
 
 ### Add tools for one run
 
-Trusted code can add tools with `runAgent(agent, { prompt }, { schedule, tools: { send_message: toolDefinition } })`. These tools join the Agent's tools for that Invocation and are never serialized into `input`. A name collision fails setup. Read the completed text from `result.text`.
+Trusted callers can attach per-run tools via `runAgent(agent, { prompt }, { schedule, tools: { send_message: toolDefinition } })`. They join the Agent's tools for that Invocation only, are never serialized into `input`, and fail setup on a name collision. Read the final text from `result.text`.
 
-Tools accept JSON Schema, Valibot, and Zod schemas directly. Valibot converts to JSON Schema so the model can discover the tool, and its Standard Schema validator still checks input before `execute`. Unsupported Valibot actions may be omitted from the model-facing schema; validation remains authoritative. Zod uses its Standard JSON Schema converter. For Provider Agent tools, other Standard Schema implementations must provide `~standard.jsonSchema.input`.
+Tools accept JSON Schema, Valibot, and Zod schemas directly. Valibot converts to JSON Schema for model discovery (dropping unsupported actions from the model schema while keeping Standard Schema validation authoritative before `execute`). Zod uses its Standard JSON Schema converter. Provider Agent tools using other Standard Schema libraries must implement `~standard.jsonSchema.input`.
 
 ### Use host values in a standalone call
 
-A standalone call inside a running host gets the runtime values that generated Agent routes give Agents: Connections, KV, Blob, Database, Console, and Schedules, as configured. A Schedule `run` in `server/schedules/` need not import the Connections registry. To replace one value for one run, pass it in `runtimeContext`: `runAgent(agent, { prompt }, { schedule, runtimeContext: { capabilities: { connections } } })`. Other host values stay.
+A standalone call inside a running host automatically receives the same configured runtime values as generated Agent routes (Connections, KV, Blob, Database, Console, and Schedules), so a Schedule in `server/schedules/` does not need to import Connections manually. Override one value for a run with `runtimeContext`, such as `runAgent(agent, { prompt }, { schedule, runtimeContext: { capabilities: { connections } } })`, while keeping the rest.
 
-The generated Agent route module registers these values when it loads. Nitro loads it on the first request. A Schedule that runs before any request loads it first. The generated Deno server and Netlify function are that module. In each case, the values are ready before a Schedule runs. Code without the host server, such as a unit test or plain Node script, gets only what it passes.
+The generated Agent route module registers these values on load. Nitro loads it on the first request (and a Schedule running earlier loads it first), while generated Deno servers and Netlify functions are that module. Code outside a host server, such as a unit test or standalone Node script, gets only what it passes.
 
 ### Add Capabilities for one run
 
-Pass extra Agent Capabilities in `capabilities`: `runAgent(agent, { prompt }, { schedule, capabilities: [delivery] })`. A background job can then run one registered Agent with job tools, such as delivery, instead of one Agent per job.
+Pass extra Capabilities in `capabilities`, such as `runAgent(agent, { prompt }, { schedule, capabilities: [delivery] })`, so background jobs can reuse one Agent with job-specific tools instead of defining one Agent per job.
 
-- They join after the Agent's own Capabilities and do not change the Definition or later runs.
-- A Capability id that the Agent already uses fails setup.
-- They cannot add Triggers, Workspace Sources, or chat access, which are fixed at definition.
+- Extra Capabilities append after the Agent's own Capabilities without changing the Definition or later runs.
+- Duplicate Capability IDs fail setup.
+- Per-run Capabilities cannot add Triggers, Workspace Sources, or chat access, which are fixed at definition time.
 
 ::note
 `capabilities` adds Agent Capabilities (tools and behavior). `runtimeContext.capabilities` replaces host runtime values, such as Connections or KV, that Capabilities read.
@@ -442,34 +442,36 @@ Pass extra Agent Capabilities in `capabilities`: `runAgent(agent, { prompt }, { 
 
 ### Recover after a restart
 
-[Recover interrupted Invocations](/docs/agents/invocation-storage#recover-interrupted-invocations) explains recovery, which depends on who owns the store and the host lifecycle. When no process owns an Invocation:
+[Recover interrupted Invocations](/docs/agents/invocation-storage#recover-interrupted-invocations) details recovery by store owner and host lifecycle. When no process owns a record, keep these guarantees in mind.
 
-- An expired execution lease does not prove that its Driver stopped.
-- A Workflow retry of an Agent turn whose record is `running` does not run the Driver again, even when the lease has expired. It fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`, and the record shows `failed`. Further attempts of the same run also stop before the Driver, including when the stored error is redacted.
-- Cancelling a running one stores a durable request until the run owner sees it.
-- Cancelling a pending one stores a durable request that a later worker reads, and records, before it starts its Driver.
-- A pending journal status does not prove that an earlier Driver never started. A Workflow-backed Agent turn is the exception: it starts its Driver only after the record is `running`.
+- An expired lease does not prove its Driver stopped.
+- A Workflow retry of a `running` Agent turn never reruns the Driver even after lease expiry. It fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`, marks the record `failed`, and blocks later attempts of the same run (even when the stored error is redacted).
+- Cancelling a `running` record stores a durable request until the owner observes it.
+- Cancelling a `pending` record stores a durable request that the next worker reads and records before starting its Driver.
+- A `pending` status does not prove an earlier Driver never started, except for Workflow-backed Agent turns which start their Driver only after marking the record `running`.
 
 ### Link to a run before it starts
 
-`agentInvocationId(runId, agentName)` from `vite-hub/agent/server` gives the canonical Invocation ID before admission, for a live Console link in Channel activity.
+Call `agentInvocationId(runId, agentName)` from `vite-hub/agent/server` to compute the canonical Invocation ID before admission for a live Console link in Channel activity.
 
 ## Errors
 
-`runAgent()` and `streamAgent()` return these codes as `[error, undefined]`. `error.cause` keeps the original failure. `JSON.stringify(error)` includes only `name`, `code`, `why`, `fix`, and `docs`, because a cause can contain private data. Log `cause` only on the server.
+Start troubleshooting with two checks. Run `vitehub agent get` to inspect the resolved Driver, tools, and Workspace without calling a model, and test a live call with `vitehub agent dev`.
+
+`runAgent()` returns failures as `[error, undefined]`. For `streamAgent()`, this tuple covers startup only. Handle [later failures while reading the stream](#stream-an-agent). `JSON.stringify(error)` outputs only `name`, `code`, `why`, `fix`, and `docs` because `cause` can hold private details. Log `error.cause` only on the server.
 
 ### AGENT_RUN_FAILED
 
-The Invocation failed. The cause is the error from the Driver, a hook, a Capability, `data` validation, or background work. Read `error.cause` and its `code`, such as `CHANNEL_DELIVERY_REQUIRED`.
+The Invocation failed in the Driver, a hook, a Capability, `data` validation, or background work. Inspect `error.cause` and its `code` (for example, `CHANNEL_DELIVERY_REQUIRED`) on the server.
 
 ### AGENT_MODEL_GATEWAY_UNAUTHENTICATED
 
-A model Driver called the Vercel AI Gateway with no key, or with a key that is not valid. Set `AI_GATEWAY_API_KEY` in the Server Env of the deployment. To use the AI emulator in `vite dev`, install `@emulators/core`, `@emulators/ai`, and the AI SDK adapter for your model ID. See [Run Agents with no AI key](/docs/agents/no-ai-key#fall-back-without-a-key).
+A model Driver called Vercel AI Gateway with a missing or invalid key. Set `AI_GATEWAY_API_KEY` in the deployment Server Env. To run without a key in `vite dev`, install `@emulators/core`, `@emulators/ai`, and the AI SDK adapter for your model ID. See [Run Agents with no AI key](/docs/agents/no-ai-key#fall-back-without-a-key).
 
 ### AGENT_RUN_CANCELLED
 
-The Invocation stopped because the `abortSignal` of its input aborted. `error.cause` has the abort reason. Start a new Invocation if the work is still needed.
+For a [cancelled run](#cancel-an-invocation), `error.cause` holds the abort reason from `input.abortSignal`. Start a new Invocation if the work is still required.
 
 ## Next steps
 
-Add [Instructions](/docs/agents/instructions) and [Capabilities](/docs/agents/capabilities) to control what the Driver can do, and [test the Agent](/docs/agents/testing) before you connect more callers.
+Add [Instructions](/docs/agents/instructions) and [Capabilities](/docs/agents/capabilities) to shape what the Driver can do, then [test the Agent](/docs/agents/testing) before connecting more callers.

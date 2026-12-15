@@ -69,13 +69,15 @@
   },
   "dependencies": {
     "@standard-schema/spec": "catalog:runtime",
+    "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/forms": "workspace:*",
     "@vite-hub/runtime": "workspace:*",
     "h3": "catalog:unjs",
     "is-mcp-ok": "catalog:runtime",
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs",
-    "readerly": "catalog:runtime"
+    "readerly": "catalog:runtime",
+    "valibot": "catalog:runtime"
   },
   "devDependencies": {
     "@ai-sdk/mcp": "catalog:ai",

@@ -75,6 +75,12 @@ describe("sections of a signed Console caller", () => {
     expect((await project(member())).value?.sections).toEqual(["kv"])
   })
 
+  it("reports the supported member limits only for sections the caller can see", async () => {
+    installConsoleSections("/work/app", ["content", "site", "kv"])
+    token(() => ({ sections: ["content", "site"] }))
+    expect((await project(member())).value?.supportedSectionLimits).toEqual(["content:read", "content:edit", "content", "site:read", "site"])
+  })
+
   it("lets a member read Comments over RPC, and refuses the sections and writes it did not ask for", async () => {
     token()
     const reader = member(["comments:read"])
