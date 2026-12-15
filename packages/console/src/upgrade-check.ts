@@ -19,14 +19,14 @@ function check(migrations: StartMigration[]) {
   const { connection, migrateOnStart } = selfHostedDatabase(process.env.VITEHUB_DATA_DIR ?? "/data")
   using db = new DatabaseSync(fileURLToPath(connection.url), { readOnly: true })
   db.exec("BEGIN")
-  if (db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") throw new Error("SQLite integrity check failed.")
+  if (db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") return { ok: false, error: "SQLite integrity check failed." }
   const rows = db.prepare(`SELECT * FROM "${sqliteMigrationsTable}"`).all().map(toLedgerRow)
   const { applied, backfill } = matchLedger(rows, migrations.map(({ hash, name, when }) => ({ hash, tag: name, when })))
   const hashes = new Map(rows.map(row => [row.name, row.hash]))
   for (const { name, row } of backfill) hashes.set(name, row.hash)
   const prefix = migrations.slice(0, rows.length)
   if (!rows.length || rows.length !== applied.size || prefix.some(({ name, hash }) => hashes.get(name) !== hash)) {
-    throw new Error("The SQLite migration history is incomplete, changed, or newer than this Console image.")
+    return { ok: false, error: "The SQLite migration history is incomplete, changed, or newer than this Console image." }
   }
   const changes = withoutNewTableDataLoss(migrations.slice(rows.length))
   const pending = changes.map(change => change.name)
