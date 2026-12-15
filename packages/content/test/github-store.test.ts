@@ -290,6 +290,26 @@ describe("Content on the GitHub store", () => {
       vi.useFakeTimers({ toFake: ["Date"] })
     })
 
+    it("notifies only the draft when publish just syncs an edit from main", async () => {
+      const { content, posts } = await setup()
+      const original = fake.branch("vitehub/content", "main")
+      const drafts: string[] = []
+      const published: string[] = []
+      content.onChange("draft", revision => drafts.push(revision))
+      content.onChange("published", revision => published.push(revision))
+      onMain({ "content/posts/a.md": page("Updated") })
+      const main = fake.head("main")
+
+      expect(await content.publish()).toMatchObject({ revision: null, documents: [] })
+      const synced = fake.head("vitehub/content")
+      expect(synced).not.toBe(original)
+      expect(await posts.get("a", { ref: "draft" })).toMatchObject({ data: { title: "Updated" } })
+      await content.publish()
+      expect(drafts).toEqual([synced])
+      expect(published).toEqual([])
+      expect(fake.head("main")).toBe(main)
+    })
+
     it("publishes only what the draft changed and leaves edits made on main alone", async () => {
       const { posts, content } = await setup()
       await posts.save("b", { data: { title: "B" }, body: "New\n" })

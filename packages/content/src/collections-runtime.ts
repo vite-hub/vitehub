@@ -1212,7 +1212,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       }
       const content = { action: "sync", synced: publishedHead.id }
       try {
-        await contentWrites.run("write", () => merge({
+        const revision = await contentWrites.run("write", () => merge({
           from: publishedRef,
           into: "draft",
           message: "Bring published content into the draft",
@@ -1247,6 +1247,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             }
           },
         }))
+        if (revision && revision.id !== draftHead.id) events.notify("draft", revision.id)
       }
       catch (error) {
         if (!isWorkspaceConflict(error)) throw error
