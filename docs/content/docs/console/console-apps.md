@@ -10,7 +10,7 @@ A Console app is a Vue page or a group of pages in your project's `console/` fol
 
 ## Add a page
 
-Start with a [linked project](/docs/console/get-started) that uses Vue 3. Nuxt already includes Vue. Create `console/shop/orders.vue` at the project root.
+Use a ViteHub project with Vue 3 and `@vitejs/plugin-vue`. Nuxt includes both. Create `console/shop/orders.vue` at the project root.
 
 ```vue [console/shop/orders.vue]
 <script setup lang="ts">
@@ -45,12 +45,12 @@ Run `pnpm vitehub types prepare` after adding or renaming operations. ViteHub in
 
 ## Open the page
 
-Deploy your project and open **Shop → Orders** in its Console. Choose **Enable project code**. Check the project address before you select **Trust project**. You should see **Two boxes of tea**.
+Start your dev server. In the [local Console](/docs/console/development), open **Shop → Orders**. You should see **Two boxes of tea**. The local Console loads project code automatically. Refresh it after editing a page.
+
+For a [linked deployment](/docs/console/get-started#link-a-deployed-app), open **Shop → Orders** in the hosted Console. Choose **Enable project code**. Check the project address before you select **Trust project**.
 
 > [!NOTE]
 > Trust lets all current and future apps and [viewers](/docs/console/plugin-sections#open-a-viewer) from this project run JavaScript in your signed-in Console. They can access your other projects. Only trust a project if you trust everyone who can deploy it. **Disable project code** clears the choice in this browser and reloads the Console.
-
-An embedded Console on the project's origin loads pages automatically. In development, refresh the Console after editing a page.
 
 ## Group pages
 

@@ -437,11 +437,11 @@ describe("generated Console access", () => {
     ))
   })
 
-  it("serves development operations with Setup-only navigation", async () => {
+  it("serves the development Console with local access", async () => {
     const assets = [{ baseURL: "/public", dir: "/user-owned-assets" }]
     const config = { base: "/portal/", nitro: { baseURL: "/", handlers: [], publicAssets: assets } }
 
-    await expect(generatedPlugin({ rpcOnly: true }, "serve", config)).resolves.toContain('installConsoleAccess({ mode: "local" })')
+    await expect(generatedPlugin({}, "serve", config)).resolves.toContain('installConsoleAccess({ mode: "local" })')
 
     expect(config.nitro.handlers).toContainEqual(expect.objectContaining({ route: "/portal/_vitehub/**" }))
     expect(config.nitro.publicAssets).toEqual(assets)

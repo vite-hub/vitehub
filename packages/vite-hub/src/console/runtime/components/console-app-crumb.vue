@@ -5,7 +5,9 @@ import { useRoute } from "vue-router";
 import { useConsoleApp } from "../client/app-identity";
 import { resolveConsoleRouteName } from "../console-route";
 import ConsoleAppLogo from "./console-app-logo.vue";
+import ConsoleBadge from "./console-badge.vue";
 
+const local = import.meta.env.MODE === "console-local";
 const app = useConsoleApp();
 const route = useRoute();
 const overview = computed(() => ({ name: resolveConsoleRouteName(route.name, "vitehub-console") }));
@@ -16,6 +18,7 @@ const overview = computed(() => ({ name: resolveConsoleRouteName(route.name, "vi
     <ConsoleAppLogo :app="app" class="vitehub-app-crumb__logo" />
     <span class="truncate">{{ app.name }}</span>
   </RouterLink>
+  <ConsoleBadge v-if="local" class="shrink-0" size="sm" label="Local" />
   <span class="hidden text-sm font-normal text-dimmed sm:inline" aria-hidden="true">/</span>
 </template>
 
