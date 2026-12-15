@@ -133,7 +133,7 @@ onBeforeUnmount(() => request?.abort());
         v-else
         section="mcp-client"
         :docs="`${consoleDocsBase}/console/mcp-client`"
-        icon="i-lucide-plug"
+        icon="ismcpok:logo"
         title="Connect to an MCP server"
         description="The Console connects from the server as you, with OAuth or a token, and keeps every token on the server. Your connections work in every app. Connect again as other accounts to compare what each one sees."
         :actions="[{ label: 'Connect', icon: 'i-lucide-plus', onClick: () => connect() }]"
