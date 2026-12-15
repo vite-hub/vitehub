@@ -18,6 +18,16 @@ The command prints one JSON object. Exit code 0 means the SQLite history matches
 
 Exit code 1 means stop. `blocked` lists migrations that would remove data without the Console's approval. An `error` means the file is missing, unreadable, corrupt or has an incompatible migration history. Check the volume and the image digest. If SQLite needs to recover a journal, stop writes and check a consistent backup. Run the check again with writes stopped before you replace the container. Always back up the volume separately.
 
+### Upgrade a Compose service
+
+Follow [Upgrade with Compose](https://vitehub.dev/docs/console/self-host#upgrade-with-compose). Run on the Docker host with Node.js 24, Compose with `start --wait`, and this package's `compose.yaml`. Keep the original secrets. Drain traffic and stop other writers until you verify the result. The Console stops while the script backs up and replaces the service.
+
+```sh
+node scripts/upgrade.mjs "$IMAGE" "$BACKUP" --drained
+```
+
+Use a new private backup directory outside the volume. The script checks the candidate before and after the backup, verifies the image and health commit, and restores the data and previous image on a failed start. Save the printed `VITEHUB_CONSOLE_IMAGE` in `.env` before the next Compose command. To undo the upgrade while the candidate still exists, drain traffic and run `node scripts/upgrade.mjs --rollback "$BACKUP" --drained`. This replaces the volume contents and discards all writes since the backup.
+
 ## How it works
 
 1. A person signs in with GitHub or a passkey. A new account gets a personal team. People can make more teams and invite others.
