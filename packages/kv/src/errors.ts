@@ -12,6 +12,7 @@ import { kvDriverCapabilities } from "./driver-capabilities.ts"
 import type { RuntimeStorage } from "./runtime/hosted-storage.ts"
 import type { KVDriver, KVDriverPage, KVErrorCode, KVExpiry, KVGetOptions, KVIncrementOptions, KVListItem, KVListOptions, KVListPage, KVOperation, KVPageOptions, KVSchema, KVWriteOptions } from "./types.ts"
 import { kvConfigErrorCodes, kvErrorDiagnostics } from "./error-diagnostics.ts"
+import { mapWithLimit } from "./runtime/batch.ts"
 import { requireTtlSeconds } from "./runtime/ttl.ts"
 
 export function kvClearOptionsError(options: unknown): ResultError<"KV_INVALID_CLEAR_OPTIONS"> | undefined {
@@ -165,10 +166,12 @@ export async function kvReadValue(storage: Pick<RuntimeStorage, "getItem" | "has
 /** `getMany()` of keys with the `type` or `schema` of `options`. */
 export async function kvReadValues(storage: Pick<RuntimeStorage, "getMany" | "hasItem">, keys: readonly string[], options: KVGetOptions | undefined): Promise<unknown[]> {
   const values = await storage.getMany(keys, options?.type === undefined ? undefined : { type: options.type })
-  return Promise.all(values.map(async (value, index) => {
-    const stored = value === null && options?.schema !== undefined && await storage.hasItem(keys[index]!)
-    return kvCheckedValue(value, options?.schema, "getMany", stored)
-  }))
+  const schema = options?.schema
+  if (schema === undefined) return values
+  return mapWithLimit(values, async (value, index) => {
+    const stored = value === null && await storage.hasItem(keys[index]!)
+    return kvCheckedValue(value, schema, "getMany", stored)
+  })
 }
 
 /** The expiry of a key for `ttl()`: `null` when the key is missing, `{ expiresAt: null }` when it does not expire. */

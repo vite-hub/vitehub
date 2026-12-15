@@ -60,27 +60,40 @@ export async function savePreferences(tenantId: string, value: unknown) {
 
 ### Read and write many keys
 
-`kv.getMany(keys)` reads many keys in one call. Its value has one item per key, in the order of `keys`, with `null` for a missing key. `kv.setMany(entries)` writes an array of `{ key, value }` entries:
+`kv.setMany(entries)` writes an array of `{ key, value }` entries. `kv.getMany(keys)` returns one value per key in the order you requested. Missing keys return `null`. Pass a schema to check the stored values and infer their type.
 
-```ts [server/api/profiles.get.ts] fragment
-const [writeError] = await kv.setMany([
-  { key: 'profile:ada', value: { name: 'Ada' } },
-  { key: 'profile:linus', value: { name: 'Linus' } },
-], { ttl: '1h' })
-if (writeError) throw writeError
+```ts [server/profiles.ts]
+import * as v from 'valibot'
+import { kv } from 'vite-hub/kv'
 
-const [readError, profiles] = await kv.getMany<{ name: string }>(['profile:ada', 'profile:grace', 'profile:linus'])
-if (readError) throw readError
-// [{ name: 'Ada' }, null, { name: 'Linus' }]
+const profile = v.object({ name: v.string() })
+
+export async function updateProfiles() {
+  const [writeError] = await kv.setMany([
+    { key: 'profile:ada', value: { name: 'Ada' } },
+    { key: 'profile:grace', value: undefined },
+    { key: 'profile:linus', value: { name: 'Linus' } },
+  ], { ttl: '1h' })
+  if (writeError) throw writeError
+
+  const keys = ['profile:ada', 'profile:grace', 'profile:linus']
+  const [readError, profiles] = await kv.getMany(keys, { schema: profile })
+  if (readError) throw readError
+  return profiles // [{ name: 'Ada' }, null, { name: 'Linus' }]
+}
 ```
 
-The options match `get()` and `set()` and apply to every key. In `setMany()`, the last entry for a key wins, and `undefined` deletes the key. `setMany()` is not atomic, so a partial failure can leave some keys written. Use `setIfAbsent()` or a Database transaction when writes must succeed together.
+The options match `get()` and `set()` and apply to every key. In `setMany()`, the last entry for each normalized key wins. For example, `profile/ada` and `profile:ada` name the same key. KV deletes keys with an `undefined` value only after all writes succeed.
+
+If a call fails, KV skips the remaining work and waits for active calls to finish. It returns the first error. Completed changes stay in the store. Use a Database transaction when all changes must succeed together.
+
+The table covers text and JSON values. Byte reads in `getMany()` and deletes in `setMany()` use one call per key, up to 16 at a time.
 
 | Driver | `getMany()` | `setMany()` |
 | --- | --- | --- |
 | `redis` | `MGET`, 1000 keys per command. | One pipeline. |
-| `database` | One `SELECT` per 200 keys. | One `INSERT ... ON CONFLICT` per 200 entries. |
-| `upstash` | One `MGET`. | One request per entry, 16 at a time. |
+| `database` | Up to 200 keys per `SELECT`, or 99 on D1. | Up to 200 entries per `INSERT ... ON CONFLICT`. D1 writes 25 per statement, or 20 with a TTL. |
+| `upstash` | `MGET`, 1000 keys per command. | One request per entry, 16 at a time. |
 | `cloudflare` | One bulk `get()` per 100 keys. | One `put()` per entry, 16 at a time. It checks every entry against the [Workers KV limits](/docs/kv/limits-and-errors#limits) before it writes any. |
 | `deno-kv`, `fs-lite` | One read per key, 16 at a time. | One write per key, 16 at a time. |
 
@@ -219,7 +232,7 @@ finally {
 | `kv.deleteIfEquals<T>(key, expected)` | Atomically deletes the key when it holds `expected`. Returns `true` when this call deleted it. On `redis`, `database`, Upstash, and `fs-lite` (one host). |
 | `kv.ttl(key)` | Returns `{ expiresAt }`, with `null` when the key does not expire, or `null` when the key is missing. Needs `capabilities.readExpiry`. |
 | `kv.list({ prefix?, limit?, cursor?, values? })` | Returns a page `{ items, cursor }`. Each item is `{ key, value?, metadata?, expiresAt? }`. It lists the keys that start with `prefix`, as text: `'user'` matches `users:alice`, and `'users:'` matches only the keys below `users`. Without `limit`, it returns every key and a `null` cursor. `values: true` reads the value of each key into `item.value`. With `limit`, it reads one page; pass the returned `cursor` to read the next page. On Cloudflare KV, each binding request returns at most 1,000 keys, so a bounded `limit` above 1,000 returns at most 1,000 keys per page; pass the returned `cursor` when present to read the rest. |
-| `kv.clear({ prefix? })` | Deletes the keys that start with `prefix`, with the same text match as `list()`. `kv.clear({ prefix: 'users:' })` deletes `users:alice` but not `users-old:alice`. Without `prefix`, it deletes every key of the store. The store deletes in batches: one statement on `database`, 1000 keys per command on Redis, one command on Upstash. Cloudflare KV deletes one key per call. |
+| `kv.clear({ prefix? })` | Deletes the keys that start with `prefix`, with the same text match as `list()`. `kv.clear({ prefix: 'users:' })` deletes `users:alice` and keeps `users-old:alice`. Without `prefix`, it deletes every key of the store. The `database` driver uses one statement. Redis and Upstash delete up to 1000 keys per command. Cloudflare KV deletes one key per call. |
 | `kv.store(name, options?)` | Selects a named KV Store. `{ mode: 'read' }` returns a [read-only handle](#read-only-handles). |
 
 Every async method returns `[error, value]`, so you need no `try/catch`. `error.code` is typed per method, and `why`, `fix`, and `docs` explain it. Provider failures are `KV_OPERATION_FAILED`, with the provider error in `cause`. Configuration errors, such as an unknown store, throw. Read [Limits and errors](/docs/kv/limits-and-errors) for each code.

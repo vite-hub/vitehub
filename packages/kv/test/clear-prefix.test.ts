@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setImmediate } from "node:timers/promises"
 
 import { describe, expect, it, vi } from "vitest"
 import memoryDriver from "unstorage/drivers/memory"
@@ -118,6 +119,22 @@ describe("a driver without clear()", () => {
 
     await expect(storage.clear("users")).rejects.toBe(error)
     expect(removeItem).not.toHaveBeenCalled()
+  })
+
+  it("waits for pending deletes before reporting a failed clear", async () => {
+    const driver = createDriver()
+    const error = new Error("delete failed")
+    const removed: string[] = []
+    driver.getKeys = () => ["users:a", "users:b"]
+    driver.removeItem = async (key) => {
+      if (key === "users:a") throw error
+      await setImmediate()
+      removed.push(key)
+    }
+    const storage = createKVStorage(driver)
+
+    await expect(storage.clear("users")).rejects.toBe(error)
+    expect(removed).toEqual(["users:b"])
   })
 
   it("propagates a prefix deletion failure", async () => {
