@@ -130,12 +130,16 @@ export function createCompressorInternal(
     }
     if (mustEncode && !encoding) return notAcceptable(response.body)
 
-    if (etag) {
-      const existing = notModified(request, status, headers, encoding)
-      if (existing) {
-        void response.body?.cancel().catch(() => {})
-        return finish(existing, "not-modified")
-      }
+    const validate = (body: Response["body"], coding?: Encoding): CompressResult | undefined => {
+      if (!etag) return
+      const cached = notModified(request, status, headers, coding)
+      if (!cached) return
+      void body?.cancel().catch(() => {})
+      return finish(cached, "not-modified")
+    }
+    if (!mustEncode) {
+      const cached = validate(response.body, encoding)
+      if (cached) return cached
     }
 
     const noStore = /(?:^|,)\s*no-store\s*(?:,|$)/i.test(headers.get("cache-control") ?? "")
@@ -176,6 +180,10 @@ export function createCompressorInternal(
         if (mustEncode) return notAcceptable(settled.stream)
         return finish(reply(settled.stream), "identity:error")
       }
+      if (mustEncode) {
+        const cached = validate(settled.stream, selected.encoding)
+        if (cached) return cached
+      }
       encoded(headers, selected.encoding)
       headers.delete("content-length")
       return finish(replyEncoded(settled.stream.pipeThrough(transform)), selected.encoding)
@@ -184,8 +192,10 @@ export function createCompressorInternal(
     const { bytes } = settled
     if (tagged) {
       headers.set("etag", await bodyTag(bytes))
-      const generated = notModified(request, status, headers, undefined)
-      if (generated) return finish(generated, "not-modified")
+      if (!mustEncode) {
+        const cached = validate(null)
+        if (cached) return cached
+      }
     }
     headers.delete("transfer-encoding")
     headers.set("content-length", String(bytes.byteLength))
@@ -206,6 +216,10 @@ export function createCompressorInternal(
       return finish(reply(bytes), "identity:error")
     }
 
+    if (mustEncode) {
+      const cached = validate(null, selected.encoding)
+      if (cached) return cached
+    }
     if (!identityRefused && compressed.byteLength >= bytes.byteLength) {
       return finish(reply(bytes), "identity:incompressible")
     }
