@@ -772,7 +772,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   const lineages = new BoundedCache<Promise<{ digest: string, derivedFrom?: ContentDerivedFrom }>>(10_000)
   const revisions = new BoundedCache<Promise<OpenedRevision>>(16)
   const revisionViews = new BoundedCache<Promise<WorkspaceRevisionView>>(16)
-  const inflightRefs = new Map<string, Promise<RefState>>()
+  const inflightHeads = new Map<string, Promise<WorkspaceRevision | null>>()
   const events = createContentEvents()
   const history = createCollectionHistory(options, isDocumentPath)
 
@@ -823,11 +823,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
   }
 
   async function refState(ref: ContentRef): Promise<RefState> {
-    return await coalesce(inflightRefs, ref, async () => {
-      const retained = await history()
-      const head = await retained.head({ ref }) ?? (ref === "draft" ? await retained.head({ ref: "published" }) : null)
-      return head ? { revision: head, opened: await openRevision(head) } : { revision: null }
-    })
+    const retained = await history()
+    const head = await coalesce(inflightHeads, ref, async () =>
+      await retained.head({ ref }) ?? (ref === "draft" ? await retained.head({ ref: "published" }) : null),
+    )
+    return head ? { revision: head, opened: await openRevision(head) } : { revision: null }
   }
 
   /**
@@ -1183,7 +1183,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
    * publish branches and their open pull requests; the documents are the ones whose bytes differ between the branch and
    * the merge base with the published branch. A document is pending until `published` has the bytes of the branch.
    */
-  const pendingPublishes = singleFlight(async (): Promise<Map<string, ContentPullRequest>> => {
+  const loadPendingPublishes = singleFlight(async (): Promise<Map<string, ContentPullRequest>> => {
     const pending = new Map<string, ContentPullRequest>()
     if (options.publish !== "pr") return pending
     const retained = await history()
@@ -1206,9 +1206,20 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     return pending
   })
 
-  const documentSchedulesMap = singleFlight(async (): Promise<ReadonlyMap<string, ContentDocumentSchedule>> =>
+  async function pendingPublishes(): Promise<Map<string, ContentPullRequest>> {
+    if (options.publish !== "pr") return new Map()
+    await history()
+    return await loadPendingPublishes()
+  }
+
+  const loadDocumentSchedulesMap = singleFlight(async (): Promise<ReadonlyMap<string, ContentDocumentSchedule>> =>
     await supportsScheduling() ? await schedules.documentSchedules() : new Map<string, ContentDocumentSchedule>(),
   )
+
+  async function documentSchedulesMap(): Promise<ReadonlyMap<string, ContentDocumentSchedule>> {
+    await history()
+    return await loadDocumentSchedulesMap()
+  }
 
   async function seedDraft(retained: WorkspaceRetainedHistory): Promise<void> {
     const published = await retained.head({ ref: "published" })
