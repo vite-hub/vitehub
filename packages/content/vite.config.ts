@@ -5,8 +5,8 @@ export default defineConfig({
   pack: {
     ...packDefaults,
     deps: {
-      alwaysBundle: ["whoasks/preference", /^@vite-hub\/internal/, /^@vite-hub\/blob$/],
-      neverBundle: ["comark-ui", /^comark-ui\//, "@valibot/to-json-schema", /^@vite-hub\/blob\//, "@vite-hub/runtime", /^@vite-hub\/runtime\//, "@vite-hub/source", /^@vite-hub\/source\//, "@vite-hub/workspace", "comark-content", /^comark-content\//, "comark", /^comark\//, /^@tiptap\//, "@vite-hub/realtime", /^@vite-hub\/realtime\//, "@sqlite.org/sqlite-wasm", /^@sqlite\.org\/sqlite-wasm\//, "diff", "drizzle-orm", /^drizzle-orm\//, "vite", "yaml"],
+      alwaysBundle: ["comark-ui/editor", "whoasks/preference", /^@vite-hub\/internal/, /^@vite-hub\/blob$/],
+      neverBundle: [/^comark-ui(?:$|\/(?!editor$))/, "@valibot/to-json-schema", /^@vite-hub\/blob\//, "@vite-hub/runtime", /^@vite-hub\/runtime\//, "@vite-hub/source", /^@vite-hub\/source\//, "@vite-hub/workspace", "comark-content", /^comark-content\//, "comark", /^comark\//, /^@tiptap\//, "@vite-hub/realtime", /^@vite-hub\/realtime\//, "@sqlite.org/sqlite-wasm", /^@sqlite\.org\/sqlite-wasm\//, "diff", "drizzle-orm", /^drizzle-orm\//, "vite", "yaml"],
       onlyBundle: false,
     },
     entry: {

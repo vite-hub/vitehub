@@ -2,7 +2,7 @@
 title: Write components in Markdown
 description: Let people and Agents edit the same heading, links, lists and quotes in a CMS draft. Render those blocks in Vue or Svelte.
 navigation.title: Markdown components
-navigation.order: 4
+navigation.order: 9
 icon: i-lucide-component
 ---
 
