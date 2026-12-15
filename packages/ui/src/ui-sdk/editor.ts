@@ -1,7 +1,7 @@
 import { flip, offset, shift } from "@floating-ui/dom";
 import type { Editor, JSONContent } from "@tiptap/core";
 import DragHandle from "@tiptap/extension-drag-handle-vue-3";
-import type { PluginKey, Transaction } from "@tiptap/pm/state";
+import { PluginKey, type Transaction } from "@tiptap/pm/state";
 import { ReplaceStep } from "@tiptap/pm/transform";
 import { BubbleMenu as TiptapBubbleMenu } from "@tiptap/vue-3/menus";
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIcon, MenuSeparator, MenuTrigger } from "@ui-sdk/vue/menu";
@@ -20,7 +20,7 @@ import {
   TriggerMenuSeparator,
   TriggerMenuStatus,
 } from "@ui-sdk/vue/trigger-menu";
-import { type Component, computed, defineComponent, h, inject, onBeforeUnmount, onMounted, type PropType, type Ref, ref, shallowRef, type VNode } from "vue";
+import { type Component, computed, defineComponent, getCurrentInstance, h, inject, nextTick, onBeforeUnmount, onMounted, type PropType, type Ref, ref, shallowRef, type VNode } from "vue";
 
 import { useViteHubUIIcons } from "../config.ts";
 import { createMotionList } from "../motion/list.ts";
@@ -108,6 +108,9 @@ export const EditorToolbar = defineComponent({
   setup(props, { attrs, slots }) {
     const handlers = useHandlers();
     const icons = useViteHubUIIcons();
+    const defaultPluginKey = new PluginKey("bubbleMenu");
+    const bubbleVisible = ref(false);
+    const resolvedPluginKey = () => props.pluginKey ?? defaultPluginKey;
 
     const isActive = (item: EditorToolbarItem | EditorToolbarMenuEntry): boolean => {
       if (!props.editor.isEditable) return false;
@@ -211,33 +214,59 @@ export const EditorToolbar = defineComponent({
       }, () => content(item)));
     };
 
-    return () => {
-      void props.editor.state;
+    const renderBar = (baseClass: unknown, rootAttrs: Record<string, unknown>, includeRootAttrs: boolean) => {
       const groups = groupsOf(props.items);
-      const { class: baseClass, ...rootAttrs } = attrs;
-      const bar = h(Bar, {
+      return h(Bar, {
         "aria-label": "Formatting",
-        ...(props.layout === "fixed" ? rootAttrs : {}),
+        ...(includeRootAttrs ? rootAttrs : {}),
         class: ["vh-editor-toolbar", props.ui.base, baseClass],
         "data-layout": props.layout,
       }, () => groups.flatMap((group, groupIndex) => [
         h(BarGroup, { class: props.ui.group, key: `group-${groupIndex}` }, () => group.map(control)),
         groupIndex < groups.length - 1 ? h(BarSeparator, { class: props.ui.separator, key: `separator-${groupIndex}` }) : null,
       ]));
-      if (props.layout !== "bubble") return bar;
+    };
+
+    return () => {
+      const { class: baseClass, ...rootAttrs } = attrs;
+      if (props.layout !== "bubble") {
+        void props.editor.state;
+        return renderBar(baseClass, rootAttrs, true);
+      }
+      const visible = bubbleVisible.value;
+      if (visible) void props.editor.state;
+      const userOnShow = typeof props.options?.onShow === "function" ? props.options.onShow : undefined;
+      const userOnHide = typeof props.options?.onHide === "function" ? props.options.onHide : undefined;
       return h(BubbleMenu, {
         ...rootAttrs,
         appendTo: props.appendTo,
         class: ["vh-editor-toolbar-root", props.ui.root],
         editor: props.editor,
         getReferencedVirtualElement: props.getReferencedVirtualElement,
-        options: { offset: 8, shift: { padding: 8 }, ...props.options },
-        pluginKey: props.pluginKey,
+        options: {
+          offset: 8,
+          shift: { padding: 8 },
+          ...props.options,
+          onShow: () => {
+            bubbleVisible.value = true;
+            userOnShow?.();
+            void nextTick(() => {
+              if (!props.editor.isDestroyed && bubbleVisible.value) {
+                props.editor.view.dispatch(props.editor.state.tr.setMeta(resolvedPluginKey(), "updatePosition"));
+              }
+            });
+          },
+          onHide: () => {
+            bubbleVisible.value = false;
+            userOnHide?.();
+          },
+        },
+        pluginKey: resolvedPluginKey(),
         resizeDelay: props.resizeDelay,
         shouldShow: props.shouldShow ?? null,
         tabindex: -1,
         updateDelay: props.updateDelay,
-      }, () => bar);
+      }, () => (visible ? renderBar(baseClass, rootAttrs, false) : null));
     };
   },
 });
@@ -254,23 +283,35 @@ export type EditorSuggestionMenuItem = EditorItem & {
 };
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", usage: "search" });
-function contains(value: string, part: string): boolean {
-  if (!part) return true;
-  const text = value.normalize("NFC");
-  const search = part.normalize("NFC");
+const canFoldAscii = collator.compare("I", "i") === 0;
+// eslint-disable-next-line no-control-regex
+const asciiOnly = /^[\x00-\x7F]*$/;
+function containsNormalized(text: string, search: string): boolean {
+  if (!search) return true;
   for (let index = 0; index + search.length <= text.length; index++) {
     if (collator.compare(text.slice(index, index + search.length), search) === 0) return true;
   }
   return false;
 }
-function score(value: string, query: string): number | undefined {
-  if (!contains(value, query)) return undefined;
-  if (contains(query, value)) return 0;
+function score(value: string, query: string, queryAscii: boolean, queryLower: string, queryNfc: string): number | undefined {
+  if (queryAscii && asciiOnly.test(value)) {
+    const lower = value.toLowerCase();
+    if (!lower.includes(queryLower)) return undefined;
+    if (lower.length === queryLower.length) return 0;
+    if (lower.startsWith(queryLower)) return 1;
+    return 2;
+  }
+  const text = value.normalize("NFC");
+  if (!containsNormalized(text, queryNfc)) return undefined;
+  if (containsNormalized(queryNfc, text)) return 0;
   if (collator.compare(value.slice(0, query.length), query) === 0) return 1;
   return 2;
 }
 function rank(items: EditorSuggestionMenuItem[], query: string, fields: string[]): EditorSuggestionMenuItem[] {
   if (!query) return items;
+  const queryAscii = canFoldAscii && asciiOnly.test(query);
+  const queryLower = queryAscii ? query.toLowerCase() : "";
+  const queryNfc = queryAscii ? query : query.normalize("NFC");
   const scored: Array<{ item: EditorSuggestionMenuItem, score: number }> = [];
   for (const item of items) {
     let best: number | undefined;
@@ -278,7 +319,12 @@ function rank(items: EditorSuggestionMenuItem[], query: string, fields: string[]
       const value = (item as Record<string, unknown>)[field];
       if (value == null) continue;
       for (const text of [value].flat().map(String)) {
-        const found = Math.min(score(text, query) ?? 3, score(text.replace(/[\s_-]/g, ""), query) ?? 3);
+        const direct = score(text, query, queryAscii, queryLower, queryNfc) ?? 3;
+        let found = direct;
+        if (found > 0) {
+          const compact = text.replace(/[\s_-]/g, "");
+          if (compact !== text) found = Math.min(found, score(compact, query, queryAscii, queryLower, queryNfc) ?? 3);
+        }
         if (best === undefined || found < best) best = found;
       }
     }
@@ -383,10 +429,14 @@ export const EditorSuggestionMenu = defineComponent({
     });
 
     const flat = computed(() => groupsOf(props.items).flat());
+    const flatIndex = computed(() => new Map(flat.value.map((item, index) => [item, index])));
     const matches = computed(() => rank(flat.value, query.value, props.filterFields).slice(0, props.limit));
-    const groups = computed(() => groupsOf(props.items)
-      .map(group => group.filter(item => matches.value.includes(item)).sort((a, b) => matches.value.indexOf(a) - matches.value.indexOf(b)))
-      .filter(group => group.some(choosable)));
+    const groups = computed(() => {
+      const order = new Map(matches.value.map((item, index) => [item, index]));
+      return groupsOf(props.items)
+        .map(group => group.filter(item => order.has(item)).sort((a, b) => order.get(a)! - order.get(b)!))
+        .filter(group => group.some(choosable));
+    });
     const triggers = computed(() => [{ char: props.char, filter: false as const, spaces: props.char === "/" }]);
 
     const onSelect = (value: string, details: { match: { end: number, start: number }, preventDefault: () => void }) => {
@@ -419,7 +469,7 @@ export const EditorSuggestionMenu = defineComponent({
         h(TriggerMenuGroup, { key: `group-${groupIndex}` }, () => group.map((item, index) => {
           if (item.type === "label") return h(TriggerMenuGroupLabel, { class: item.class, key: `label-${index}` }, () => item.label);
           if (item.type === "separator") return h(TriggerMenuSeparator, { key: `separator-${index}` });
-          const value = String(flat.value.indexOf(item));
+          const value = String(flatIndex.value.get(item) ?? -1);
           return h(SlashItem, { class: item.class, disabled: item.disabled, key: value, keywords: item.keywords, label: item.label, value }, () => [
             item.icon ? h(TriggerMenuItemIcon, () => h(ViteHubIcon, { name: item.icon })) : null,
             h("span", { "data-slot": "editor-suggestion-text" }, [
@@ -474,6 +524,7 @@ export const EditorDragHandle = defineComponent({
   },
   emits: { hover: (_node: EditorDragHandleNode) => true, nodeChange: (_node: EditorDragHandleNode) => true },
   setup(props, { attrs, emit, slots }) {
+    const instance = getCurrentInstance();
     const current = ref<number>();
 
     const nodeAt = (pos: number | undefined): EditorDragHandleNode | undefined => {
@@ -483,6 +534,8 @@ export const EditorDragHandle = defineComponent({
     };
     const onNodeChange = ({ pos }: { pos: number }) => {
       current.value = pos;
+      const vnodeProps = instance?.vnode.props;
+      if (!vnodeProps?.onHover && !vnodeProps?.onHoverOnce) return;
       const found = nodeAt(pos);
       if (found) emit("hover", found);
     };

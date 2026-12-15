@@ -309,6 +309,9 @@ patchedDependencies:
   # keep-alive socket throws "Cannot redefine property". Remove it when a Nitro release has
   # https://github.com/nitrojs/nitro/pull/5178.
   nitro@3.0.261103-rc: patches/nitro@3.0.261103-rc.patch
+  # Release parsed ASTs, diagnostic Error.stack frames, and per-file lint caches between files during large monorepo
+  # scans. Remove when ViteHub moves to a vite-doctor release with https://github.com/words-with-agents/vite-doctor/pull/999.
+  vite-doctor@0.3.3: patches/vite-doctor@0.3.3.patch
 minimumReleaseAgeExclude:
   - whoacted@0.1.0
   - whoasks@0.1.0

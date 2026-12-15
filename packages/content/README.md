@@ -448,7 +448,11 @@ The `content()` Agent Capability from `@vite-hub/agent/capabilities` gives an Ag
 
 `content.sessions` keeps presence and edit leases in the Database of the Workspace history: `report()` every 15 seconds, `acquire()` on the first edit, `release()` when the editor closes, and `list()` for list rows. While one session holds a document's lease, `save()`, `remove()`, and `restore()` from other callers throw `CONTENT_LEASE_HELD`; pass `{ session }` from the holder's tab, or `{ lease: "override" }`. Add `contentSessionsSchema` from `@vite-hub/content/database` next to `workspaceHistorySchema`. `documents({ editing: { lease: false } })` keeps presence without the lease.
 
-With Realtime enabled on a host with a room authority, ViteHub contributes a `content` Realtime Definition from `contentRealtime(content)` in `@vite-hub/content/realtime`: several people edit one Markdown document at once, the room saves into `draft` with `ifDigest`, and it holds the edit lease as `kind: 'live'`. `contentRealtimeEditor()` in `@vite-hub/content/editor` adapts Comark UI's shared editor codec to the room. The live editor of the Console that the app served is removed; build your own on this room. The Console uses `createContentEditorCodec()` from that same entry, with the same schema and loss check; unknown components, slots, task lists, and media survive an edit. `defineContent({ live: false })` keeps one editor at a time.
+With Realtime enabled on a host with a room authority, ViteHub generates a `content` Realtime Definition with `contentRealtime(content)` from `@vite-hub/content/realtime`. Several people can edit one saved Markdown document at once. The room holds the edit lease as `kind: 'live'` and saves to `draft` with `ifDigest`. Publishing remains a separate action.
+
+When the generated definition uses Console access, the Console server can sign and forward requests for that document. The browser connects to the Console origin. An app with its own `server/realtime/content.ts` does not advertise this route. If the route is absent or the room does not answer within eight seconds, the Console uses the usual edit lease. Set `defineContent({ live: false })` to keep one editor at a time.
+
+`contentRealtimeEditor()` and `createContentEditorCodec()` from `@vite-hub/content/editor` use the same schema and loss check for live and individual edits. Unknown components, slots, task lists, and media survive an edit.
 
 ## SEO
 

@@ -46,7 +46,7 @@ import {
   groupConsoleFieldIssues,
   humanizeConsoleFieldIssues,
 } from "../client/schema-form";
-import { useConsoleLiveDocument } from "../client/live";
+import { consoleLiveBodyMatches, useConsoleLiveDocument } from "../client/live";
 import { consoleMarkdownFieldsKey, splitConsoleFrontmatter, type ConsoleMarkdownFieldEditor } from "../client/markdown-fields";
 import { contentDraftShareUrl } from "@vite-hub/content/client";
 import { isRemoteProject, projectAppUrl, resolveProjectUrl } from "../client/project";
@@ -68,7 +68,7 @@ import ConsoleSeoPanel from "./console-seo-panel.vue";
 
 import type { RouteLocationRaw } from "vue-router";
 
-import type { ConsoleDocument, ConsoleDocumentCollection, ConsoleDocumentLink, ConsoleDocumentPublished, ConsoleDocumentRevision, ConsoleDocumentSchedule, ConsoleDocumentsClient, ConsoleDocumentState, ConsoleDocumentTranslationState, ConsoleRawDocument } from "../client/documents";
+import type { ConsoleDocument, ConsoleDocumentCollection, ConsoleDocumentLink, ConsoleDocumentPublished, ConsoleDocumentPublishExpectation, ConsoleDocumentRevision, ConsoleDocumentSchedule, ConsoleDocumentsClient, ConsoleDocumentState, ConsoleDocumentTranslationState, ConsoleRawDocument } from "../client/documents";
 import type { ConsoleDocumentSetup } from "../definitions";
 import type { ConsoleLivePerson, ConsoleLiveReset } from "../client/live";
 import type { ConsoleLocalVersion, ConsolePreviewView, ConsolePreviewViewport } from "../client/preview";
@@ -124,6 +124,7 @@ const base = ref<ConsoleDocument | null>(null);
 const state = ref<ConsoleDocumentState | undefined>();
 const schedule = ref<ConsoleDocumentSchedule | undefined>();
 const scheduleOpen = ref(false);
+let scheduleReview: ConsoleDocumentPublishExpectation;
 const scheduleDate = shallowRef<string | null>(null);
 const scheduleTime = shallowRef<string | null>("09:00");
 const scheduling = ref(false);
@@ -160,7 +161,8 @@ const revisionsLoadedAt = ref(Date.now());
 const preview = ref<{ current: ConsoleRawDocument | null, document: ConsoleRawDocument | null, revision: ConsoleDocumentRevision }>();
 const previewLoading = ref(false);
 const restoring = ref(false);
-const siteConflict = ref<{ site: ConsoleDocument | null, published: string | null, shared?: ConsoleDocument }>();
+const siteConflict = ref<{ site: ConsoleDocument | null, published: string | null, shared?: ConsoleDocument, room?: ConsoleDocument }>();
+const comparedDraft = computed(() => siteConflict.value?.shared ?? siteConflict.value?.room ?? draft.value);
 const siteConflictOpen = ref(false);
 const siteConflictLoading = ref(false);
 const siteConflictError = ref<string>();
@@ -171,7 +173,7 @@ const markdownFields = new Set<ConsoleMarkdownFieldEditor>();
 provide(consoleMarkdownFieldsKey, markdownFields);
 const titleInput = ref<HTMLTextAreaElement>();
 const mode = ref<"rich" | "source">("rich");
-const storedFile = ref<string>();
+const storedFile = ref<ConsoleRawDocument>();
 const outline = ref<Array<{ id: string, level: number, pos: number, text: string }>>([]);
 let mounted = true;
 let ownChanges = 0;
@@ -276,7 +278,7 @@ const leaseMode = session.mode;
 const { dialogOpen: leaseDialogOpen, holder: leaseHolder, others: sessionOthers, presence: sessionPresence, unreachable: sessionUnreachable } = session;
 
 const remote = isRemoteProject();
-const liveDefinition = remote ? undefined : consoleLiveDefinition(props.setup);
+const liveDefinition = consoleLiveDefinition(props.setup);
 const liveFallback = ref<"document" | "unreachable">();
 const liveRoom = computed(() => {
   if (!liveDefinition || !hasBody.value || creating.value || liveFallback.value || local.value || props.documentId === undefined || props.locale) return undefined;
@@ -284,13 +286,14 @@ const liveRoom = computed(() => {
 });
 const live = liveDefinition
   ? useConsoleLiveDocument({
-      definition: liveDefinition,
+      ...liveDefinition,
       room: () => liveRoom.value,
       user: () => sessionPresence.value?.user,
       onReset: onLiveReset,
     })
   : undefined;
 const liveActive = computed(() => Boolean(live?.ready.value && liveRoom.value));
+const joiningLive = computed(() => Boolean(liveRoom.value && !liveActive.value));
 const liveOthers = computed<ConsoleLivePerson[]>(() => (liveActive.value ? live?.others.value ?? [] : []));
 const liveStatus = computed(() => live?.status.value ?? "connecting");
 const liveBinding = computed(() => {
@@ -304,21 +307,21 @@ const liveUnavailableReason = computed(() => {
   if (!hasBody.value || creating.value) return undefined;
   const live = props.setup?.live;
   if (live && "unavailable" in live) return live.unavailable;
-  if (live && remote) return "Live editing needs the app origin, so this Console saves alone. Saves still refuse to overwrite a newer version.";
+  if (live && remote && !liveDefinition) return "This project does not support signed live editing. One person can edit at a time. Saves still refuse to overwrite a newer version.";
   if (liveFallback.value === "unreachable") return "The live session did not answer. Saves still refuse to overwrite a newer version.";
   return undefined;
 });
-const liveUnsaved = ref<{ body: string, fields: Record<string, unknown> }>();
+const liveUnsaved = ref<string>();
 let ownResetUntil = 0;
 
 if (live) {
   watch(live.readOnlyReason, (reason) => {
     if (reason === "document") liveFallback.value = "document";
   });
-  watch(liveRoom, (room, _previous, onCleanup) => {
-    if (!room) return;
+  watch([liveRoom, live.ready], ([room, ready], [previous], onCleanup) => {
+    if (!room || ready || room === previous) return;
     const joinTimer = setTimeout(() => {
-      if (!live.ready.value && liveRoom.value === room) liveFallback.value = "unreachable";
+      liveFallback.value = "unreachable";
     }, 8_000);
     onCleanup(() => clearTimeout(joinTimer));
   }, { immediate: true });
@@ -344,24 +347,16 @@ if (live) {
 }
 
 function onLiveReset(reset: ConsoleLiveReset): void {
-  if (Date.now() < ownResetUntil || reset.reason !== "source-changed") return;
-  const what = single.value ? "page" : noun.value.toLowerCase();
-  if (!reset.unsaved) {
-    toast.show({ title: `This ${what} was updated` });
+  if (reset.unsaved) {
+    liveUnsaved.value = versionText({ body: reset.unsaved.body, data: reset.unsaved.fields });
     return;
   }
-  liveUnsaved.value = reset.unsaved;
-  toast.show({ action: { label: "Copy your unsaved edits", onClick: () => void copyLiveUnsaved() }, title: `This ${what} changed while you typed` });
+  if (Date.now() < ownResetUntil || reset.reason !== "source-changed") return;
+  const what = single.value ? "page" : noun.value.toLowerCase();
+  toast.show({ title: `This ${what} was updated` });
 }
 
 const clipboard = useCopy();
-
-async function copyLiveUnsaved(): Promise<void> {
-  const unsaved = liveUnsaved.value;
-  if (!unsaved) return;
-  if (await clipboard.copy(unsaved.body)) toast.show({ title: "Your edits copied" });
-  else toast.error("Couldn't copy. Select the text and copy it.");
-}
 
 function focusedField(target: EventTarget | null): string | undefined {
   const row = target instanceof Element ? target.closest("[data-vitehub-field]") : null;
@@ -421,7 +416,10 @@ const localLeaseHolder = computed(() => {
   return name === "You" ? "Your other tab is editing the shared draft." : `${name} is editing the shared draft.`;
 });
 const refusedEdits = ref(0);
-const editable = computed(() => canWrite.value && (local.value || creating.value || leaseMode.value === "free" || leaseMode.value === "editing"));
+const editable = computed(() => {
+  if (!canWrite.value || joiningLive.value || (liveActive.value && live?.readOnlyReason.value)) return false;
+  return local.value || creating.value || leaseMode.value === "free" || leaseMode.value === "editing";
+});
 const leaseCompareOpen = ref(false);
 const leaseCompare = ref<{ mine: Version, theirs: ConsoleDocument | null }>();
 const folders = computed(() => consoleDocumentFolders(props.collection));
@@ -430,7 +428,7 @@ const folderPrefix = computed(() => folders.value[folderIndex.value]?.prefix ?? 
 const id = computed(() => (creating.value ? (newId.value.trim() ? `${folderPrefix.value}${newId.value.trim()}` : "") : props.documentId!));
 const savedVersion = computed<Version>(() => (base.value ? { body: base.value.body, data: base.value.data } : untranslated.value ?? { body: "", data: consoleSchemaDefaults(props.collection.schema) }));
 const dirty = computed(() => {
-  if (liveActive.value || local.value) return false;
+  if (liveRoom.value || local.value) return false;
   if (creating.value) return Boolean(newId.value.trim()) || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(savedVersion.value.data)) || Boolean(draft.value.body.trim());
   if (!base.value && untranslated.value) return draft.value.body.trimEnd() !== untranslated.value.body.trimEnd() || stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(untranslated.value.data));
   if (!base.value) return single.value && state.value !== "deleted" && stableConsoleJSON(compact(draft.value.data)) !== stableConsoleJSON(compact(savedVersion.value.data));
@@ -453,7 +451,7 @@ onBeforeUnmount(() => {
   if (window.parent !== window) window.parent.postMessage({ type: "vitehub:dirty", dirty: false }, location.origin);
 });
 
-const publishable = computed(() => canPublish.value && !creating.value && !sharedGone.value && (dirty.value || state.value === "draft" || state.value === "changed" || state.value === "deleted"));
+const publishable = computed(() => canPublish.value && !joiningLive.value && !creating.value && !sharedGone.value && (dirty.value || state.value === "draft" || state.value === "changed" || state.value === "deleted"));
 const title = computed(() => {
   if (single.value) return props.collection.label;
   const value = titleField.value ? consoleOwn(draft.value.data, titleField.value.name) : undefined;
@@ -463,8 +461,8 @@ const fileExtension = computed(() => /\.[\w-]+$/.exec(props.collection.path)?.[0
 const fileName = computed(() => base.value?.path.split("/").pop() ?? `${id.value}${fileExtension.value}`);
 const errorCount = computed(() => Object.values(fieldErrors.value).reduce((count, messages) => count + messages.length, 0));
 const idError = computed(() => (creating.value && newId.value && !isConsoleDocumentId(newId.value.trim()) ? "Id can use letters, numbers, dashes, and slashes, such as hello-world or 2026/launch." : fieldErrors.value[""]?.join(" ")));
-const autosaves = computed(() => !liveActive.value && !local.value && canWrite.value && !creating.value && (Boolean(base.value) || Boolean(untranslated.value) || (single.value && state.value !== "deleted")) && !conflict.value && !publishing.value && !restoring.value && session.mayWrite.value);
-const sourceParts = computed(() => (storedFile.value === undefined ? undefined : splitConsoleFrontmatter(storedFile.value)));
+const autosaves = computed(() => !liveRoom.value && !local.value && canWrite.value && !creating.value && (Boolean(base.value) || Boolean(untranslated.value) || (single.value && state.value !== "deleted")) && !conflict.value && !publishing.value && !restoring.value && session.mayWrite.value);
+const sourceParts = computed(() => (storedFile.value === undefined ? undefined : splitConsoleFrontmatter(storedFile.value.text)));
 
 const savingVisible = ref(false);
 let savingShowTimer: ReturnType<typeof setTimeout> | undefined;
@@ -638,33 +636,32 @@ async function refreshShared(): Promise<void> {
   }
 }
 
-async function refreshState(): Promise<void> {
+async function refreshState(): Promise<ConsoleDocument | undefined> {
   if (creating.value) return;
   try {
     const document = await readStoredDocument(props.documentId!);
-    if (document) takeState(document);
+    if (!document) return;
+    takeState(document);
+    return document;
   }
   catch {
     // The next room save tries again.
   }
 }
 
-let roomSaved: string | null = null;
-
-async function saveLive(): Promise<boolean> {
-  if (!live) return false;
+async function saveLive(): Promise<ConsoleDocumentPublishExpectation | undefined> {
+  if (!live) return;
   await commitEditors();
   saving.value = true;
   saveError.value = undefined;
   try {
-    roomSaved = await live.save();
+    const digest = await live.save();
     await refreshState();
-    return true;
+    return { digest, id: id.value };
   }
   catch (error) {
     saveError.value = consoleErrorMessage(error, "The request failed.");
     toast.error("Couldn't save. Try again.", { label: "Retry", onClick: () => void saveLive() });
-    return false;
   }
   finally {
     saving.value = false;
@@ -847,9 +844,9 @@ function unsavedText(): string {
   return hasBody.value ? draft.value.body : JSON.stringify(compact(draft.value.data), null, 2);
 }
 
-function localText(): string {
-  const data = JSON.stringify(compact(draft.value.data), null, 2);
-  return hasBody.value ? `${data}\n\n${draft.value.body}` : data;
+function versionText(version = draft.value): string {
+  const data = JSON.stringify(compact(version.data), null, 2);
+  return hasBody.value ? `${data}\n\n${version.body}` : data;
 }
 
 async function copyMenuValue(value: string, label: string): Promise<void> {
@@ -918,6 +915,35 @@ function useTheirs(): void {
   else void load();
 }
 
+async function reviewForPublish(): Promise<ConsoleDocumentPublishExpectation | undefined> {
+  clearTimeout(autosaveTimer);
+  if (liveActive.value) {
+    const source = mode.value === "source";
+    const sourceDigest = storedFile.value?.digest;
+    const data = stableConsoleJSON(compact(draft.value.data));
+    const body = await bodyEditor.value?.markdown();
+    await settled();
+    if (!liveActive.value) return;
+    const reviewed = canWrite.value && !live?.readOnlyReason.value ? await saveLive() : await refreshState();
+    if (errorCount.value || saveError.value) return;
+    const saved = base.value;
+    if (!saved || reviewed?.digest !== saved.digest || (source && sourceDigest !== saved.digest)
+      || data !== stableConsoleJSON(compact(saved.data)) || body == null || !(await consoleLiveBodyMatches(body, saved.body))) {
+      if (source) await loadStoredFile();
+      toast.error("The draft changed. Review it and try again.");
+      return;
+    }
+    return { digest: saved.digest, id: id.value };
+  }
+  await commitEditors();
+  await settled();
+  if (dirty.value) {
+    await save();
+    if (dirty.value || conflict.value || errorCount.value || saveError.value) return;
+  }
+  return { digest: base.value?.digest ?? null, id: id.value };
+}
+
 async function publish(): Promise<void> {
   if (!canPublish.value || publishing.value || errorCount.value) return;
   if (local.value) {
@@ -928,21 +954,14 @@ async function publish(): Promise<void> {
     await openSiteConflict();
     return;
   }
-  clearTimeout(autosaveTimer);
-  await commitEditors();
-  await settled();
-  if (liveActive.value && !(await saveLive())) return;
-  if (liveActive.value && errorCount.value) return;
-  if (dirty.value) {
-    await save();
-    if (dirty.value || conflict.value || errorCount.value || saveError.value) return;
-  }
+  const reviewed = await reviewForPublish();
+  if (!reviewed) return;
   const before = state.value;
   const removing = deleted.value;
   publishing.value = true;
   if (!removing) state.value = "published";
   try {
-    const result = await props.client.publish(props.collection.name, [{ digest: base.value?.digest ?? null, id: id.value }]);
+    const result = await props.client.publish(props.collection.name, [reviewed]);
     const pullRequest = result.pullRequest;
     if (result.documents.length && pullRequest) toast.show({ action: pullRequestAction(pullRequest, result.previews, id.value), title: `Pull request #${pullRequest.number} opened. The changes go live when it merges.` });
     else if (result.documents.length) toast.show({ title: removing ? `${noun.value} removed from the site` : "Changes published" });
@@ -992,14 +1011,15 @@ async function startLocal(): Promise<void> {
   await commitEditors();
   await settled();
   const inRoom = liveActive.value;
-  if (inRoom && !(await saveLive())) return;
+  const room = inRoom ? await saveLive() : undefined;
+  if (inRoom && !room) return;
   if (!inRoom && dirty.value) {
     await save();
     if (dirty.value || conflict.value || saveError.value) return;
   }
   const saved = base.value;
   if (!saved) return;
-  const savedDigest = inRoom ? roomSaved : saved.digest;
+  const savedDigest = room ? room.digest : saved.digest;
   const start: Version = inRoom ? { body: saved.body, data: clone(saved.data) } : { body: draft.value.body, data: clone(draft.value.data) };
   const onScreen: Version = { body: (inRoom ? await bodyEditor.value?.markdown() : undefined) ?? start.body, data: clone(draft.value.data) };
   localBase.value = savedDigest;
@@ -1209,14 +1229,9 @@ let scheduleWarned: string | undefined;
 
 async function openSchedule(): Promise<void> {
   if (props.setup?.schedule) return;
-  clearTimeout(autosaveTimer);
-  await commitEditors();
-  await settled();
-  if (liveActive.value && !(await saveLive())) return;
-  if (dirty.value) {
-    await save();
-    if (dirty.value || conflict.value || errorCount.value || saveError.value) return;
-  }
+  const reviewed = await reviewForPublish();
+  if (!reviewed) return;
+  scheduleReview = reviewed;
   scheduleDate.value = today(timeZone).add({ days: 1 }).toString();
   scheduleOpen.value = true;
 }
@@ -1225,7 +1240,7 @@ async function scheduleDraft(): Promise<void> {
   if (!canPublish.value || dirty.value || scheduling.value || !scheduleAt.value || scheduleInPast.value) return;
   scheduling.value = true;
   try {
-    const scheduled = await props.client.schedule(props.collection.name, scheduleAt.value, [{ digest: base.value?.digest ?? null, id: id.value }]);
+    const scheduled = await props.client.schedule(props.collection.name, scheduleAt.value, [scheduleReview]);
     schedule.value = { at: scheduled.at, id: scheduled.id, status: scheduled.status };
     scheduleOpen.value = false;
     toast.show({ title: consoleDocumentScheduleLabel(scheduled) });
@@ -1455,7 +1470,7 @@ async function loadStoredFile(): Promise<void> {
     return;
   }
   try {
-    storedFile.value = (await props.client.raw(props.collection.name, id.value))?.text;
+    storedFile.value = await props.client.raw(props.collection.name, id.value) ?? undefined;
   }
   catch {
     storedFile.value = undefined;
@@ -1517,6 +1532,8 @@ async function openSiteConflict(shared?: ConsoleDocument): Promise<void> {
     await openSharedPublish();
     return;
   }
+  if (liveActive.value && canWrite.value && !(await saveLive())) return;
+  const room = liveActive.value ? base.value : undefined;
   siteConflictOpen.value = true;
   siteConflict.value = undefined;
   siteConflictShared.value = shared;
@@ -1524,7 +1541,7 @@ async function openSiteConflict(shared?: ConsoleDocument): Promise<void> {
   siteConflictLoading.value = true;
   try {
     const site = await readStoredDocument(id.value, "published");
-    siteConflict.value = { site, published: site?.digest ?? null, ...(shared ? { shared } : {}) };
+    siteConflict.value = { site, published: site?.digest ?? null, ...(shared ? { shared } : {}), ...(room ? { room } : {}) };
   }
   catch (error) {
     siteConflictError.value = `Couldn't load the site version. ${consoleErrorMessage(error, "Try again.")}`;
@@ -1550,16 +1567,23 @@ async function resolveSiteConflict(choice: "site" | "draft"): Promise<void> {
   await commitEditors();
   await settled();
   const inRoom = liveActive.value;
-  if (inRoom && !(await saveLive())) return;
-  const version: Version = choice === "site" && compared.site
-    ? { body: compared.site.body, data: compact(compared.site.data) }
-    : { body: draft.value.body, data: compact(draft.value.data) };
+  if (inRoom) {
+    const saved = await saveLive();
+    if (!saved) return;
+    if (saved.digest !== compared.room?.digest) {
+      toast.error("The draft changed. Compare the latest versions.");
+      await openSiteConflict();
+      return;
+    }
+  }
+  const version = choice === "site" && compared.site ? compared.site : compared.room ?? draft.value;
   resolvingSite.value = true;
   try {
     if (inRoom) ownResetUntil = Date.now() + 10_000;
     const saved = await props.client.save(props.collection.name, id.value, {
-      ...version,
-      ifDigest: base.value.digest,
+      body: version.body,
+      data: compact(version.data),
+      ifDigest: compared.room?.digest ?? base.value.digest,
       ifPublishedDigest: compared.published,
       session: consoleTabSession,
       ...(inRoom ? { live: true } : {}),
@@ -2093,6 +2117,20 @@ const menuItems = computed(() => [[
        />
       <article v-else class="mx-auto w-full max-w-[52rem] px-6 pt-10 pb-8 sm:px-16 sm:pt-14">
         <ConsoleAlert
+          v-if="liveUnsaved"
+          class="mb-6"
+          color="warning"
+          title="The shared draft changed before your edits were saved"
+          description="Copy your fields and Markdown before you leave this page."
+          role="status"
+          close
+          @update:open="liveUnsaved = undefined"
+        >
+          <template #actions>
+            <CopyButton :value="liveUnsaved" size="xs" label="Copy unsaved edits" />
+          </template>
+        </ConsoleAlert>
+        <ConsoleAlert
           v-if="local"
           class="mb-6"
           color="warning"
@@ -2111,7 +2149,7 @@ const menuItems = computed(() => [[
             <p v-if="localStorageFailed" class="mt-1 text-error">This tab can't keep your local edits after a reload. Apply or copy them before you leave.</p>
           </template>
           <template #actions>
-            <CopyButton v-if="sharedGone" :value="localText" size="xs" label="Copy" aria-label="Copy your local edits" />
+            <CopyButton v-if="sharedGone" :value="versionText" size="xs" label="Copy" aria-label="Copy your local edits" />
             <Button data-variant="ghost" data-size="xs" :disabled="(!localChanged && !sharedGone) || applyingLocal" @click="localExitOpen = true"><span data-slot="label">Discard…</span></Button>
             <Button data-variant="outline" data-size="xs" :disabled="(!localChanged && !sharedGone) || applyingLocal" :aria-busy="applyingLocal || undefined" @click="applyLocal()"><Icon v-if="applyingLocal" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Apply to shared draft</span></Button>
           </template>
@@ -2284,7 +2322,7 @@ const menuItems = computed(() => [[
           :components="collection.components"
           :document-id="id"
           :page="base?.url ?? undefined"
-          :disabled="!editable || Boolean(live?.readOnlyReason.value)"
+          :disabled="!editable"
           label="Body"
           @change="onBodyChange"
           @outline="outline = $event"
@@ -2534,7 +2572,7 @@ const menuItems = computed(() => [[
         </p>
         <ConsoleDocumentDiff
           :before="siteConflict.site ? { body: siteConflict.site.body, data: siteConflict.site.data } : null"
-          :after="siteConflict.shared ? { body: siteConflict.shared.body, data: compact(siteConflict.shared.data) } : { body: draft.body, data: compact(draft.data) }"
+          :after="{ body: comparedDraft.body, data: compact(comparedDraft.data) }"
           :format="collection.format"
           :name="fileName"
         />

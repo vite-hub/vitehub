@@ -1,5 +1,5 @@
 /**
- * Signed requests to the Console endpoint of an app, `POST /_vitehub/rpc`. Each caller, such as one Console link or one
+ * Signed Console requests to Operations and Content rooms. Each caller, such as one Console link or one
  * CI job, has an Ed25519 key pair. The app keeps only the public keys, in `VITEHUB_CONSOLE_KEY_<NAME>`, so a copy of
  * its env cannot sign a request. The module uses only Web Crypto, so it runs in Node, Workers, Deno, and browsers.
  *
@@ -43,6 +43,25 @@ export const consoleSignatureWindowSeconds = 300
 export const consolePublicKeyPrefix = "VITEHUB_CONSOLE_KEY_"
 /** The CLI reads its private key from `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`. `<NAME>` is the key name that it signs with. */
 export const consolePrivateKeyPrefix = "VITEHUB_CONSOLE_PRIVATE_KEY_"
+
+/** The Realtime state limit for an explicit document save. */
+export const consoleContentStateBytes: number = 8 * 1024 * 1024
+
+/** The only Content room requests that a Console can sign. Exclude workspace events, history and refresh. */
+export function consoleContentRoute(url: URL, method: string, headers: Headers): "connect" | "save" | undefined {
+  const prefix = "/_vitehub/realtime/content/"
+  const start = url.pathname.indexOf("/_vitehub/")
+  if (!url.pathname.startsWith(prefix, start)) return
+  const parts = url.pathname.slice(start + prefix.length).split("/")
+  if (parts.some(part => !part || /%2f|%5c|%00/i.test(part))) return
+  if (method === "POST" && url.search === "?document=save" && !headers.has("upgrade")) return "save"
+  if (method !== "GET" || headers.get("upgrade")?.toLowerCase() !== "websocket") return
+  if (!/^\d+$/.test(url.searchParams.get("clientId") ?? "")) return
+  for (const name of url.searchParams.keys()) {
+    if (!["clientId", "editor", "epoch"].includes(name) || url.searchParams.getAll(name).length !== 1) return
+  }
+  return "connect"
+}
 
 const keyNamePattern = /^[A-Z0-9_]{1,64}$/
 const timestampPattern = /^\d{1,12}$/
