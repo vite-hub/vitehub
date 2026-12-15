@@ -20,6 +20,8 @@ export * from "./components/copy-button.ts";
 export * from "./components/device-frame.ts";
 export { DropField } from "./components/drop-field.ts";
 export type * from "./components/drop-field.ts";
+export { Empty } from "../registry/empty/index.ts";
+export type { EmptyProps, EmptySlots, EmptySize, EmptyVariant } from "../registry/empty/index.ts";
 export * from "./components/filter-search.ts";
 export { HoldToDelete } from "./components/hold-to-delete.ts";
 export type * from "./components/hold-to-delete.ts";

@@ -3756,6 +3756,77 @@
       "types": []
     },
     {
+      "name": "Empty",
+      "entries": [
+        "."
+      ],
+      "source": "registry/empty/Empty.vue",
+      "props": [
+        {
+          "name": "description",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "size",
+          "type": "EmptySize | undefined",
+          "required": false,
+          "values": [
+            "md",
+            "sm",
+            "xs"
+          ],
+          "default": "\"md\""
+        },
+        {
+          "name": "title",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "tone",
+          "type": "\"neutral\" | \"error\" | undefined",
+          "required": false,
+          "values": [
+            "error",
+            "neutral"
+          ],
+          "default": "\"neutral\""
+        },
+        {
+          "name": "variant",
+          "type": "EmptyVariant | undefined",
+          "required": false,
+          "values": [
+            "ghost",
+            "outline"
+          ],
+          "default": "\"ghost\""
+        }
+      ],
+      "events": [],
+      "slots": [
+        "actions",
+        "default",
+        "icon"
+      ],
+      "dataSlots": [
+        "empty"
+      ],
+      "rootDataSlots": [
+        "empty"
+      ],
+      "dataAttributes": [
+        "data-size",
+        "data-tone",
+        "data-variant"
+      ],
+      "types": [
+        "EmptyProps",
+        "EmptySlots"
+      ]
+    },
+    {
       "name": "FileDiff",
       "entries": [
         "."
@@ -3963,6 +4034,7 @@
         "filter-search-error",
         "filter-search-input",
         "filter-search-leading",
+        "filter-search-recovery",
         "filter-search-spinner",
         "filter-search-status",
         "filter-search-trailing"
@@ -5586,7 +5658,7 @@
         },
         {
           "name": "variant",
-          "type": "\"outline\" | \"ghost\" | undefined",
+          "type": "\"ghost\" | \"outline\" | undefined",
           "required": false,
           "values": [
             "ghost",

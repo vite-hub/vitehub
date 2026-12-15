@@ -1,6 +1,6 @@
 @layer components {
   /* Empty: a centered state with an icon in a circle, a title, a description, and actions. */
-  [data-slot="empty"] {
+  [data-slot="empty"]:where([data-variant]) {
     align-items: center;
     border-radius: var(--vh-radius);
     display: flex;
@@ -14,13 +14,13 @@
   }
 
   @media (min-width: 40rem) {
-    [data-slot="empty"] {
+    [data-slot="empty"]:where([data-variant]) {
       padding: 1.5rem;
     }
   }
 
   @media (min-width: 64rem) {
-    [data-slot="empty"] {
+    [data-slot="empty"]:where([data-variant]) {
       padding: 2rem;
     }
   }
@@ -35,7 +35,8 @@
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
-    max-width: 24rem;
+    max-width: min(100%, 24rem);
+    overflow-wrap: anywhere;
   }
 
   [data-slot="empty-media"] {
@@ -49,6 +50,11 @@
     justify-content: center;
     margin-bottom: 0.25rem;
     width: 2.5rem;
+  }
+
+  [data-slot="empty"][data-tone="error"] [data-slot="empty-media"] {
+    background: color-mix(in oklab, var(--vh-error) 8%, transparent);
+    color: var(--vh-text-error, var(--vh-error));
   }
 
   [data-slot="empty-media"] > svg {
@@ -69,6 +75,7 @@
   }
 
   [data-slot="empty-title"] {
+    color: var(--vh-text);
     font-size: 1rem;
     font-weight: 500;
     line-height: 1.5rem;
@@ -101,6 +108,7 @@
     gap: 0.5rem;
     justify-content: center;
     margin-top: 0.5rem;
-    max-width: 24rem;
+    max-width: min(100%, 24rem);
+    overflow-wrap: anywhere;
   }
 }

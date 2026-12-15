@@ -2,7 +2,7 @@
 import { Command, CommandGroup, CommandGroupLabel, CommandInput, CommandItem, CommandList, CommandPage, createCommandController } from "@ui-sdk/vue/command";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/vue/dialog";
 import { useShortcut, useShortcutHint } from "@ui-sdk/vue/shortcuts";
-import { Status } from "@vite-hub/ui";
+import { Empty, Status } from "@vite-hub/ui";
 import { useCollection } from "vite-hub/source/client";
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -22,14 +22,14 @@ import { switchConsoleProject, useConsoleProjects } from "../client/project-sess
 import { consoleProjectHost, consoleProjectName } from "../client/projects"
 import { publishConsoleDocumentChanges } from "../client/publish"
 import { loadConsoleKVPages, requestConsole } from "../client/request"
-import { loadConsoleNavigation, resolveConsoleSectionDetails } from "../client/sections"
+import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDetails } from "../client/sections"
 import type { ConsoleNavigation } from "../client/sections"
 import { recentTimestamp } from "../client/format"
 import { useConsoleToast } from "../client/toast"
 import { encodeAgentRouteParam, resolveConsoleRouteName } from "../console-route"
 import { parseConsoleSectionContent } from "../definitions"
 import { consoleOverviewShortcut, consoleSectionDetails, consoleSectionPageRouteName, consoleSectionRouteName, consoleSectionShortcut, groupConsoleSections } from "../sections"
-import { consoleClientErrorDiagnostics } from "../../../console-client-diagnostics";
+import ConsoleState from "./console-state.vue";
 import Icon from "./console-icon.vue";
 import ConsoleSectionIcon from "./console-section-icon.vue";
 import { resolveConsoleAgentCatalog } from "./console-agent-list";
@@ -187,7 +187,19 @@ const kvSearchItems = computed<ConsoleCommand[]>(() =>
     onSelect: () => selectKVKey(item),
   })),
 )
-const paletteError = computed(() => navigationError.value || sessionSearch.error.value || documentSearchError.value)
+const paletteError = computed(() => {
+  if (navigationError.value && !navigationLoading.value)
+    return { title: "Some Console results are unavailable", error: navigationError.value, retry: loadSearch }
+  if (documentSearchError.value)
+    return { title: "Document search unavailable", error: documentSearchError.value, retry: () => searchDocuments(searchTerm.value.trim()) }
+  if (agentsEnabled.value && sessionSearch.error.value && !sessionSearch.pending.value)
+    return { title: "Session search unavailable", error: sessionSearch.error.value, retry: () => sessionSearch.refresh() }
+})
+
+function retrySearch() {
+  command.focus()
+  void paletteError.value?.retry()
+}
 
 function documentRoute(item: Pick<ConsoleDocumentSearchItem, "collection" | "id" | "section">) {
   return {
@@ -406,19 +418,6 @@ function documentSectionItems(section: ConsoleSectionId): ConsoleCommand[] {
   ]
 }
 const groups = computed<ConsoleCommandGroup[]>(() => [
-  ...(paletteError.value
-    ? [{
-        id: "error",
-        items: [{
-          description: errorMessage(paletteError.value),
-          disabled: true,
-          icon: "i-lucide-cloud-off",
-          label: "Could not load Console search",
-        }],
-        ignoreFilter: true,
-        label: "Search status",
-      }]
-    : []),
   ...(debouncedSearchTerm.value && documentSections.value.length
     ? [documentGroup.value]
     : []),
@@ -525,14 +524,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value instanceof Object && !Array.isArray(value)
     ? Object.fromEntries(Object.entries(value))
     : undefined;
-}
-
-function errorMessage(error: unknown): string | undefined {
-  return error instanceof Error
-    ? error.message
-    : error
-      ? "The console could not load this data."
-      : undefined;
 }
 
 function itemDescription(item: ConsoleSearchItem): string {
@@ -662,7 +653,7 @@ async function loadNavigation(discoverContent = false): Promise<void> {
   }
   try {
     const navigation = await loadConsoleNavigation(props.sectionsBase)
-    if (!navigation) throw consoleClientErrorDiagnostics.VITE_HUB_R0106({ message: "Could not load Console navigation." })
+    if (!navigation) throw consoleNavigationError(props.sectionsBase)
     const installed = navigation.sections
     controller.signal.throwIfAborted()
     if (navigationRequest !== controller) return
@@ -745,7 +736,7 @@ watch(searchTerm, (value) => {
   }, 150)
 })
 
-watch(open, async (value) => {
+watch(open, (value) => {
   if (!value) {
     if (searchTimer) clearTimeout(searchTimer)
     searchTimer = undefined
@@ -754,6 +745,10 @@ watch(open, async (value) => {
     documentRequest?.abort()
     return
   }
+  void loadSearch()
+}, { immediate: true });
+
+async function loadSearch() {
   await loadNavigation(true);
   if (open.value && debouncedSearchTerm.value) void searchDocuments(debouncedSearchTerm.value)
   if (!open.value) return
@@ -763,7 +758,7 @@ watch(open, async (value) => {
   debouncedSearchTerm.value = nextSearchTerm
   if (!sessionSearchEnabled.value) sessionSearchEnabled.value = true
   else if (!searchChanged) await sessionSearch.refresh()
-}, { immediate: true });
+}
 
 const filterTerm = ref(searchTerm.value)
 let filterTimer: ReturnType<typeof setTimeout> | undefined
@@ -934,6 +929,13 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <div class="relative flex flex-1 flex-col overflow-hidden">
+            <ConsoleState
+              v-if="paletteError"
+              compact
+              :title="paletteError.title"
+              :error="paletteError.error"
+              :retry="retrySearch"
+            />
             <CommandList v-show="shownGroups.length" aria-label="Results" class="relative max-h-none flex-1 scroll-py-1 overflow-y-auto p-0">
               <CommandPage :key="pages.at(-1) ?? ''" :value="pages.at(-1)">
                 <CommandGroup v-for="group in shownGroups" :key="group.id" class="isolate p-1">
@@ -979,11 +981,12 @@ onBeforeUnmount(() => {
                 </CommandGroup>
               </CommandPage>
             </CommandList>
-            <div v-if="!shownGroups.length" data-slot="vh-empty" data-size="sm" role="status" class="py-10">
-              <span data-slot="vh-empty-icon"><Icon name="i-lucide-search-x" aria-hidden="true" /></span>
-              <h2 data-slot="vh-empty-title">No matches</h2>
-              <p data-slot="vh-empty-description">{{ searchTerm.trim() ? "Try a page, document, Agent, definition, key, or session." : "No Console results are available yet." }}</p>
-            </div>
+            <template v-if="!shownGroups.length && !paletteError">
+              <p v-if="loading" role="status" class="p-4 text-center text-sm text-muted">Searching…</p>
+              <Empty v-else size="sm" title="No matches" :description="searchTerm.trim() ? 'Try a page, document, Agent, definition, key, or session.' : 'No Console results are available yet.'">
+                <template #icon><Icon name="i-lucide-search-x" /></template>
+              </Empty>
+            </template>
           </div>
           <div class="vitehub-console__search-footer px-3 py-2">
             <span><kbd :class="footerKbdClass">↑</kbd><kbd :class="footerKbdClass">↓</kbd> Navigate</span>

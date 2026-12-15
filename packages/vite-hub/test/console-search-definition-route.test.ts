@@ -19,6 +19,9 @@ const renderer = createRenderer({
 
 interface SearchState {
   open: boolean
+  searchTerm: string
+  paletteError?: { error: unknown }
+  retrySearch: () => void
   definitionSearchItems: Array<{ label: string, onSelect: () => Promise<void> }>
 }
 
@@ -31,6 +34,8 @@ describe("Console definition search navigation", () => {
           contributions: [{ id: "queues", label: "Queues", description: "Inspect queues", icon: "queue", view: { kind: "definition-catalog", notice: "" } }],
         }
       : { definitions: [{ name: options.query.section === "databases" ? "analytics" : "emails", file: "definition.ts", source: "project" }] })
+    const problem = Object.assign(new Error("Service unavailable"), { code: "CONSOLE_UNAVAILABLE" })
+    mocks.request.mockRejectedValueOnce(problem)
     const router = createRouter({ history: createMemoryHistory(), routes: [
       { name: `vitehub-console-databases${suffix}`, path: "/databases/:database?/:table?", component: {} },
       { name: `vitehub-console-queues${suffix}`, path: "/queues", component: {} },
@@ -46,7 +51,12 @@ describe("Console definition search navigation", () => {
       const state = (instance.$ as unknown as { setupState: SearchState }).setupState
       await nextTick()
       state.open = true
+      state.searchTerm = "analytics"
+      await vi.waitFor(() => expect(state.paletteError?.error).toBe(problem))
+      state.retrySearch()
       await vi.waitFor(() => expect(state.definitionSearchItems).toHaveLength(2))
+      expect(state.paletteError).toBeUndefined()
+      expect(state.searchTerm).toBe("analytics")
       await state.definitionSearchItems.find(item => item.label === "analytics")!.onSelect()
       expect(router.currentRoute.value.name).toBe(`vitehub-console-databases${suffix}`)
       expect(router.currentRoute.value.params).toEqual({ database: "analytics" })

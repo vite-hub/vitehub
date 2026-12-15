@@ -45,7 +45,8 @@ const stateIcon = computed(() => {
   if (props.icon && !problem.value) return props.icon;
   if (problem.value?.action === "sign-in") return "i-lucide-log-in";
   if (problem.value?.status === 403) return "i-lucide-lock";
-  if (problem.value) return "i-lucide-cloud-off";
+  if (problem.value?.code === "CONSOLE_OFFLINE") return "i-lucide-cloud-off";
+  if (problem.value) return "i-lucide-circle-alert";
   return props.icon ?? "i-lucide-inbox";
 });
 

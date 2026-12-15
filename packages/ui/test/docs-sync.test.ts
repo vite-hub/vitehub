@@ -32,6 +32,7 @@ const pages: Record<string, string> = {
   AgentSessionTimeline: "agent-session",
   AgentSessionWorkGroup: "agent-session",
   AgentSessionTitle: "agent-session",
+  Empty: "empty",
   FilterSearch: "filter-search",
   ChoicesInput: "filter-search",
   ChoicesInputClear: "filter-search",
