@@ -157,7 +157,7 @@ async function applyRole(member: ConsoleTeamMember, value: "owner" | "admin" | "
 
 async function renew(id: string, invitee: string): Promise<void> {
   try {
-    const link = await resendConsoleInvitation(id);
+    const { link } = await resendConsoleInvitation(id);
     const copied = await navigator.clipboard.writeText(link).then(() => true, () => false);
     toast.show({ title: copied ? `Invite renewed and link copied. Send it to ${invitee}.` : "Invite renewed. Copy its link from the list.", duration: 8_000 });
     await load();
@@ -258,7 +258,9 @@ async function invite(): Promise<void> {
   inviting.value = true;
   inviteProblem.value = undefined;
   try {
-    const answer = await inviteConsoleMember(invitee, role.value, inviteAccess.value);
+    const answer = pendingInvite.value && !inviteAccess.value
+      ? await resendConsoleInvitation(pendingInvite.value.id)
+      : await inviteConsoleMember(invitee, role.value, inviteAccess.value);
     const copied = await navigator.clipboard.writeText(answer.link).then(() => true, () => false);
     const reach = role.value === "member" ? ` It gives ${summary(answer.access)}.` : "";
     const title = answer.created
