@@ -39,7 +39,7 @@ import { parseEvidence, type GitHubEvidence } from "./inbox/types.ts";
 import { createHash } from "node:crypto";
 import { resolveBabysitterLifecycleFilter } from "../babysitter.ts";
 import type { BabysitterAgent, BabysitterPassResult, BabysitterPlacementLease } from "../babysitter.ts";
-import { isBabysitterPlacementCapacityError } from "./placement.ts";
+import { isBabysitterPlacementCapacityError, localPassAdmission } from "./placement.ts";
 import { importSandboxCommit } from "./box-commit.ts";
 import { createProviderHeadReader } from "./checkout-watch.ts";
 import { importSandboxRepairFiles, importSandboxRepairWorkspace, publishSandboxDependencies } from "./box-repair.ts";
@@ -132,6 +132,8 @@ export interface BabysitterRuntimeOptions {
    */
   firstCheckWaitMs?: number;
   admission?: (signal?: AbortSignal) => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>;
+  /** Defer new local passes while slow webhooks coincide with I/O pressure. */
+  localPaused?: () => boolean;
   /**
    * Samples memory and pressure for work that runs like a worker before the model starts, such as the
    * merge and install of a conflicting PR. `active` counts the worker passes and preparations already
@@ -1487,6 +1489,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   const refreshLimit = isRuntimeRecord(installOption) ? installOption.refreshes : undefined;
   const installSlots = createGitHubInstallSlots({ concurrency: (isRuntimeRecord(installOption) ? installOption.concurrency : undefined) ?? 2, queueTimeoutMs: 10 * 60_000 });
 
+  const localPass = localPassAdmission(installSlots, options.localPaused);
+
   /** Whether the host install of this checkout failed or never ran, for example while installer capacity stayed busy. */
   async function installFailed(directory: string): Promise<boolean> {
     const record: unknown = await readFile(join(directory, ".git", "vitehub-install.json"), "utf8").then(text => JSON.parse(text), () => undefined);
@@ -1497,9 +1501,10 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
    * Installs dependencies on the host before the provider starts, so the model spends no turns on
    * setup. Validated inputs are installed in a protected snapshot and published only on success.
    */
-  async function installDependencies(cwd: string, signal: AbortSignal, owner: Record<string, unknown>, nodeOptions: string | undefined) {
+  async function installDependencies(cwd: string, signal: AbortSignal, owner: Record<string, unknown>, nodeOptions: string | undefined, slots = localPass.initial) {
     const hasInputs = await Promise.all(["package.json", "pnpm-workspace.yaml"].map(name => access(join(cwd, name)).then(() => true, () => false)));
     if (isRuntimeRecord(installOption) && installOption.command && !hasInputs.some(Boolean)) {
+      if (slots === localPass.initial) localPass.check();
       const record = await installer(cwd, signal, nodeOptions, hasRuntimeType(owner.repository, "string") ? owner.repository : cwd);
       if (!record) return;
       const gitDirectory = (await promisify(execFile)("git", ["rev-parse", "--absolute-git-dir"], { cwd, encoding: "utf8", timeout: 5000, signal })).stdout.trim();
@@ -1516,7 +1521,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       schedulerEvent("babysitter.install.finished", { ...owner, ...timing });
       if (!record.ok) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_INSTALL_COMMAND_FAILED({ output });
       return { ...timing, scripts: isRuntimeRecord(installOption) && installOption.command ? "custom" : false };
-    }, { slots: installSlots });
+    }, { slots });
   }
 
   /** A ready event may wake a direct merge, but must not start a model pass when
@@ -1983,9 +1988,12 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const claimLimit = ownerLimit;
     step("placement");
     const hostActive = active.size;
-    const placementAdmitted = presetOptions.placement?.admitted ? await presetOptions.placement.admitted(signal) : Number.POSITIVE_INFINITY;
+    const paused = options.localPaused?.() === true;
+    const placementAdmitted = presetOptions.placement?.admitted ? await presetOptions.placement.admitted(signal, paused) : Number.POSITIVE_INFINITY;
     const placementLimit = typeof placementAdmitted === "number" && placementAdmitted >= 0 ? placementAdmitted : 0;
-    const remainingCapacity = Math.max(0, Math.min(claimLimit, placementLimit) - hostActive);
+    const hostOnly = paused && (!presetOptions.placement || Boolean(agentSettings(baseAgent)?.sandbox) || placementLimit <= hostActive);
+    if (hostOnly) modelAdmission = false;
+    const remainingCapacity = Math.max(0, (hostOnly ? claimLimit : Math.min(claimLimit, placementLimit)) - hostActive);
     step("claim");
     const jobs: Claim[] = [];
     const skip = (snapshot: Snapshot) => !modelAdmission && hostOnlyChecked.get(`${snapshot.repository}#${snapshot.number}`) === hostOnlyStamp(snapshot);
@@ -2394,7 +2402,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             return;
           }
           const conflictBlockers = await hostConflictBlockers();
-          hostConflictPush = conflictBlockers?.length === 0;
+          hostConflictPush = conflictBlockers?.length === 0 && !options.localPaused?.();
           if (conflictBlockers?.length) schedulerEvent("babysitter.conflict.host_push_skipped", { ...owner, head_sha: inboxClaim.snapshot.pr?.head?.sha, reason: "model-work", blockers: conflictBlockers });
           const releaseForAdmission = async () => {
             await pullRequestInbox.release(inboxClaim);
@@ -2403,7 +2411,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             if (released) hostOnlyChecked.set(`${repository}#${number}`, hostOnlyStamp(released));
             outcome = "admission-paused";
           };
-          if (!hostConflictPush && !modelAdmission && inboxClaim.snapshot.recoveryHead !== inboxClaim.snapshot.pr?.head?.sha) {
+          if (hostOnly || (!hostConflictPush && !modelAdmission && inboxClaim.snapshot.recoveryHead !== inboxClaim.snapshot.pr?.head?.sha)) {
             await releaseForAdmission();
             return;
           }
@@ -2651,7 +2659,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                     const base = await readRepairBase();
                     preparedConflicts = await prepareGitHubRepairBase(directory, {
                       expectedHead: pullRequest.headRefOid, base, signal: abortSignal, fetch: { url: `https://github.com/${repository}.git`, env: prepared.env },
-                      conflicts: hostInstall() ? { slots: installSlots } : { regenerateLockfile: false },
+                      conflicts: hostInstall() ? { slots: localPass.initial } : { regenerateLockfile: false },
                     });
                     preparedMergeBase = base;
                     if (preparedConflicts) {
@@ -2735,7 +2743,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   const customInstaller = isRuntimeRecord(installOption) && Boolean(installOption.command);
                   let refreshed = false;
                   if (hostInstall() && (customInstaller || !await hasCurrentGitHubDependencies(providerDirectory))) {
-                    await installDependencies(providerDirectory, abortSignal, owner, undefined);
+                    await installDependencies(providerDirectory, abortSignal, owner, undefined, installSlots);
                     refreshed = true;
                   }
                   if (refreshed) installDefect = undefined;
@@ -2848,10 +2856,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               const { channels: _baseChannels, workspace: configuredWorkspace, ...workerSettings } = baseSettings;
               const place = async () => {
                 if (!presetOptions.placement || workerSettings.sandbox || installDefect) return;
-                placementLease ??= await presetOptions.placement.place({ repository, number });
+                placementLease ??= await presetOptions.placement.place({ repository, number, ...options.localPaused?.() ? { localPaused: true } : {} });
                 if (placementLease.sandbox) workerSettings.sandbox = placementLease.sandbox;
               };
               if (!hostConflictPush) await place();
+              if (!placementLease?.sandbox) localPass.check();
               if (workerSettings.sandbox) providerDirectory = checkout;
               else if (workspaceEntry && workspacePlan) await prepareKeptWorkspace(workspaceEntry, workspacePlan);
               let keptWork = workspaceEntry && !workerSettings.sandbox ? workspaceEntry.work : undefined;
@@ -3100,6 +3109,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 owner: `${repository}#${number}`, signal: abortSignal, ownerLimit, cap: modelConcurrency,
                 retries: providerRetries, retryDelayMs: providerRetryDelayMs, onRateLimit: () => { providerLimited = true; },
               }, async () => {
+                if (!modelDispatched && !placementLease?.sandbox) localPass.check();
                 if (workerSettings.sandbox && await parkBlockedModelWork()) throw new DOMException("Provider dispatch is waiting for admission.", "AbortError");
                 try {
                   while (!modelDispatched && dailyPassBudget !== false) {

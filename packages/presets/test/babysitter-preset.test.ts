@@ -107,7 +107,7 @@ afterEach(async () => {
 
 const testHostLogin = "repair-bot";
 
-async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; title?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; stack?: unknown; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
+async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; title?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; stack?: unknown; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; localPaused?: () => boolean; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
   const number = preset.number ?? 12;
   const others = new Map<number, string>();
   const root = await mkdtemp(join(tmpdir(), "vitehub-babysitter-preset-"));
@@ -390,6 +390,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     concurrency: preset.concurrency ?? 1,
     activityAuthors: preset.activityBarrier || preset.verifyHostIdentity ? [testHostLogin] : ["vitehub-agent"],
     admission: preset.admission,
+    localPaused: preset.localPaused,
     error: errors,
     event: events,
     ...(preset.postPushGraceMs === undefined ? {} : { postPushGraceMs: preset.postPushGraceMs }),
@@ -5432,6 +5433,66 @@ describe("Babysitter preset runtime", () => {
       expect(f.push).toHaveBeenCalledOnce();
       expect(remoteMutated).toBe(false);
     } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("keeps direct merges available under webhook pressure with no remote slots", async () => {
+    const place = vi.fn(() => ({ release() {} }));
+    const f = await fixture(false, false, { merge: "direct", localPaused: () => true, placement: { place, admitted: () => 0 } });
+    try {
+      await f.reconcile();
+      expect(merged(f)).toBe(true);
+      expect(place).not.toHaveBeenCalled();
+      expect(openSession).not.toHaveBeenCalled();
+    } finally { await f.runtime.inbox.close(); }
+  });
+
+  it("defers local work under webhook pressure without consuming a pass and resumes after relief", async () => {
+    let paused = true;
+    const f = await fixture(false, false, { localPaused: () => paused });
+    const install = vi.spyOn(githubInstalls, "installGitHubPullRequestWorkspace").mockResolvedValue(undefined);
+    try {
+      await f.reconcile();
+      expect(f.passes).toHaveLength(0);
+      expect(install).not.toHaveBeenCalled();
+      const pr = await f.runtime.inbox.get("acme/app", 12);
+      expect(pr).toMatchObject({ status: "ready", lease: null });
+      expect(pr?.dailyPassBudget?.passes ?? []).toEqual([]);
+      paused = false;
+      await f.reconcile();
+      expect(f.passes).toHaveLength(1);
+      expect(install).toHaveBeenCalledOnce();
+    } finally { install.mockRestore(); await f.runtime.inbox.close(); }
+  });
+
+  it("rechecks webhook pressure during checkout and releases a local placement without installing", async () => {
+    let paused = false;
+    const release = vi.fn();
+    const f = await fixture(false, false, { localPaused: () => paused, placement: { place: () => ({ release }) } });
+    const install = vi.spyOn(githubInstalls, "installGitHubPullRequestWorkspace").mockResolvedValue(undefined);
+    f.onCheckout(() => { paused = true; });
+    try {
+      await f.reconcile();
+      expect(release).toHaveBeenCalledOnce();
+      expect(f.passes).toHaveLength(0);
+      expect(install).not.toHaveBeenCalled();
+      expect(await f.runtime.inbox.get("acme/app", 12)).toMatchObject({ status: "waiting", lease: null, wait: { reasonCode: "placement-capacity" } });
+    } finally { install.mockRestore(); await f.runtime.inbox.close(); }
+  });
+
+  it("sends new passes to healthy remote capacity under webhook pressure", async () => {
+    const release = vi.fn();
+    const place = vi.fn(() => ({ sandbox: { runtime: "trusted-host" as const, requires: ["sh"] }, release }));
+    const admitted = vi.fn(() => 1);
+    const f = await fixture(false, false, { localPaused: () => true, placement: { place, admitted } });
+    const install = vi.spyOn(githubInstalls, "installGitHubPullRequestWorkspace").mockResolvedValue(undefined);
+    try {
+      await f.reconcile();
+      expect(admitted).toHaveBeenCalledWith(expect.any(AbortSignal), true);
+      expect(place).toHaveBeenCalledWith({ repository: "acme/app", number: 12, localPaused: true });
+      expect(f.passes).toHaveLength(1);
+      expect(install).not.toHaveBeenCalled();
+      expect(release).toHaveBeenCalledOnce();
+    } finally { install.mockRestore(); await f.runtime.inbox.close(); }
   });
 
   it("places a pass in a Sandbox before any host install and releases the placement", async () => {
