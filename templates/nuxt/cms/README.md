@@ -37,7 +37,7 @@ Keep the SQLite file and Blob directory together on a persistent disk for one No
 
 On Cloudflare, provision D1 and R2. On Vercel, configure a [hosted database](https://vitehub.dev/docs/database/hosts) and private Vercel Blob. Apply the included migrations before serving traffic. See [CMS hosts](https://vitehub.dev/docs/cms/hosts) for provisioning and [link the deployed app](https://vitehub.dev/docs/console/get-started#link-a-deployed-app) for signed editorial access. The local editor is only available in development.
 
-Each deployment uses its own storage. Deploying the code alone starts the examples in an empty store. It does not copy local edits or uploads.
+Each deployment uses its own storage. Deploying the code alone starts the examples in an empty store. To [move published content and uploads](https://vitehub.dev/docs/content/cli#move-published-content), remove the `seed` option and its import in `server/content.ts` before the destination starts.
 
 ## Let an Agent suggest a headline
 
