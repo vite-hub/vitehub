@@ -29,8 +29,8 @@ const both = {
   wrapIcon: { x: 614.5, y: 52, w: 15, h: 15 },
   status: { x: 225, y: 736, w: 415, h: sizes.status },
   row: { x: 0, h: 22, w: 224, firstY: 76 },
-  nestedIcon: { x: 38, w: 16 },
-  nestedNameX: 58,
+  nestedIcon: { x: 18, w: 16 },
+  nestedNameX: 38,
   dot: { x: 210, w: 6, h: 6 },
   gutterW: 44,
   codeX: 269,
@@ -127,6 +127,15 @@ export default function ({ test, open, rects, near }) {
       near(got.edited.dot.y + got.edited.dot.h / 2, got.edited.row.y + got.edited.row.h / 2, "dot centered in its row")
     })
   }
+
+  test("code parts: file and folder names line up at the same depth", async () => {
+    const page = await open("code-parts", { section: "glosa" })
+    const paths = { file: "package.json", folder: "src/", nestedFile: "locales/de.json", nestedFolder: "src/components/" }
+    const tree = await treeRects(page, paths)
+    near(tree.file.name.x, tree.folder.name.x, "root names")
+    near(tree.nestedFile.name.x, tree.nestedFolder.name.x, "nested names")
+    near(tree.nestedFile.name.x - tree.file.name.x, 12, "one level of indentation")
+  })
 
   test("code parts: at the narrowest code split the file name and the status line fit", async () => {
     const page = await open("code-parts", { section: "glosa" })

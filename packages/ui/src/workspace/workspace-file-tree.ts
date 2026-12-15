@@ -7,7 +7,6 @@ const treeCSS = `
 [data-type="item"][data-item-type="folder"] > [data-item-section="content"] { color: var(--vh-highlighted); }
 [data-type="item"][data-item-type="folder"] > [data-item-section="icon"] { color: var(--trees-fg-muted); }
 [data-type="item"][data-item-type="folder"] > [data-item-section="icon"] svg { height: 14px; width: 14px; }
-[data-type="item"][data-item-type="file"] > [data-item-section="icon"] { margin-inline-start: calc(var(--trees-icon-width) + var(--trees-item-row-gap)); }
 [data-item-git-status] > :where([data-item-section="icon"]) > *, [data-item-git-status] > [data-item-section="content"] { color: inherit; }
 [data-item-section="git"] { align-items: center; display: flex; justify-content: flex-end; opacity: 1; }
 [data-item-section="git"] > span { font-size: 0; }
