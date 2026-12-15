@@ -65,6 +65,8 @@ For features outside the CLI catalog, such as Presets, install the packages by h
 | `schedule` | `@vite-hub/schedule` |
 | Sync | `@vite-hub/sync @vite-hub/database drizzle-orm@1.0.0-rc.6` |
 | `vite-hub/ui` | `@vite-hub/ui` |
+| `vite-hub/ui/primitive-rail` | `@vite-hub/ui/primitive-rail` |
+| `vite-hub/ui/styles/primitive-rail.css` | `@vite-hub/ui/styles/primitive-rail.css` |
 | `vite-hub/web-container` | `@vite-hub/web-container` |
 | Webhooks | `@vite-hub/webhooks @vite-hub/database drizzle-orm@1.0.0-rc.6 @vite-hub/queue` |
 | `workflow` | `@vite-hub/workflow` |
