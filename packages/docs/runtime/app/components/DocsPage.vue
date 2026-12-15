@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { camelize, capitalize, ref } from "vue"
+import { camelize, capitalize } from "vue"
 import { pageBlocks } from "#docs/components"
 import { docsAppPath, docsRawPath, isDocsWorkspaceLayout, normalizeDocsPath } from "#docs/navigation"
 import { articleLayout } from "#docs/shell"
@@ -21,8 +21,6 @@ const isRoot = page.path === manifest.root?.path
 const isStartLink = isDocsStartLink(useDocsConfig(), page.path)
 const loadWorkspace = isDocsWorkspaceLayout(page.layout) ? workspaces[page.path] : undefined
 const workspace = loadWorkspace && (await loadWorkspace()).default
-const playgroundReady = ref(false)
-if (workspace?.layout === "playground") onNuxtReady(() => { playgroundReady.value = true })
 const layout = isDocsWorkspaceLayout(page.layout) || (page.layout !== "home" && (response.section || isRoot || isStartLink)) ? "docs" : articleLayout
 if (import.meta.client && route.meta.layout !== layout) {
   if (useNuxtApp().isHydrating) onNuxtReady(() => setPageLayout(layout))
@@ -69,7 +67,7 @@ useDocsSeo({
   <!-- The layout's UMain is the page's only main landmark. -->
   <div v-if="workspace" :key="page.path" class="vh-docs-workspace-page">
     <LazyDocsLearn v-if="workspace.layout === 'learn'" :response="response" :data="workspace" />
-    <LazyDocsPlayground v-else :hydrate-when="playgroundReady" :response="response" :data="workspace" />
+    <LazyDocsPlayground v-else hydrate-on-idle :response="response" :data="workspace" />
     <DocsBuiltWith v-if="workspace.layout === 'learn'" class="shrink-0 px-4 py-2" />
   </div>
 
