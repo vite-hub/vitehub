@@ -28,6 +28,10 @@ pnpm vitehub --version
 
 `-v` is equivalent.
 
+## Start from a template
+
+`vitehub init journal --template cms --yes` creates a Nuxt publication. Run `cd journal` and `pnpm dev`, then open `/admin` on the dev server to edit a post in Console. See [Project commands](https://vitehub.dev/docs/cli/project) for other templates and the `--from` option for a downloaded project.
+
 ## Open project help
 
 Run help from the project root. The CLI loads the project config before it prints help, so only run it in a repository whose config you trust.

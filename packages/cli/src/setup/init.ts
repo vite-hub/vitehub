@@ -716,10 +716,11 @@ function planTemplate(args: TemplateInputs, root: string, context: Pick<ViteHubC
     nextSteps: [
       ...(root === resolve(context.rootDir) ? [] : [`cd ${shellQuote(args.dir)}`]),
       ...(args.install ? [] : [`Install the packages: ${install}`]),
-      info.framework === "vite"
+      ...(info.adminPath ? [] : [info.framework === "vite"
         ? "Read README.md for the rest of the setup."
-        : "Read README.md for the rest of the setup, such as database migrations and the owner claim.",
+        : "Read README.md for the rest of the setup, such as database migrations and the owner claim."]),
       `Start the dev server: ${runScript(packageManager, "dev")}`,
+      ...(info.adminPath ? [`Open ${info.adminPath} on the dev server to edit the site.`] : []),
     ],
     packageManager,
     root,

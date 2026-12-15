@@ -24,7 +24,7 @@ for (const template of selectedTemplates) {
       const response = await app.fetch("/")
 
       expect(response.status).toBe(200)
-      expect(await response.text()).toContain(`<title>${template.title}</title>`)
+      expect(await response.text()).toContain(`<title>${template.homeTitle ?? template.title}</title>`)
     })
 
     it("serves the home page assets", async () => {
