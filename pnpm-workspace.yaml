@@ -172,7 +172,7 @@ catalogs:
     is-mcp-ok: 0.2.0
     my-bad: 1.3.1
     readerly: 0.2.1
-    whoacted: https://github.com/words-with-agents/whoacted/releases/download/preview-7c86d52/whoacted-0.1.0.tgz
+    whoacted: 0.1.0
     standard-context: 0.0.4
     valibot: ^1.6.0
     zod: ^4.6.7
@@ -307,6 +307,7 @@ patchedDependencies:
   # https://github.com/nitrojs/nitro/pull/5178.
   nitro@3.0.261103-rc: patches/nitro@3.0.261103-rc.patch
 minimumReleaseAgeExclude:
+  - whoacted@0.1.0
   - whoasks@0.1.0
   - "@ai-sdk/mcp@2.0.103 || 2.0.114"
   - "@cloudflare/workers-types@5.20261123.1"
