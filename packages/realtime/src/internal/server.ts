@@ -36,14 +36,13 @@ import { createRealtimeIdentity, getRealtimePeople } from "../presence.ts"
 import { AwarenessOwnershipConflict, compactRealtimeAwareness, createRealtimeAwarenessOwners } from "../awareness.ts"
 import { isRealtimeDocumentConflict } from "../conflict.ts"
 import {
-  checkRealtimeBody,
   containsRealtimeState,
   createRealtimeYDoc,
   diffRealtimeYDoc,
   keepRealtimeFinalNewline,
+  parseCheckedRealtimeYDoc,
   readRealtimeStatus,
   readRealtimeYDoc,
-  realtimeCodecReadsBack,
   realtimeDocumentLayout,
   realtimeJsonEqual,
   realtimeStatusFingerprint,
@@ -1588,24 +1587,27 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       persistRoom(room)
     }
     try {
+      let checked
       try {
-        await checkRealtimeBody(editor, submitted)
+        checked = await parseCheckedRealtimeYDoc(editor, submitted)
       }
       catch {
         throw new HTTPError({ status: 422, message: invalidDocumentMessage, data: { code: realtimeInvalidDocumentCode } })
       }
-      const written = await readRealtimeYDoc(editor, submitted)
+      const written = { body: await editor.toMarkdown(checked.content), fields: checked.fields }
       const document = { ...written, body: keepRealtimeFinalNewline(written.body, room.guard.finalNewline) }
       const { clean } = room.guard
       if (room.digest !== null && document.body === clean.body && realtimeJsonEqual(document.fields, clean.fields)) {
+        const beforeStatus = Y.encodeStateVector(submitted)
         writeRealtimeStatus(submitted, { digest: room.digest, error: null }, serverOrigin)
-        await onStored?.(room.digest, Y.encodeStateAsUpdate(submitted))
-        Y.applyUpdate(room.document, Y.encodeStateAsUpdate(submitted), serverOrigin)
+        if (onStored) await onStored(room.digest, Y.encodeStateAsUpdate(submitted))
+        const statusDelta = Y.encodeStateAsUpdate(submitted, beforeStatus)
+        if (statusDelta.byteLength > 0) Y.applyUpdate(room.document, statusDelta, serverOrigin)
         finishSave()
         return { ...readRealtimeStatus(room.document), document }
       }
-      const readsBack = await realtimeCodecReadsBack(editor, submitted, written.body)
-      await onSubmitting?.(Y.encodeStateAsUpdate(submitted))
+      const readsBack = await checked.readsBack(written.body)
+      if (onSubmitting) await onSubmitting(Y.encodeStateAsUpdate(submitted))
       let result
       try {
         result = await adapter.save(room.context, document, { editors, ifDigest: room.digest, reason, user })
@@ -1628,7 +1630,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         readOnly: false,
       }
       if (result.stored) {
-        const update = await diffRealtimeYDoc(editor, submitted, result.stored)
+        const update = await diffRealtimeYDoc(editor, submitted, result.stored, written)
         if (update.byteLength > 0) {
           Y.applyUpdate(room.document, update, serverOrigin)
           Y.applyUpdate(submitted, update, serverOrigin)
@@ -1641,9 +1643,11 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         savedAt: new Date(),
         savedBy: user ?? null,
       }
+      const beforeStatus = Y.encodeStateVector(submitted)
       writeRealtimeStatus(submitted, status, serverOrigin)
-      await onStored?.(result.digest, Y.encodeStateAsUpdate(submitted))
-      Y.applyUpdate(room.document, Y.encodeStateAsUpdate(submitted), serverOrigin)
+      if (onStored) await onStored(result.digest, Y.encodeStateAsUpdate(submitted))
+      const statusDelta = Y.encodeStateAsUpdate(submitted, beforeStatus)
+      if (statusDelta.byteLength > 0) Y.applyUpdate(room.document, statusDelta, serverOrigin)
       finishSave()
       return { ...status, document: { ...document, ...result.stored, fields: result.stored?.fields ?? document.fields } }
     }
