@@ -308,18 +308,22 @@ function preferredEncoding(header: string | null, supportsBrotli: boolean, suppo
 
 async function compressPayload(raw: Uint8Array<ArrayBuffer>, encoding: McpCompressionEncoding): Promise<Uint8Array<ArrayBuffer> | undefined> {
   const zlib = nodeZlib()
-  if (encoding === "br") {
-    if (!zlib) return undefined
-    const compressed = zlib.brotliCompressSync(raw, {
-      params: {
-        [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
-        [zlib.constants.BROTLI_PARAM_QUALITY]: brotliQuality,
-      },
+  if (zlib) {
+    return new Promise((resolve, reject) => {
+      const done = (error: Error | null, bytes: Uint8Array<ArrayBuffer>) => {
+        if (error) reject(error)
+        else resolve(bytes)
+      }
+      if (encoding === "gzip") zlib.gzip(raw, done)
+      else zlib.brotliCompress(raw, {
+        params: {
+          [zlib.constants.BROTLI_PARAM_MODE]: zlib.constants.BROTLI_MODE_TEXT,
+          [zlib.constants.BROTLI_PARAM_QUALITY]: brotliQuality,
+        },
+      }, done)
     })
-    return new Uint8Array(compressed)
   }
-  if (zlib) return new Uint8Array(zlib.gzipSync(raw))
-  if (typeof CompressionStream !== "function") return undefined
+  if (encoding !== "gzip" || typeof CompressionStream !== "function") return undefined
   const stream = new Blob([raw]).stream().pipeThrough(new CompressionStream("gzip"))
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
@@ -384,11 +388,10 @@ function literalPattern(part: string): string {
   return encoded === part ? escapeRegExp(part) : `(?:${escapeRegExp(encoded)}|${escapeRegExp(part)})`
 }
 
-/**
- * Matches `uri` against an RFC 6570 template and returns the values of its variables. `{name}` matches one path
- * segment, and `{+name}` also matches `/`. A value may be empty. Other operators match nothing.
- */
-export function matchMcpUriTemplate(template: string, uri: string): Record<string, string> | undefined {
+const uriTemplates = new Map<string, { names: string[], regex: RegExp }>()
+const maxUriTemplates = 512
+
+function compileUriTemplate(template: string) {
   const names: string[] = []
   const pattern = template.split(/(\{[^}]*\})/).map((part) => {
     const variable = /^\{(\+?)([\w.]+)\}$/.exec(part)
@@ -396,7 +399,19 @@ export function matchMcpUriTemplate(template: string, uri: string): Record<strin
     names.push(variable[2]!)
     return variable[1] ? "(.*)" : "([^/?#]*)"
   }).join("")
-  const match = new RegExp(`^${pattern}$`).exec(uri)
+  const compiled = { names, regex: new RegExp(`^${pattern}$`) }
+  if (uriTemplates.size >= maxUriTemplates) uriTemplates.delete(uriTemplates.keys().next().value!)
+  uriTemplates.set(template, compiled)
+  return compiled
+}
+
+/**
+ * Matches `uri` against an RFC 6570 template and returns the values of its variables. `{name}` matches one path
+ * segment, and `{+name}` also matches `/`. A value may be empty. Other operators match nothing.
+ */
+export function matchMcpUriTemplate(template: string, uri: string): Record<string, string> | undefined {
+  const { names, regex } = uriTemplates.get(template) ?? compileUriTemplate(template)
+  const match = regex.exec(uri)
   if (!match) return undefined
   try {
     return Object.fromEntries(names.map((name, index) => [name, decodeURIComponent(match[index + 1]!)]))

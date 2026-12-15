@@ -146,6 +146,19 @@ describe("MCP feedback", () => {
   const name = "report_limitation"
   const report = { feedback_type: "missing_capability", summary: "No bulk lookup", details: "I made one call per item.", tool_name: "lookup", task_completed: true }
 
+  it("shares the feedback validator and the JSON schema listed by MCP", () => {
+    const first = defineMcpFeedbackTool({ handler: () => "first" })
+    const second = defineMcpFeedbackTool({ handler: () => "second" })
+    expect(second.input).toBe(first.input)
+    const { input } = first.input!["~standard"].jsonSchema
+    const schema = input({ target: "draft-2020-12" })
+    expect(input({ target: "draft-2020-12" })).toBe(schema)
+    expect(input({ target: "draft-07" }).$schema).toContain("draft-07")
+    const overrideSchema = vi.fn()
+    input({ target: "draft-2020-12", libraryOptions: { overrideSchema } })
+    expect(overrideSchema).toHaveBeenCalled()
+  })
+
   it("lets the app request feedback at connection time without assuming the tool is visible", async () => {
     const handler = vi.fn()
     const tools = { [name]: defineMcpFeedbackTool({ handler }) }
