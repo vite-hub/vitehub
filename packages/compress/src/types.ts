@@ -24,8 +24,35 @@ export interface CompressorOptions {
   etag?: boolean
 }
 
+/** The selected encoding or the reason the compressor did not encode the response. */
+export type CompressDecision =
+  | Encoding
+  | "identity:threshold"
+  | "identity:type"
+  | "identity:no-transform"
+  | "identity:incompressible"
+  | "identity:negotiated"
+  | "identity:live"
+  | "identity:error"
+  | "identity:host"
+  | "identity:dev"
+  | "identity:off"
+  | "not-modified"
+  | "not-acceptable"
+  | "passthrough"
+
+/** Result of `respondWithDecision`, pairing the final response with its decision and elapsed time. */
+export interface CompressResult {
+  response: Response
+  decision: CompressDecision
+  /** Time to produce the response, excluding delivery of the stream. */
+  durationMs: number
+}
+
 export interface Compressor {
   respond(request: Request, response: Response): Promise<Response>
+  /** Returns the same response as `respond`, with the decision and elapsed time from that call. */
+  respondWithDecision(request: Request, response: Response): Promise<CompressResult>
 }
 
 export interface CompressPolicy {

@@ -57,7 +57,7 @@ export default defineConfig({
 ::tutorial-step{title="Add a route"}
 ## Add a route
 
-Add a route that returns more than 1,024 bytes. Smaller bodies stay as they are, because the default `threshold` is 1,024.
+Add a route that returns more than 1,024 bytes to exceed the default compression threshold.
 
 ```ts [server/api/report.get.ts]
 import { defineEventHandler } from 'vite-hub/server'
@@ -85,7 +85,7 @@ curl -sD - -o /dev/null -H "Accept-Encoding: br" -H 'If-None-Match: W/"<the ETag
 ```
 
 > [!TIP]
-> To see a coding in dev, set `mode: "always"`. In dev, every reply has a `Server-Timing: vitehub-compress` header, and its `desc` value names the decision, such as `identity:dev` when the body stays as it is.
+> To test compression in dev, set `mode: "always"`. Look for `vitehub-compress` in the `Server-Timing` header. Its `desc` value names the [compression decision](/docs/compress/server-api#inspect-a-decision).
 
 ::
 

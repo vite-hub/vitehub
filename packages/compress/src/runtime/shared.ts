@@ -7,9 +7,9 @@
  * Not exported from the package root; does not import `node:*`.
  */
 import type { CodecRegistry } from "../codecs.ts"
-import { createCompressorInternal, type CompressDecision, type InternalCompressor } from "../compressor.ts"
+import { createCompressorInternal } from "../compressor.ts"
 import { DEFAULT_ENCODINGS, DEFAULT_THRESHOLD } from "../defaults.ts"
-import type { CompressPolicy, Encoding } from "../types.ts"
+import type { CompressDecision, CompressPolicy, Compressor, Encoding } from "../types.ts"
 
 /** Minimal Nitro application surface needed to wrap `fetch`. */
 export interface NitroAppLike {
@@ -120,10 +120,10 @@ export function installCompressWithCodecs(
   if (!isFetchHandler(originalFetch)) return
 
   const dev = options.dev === true
-  let compressor: InternalCompressor | undefined
-  let devFallback: InternalCompressor | undefined
+  let compressor: Compressor | undefined
+  let devFallback: Compressor | undefined
 
-  function resolveCompressors(): { compressor: InternalCompressor, devFallback: InternalCompressor | undefined } {
+  function resolveCompressors(): { compressor: Compressor, devFallback: Compressor | undefined } {
     if (!compressor) {
       const registry = typeof codecs === "function" ? codecs() : codecs
       compressor = createCompressorInternal(registry, {
