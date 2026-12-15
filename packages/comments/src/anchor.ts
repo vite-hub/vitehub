@@ -1,3 +1,4 @@
+import { targets } from "./targets.ts"
 import type { ElementAnchor } from "./types.ts"
 
 /** The anchor of a pin that the overlay drops: an element anchor with every hint that `placeAnchor()` uses. */
@@ -6,14 +7,10 @@ export type PinAnchor = ElementAnchor & Required<Pick<ElementAnchor, "label" | "
 /** The attribute that Content's `contentField()` writes on an element that renders a field. */
 export const fieldAttribute = "data-content-field"
 
-const maxDepth = 10
-
-function cssEscape(value: string): string {
-  return typeof CSS !== "undefined" && CSS.escape ? CSS.escape(value) : value.replace(/[^\w-]/g, character => `\\${character}`)
-}
+export { createCommentTargets } from "./targets.ts"
 
 function attributeSelector(name: string, value: string): string {
-  return `[${name}="${value.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")}"]`
+  return `[${name}=${targets.attr(value)}]`
 }
 
 /**
@@ -21,29 +18,7 @@ function attributeSelector(name: string, value: string): string {
  * a Content field. Positional only, so `label` checks that it still finds the same element.
  */
 export function selectorOf(element: Element): string {
-  const parts: string[] = []
-  let current: Element | null = element
-  while (current && current !== document.documentElement && parts.length < maxDepth) {
-    if (current.id) {
-      parts.unshift(`#${cssEscape(current.id)}`)
-      return parts.join(" > ")
-    }
-    const field = current.getAttribute(fieldAttribute)
-    if (field) {
-      parts.unshift(attributeSelector(fieldAttribute, field))
-      return parts.join(" > ")
-    }
-    const tag = current.tagName.toLowerCase()
-    const parent: Element | null = current.parentElement
-    if (!parent) {
-      parts.unshift(tag)
-      break
-    }
-    const sameTag = [...parent.children].filter(child => child.tagName === current!.tagName)
-    parts.unshift(sameTag.length > 1 ? `${tag}:nth-of-type(${sameTag.indexOf(current) + 1})` : tag)
-    current = parent
-  }
-  return parts.join(" > ")
+  return targets.pathOf(element, undefined, fieldAttribute)
 }
 
 /** Tag and the first 40 characters of the element text. */
@@ -83,15 +58,6 @@ export function createAnchor(element: Element, clientX: number, clientY: number)
   }
 }
 
-function query(selector: string): Element | undefined {
-  try {
-    return document.querySelector(selector) ?? undefined
-  }
-  catch {
-    return undefined
-  }
-}
-
 function sameLabel(element: Element, label: string): boolean {
   return labelOf(element) === label
 }
@@ -122,17 +88,15 @@ export type PlacedAnchor =
  * then any element of that tag with the same label, then the page point. An anchor without a label trusts the path.
  */
 export function placeAnchor(anchor: ElementAnchor): PlacedAnchor {
-  let element: Element | undefined
-  if (anchor.field) {
-    element = query(attributeSelector(fieldAttribute, anchor.field))
-    const byPath = query(anchor.selector)
+  let element: Element | null | undefined
+  const scoped = targets.scoped(anchor.selector)
+  const byPath = targets.query(anchor.selector)
+  if (anchor.field && !scoped) {
+    element = targets.query(attributeSelector(fieldAttribute, anchor.field))
     if (element && byPath && fieldElementOf(byPath)?.getAttribute(fieldAttribute) === anchor.field) element = byPath
   }
-  if (!element) {
-    const byPath = query(anchor.selector)
-    if (byPath && (anchor.label === undefined || sameLabel(byPath, anchor.label))) element = byPath
-  }
-  if (anchor.label !== undefined) element ??= findByLabel(anchor.label)
+  if (!element && byPath && (anchor.label === undefined || sameLabel(byPath, anchor.label))) element = byPath
+  if (!scoped && anchor.label !== undefined) element ??= findByLabel(anchor.label)
   if (element) {
     const box = element.getBoundingClientRect()
     if (!box.width && !box.height) return { state: "hidden", element }

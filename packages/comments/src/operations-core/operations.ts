@@ -64,7 +64,7 @@ const anchor = v.union([
     v.check(area => area.x + area.width <= 1_000 && area.y + area.height <= 1_000, "An area must stay inside the element box: x + width and y + height are at most 1000."),
   ),
   v.pipe(
-    v.strictObject({ height: v.optional(v.pipe(v.number(), v.minValue(1), v.maxValue(1_000))), kind: v.literal("image"), selector, width: v.optional(v.pipe(v.number(), v.minValue(1), v.maxValue(1_000))), x: thousandths, y: thousandths }),
+    v.strictObject({ height: v.optional(v.pipe(v.number(), v.minValue(1), v.maxValue(1_000))), imageKey: v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(64))), kind: v.literal("image"), selector, width: v.optional(v.pipe(v.number(), v.minValue(1), v.maxValue(1_000))), x: thousandths, y: thousandths }),
     v.check(area => (area.width === undefined) === (area.height === undefined), "An image area needs width and height together."),
     v.check(area => area.x + (area.width ?? 0) <= 1_000 && area.y + (area.height ?? 0) <= 1_000, "An image area must stay inside the element box."),
   ),
