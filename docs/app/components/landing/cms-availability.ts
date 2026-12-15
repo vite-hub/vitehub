@@ -1,4 +1,10 @@
-export function cmsAvailability(version: string, dev: boolean) {
-  if (version !== "0.13.0") return "released";
+import vitehub from "vite-hub/package.json" with { type: "json" };
+
+const verifiedCmsCliAndRuntimeVersion: string | null = null;
+
+export function cmsAvailability(dev: boolean, version = vitehub.version, verified: string | null = verifiedCmsCliAndRuntimeVersion) {
+  if (version === verified) return "released";
   return dev ? "checkout" : "preview";
 }
+
+export const cmsCli = `npx create-vitehub@${vitehub.version} journal`;

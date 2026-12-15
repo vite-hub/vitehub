@@ -22,11 +22,14 @@ const homeMarkdown = readFileSync(resolve(import.meta.dirname, "../content/index
 const landingComponent = (name: string) => readFileSync(resolve(import.meta.dirname, "../app/components/landing", name), "utf8");
 
 describe("landing page", () => {
-  it("only offers the unreleased CMS download in local development", () => {
-    expect(cmsAvailability("0.13.0", false)).toBe("preview");
-    expect(cmsAvailability("0.13.0", true)).toBe("checkout");
-    expect(cmsAvailability("1.0.0", false)).toBe("released");
-    expect(cmsAvailability("1.0.0", true)).toBe("released");
+  it("only publishes the CMS download for a verified CLI and runtime", () => {
+    expect(cmsAvailability(false, "0.13.0")).toBe("preview");
+    expect(cmsAvailability(true, "0.13.0")).toBe("checkout");
+    expect(cmsAvailability(false, "1.0.0", null)).toBe("preview");
+    expect(cmsAvailability(false, "1.0.0-rc.1", "1.0.0")).toBe("preview");
+    expect(cmsAvailability(false, "1.0.1", "1.0.0")).toBe("preview");
+    expect(cmsAvailability(false, "1.0.0", "1.0.0")).toBe("released");
+    expect(cmsAvailability(true, "1.0.0", "1.0.0")).toBe("released");
   });
 
   it("offers the agent prompt first, then the package commands", () => {

@@ -2,8 +2,7 @@
 import { AvatarStack, CopyButton } from "@vite-hub/ui";
 import { Markdown } from "@comark/vue";
 import { useDocumentVisibility, useElementVisibility, useIntervalFn, useMounted, usePreferredReducedMotion } from "@vueuse/core";
-
-import type { cmsAvailability } from "./cms-availability";
+import { type cmsAvailability, cmsCli } from "./cms-availability";
 
 const MarkdownEditor = defineAsyncComponent(() => import("@vite-hub/ui/markdown-editor").then(module => module.MarkdownEditor));
 
@@ -56,7 +55,7 @@ watch(draft, () => {
 }, { deep: true });
 
 const commands = props.availability === "checkout" ? "node packages/create-vitehub/src/index.ts journal --from cms.zip --yes" : [
-  "npx create-vitehub journal --from cms.zip --yes",
+  `${cmsCli} --from cms.zip --yes`,
   "cd journal",
   "pnpm install",
   "pnpm dev",

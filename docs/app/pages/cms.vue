@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { CopyButton } from "@vite-hub/ui";
-import { version } from "vite-hub/package.json";
-import { cmsAvailability } from "../components/landing/cms-availability";
+import { cmsAvailability, cmsCli } from "../components/landing/cms-availability";
 
 definePageMeta({ header: false });
 
@@ -9,8 +8,8 @@ const title = "ViteHub CMS for Vite and Nuxt";
 const description = "Try editing a post in ViteHub CMS. Preview a draft and publish it without rebuilding your site.";
 useSeoMeta({ title, description, ogTitle: title, ogDescription: description, ogImage: "https://vitehub.dev/images/cms/coast.webp" });
 
-const availability = cmsAvailability(version, import.meta.dev);
-const command = "npx create-vitehub journal --template cms --yes";
+const availability = cmsAvailability(import.meta.dev);
+const command = `${cmsCli} --template cms --yes`;
 const sail = { background: "bay", foreground: "boat", src: "/images/cms/sail.webp", alt: "A red sail in a breaking wave" };
 const terns = { background: "bluffs", foreground: "flock", src: "/images/cms/terns.webp", alt: "Terns above the cliffs" };
 const coast = { background: "horizon", foreground: "cliffs", src: "/images/cms/coast.webp", alt: "A lighthouse at sunset" };

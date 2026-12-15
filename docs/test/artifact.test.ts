@@ -1,8 +1,7 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestHarness } from "wrangler";
-import { version } from "vite-hub/package.json";
 
 import { docsUi } from "../../packages/docs/src/theme";
 import { cmsAvailability } from "../app/components/landing/cms-availability";
@@ -181,10 +180,13 @@ describe("Cloudflare docs artifact", () => {
     const html = await response.text();
     expect(html).toContain("walkthrough.mp4");
     expect(html).not.toContain("Local checkout preview");
-    if (cmsAvailability(version, false) === "preview") {
+    const archive = resolve(docsRoot, ".output/public/examples/cms.zip");
+    if (cmsAvailability(false) === "preview") {
+      expect(existsSync(archive)).toBe(false);
       expect(html).toContain("Watch the walkthrough");
       expect(html).not.toMatch(/Download cms.zip|--from cms.zip|--template cms|pnpm vitehub editor/);
     } else {
+      expect(existsSync(archive)).toBe(true);
       expect(html).toContain("Download cms.zip");
       expect(html).toContain("--from cms.zip");
     }
