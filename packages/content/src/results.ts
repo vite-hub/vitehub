@@ -12,7 +12,7 @@ import type { ContentSourceHead } from "./source-heads.ts"
 import type { ContentPreviewLinks } from "./ref-routes.ts"
 
 /** Request limit for one document save or a batch of reviewed publish digests, including the RPC envelope. */
-export const contentWriteRequestBytes = 1024 * 1024 + 64 * 1024
+export const contentWriteRequestBytes: number = 1024 * 1024 + 64 * 1024
 
 /** The results of the Content operations. */
 export interface ContentDevCollection {

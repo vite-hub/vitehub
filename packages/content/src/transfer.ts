@@ -14,7 +14,7 @@ import { contentWriteRequestBytes } from "./results.ts"
 
 import type { CliOperationCall } from "@vite-hub/internal/operations"
 import type { ContentCliFailure, ContentDevCall } from "./cli.ts"
-import type { ContentDevSchemaResult } from "./results.ts"
+import type { ContentDevPublishResult, ContentDevSchemaResult } from "./results.ts"
 
 const name = v.pipe(v.string(), v.nonEmpty())
 const snapshot = v.strictObject({
@@ -33,6 +33,14 @@ const archive = v.strictObject({ payload, sha256: name })
 type Document = v.InferOutput<typeof snapshot>["documents"][number]
 type File = v.InferOutput<typeof blobFile>
 type Location = Pick<File, "store" | "pathname">
+
+interface TransferResult {
+  action: "Exported" | "Checked" | "Proposed" | "Loaded"
+  documents: number
+  files: number
+  revision?: string | null
+  pullRequest?: ContentDevPublishResult["pullRequest"]
+}
 
 function invalid(message: string): never {
   throw new ViteHubError("CONTENT_INVALID", message)
@@ -103,7 +111,7 @@ async function readSnapshot(target: CliOperationCall) {
   return result.output
 }
 
-export async function transfer(action: "export" | "load", file: string, media: string[], yes: boolean, target: CliOperationCall, call: ContentDevCall) {
+export async function transfer(action: "export" | "load", file: string, media: string[], yes: boolean, target: CliOperationCall, call: ContentDevCall): Promise<TransferResult> {
   const source = action === "load" ? await readArchive(file) : undefined
   const content = source?.content ?? await readSnapshot(target)
   const schemas = new Map<string, ContentDevSchemaResult>()
