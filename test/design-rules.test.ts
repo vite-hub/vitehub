@@ -62,7 +62,9 @@ const motionExempt = [
   "packages/ui/src/motion.ts",
 ]
 
-const ownMotionFigures: Array<{ path: string, reason: string }> = []
+const ownMotionFigures: Array<{ path: string, reason: string }> = [
+  { path: "docs/app/components/landing/CmsScene.vue", reason: "The CMS illustrations use scroll progress to move the foreground and background at different speeds." },
+]
 
 const motionProperty = /^(?:transform|translate|scale|rotate|all|(?:min-|max-)?(?:width|height)|inset|top|right|bottom|left|margin(?:-\w+)?|clip-path|grid-template-(?:rows|columns)|flex-basis)$/
 const motionDeclaration = /(?:^|[\s;{])(?:transform|translate|scale|rotate|(?:min-|max-)?(?:width|height)|inset|top|right|bottom|left|margin(?:-\w+)?|clip-path)\s*:/
