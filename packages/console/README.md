@@ -14,6 +14,8 @@ Run the candidate image against the existing SQLite volume with a read-only moun
 docker run --rm --mount "type=volume,source=$VOLUME,target=/data,readonly" "$IMAGE" node upgrade-check.mjs
 ```
 
+If the Console service already sets `VITEHUB_DATABASE_ALLOW_DATA_LOSS`, add `--env "VITEHUB_DATABASE_ALLOW_DATA_LOSS=$APPROVED"` before `"$IMAGE"`. Set `APPROVED` to the exact value the service uses at startup. The Compose upgrade script passes the service's setting to both checks automatically. Approved migrations still appear in `destructive` and count toward reconnections.
+
 The command prints one JSON object. Exit code 0 means the SQLite history matches the candidate and startup permits every pending migration. Review `pending`, the migrations that remove data in `destructive`, and the counts in `reconnect.apps` and `reconnect.mcp`. Those app links and MCP connections must be set up again after the upgrade. A migration can remove data even when the check passes.
 
 Exit code 1 means stop. `blocked` lists migrations that would remove data without the Console's approval. An `error` means the file is missing, unreadable, corrupt or has an incompatible migration history. Check the volume and the image digest. If SQLite needs to recover a journal, stop writes and check a consistent backup. Run the check again with writes stopped before you replace the container. Always back up the volume separately.

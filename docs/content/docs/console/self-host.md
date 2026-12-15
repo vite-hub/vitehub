@@ -244,6 +244,8 @@ IMAGE='ghcr.io/vite-hub/console@sha256:<digest>'
 docker run --rm --mount "type=volume,source=$VOLUME,target=/data,readonly" "$IMAGE" node upgrade-check.mjs
 ```
 
+If the Console service already sets `VITEHUB_DATABASE_ALLOW_DATA_LOSS`, add `--env "VITEHUB_DATABASE_ALLOW_DATA_LOSS=$APPROVED"` before `"$IMAGE"`. Set `APPROVED` to the exact value the service uses at startup. The Compose upgrade script passes the service's setting to both checks automatically. Approved migrations still appear in `destructive` and count toward reconnections.
+
 Check `pending` and `destructive`. A migration can remove data even when startup permits it. The counts in `reconnect.apps` and `reconnect.mcp` tell you how many app links and MCP connections to set up again. Stop if the command fails. Review `blocked` for unapproved changes or `error` for a problem with the SQLite file or migration history.
 
 ### Upgrade with Compose

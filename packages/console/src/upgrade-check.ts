@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url"
 import { matchLedger, toLedgerRow } from "../../database/src/internal/migration-ledger.ts"
 import { withoutNewTableDataLoss } from "../../database/src/internal/migration-sql.ts"
 import { sqliteMigrationsTable } from "../../database/src/internal/sqlite-ledger.ts"
+import { allowsDataLoss, resolveDataLossApproval, scopeDataLossApproval } from "../../database/src/runtime/migrate-on-start.ts"
 import { selfHostedDatabase } from "./self-hosted-database.ts"
 
 import type { StartMigration } from "../../database/src/runtime/migrate-on-start.ts"
@@ -30,7 +31,8 @@ function check(migrations: StartMigration[]) {
   const changes = withoutNewTableDataLoss(migrations.slice(rows.length))
   const pending = changes.map(change => change.name)
   const destructive = changes.filter(change => change.dataLoss.length).map(change => change.name)
-  const blocked = destructive.filter(name => !migrateOnStart.allowDataLoss.includes(name))
+  const approval = scopeDataLossApproval(resolveDataLossApproval(migrateOnStart.allowDataLoss), [["default", { migrations }]])
+  const blocked = destructive.filter(name => !allowsDataLoss(approval, "default", name))
   const reconnect = {
     apps: destructive.includes("20261111144000_sign_project_calls") ? db.prepare("SELECT count(*) AS total FROM console_projects").get()!.total : 0,
     mcp: destructive.includes("20261212180000_mcp_client_per_user") ? db.prepare("SELECT count(*) AS total FROM console_mcp_connections").get()!.total : 0,

@@ -62,8 +62,9 @@ function start({ image, id, commit }, volume) {
   console.log(`Healthy at ${commit}. Keep this pin in your Compose .env file before the next start:\nVITEHUB_CONSOLE_IMAGE=${image}`)
 }
 
-function check({ image, commit }, volume) {
-  const result = spawnSync("docker", ["run", "--rm", "--network", "none", "--read-only", "-v", `${volume}:/data:ro`, image, "node", "upgrade-check.mjs"], { encoding: "utf8" })
+function check({ image, commit }, volume, approval) {
+  const env = approval ? ["--env", `VITEHUB_DATABASE_ALLOW_DATA_LOSS=${approval}`] : []
+  const result = spawnSync("docker", ["run", "--rm", "--network", "none", "--read-only", "-v", `${volume}:/data:ro`, ...env, image, "node", "upgrade-check.mjs"], { encoding: "utf8" })
   const report = result.stdout && JSON.parse(result.stdout)
   if (report) console.log(JSON.stringify(report))
   if (result.status !== 0 || !report?.ok || report.commit !== commit) throw new Error("The Console upgrade check failed.")
@@ -106,14 +107,14 @@ function run() {
     archive("check", verify)
     return restore()
   }
-  check(next, volume)
+  check(next, volume, environment.VITEHUB_DATABASE_ALLOW_DATA_LOSS)
   mkdirSync(backup, { mode: 0o700 })
   console.log(`Backing up ${volume} to ${backup}. Previous image: ${previous.image}`)
   try {
     docker(["stop", current.Id])
     stopped()
     archive("save", "tar -cf data.tar -C /data . && tar -df data.tar -C /data && sha256sum data.tar > data.sha256")
-    check(next, volume)
+    check(next, volume, environment.VITEHUB_DATABASE_ALLOW_DATA_LOSS)
   }
   catch (error) {
     docker(["start", current.Id])

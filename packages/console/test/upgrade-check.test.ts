@@ -31,11 +31,11 @@ function fixture(before?: string) {
   return data
 }
 
-function check(data: string, status: number) {
+function check(data: string, status: number, approval?: string) {
   const file = resolve(data, "database/sqlite.db")
   const snapshot = () => existsSync(file) && createHash("sha256").update(readFileSync(file)).digest("hex")
   const before = snapshot()
-  const run = spawnSync(process.execPath, [command], { encoding: "utf8", env: { VITEHUB_DATA_DIR: data, VITEHUB_BUILD_COMMIT: "candidate" } })
+  const run = spawnSync(process.execPath, [command], { encoding: "utf8", env: { VITEHUB_DATA_DIR: data, VITEHUB_BUILD_COMMIT: "candidate", VITEHUB_DATABASE_ALLOW_DATA_LOSS: approval } })
   expect(run.status, run.stderr).toBe(status)
   expect(snapshot()).toBe(before)
   expect(run.stdout).not.toContain("private-value")
@@ -58,7 +58,12 @@ it("reports app links that need to be replaced and refuses unapproved data loss"
   const data = fixture(signing)
   using db = new DatabaseSync(resolve(data, "database/sqlite.db"))
   db.exec("PRAGMA foreign_keys=OFF; INSERT INTO console_projects VALUES ('p', 't', 'https://example.com', NULL, 'private-value', 'h', 'u', 0)")
-  expect(check(data, 1)).toMatchObject({ blocked: [signing], reconnect: { apps: 1, mcp: 0 } })
+  const effects = { destructive: expect.arrayContaining([signing]), reconnect: { apps: 1, mcp: 0 } }
+  expect(check(data, 1)).toMatchObject({ ...effects, blocked: [signing] })
+  expect(check(data, 1, `other:${signing}`)).toMatchObject({ ...effects, blocked: [signing] })
+  for (const approval of [signing, `another, default:${signing}`, "1"]) {
+    expect(check(data, 0, approval)).toMatchObject({ ...effects, blocked: [] })
+  }
 })
 
 it("leaves a current database and its per-user connections alone", () => {
