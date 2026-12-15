@@ -1,0 +1,8 @@
+{
+  "settings.json": "{\"title\":\"Field Notes\",\"description\":\"A journal of crossings, islands and life at the edge of the sea.\"}\n",
+  "home.md": "---\ntitle: Notes from the coast\n---\n",
+  "pages/about.md": "---\ntitle: About\n---\nField Notes is a journal kept at sea. We write about the islands we visit, the birds we spot and the people who make their homes along the coast.\n\nYou can [follow the journal by RSS](/rss.xml).\n",
+  "posts/crossing.md": "---\ntitle: The crossing\ndate: \"2026-06-18\"\ncover: /images/cms/sail.webp\nalt: A red sail in a breaking wave\n---\nThe wind had fallen overnight. By noon, the last strip of land had slipped out of sight.\n",
+  "posts/islands.md": "---\ntitle: Bird islands\ndate: \"2026-06-12\"\ncover: /images/cms/terns.webp\nalt: Terns above the cliffs\n---\nThe cliffs rise straight out of the sea. From the boat, we counted six nests on one ledge.\n",
+  "posts/keeper.md": "---\ntitle: The last keeper\ndate: \"2026-06-03\"\ncover: /images/cms/coast.webp\nalt: A lighthouse at sunset\n---\nThe keeper left in March. Her logbook still lies open on the windowsill, a pencil tucked into its spine.\n"
+}

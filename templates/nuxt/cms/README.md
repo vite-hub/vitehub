@@ -1,0 +1,40 @@
+# Field Notes
+
+Start a Nuxt publication with an editor on the same development server.
+
+```sh
+pnpm create vitehub@latest my-journal --template cms --yes
+cd my-journal
+pnpm dev
+```
+
+Open the URL printed by Nuxt. Follow **Open Console** or visit `/admin`. Open **Posts**, edit **The crossing**, compare **Draft** with **Published**, then publish. Reload the public article at `/posts/crossing`. A draft stays private until you publish.
+
+Keep the unsigned dev server on your machine. Set a [Console signing key](https://vitehub.dev/docs/console/signed-requests) before sharing it through a proxy or tunnel.
+
+## Make it yours
+
+- Change the title and description in **Settings**. Edit the home page there too. Published pages appear in the navigation.
+- Select an **Image** in a post and add **Alt** text. The uploaded image replaces the static **Cover** when you publish. The public cover route serves only JPEG, PNG, WebP and AVIF images on published posts. The rest of the Blob store stays private.
+- Set search and social metadata in the SEO fields. ViteHub generates `/sitemap.xml`, `/robots.txt` and `/rss.xml`.
+- Edit the collections in `server/content.ts`. The first run uses `server/seed.json`. To start empty, remove the `seed` option and import before starting the server. After that, edit or delete the examples in Console and publish. Restarting keeps your changes.
+- Use `pnpm vitehub content list posts` to inspect drafts, or add `--ref published` for the public list.
+
+## Read from Vite
+
+The optional `reader` folder is a separate Vite client. It reads `/api/content/list` and links to the posts. Run it in another terminal while the CMS is running.
+
+```sh
+cd reader
+CMS_URL=http://localhost:3000 pnpm dlx vite
+```
+
+Use the origin printed by Nuxt. For production, proxy the same public path on the reader's host. Removing the reader folder does not affect the CMS.
+
+## Deploy
+
+Keep the SQLite file and Blob directory together on a persistent disk for one Node server. Run `pnpm build`, then `node .output/server/index.mjs`, or build the Dockerfile and mount a volume at `/app/.vitehub/data`. Set `VITEHUB_PUBLIC_URL` to the public origin and `VITEHUB_SECRET` to a persistent secret on the host.
+
+On Cloudflare, provision D1 and R2. On Vercel, configure a [hosted database](https://vitehub.dev/docs/database/hosts) and private Vercel Blob. Apply the included migrations before serving traffic. See [CMS hosts](https://vitehub.dev/docs/cms/hosts) for provisioning and [link the deployed app](https://vitehub.dev/docs/console/get-started#link-a-deployed-app) for signed editorial access. The local editor is only available in development.
+
+Each deployment uses its own storage. Deploying the code alone starts the examples in an empty store. It does not copy local edits or uploads.

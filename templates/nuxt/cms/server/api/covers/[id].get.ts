@@ -1,0 +1,13 @@
+import { blob } from "vite-hub/blob"
+import { defineEventHandler, getRouterParam, HTTPError } from "vite-hub/server"
+import content, { coverTypes } from "../../content"
+
+export default defineEventHandler(async (event) => {
+  const id = getRouterParam(event, "id", { decode: true })!
+  const post = await content.collection("posts").get(id, { ref: "published" })
+  const image = post?.data.image
+  if (!image || /^_?vitehub\//i.test(image.pathname)) throw new HTTPError({ status: 404 })
+  const response = await blob.serve(event.req, encodeURIComponent(image.pathname))
+  if (response.ok && !coverTypes.includes(response.headers.get("content-type") ?? "")) throw new HTTPError({ status: 404 })
+  return response
+})
