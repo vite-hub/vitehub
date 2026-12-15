@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import sqliteFullTextSearch from "comark-content/plugins/sqlite-full-text-search"
 
-import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
+import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import { defineCollectionHandler } from "@vite-hub/source/server"
 
@@ -329,7 +329,7 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect(handler).not.toHaveBeenCalled()
   })
 
-  it("renders a preview frame form with its document in place of the draft, and stores nothing", async () => {
+  it("renders the preview form without saving when Nitro captures fetch before the plugin runs", async () => {
     const { content, posts } = await setup()
     const app = new H3()
       .get("/blog/hello", async event => ({
@@ -343,9 +343,10 @@ describe("content preview", { timeout: 30_000 }, () => {
         stored: (await posts.get("hello", { ref: "draft" }))?.data.title,
       }))
     const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
+    const captured = nitroApp.fetch
     defineContentPreviewPlugin(content)(nitroApp)
     const { token } = await content.preview.sign({ collection: "posts", id: "hello", maxAge: 120 })
-    const frame = (form: unknown, headers: Record<string, string> = { "sec-fetch-site": "same-origin", origin: "https://site.test" }) => nitroApp.fetch(new Request(`https://site.test/blog/hello?${contentPreviewFrameParameter}`, {
+    const frame = (form: unknown, headers: Record<string, string> = { "sec-fetch-site": "same-origin", origin: "https://site.test" }) => captured(new Request(`https://site.test/blog/hello?${contentPreviewFrameParameter}`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
       body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify(form) }),
