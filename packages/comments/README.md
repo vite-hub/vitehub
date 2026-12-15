@@ -231,6 +231,10 @@ document.addEventListener("click", (event) => {
 
 The selector uses the first of these that names exactly one element: `data-comment-id`, `id`, `data-testid`. Else it is a short path such as `#plans > div > p:nth-of-type(2)`. Ids that a framework makes up, such as React's `:r1:`, `radix-…`, `headlessui-…`, or Vue's `v-1`, and ids that are mostly digits or hashes, are skipped. Add `data-comment-id` to an element that must keep its comments when the markup changes.
 
+For a carousel or a before/after comparison, give each view its own `data-comment-id`. The ID scopes comments on children too, even if a button has the same ID in every view. An image without its own `data-comment-id` gets an `imageKey` derived from its `src`, `srcset` and `alt` attributes. Changing the image detaches the pin until the original returns. Old anchors without a key still work by selector.
+
+Scripts embedded in a frame can use `createCommentTargets()` from `@vite-hub/comments/anchor` to capture a structural path with `pathOf(element)` and a key with `imageKey(element)`. Call `matchesImage(element, key)` before placing a mark. The factory has no imports so it can also run inside a standalone script.
+
 `resolveAnchor()` never guesses. A selector that names more than one element is ambiguous, so the anchor is detached. A text anchor tries every match and takes the one that holds the quote. A quote that occurs more than once needs enough text around it to match, else the anchor is detached. A resolved anchor has `clipped: true` when a scroll container or an `overflow: hidden` ancestor cuts the spot off. Hide the pin then.
 
 Offsets are in thousandths of the element box: `500` is the middle. A pin follows its element when the window resizes.

@@ -178,8 +178,35 @@
     width: 1px;
   }
 
+  [data-slot="filter-search-recovery"] {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  [data-slot="filter-search-recovery"] button {
+    background: transparent;
+    border: 0;
+    color: var(--vh-text);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.875rem;
+    min-height: 1.5rem;
+    padding: 0;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  @media (pointer: coarse) {
+    [data-slot="filter-search-recovery"] button {
+      min-height: 2.75rem;
+    }
+  }
+
   [data-slot="filter-search-error"] {
-    color: var(--vh-error);
+    color: var(--vh-text-error, var(--vh-error));
+    overflow-wrap: anywhere;
     font-size: 0.75rem;
     line-height: 1rem;
     margin: 0;

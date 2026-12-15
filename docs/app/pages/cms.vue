@@ -1,0 +1,147 @@
+<script setup lang="ts">
+import { CopyButton } from "@vite-hub/ui";
+
+definePageMeta({ header: false });
+
+const title = "ViteHub CMS for Vite and Nuxt";
+const description = "Try editing a post in ViteHub CMS. Preview a draft and publish it without rebuilding your site.";
+useSeoMeta({ title, description, ogTitle: title, ogDescription: description, ogImage: "https://vitehub.dev/images/cms/coast.webp" });
+
+const command = "npx create-vitehub --features content";
+const sail = { background: "bay", foreground: "boat", src: "/images/cms/sail.webp", alt: "A red sail in a breaking wave" };
+const terns = { background: "bluffs", foreground: "flock", src: "/images/cms/terns.webp", alt: "Terns above the cliffs" };
+const coast = { background: "horizon", foreground: "cliffs", src: "/images/cms/coast.webp", alt: "A lighthouse at sunset" };
+const covers = [sail, terns, coast];
+const hosts = [
+  { name: "Cloudflare", icon: "i-simple-icons-cloudflare" },
+  { name: "Vercel", icon: "i-simple-icons-vercel" },
+  { name: "Docker", icon: "i-simple-icons-docker" },
+  { name: "Node.js", icon: "i-simple-icons-nodedotjs" },
+];
+const problems = [
+  { scene: "ticket", title: "A ticket for every edit", text: "The store closes early, but only a developer can change the hours." },
+  { scene: "preview", title: "Previews you can't trust", text: "Headlines fit in the editor, then cover the image on your site." },
+  { scene: "feedback", title: "Feedback in three places", text: "Comments land in chat, email and docs instead of on the page." },
+  { scene: "delay", title: "A queue to go live", text: "Even a typo fix waits for the whole site to rebuild." },
+];
+</script>
+
+<template>
+  <div class="relative isolate bg-default text-highlighted">
+    <header class="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-4 sm:px-10 sm:py-7">
+      <NuxtLink to="/" class="flex items-center gap-1.5 font-semibold sm:text-lg tracking-tight">
+        <img src="/vitehub-mark.svg" width="23" height="21" alt="" class="dark:invert" />
+        ViteHub <span class="font-normal text-muted">CMS</span>
+      </NuxtLink>
+      <nav class="flex items-center gap-3 text-sm font-medium sm:gap-5">
+        <NuxtLink to="/docs/cms" class="hover:underline max-[360px]:hidden">Docs</NuxtLink>
+        <NuxtLink to="/docs/cms/hosts" class="hover:underline">Hosting</NuxtLink>
+      </nav>
+    </header>
+    <div class="mx-auto px-4 pt-8 text-center sm:pt-12 lg:pt-16 lg:pb-20">
+      <h1 class="headline text-balance">
+        Edit a post. See it live.
+      </h1>
+      <p class="mx-auto mt-4 max-w-xl text-sm text-balance sm:text-base">
+        A free, open-source CMS for <span class="whitespace-nowrap"><UIcon name="i-simple-icons-vite" /> Vite</span>
+        and <span class="whitespace-nowrap"><UIcon name="i-simple-icons-nuxt" /> Nuxt</span>.
+        Run it on your own host and publish without rebuilding your site.
+      </p>
+      <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
+        <div class="flex min-h-12 min-w-0 items-center gap-3 rounded-lg border border-accented bg-default py-2 pr-2 pl-4">
+          <code class="min-w-0 text-left text-xs sm:text-base">{{ command }}</code>
+          <CopyButton :value="command" aria-label="Copy setup command" />
+        </div>
+        <UButton size="xl" class="min-h-12 px-5 text-base" to="/docs/content/get-started" trailing-icon="i-lucide-arrow-up-right">Create a CMS</UButton>
+      </div>
+    </div>
+
+    <LandingCmsScene :scene="coast" hero class="coast relative -z-10 aspect-video w-full dark:invert dark:hue-rotate-180 lg:absolute lg:top-0" />
+    <LandingCmsDemo :covers="covers">
+      <NuxtLink to="/docs/cms/hosts" class="group relative mx-auto block max-w-2xl px-3 text-center" aria-label="Explore CMS hosting options">
+        <svg viewBox="0 0 400 48" class="w-full text-muted" stroke="currentColor" fill="none" aria-hidden="true">
+          <path d="M200 0 C200 26 50 12 50 46 M200 0 C200 26 150 12 150 46 M200 0 C200 26 250 12 250 46 M200 0 C200 26 350 12 350 46" stroke-width=".65" />
+        </svg>
+        <span class="grid grid-cols-4">
+          <span v-for="host in hosts" :key="host.name" class="flex flex-col items-center gap-1.5 text-xs font-medium sm:text-sm">
+            <UIcon :name="host.icon" class="size-6" />{{ host.name }}
+          </span>
+        </span>
+      </NuxtLink>
+
+      <section class="mx-auto my-24 max-w-6xl px-6 sm:my-32">
+        <h2 class="mx-auto max-w-4xl text-center font-serif text-4xl text-balance tracking-tight sm:text-6xl">
+          Why does a small edit need a developer?
+        </h2>
+        <p class="mx-auto mt-5 max-w-xl text-center text-lg text-balance">
+          When the words live in code, even a one-line change can take a writer, a reviewer and a release.
+        </p>
+        <div class="mt-14 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
+          <div v-for="problem in problems" :key="problem.title">
+            <LandingCmsProblemArt :scene="problem.scene" />
+            <h3 class="font-medium">{{ problem.title }}</h3>
+            <p class="mt-2 text-pretty text-muted">{{ problem.text }}</p>
+          </div>
+        </div>
+      </section>
+    </LandingCmsDemo>
+    <section class="mx-auto max-w-4xl px-6 pb-20">
+      <h2 class="mb-6 font-serif text-4xl tracking-tight">Before you publish</h2>
+      <details class="border-t border-default py-4">
+        <summary class="cursor-pointer font-medium">Can two people edit at once?</summary>
+        <p class="mt-3 max-w-prose">Yes, with <NuxtLink to="/docs/content/editing-together#live-editing" class="underline">Realtime on Node or Cloudflare</NuxtLink>. The demo simulates two writers. Your changes stay in this tab.</p>
+      </details>
+      <details class="border-t border-default py-4">
+        <summary class="cursor-pointer font-medium">Where do my drafts live?</summary>
+        <p class="mt-3 max-w-prose">Locally, ViteHub uses files and SQLite. On your host, the default store uses <NuxtLink class="underline" to="/docs/cms/hosts">Blob and Database</NuxtLink> for drafts, revisions and scheduled posts.</p>
+      </details>
+      <details class="border-t border-default py-4">
+        <summary class="cursor-pointer font-medium">Can I keep my Markdown in GitHub?</summary>
+        <p class="mt-3 max-w-prose">Yes. The GitHub store commits drafts to a separate branch. Publish directly to main or <NuxtLink class="underline" to="/docs/cms/configure#pull-request-mode">open a pull request</NuxtLink> for review. Scheduled posts need the default store.</p>
+      </details>
+      <details class="border-y border-default py-4">
+        <summary class="cursor-pointer font-medium">Who can publish?</summary>
+        <p class="mt-3 max-w-prose">You set the <NuxtLink class="underline" to="/docs/cms/access">editor roles</NuxtLink> in your app. Until you grant access, the hosted Console shows no collections.</p>
+      </details>
+      <NuxtLink to="/docs/cms" class="mt-6 inline-flex items-center gap-1 text-sm font-medium hover:underline">
+        Read the CMS docs <UIcon name="i-lucide-arrow-right" />
+      </NuxtLink>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.headline {
+  font: 500 clamp(2.5rem, 10vw, 4rem)/1.04 Georgia, serif;
+  letter-spacing: -0.055em;
+}
+
+.headline + p .iconify {
+  vertical-align: -0.125em;
+}
+
+.coast {
+  margin-block: -16% -9%;
+  mask-image: linear-gradient(transparent, currentColor 32% 80%, transparent);
+}
+
+@media (min-width: 40rem) {
+  .headline {
+    font-size: clamp(3rem, 5.4vw, 5.5rem);
+  }
+}
+
+@media (min-width: 64rem) {
+  .coast :deep(img) {
+    width: 106%;
+    max-width: none;
+    margin-inline: -3%;
+  }
+
+  .coast {
+    margin: 0;
+    max-height: 49rem;
+    mask-image: linear-gradient(currentColor 78%, transparent);
+  }
+}
+</style>

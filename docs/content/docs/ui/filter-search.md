@@ -81,7 +81,7 @@ FilterSearch
 
 - One prop, `choices`, takes the object from `useChoices()`. Any object with `text`, `status`, `error`, `submit`, `clear`, and `abort` works.
 - A loading icon while `thinking`, and a clear button when there is text. Both icons are slots.
-- The error shows as text under the input. The `#error` slot replaces it.
+- The error appears under the input. **Retry search** submits the same text and returns focus to the input. The `#error` slot replaces the message and button.
 - `#leading` and `#trailing` slots for an icon or a filter menu.
 - Every part has a `data-slot`, and `data-empty`, `data-loading`, and `data-error` while they apply, for CSS.
 - No chips. Your filter bar shows the selection, so it matches your page.
@@ -149,7 +149,7 @@ The styled component. Renders a `div` with `data-slot="filter-search"` and `data
 | `#trailing`|             | Content at the end, after the loading icon or clear button. |
 | `#loading-icon` |        | The icon while `thinking`. The default is Lucide's `LoaderCircle`. |
 | `#clear-icon` |          | The icon of the clear button. The default is Lucide's `X`. |
-| `#error`   | `{ error }` | Replaces the error message, shown only after a failed request. |
+| `#error`   | `{ error }` | Replaces the error message and the retry button after a failed request. |
 
 ### ChoicesInputSource
 

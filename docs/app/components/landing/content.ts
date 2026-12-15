@@ -453,7 +453,7 @@ export const landingPrimitives = [
     name: "CMS",
     description: "Editable documents",
     text: "Edit and publish Markdown drafts",
-    to: "/docs/cms",
+    to: "/cms",
     icon: "i-vitehub-cms",
   },
   {

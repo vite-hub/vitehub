@@ -19,6 +19,7 @@ import type {
 } from "../types.ts"
 import type { Message } from "../messages.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { debugInputCommand } from "./input-commands-debug.ts"
 
 export interface InputCommandDeliveryMessage {
@@ -211,6 +212,27 @@ export function findInputCommandInvocation(
 interface InputCommandInvocationCounts {
   byName: Map<string, number>
   total: number
+}
+
+function inputCommandsMetadata(value: unknown): { commands: Record<string, InputCommand>, trigger: string } | undefined {
+  if (!isRuntimeRecord(value) || !isRuntimeRecord(value.commands) || Array.isArray(value.commands) || typeof value.trigger !== "string") return
+  // SAFETY: inputCommands() writes this metadata as a map of command names to { channels?, description? }.
+  return { commands: value.commands as Record<string, InputCommand>, trigger: value.trigger }
+}
+
+/** Whether `text` runs a command of an `inputCommands()` Capability in `capabilities` on this Channel. */
+export function invokesInputCommand(capabilities: readonly AgentCapabilityDefinition[], text: string, channelId: string | undefined): boolean {
+  for (const capability of capabilities) {
+    const metadata = inputCommandsMetadata(capability.metadata)
+    if (!metadata) continue
+    let invocation = findInputCommandInvocation(text, metadata.trigger, metadata.commands)
+    while (invocation) {
+      const channels = metadata.commands[invocation.name]?.channels
+      if (!channels?.length || channels.includes(channelId || "")) return true
+      invocation = findInputCommandInvocation(text, metadata.trigger, metadata.commands, invocation.end)
+    }
+  }
+  return false
 }
 
 function countInputCommandInvocations(

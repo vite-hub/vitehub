@@ -172,7 +172,7 @@ export const ChoicesInputClear = defineComponent({
 });
 
 const statusMessages: Record<ChoicesInputState, string> = {
-  error: "",
+  error: "Search unavailable",
   idle: "",
   ready: "Ready",
   thinking: "Thinking",
@@ -186,7 +186,7 @@ export const ChoicesInputStatus = defineComponent({
     const renderPart = usePart("div");
     return () => {
       const { error, status } = choices.value;
-      const message = status.value === "error" ? (error.value?.message ?? "Something went wrong") : statusMessages[status.value];
+      const message = status.value === "error" ? (error.value?.message || statusMessages.error) : statusMessages[status.value];
       return renderPart(
         { ...attrs, "aria-atomic": "true", "aria-live": "polite", ...stateAttributes("choices-input-status", choices.value), role: "status" },
         slots.render,
@@ -209,7 +209,7 @@ export const ChoicesInputError = defineComponent({
       return renderPart(
         { ...attrs, id: errorId, ...stateAttributes("choices-input-error", choices.value) },
         slots.render,
-        () => slots.default?.({ error: error.value }) ?? error.value?.message ?? "Something went wrong",
+        () => slots.default?.({ error: error.value }) ?? (error.value?.message || statusMessages.error),
       );
     };
   },
