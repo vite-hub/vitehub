@@ -166,10 +166,10 @@ export async function switchToConsoleProjectTeam(project: string, app: string | 
 }
 
 /** Make a team, with the person as its owner, and open it. */
-export async function createConsoleTeam(name: string): Promise<void> {
+export async function createConsoleTeam(name: string, logoUrl?: string): Promise<void> {
   const trimmed = name.replace(/\s+/g, " ").trim()
   if (!trimmed) throw consoleDiagnostic("CONSOLE_REQUEST_INVALID", "Enter a team name.")
-  const { team } = await consoleOperation("teams.create", { name: trimmed })
+  const { team } = await consoleOperation("teams.create", { name: trimmed, ...(logoUrl && { logoUrl }) })
   await switchConsoleTeam(team.id)
 }
 

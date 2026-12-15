@@ -897,7 +897,7 @@ function stopConsoleReads(): void {
 export function consoleSignInReturnPath(): string {
   const projects = useState()
   const gate = projects.gate.value
-  return gate.kind === "account" && gate.returnTo ? gate.returnTo : projects.home
+  return gate.kind === "account" && gate.returnTo ? gate.returnTo : `${projects.home.replace(/\/+$/, "")}/home`
 }
 
 /** Load the Console after a sign-in on this page, such as with a passkey, at the page that the sign-in opens. */

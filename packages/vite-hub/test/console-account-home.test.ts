@@ -41,6 +41,16 @@ afterEach(() => {
 })
 
 describe("Console Apps list", () => {
+  it("shows members their shared apps without asking them to set up a deployment", async () => {
+    const root = mount([])
+    expect(root.textContent).toContain("No apps shared with you yet")
+    expect(root.textContent).not.toContain("Link your first app")
+    account.value = { ...account.value!, projects: [{ id: "shop", label: "Shop", url: "https://shop.example.com", publicKey: "key", keyVariable: "SHOP" }] }
+    await nextTick()
+    expect(root.querySelector("tbody a")?.textContent).toContain("Shop")
+    expect(root.querySelector('[aria-label="Setup steps"]')).toBeNull()
+  })
+
   it("keeps an active filter editable when the account refreshes below eight apps", async () => {
     const projects = Array.from({ length: 8 }, (_, index) => ({
       id: `app-${index + 1}`, url: `https://app-${index + 1}.example.com`, label: `App ${index + 1}`, publicKey: null, keyVariable: null,

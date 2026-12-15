@@ -14,6 +14,7 @@ import { consoleProjectHost, consoleProjectTarget } from "../client/projects";
 import { consoleLinkPrompt } from "../client/prompts/link";
 import ConsoleAccountRename from "./console-account-rename.vue";
 import { useConsoleToast } from "../client/toast";
+import ConsoleWelcome from "./console-welcome.vue";
 import ConsoleAccountLinkKind from "./console-account-link-kind.vue";
 import ConsoleAccountSnippet from "./console-account-snippet.vue";
 import ConsoleAccountUnlink from "./console-account-unlink.vue";
@@ -140,7 +141,7 @@ const steps = computed(() => [
 const active = computed(() => steps.value.find(step => !step.done)?.id);
 const doneKey = computed(() => `vitehub-console:setup-done:${account.value?.teamId ?? ""}`);
 const finished = ref(readFinished());
-const setupDone = computed(() => linked.value && (connected.value || finished.value));
+const setupDone = computed(() => linked.value && (!manage.value || connected.value || finished.value));
 
 function readFinished(): boolean {
   try {
@@ -196,11 +197,15 @@ async function link(): Promise<void> {
 </script>
 
 <template>
-  <div class="grid gap-10" :class="{ 'max-w-2xl': !setupDone }">
-    <header v-if="!setupDone" class="grid gap-1">
+  <div class="grid grid-cols-1 gap-10" :class="{ 'max-w-2xl': !setupDone }">
+    <ConsoleWelcome v-if="team && account" :user-id="account.user.id" :team="team.name" :app="rows[0]?.identity.name" :manage="manage" />
+    <header v-if="!manage && !linked" class="grid gap-1">
+      <h2 class="text-xl font-semibold text-highlighted">No apps shared with you yet</h2>
+      <p class="text-sm text-muted">Ask an owner or admin of {{ teamName }} for access. Your apps will appear here.</p>
+    </header>
+    <header v-else-if="!setupDone" class="grid gap-1">
       <h2 class="text-xl font-semibold text-balance text-highlighted">{{ linked ? "Connect your first app" : "Link your first app" }}</h2>
       <p v-if="linked" class="text-sm text-pretty text-muted">When the app accepts its token, its Console opens here for everyone in {{ teamName }}.</p>
-      <p v-else-if="!manage" class="text-sm text-pretty text-muted">{{ teamName }} has no apps yet. Ask an owner or admin of the team to link one. It then opens here for you.</p>
     </header>
 
     <section v-if="setupDone" class="grid grid-cols-1 gap-4" aria-labelledby="vitehub-account-title">
@@ -287,7 +292,7 @@ async function link(): Promise<void> {
       <ConsoleAccountRename v-if="renaming" v-model:open="renameOpen" :project-id="renaming.id" :label="renaming.label" :reported="reportedName(renaming)" />
     </section>
 
-    <section v-if="!setupDone" aria-label="Setup steps">
+    <section v-if="manage && !setupDone" aria-label="Setup steps">
       <ol class="vitehub-account-steps">
         <li class="vitehub-account-step" :data-done="steps[0].done || undefined" :data-active="active === 'link' || undefined" :aria-current="active === 'link' ? 'step' : undefined">
           <div class="vitehub-account-step__track" aria-hidden="true">
@@ -297,10 +302,9 @@ async function link(): Promise<void> {
           <div class="vitehub-account-step__body">
             <h3 class="vitehub-account-step__title"><span class="sr-only">{{ stepLabel(0, steps[0].done) }} </span>{{ kind === "site" ? "Register your site" : "Add the Console to your config" }}</h3>
             <p v-if="!steps[0].done" class="vitehub-account-step__text">
-              <template v-if="manage">{{ kind === "site" ? "Enter the URL of the site you want to review. The Console then shows the script for its pages." : "After you deploy, copy your app’s URL and paste it below. Include the base path if your app has one." }}</template>
-              <template v-else>Only owners and admins of {{ teamName }} link apps. Ask one of them to link yours.</template>
+              {{ kind === "site" ? "Enter the URL of the site you want to review. The Console then shows the script for its pages." : "After you deploy, copy your app’s URL and paste it below. Include the base path if your app has one." }}
             </p>
-            <template v-if="active === 'link' && manage">
+            <template v-if="active === 'link'">
               <div class="vitehub-account-step__wide grid gap-4">
                 <ConsoleAccountLinkKind v-model="kind" class="sm:max-w-sm" />
                 <ConsoleCopyPrompt v-if="kind === 'app'" :prompt="linkPrompt" by-hand="Show config for Nuxt, Vite or Nitro">

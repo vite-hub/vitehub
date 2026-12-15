@@ -395,7 +395,7 @@ describe("account Console", () => {
     expect(await module.startConsoleAccount({ ...boot, pathname: back.pathname, search: back.search })).toBe("/agents/bot/invocations/abc")
     session = undefined
     await module.startConsoleAccount({ ...boot, search: `?project=${encodeURIComponent(linked.url)}&path=${encodeURIComponent("//evil.example")}` })
-    expect(module.consoleSignInReturnPath()).toBe("/")
+    expect(module.consoleSignInReturnPath()).toBe("/home")
   })
 
   it("signs the browser in to the app of a /_vitehub link and goes back to the page, through a sign-in", async () => {
