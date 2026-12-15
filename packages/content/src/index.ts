@@ -362,7 +362,7 @@ export type DefineContentOptions<
   /** Initial published files by collection path. Applied once when neither draft nor published history exists. */
   seed?: Readonly<Record<string, string>>
   /**
-   * Set "console" to use the signed Console member's Content section. Read allows drafts, Full also writes and publishes.
+   * Set "console" to use the Content permissions of a signed member or the local developer on a development server.
    * For app users or Agents, pass a function such as `cmsContentAuthorize` from `vite-hub/cms/access` for the CMS roles. Without
    * it, `content.can()` denies every action.
    */

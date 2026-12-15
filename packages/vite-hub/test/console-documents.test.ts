@@ -9,6 +9,7 @@ import { operationAccessAllows, operationSection, runOperation } from "@vite-hub
 import { github } from "@vite-hub/source"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { historyWorkspace } from "../../content/test/history-workspace.ts"
 import { documents as documentCollection } from "../../content/src/collections.ts"
 import { defineContent } from "../../content/src/index.ts"
 import { contentOperations, installContentModule } from "../../content/src/operations.ts"
@@ -19,7 +20,8 @@ import { consoleStateKey } from "../src/console/internal.ts"
 import { writeConsoleAppModule } from "../src/console/app-module.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { insertConsoleSection } from "../src/console/runtime/sections.ts"
-import { installConsoleAccess, withConsoleAccess } from "../src/console/runtime/server/access.ts"
+import { installConsoleDevelopment } from "../src/console/runtime/server/development.ts"
+import { consoleOperationAccess, installConsoleAccess, readConsoleOperationUser, withConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleDocuments } from "../src/console/runtime/server/documents.ts"
 import { installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
 import { consoleOperationRegistry, handleConsoleRpcRequest } from "../src/console/runtime/server/rpc.ts"
@@ -96,7 +98,7 @@ async function call(operation: string, input: Record<string, unknown>, headers: 
     method: "POST",
   })
   const request = signAs ? await signAs(unsigned) : unsigned
-  const response = await withConsoleAccess((_event, access) => handleConsoleRpcRequest(request, { access }), { anySection: true })(requestEvent(request))
+  const response = await withConsoleAccess((_event, access) => handleConsoleRpcRequest(request, { access }), { anySection: true })(requestEvent(request, { remoteAddress: "127.0.0.1" }))
   const body: Record<string, unknown> = Object(await operationRpcResponseResult(response))
   return { body, status: response.status }
 }
@@ -126,6 +128,44 @@ describe("Console document editor route", () => {
       signer.restore()
       installConsoleAccess({ mode: "open" })
     }
+  })
+
+  it("lets a checked local developer edit and publish but never gives that grant to an Agent or production request", async ({ onTestFinished }) => {
+    const cleanup: Array<() => Promise<void> | void> = []
+    const workspace = await historyWorkspace(cleanup)
+    const content = defineContent({
+      authorize: "console",
+      collections: { posts: documentCollection({ path: "posts/*.md", fields: {} }) },
+      workspace,
+    })
+    onTestFinished(async () => {
+      await content.dispose()
+      for (const dispose of cleanup.reverse()) await dispose()
+    })
+    installConsoleDevelopment("/app", true)
+    installConsoleAccess({ mode: "token" })
+    const actions = createContentConsoleActions({ default: content })
+    const input = { collection: "posts", id: "hello", body: "Hello", data: {}, ifDigest: null }
+    install(fakeActions({ save: (_, context) => actions.save(input, context) }))
+    const save = () => documents("save", input)
+    await expect(save()).resolves.toMatchObject({ status: 200 })
+    const posts = content.collection("posts")
+    await expect(posts.get("hello")).resolves.toBeNull()
+    const draft = await posts.get("hello", { ref: "draft" })
+    const reviewed = { collection: "posts", expect: [{ id: "hello", digest: draft!.digest }] }
+    install(fakeActions({ save: (_, context) => actions.save(input, context), publish: (_, context) => actions.publish(reviewed, context) }))
+    const publish = () => documents("publish", reviewed)
+    installConsoleAccess({ mode: "open", authorize: () => ({ sections: ["content:read", "content:edit"] }) })
+    await expect(publish()).resolves.toMatchObject({ status: 403 })
+    installConsoleAccess({ mode: "local" })
+    const agent = await consoleOperationAccess({ access: { mode: "agent", sections: "all" }, surface: "agent", user: null, development: true })
+    await expect(content.can({ user: await readConsoleOperationUser(agent), action: "publish", collection: "posts" })).resolves.toBe(false)
+    await expect(content.can({ user: { id: "local", name: "You" }, action: "publish", collection: "posts" })).resolves.toBe(false)
+    await expect(publish()).resolves.toMatchObject({ status: 200 })
+    expect((await posts.get("hello"))?.body).toContain("Hello")
+    installConsoleDevelopment("/app", false)
+    installConsoleAccess({ mode: "open" })
+    await expect(save()).resolves.toMatchObject({ status: 403 })
   })
 
   it("uses only the signed member's effective Content grant for the console policy", async ({ onTestFinished }) => {

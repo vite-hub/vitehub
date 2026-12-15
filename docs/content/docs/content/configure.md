@@ -433,7 +433,7 @@ export default defineContent({
 })
 ```
 
-Here `access: 'public'` opens published pages to visitors. An app session, an Agent, a direct CLI key, or an unsigned local Console gets no access from `'console'`. Use a function for those callers or for different rules per collection.
+Here `access: 'public'` opens published pages to visitors. On the [local development server](/docs/console/development#the-development-user), `authorize: 'console'` lets the local developer edit and publish within the Content permissions of `console.authorize`. A deployed app requires a signed Console member. An app session, an Agent, or a direct CLI key gets no access from `'console'`. Use a function for those callers or for different rules per collection.
 
 `authorize` decides what a user may do. Every reader of published Content asks it for `read` on each request: `/api/content/**`, the [SEO routes](/docs/content/seo) except `/robots.txt`, and [preview URLs](/docs/content/preview). The [Console content editor](/docs/content/console) and the [Agent Capability](/docs/content/agent-capability) call it through `content.can()` for one collection. The Agent Capability passes the Auth user behind the Actor as `user`, and the Actor as `actor`.
 
