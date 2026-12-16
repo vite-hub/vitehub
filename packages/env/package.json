@@ -68,11 +68,6 @@
       "import": "./dist/internal/connections.js",
       "default": "./dist/internal/connections.js"
     },
-    "./internal/server": {
-      "types": "./dist/server.d.ts",
-      "import": "./dist/server.js",
-      "default": "./dist/server.js"
-    },
     "./seal": {
       "types": "./dist/seal.d.ts",
       "import": "./dist/seal.js",
@@ -93,7 +88,12 @@
       "import": "./dist/vite.js",
       "default": "./dist/vite.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./internal/server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js",
+      "default": "./dist/server.js"
+    }
   },
   "scripts": {
     "build": "vp pack",
