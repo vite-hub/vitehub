@@ -2,7 +2,7 @@ import { defineOperation } from "@vite-hub/internal/operations"
 import { defineDiagnostics } from "nostics"
 import * as v from "valibot"
 
-import type { AnyOperation, OperationContext, OperationDefinition } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationApp, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
 import type { BundleEnvironmentReport, BundleExplanation, BundleReport, BundleRouteExplanation } from "./types.ts"
 
 /** What `bundle.why` returns. `vitehub bundle why --json` prints the same object. */
@@ -28,34 +28,34 @@ const bundleOperationDiagnostics = /*#__PURE__*/ defineDiagnostics({
 
 const reader = () => import("./index.ts")
 
-async function reportsOf(context: OperationContext): Promise<BundleEnvironmentReport[]> {
+async function reportsOf(context: OperationApp): Promise<BundleEnvironmentReport[]> {
   if (context.development !== true || !context.projectRoot) throw Object.assign(bundleOperationDiagnostics.BUNDLE_DEV_SERVER_REQUIRED(), { status: 409 })
   const reports = (await reader()).readEnvironmentReports(context.projectRoot)
   if (!reports.length) throw Object.assign(bundleOperationDiagnostics.BUNDLE_REPORT_MISSING(), { status: 404 })
   return reports
 }
 
-function defineBundleOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "kind" | "section" | "user">): OperationDefinition<Input, Output> {
+function defineBundleOperation<Input, Output>(definition: Omit<OperationInit<Input, Output> & { name: string }, "kind" | "section" | "user">): OperationDefinition<Input, Output> {
   return defineOperation({ ...definition, kind: "read", section: "bundle", user: false })
 }
 
 const report = defineBundleOperation<Record<string, never>, BundleReport>({
-  cli: { command: "report", default: true, namespace: "bundle" },
+  cli: { default: true },
   description: "Read the bundle report of the last production build: client and server bytes, startup bytes, the largest groups, and the checks.",
   input: v.strictObject({}),
-  mcp: { title: "Bundle report" },
+  mcp: { catalog: true },
   name: "bundle.report",
-  run: async (_input, context) => (await reader()).createBundleReport(await reportsOf(context))!,
+  run: async (_input, ctx) => (await reader()).createBundleReport(await reportsOf(ctx.app))!,
 })
 
 const why = defineBundleOperation<{ target: string }, BundleWhyResult>({
-  cli: { command: "why", namespace: "bundle", positional: ["target"] },
+  cli: { positional: ["target"] },
   description: "Explain why a package, a file, or a group is in the last production build, with its bytes, whether it loads at startup, and the import chain from the entry. A page route such as /docs/kv shows what a first visit loads.",
   input: v.strictObject({ target: v.pipe(v.string(), v.trim(), v.minLength(1, "Name a package, a file, a group, or a page route.")) }),
-  mcp: { title: "Why is it in the bundle" },
+  mcp: { catalog: true },
   name: "bundle.why",
-  run: async ({ target }, context) => {
-    const reports = await reportsOf(context)
+  run: async ({ target }, ctx) => {
+    const reports = await reportsOf(ctx.app)
     const { createBundleReport, explainBundle, explainBundleRoute } = await reader()
     const route = target.startsWith("/") ? explainBundleRoute(reports, target) : undefined
     if (route) return route
