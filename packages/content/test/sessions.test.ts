@@ -9,7 +9,7 @@ import { getTableConfig } from "drizzle-orm/sqlite-core"
 import { afterEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { pullWorkspaces, pushWorkspaces } from "@vite-hub/workspace/checkout"
@@ -322,7 +322,7 @@ describe("Content sessions", { timeout: 30_000 }, () => {
       rootDir,
       call: async (operation: string, input: unknown) => {
         if (operation === "workspace.commit") commits.push(input)
-        return await registry.call(operation, input, cli).then(operationResultOf)
+        return await registry.call(operation, input, cli)
       },
     }
     await pullWorkspaces(checkout, { workspace, dir: "content", ref: "draft" })
@@ -337,8 +337,8 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     expect(commits).toHaveLength(1)
     expect((await openWorkspaceFiles(workspace as never).history.head({ ref: "draft" }))!.id).toBe(head.id)
     const agent = { ...cli, caller: "agent" as const }
-    await expect(registry.call("workspace.commit", { workspace, ref: "draft", ifHead: head.id, lease: "override", put: { "posts/hello.md": { content: post("Agent"), encoding: "utf8" } } }, agent).then(operationResultOf))
-      .resolves.toMatchObject({ ok: false, code: "WORKSPACE_FORBIDDEN", status: 403 })
+    await expect(registry.call("workspace.commit", { workspace, ref: "draft", ifHead: head.id, lease: "override", put: { "posts/hello.md": { content: post("Agent"), encoding: "utf8" } } }, agent))
+      .resolves.toMatchObject({ failure: { code: "WORKSPACE_FORBIDDEN", status: 403 }, ok: false })
 
     const [pushed] = await pushWorkspaces(checkout, { workspace, overrideLease: true })
 

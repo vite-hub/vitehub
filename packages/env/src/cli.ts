@@ -295,8 +295,8 @@ async function listAppEnv(url: string, json: boolean, context: ViteHubCliContext
   const message = appUrlError(url)
   if (message) return writeCliFailure(json, context, { message })
   const result = await callOperationFromCli({ consoleRoute: context.consoleRoute, env: context.env, ...(context.fetch ? { fetch: context.fetch } : {}), rootDir: context.rootDir, url }, "env.inspect", {})
-  if (!result.ok) return writeCliFailure(json, context, { code: result.code, ...(result.fix ? { fix: result.fix } : {}), message: result.message })
-  const parsed = v.safeParse(appEnvResult, result.value)
+  if (!result.ok) return writeCliFailure(json, context, { code: result.failure.code, ...(result.failure.fix ? { fix: result.failure.fix } : {}), message: result.failure.why })
+  const parsed = v.safeParse(appEnvResult, result.output)
   if (!parsed.success) return writeCliFailure(json, context, { message: `The app at ${url} returned an env report that this CLI cannot read.` })
   if (json) {
     context.stdout.write(`${JSON.stringify(parsed.output, null, 2)}\n`)

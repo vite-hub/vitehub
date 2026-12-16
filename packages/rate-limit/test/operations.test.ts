@@ -1,7 +1,7 @@
 import { mockEvent } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
@@ -16,7 +16,7 @@ const cloudflareReason = "The Cloudflare Rate Limiting binding of the cloudflare
 const registry = createOperationRegistry([{ operations: rateLimitOperations }])
 
 function call(name: string, input: unknown, sections: "all" | readonly string[] = "all") {
-  return registry.call(name, input, { app: { access: { mode: "app", sections }, user: null }, caller: "http" }).then(operationResultOf)
+  return registry.call(name, input, { app: { access: { mode: "app", sections }, user: null }, caller: "http" })
 }
 
 afterEach(() => {
@@ -34,9 +34,9 @@ describe("rate-limit operations", () => {
     await requireRateLimit(event, "op-login", { limit: 5, window: "1m" })
 
     const peek = { key: "192.0.2.10", name: "op-login" }
-    expect(await call("rate-limit.peek", peek)).toEqual({
+    expect(await call("rate-limit.peek", peek)).toEqual(expect.objectContaining({
       ok: true,
-      value: {
+      output: {
         counters: [{ limit: 5, remaining: 4, resetAt, used: 1, window: "1m", windowMs: 60_000 }],
         key: "192.0.2.10",
         name: "op-login",
@@ -44,16 +44,16 @@ describe("rate-limit operations", () => {
         scope: "process",
         status: "known",
       },
-    })
-    expect(await call("rate-limit.peek", peek)).toMatchObject({ ok: true, value: { counters: [{ used: 1 }] } })
+    }))
+    expect(await call("rate-limit.peek", peek)).toMatchObject({ ok: true, output: { counters: [{ used: 1 }] } })
 
-    expect(await call("rate-limit.reset", peek)).toEqual({ ok: true, value: { key: "192.0.2.10", name: "op-login", driver: "memory", scope: "process", status: "reset" } })
-    expect(await call("rate-limit.peek", peek)).toMatchObject({ ok: true, value: { counters: [{ remaining: 5, used: 0 }] } })
+    expect(await call("rate-limit.reset", peek)).toEqual(expect.objectContaining({ ok: true, output: { key: "192.0.2.10", name: "op-login", driver: "memory", scope: "process", status: "reset" } }))
+    expect(await call("rate-limit.peek", peek)).toMatchObject({ ok: true, output: { counters: [{ remaining: 5, used: 0 }] } })
   })
 
   it("redacts credentials in the echoed key", async () => {
     const result = await call("rate-limit.peek", { key: "Bearer sk-live-secret", name: "api" })
-    expect(result).toMatchObject({ ok: true, value: { key: "Bearer [redacted]", status: "unused" } })
+    expect(result).toMatchObject({ ok: true, output: { key: "Bearer [redacted]", status: "unused" } })
     expect(JSON.stringify(result)).not.toContain("sk-live-secret")
   })
 
@@ -68,18 +68,18 @@ describe("rate-limit operations", () => {
 
     await runWithActiveCloudflareEnv(env, async () => {
       const target = { key: "192.0.2.20", name: "do-login" }
-      expect(await call("rate-limit.peek", target)).toEqual({
+      expect(await call("rate-limit.peek", target)).toEqual(expect.objectContaining({
         ok: true,
-        value: {
+        output: {
           counters: [{ limit: 5, remaining: 3, resetAt, used: 2, window: "1m", windowMs: 60_000 }],
           ...target,
           driver: "durable-object",
           scope: "global",
           status: "known",
         },
-      })
-      expect(await call("rate-limit.reset", target)).toEqual({ ok: true, value: { ...target, driver: "durable-object", scope: "global", status: "reset" } })
-      expect(await call("rate-limit.peek", target)).toMatchObject({ ok: true, value: { counters: [], status: "known" } })
+      }))
+      expect(await call("rate-limit.reset", target)).toEqual(expect.objectContaining({ ok: true, output: { ...target, driver: "durable-object", scope: "global", status: "reset" } }))
+      expect(await call("rate-limit.peek", target)).toMatchObject({ ok: true, output: { counters: [], status: "known" } })
     })
   })
 
@@ -87,17 +87,17 @@ describe("rate-limit operations", () => {
     setRateLimitRuntimeConfig({ driver: "durable-object" })
     expect(await call("rate-limit.peek", { key: "192.0.2.1", name: "login" })).toMatchObject({
       ok: true,
-      value: { driver: "durable-object", reason: expect.stringContaining("VITEHUB_RATE_LIMIT"), status: "unavailable" },
+      output: { driver: "durable-object", reason: expect.stringContaining("VITEHUB_RATE_LIMIT"), status: "unavailable" },
     })
   })
 
   it("reports that the Cloudflare provider cannot read or reset counters", async () => {
     setRateLimitRuntimeConfig({ driver: "cloudflare-binding" })
     for (const operation of ["rate-limit.peek", "rate-limit.reset"]) {
-      expect(await call(operation, { key: "192.0.2.1", name: "login" })).toEqual({
+      expect(await call(operation, { key: "192.0.2.1", name: "login" })).toEqual(expect.objectContaining({
         ok: true,
-        value: { key: "192.0.2.1", name: "login", driver: "cloudflare-binding", reason: cloudflareReason, status: "unsupported" },
-      })
+        output: { key: "192.0.2.1", name: "login", driver: "cloudflare-binding", reason: cloudflareReason, status: "unsupported" },
+      }))
     }
   })
 
@@ -107,12 +107,12 @@ describe("rate-limit operations", () => {
     { key: "a" },
     { name: "login" },
   ])("rejects the input %j", async input => {
-    expect(await call("rate-limit.peek", input)).toMatchObject({ code: "WHOCALLS_INVALID_INPUT", ok: false, status: 400 })
+    expect(await call("rate-limit.peek", input)).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
   })
 
   it("answers only to a call whose access includes the rate-limits section", async () => {
     const input = { key: "192.0.2.1", name: "login" }
-    expect(await call("rate-limit.peek", input, ["kv"])).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false, status: 403 })
+    expect(await call("rate-limit.peek", input, ["kv"])).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
     expect(await call("rate-limit.reset", input, ["rate-limits"])).toMatchObject({ ok: true })
   })
 

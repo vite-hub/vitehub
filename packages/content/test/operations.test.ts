@@ -1,4 +1,4 @@
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { ViteHubError } from "@vite-hub/runtime"
 import { afterEach, expect, it, vi } from "vitest"
 import { z } from "zod"
@@ -29,8 +29,8 @@ it("passes the invoking Actor unchanged to the Content policy", async () => {
   vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: content }))
 
   const registry = createOperationRegistry([{ operations: contentOperations }])
-  const result = await registry.call("content.collections", {}, { app: { access: { mode: "agent", sections: "all" }, actor, user: null }, caller: "agent" }).then(operationResultOf)
-  expect(result).toMatchObject({ ok: true, value: { collections: [{ name: "posts" }] } })
+  const result = await registry.call("content.collections", {}, { app: { access: { mode: "agent", sections: "all" }, actor, user: null }, caller: "agent" })
+  expect(result).toMatchObject({ ok: true, output: { collections: [{ name: "posts" }] } })
 })
 
 it("keeps rename history, status and restore within the caller's document access", async () => {
@@ -49,29 +49,29 @@ it("keeps rename history, status and restore within the caller's document access
   await posts.rename("before", "after")
   await posts.save("after", { data: { title: "Second" } }, { message: "Second save" })
   const registry = createOperationRegistry([{ operations: contentOperations }])
-  const run = (name: string, input: object) => registry.call(`content.${name}`, input, { app: { access: { mode: "user", sections: "all" }, user: null }, caller: "mcp" }).then(operationResultOf)
+  const run = (name: string, input: object) => registry.call(`content.${name}`, input, { app: { access: { mode: "user", sections: "all" }, user: null }, caller: "mcp" })
 
   const collection = "posts"
   const oldHistory = await run("revisions", { collection, id: "before" })
-  expect(oldHistory).toMatchObject({ ok: true, value: { revisions: [{ message: "First save" }] } })
+  expect(oldHistory).toMatchObject({ ok: true, output: { revisions: [{ message: "First save" }] } })
   expect(JSON.stringify(await run("status", { collection, id: "before" }))).not.toContain("renamedTo")
-  expect(await run("publish", { dryRun: true })).toMatchObject({ ok: true, value: { documents: [{ id: "before", change: "delete" }] } })
+  expect(await run("publish", { dryRun: true })).toMatchObject({ ok: true, output: { documents: [{ id: "before", change: "delete" }] } })
 
   allowed = "after"
   const after = await run("revisions", { collection, id: "after", limit: 1 })
-  expect(after).toMatchObject({ ok: true, value: { revisions: [{ message: "Second save" }], cursor: expect.any(String) } })
+  expect(after).toMatchObject({ ok: true, output: { revisions: [{ message: "Second save" }], cursor: expect.any(String) } })
   const page = await content.revisions("posts", "after", { limit: 1 })
-  expect(await run("revisions", { collection, id: "after", cursor: page.cursor })).toMatchObject({ ok: true, value: { revisions: [] } })
+  expect(await run("revisions", { collection, id: "after", cursor: page.cursor })).toMatchObject({ ok: true, output: { revisions: [] } })
   expect(JSON.stringify(await run("show", { collection, id: "after" }))).not.toContain("renamedFrom")
   const plan = await run("publish", { dryRun: true })
-  expect(plan).toMatchObject({ ok: true, value: { documents: [{ id: "after", change: "add" }] } })
+  expect(plan).toMatchObject({ ok: true, output: { documents: [{ id: "after", change: "add" }] } })
   expect(JSON.stringify(plan)).not.toContain("renamedFrom")
-  expect(await run("restore", { collection, id: "after", revision: before.revision })).toMatchObject({ ok: false, code: "CONTENT_NOT_FOUND" })
+  expect(await run("restore", { collection, id: "after", revision: before.revision })).toMatchObject({ failure: { code: "CONTENT_NOT_FOUND" }, ok: false })
   const published = await run("publish", { expect: [
     { collection, id: "before", digest: null },
     { collection, id: "after", digest: (await posts.status("after"))?.draft },
   ] })
-  expect(published).toMatchObject({ ok: true, value: { revision: { id: expect.any(String) } } })
+  expect(published).toMatchObject({ ok: true, output: { revision: { id: expect.any(String) } } })
   expect(JSON.stringify(published)).not.toContain("renamedFrom")
 })
 
@@ -91,14 +91,14 @@ it("plans and pins localized rename pairs by locale", async () => {
   const moved = await posts.get("after", { ref: "draft", locale: "es" })
   expect(moved?.digest).not.toBe(spanish.digest)
   const registry = createOperationRegistry([{ operations: contentOperations }])
-  const run = (input: object) => registry.call("content.publish", input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" }).then(operationResultOf)
+  const run = (input: object) => registry.call("content.publish", input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" })
 
   const partial = await run({ collection: "posts", ids: ["after"], dryRun: true })
-  expect(partial).toMatchObject({ ok: true, value: { documents: [{ id: "after", locale: "en" }, { id: "after", locale: "es" }] } })
+  expect(partial).toMatchObject({ ok: true, output: { documents: [{ id: "after", locale: "en" }, { id: "after", locale: "es" }] } })
   expect(JSON.stringify(partial)).not.toContain("renamedFrom")
-  expect(await run({ collection: "posts", dryRun: true, sourceOnly: true })).toMatchObject({ ok: true, value: { documents: [{ id: "after", locale: "en", renamedFrom: "before" }, { id: "before", locale: "en" }] } })
+  expect(await run({ collection: "posts", dryRun: true, sourceOnly: true })).toMatchObject({ ok: true, output: { documents: [{ id: "after", locale: "en", renamedFrom: "before" }, { id: "before", locale: "en" }] } })
   const plan = await run({ collection: "posts", dryRun: true })
-  expect(plan).toMatchObject({ ok: true, value: { documents: [
+  expect(plan).toMatchObject({ ok: true, output: { documents: [
     { id: "after", locale: "en", renamedFrom: "before", digest: english.digest }, { id: "before", locale: "en", digest: null },
     { id: "after", locale: "es", renamedFrom: "before", digest: moved?.digest }, { id: "before", locale: "es", digest: null },
   ] } })
@@ -134,8 +134,8 @@ it.each([[undefined, 409], [412, 412]])("reports a custom Store conflict with st
   vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: content }))
 
   const registry = createOperationRegistry([{ operations: contentOperations }])
-  const result = await registry.call("content.publish", { expect: [{ collection: "posts", id: "hello", digest }] }, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" }).then(operationResultOf)
-  expect(result).toMatchObject({ ok: false, code: "WORKSPACE_CONFLICT", status: expected })
+  const result = await registry.call("content.publish", { expect: [{ collection: "posts", id: "hello", digest }] }, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" })
+  expect(result).toMatchObject({ failure: { code: "WORKSPACE_CONFLICT", status: expected }, ok: false })
 })
 
 it("reads the schema of a collection only with draft read access", async () => {
@@ -159,11 +159,11 @@ it("reads the schema of a collection only with draft read access", async () => {
   const registry = createOperationRegistry([{ operations: contentOperations }])
   const context = { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" } as const
 
-  await expect(registry.call("content.schema", { collection: "posts" }, context).then(operationResultOf)).resolves.toMatchObject({
+  await expect(registry.call("content.schema", { collection: "posts" }, context)).resolves.toMatchObject({
     ok: true,
-    value: { name: "posts", url: "/blog/:id", fields: [{ name: "title", type: "string", required: true, description: "The headline" }] },
+    output: { name: "posts", url: "/blog/:id", fields: [{ name: "title", type: "string", required: true, description: "The headline" }] },
   })
-  await expect(registry.call("content.schema", { collection: "posts" }, { ...context, app: { ...context.app, access: { mode: "user", sections: "all" }, development: false } }).then(operationResultOf)).resolves.toMatchObject({ ok: false, status: 403 })
+  await expect(registry.call("content.schema", { collection: "posts" }, { ...context, app: { ...context.app, access: { mode: "user", sections: "all" }, development: false } })).resolves.toMatchObject({ failure: { status: 403 }, ok: false })
   const mcp = { app: { access: { mode: "user", sections: "all" }, development: false, user: null }, caller: "mcp" } as const
   await expect(registry.call("content.schema", { collection: "posts" }, mcp)).resolves.toMatchObject({ ok: false, failure: { status: 403 } })
   await expect(registry.call("content.schema", { collection: "posts" }, { ...mcp, app: { ...mcp.app, actor: { id: "reviewer" } } })).resolves.toMatchObject({
@@ -186,9 +186,9 @@ it("requires draft read access to the singleton document before returning its sc
   const registry = createOperationRegistry([{ operations: contentOperations }])
   const context = { app: { access: { mode: "user", sections: "all" }, development: false, user: null }, caller: "mcp" } as const
 
-  await expect(registry.call("content.schema", { collection: "settings" }, context).then(operationResultOf)).resolves.toMatchObject({ ok: false, code: "CONTENT_FORBIDDEN", status: 403 })
+  await expect(registry.call("content.schema", { collection: "settings" }, context)).resolves.toMatchObject({ failure: { code: "CONTENT_FORBIDDEN", status: 403 }, ok: false })
   canReadDocument = true
-  await expect(registry.call("content.schema", { collection: "settings" }, context).then(operationResultOf)).resolves.toMatchObject({ ok: true, value: { name: "settings", kind: "singleton" } })
+  await expect(registry.call("content.schema", { collection: "settings" }, context)).resolves.toMatchObject({ ok: true, output: { name: "settings", kind: "singleton" } })
 })
 
 it("lists a document with a blank title under its id", async () => {
@@ -205,6 +205,6 @@ it("lists a document with a blank title under its id", async () => {
   const registry = createOperationRegistry([{ operations: contentOperations }])
   const context = { app: { access: { mode: "agent", sections: "all" }, actor: { id: "editor" }, user: null }, caller: "agent" } as const
 
-  const posts = await registry.call("content.list", { collection: "posts" }, context).then(operationResultOf)
-  expect(posts).toMatchObject({ ok: true, value: { items: expect.arrayContaining([expect.objectContaining({ id: "blank", title: "blank" }), expect.objectContaining({ id: "named", title: "Named" })]) } })
+  const posts = await registry.call("content.list", { collection: "posts" }, context)
+  expect(posts).toMatchObject({ ok: true, output: { items: expect.arrayContaining([expect.objectContaining({ id: "blank", title: "blank" }), expect.objectContaining({ id: "named", title: "Named" })]) } })
 })

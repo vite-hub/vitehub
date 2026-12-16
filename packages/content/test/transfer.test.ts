@@ -9,11 +9,11 @@ import { blob } from "@vite-hub/blob"
 import { setBlobRuntimeConfig } from "@vite-hub/blob/runtime/state"
 import { bindConsoleContentAccess } from "@vite-hub/internal/console"
 import { consoleCallerHeader, createConsoleKeyPair } from "@vite-hub/internal/console-signature"
-import { consoleTeamHeader, createOperationRegistry, operationConfirmationHeader, operationResultOf } from "@vite-hub/internal/operations"
+import { consoleTeamHeader, createOperationRegistry, operationConfirmationHeader } from "@vite-hub/internal/operations"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { blobOperations } from "../../blob/src/operations.ts"
-import { operationRpcBody, operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { runContentCli } from "../src/cli.ts"
 import { documents, singleton } from "../src/collections.ts"
@@ -54,16 +54,16 @@ async function app(beforeCall?: (operation: string) => Promise<void>, workspaceN
   const sections = ["content", "blob:default"]
   const env: NodeJS.ProcessEnv = { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-    const { input, operation } = operationRpcRequest(init?.body)
+    const { input, operation } = operationRpcRequest(url, init?.body)
     await beforeCall?.(operation)
     if (String(url).startsWith("https:")) {
       const headers = new Headers(init?.headers)
-      const member = String(url) === "https://console.example.com/p/site/_vitehub/rpc" && headers.get("authorization") === "Bearer example" && headers.get(consoleTeamHeader) === "editors"
+      const member = String(url) === `https://console.example.com/p/site/_vitehub/rpc/${operation}` && headers.get("authorization") === "Bearer example" && headers.get(consoleTeamHeader) === "editors"
       const user = member ? { id: "editor" } : null
       if (user) bindConsoleContentAccess(user, "write")
-      return operationRpcResponse(init?.body, await registry.call(operation, input, { app: { access: { mode: "token", sections, via: member ? "console" : "cli" }, user }, caller: "cli" }).then(operationResultOf))
+      return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: "token", sections, via: member ? "console" : "cli" }, user }, caller: "cli" }))
     }
-    return operationRpcResponse(init?.body, await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" }).then(operationResultOf))
+    return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" }))
   })
   const run = async (...args: string[]) => {
     let stdout = ""
@@ -163,7 +163,7 @@ it("requires a matching operator grant before reading Blob files on either end",
   await posts.save("one", { data: { title: "Bad reference", cover: { ...cover, pathname: "private/secret.png" } } })
   await content.publish()
   expect(await run("export", file, ...media)).toMatchObject({ code: 1, stderr: expect.stringContaining("--media") })
-  expect(fetch.mock.calls.map(([, request]) => operationRpcRequest(request?.body).operation)).not.toContain("blob.get")
+  expect(fetch.mock.calls.map(([url, request]) => operationRpcRequest(url, request?.body).operation)).not.toContain("blob.get")
   const archive = await exported()
   const target = await app()
   expect(await target.run("load", archive, "--yes")).toMatchObject({ code: 1, stderr: expect.stringContaining("--media") })
@@ -192,8 +192,8 @@ it("denies a snapshot when the caller cannot read every document", async () => {
   await posts.save("one", { data: { title: "Live" } })
   await content.publish()
   vi.spyOn(content, "can").mockImplementation(async ({ id }) => id === undefined)
-  const result = await registry.call("content.snapshot", {}, { app: { access: { mode: "user", sections: "all" }, user: null }, caller: "mcp" }).then(operationResultOf)
-  expect(result).toMatchObject({ ok: false, code: "CONTENT_FORBIDDEN" })
+  const result = await registry.call("content.snapshot", {}, { app: { access: { mode: "user", sections: "all" }, user: null }, caller: "mcp" })
+  expect(result).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN" }, ok: false })
 })
 
 it("pins the destination head and resumes interrupted loads without publishing other changes", { timeout: 60_000 }, async () => {
@@ -222,11 +222,11 @@ it("routes every transfer call through the signed-in Console member and confirms
   fetch.mockClear()
   expect(await run("load", file, ...remote, "--yes")).toMatchObject({ code: 0, stderr: "" })
   expect(fetch.mock.calls.every(([, init]) => new Headers(init?.headers).get(operationConfirmationHeader) === "confirmed")).toBe(true)
-  expect(fetch.mock.calls.map(([, init]) => operationRpcRequest(init?.body).operation)).toEqual(expect.arrayContaining(["content.schema", "content.snapshot", "blob.get", "blob.put", "content.save", "content.publish"]))
+  expect(fetch.mock.calls.map(([url, init]) => operationRpcRequest(url, init?.body).operation)).toEqual(expect.arrayContaining(["content.schema", "content.snapshot", "blob.get", "blob.put", "content.save", "content.publish"]))
   expect(await run("export", next, ...remote)).toMatchObject({ code: 0 })
   expect(consoleRoute).toHaveBeenCalledTimes(3)
   expect(consoleRoute).toHaveBeenCalledWith("https://app.example.com", expect.any(AbortSignal))
-  expect(fetch.mock.calls.every(([url]) => String(url) === "https://console.example.com/p/site/_vitehub/rpc")).toBe(true)
+  expect(fetch.mock.calls.every(([url]) => String(url).startsWith("https://console.example.com/p/site/_vitehub/rpc/"))).toBe(true)
 })
 
 it("refuses a member who has Content access without access to the selected Blob store", async () => {
@@ -262,7 +262,7 @@ it("rejects published files that no longer match the source schema instead of om
 
 it("accepts a thousand publish expectations and rejects oversized transfers before any write", async () => {
   const expectList = Array.from({ length: 1_000 }, (_, i) => ({ collection: "posts", id: String(i), digest: `sha256-${"0".repeat(64)}` }))
-  const bytes = Buffer.byteLength(operationRpcBody("content.publish", { expect: expectList, ifHead: null }))
+  const bytes = Buffer.byteLength(JSON.stringify({ expect: expectList, ifHead: null }))
   expect(registry.get("content.publish")?.http?.maxBytes).toBeGreaterThan(bytes)
   const { content, file, run } = await app()
   const documents = [{ collection: "posts", id: "big", text: "é".repeat(600_000) }]

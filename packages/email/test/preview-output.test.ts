@@ -54,20 +54,20 @@ it.each([["serve", false], ["serve", undefined], ["build", false], ["build", und
     tsconfigRaw: {},
     stdin: {
       contents: `
-        import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+        import { createOperationRegistry } from "@vite-hub/internal/operations"
         import { emailOperations } from ${JSON.stringify(resolve("src/operations.ts"))}
         const registry = createOperationRegistry([{ operations: emailOperations }])
         const context = { access: { mode: "app", sections: ["email"] }, user: null }
         const outbox = await Promise.all([
-          registry.call("email.outbox-list", {}, { app: context, caller: "http" }).then(operationResultOf),
-          registry.call("email.outbox-show", { id: "outbox-1" }, { app: context, caller: "http" }).then(operationResultOf),
-          registry.call("email.outbox-clear", {}, { app: context, caller: "http" }).then(operationResultOf),
+          registry.call("email.outbox-list", {}, { app: context, caller: "http" }),
+          registry.call("email.outbox-show", { id: "outbox-1" }, { app: context, caller: "http" }),
+          registry.call("email.outbox-clear", {}, { app: context, caller: "http" }),
         ])
         const results = await Promise.all([
-          registry.call("email.preview", { template: "welcome", data: { name: "Ada" } }, { app: context, caller: "http" }).then(operationResultOf),
-          registry.call("email.preview", { template: "receipt", data: { id: 42 } }, { app: context, caller: "http" }).then(operationResultOf),
-          registry.call("email.preview", { template: "missing" }, { app: context, caller: "http" }).then(operationResultOf),
-          registry.call("email.preview", { template: "welcome" }, { app: { ...context, access: { mode: "app", sections: ["kv"] } }, caller: "http" }).then(operationResultOf),
+          registry.call("email.preview", { template: "welcome", data: { name: "Ada" } }, { app: context, caller: "http" }),
+          registry.call("email.preview", { template: "receipt", data: { id: 42 } }, { app: context, caller: "http" }),
+          registry.call("email.preview", { template: "missing" }, { app: context, caller: "http" }),
+          registry.call("email.preview", { template: "welcome" }, { app: { ...context, access: { mode: "app", sections: ["kv"] } }, caller: "http" }),
         ])
         console.log(JSON.stringify({ outbox, previews: results }))
       `,
@@ -79,15 +79,15 @@ it.each([["serve", false], ["serve", undefined], ["build", false], ["build", und
   const results: { outbox: unknown, previews: unknown } = JSON.parse(stdout)
   expect(results.outbox).toMatchObject(command === "serve" && outbox !== false
     ? [
-        { ok: true, value: { limit: null, messages: [] } },
-        { ok: false, code: "EMAIL_OUTBOX_MESSAGE_NOT_FOUND", status: 404 },
-        { ok: true, value: { cleared: 0 } },
+        { ok: true, output: { limit: null, messages: [] } },
+        { failure: { code: "EMAIL_OUTBOX_MESSAGE_NOT_FOUND", status: 404 }, ok: false },
+        { ok: true, output: { cleared: 0 } },
       ]
-    : Array.from({ length: 3 }, () => ({ ok: false, code: command === "build" ? "EMAIL_OUTBOX_IN_BUILD" : "EMAIL_OUTBOX_DISABLED", status: 409 })))
+    : Array.from({ length: 3 }, () => ({ failure: { code: command === "build" ? "EMAIL_OUTBOX_IN_BUILD" : "EMAIL_OUTBOX_DISABLED", status: 409 }, ok: false })))
   expect(results.previews).toMatchObject([
-    { ok: true, value: { file: "app/server/emails/welcome.md", html: '<h1 id="hello-ada">Hello Ada</h1>', template: "welcome", text: "# Hello Ada" } },
-    { ok: true, value: { file: "layer/server/emails/receipt.md", template: "receipt", text: "Receipt 42" } },
-    { ok: false, code: "EMAIL_TEMPLATE_NOT_FOUND", status: 404, message: expect.stringContaining("Templates: welcome, receipt.") },
-    { ok: false, code: "WHOCALLS_NOT_ALLOWED", status: 403 },
+    { ok: true, output: { file: "app/server/emails/welcome.md", html: '<h1 id="hello-ada">Hello Ada</h1>', template: "welcome", text: "# Hello Ada" } },
+    { ok: true, output: { file: "layer/server/emails/receipt.md", template: "receipt", text: "Receipt 42" } },
+    { failure: { code: "EMAIL_TEMPLATE_NOT_FOUND", status: 404, why: expect.stringContaining("Templates: welcome, receipt.") }, ok: false },
+    { failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false },
   ])
 }, 30_000)

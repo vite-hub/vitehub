@@ -3,6 +3,7 @@
  * `vitehub: { operations: [{ module, export }] }`. Read https://vitehub.dev/docs/console/operations.
  */
 export { defineOperation } from "@vite-hub/internal/operation-definition"
+export type { Failure, Result } from "@vite-hub/internal/operations"
 export type {
   AppOperationDefinition,
   OperationAccess,
@@ -17,9 +18,7 @@ export type {
   OperationContributionEntry,
   OperationContributions,
   OperationDefinition,
-  OperationFailure,
   OperationKind,
-  OperationResult,
   OperationRunContext,
   OperationUser,
 } from "@vite-hub/internal/operation-definition"

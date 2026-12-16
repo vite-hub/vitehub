@@ -13,7 +13,7 @@ import { interactiveTerminal } from "./interactive.ts"
 import { skipRoutingUrls } from "./routing-args.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
-import type { AnyOperation, OperationFailure } from "@vite-hub/internal/operations"
+import type { AnyOperation, Failure } from "@vite-hub/internal/operations"
 import type { OperationModuleResolution } from "@vite-hub/internal/operations-vite"
 import { isRecordOrFunction } from "@vite-hub/internal/object"
 
@@ -332,23 +332,22 @@ function parseCall(operation: AnyOperation, flags: readonly Flag[], transport: O
   return parsed
 }
 
-function writeFailure(failure: OperationFailure, parsed: Pick<OperationCall, "json">, context: ViteHubCliContext): number {
+function writeFailure(failure: Failure, parsed: Pick<OperationCall, "json">, context: ViteHubCliContext): number {
   if (parsed.json) {
-    context.stdout.write(`${JSON.stringify({ error: { code: failure.code, ...(failure.details ? { details: failure.details } : {}), ...(failure.docs ? { docs: failure.docs } : {}), ...(failure.fix ? { fix: failure.fix } : {}), message: failure.message } }, null, 2)}\n`)
+    context.stdout.write(`${JSON.stringify({ error: { code: failure.code, ...(failure.details ? { details: failure.details } : {}), ...(failure.docs ? { docs: failure.docs } : {}), ...(failure.fix ? { fix: failure.fix } : {}), message: failure.why } }, null, 2)}\n`)
     return 1
   }
-  context.stderr.write([`${failure.code}: ${failure.message}`, ...(failure.fix ? [`Fix: ${failure.fix}`] : []), ...(failure.docs ? [`Docs: ${failure.docs}`] : []), ""].join("\n"))
+  context.stderr.write([`${failure.code}: ${failure.why}`, ...(failure.fix ? [`Fix: ${failure.fix}`] : []), ...(failure.docs ? [`Docs: ${failure.docs}`] : []), ""].join("\n"))
   return 1
 }
 
-function failureOf(error: unknown, status = 400): OperationFailure {
+function failureOf(error: unknown): Failure {
   const code = Reflect.get(Object(error), "code")
   const fix = Reflect.get(Object(error), "fix")
   return {
     code: typeof code === "string" && code ? code : "CLI_R0003",
     ...(typeof fix === "string" && fix ? { fix } : {}),
-    message: error instanceof Error ? error.message : String(error),
-    status,
+    why: error instanceof Error ? error.message : String(error),
   }
 }
 
@@ -412,7 +411,7 @@ function sameApp(linked: string, url: string): boolean {
   }
 }
 
-function resolveTarget(parsed: OperationCall, context: ViteHubCliContext): { target: string, roots?: string[] } | { failure: OperationFailure } {
+function resolveTarget(parsed: OperationCall, context: ViteHubCliContext): { target: string, roots?: string[] } | { failure: Failure } {
   const url = parsed.flags.url
   if (url) {
     const message = appUrlError(url)
@@ -424,7 +423,7 @@ function resolveTarget(parsed: OperationCall, context: ViteHubCliContext): { tar
     const found = findViteHubDevServerUrl(roots, context.env)
     if (found) return { target: found, roots }
     const error = cliErrorDiagnostics.CLI_R0005({ message: `No dev server is running for ${roots.at(-1)}.` })
-    return { failure: failureOf(error, 503) }
+    return { failure: failureOf(error) }
   }
   catch (error) {
     return { failure: failureOf(error) }
@@ -481,13 +480,13 @@ const appTransport: OperationTransport = {
           url: proxy?.target ?? target,
         }
         let result = await callOperation(rpcTarget, operation.name, call.input)
-        if (!result.ok && result.status === 404 && result.code === "CONSOLE_NOT_FOUND"
+        if (!result.ok && result.failure.code === "WHOCALLS_UNKNOWN_OPERATION"
           && operation.name === "invocations.usage" && operation.kind === "read" && namespace === "agent" && command === "usage") {
           result = await callOperation(rpcTarget, "usage.get", call.input)
         }
-        if (!result.ok) return writeFailure(result, call, context)
+        if (!result.ok) return writeFailure(result.failure, call, context)
         const format = operation.cli?.format as ((output: unknown) => string) | undefined
-        const output = !call.json && format ? format(result.value) : `${JSON.stringify(result.value ?? null, null, 2)}\n`
+        const output = !call.json && format ? format(result.output) : `${JSON.stringify(result.output ?? null, null, 2)}\n`
         context.stdout.write(output)
         return 0
       },
@@ -497,7 +496,7 @@ const appTransport: OperationTransport = {
   fail(error, call, context) {
     const failure = failureOf(error)
     if (call.json || call.usage === undefined) return writeFailure(failure, call, context)
-    context.stderr.write(`${failure.message}\nUsage: ${call.usage}\n`)
+    context.stderr.write(`${failure.why}\nUsage: ${call.usage}\n`)
     return 1
   },
   flags: [{

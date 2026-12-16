@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { createOperationRegistry, operationCliPath, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationCliPath } from "@vite-hub/internal/operations"
 
 import { workflowOperations } from "../src/operations.ts"
 import { defineWorkflow } from "../src/definition.ts"
@@ -20,7 +20,7 @@ it("prints a continuation cursor even when the list page has no matching runs", 
 })
 
 async function call(name: string, input: unknown, sections: "all" | readonly string[] = "all") {
-  return await registry.call(name, input, { app: { access: { ...access, sections }, user: null }, caller: "cli" }).then(operationResultOf)
+  return await registry.call(name, input, { app: { access: { ...access, sections }, user: null }, caller: "cli" })
 }
 
 beforeEach(() => {
@@ -73,12 +73,12 @@ describe("workflow operations", () => {
 
   it("starts a run and reads it back without naming the Workflow", async () => {
     const started = await call("workflow.start", { payload: { name: "ada" }, workflow: "welcome" })
-    expect(started).toMatchObject({ ok: true, value: { run: { driver: "vercel", workflow: "welcome" } } })
+    expect(started).toMatchObject({ ok: true, output: { run: { driver: "vercel", workflow: "welcome" } } })
     if (!started.ok) throw new Error("start failed")
-    const { id } = (started.value as { run: { id: string } }).run
+    const { id } = (started.output as { run: { id: string } }).run
     await expect.poll(async () => await call("workflow.get", { runId: id })).toMatchObject({
       ok: true,
-      value: { run: { id, result: { reply: "ADA" }, status: "completed", workflow: "welcome" } },
+      output: { run: { id, result: { reply: "ADA" }, status: "completed", workflow: "welcome" } },
     })
   })
 
@@ -88,7 +88,7 @@ describe("workflow operations", () => {
     })
     const started = await call("workflow.start", { workflow: "leaky" })
     if (!started.ok) throw new Error("start failed")
-    const { id } = (started.value as { run: { id: string } }).run
+    const { id } = (started.output as { run: { id: string } }).run
     await expect.poll(async () => JSON.stringify(await call("workflow.get", { runId: id }))).toContain("completed")
     expect(JSON.stringify(await call("workflow.get", { runId: id }))).not.toContain("sk-live-abcdefghijklmnopqrstuvwxyz0123456789")
   })
@@ -111,12 +111,12 @@ describe("workflow operations", () => {
     const ok = await call("workflow.start", { workflow: "onboard" })
     const failed = await call("workflow.start", { workflow: "broken" })
     if (!ok.ok || !failed.ok) throw new Error("start failed")
-    const okId = (ok.value as { run: { id: string } }).run.id
-    const failedId = (failed.value as { run: { id: string } }).run.id
+    const okId = (ok.output as { run: { id: string } }).run.id
+    const failedId = (failed.output as { run: { id: string } }).run.id
 
     await expect.poll(async () => await call("workflow.get", { runId: okId })).toMatchObject({
       ok: true,
-      value: {
+      output: {
         run: {
           id: okId,
           result: { sent: true },
@@ -131,14 +131,14 @@ describe("workflow operations", () => {
     })
     await expect.poll(async () => await call("workflow.get", { runId: failedId })).toMatchObject({
       ok: true,
-      value: { run: { error: { message: expect.stringContaining("SMTP rejected") }, status: "failed", steps: [{ status: "completed" }, { error: { message: expect.stringContaining("SMTP rejected") }, status: "failed" }] } },
+      output: { run: { error: { message: expect.stringContaining("SMTP rejected") }, status: "failed", steps: [{ status: "completed" }, { error: { message: expect.stringContaining("SMTP rejected") }, status: "failed" }] } },
     })
     expect(JSON.stringify(await call("workflow.get", { runId: failedId }))).not.toContain("abc.def.ghi")
 
-    expect(await call("workflow.list", { workflow: "onboard" })).toMatchObject({ ok: true, value: { runs: [{ id: okId, status: "completed" }] } })
-    expect(await call("workflow.list", { status: "failed", workflow: "broken" })).toMatchObject({ ok: true, value: { runs: [{ id: failedId }] } })
-    expect(await call("workflow.list", { status: "failed", workflow: "onboard" })).toEqual({ ok: true, value: { runs: [] } })
-    expect(await call("workflow.get", { runId: "wrun_missing" })).toMatchObject({ code: "WORKFLOW_RUN_UNKNOWN", fix: expect.any(String), ok: false })
+    expect(await call("workflow.list", { workflow: "onboard" })).toMatchObject({ ok: true, output: { runs: [{ id: okId, status: "completed" }] } })
+    expect(await call("workflow.list", { status: "failed", workflow: "broken" })).toMatchObject({ ok: true, output: { runs: [{ id: failedId }] } })
+    expect(await call("workflow.list", { status: "failed", workflow: "onboard" })).toEqual(expect.objectContaining({ ok: true, output: { runs: [] } }))
+    expect(await call("workflow.get", { runId: "wrun_missing" })).toMatchObject({ failure: { code: "WORKFLOW_RUN_UNKNOWN", fix: expect.any(String) }, ok: false })
     expect(await call("workflow.list", { workflow: "onboard" }, ["workflows:read"])).toMatchObject({ ok: true })
   })
 
@@ -146,51 +146,47 @@ describe("workflow operations", () => {
     enableWorkflowDevRuns()
     const started = await call("workflow.start", { payload: { name: "ada" }, workflow: "welcome" })
     if (!started.ok) throw new Error("start failed")
-    const { id } = (started.value as { run: { id: string } }).run
-    await expect.poll(async () => await call("workflow.get", { runId: id })).toMatchObject({ ok: true, value: { run: { status: "completed", steps: expect.any(Array) } } })
+    const { id } = (started.output as { run: { id: string } }).run
+    await expect.poll(async () => await call("workflow.get", { runId: id })).toMatchObject({ ok: true, output: { run: { status: "completed", steps: expect.any(Array) } } })
 
-    expect(await call("workflow.runs-clear", {}, ["workflows:read"])).toMatchObject({ ok: false, status: 403 })
-    expect(await call("workflow.runs-clear", {})).toEqual({ ok: true, value: { cleared: 1 } })
+    expect(await call("workflow.runs-clear", {}, ["workflows:read"])).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
+    expect(await call("workflow.runs-clear", {})).toEqual(expect.objectContaining({ ok: true, output: { cleared: 1 } }))
     const read = await call("workflow.get", { runId: id })
-    expect(read).toMatchObject({ ok: true, value: { run: { id, status: "completed" } } })
-    expect(read.ok && (read.value as { run: object }).run).not.toHaveProperty("steps")
+    expect(read).toMatchObject({ ok: true, output: { run: { id, status: "completed" } } })
+    expect(read.ok && (read.output as { run: object }).run).not.toHaveProperty("steps")
 
     enableWorkflowDevRuns()
     await call("workflow.start", { workflow: "welcome" })
-    expect(await call("workflow.runs-clear", {})).toEqual({ ok: true, value: { cleared: 1 } })
+    expect(await call("workflow.runs-clear", {})).toEqual(expect.objectContaining({ ok: true, output: { cleared: 1 } }))
   })
 
   it("says that a runtime outside `vite dev` keeps no run history", async () => {
     await call("workflow.start", { payload: { name: "ada" }, workflow: "welcome" })
-    expect(await call("workflow.runs-clear", {})).toMatchObject({ code: "WORKFLOW_RUNS_UNAVAILABLE", ok: false, status: 409 })
+    expect(await call("workflow.runs-clear", {})).toMatchObject({ failure: { code: "WORKFLOW_RUNS_UNAVAILABLE", status: 409 }, ok: false })
   })
 
   it("rejects an unknown Workflow with the names that exist", async () => {
     expect(await call("workflow.start", { workflow: "missing" })).toMatchObject({
-      code: "WORKFLOW_DEFINITION_NOT_FOUND",
-      message: expect.stringContaining("Available Workflows: welcome."),
+      failure: { code: "WORKFLOW_DEFINITION_NOT_FOUND", why: expect.stringContaining("Available Workflows: welcome."), status: 404 },
       ok: false,
-      status: 404,
     })
   })
 
   it("asks for the Workflow name of a run the runtime did not start", async () => {
     expect(await call("workflow.get", { runId: "wrun_elsewhere" })).toMatchObject({
-      code: "WORKFLOW_RUN_UNKNOWN",
-      message: expect.stringContaining("needs the Workflow name to read run wrun_elsewhere"),
+      failure: { code: "WORKFLOW_RUN_UNKNOWN", why: expect.stringContaining("needs the Workflow name to read run wrun_elsewhere"), status: 400 },
       ok: false,
-      status: 400,
     })
   })
 
   it("fails with WORKFLOW_DISABLED when the app disables Workflow", async () => {
     setWorkflowRuntimeConfig(false)
-    expect(await call("workflow.start", { workflow: "welcome" })).toMatchObject({ code: "WORKFLOW_DISABLED", fix: expect.any(String), ok: false, status: 409 })
+    expect(await call("workflow.start", { workflow: "welcome" })).toMatchObject({ failure: { code: "WORKFLOW_DISABLED", fix: expect.any(String), status: 409 }, ok: false })
   })
 
   it("starts a batch and lists the items that failed", async () => {
     const batch = await call("workflow.start-batch", { items: [{ payload: { name: "ada" } }, { payload: { name: "grace" }, id: "custom-id" }], workflow: "welcome" })
-    expect(batch).toMatchObject({ ok: true, value: { errors: [], runs: [{ workflow: "welcome" }, { workflow: "welcome" }] } })
+    expect(batch).toMatchObject({ ok: true, output: { errors: [], runs: [{ workflow: "welcome" }, { workflow: "welcome" }] } })
   })
 
   it("lists the runs of one Workflow a page at a time", async () => {
@@ -198,10 +194,10 @@ describe("workflow operations", () => {
     const second = await call("workflow.start", { id: "list-b", workflow: "welcome" })
     if (!first.ok || !second.ok) throw new Error("start failed")
     const page = await call("workflow.list", { limit: 1, workflow: "welcome" })
-    expect(page).toMatchObject({ ok: true, value: { cursor: expect.any(String), runs: [{ id: "list-b", driver: "vercel", workflow: "welcome" }] } })
+    expect(page).toMatchObject({ ok: true, output: { cursor: expect.any(String), runs: [{ id: "list-b", driver: "vercel", workflow: "welcome" }] } })
     if (!page.ok) throw new Error("list failed")
-    const { cursor } = page.value as { cursor: string }
-    expect(await call("workflow.list", { cursor, limit: 1, workflow: "welcome" })).toEqual({ ok: true, value: { runs: [expect.objectContaining({ id: "list-a" })] } })
+    const { cursor } = page.output as { cursor: string }
+    expect(await call("workflow.list", { cursor, limit: 1, workflow: "welcome" })).toEqual(expect.objectContaining({ ok: true, output: { runs: [expect.objectContaining({ id: "list-a" })] } }))
     expect(await call("workflow.list", { limit: 0, workflow: "welcome" })).toMatchObject({ ok: false })
   })
 
@@ -209,9 +205,9 @@ describe("workflow operations", () => {
     setWorkflowRuntimeConfig({ driver: "openworkflow", sqlite: { path: ":memory:" } })
     const started = await call("workflow.start", { workflow: "welcome" })
     if (!started.ok) throw new Error("start failed")
-    const { id } = (started.value as { run: { id: string } }).run
+    const { id } = (started.output as { run: { id: string } }).run
     for (const operation of ["workflow.pause", "workflow.resume"] as const) {
-      expect(await call(operation, { runId: id, workflow: "welcome" })).toMatchObject({ code: "WORKFLOW_OPERATION_UNSUPPORTED", fix: expect.any(String), ok: false })
+      expect(await call(operation, { runId: id, workflow: "welcome" })).toMatchObject({ failure: { code: "WORKFLOW_OPERATION_UNSUPPORTED", fix: expect.any(String) }, ok: false })
     }
   })
 
@@ -224,7 +220,7 @@ describe("workflow operations", () => {
     if (!started) throw new Error("start failed")
 
     expect(await call("workflow.send-event", { payload: "approved", runId: started.id, type: "approval", workflow: "welcome" }, ["workflows"])).toMatchObject({ ok: true })
-    await expect.poll(() => call("workflow.get", { runId: started.id, workflow: "welcome" })).toMatchObject({ value: { run: { result: "approved", status: "completed" } }, ok: true })
+    await expect.poll(() => call("workflow.get", { runId: started.id, workflow: "welcome" })).toMatchObject({ output: { run: { result: "approved", status: "completed" } }, ok: true })
   })
 
   it("lets a read-only grant read runs but not start, cancel, or control them", async () => {
@@ -239,16 +235,16 @@ describe("workflow operations", () => {
       ["workflow.restart", { runId: "wrun_1", workflow: "welcome" }],
       ["workflow.send-event", { runId: "wrun_1", type: "approval", workflow: "welcome" }],
     ] as const) {
-      expect(await call(name, input, readOnly)).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false, status: 403 })
+      expect(await call(name, input, readOnly)).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
     }
   })
 
   it("is not reachable with a grant of another section", async () => {
-    expect(await call("workflow.start", { workflow: "welcome" }, ["kv"])).toMatchObject({ ok: false, status: 403 })
+    expect(await call("workflow.start", { workflow: "welcome" }, ["kv"])).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
   })
 
   it("rejects input that is not an object with a Workflow name", async () => {
-    expect(await call("workflow.start", {})).toMatchObject({ ok: false, status: 400 })
-    expect(await call("workflow.start", { workflow: " " })).toMatchObject({ ok: false, status: 400 })
+    expect(await call("workflow.start", {})).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
+    expect(await call("workflow.start", { workflow: " " })).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
   })
 })

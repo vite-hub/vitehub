@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 
 import { env } from "../src/core/declarations.ts"
 import { createRuntimeRegistry } from "../src/core/resolve.ts"
@@ -26,15 +26,15 @@ vi.mock("#vitehub/env/server", () => ({
 const registry = createOperationRegistry([{ operations: envOperations }])
 
 function call(bindings: Record<string, unknown> | undefined, sections: "all" | readonly string[] = "all") {
-  return registry.call("env.inspect", {}, { app: { access: { mode: "app", sections }, ...(bindings ? { env: bindings } : {}), user: null }, caller: "cli" }).then(operationResultOf)
+  return registry.call("env.inspect", {}, { app: { access: { mode: "app", sections }, ...(bindings ? { env: bindings } : {}), user: null }, caller: "cli" })
 }
 
 describe("env.inspect", () => {
   it("returns the status of each Server Env entry and the name that supplied it, without values", async () => {
     const result = await call({ VITEHUB_API_KEY: "", VENDOR_API_KEY: canary, TURSO_DATABASE_URL: canary, VITEHUB_WEBHOOK: "" })
-    expect(result).toEqual({
+    expect(result).toEqual(expect.objectContaining({
       ok: true,
-      value: {
+      output: {
         entries: [
           { blocking: false, name: "VENDOR_API_KEY", names: ["VITEHUB_API_KEY", "VENDOR_API_KEY"], path: "env.server.apiKey", required: true, secret: true, source: "env", status: "available" },
           { blocking: false, names: ["VITEHUB_REGION", "REGION"], path: "env.server.region", required: true, secret: false, source: "env", status: "defaulted" },
@@ -45,21 +45,21 @@ describe("env.inspect", () => {
         ],
         ok: false,
       },
-    })
+    }))
     expect(JSON.stringify(result)).not.toContain(canary)
     expect(JSON.stringify(result)).not.toContain(String(canary.length))
   })
 
   it("is ok when every required value is set", async () => {
     const result = await call({ VENDOR_API_KEY: canary, DATABASE_URL: canary, WEBHOOK: canary })
-    expect(result).toMatchObject({ ok: true, value: { ok: true } })
+    expect(result).toMatchObject({ ok: true, output: { ok: true } })
     expect(JSON.stringify(result)).not.toContain(canary)
   })
 
   it("names the host that the app runs on", async () => {
     vi.stubEnv("VITEHUB_HOST", "cloudflare")
     try {
-      expect(await call({})).toMatchObject({ ok: true, value: { host: "cloudflare" } })
+      expect(await call({})).toMatchObject({ ok: true, output: { host: "cloudflare" } })
     }
     finally {
       vi.unstubAllEnvs()
@@ -67,7 +67,7 @@ describe("env.inspect", () => {
   })
 
   it("answers only to a call whose access includes the env section", async () => {
-    expect(await call({}, ["kv"])).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false, status: 403 })
+    expect(await call({}, ["kv"])).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
     expect(await call({}, ["env:read"])).toMatchObject({ ok: true })
   })
 
