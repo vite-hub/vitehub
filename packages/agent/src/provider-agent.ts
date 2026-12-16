@@ -1662,7 +1662,7 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
         let executionError: unknown
         let forceKill: ReturnType<typeof setTimeout> | undefined
         let termination: Promise<void> | undefined
-        const killProcessGroup = (killSignal: NodeJS.Signals) => {
+        const killProcessGroup = (killSignal: NodeJS.Signals | 0) => {
           if (!child.pid) return false
           try {
             process.kill(-child.pid, killSignal)
@@ -1681,7 +1681,12 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
           termination = new Promise((resolve) => {
             forceKill = setTimeout(() => {
               killProcessGroup("SIGKILL")
-              resolve()
+              const exitDeadline = Date.now() + 1000
+              const waitForExit = () => {
+                if (Date.now() < exitDeadline && killProcessGroup(0)) setTimeout(waitForExit, 5)
+                else resolve()
+              }
+              waitForExit()
             }, 250)
           })
         }
