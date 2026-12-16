@@ -20,6 +20,32 @@ export const cms: Record<string, Flow> = {
     expect(await (await app.fetch("/sitemap.xml")).text()).toContain("/pages/about")
   },
 
+  async comments(app) {
+    const page = "/posts/crossing"
+    const comment = (body: string, field: string) => app.fetch("/_vitehub/comments/threads", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: app.origin },
+      body: JSON.stringify({ page, body, anchor: { kind: "element", selector: "h1", field, x: 100, y: 200 } }),
+    })
+    const title = "posts:crossing#title"
+    if (selectedMode !== "dev") {
+      expect((await comment("Title: Untrusted", title)).status).toBe(403)
+      return
+    }
+    expect(await (await app.fetch(`${page}?vitehub`)).text()).toContain("/_vitehub/page/assets/loader.js")
+    const note = await comment("I like this title", title)
+    expect(await note.json()).toMatchObject({ data: { messages: [{ body: "I like this title" }] } })
+    const mismatch = await comment("Title: Wrong post", "posts:keeper#title")
+    expect(await mismatch.json()).toMatchObject({ data: { messages: [{ body: "Title: Wrong post" }] } })
+    const edited = await comment("Title: Against the tide", title)
+    expect(await edited.json()).toMatchObject({ data: { messages: [
+      { body: "Title: Against the tide" },
+      { author: { id: "headline" }, body: expect.stringContaining("Draft saved") },
+    ] } })
+    const published = await app.fetch("/api/content/get/posts/crossing")
+    expect(await published.json()).toMatchObject({ data: { title: "The crossing" } })
+  },
+
   async database(app) {
     const journal = await app.fetch("/api/journal")
     expect(journal.status).toBe(200)

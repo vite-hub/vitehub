@@ -10,6 +10,7 @@ import { hubAuth } from "../src/vite.ts"
 import { runViteHubCli } from "../../cli/src/index.ts"
 import { eventDatabase } from "./event-helpers.ts"
 import type { AuthDefinition, AuthRuntimeOptions } from "../src/types.ts"
+import { openSignUps } from "./open-sign-ups.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 import { requestEvent } from "./request-event.ts"
 
@@ -33,6 +34,7 @@ async function setup(overrides: AuthRuntimeOptions = {}) {
     ...overrides,
   })
   await (await getMigrations(createBetterAuthOptions(definition))).runMigrations()
+  await openSignUps(getAuthForDefinition(definition))
   const request = (path: string, body?: object, cookie?: string) => handleAuthRequest(definition, new Request(`${origin}/api/auth/${path}`, {
     method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined,
     headers: { "content-type": "application/json", origin, "user-agent": "Mozilla/5.0 (iPhone) Mobile", "x-forwarded-for": "192.0.2.42", ...(cookie ? { cookie } : {}) },

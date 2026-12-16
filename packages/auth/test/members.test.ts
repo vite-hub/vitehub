@@ -8,6 +8,7 @@ import { defineAuth } from "../src/index.ts"
 import { createAuthConsole } from "../src/console-runtime.ts"
 import { createAuthForRequest, resetAuth } from "../src/internal/server.ts"
 import { stateless } from "../src/presets.ts"
+import { openSignUpRow } from "./open-sign-ups.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 
 const origin = "https://app.example.com"
@@ -41,7 +42,7 @@ function stubGitHub(account: { id: number, email: string, verified?: boolean, or
 }
 
 function createMembersAuth(options: { plugins?: BetterAuthPlugin[] } = {}) {
-  const db: Record<string, Row[]> = { account: [], session: [], user: [], verification: [] }
+  const db: Record<string, Row[]> = { account: [], session: [], user: [], verification: [openSignUpRow()] }
   const definition = defineFixedAuth({
     database: memoryAdapter(db),
     emailAndPassword: { enabled: true },

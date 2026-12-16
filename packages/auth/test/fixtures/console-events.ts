@@ -4,6 +4,7 @@ import type { SecondaryStorage } from "better-auth";
 import { defineAuth, createDatabaseAuthEventStore } from "../../src/index.ts";
 import { createBetterAuthOptions, getAuthForDefinition } from "../../src/internal/server.ts";
 import { createAuthConsole } from "../../src/console-runtime.ts";
+import { writeSignUpMode } from "../../src/sign-up-mode.ts";
 import { eventDatabase } from "../event-helpers.ts";
 import { defineFixedAuth } from "../fixed-auth.ts"
 
@@ -35,6 +36,7 @@ export async function consoleEventsFixture(options: {
   try {
     await (await getMigrations(createBetterAuthOptions(definition))).runMigrations();
     const auth = getAuthForDefinition(definition);
+    await writeSignUpMode(await auth.$context, "open");
     const request = (path: string, body: object, cookie = "") =>
       auth.handler(
         new Request(`${origin}/api/auth/${path}`, {

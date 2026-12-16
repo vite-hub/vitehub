@@ -1,6 +1,6 @@
 import * as v from "valibot"
 
-import { authConsoleActionOperations, authConsoleImpersonationOperations, authConsoleReadOperations } from "../../console/runtime/auth-operations.ts"
+import { authConsoleActionOperations, authConsoleImpersonationOperations, authConsoleReadOperations, authConsoleSignUpOperation } from "../../console/runtime/auth-operations.ts"
 import { defineConsoleOperation, text } from "../../console/runtime/server/operations.ts"
 
 import type { AuthConsole, AuthConsoleErrorCode, AuthConsoleMutation } from "@vite-hub/auth/console-runtime"
@@ -81,6 +81,16 @@ export const authConsoleOperations: readonly AnyOperation[] = [
   authAction("editField", "Change one field of a user.", "write", v.strictObject({ field: authId, userId: authId, value: authValue }), input => ({ action: "editField", ...input }), "userId", ({ field, userId }) => `Changed the field ${field} of the user ${userId}.`),
   authAction("revokeSession", "End one session.", "destructive", v.strictObject({ id: authId }), input => ({ action: "revokeSession", ...input }), "id", ({ id }) => `Ended the session ${id}.`),
   authAction("revokeConsent", "Revoke the access that a user granted an Agent client.", "destructive", v.strictObject({ id: authId }), input => ({ action: "revokeConsent", ...input }), "id", ({ id }) => `Revoked the consent ${id} of an Agent client.`),
+  defineConsoleOperation({
+    cli: { positional: ["mode"] },
+    description: "Choose who may sign up: `invite` admits a new person only with a pending invitation, `open` admits anyone that VITEHUB_MEMBERS allows. Existing users keep signing in.",
+    input: v.strictObject({ mode: v.picklist(["invite", "open"]) }),
+    kind: "write",
+    mcp: false,
+    name: authConsoleSignUpOperation,
+    run: async ({ mode }, context) => (await import("./auth.ts")).runAuthConsoleSignUpMode(context, mode),
+    section: "auth",
+  }),
   defineConsoleOperation({
     description: "Check that the caller may open the app in the browser as a user, and return the app path to open. The Console then signs an impersonate Site access token. The browser must be signed in to the app with the email of the person who asks.",
     exclude: { mcp: "It opens the app in a browser. Use the Console Auth section." },

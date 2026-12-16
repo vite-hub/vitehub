@@ -78,8 +78,17 @@ export type AuthConsolePage =
   | "sessions"
   | "organizations"
   | "agents";
+/** The sign-up mode of the app and whether this access may change it. */
+export interface AuthConsoleSignUps {
+  mode: "invite" | "open";
+  /** Whether Better Auth's `organization()` plugin gives the app invitations. Without it, only `open` admits new people. */
+  invitations: boolean;
+  edit: AuthConsoleCapability;
+}
 export interface AuthConsoleDescription {
   access: string[];
+  /** Present only when Auth gates sign-ups, which needs a stored database. */
+  signUps?: AuthConsoleSignUps;
   actions: Record<AuthConsoleAction, AuthConsoleCapability>;
   fields: AuthConsoleField[];
   pages: AuthConsolePage[];
