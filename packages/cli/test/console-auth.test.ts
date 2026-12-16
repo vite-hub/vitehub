@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import { describe, expect, it, vi } from "vitest"
 
-import { createProject, pnpmManifest, runSetup, viteConfig } from "./setup-helpers.ts"
+import { createProject, pnpmManifest, runOperationCommand, runSetup, viteConfig } from "./setup-helpers.ts"
 
 import type { ConsoleCredential } from "../src/setup/console-auth.ts"
 
@@ -68,13 +68,13 @@ describe("vitehub login, whoami, and logout", () => {
       consoles: { [consoleUrl]: { expiresAt: expect.any(Number), keyId: "key-1", team: { id: "t1", name: "Ada's team" }, token, user: { email: "ada@example.com", id: "u1", name: "Ada" } } },
     })
 
-    const whoami = await runSetup(["whoami"], home, env, { fetch: console.fetch })
+    const whoami = await runOperationCommand(["whoami"], home, env, { fetch: console.fetch })
     expect(whoami.exitCode).toBe(0)
-    expect(whoami.stdout).toBe(`Ada (ada@example.com) in team Ada's team (owner) on ${consoleUrl}\nKey from ${file}, for every project of the team, expires on 13 Feb 2027.\n`)
+    expect(whoami.text).toBe(`Ada (ada@example.com) in team Ada's team (owner) on ${consoleUrl}\nKey from ${file}, for every project of the team, expires on 13 Feb 2027.\n`)
     expect(console.requests.at(-1)).toMatchObject({ authorization: `Bearer ${token}`, method: "POST", path: "/api/operations/account.whoami" })
 
-    const json = await runSetup<{ user: { name: string }, source: string }>(["whoami", "--json"], home, env, { fetch: console.fetch })
-    expect(json.json).toMatchObject({ console: consoleUrl, schemaVersion: 1, source: file, user: { name: "Ada" } })
+    const json = await runOperationCommand<{ user: { name: string } }>(["whoami", "--json"], home, env, { fetch: console.fetch })
+    expect(json.json).toMatchObject({ user: { name: "Ada" } })
     expect(json.stdout).not.toContain(token)
 
     const logout = await runSetup(["logout"], home, env, { fetch: console.fetch })
@@ -83,9 +83,9 @@ describe("vitehub login, whoami, and logout", () => {
     expect(console.requests.at(-1)).toMatchObject({ authorization: `Bearer ${token}`, method: "DELETE", path: "/api/api-keys/current" })
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ consoles: {}, version: 1 })
 
-    const after = await runSetup(["whoami", "--json"], home, env, { fetch: console.fetch })
+    const after = await runOperationCommand(["whoami", "--json"], home, env, { fetch: console.fetch })
     expect(after.exitCode).toBe(1)
-    expect(after.json).toMatchObject({ error: { code: "CLI_CONSOLE_SIGNED_OUT" } })
+    expect(after.failure).toMatchObject({ code: "CLI_CONSOLE_SIGNED_OUT" })
   })
 
   it("tells the person that the key of an account-wide login works on every team", async () => {
@@ -111,10 +111,10 @@ describe("vitehub login, whoami, and logout", () => {
     const file = join(home, "vitehub", "credentials.json")
     expect(JSON.parse(await readFile(file, "utf8")).consoles[consoleUrl].user).toEqual(passkeyUser)
 
-    const whoami = await runSetup(["whoami"], home, env, { fetch: console.fetch })
+    const whoami = await runOperationCommand(["whoami"], home, env, { fetch: console.fetch })
     expect(whoami.exitCode).toBe(0)
-    expect(whoami.stdout).toBe(`Ada in team Ada's team (owner) on ${consoleUrl}\nKey from ${file}, for every project of the team, expires on 13 Feb 2027.\n`)
-    const json = await runSetup<{ user: ConsoleCredential["user"] }>(["whoami", "--json"], home, env, { fetch: console.fetch })
+    expect(whoami.text).toBe(`Ada in team Ada's team (owner) on ${consoleUrl}\nKey from ${file}, for every project of the team, expires on 13 Feb 2027.\n`)
+    const json = await runOperationCommand<{ user: ConsoleCredential["user"] }>(["whoami", "--json"], home, env, { fetch: console.fetch })
     expect(json.json.user).toEqual(passkeyUser)
   })
 
@@ -169,9 +169,9 @@ describe("vitehub login, whoami, and logout", () => {
   it("uses VITEHUB_CONSOLE_TOKEN before the saved key", async () => {
     const home = await createProject()
     const console = fakeConsole()
-    const whoami = await runSetup(["whoami"], home, { VITEHUB_CONSOLE_TOKEN: token, VITEHUB_CONSOLE_URL: consoleUrl, XDG_CONFIG_HOME: home }, { fetch: console.fetch })
+    const whoami = await runOperationCommand(["whoami"], home, { VITEHUB_CONSOLE_TOKEN: token, VITEHUB_CONSOLE_URL: consoleUrl, XDG_CONFIG_HOME: home }, { fetch: console.fetch })
     expect(whoami.exitCode).toBe(0)
-    expect(whoami.stdout).toContain("Key from VITEHUB_CONSOLE_TOKEN")
+    expect(whoami.text).toContain("Key from VITEHUB_CONSOLE_TOKEN")
     expect(whoami.stdout).not.toContain(token)
   })
 
@@ -204,20 +204,19 @@ describe("vitehub login, whoami, and logout", () => {
     }) as typeof globalThis.fetch
     const env = { XDG_CONFIG_HOME: join(root, "xdg") }
 
-    const fromConfig = await runSetup<{ console: string }>(["whoami", "--json"], root, env, { fetch })
+    const fromConfig = await runOperationCommand(["whoami", "--json"], root, env, { fetch })
     expect(fromConfig.exitCode).toBe(0)
-    expect(fromConfig.json.console).toBe(selfHosted)
 
-    const fromEnv = await runSetup<{ console: string }>(["whoami", "--json"], root, { ...env, VITEHUB_CONSOLE_URL: consoleUrl }, { fetch })
-    expect(fromEnv.json.console).toBe(consoleUrl)
+    const fromEnv = await runOperationCommand(["whoami", "--json"], root, { ...env, VITEHUB_CONSOLE_URL: consoleUrl }, { fetch })
+    expect(fromEnv.exitCode).toBe(0)
 
-    const fromFlag = await runSetup<{ console: string }>(["whoami", "--json", "--console", consoleUrl], root, env, { fetch })
-    expect(fromFlag.json.console).toBe(consoleUrl)
+    const fromFlag = await runOperationCommand(["whoami", "--json", "--console", consoleUrl], root, env, { fetch })
+    expect(fromFlag.exitCode).toBe(0)
     expect(calls).toEqual([selfHosted, consoleUrl, consoleUrl])
 
-    const withEnvToken = await runSetup<{ console: string }>(["whoami", "--json"], root, { ...env, VITEHUB_CONSOLE_TOKEN: token }, { fetch })
+    const withEnvToken = await runOperationCommand(["whoami", "--json"], root, { ...env, VITEHUB_CONSOLE_TOKEN: token }, { fetch })
     expect(withEnvToken.exitCode).toBe(0)
-    expect(withEnvToken.json.console).toBe(selfHosted)
+    expect(calls.at(-1)).toBe(selfHosted)
 
     const invalid = await runSetup(["logout", "--console="], root, env, { fetch })
     expect(invalid.exitCode).toBe(1)
@@ -229,12 +228,12 @@ describe("vitehub login, whoami, and logout", () => {
     const root = await createProject({ "package.json": pnpmManifest, "vite.config.ts": viteConfig(`{ console: { url: "${consoleUrl}" } }`) })
     const { fetch, requests } = fakeConsole()
     const env = { VITEHUB_CONSOLE_TOKEN: token, XDG_CONFIG_HOME: join(root, "xdg") }
-    const signedOut = await runSetup(["whoami"], root, env, { fetch })
+    const signedOut = await runOperationCommand(["whoami"], root, env, { fetch })
     expect(signedOut.exitCode).toBe(1)
     expect(signedOut.stderr).toContain(consoleUrl)
     expect(requests).toEqual([])
 
-    const authorized = await runSetup(["whoami", "--console", consoleUrl], root, env, { fetch })
+    const authorized = await runOperationCommand(["whoami", "--console", consoleUrl], root, env, { fetch })
     expect(authorized.exitCode).toBe(0)
     expect(requests.map(request => request.authorization)).toEqual([`Bearer ${token}`])
   })

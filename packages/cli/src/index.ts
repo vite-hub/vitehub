@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync } from "node:fs"
 import process from "node:process"
 
+import { readPackageVersion } from "./package-version.ts"
 import { resolveViteHubCliArgs, skipRoutingUrls } from "./routing-args.ts"
 
 import type { CachedHelpNamespace } from "./help-cache.ts"
@@ -350,16 +351,6 @@ async function loadHelpNamespace(args: string[], helpNamespaces: RunViteHubCliOp
   if (namespace && (isHelpFlag(feature) || namespace.features.some(item => item.name === feature))) return namespace
 }
 
-async function readPackageVersion(): Promise<string> {
-  const manifest = readFileSync(new URL("../package.json", import.meta.url), "utf8")
-  const version = /"version"\s*:\s*"([^"\\]+)"/u.exec(manifest)?.[1]
-  if (!version) {
-    const { cliErrorDiagnostics } = await import("./error-diagnostics.ts")
-    throw cliErrorDiagnostics.CLI_R0002({ message: "[vitehub] The installed @vite-hub/cli package manifest has no valid version." })
-  }
-  return version
-}
-
 function readStageArg(args: readonly string[]): string | undefined {
   let stage: string | undefined
   for (let index = 0; index < args.length; index++) {
@@ -593,7 +584,7 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   }
 
   const cliOperations = operations.filter(operation => !runtimeNames.has(operationCliPath(operation).namespace))
-  const operationCli = createOperationCli(cliOperations, context, { io: { env, stderr: { write: chunk => stderr.write(chunk) }, stdout }, version: await readPackageVersion() })
+  const operationCli = createOperationCli(cliOperations, context, await readPackageVersion())
   const listed = [...namespaces, ...operationNamespaces(cliOperations, namespaces)]
   if (complete) helpRecording?.write(listed, (await loadCommands()).map(({ description, name }) => ({ description, name })), inputs)
   if (!args.length || isRootHelp(args)) {
