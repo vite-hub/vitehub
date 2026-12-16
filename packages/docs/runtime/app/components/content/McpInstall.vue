@@ -39,7 +39,7 @@ onMounted(() => {
 })
 
 const prompt = computed(() => mcp
-  ? `Add the ${site.name} MCP server to this agent. Name it ${mcp.name} and use Streamable HTTP at ${mcp.url}. Then list its tools to confirm it works.`
+  ? `Connect to the ${site.name} MCP server at ${mcp.url} as ${mcp.name} over Streamable HTTP, then list its tools.`
   : "")
 const command = computed(() => mcp ? `npx add-mcp ${mcp.url} --name ${mcp.name}` : "")
 </script>

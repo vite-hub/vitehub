@@ -7,9 +7,9 @@ navigation.group: Use the Console
 icon: i-lucide-layout-list
 ---
 
-The Console shows a section for each primitive that your app installs and that [`authorize`](/docs/console/access) allows for you: Auth, Env, Agents, Skills, Served skills, Channels, Usage, MCP client, Logs, Content, Comments, Blob, Databases, Email, KV, Cache, Rate limits, Sandbox tasks, Workspaces, Workflows, Queues and Schedules.
+The Console shows a section for each primitive that your app installs and that [`authorize`](/docs/console/access) allows for you: Auth, Env, Agents, Skills, Served skills, Channels, Usage, MCP, Logs, Content, Comments, Blob, Databases, Email, KV, Cache, Rate limits, Sandbox tasks, Workspaces, Workflows, Queues and Schedules.
 
-[Agents in the Console](/docs/console/agents) covers Agents, Skills and Usage, and [MCP client](/docs/console/mcp-client) covers the MCP client page of the account area.
+[Agents in the Console](/docs/console/agents) covers Agents, Skills and Usage, and [MCP client](/docs/console/mcp-client) covers the MCP client page of the account area, and the **MCP** section that an app shows when it announces an MCP server.
 
 Add your own Vue pages and sidebar groups with [Console apps](/docs/console/console-apps).
 

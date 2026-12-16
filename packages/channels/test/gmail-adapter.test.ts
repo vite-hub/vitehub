@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 
 import { createGmailOAuthClient, gmail, gmailLabelPalette } from "../src/adapters.ts"
-import { getGmailChannelConfig, installChannelServerEnv, readGmailSettings } from "../src/server/internal.ts"
+import { getGmailChannelConfig, installChannelServerEnv, listGmailHistory, readGmailSettings } from "../src/server/internal.ts"
 
 afterEach(() => {
   installChannelServerEnv(undefined)
@@ -42,5 +42,18 @@ it("reports a refused Gmail OAuth refresh with a code, the HTTP status, and a fi
     message: "Google OAuth token refresh failed with HTTP 400: invalid_grant.",
     status: 400,
     fix: expect.stringContaining("refresh token"),
+  })
+})
+
+describe("listGmailHistory()", () => {
+  it("reports which added messages history already lists under INBOX, without changing ids", async () => {
+    const client = async () => ({ historyId: "9", nextPageToken: "next", history: [
+      { messagesAdded: [{ message: { id: "inbox", labelIds: ["INBOX", "UNREAD"] } }, { message: { id: "sent", labelIds: ["SENT"] } }] },
+      { messagesAdded: [{ message: { id: "unknown" } }, { message: { id: "empty", labelIds: [] } }] },
+      {},
+    ] })
+    await expect(listGmailHistory(client, { startHistoryId: "1" })).resolves.toEqual({
+      historyId: "9", ids: ["inbox", "sent", "unknown", "empty"], inboxIds: ["inbox"], nextPageToken: "next",
+    })
   })
 })

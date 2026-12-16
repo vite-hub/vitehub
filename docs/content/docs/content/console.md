@@ -35,7 +35,7 @@ When the app lacks something a feature needs, the Console shows the fix in its p
 | --- | --- |
 | Find a document | Search, filter by state (draft, changed, published, deleted) or by enum, boolean, and tag fields, and sort by title or the first date field. **Updated** shows the last change. Hover it for the exact time. |
 | Edit fields | Property rows under the title, from the collection's [JSON Schema](/docs/content/configure#fields). Empty optional fields fold behind **Show N more**. JSON and YAML documents have no body, so their rows fill the page and show every field. |
-| Edit the body | A block editor over the Markdown. Select text to format it. Type <kbd>/</kbd> to insert blocks, images, and the collection's [components](/docs/content/configure#define-collections). Hover a block for ⋮⋮ (move, turn into, duplicate, copy link, delete) and + (insert below). |
+| Edit the body | A block editor over the Markdown. Select text to format it. Type <kbd>/</kbd> to insert blocks, images, and the collection's [components](/docs/cms/markdown-components). Hover a block for ⋮⋮ (move, turn into, duplicate, copy link, delete) and + (insert below). |
 | Edit SEO | A [`seo()` field](/docs/content/seo#seo-fields) adds an **SEO** group with counters, fallbacks, previews, and **Hide from search**. See [SEO](/docs/content/seo#console). |
 | See the fields | **Fields** in the header of a collection, and on each row of **Settings**, opens a read-only list of the fields with their type, the title field, the path, and the format. Change the `fields` of the collection in code to change the form. |
 | Edit settings | Open **Settings**, or find the singleton with <kbd>⌘</kbd> <kbd>K</kbd>. It opens straight into its editor with field defaults until the first edit saves it. The Console cannot delete it. |
@@ -95,9 +95,15 @@ The editor reports every 15 seconds, or 60 while hidden. After 15 minutes withou
 
 ## Preview the page
 
-When the Console and your app share an origin, select **Preview the page** in the editor header. It opens a side preview with **Draft** and **Published** views. In **Draft**, click a field marked with [`contentField()`](/docs/content/server-api#field-addresses) to select it in the editor. The collection needs a `url` on the app origin.
+Select **Preview the page** in the editor header. It opens a side preview with **Draft** and **Published** views. The collection needs a `url` on the app origin.
 
-A Console that shows an app on another origin, such as an `account` Console, has no side preview. Select **Open the preview in a new tab** in the editor header instead. This opens the document's page on your app with its saved draft. The rest of the page shows published content. Wait for the draft to save before you open the preview.
+When the Console and your app share an origin, click a field marked with [`contentField()`](/docs/content/server-api#field-addresses) in the **Draft** view to select it in the editor. You can also edit text fields in place.
+
+A Console that shows an app on another origin, such as an `account` Console or a Console at `https://console.example.com` for an app at `https://www.example.com`, shows the same side preview. The app lets its own Console, and only that origin, post the draft into the frame. The Console cannot read a page of another origin, so the preview does not select fields, edit text in place, or follow the address of the page. It shows the page and the **Draft** and **Published** views, and a page that does not load in 20 seconds shows an error with **Retry**.
+
+The browser sends the cookies of your app in the frame only when the Console and the app are on the same site, such as `console.example.com` and `www.example.com`. When they are on different sites, the frame has no cookies. A page behind [Site access](/docs/console/site-access) then shows its sign-in page, not the document. Open the page in a new tab in that case. A page that sets `X-Frame-Options` or its own `frame-ancestors` policy without the Console origin does not show in the frame either.
+
+Select **Open the preview in a new tab** in the editor header to open the document's page on your app with its saved draft. The rest of the page shows published content. Wait for the draft to save before you open the preview.
 
 The new-tab button also needs `url` on the collection. The Console asks your app first, and the app checks that you may read the document. Then the Console opens the page with a [signed `preview` token](/docs/console/site-access#impersonation-and-content-preview). Your app renders the draft with the [preview frame](/docs/content/preview) of `server/content.ts`.
 
@@ -130,7 +136,7 @@ The editing menu in the header switches between **Collaborative** and **Local on
 
 The rich editor edits the Markdown body through Comark. Opening a document or switching between Rich and Source writes nothing, so the text stays byte for byte until someone edits it. A save keeps comments, quotes, and key order on unchanged frontmatter lines when it can edit the YAML safely. For files with CRLF line endings or frontmatter that cannot be edited safely, a save rewrites the frontmatter. After an edit, the editor writes canonical Markdown, so `*` bullets can become `-`. Marks around the same text are equal to the editor, so `**[a](/x)**` can become `[**a**](/x)`.
 
-If a body uses Markdown the rich editor would drop, such as a footnote definition the base parser drops, Rich mode is read-only for it and says so. Edit it in Source. Components round-trip through the shared Comark UI schema without a collection declaration.
+Rich mode opens a body read-only if saving would lose Markdown. For example, edit `[Walk][trail]` and its shared definition `[trail]: /walk` in Source. Inline links such as `[Walk](/walk)` stay editable in Rich mode. Components round-trip through the shared Comark UI schema without a collection declaration.
 
 Images from the `/` menu, or pasted or dropped into the body, go through the [media picker](#pick-media-for-documents). The title is the page heading, so start the body with its first paragraph, not a `# Title` that repeats it.
 

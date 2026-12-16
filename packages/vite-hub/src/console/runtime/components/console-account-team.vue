@@ -5,7 +5,7 @@ import { computed, nextTick, onMounted, ref, shallowRef, watch, watchPostEffect 
 import type { ConsoleSignInMethods, ConsoleTeamDetails, ConsoleTeamInvitation, ConsoleTeamMember } from "../client/account";
 import { accountAppStatusLabels, cancelConsoleInvitation, checkConsoleAccountProject, earlyConsoleTeam, inviteConsoleMember, loadConsoleSignInMethods, loadConsoleTeam, removeConsoleMember, resendConsoleInvitation, updateConsoleMemberAccess, updateConsoleMemberRole } from "../client/account";
 import type { ConsoleAccessApp, ConsoleAccessReport, ConsoleMemberAccess } from "../client/member-access";
-import { accessApps, accessProblem, accessSummary, everyApp, sameAccess } from "../client/member-access";
+import { accessApps, accessProblem, accessSummary, readEveryApp, sameAccess } from "../client/member-access";
 import { canManageConsoleProjects, consoleInviteRequested, consoleProjectDisplayName, reloadConsoleAccount, useConsoleProjects } from "../client/project-session";
 import { ConsoleRequestError } from "../client/request";
 import { useConsoleToast } from "../client/toast";
@@ -43,7 +43,7 @@ const removeProblem = ref<string>();
 const apps = computed<ConsoleAccessApp[]>(() => (account.value?.projects ?? []).map(project => ({ id: project.id, name: consoleProjectDisplayName(project), hosted: project.keyVariable === null })));
 const inviteAccess = shallowRef<ConsoleMemberAccess>();
 const editing = shallowRef<{ member?: ConsoleTeamMember }>();
-const draft = shallowRef<ConsoleMemberAccess>(everyApp());
+const draft = shallowRef<ConsoleMemberAccess>(readEveryApp());
 const accessBusy = ref(false);
 const accessError = ref<string>();
 const draftProblem = computed(() => accessProblem(draft.value, accessApps(apps.value, draft.value)));
@@ -71,7 +71,7 @@ async function loadSections(projectId: string): Promise<ConsoleAccessReport> {
 }
 
 function editAccess(member?: ConsoleTeamMember): void {
-  draft.value = member ? member.access : inviteAccess.value ?? pendingInvite.value?.access ?? { projectIds: [], projectSections: {} };
+  draft.value = member ? member.access : inviteAccess.value ?? pendingInvite.value?.access ?? readEveryApp();
   accessError.value = undefined;
   editing.value = member ? { member } : {};
 }
@@ -435,7 +435,7 @@ async function copy(invitation: ConsoleTeamInvitation): Promise<void> {
     <ConsoleDialog
       :open="roleChange !== undefined"
       :title="`Make ${roleChange?.member.user.name ?? ''} ${roleChange?.role ?? ''}?`"
-      :description="`${roleChange?.member.user.name ?? 'This person'} now reaches ${roleChange ? summary(roleChange.member.access) : ''}. As ${roleChange?.role === 'owner' ? 'an owner' : 'an admin'}, they reach every app and section, and the Console removes these limits. Making them a member again gives every app.`"
+      :description="`${roleChange?.member.user.name ?? 'This person'} now reaches ${roleChange ? summary(roleChange.member.access) : ''}. As ${roleChange?.role === 'owner' ? 'an owner' : 'an admin'}, they reach every app and section, and the Console removes these limits. Making them a member again gives read access to every app.`"
       :dismissible="!roleBusy"
       :close="{ disabled: roleBusy }"
       @update:open="(value: boolean) => { if (!value && !roleBusy) roleChange = undefined; }"

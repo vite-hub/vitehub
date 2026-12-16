@@ -1,15 +1,18 @@
 /**
- * The app access of a team member or a pending invitation on the Members page: the apps that the person reaches
- * (`projectIds`, `null` for every app), and in some of them the Console sections (`projectSections`). A section entry
+ * The app access of a team member or a pending invitation on the Members page: every app to read, every app to write,
+ * or only the apps in `projectIds`, and in some of them the Console sections (`projectSections`). A section entry
  * is a section id for full use, `<section>:read` for reads, or `content:edit` for drafts. The app's own rules stay the maximum: these limits
- * only take access away. Only the role `member` has limits; owners and admins reach every app.
+ * only take access away. Only the role `member` has limits; owners and admins write every app.
  */
 import { consoleSectionDetails, isConsoleBuiltinSectionId } from "../sections"
 
 /** The apps and the section limits of a member, as `members.update` and `invitations.create` take them. */
 export interface ConsoleMemberAccess {
+  /** The listed apps, or `null` for every app of the team. */
   projectIds: string[] | null
   projectSections: Record<string, string[]>
+  /** Set with `projectIds` `null` when the member changes every app. Without it, the member only reads them. */
+  write?: true
 }
 
 /** What a member may do in one section of one app: nothing, read, edit drafts, or everything that the app gives. */
@@ -30,13 +33,14 @@ export interface ConsoleAccessReport {
 
 const readSuffix = ":read"
 
-export function everyApp(): ConsoleMemberAccess {
+/** The default access of a member: read every app. */
+export function readEveryApp(): ConsoleMemberAccess {
   return { projectIds: null, projectSections: {} }
 }
 
 /** The access of an answer of `members.list` or `invitations.list`. */
-export function memberAccessOf(entry: { projectIds: string[] | null, projectSections?: Record<string, string[]> }): ConsoleMemberAccess {
-  return { projectIds: entry.projectIds ? [...entry.projectIds] : null, projectSections: Object.fromEntries(Object.entries(entry.projectSections ?? {}).map(([id, list]) => [id, [...list]])) }
+export function memberAccessOf(entry: { access: "read" | "write" | "apps", projectIds: string[] | null, projectSections?: Record<string, string[]> }): ConsoleMemberAccess {
+  return { projectIds: entry.projectIds ? [...entry.projectIds] : null, projectSections: Object.fromEntries(Object.entries(entry.projectSections ?? {}).map(([id, list]) => [id, [...list]])), ...(entry.access === "write" ? { write: true } : {}) }
 }
 
 export function sectionModeOf(list: readonly string[], section: string): ConsoleSectionMode {
@@ -93,15 +97,15 @@ export function accessProblem(access: ConsoleMemberAccess, apps: readonly Consol
 }
 
 /** The input fields of `members.update` and `invitations.create`. `{}` sections clears old limits of the listed apps. */
-export function accessInput(access: ConsoleMemberAccess): { projectIds: string[] | null, projectSections?: Record<string, string[]> } {
-  if (!access.projectIds) return { projectIds: null }
+export function accessInput(access: ConsoleMemberAccess): { access: "read" | "write" } | { projectIds: string[], projectSections: Record<string, string[]> } {
+  if (!access.projectIds) return { access: access.write ? "write" : "read" }
   const ids = access.projectIds
   return { projectIds: [...ids], projectSections: Object.fromEntries(Object.entries(access.projectSections).filter(([id]) => ids.includes(id))) }
 }
 
-/** A short summary for a row: `All apps`, `No apps`, or the app names, and whether some sections have limits. */
+/** A short summary for a row: `All apps · Read`, `All apps · Write`, `No apps`, or the app names, and whether some sections have limits. */
 export function accessSummary(access: ConsoleMemberAccess, apps: readonly ConsoleAccessApp[]): string {
-  if (!access.projectIds) return "All apps"
+  if (!access.projectIds) return access.write ? "All apps · Write" : "All apps · Read"
   if (!access.projectIds.length) return "No apps"
   const names = access.projectIds.map(id => apps.find(app => app.id === id)?.name ?? id)
   const shown = names.length > 2 ? `${names.slice(0, 2).join(", ")} +${names.length - 2}` : names.join(", ")
@@ -113,6 +117,7 @@ export function sameAccess(first: ConsoleMemberAccess, second: ConsoleMemberAcce
   const key = (access: ConsoleMemberAccess) => JSON.stringify(accessInput({
     projectIds: access.projectIds ? [...access.projectIds].sort() : null,
     projectSections: Object.fromEntries(Object.entries(access.projectSections).map(([id, list]) => [id, [...list].sort()] as const).sort(([a], [b]) => a.localeCompare(b))),
+    ...(access.write ? { write: access.write } : {}),
   }))
   return key(first) === key(second)
 }

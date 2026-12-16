@@ -838,16 +838,15 @@ The Comments section of the [Console](/docs/console) lists the 500 threads with 
 
 ## Fix comments with an Agent
 
-Open a thread, choose **Copy prompt**, and paste the text into your coding agent. To copy all open threads on the page, choose **Copy prompt** in the pill or in **All comments**. The prompt includes the page URL, the comments and replies, where each thread starts, its version and links to attached files. You can use it without an MCP connection.
+Open a thread, choose **Copy prompt**, and paste the text into your coding agent. To copy all open threads on the page, choose **Copy prompt** in the pill or in **All comments**. For guests and apps with a custom `authorize` policy, the prompt includes the page URL, comments, replies, locations, versions and file links.
 
 ```txt [Prompt]
-Fix this comment on https://app.example.com/portal/pricing
+Fix this comment on https://app.example.com/portal/pricing and summarize the changes.
 "The title wraps on a phone. Keep it on one line." — Max, on main > h1 (version 4)
 Files: https://app.example.com/_vitehub/comments/files/f_8k2
-When you are done, tell me what you changed.
 ```
 
-If your Console account can read threads through the [ViteHub MCP](/docs/console/mcp), the prompt also tells the Agent to verify the app and team before it calls `comments.get`. It asks the Agent to resolve each thread with a reply only if you have `comments.resolve` access. The Agent acts as you. Your app's `authorize` policy applies to each call.
+With the default Comments access policy, if your Console account can read threads through the [ViteHub MCP](/docs/console/mcp), the prompt gives the Console host, team, app and thread IDs. The Agent can check the app and team and call `comments.get` for current feedback. The prompt still includes available file links because `comments.get` returns attachment keys, not files. It asks the Agent to resolve each thread with a reply only if you have `comments.resolve` access.
 
 To build the same text, use `commentsAgentPrompt({ url, threads, agent })` from `@vite-hub/comments/client`. Pass the open threads you want to include. The optional `agent` comes from `/session` and contains `{ mcp, project, resolve }`. The client also exports this function as `commentsPagePrompt`.
 

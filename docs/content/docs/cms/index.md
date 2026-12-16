@@ -8,7 +8,11 @@ navigation.order: 1
 icon: i-lucide-newspaper
 ---
 
-::product-hero{install="vitehub add content" headline="Store and publish drafts in Blob or GitHub." tagline="Configure `store` in `defineContent()` from `vite-hub/content` and roles from `vite-hub/cms/access`. Publish directly or via pull requests."}
+::product-hero{install="vitehub add content"}
+  ## Write Markdown together and publish from ViteHub.
+
+  Edit a draft in the [CMS demo](/cms). Store your own drafts in Blob or GitHub.
+
   :landing-demo{name="cms"}
 ::
 
@@ -29,11 +33,11 @@ icon: i-lucide-newspaper
 
 ## What you get
 
-- [Automatic storage wiring](/docs/cms/configure#what-the-store-adds): both stores use Workspace and a Database for editor sessions. Only the default store adds Blob and history tables. Run `vitehub database generate` once.
-- [Blob and Database store](/docs/cms/get-started#keep-the-default-store): keeps drafts, revisions, and scheduled publishes with no GitHub access.
-- [GitHub store](/docs/cms/configure#github-store): commits drafts to `vitehub/content` and publishes to `main`, uniting Git checkouts and Console edits.
-- [Pull request publishing](/docs/cms/configure#pull-request-mode): set `publish: 'pr'` to open a reviewable pull request instead of committing directly.
-- [Editor roles](/docs/cms/access): pair `cmsContentAuthorize` with Better Auth `admin()` to control who edits and publishes.
+- [Automatic storage wiring](/docs/cms/configure#what-the-store-adds): both stores use Workspace and a Database for editor sessions. Run `vitehub database generate` once.
+- [Blob and Database store](/docs/cms/get-started#keep-the-default-store): keeps drafts, revisions, and schedules.
+- [GitHub store](/docs/cms/configure#github-store): commits drafts to `vitehub/content` and publishes to `main`.
+- [Pull request publishing](/docs/cms/configure#pull-request-mode): set `publish: 'pr'` for review before publication.
+- [Editor roles](/docs/cms/access): control who can edit and publish with `cmsContentAuthorize` and Better Auth `admin()`.
 
 ## Limits
 
@@ -46,6 +50,7 @@ See [Limits and errors](/docs/cms/limits-and-errors).
 ## Next
 
 - [Choose where CMS keeps documents](/docs/cms/get-started)
+- [Write components in Markdown](/docs/cms/markdown-components)
 - [Read the server API](/docs/cms/server-api)
 
 ::agent-only
@@ -54,6 +59,8 @@ CMS (`@vite-hub/cms`) provides the storage backend and role policies for Content
 Keep `store` in `server/content.ts` as an object of static literals (`CONTENT_B0001`). Do not reuse a Workspace name from `server/workspaces/` (`WORKSPACE_B0003`). For GitHub storage, set `store: { repo: 'owner/name' }` and `VITEHUB_GITHUB_TOKEN`, enable KV on serverless hosts to cache trees, and set `publish: 'pr'` for pull request publishing. GitHub store does not support `content.schedule()` (`CONTENT_R0016`).
 
 Import `cmsAccess`, `cmsContentAuthorize`, `cmsCommentsAuthorize`, and `cmsConsoleAuthorize` from `vite-hub/cms/access` to pair with Better Auth `admin()`. Without `authorize`, `content.can()` denies every action. On a two-sided GitHub conflict (`WORKSPACE_CONFLICT`), [read the published version and reapply your edit](/docs/cms/limits-and-errors#changed-on-both-sides) before saving with `ifPublishedDigest` and `ifDigest`.
+
+For a Markdown body, read [the component contract](/docs/cms/markdown-components) before editing a fence. Keep references and unknown blocks intact.
 
 Prove the CMS by saving a draft, verifying an invalid draft fails `publish()` with `CONTENT_INVALID`, and publishing a valid draft via `vitehub content publish`.
 ::

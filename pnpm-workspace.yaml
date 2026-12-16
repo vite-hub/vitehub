@@ -132,7 +132,7 @@ catalogs:
   # The Nitro versions that ViteHub supports as a peer: the workspace pin and the one that Nuxt 5 nightly uses.
   # A caret on an RC matches only that RC until Nitro 3 is stable, so each supported RC is listed.
   nitro-compat:
-    nitro: 3.0.261102-rc || ^3.0.261103-rc
+    nitro: 3.0.261102-rc || ^3.0.261103-rc || ^3.0.261211-rc
   nuxt:
     "@nuxt/ui": ^4.13.2
     "@takumi-rs/core": 2.22.1
@@ -264,9 +264,9 @@ catalogs:
 overrides:
   # Bundle the inspector from https://github.com/words-with-agents/is-mcp-ok/pull/56 until it ships on npm.
   "@vite-hub/mcp>is-mcp-ok": https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@755239c
-  # Keep the preview out of published manifests until https://github.com/onmax/comark-ui/pull/564 ships.
-  comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@b56fef2
-  comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@b56fef2
+  # Keep the preview out of published manifests until https://github.com/onmax/comark-ui/pull/569 ships.
+  comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@ecb78af
+  comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@ecb78af
   # micromark 4.0.3 parses block quotes and nested lists in quadratic time.
   # Remove when micromark releases a fix (https://github.com/micromark/micromark/issues/246).
   "mdast-util-from-markdown>micromark": 4.0.2
@@ -303,6 +303,8 @@ patchedDependencies:
   # On Cloudflare, the Worker runs first for prerendered pages, so Markdown negotiation works.
   # Remove when nuxt-agent-discovery releases https://github.com/benjamincanac/nuxt-agent-discovery/pull/65.
   nuxt-agent-discovery@0.9.0: patches/nuxt-agent-discovery@0.9.0.patch
+  # Detach extracted HTML strings in linkMap, avoid reading ctx.contents on non-HTML routes, and clear linkMap after prerender:done.
+  nuxt-link-checker@6.0.1: patches/nuxt-link-checker@6.0.1.patch
   # The Vercel node entry redefines `req.socket.remoteAddress` without `configurable`, so the second request on a
   # keep-alive socket throws "Cannot redefine property". Remove it when a Nitro release has
   # https://github.com/nitrojs/nitro/pull/5178.

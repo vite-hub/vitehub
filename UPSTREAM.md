@@ -138,6 +138,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | --- | --- | --- | --- |
 | `packages/docs/src/nuxt.ts` | `optionalKatexPlugin` | Not reported (`comark-mathml` 0.14.6 minifies `const KATEX = "katex"` into `` import(/* @vite-ignore */ `katex`) ``, so Rolldown fails when `katex` is not installed). | The lowest supported `comark-ui` depends on a `comark-mathml` release that keeps the optional `katex` import opaque to Rolldown. |
 | `pnpm-workspace.yaml` | `overrides` for `comark-ui` and `comark-zoom` | [comark-ui#564](https://github.com/onmax/comark-ui/pull/564) | When a release includes `comark-ui/chat/vue` and `comark-ui/chat/style.css`, remove both overrides and update the `markdown-ui` catalog ranges and the `comark-ui` peer range of `@vite-hub/docs`. |
+| `packages/content/vite.config.ts` | Bundle `comark-ui/editor` so Rich edits cannot replace shared link definitions with inline links. | [comark-ui#569](https://github.com/onmax/comark-ui/pull/569) | Externalize the editor when the lowest supported `comark-ui` marks reference links read-only. |
 
 ### comarkdown/comark
 
@@ -146,6 +147,12 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | `packages/content/src/content-source.ts` | `markdownFrontmatter` (the `parseFrontmatter` call in `read`) | Not reported. Comark 0.10 ignores invalid YAML frontmatter and logs a warning. | The Comark frontmatter plugin can fail on invalid YAML. Then Content does not need to parse the frontmatter a second time. |
 | `packages/content/src/source-paths.ts` | `restoreSlugSegments` | Not reported. `comark-content` 0.7 keeps accents and `&` in derived paths. | `comark-content` derives the same ASCII path segments as `slugify`. |
 | `packages/content/src/content-hub.ts` | `contentHub` (the type assertion) | Not reported. `comark-content` 0.7 types `search`, `query`, and `media` only through plugin markers. | `contentHub` types the methods of the plugins that the instances use. |
+
+### harlan-zw/nuxt-link-checker
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `patches/nuxt-link-checker@6.0.1.patch` | `extractPayload` and `prerender` | Not reported. `nuxt-link-checker` 6.0.1 stores sliced substrings of full prerendered HTML pages in `linkMap`, reads `ctx.contents` on non-HTML routes, and keeps `linkMap` alive after `prerender:done`. | `nuxt-link-checker` stops retaining full HTML strings in `linkMap` and clears `linkMap` after `prerender:done`. |
 
 ### vitest-dev/vitest
 
@@ -165,7 +172,7 @@ The upstream work is finished or replaced. Check the lowest supported version of
 
 ### nitrojs/nitro
 
-The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than every merge here, so none of these fixes is released. The repository requires `^3.0.261103-rc`, and `nitro-compat` allows `3.0.261102-rc`.
+`v3.0.261211-rc` includes these fixes, while `nitro-compat` still allows `3.0.261102-rc` and `^3.0.261103-rc`.
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |

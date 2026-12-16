@@ -1,9 +1,8 @@
-import { isVerifiedConsoleOwner } from "@vite-hub/internal/console-signature";
 import type { AuthConsole, AuthConsoleErrorCode, AuthConsoleHostOptions, AuthConsoleMutation } from "@vite-hub/auth/console-runtime";
 import type { OperationContext } from "@vite-hub/internal/operations";
 import type { Result, ResultError } from "@vite-hub/runtime";
 import { getAuthConsoleForRequest } from "@vite-hub/auth/server";
-import { consoleAccessWrites, consoleImpersonation, consolePerson, readConsoleAccessUser, type ConsoleAccess } from "../../console/runtime/server/access.ts";
+import { consoleImpersonation, consolePerson, readConsoleAccessUser, type ConsoleAccess } from "../../console/runtime/server/access.ts";
 import { consoleRequestError, type ConsoleRequestEvent } from "../../console/runtime/server/request.ts";
 import { getConsoleSections } from "../../console/runtime/server/sections.ts";
 
@@ -34,12 +33,7 @@ async function operationAuthConsole(context: AuthOperationContext): Promise<{ ap
   if (!request) throw consoleRequestError(400, "Auth management needs the request of the call.");
   const host: AuthConsoleHostOptions = { impersonation: consoleImpersonation() };
   const email = consolePerson(access)?.email;
-  if (access.via === "console" && email) {
-    host.actor = { email };
-    if (isVerifiedConsoleOwner(access.team?.role, readConsoleAccessUser(access)?.emailVerified) &&
-        !access.readOnly && consoleAccessWrites(access, "auth"))
-      host.actor.canAppointFirstAdmin = true;
-  }
+  if (access.via === "console" && email) host.actor = { email };
   const api = getAuthConsoleForRequest(request, isRequestEvent(context.event) ? context.event : undefined, host);
   return { api, request };
 }
@@ -72,6 +66,19 @@ export async function runAuthConsoleAction(context: AuthOperationContext, mutati
   const [error, response] = await api.execute(mutation, request);
   if (error) throw authConsoleFailure(error);
   return await response.json();
+}
+
+/** `auth.set-sign-up-mode`: choose who may sign up. It runs as the app user of the Console person, like the other Auth changes. */
+export async function runAuthConsoleSignUpMode(context: AuthOperationContext, mode: "invite" | "open"): Promise<{ mode: "invite" | "open" }> {
+  const { access } = context;
+  if (access.via === "cli")
+    throw consoleRequestError(403, "Auth changes run as an app user, and a CLI call names no person. Run them from the ViteHub Console, where you act as your app account.", "CONSOLE_ACCESS_DENIED");
+  if (access.via === "console" && readConsoleAccessUser(access)?.emailVerified !== true)
+    throw consoleRequestError(403, "Verify your Console email before changing who may sign up.", "CONSOLE_ACCESS_DENIED");
+  const { api, request } = await operationAuthConsole(context);
+  const [error, data] = await api.setSignUpMode(mode, request);
+  if (error) throw authConsoleFailure(error);
+  return data;
 }
 
 /**

@@ -3,13 +3,14 @@ import { Editor } from "@tiptap/core"
 import { NodeSelection } from "@tiptap/pm/state"
 import StarterKit from "@tiptap/starter-kit"
 import { createContentEditorCodec } from "@vite-hub/content/editor"
+import { resolveAttributes } from "comark/render"
 import { afterEach, describe, expect, it } from "vitest"
 
 import {
   consoleAppMediaSrc,
   consoleComponentDefaults,
-  consoleComponentProp,
-  consoleComponentWithProp,
+  readComponentProp,
+  writeComponentProp,
   consoleEditorComponents,
   consoleEditorMedia,
   consoleHeadingSlug,
@@ -109,22 +110,42 @@ describe("Console body editor menus", () => {
     expect(consoleComponentDefaults(alert)).toEqual({ type: "info" })
   })
 
+  it("inserts references and typed defaults and keeps them when editing a different field", async () => {
+    const codec = createContentEditorCodec()
+    const doc = await codec.fromMarkdown("::note\n## **Walk** home\n::\n")
+    const node = doc.content?.[0]
+    if (!node?.attrs) throw new Error("Missing note")
+    const props = consoleComponentDefaults({ ...alert, name: "note", props: {
+      ":speaker": { type: "string", default: "authors.0" },
+      open: { type: "boolean", default: false },
+      limit: { type: "number", default: 2 },
+    } })
+    node.attrs.props = writeComponentProp(props, "tone", "info")
+    const markdown = await codec.toMarkdown(doc)
+    expect(markdown).toBe('::note{:speaker="authors.0" :open="false" :limit="2" tone="info"}\n## **Walk** home\n::\n')
+    expect(await codec.verify(markdown)).toMatchObject({ writable: true })
+    const saved = (await codec.fromMarkdown(markdown)).content?.[0]?.attrs?.props ?? {}
+    expect(readComponentProp(saved, ":speaker", "string")).toBe("authors.0")
+    expect(writeComponentProp(saved, ":speaker", "authors.1")).toMatchObject({ ":speaker": "authors.1" })
+  })
+
   it("reads and edits typed component props without leaving stale bindings", async () => {
     const codec = createContentEditorCodec()
     const doc = await codec.fromMarkdown('::card{:count="3" :enabled="true"}\nHello\n::\n')
     const component = doc.content?.[0]
     expect(component?.attrs?.name).toBe("card")
     const props = component?.attrs?.props ?? {}
-    expect(consoleComponentProp(props, "count", "number")).toBe(3)
-    expect(consoleComponentProp(props, "enabled", "boolean")).toBe(true)
-    const changed = consoleComponentWithProp(props, "enabled", false)
-    expect(changed).not.toHaveProperty(":enabled")
+    expect(readComponentProp(props, "count", "number")).toBe(3)
+    expect(readComponentProp(props, "enabled", "boolean")).toBe(true)
+    const changed = writeComponentProp(props, "enabled", false)
+    expect(changed).not.toHaveProperty("enabled")
     if (!component?.attrs) throw new Error("The component has no props")
     component.attrs.props = changed
     const markdown = await codec.toMarkdown(doc)
     const saved = (await codec.fromMarkdown(markdown)).content?.[0]?.attrs?.props ?? {}
-    expect(consoleComponentProp(saved, "enabled", "boolean")).toBe(false)
-    expect(consoleComponentProp(saved, "count", "number")).toBe(3)
+    expect(resolveAttributes(saved, { data: {}, frontmatter: {}, meta: {}, props: {} }, { parseJson: true })).toMatchObject({ enabled: false, count: 3 })
+    expect(readComponentProp(saved, "enabled", "boolean")).toBe(false)
+    expect(readComponentProp(saved, "count", "number")).toBe(3)
   })
 
   it("keeps image and file props as plain strings, even when they look like JSON", async () => {
@@ -132,10 +153,10 @@ describe("Console body editor menus", () => {
     const doc = await codec.fromMarkdown('::day{art="2026" guide="guides/a.pdf"}\nDay out.\n::\n')
     const component = doc.content?.[0]
     const props = component?.attrs?.props ?? {}
-    expect(consoleComponentProp(props, "art", "image")).toBe("2026")
-    expect(consoleComponentProp(props, "guide", "file")).toBe("guides/a.pdf")
+    expect(readComponentProp(props, "art", "image")).toBe("2026")
+    expect(readComponentProp(props, "guide", "file")).toBe("guides/a.pdf")
     if (!component?.attrs) throw new Error("The component has no props")
-    component.attrs.props = consoleComponentWithProp(props, "art", "/media/art/hero.webp")
+    component.attrs.props = writeComponentProp(props, "art", "/media/art/hero.webp")
     expect(await codec.toMarkdown(doc)).toBe('::day{art="/media/art/hero.webp" guide="guides/a.pdf"}\nDay out.\n::\n')
   })
 

@@ -1,6 +1,7 @@
 <template>
   <!-- Until the project answers, the Console sends it no other request: a token or a link may come first. -->
-  <ConsoleProjectGate v-if="gate.kind !== 'ready'" />
+  <ConsoleLoading v-if="embed && gate.kind !== 'ready'" label="Opening the editor…" />
+  <ConsoleProjectGate v-else-if="gate.kind !== 'ready'" />
   <template v-else>
     <!-- The first Tab stop. It skips the section rail, which has about 20 stops before the page content. -->
     <a href="#vitehub-console-content" class="vitehub-console__skip-link" @click.prevent="skipToContent">Skip to content</a>
@@ -29,14 +30,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onScopeDispose, ref } from "vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
 import { RouterView, useRoute } from "vue-router";
 
 import { isConsoleSectionId } from "../sections";
+import ConsoleLoading from "../components/console-loading.vue";
 import ConsoleFrame from "../components/console-frame.vue";
 import ConsoleProjectGate from "../components/console-project-gate.vue";
 import ConsoleSidebarTrigger from "../components/console-sidebar-trigger.vue";
 import Icon from "../components/console-icon.vue";
+import { isConsoleEmbed, tellConsoleEmbedParent } from "./embed";
 import { useConsoleProjects } from "./project-session";
 import { subscribeConsoleNavigation } from "./sections";
 import ConsoleDashboardPanel from "../components/console-dashboard-panel.vue";
@@ -46,6 +49,8 @@ const props = defineProps<{ sectionsBase: string }>();
 
 const route = useRoute();
 const gate = useConsoleProjects().gate;
+const embed = isConsoleEmbed();
+if (embed) watch(() => gate.value.kind, kind => kind === "ready" ? tellConsoleEmbedParent("ready") : kind !== "opening" && tellConsoleEmbedParent("unavailable"), { immediate: true });
 const active = computed(() => isConsoleSectionId(route.meta.consoleSection) ? route.meta.consoleSection : undefined);
 
 const navigationChanges = ref(0);

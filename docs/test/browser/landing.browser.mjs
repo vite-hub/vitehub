@@ -35,6 +35,43 @@ test("the homepage draws only the primitive icons in view", async (t) => {
   assert.ok(await last.isVisible());
 });
 
+test("a headline comment drafts a change until the reader publishes it", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 390, height: 844 } });
+  await page.goto(new URL("/cms", base).href);
+  const demo = page.locator("#editor:not([inert])");
+  const review = page.locator("#review");
+  const title = demo.getByRole("textbox", { name: "Title" });
+  const publish = demo.getByRole("button", { name: "Publish", exact: true });
+  await demo.getByRole("button", { name: "Reset demo" }).click();
+  await review.getByRole("button", { name: "Title: The morning tide" }).click();
+  const note = review.getByRole("textbox", { name: "Page comment" });
+  assert.equal(await note.inputValue(), "Title: The morning tide");
+  assert.ok(await publish.isDisabled());
+  await note.fill("Title: Sailing at dawn");
+  await review.getByRole("button", { name: "Comment as Mia" }).click();
+  await demo.getByText("Headline Agent", { exact: true }).waitFor();
+  assert.ok(await publish.evaluate(button => button.getBoundingClientRect().top >= 0));
+  assert.equal(await title.inputValue(), "Sailing at dawn");
+  assert.equal(await review.locator("mark").innerText(), "The crossing");
+  await demo.getByRole("button", { name: "View published" }).click();
+  const article = demo.locator("article");
+  assert.equal(await article.locator("h2").innerText(), "The crossing");
+  await publish.click();
+  assert.equal(await review.locator("mark").innerText(), "Sailing at dawn");
+  assert.ok(await publish.isDisabled());
+
+  for (const selector of ["p", "h2"]) {
+    await article.locator(selector).first().evaluate(element => window.getSelection().selectAllChildren(element));
+    await article.getByRole("button", { name: "Comment", exact: true }).click();
+    await article.getByRole("textbox", { name: "Page comment" }).fill("Title: A red sail");
+    await article.getByRole("button", { name: "Comment as Mia" }).click();
+    assert.equal(await title.inputValue(), selector === "p" ? "Sailing at dawn" : "A red sail");
+  }
+  assert.equal(await review.locator("mark").innerText(), "Sailing at dawn");
+});
+
 test("the CMS demo keeps drafts and comments with their page", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -45,6 +82,8 @@ test("the CMS demo keeps drafts and comments with their page", async (t) => {
   const button = (name) => demo.getByRole("button", { name, exact: true });
 
   await button("crossing.md").waitFor();
+  assert.equal(await page.getByRole("link", { name: "Register your own components" }).getAttribute("href"), "/docs/cms/markdown-components");
+  await page.getByText("Let editors write drafts and publishers release them.").waitFor();
   assert.equal(await demo.getByText("crossing.md", { exact: true }).filter({ visible: true }).count(), 1);
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await page.locator("html.dark").waitFor();

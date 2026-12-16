@@ -1,23 +1,16 @@
 import page from "#console-page"
 
-import { consolePagePolicy, consolePageServes, renderConsolePage } from "../../src/page.ts"
+import { useDatabase } from "vite-hub/database"
 
-const headers = {
-  "cache-control": "no-cache",
-  "content-type": "text/html; charset=utf-8",
-  "cross-origin-opener-policy": "same-origin",
-  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()",
-  "referrer-policy": "no-referrer",
-  vary: "cookie",
-  "x-content-type-options": "nosniff",
-  "x-frame-options": "DENY",
-}
+import { consoleEditorEmbedFrameAncestor } from "../../src/editor-embed.ts"
+import { consolePageHeaders, consolePageServes, renderConsolePage } from "../../src/page.ts"
 
 export default {
-  fetch(request: Request): Response {
+  async fetch(request: Request): Promise<Response> {
     const { pathname } = new URL(request.url)
     if (!consolePageServes(pathname)) return Response.json({ code: "NOT_FOUND", message: "Not found.", ok: false, status: 404 }, { status: 404 })
     if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { headers: { allow: "GET, HEAD" }, status: 405 })
-    return new Response(request.method === "HEAD" ? null : renderConsolePage(page, request), { headers: { ...headers, "content-security-policy": consolePagePolicy() } })
+    const frameAncestor = await consoleEditorEmbedFrameAncestor(request, useDatabase("default").db)
+    return new Response(request.method === "HEAD" ? null : renderConsolePage(page, request), { headers: consolePageHeaders(frameAncestor) })
   },
 }

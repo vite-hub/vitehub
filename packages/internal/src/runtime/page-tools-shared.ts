@@ -11,6 +11,15 @@ export const contentPageToolId = "content"
 export const contentDraftSessionKey = "vitehub-content-draft"
 
 /**
+ * The attribute that the Console tool sets on `<html>` while its editor window is open. The Content tool then does not
+ * reload the page for a new draft, because the reload would close the editor under the person's hands.
+ */
+export const contentDraftHoldAttribute = "data-vitehub-editing"
+
+/** The event that asks the Content tool to check the stored draft now, such as when the editor window closes. */
+export const contentDraftCheckEvent = "vitehub-content-check"
+
+/**
  * Query parameters of links into a tool, such as `?comment=3` of Comments. Like `?vitehub`, they load the page tools,
  * so a person who follows a link sees what it points at. The tool with that `param` opens.
  */

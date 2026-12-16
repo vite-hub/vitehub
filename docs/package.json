@@ -11,7 +11,7 @@
     "build": "MIMALLOC_PURGE_DELAY=0 NODE_OPTIONS=--max-old-space-size=4096 nuxi build",
     "deploy:cloudflare": "vp run test && vp run build && wrangler deploy --config .output/server/wrangler.json",
     "test": "vp run --cache -t vite-hub#build && vp test --exclude test/artifact.test.ts",
-    "test:links": "vp run build",
+    "test:links": "MIMALLOC_PURGE_DELAY=0 NODE_OPTIONS=--max-old-space-size=1536 nuxi build",
     "test:snippets": "node scripts/check-snippets.mjs",
     "test:links:external": "node scripts/check-example-links.mjs",
     "test:artifact": "vp test --config vitest.artifact.config.ts",

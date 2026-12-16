@@ -143,7 +143,7 @@ const skillsInspect = defineConsoleOperation({
   input: v.strictObject({ agent: optionalText, path: optionalText }),
   kind: "read",
   name: "skills.inspect",
-  run: async (input, { access }) => (await import("./skills.get.ts")).inspectConsoleSkills(input, !access.readOnly && consoleAccessWrites(access, "skills")),
+  run: async (input, { access }) => (await import("./skills.get.ts")).inspectConsoleSkills(input, consoleAccessWrites(access, "skills")),
   section: "skills",
 })
 

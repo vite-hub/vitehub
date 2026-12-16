@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest"
 
 import ConsoleComarkComponent from "../src/console/runtime/components/console-comark-component.vue"
 
-import type { ConsoleMediaPicker } from "../src/console/runtime/client/media"
+import type { DefineComponent } from "vue"
+import type { ConsoleMediaItem, ConsoleMediaPicker } from "../src/console/runtime/client/media"
 import type { ConsoleDocumentComponent } from "../src/console/runtime/definitions"
 
 const picker = vi.hoisted(() => ({ current: undefined as ConsoleMediaPicker | undefined }))
@@ -24,16 +25,18 @@ const fieldNote: ConsoleDocumentComponent = {
   props: { icon: { store: "media", type: "image" }, title: { type: "string" } },
 }
 
-function mountNote(attrs: Record<string, unknown>) {
+function mountNote(attrs: Record<string, unknown>, definition = fieldNote) {
   const updateAttributes = vi.fn()
-  const wrapper = mount(ConsoleComarkComponent, {
-    props: { definition: fieldNote, editor: { isEditable: true }, node: { attrs: { name: "field-note", props: attrs } }, updateAttributes } as never,
+  const wrapper = mount<typeof ConsoleComarkComponent, DefineComponent<{ editable: boolean }>>(ConsoleComarkComponent, {
+    props: { actions: () => [], definition, editable: true, editor: { isEditable: true }, node: { attrs: { name: "field-note", props: attrs } }, updateAttributes } as never,
     global: {
       stubs: {
         UButton: { inheritAttrs: false, props: ["icon"], template: "<button type=\"button\" :aria-label=\"$attrs['aria-label']\" @click=\"$attrs.onClick\"><slot /></button>" },
         UIcon: true,
-        ConsoleInput: { props: ["modelValue"], template: "<input :value=\"modelValue\">" },
+        ConsoleInput: { props: ["modelValue"], template: `<input :value="modelValue" @input="$emit('update:modelValue', $event.target.value)">` },
         ConsolePopover: { template: "<div><slot /><slot name=\"content\" /></div>" },
+        ConsoleMenu: true,
+        Icon: true,
         ConsoleSwitch: true,
       },
     },
@@ -64,6 +67,36 @@ describe("Comark component image props", () => {
     await wrapper.get("[aria-label='Choose an image for icon']").trigger("click")
     await flushPromises()
     expect(updateAttributes).toHaveBeenCalledTimes(1)
+  })
+
+  it("follows edit access after load and ignores a pick completed after access ends", async () => {
+    let resolve!: (items: ConsoleMediaItem[]) => void
+    const promise = new Promise<ConsoleMediaItem[]>(done => { resolve = done })
+    picker.current = { pick: () => promise }
+    const { updateAttributes, wrapper } = mountNote({})
+    const button = wrapper.get("[aria-label='Edit Field note props']")
+    await wrapper.setProps({ editable: false })
+    expect(button.attributes("disabled")).toBeDefined()
+    await wrapper.setProps({ editable: true })
+    expect(button.attributes("disabled")).toBeUndefined()
+    await wrapper.get("[aria-label='Choose an image for icon']").trigger("click")
+    await wrapper.setProps({ editable: false })
+    resolve([{ src: "late.webp" }])
+    await flushPromises()
+    expect(updateAttributes).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["speaker", ":speaker", "Ada", "Sam"],
+    [":speaker", "speaker", "authors.0", "authors.1"],
+  ])("shows and keeps %s when a schema changes", async (stored, key, value, next) => {
+    const { updateAttributes, wrapper } = mountNote({ [stored]: value }, {
+      ...fieldNote, props: { [key]: { type: "string", default: "authors.2" } },
+    })
+    expect(wrapper.text()).toContain(`${stored}=${value}`)
+    expect(wrapper.get("input").element.value).toBe(value)
+    await wrapper.get("input").setValue(next)
+    expect(updateAttributes).toHaveBeenCalledWith({ props: { [stored]: next } })
   })
 
   it("shows the prop as text without a picker", () => {

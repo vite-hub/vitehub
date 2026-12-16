@@ -24,7 +24,7 @@ const hosts = [
 const extensions = ([
   ["forms", "Collect enquiries", "Add a contact form and get each message in your inbox."],
   ["realtime", "Write together", "See a teammate’s edits as you work on the same draft."],
-  ["auth", "Control who publishes", "Let contributors write drafts and editors publish them."],
+  ["auth", "Control who publishes", "Let editors write drafts and publishers release them."],
   ["i18n", "Reach more readers", "Serve each reader the right translation of a page."],
   ["comments", "Review in context", "Leave a note on a sentence while you read the page."],
   ["agent", "Draft with AI", "Turn a product update into a first draft for review."],
@@ -106,7 +106,8 @@ const extensions = ([
       </div>
       <p class="mx-auto mt-12 max-w-xl text-center text-balance">
         Write in Markdown with <a class="font-medium underline underline-offset-4" href="https://comark.dev">Comark</a>.
-        Register your own components so writers can add a signup form or a pricing table right inside a post.
+        <NuxtLink class="font-medium underline underline-offset-4" to="/docs/cms/markdown-components">Register your own components</NuxtLink>
+        so writers can add a signup form or a pricing table right inside a post.
       </p>
     </section>
     <section class="mx-auto max-w-4xl px-6 pb-20">

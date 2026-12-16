@@ -78,10 +78,17 @@ export type AuthConsolePage =
   | "sessions"
   | "organizations"
   | "agents";
+/** The sign-up mode of the app and whether this access may change it. */
+export interface AuthConsoleSignUps {
+  mode: "invite" | "open";
+  /** Whether Better Auth's `organization()` plugin gives the app invitations. Without it, only `open` admits new people. */
+  invitations: boolean;
+  edit: AuthConsoleCapability;
+}
 export interface AuthConsoleDescription {
-  /** The role a verified Console owner may grant once, while the app has no administrators. */
-  firstAdminRole?: string;
   access: string[];
+  /** Present only when Auth gates sign-ups, which needs a stored database. */
+  signUps?: AuthConsoleSignUps;
   actions: Record<AuthConsoleAction, AuthConsoleCapability>;
   fields: AuthConsoleField[];
   pages: AuthConsolePage[];
@@ -106,9 +113,8 @@ export interface AuthConsoleHostOptions {
    * their access policy. Auth changes run as the app user with this email, with the newest live app session of that
    * user that is not an impersonation, and only inside this API. Browser cookies cannot change the actor. Without an
    * app user or a live session, Auth changes are refused. Impersonation always needs the browser session.
-   * Set `canAppointFirstAdmin` only for a verified team owner with signed Auth write access.
    */
-  actor?: { email: string; canAppointFirstAdmin?: boolean };
+  actor?: { email: string };
 }
 
 /** The app session of a request, as `session(request)` returns it. */
@@ -258,7 +264,7 @@ export interface AuthConsoleQuery {
 export type AuthConsoleMutation =
   | { action: "ban"; userId: string; reason?: string; expiresIn?: number }
   | { action: "unban" | "remove" | "revokeSessions" | "impersonate"; userId: string }
-  | { action: "setRole"; userId: string; role: string; firstAdmin?: true }
+  | { action: "setRole"; userId: string; role: string }
   | { action: "editField"; userId: string; field: string; value: AuthConsoleValue }
   | { action: "revokeSession" | "revokeConsent"; id: string };
 

@@ -608,7 +608,32 @@ A manual host that turns requests into plain Web `Request` objects must call the
 
 ## Give the first admin role
 
-For a linked app, a Console team owner can [appoint the first admin in Auth → Users](/docs/auth/console#app-roles). No admin environment variable is required. Use a [one-time code](#claim-the-admin-role-with-a-code) for recovery or for an app without Console.
+An app needs one admin before anyone can manage roles. Pick one way to make the first admin. All three need Better Auth's `admin()` plugin in `plugins`.
+
+- [The first user](#make-the-first-user-admin) is the admin. Use it when the first person to sign in is the owner.
+- [`VITEHUB_ADMINS`](#grant-admin-on-every-sign-in) lists the admin accounts. Use it on a public host, and to recover an app that has no admin.
+- [A claim code](#claim-the-admin-role-with-a-code) is for an app with no verified identity to list.
+
+Better Auth stores the role in `user.role`. A signed-in admin changes roles in the [Auth Console](/docs/auth/console#app-roles). Auth does not let you remove the admin role from the last admin, or delete the last admin. The change fails with `AUTH_LAST_ADMIN_PROTECTED`. Give the role to another user first. This check is off when `admin({ adminUserIds })` names admins.
+
+### Make the first user admin
+
+Set `firstUserAdmin: true` to give the admin role to the first user of an empty Auth database:
+
+```ts [server/auth.ts]
+import { admin } from "better-auth/plugins";
+import { defineAuth } from "@vite-hub/auth";
+
+export default defineAuth({
+  emailAndPassword: { enabled: true },
+  firstUserAdmin: true,
+  plugins: [admin()],
+});
+```
+
+The option is off by default, so a fresh preview or test database does not give the role to the first sign-up. When it is on, Auth gives the role once for each database. A later sign-up never gets the role. Anonymous users do not count.
+
+Anyone who can sign up can be the first user. On a public host, set [`VITEHUB_MEMBERS`](#choose-who-can-sign-in) or `VITEHUB_ADMINS` before the first deploy. The option does nothing when `VITEHUB_ADMINS`, `VITEHUB_ADMIN_CLAIM`, or `admin({ adminUserIds })` names the admins. The Auth Console lists the rule in its access notes. Without `admin()`, Auth fails with `AUTH_C0051`.
 
 ### Grant admin on every sign-in
 
@@ -622,7 +647,7 @@ A GitHub entry uses the numeric account id, because someone can rename a login a
 
 When a listed account signs in, or is linked to a user, the user gets the first role of `admin({ adminRoles })`, `admin` by default. The role replaces the default role of `admin()` and joins the user's other roles. An entry added later works on the account's next sign-in. Removing an entry does not remove the role: an admin changes it in the Auth Console, which shows the rule in its access notes.
 
-On Cloudflare, store it as a Worker variable or secret, for example `pnpm exec wrangler secret put VITEHUB_ADMINS`. Without `admin()` in `plugins`, Auth fails with `AUTH_C0051`.
+On Cloudflare, Vercel, Netlify, and Deno, store it as a host variable or secret, for example `pnpm exec wrangler secret put VITEHUB_ADMINS`. It also recovers an app that has users and no admin: set it, sign in with the listed account, then remove it. The role stays. Without `admin()` in `plugins`, Auth fails with `AUTH_C0051`.
 
 An email entry, such as `ada@example.com`, matches only a verified email. An email and password sign-up does not prove that the person owns the email, so the user gets the role when they open the verification link of [`emailVerification`](https://www.better-auth.com/docs/concepts/email#email-verification), or sign in with a provider that verified the email. Write the email without a prefix: `email:ada@example.com` fails with `AUTH_C0058`.
 
@@ -653,7 +678,24 @@ With a claim code set, Auth sets `verification.storeInDatabase: true`, including
 
 ## Choose who can sign in
 
-By default, anyone can sign up. Set `VITEHUB_MEMBERS` to let only some people sign up and sign in. Separate the entries with commas:
+Two settings decide who can sign up. The sign-up mode says whether a new person needs an invitation. `VITEHUB_MEMBERS` says who is allowed at all.
+
+### Choose the sign-up mode
+
+An admin picks the mode in the [Auth Console](/docs/auth/console), under Users, with the Sign-ups select:
+
+- **Invitation only** is the default. A new person can sign up only with a pending, unexpired team invitation for the email that the sign-in provider verified. This needs Better Auth's `organization()` plugin.
+- **Anyone** lets in every person that `VITEHUB_MEMBERS` allows, or everyone when it is not set.
+
+Auth stores the mode in its database, so no environment variable sets it. The mode checks only new users. Existing users keep signing in. These people always get in: the first user of an empty database, anonymous users, and the accounts and verified emails in `VITEHUB_ADMINS`.
+
+An email that the provider did not verify, such as one from an email and password sign-up, matches no invitation. An app without `organization()` has no invitations, so it needs Anyone. By default, every signed-in user can create a team and invite people, so limit who can invite in `organization()` when that is too wide. Auth gates sign-ups only when it has a database and Better Auth's `admin()` plugin, because only an admin can change the mode. Without them, anyone that `VITEHUB_MEMBERS` allows can sign up. It keeps the mode in the `verification` table, so it sets `verification.storeInDatabase: true`, including when sessions use `secondaryStorage`. Add the table to such an app before you upgrade.
+
+Upgrading changes the default: new sign-ups are refused until an admin picks Anyone. `VITEHUB_MEMBERS` still bounds both modes.
+
+### Limit who can sign up
+
+By default, `VITEHUB_MEMBERS` is not set and it lets in everyone that the sign-up mode allows. Set it to let only some people sign up and sign in. Separate the entries with commas:
 
 ```bash [Terminal]
 VITEHUB_MEMBERS=github:22072217,ada@example.com,@acme.com,github-org:acme pnpm dev

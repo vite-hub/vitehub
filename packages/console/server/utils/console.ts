@@ -12,7 +12,7 @@ import { runHostedCommentsOperation } from "../../src/hosted-comments.ts"
 import { consumeForwardBudget, forwardBudget } from "../../src/forward-budget.ts"
 import { consoleCallerOf, consoleCallerUser, type ConsoleCallOptions } from "../../src/caller.ts"
 import { consoleApiKeyOf, createConsoleApiKey, defaultApiKeyDays, maxApiKeyDays, verifyConsoleApiKey } from "../../src/api-keys.ts"
-import { bothProjectLists, consoleMemberApps, memberAppIds, memberAppPolicy, memberAppsFor, memberSectionsFor, projectSectionsIn } from "../../src/member-apps.ts"
+import { bothProjectLists, consoleMemberApps, memberAppColumns, memberAppIds, memberAppPolicy, memberPolicyFor, projectSectionsIn } from "../../src/member-apps.ts"
 import { createConsoleProjectStore, listConsoleProjects, moveConsoleProject, scopeConsoleProjectStore } from "../../src/projects.ts"
 import { allowPrivateVariable, parseProjectUrl } from "../../src/project-url.ts"
 import { readConsoleRuntimeEnv } from "../../src/runtime-env.ts"
@@ -55,6 +55,7 @@ export interface ConsoleTeamCaller {
   projectIds?: string[] | null
   memberProjectIds?: string[] | null
   projectSections?: ConsoleProjectSections | null
+  readOnly?: boolean
 }
 
 export function effectiveProjectIds(caller: Pick<ConsoleTeamCaller, "memberProjectIds" | "projectIds">): string[] | null {
@@ -74,7 +75,7 @@ export async function consoleTeamCaller(user: ConsoleCallerUser, teamId: string)
   const userId = user.id
   const { db } = useDatabase("default")
   const [membership] = teamId
-    ? await db.select({ role: member.role, email: authUser.email, emailVerified: authUser.emailVerified, projectIds: consoleMemberApps.projectIds, projectSections: consoleMemberApps.projectSections }).from(member)
+    ? await db.select({ role: member.role, email: authUser.email, emailVerified: authUser.emailVerified, ...memberAppColumns }).from(member)
       .innerJoin(authUser, eq(authUser.id, member.userId))
       .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id)).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
     : []
@@ -82,9 +83,8 @@ export async function consoleTeamCaller(user: ConsoleCallerUser, teamId: string)
   const projects = useConsoleProjects(teamId)
   if (projects instanceof Response) return projects
   const roles = String(membership.role).split(",").map(role => role.trim())
-  const memberProjectIds = memberAppsFor(roles, membership.projectIds)
-  const projectSections = memberSectionsFor(roles, membership.projectIds, membership.projectSections)
-  return { memberProjectIds, projectSections, projects: scopeConsoleProjectStore(projects, memberProjectIds), roles, teamId, user: consoleCallerUser({ ...user, email: membership.email, emailVerified: membership.emailVerified }) }
+  const { projectIds: memberProjectIds, projectSections, readOnly } = memberPolicyFor(roles, membership)
+  return { memberProjectIds, projectSections, projects: scopeConsoleProjectStore(projects, memberProjectIds), readOnly, roles, teamId, user: consoleCallerUser({ ...user, email: membership.email, emailVerified: membership.emailVerified }) }
 }
 
 export interface ConsoleKeyCaller extends ConsoleTeamCaller {
@@ -121,13 +121,16 @@ export async function consoleKeyCallerOn(found: ConsoleApiKeyCaller, asked?: str
   }
   const projects = useConsoleProjects(team.id)
   if (projects instanceof Response) return projects
-  const { projectIds: memberProjectIds, projectSections } = await memberAppPolicy(useDatabase("default").db, team.id, found.user.id)
+  const policy = await memberAppPolicy(useDatabase("default").db, team.id, found.user.id)
+  if (!policy) return consoleProblem(403, "CONSOLE_TEAM_REQUIRED", "Choose a team that you are a member of.")
+  const { projectIds: memberProjectIds, projectSections, readOnly } = policy
   return {
     key: { accountWide: found.accountWide, expiresAt: found.expiresAt, id: found.keyId },
     memberProjectIds,
     projectSections,
     projectIds: found.projectIds,
     projects: scopeConsoleProjectStore(scopeConsoleProjectStore(projects, memberProjectIds), found.projectIds),
+    readOnly,
     roles,
     team,
     teamId: team.id,
@@ -335,7 +338,7 @@ async function siteProjectCall(caller: ConsoleTeamCaller, id: string, operation:
   if (!project || project.publicKey !== null) return undefined
   const spent = await spentBudgetResult(caller, id)
   if (spent) return spent
-  return runHostedCommentsOperation(useDatabase("default").db, project, { userId: caller.user.id, operation, input, readOnly: options.readOnly === true, reference: options.surface === "mcp", sections: caller.projectSections?.[id] })
+  return runHostedCommentsOperation(useDatabase("default").db, project, { userId: caller.user.id, operation, input, readOnly: options.readOnly === true || caller.readOnly === true, reference: options.surface === "mcp", sections: caller.projectSections?.[id] })
 }
 
 async function signedProjectCall(caller: ConsoleTeamCaller, id: string, operation: string, input: unknown, options: ConsoleCallOptions = {}): Promise<ProjectOperationResult | undefined> {

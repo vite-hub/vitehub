@@ -5,6 +5,7 @@ export default defineConfig({
   resolve: { alias: {
       "@vite-hub/runtime/internal/grant": fileURLToPath(new URL("../runtime/src/internal/grant.ts", import.meta.url)),
       "@vite-hub/agent/env-identity": fileURLToPath(new URL("../agent/src/env-identity.ts", import.meta.url)),
+      "@vite-hub/env/internal/server": fileURLToPath(new URL("../env/src/server.ts", import.meta.url)),
       "@vite-hub/env": fileURLToPath(new URL("../env/src", import.meta.url)),
   } },
   test: {

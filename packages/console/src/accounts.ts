@@ -4,7 +4,7 @@ import { and, asc, desc, eq, gt, ne, notExists, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
-import { consoleMemberApps, memberAppsFor, memberSectionsFor } from "./member-apps.ts"
+import { consoleMemberApps, memberAppColumns, memberPolicyFor } from "./member-apps.ts"
 import { consoleProjects, listConsoleProjects } from "./projects.ts"
 import { readConsoleRuntimeEnv } from "./runtime-env.ts"
 
@@ -55,6 +55,8 @@ export interface ConsoleAccountAnswer {
   hiddenPersonalTeamId?: string
   /** The roles of the person in that team, such as `owner`. */
   roles: string[]
+  /** Set when the person is a member without a write grant: the Console shows every app and section, but no change. */
+  readOnly?: true
   /**
    * The linked projects of that team that the person may reach. `memberSections` is the section list that an owner or
    * admin gave a member in the project, such as `["kv", "logs:read"]`. Not set: the sections that the app gives.
@@ -70,6 +72,20 @@ function teamFields(db: ConsoleDatabase, userId: string) {
 
 function emptyPersonalTeam(teams: { id: string, emptyPersonal: boolean }[]) {
   return teams.length === 2 ? teams.find(team => team.emptyPersonal)?.id : undefined
+}
+
+export function defaultTeamInvitation(db: ConsoleDatabase, teamId: string, user: { email?: unknown, emailVerified?: unknown }) {
+  const email = String(user.email ?? "").toLowerCase()
+  if (!email || user.emailVerified !== true || isPasskeyEmail(email) || isGitHubInvitationEmail(email)) return []
+  return db.select({ id: invitation.id, teamName: organization.name }).from(invitation)
+    .innerJoin(organization, eq(organization.id, invitation.organizationId))
+    .where(and(
+      eq(invitation.organizationId, teamId),
+      sql`lower(${invitation.email}) = ${email}`,
+      eq(invitation.status, "pending"),
+      gt(invitation.expiresAt, new Date()),
+    ))
+    .orderBy(asc(invitation.createdAt), asc(invitation.id)).limit(1)
 }
 
 /**
@@ -94,30 +110,19 @@ export async function readConsoleAccount(
   const email = String(user.email ?? "")
   const preferred = defaultTeamId()
   const [memberships, projects, [invite]] = await Promise.all([
-    db.select({ ...teamFields(db, user.id), name: organization.name, slug: organization.slug, logo: organization.logo, role: member.role, owner: sql<string | null>`(${ownerName})`, projectIds: consoleMemberApps.projectIds, projectSections: consoleMemberApps.projectSections })
+    db.select({ ...teamFields(db, user.id), name: organization.name, slug: organization.slug, logo: organization.logo, role: member.role, owner: sql<string | null>`(${ownerName})`, ...memberAppColumns })
       .from(member)
       .innerJoin(organization, eq(organization.id, member.organizationId))
       .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
       .where(eq(member.userId, user.id))
       .orderBy(asc(member.createdAt), asc(organization.id)),
     sessionTeam ? listConsoleProjects(db, sessionTeam) : [],
-    preferred && preferred !== sessionTeam && user.emailVerified === true && !isPasskeyEmail(email) && !isGitHubInvitationEmail(email)
-      ? db.select({ id: invitation.id, teamName: organization.name }).from(invitation)
-        .innerJoin(organization, eq(organization.id, invitation.organizationId))
-        .where(and(
-          eq(invitation.organizationId, preferred),
-          sql`lower(${invitation.email}) = ${email.toLowerCase()}`,
-          eq(invitation.status, "pending"),
-          gt(invitation.expiresAt, new Date()),
-        ))
-        .orderBy(asc(invitation.createdAt), asc(invitation.id)).limit(1)
-      : [],
+    preferred && preferred !== sessionTeam ? defaultTeamInvitation(db, preferred, user) : [],
   ])
   const active = memberships.find(team => team.id === sessionTeam)
   const personal = emptyPersonalTeam(memberships)
   const roles = active ? active.role.split(",").map(role => role.trim()).filter(Boolean) : []
-  const reached = active ? memberAppsFor(roles, active.projectIds) : null
-  const sections = active ? memberSectionsFor(roles, active.projectIds, active.projectSections) : null
+  const policy = active ? memberPolicyFor(roles, active) : undefined
   return {
     user: { id: user.id, name: String(user.name ?? ""), email, image: typeof user.image === "string" ? user.image : null },
     hasEmail: !isPasskeyEmail(email),
@@ -126,9 +131,10 @@ export async function readConsoleAccount(
     ...(active ? { teamId: active.id } : {}),
     ...(active && personal && active.id !== personal ? { hiddenPersonalTeamId: personal } : {}),
     roles,
-    projects: active
-      ? projects.filter(project => !reached || reached.includes(project.id)).map((project) => {
-        const memberSections = sections?.[project.id]
+    ...(policy?.readOnly ? { readOnly: true as const } : {}),
+    projects: policy
+      ? projects.filter(project => !policy.projectIds || policy.projectIds.includes(project.id)).map((project) => {
+        const memberSections = policy.projectSections?.[project.id]
         return memberSections ? { ...project, memberSections } : project
       })
       : [],
@@ -141,18 +147,17 @@ export function accountName(context: string | null | undefined): string {
   return name || "ViteHub user"
 }
 
-/** Every account has a personal team, like Executor. The slug is the user id, so it cannot collide. */
+/** Identify personal teams created automatically by earlier versions. */
 export function personalTeam(userId: string): { name: string, slug: string } {
   return { name: "Personal", slug: `${personalTeamSlugPrefix}${userId.toLowerCase()}` }
 }
 
-function defaultTeamId() {
+export function defaultTeamId() {
   return readConsoleRuntimeEnv("VITEHUB_CONSOLE_DEFAULT_TEAM")?.trim()
 }
 
 /** Prefer the configured team for members. Otherwise skip an empty personal team when there is one alternative. */
-export async function sessionTeam(userId: string, context: GenericEndpointContext | null, db: ConsoleDatabase): Promise<string | undefined> {
-  if (!context) return undefined
+export async function sessionTeam(userId: string, db: ConsoleDatabase): Promise<string | undefined> {
   const preferred = defaultTeamId()
   const order = [asc(member.createdAt), asc(organization.id)]
   if (preferred) order.unshift(desc(eq(organization.id, preferred)))
@@ -162,13 +167,7 @@ export async function sessionTeam(userId: string, context: GenericEndpointContex
     .orderBy(...order)
     .limit(3)
   const personal = emptyPersonalTeam(teams)
-  const first = teams.find(team => team.id === preferred || team.id !== personal)
-  if (first) return first.id
-  const adapter = context.context.adapter
-  const now = new Date()
-  const team = await adapter.create<Record<string, unknown>, { id: string }>({ model: "organization", data: { ...personalTeam(userId), createdAt: now } })
-  await adapter.create({ model: "member", data: { organizationId: team.id, userId, role: "owner", createdAt: now } })
-  return team.id
+  return teams.find(team => team.id === preferred || team.id !== personal)?.id
 }
 
 function passkeySignUpClosed(): APIError {

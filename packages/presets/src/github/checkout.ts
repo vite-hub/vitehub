@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
-import { appendFile, cp, lstat, mkdtemp, readdir, realpath, rename, rm } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { appendFile, chmod, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
@@ -150,6 +151,79 @@ export async function prepareGitHubPullRequestWorkspace(checkout: string, target
   }
 }
 
+const missing = (error: NodeJS.ErrnoException) => {
+  if (error.code !== 'ENOENT') throw error
+  return undefined
+}
+
+async function sameBytes(left: FileHandle, right: FileHandle, size: number): Promise<boolean> {
+  const chunk = 1024 * 1024
+  const a = Buffer.alloc(chunk)
+  const b = Buffer.alloc(chunk)
+  for (let position = 0; position < size; position += chunk) {
+    const length = Math.min(chunk, size - position)
+    const [first, second] = await Promise.all([left.read(a, 0, length, position), right.read(b, 0, length, position)])
+    if (first.bytesRead !== length || second.bytesRead !== length || !a.subarray(0, length).equals(b.subarray(0, length))) return false
+  }
+  return true
+}
+
+async function reusePackFiles(sourceGit: string, previousGit: string, metadata: string): Promise<Set<string>> {
+  const reused = new Set<string>()
+  for (const directory of [previousGit, join(previousGit, 'objects'), join(previousGit, 'objects', 'pack')]) {
+    if (!(await lstat(directory).catch(missing))?.isDirectory()) return reused
+  }
+  const uid = typeof process.getuid === 'function' ? process.getuid() : undefined
+  const sourcePack = join(sourceGit, 'objects', 'pack')
+  for (const name of await readdir(sourcePack).catch(missing) ?? []) {
+    const sourceFile = join(sourcePack, name)
+    const previousFile = join(previousGit, 'objects', 'pack', name)
+    const [wanted, candidate] = await Promise.all([lstat(sourceFile), lstat(previousFile).catch(missing)])
+    if (
+      !wanted.isFile()
+      || !candidate?.isFile()
+      || candidate.nlink !== 1
+      || (uid !== undefined && candidate.uid !== uid)
+      || candidate.size !== wanted.size
+      || (candidate.dev === wanted.dev && candidate.ino === wanted.ino)
+    ) continue
+    const left = await open(sourceFile, constants.O_RDONLY | constants.O_NOFOLLOW)
+    const right = await open(previousFile, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => undefined)
+    if (!right) {
+      await left.close()
+      continue
+    }
+    try {
+      const fdStat = await right.stat()
+      if (
+        !fdStat.isFile()
+        || fdStat.nlink !== 1
+        || (uid !== undefined && fdStat.uid !== uid)
+        || fdStat.size !== wanted.size
+        || fdStat.dev !== candidate.dev
+        || fdStat.ino !== candidate.ino
+        || (fdStat.dev === wanted.dev && fdStat.ino === wanted.ino)
+      ) continue
+      if (!(await sameBytes(left, right, wanted.size))) continue
+      const destination = join(metadata, 'objects', 'pack', name)
+      await mkdir(join(metadata, 'objects', 'pack'), { recursive: true })
+      await rename(previousFile, destination)
+      const moved = await lstat(destination).catch(missing)
+      if (!moved?.isFile() || moved.dev !== fdStat.dev || moved.ino !== fdStat.ino || moved.nlink !== 1) {
+        await rm(destination, { force: true })
+        continue
+      }
+      await right.chmod(wanted.mode & 0o777)
+      await right.utimes(wanted.atimeMs / 1000, wanted.mtimeMs / 1000)
+      reused.add(sourceFile)
+    }
+    finally {
+      await Promise.all([left.close(), right.close()])
+    }
+  }
+  return reused
+}
+
 /** Why a persistent provider workspace was kept or emptied. */
 export type GitHubWorkspaceReuse = 'warm' | 'cold' | 'dirty' | 'missing-metadata' | (string & {})
 
@@ -197,7 +271,16 @@ export async function preparePersistentGitHubPullRequestWorkspace(
   })
   if (existing) await rename(metadata, previous)
   try {
-    await cp(join(source, '.git'), metadata, { recursive: true })
+    const reused = existing ? await reusePackFiles(join(source, '.git'), previous, metadata) : new Set<string>()
+    await cp(join(source, '.git'), metadata, { recursive: true, filter: path => !reused.has(path) })
+    if (reused.size > 0) {
+      for (const rel of ['', 'objects', join('objects', 'pack')]) {
+        const sourceDir = rel ? join(source, '.git', rel) : join(source, '.git')
+        const targetDir = rel ? join(metadata, rel) : metadata
+        const info = await lstat(sourceDir).catch(missing)
+        if (info?.isDirectory()) await chmod(targetDir, info.mode & 0o777)
+      }
+    }
     await rm(join(metadata, 'objects', 'info', 'alternates'), { force: true })
     await rm(join(metadata, 'hooks'), { recursive: true, force: true })
     await sanitizeProviderGitConfig(git, destination)

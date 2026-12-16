@@ -38,10 +38,11 @@ interface Feedback {
   quote: string;
   body: string;
   resolved: boolean;
+  drafted: boolean;
 }
 
 function emptyNote() {
-  return { quote: "", body: "", top: "" };
+  return { quote: "", body: "", top: "", headline: true };
 }
 
 function journal() {
@@ -54,6 +55,8 @@ const entries = ref(journal());
 const selected = ref(0);
 const post = computed(() => entries.value[selected.value]!);
 const draft = computed(() => post.value.draft);
+const headlines = { crossing: "The morning tide", islands: "Above the cliffs", keeper: "The last light" };
+const suggestionTitle = computed(() => headlines[post.value.slug] === draft.value.title ? "" : headlines[post.value.slug]);
 const changed = computed(() => {
   const { draft, published } = post.value;
   return draft.title !== published.title || draft.text !== published.text || draft.cover !== published.cover;
@@ -141,8 +144,18 @@ const action = computed(() => {
   return "Mia is reviewing";
 });
 
-function comment(quote: string, body: string) {
-  post.value.comments.unshift({ quote, body, resolved: false });
+function comment(quote: string, body: string, headline = false) {
+  const title = headline && /^title:\s*(.+)$/i.exec(body.trim())?.[1]?.trim();
+  const drafted = !!title && title.length <= 70 && title !== draft.value.title;
+  if (drafted) {
+    draft.value.title = title;
+    version.value = "draft";
+  }
+  post.value.comments.unshift({ quote, body, drafted, resolved: false });
+  if (manual.value) {
+    editor.value?.focus({ preventScroll: true });
+    editor.value?.scrollIntoView({ block: "start" });
+  }
   if (thread.value) {
     thread.value.scrollTop = 0;
     ring(thread.value);
@@ -199,11 +212,6 @@ function togglePlayback() {
   playing.value = !playing.value;
 }
 
-function review(quote: string, body: string) {
-  comment(quote, body);
-  editor.value?.scrollIntoView({ block: "center" });
-}
-
 function navigate(index: number) {
   takeOver();
   selected.value = index;
@@ -225,7 +233,7 @@ function applySuggestion() {
 </script>
 
 <template>
-  <section id="editor" ref="editor" :inert="!mounted" aria-label="Interactive CMS demo" class="demo relative mx-auto overflow-clip rounded-2xl border border-accented bg-default text-sm shadow-lg">
+  <section id="editor" ref="editor" tabindex="-1" :inert="!mounted" aria-label="Interactive CMS demo" class="demo relative mx-auto scroll-mt-12 overflow-clip rounded-2xl border border-accented bg-default text-sm shadow-lg">
     <div class="grid md:grid-cols-2 lg:grid-cols-[11rem_minmax(0,1fr)_minmax(0,1.08fr)]">
       <nav aria-label="Pages" data-motion-select class="hidden border-r border-accented bg-muted px-3 py-5 lg:block">
         <p class="mb-2 flex items-center gap-2 px-1 text-xs font-medium text-default"><Icon name="i-lucide-folder-open" /> Pages</p>
@@ -293,6 +301,7 @@ function applySuggestion() {
                 <strong>Mia</strong><span v-if="item.resolved" class="ml-2 text-success">✓ Resolved</span>
                 <blockquote class="mt-1 truncate border-l-2 border-warning pl-2 text-muted">{{ item.quote }}</blockquote>
                 <p class="mt-1 [overflow-wrap:anywhere]" :class="{ 'text-muted line-through': item.resolved }">{{ item.body }}</p>
+                <p v-if="item.drafted" class="mt-2"><strong>Headline Agent</strong> · Draft saved.</p>
               </div>
               <Button size="xs" variant="outline" @click="takeOver(); item.resolved = !item.resolved">{{ item.resolved ? "Reopen" : "Resolve" }}</Button>
             </div>
@@ -323,11 +332,11 @@ function applySuggestion() {
         <LandingCmsScene :scene="covers[preview.cover]!" class="aspect-[2.2] w-full" />
         <div class="p-6 lg:px-9 lg:py-8">
           <LandingCmsFeedback
-            :key="post.key" v-model="post.previewNote" :pressing="pressing" :target="reviewing ? previewPhrase : null" :title="reviewing ? phrase : preview.title" :selecting="reviewing && frame >= timeline.select && frame < timeline.comment"
+            :key="post.key" v-model="post.previewNote" :suggestion="suggestionTitle" :pressing="pressing" :target="reviewing ? previewPhrase : null" :title="reviewing ? phrase : preview.title" :selecting="reviewing && frame >= timeline.select && frame < timeline.comment"
             :message="reviewing && frame >= timeline.comment ? feedback.slice(0, frame - timeline.comment) : undefined"
             @interact="takeOver" @comment="comment"
           >
-            <h2 class="font-serif text-4xl tracking-tight lg:text-5xl">{{ preview.title || "Untitled" }}</h2>
+            <h2 data-headline class="font-serif text-4xl tracking-tight lg:text-5xl">{{ preview.title || "Untitled" }}</h2>
             <div class="vh-typeset mt-5 max-h-60 overflow-y-auto pe-2 font-serif text-lg/7 [&_p+p]:mt-4">
               <template v-if="typed || preview.text === posts[0]!.text">
                 <p class="grid">
@@ -391,7 +400,7 @@ function applySuggestion() {
   <section id="review" :inert="!mounted" class="feature">
     <div class="md:order-last">
       <h2 class="font-serif text-4xl tracking-tight text-balance">Comment on the published page.</h2>
-      <p class="mt-4 text-pretty">Select a phrase and click Comment to leave a note as Mia. Your note appears in the editor.</p>
+      <p class="mt-4 text-pretty">Select a phrase to leave a note. Or send the suggested title to the Headline Agent. Review the draft, then click Publish.</p>
       <Button data-motion-press to="/docs/comments" variant="outline" class="mt-5">
         <template #trailing><Icon name="i-lucide-arrow-right" /></template>
         Set up Comments</Button>
@@ -403,8 +412,8 @@ function applySuggestion() {
       </div>
       <LandingCmsScene :scene="covers[post.published.cover]!" lazy class="aspect-[3.6] min-h-40 w-full" />
       <div class="p-5 sm:p-7">
-        <LandingCmsFeedback :key="post.key" v-model="post.reviewNote" v-slot="{ compose }" :title="post.published.title" example @interact="takeOver" @comment="review">
-          <h3 class="font-serif text-3xl tracking-tight"><mark class="bg-warning/20 text-inherit"><button type="button" class="cursor-text text-left select-text" @click="compose">{{ post.published.title }}</button></mark></h3>
+        <LandingCmsFeedback :key="post.key" v-model="post.reviewNote" :suggestion="suggestionTitle" v-slot="{ compose }" :title="post.published.title" example @interact="takeOver" @comment="comment">
+          <h3 data-headline class="font-serif text-3xl tracking-tight"><mark class="bg-warning/20 text-inherit"><button type="button" class="cursor-text text-left select-text" @click="compose">{{ post.published.title }}</button></mark></h3>
           <div class="mt-4 line-clamp-3 font-serif text-lg/7">
             <Suspense><Markdown :value="post.published.text" /></Suspense>
           </div>

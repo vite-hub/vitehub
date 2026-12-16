@@ -9,10 +9,10 @@ export const descriptions: ConsoleNamespaceDescriptions = {
   members: "List the members of a team in the ViteHub Console, change their role, apps, and Console sections, and remove them. Needs `vitehub login`.",
 }
 
-type Access = Pick<ConsoleMemberEntry, "projectIds" | "projectSections">
+type Access = Pick<ConsoleMemberEntry, "access" | "projectIds" | "projectSections">
 
 function appsOf(member: Access): string {
-  if (!member.projectIds) return "all"
+  if (!member.projectIds) return member.access === "read" ? "all, read only" : "all"
   if (!member.projectIds.length) return "none"
   return member.projectIds.map((id) => {
     const sections = member.projectSections?.[id]
@@ -21,7 +21,7 @@ function appsOf(member: Access): string {
 }
 
 function reachOf(member: Access): string {
-  if (!member.projectIds) return "every app of the team"
+  if (!member.projectIds) return member.access === "read" ? "every app of the team, read only" : "every app of the team, to change"
   const count = member.projectIds.length
   return count ? `${count} app${count === 1 ? "" : "s"} of the team: ${appsOf(member)}` : "no app of the team"
 }
@@ -33,7 +33,7 @@ function invitationRows(invitations: readonly ConsoleInvitation[]): string {
 export const presenters: ConsolePresenters = {
   "invitations.accept": async (call) => {
     const result = await callConsole(call, "invitations.accept")
-    return write(call, result, `Joined ${result.team.name} as ${result.member.role}${result.member.projectIds ? `, with access to ${reachOf(result.member)}` : ""}.\n`)
+    return write(call, result, `Joined ${result.team.name} as ${result.member.role}${result.member.role === "member" ? `, with access to ${reachOf(result.member)}` : ""}.\n`)
   },
   "invitations.cancel": async (call) => {
     const result = await callConsole(call, "invitations.cancel")
@@ -41,7 +41,7 @@ export const presenters: ConsolePresenters = {
   },
   "invitations.create": async (call) => {
     const result = await callConsole(call, "invitations.create")
-    return write(call, result, `${result.created ? "Invited" : "Renewed the invitation of"} ${result.invitation.invitee} as ${result.invitation.role}${result.invitation.projectIds ? ` for ${reachOf(result.invitation)}` : ""}.\n${result.next}\n`)
+    return write(call, result, `${result.created ? "Invited" : "Renewed the invitation of"} ${result.invitation.invitee} as ${result.invitation.role}${result.invitation.role === "member" ? ` for ${reachOf(result.invitation)}` : ""}.\n${result.next}\n`)
   },
   "invitations.list": async (call) => {
     const { invitations, team } = await callConsole(call, "invitations.list")
@@ -55,7 +55,7 @@ export const presenters: ConsolePresenters = {
   },
   "invitations.resend": async (call) => {
     const result = await callConsole(call, "invitations.resend")
-    return write(call, result, `Renewed the invitation of ${result.invitation.invitee}${result.invitation.projectIds ? `, for ${reachOf(result.invitation)}` : ""}.\n${result.next}\n`)
+    return write(call, result, `Renewed the invitation of ${result.invitation.invitee}${result.invitation.role === "member" ? `, for ${reachOf(result.invitation)}` : ""}.\n${result.next}\n`)
   },
   "members.list": async (call) => {
     const { members, team } = await callConsole(call, "members.list")
@@ -67,6 +67,6 @@ export const presenters: ConsolePresenters = {
   },
   "members.update": async (call) => {
     const { member } = await callConsole(call, "members.update")
-    return write(call, { member }, `${member.name} is now ${member.role}${member.projectIds ? ` and reaches ${reachOf(member)}` : ""}.\n`)
+    return write(call, { member }, `${member.name} is now ${member.role}${member.role === "member" ? ` and reaches ${reachOf(member)}` : ""}.\n`)
   },
 }

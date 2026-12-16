@@ -48,6 +48,10 @@ export const authErrorDiagnostics = Object.assign(/*#__PURE__*/ defineDiagnostic
       why: "Auth event retention limits must be positive integers.",
       fix: "Pass `retention: { maxAgeMs, maxRecords }` to `createDatabaseAuthEventStore()` with positive whole numbers, or `retention: false` to keep every event.",
     },
+    AUTH_LAST_ADMIN_PROTECTED: {
+      why: "Auth refused the change because this user is the last admin. An app with no admin cannot manage its users or roles.",
+      fix: "Give the admin role to another user first, then change or delete this user. To recover an app with no admin, set `VITEHUB_ADMINS` to an admin account and sign in.",
+    },
     AUTH_PASSWORD_HASH_INVALID: {
       why: "Invalid password hash",
       fix: "The stored password hash is not `<salt>:<key>`. Hash new passwords with `hashPasswordWithNoble()` or the Better Auth hasher, and reset the password of the user whose hash is broken.",
@@ -59,6 +63,10 @@ export const authErrorDiagnostics = Object.assign(/*#__PURE__*/ defineDiagnostic
     AUTH_SIGN_OUT_REDIRECT_INVALID: {
       why: ({ redirectTo }: { redirectTo: string }) => `\`signOut()\` redirects only to a path of the app, not to ${JSON.stringify(redirectTo)}.`,
       fix: "Pass a path that starts with one `/`, for example `signOut(event, { redirectTo: '/login' })`. A value from the query string can point to another site, so check it against your own pages first.",
+    },
+    AUTH_SIGN_UP_INVITATION_REQUIRED: {
+      why: "Sign-ups are invitation only, and no pending invitation matches the verified email of this person.",
+      fix: "Invite the person to a team in the Auth Console, or let an admin choose Anyone for sign-ups in the Auth Console. An invitation counts only when the sign-in provider verified the email. The apps without Better Auth's `organization()` plugin have no invitations, so they need Anyone.",
     },
 
     // Page guard and component config errors. `defineAuth()`, `hubAuth()`, and the Nuxt module throw them.

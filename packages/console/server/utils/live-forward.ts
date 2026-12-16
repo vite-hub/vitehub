@@ -94,6 +94,7 @@ export async function forwardContentRoom(request: Request, target: ForwardTarget
   const { caller } = target
   if (caller.via !== "console" || !caller.team || caller.surface) return new Response(null, { status: 403 })
   const access = { mode: "token", sections: caller.sections ?? "all" } as const
+  if (route === "save" && caller.readOnly) return new Response(null, { status: 403 })
   if (!operationAccessAllows(access, "content:edit", { kind: route === "save" ? "write" : "read" })) return new Response(null, { status: 403 })
   const url = new URL(target.url)
   url.pathname = url.pathname.replace(/\/+$/, "") + page.pathname.slice(page.pathname.indexOf("/_vitehub/"))

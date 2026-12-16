@@ -102,7 +102,7 @@ posts  documents  markdown
   Title field: title
 ```
 
-A [reference](/docs/content/configure#references) field ends with `references <collection>`. `--json` prints `{ name, label, kind, format, path, paths, titleField?, sort?, url?, locales?, fields, schema }`, and a reference field has `references`. `fields` is the list shown above, and `schema` is the JSON Schema of the frontmatter. Agents call the same data with the `content.schema` operation.
+A [reference](/docs/content/configure#references) field ends with `references <collection>`. `--json` prints `{ name, label, kind, format, path, paths, titleField?, sort?, url?, locales?, fields, schema, components? }`, and a reference field has `references`. For Markdown, `components` lists the registered [component tags, props and defaults](/docs/cms/markdown-components). `fields` is the list shown above, and `schema` is the JSON Schema of the frontmatter. Agents call the same data with the `content.schema` operation.
 
 ## List and show
 

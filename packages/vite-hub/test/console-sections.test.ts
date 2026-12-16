@@ -20,6 +20,7 @@ import {
   resolveConsoleSectionIds,
 } from "../src/console/runtime/sections.ts"
 import { consoleContributedSections } from "../src/console/contributions.ts"
+import { isConsoleSectionRevoked, loadConsoleNavigation, parseConsoleNavigation, seedConsoleNavigation, setConsoleMcpSection } from "../src/console/runtime/client/sections.ts"
 
 function memoryStorage(initial?: string) {
   let value = initial ?? null
@@ -120,6 +121,23 @@ describe("Console section routes", () => {
   })
 })
 
+describe("MCP section of a project", () => {
+  it("joins the AI group while the app announces a server, in every later answer, and never counts as revoked", async () => {
+    seedConsoleNavigation("/mcp-sections", parseConsoleNavigation({ sections: ["kv", "agents", "env"] }))
+    expect((await loadConsoleNavigation("/mcp-sections"))?.sections).toEqual(["kv", "agents", "env"])
+
+    setConsoleMcpSection("/mcp-sections", true)
+    expect((await loadConsoleNavigation("/mcp-sections"))?.sections).toEqual(["kv", "mcp", "agents", "env"])
+    seedConsoleNavigation("/mcp-sections", parseConsoleNavigation({ sections: ["kv", "env"] }))
+    expect((await loadConsoleNavigation("/mcp-sections"))?.sections).toEqual(["kv", "mcp", "env"])
+    expect(isConsoleSectionRevoked("mcp", { sections: ["env"] })).toBe(false)
+    expect(isConsoleSectionRevoked("kv", { sections: ["env"] })).toBe(true)
+
+    setConsoleMcpSection("/mcp-sections", false)
+    expect((await loadConsoleNavigation("/mcp-sections"))?.sections).toEqual(["kv", "env"])
+  })
+})
+
 describe("Console section groups", () => {
   it("groups the sidebar by purpose, keeps the navigation order, and puts unknown sections last", () => {
     const ids = ["env", "agents", "usage", "comments", "blob", "databases", "auth", "email", "kv", "rate-limits", "sandbox-tasks", "workspaces", "workflows", "queues", "schedules", "custom-tool"]
@@ -176,6 +194,7 @@ describe("Console Go to shortcuts", () => {
       comments: "g n",
       usage: "g u",
       channels: "g v",
+      mcp: "g p",
       databases: "g d",
       kv: "g k",
       cache: "g j",

@@ -66,11 +66,15 @@ pnpm vitehub deploy
 
 `vitehub deploy` links the deployed URL in your team, sets the key of the link on the host, checks the connection, and prints the Console page of the app. A second deploy keeps the same link. See [Link the app in the Console](/docs/cli/project#link-the-app-in-the-console).
 
-When you deploy another way, link the app with `vitehub apps link <url>`, the `link_app` tool of the [Console MCP](/docs/console/mcp), or the Console: enter your app URL in **Get started**, or later with **+** next to **Apps**. Set the variable that it shows on your server, deploy again, and select **Check connection**:
+### Link from the Console
+
+If the app is not deployed yet, enable `console: true` and use your [host's deployment steps](/docs/hosts) instead of `vitehub deploy`. In the Console team that should own the link, enter the deployed URL in **Get started**, or use **+** next to **Apps**. Set the variable that the Console shows on your server, deploy again through your host, and select **Check connection**:
 
 ```txt
 VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC=<public key>
 ```
+
+After deploying through your host, you can also link with `vitehub apps link <url>` or the `link_app` tool of the [Console MCP](/docs/console/mcp).
 
 The Console names each app by the **Name** that you give it when you link it. Without one, it uses the name that the app reports, from its `package.json`. Owners and admins can rename an app from the menu of its row on Home.
 
@@ -94,7 +98,13 @@ Remove the `VITEHUB_CONSOLE_KEY_*` variable for that link from the host. If no C
 
 ## Teams and members
 
-Sign in with GitHub or a passkey. Each account has a personal team. You can create more teams and invite people under **Members**, so the team's apps open wherever a member signs in. **Settings** holds your name, GitHub sign-in, and passkeys. Invitations are links that you send yourself, because the Console sends no email.
+If someone invited you, open the invitation link, sign in and accept. The Console opens the team's **Apps** page. You do not need a personal team.
+
+Otherwise, sign in with GitHub or a passkey. If you have no team, choose **Just me** to create a team named Personal or **Create a team** to give it a name and an optional logo. You can create more teams and invite people under **Members**.
+
+If you manage an empty team, choose **Copy prompt** and paste it into your coding agent. Sign in and confirm your team before you link the first app. You can also choose **Link an app manually** or **Skip to dashboard**. On later visits, use **Copy setup prompt** on the **Apps** page.
+
+**Settings** holds your name, GitHub sign-in, and passkeys. Invitations are links that you send yourself, because the Console sends no email.
 
 ## Self-host the Console
 

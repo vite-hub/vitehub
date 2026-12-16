@@ -16,6 +16,7 @@ import { ButtonStub } from "./console-button"
 
 const roomBody = vi.hoisted(() => ({ value: "" }))
 const roomSave = vi.hoisted(() => vi.fn(async (): Promise<string | null> => "room-1"))
+const roomOpen = vi.hoisted(() => vi.fn())
 const roomReady = ref(true)
 const roomReadOnly = ref<"access" | null>(null)
 const room = vi.hoisted(() => ({ fields: undefined as { value: Record<string, unknown> | undefined } | undefined }))
@@ -39,7 +40,7 @@ vi.mock("../src/console/runtime/components/console-markdown-editor.vue", () => (
 }))
 vi.mock("../src/console/runtime/client/live", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/console/runtime/client/live")>(),
-  useConsoleLiveDocument: vi.fn(() => ({
+  useConsoleLiveDocument: vi.fn((options: unknown) => (roomOpen(options), {
     document: shallowRef({}),
     fields: (room.fields = shallowRef<Record<string, unknown> | undefined>()),
     focus: () => undefined,
@@ -435,5 +436,37 @@ describe("Local only from a live room", () => {
     await flushPromises()
     expect(previewBody()).toBe("Typed while the preview was closed, then edited by Ben")
     expect(roomSave).not.toHaveBeenCalled()
+  })
+
+  it.each(["json", "yaml"] as const)("never loads client/live when opening a %s document", async (format) => {
+    roomOpen.mockClear()
+    const nonBodyCollection: ConsoleDocumentCollection = {
+      access: { read: true, write: true, publish: true },
+      format,
+      label: "Settings",
+      name: "settings",
+      path: `settings.${format}`,
+      schema: { type: "object", properties: { title: { type: "string" } } },
+      titleField: "title",
+    }
+    const nonBodyDocument: ConsoleDocument = {
+      body: "",
+      collection: "settings",
+      data: { title: "Site" },
+      digest: "d1",
+      id: "main",
+      path: `settings.${format}`,
+      revision: "r1",
+      state: "published",
+      updatedAt: null,
+    }
+    const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async () => structuredClone(nonBodyDocument)) }
+    const wrapper = shallowMount(ConsoleDocumentEditor, {
+      props: { changes: 0, client, collection: nonBodyCollection, documentId: "main", setup: { live: { definition: "content" } } },
+      global: { stubs },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    expect(roomOpen).not.toHaveBeenCalled()
   })
 })

@@ -1,5 +1,6 @@
 export { defineDatabase } from "./definition.ts"
 export { chunkParameters } from "./runtime/chunk-parameters.ts"
+export { withSqliteBatch } from "./runtime/sqlite-batch.ts"
 export { withIdempotency } from "./idempotency.ts"
 export { useLeases } from "./leases.ts"
 export { afterCommit, joinTransaction, useOutbox } from "./outbox.ts"

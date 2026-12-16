@@ -110,9 +110,11 @@ await comments.resolve(threadId, { by: author, actor, session })
 
 Use the signed-in account as the author. Pass the executing agent and its current session on each write. Comments displays `Codex (Ada)`. A human writing directly omits `actor` and `session`.
 
-Use `defineComments({ onAction })` to save [whoacted](https://github.com/words-with-agents/whoacted) events on your server. Each event identifies the thread, the affected thread or message in `subject`, the writer and the time. Operations supply the caller. In trusted server code, pass `{ by, actor, session }` as the last argument to `edit`, `reopen`, `removeMessage`, `remove` and `removeScope`. Calls without a known writer skip the hook. The hook runs after the change commits and its errors are logged.
+Use `defineComments({ onAction })` to save [whoacted](https://github.com/words-with-agents/whoacted) events on your server. Each event identifies the thread, the affected thread or message in `subject`, the writer and the time. For a new thread, `messageId` identifies its first message while `subject` stays the thread id. Operations supply the caller. In trusted server code, pass `{ by, actor, session }` as the last argument to `edit`, `reopen`, `removeMessage`, `remove` and `removeScope`. Calls without a known writer skip the hook. The hook runs after the change commits and its errors are logged.
 
 Keep `session.thread` private to the signed-in writer. It goes to the hook only. The optional `actor.url` is visible to every thread reader and should only contain a shareable URL.
+
+For a bounded read, use `listCommentThreads(comments, query, max)` from `@vite-hub/comments/server`. The result holds `threads` and `more`. Check `more` before treating the list as complete. For several changes, `resolveCommentThreads(items, { get, resolve })` reads each number once and skips stale timestamps. Supply a scoped `get(n)` and pass the second argument of `resolve(thread, ifUpdatedAt)` to the write. Return false if the thread changed or disappeared. The result lists the threads you resolved and the numbers that changed.
 
 To close only the thread you reviewed, call `comments.resolve(thread.id, { by, ifUpdatedAt: thread.updatedAt })`. If a reply, edit, deletion of a reply, or status change wins the race, the call returns `COMMENTS_THREAD_CHANGED` and leaves the thread alone. Read it again before you retry. If the thread itself was deleted, the call returns `COMMENTS_NOT_FOUND`. Omit `ifUpdatedAt` to resolve unconditionally.
 
@@ -126,9 +128,9 @@ A failure in `onComment`, `onMention`, or the pull request sync never fails the 
 
 ## Hand comments to an agent
 
-Choose **Copy prompt** on an open thread, then paste the text into your coding agent. To copy all open threads on the page, use **Copy prompt** in the pill or in **All comments**. Each prompt includes the page URL, comments, replies, locations, versions and file links. <kbd>Shift</kbd> <kbd>C</kbd> hides or shows the pins.
+Choose **Copy prompt** on an open thread, then paste the text into your coding agent. To copy all open threads on the page, use **Copy prompt** in the pill or in **All comments**. The prompt identifies the page and the selected threads. <kbd>Shift</kbd> <kbd>C</kbd> hides or shows the pins.
 
-The agent can work from the text alone. For Console members with read access through the ViteHub MCP, `/session` supplies `agent: { mcp, project, resolve }`. The prompt includes instructions to check the team and app before reading the threads. It asks the agent to resolve them only when the member has write access.
+With the default Comments access policy, a Console member's prompt gives the Console host, team, app and thread IDs. Agents can fetch current feedback with `comments.get`. Only members with resolve access get a request to close threads after the fix goes live. For guests and apps with a custom `authorize` policy, the prompt includes the feedback itself. Both forms include available file links because `comments.get` returns attachment keys, not files.
 
 ## Deployment and security boundaries
 
@@ -243,7 +245,7 @@ Offsets are in thousandths of the element box. A pin at `500` stays in the middl
 
 The factories in `@vite-hub/comments/anchor` run in a frame without a client or a server. Keep each factory in the document it annotates.
 
-- `createCommentText().capture(block, range)` returns the quote and up to 32 characters on either side. Pass the result to `locate(block, quote)` and use the range only when the match exists and is unambiguous. Both calls accept a `skip` selector for hidden source text. If the viewer trims its selection, pass `trim: true` to `capture` to keep the spaces in the context. Pass `rendered: true` to `locate` to handle spacing and MathML glyphs in a browser selection.
+- `createCommentText().capture(block, range)` returns the quote and up to 32 characters on either side. Pass the result to `locate(block, quote)` and use the range only when the match exists and is unambiguous. Both calls accept a `skip` selector for hidden source text. If the viewer trims its selection, pass `trim: true` to `capture` to keep the spaces in the context. Pass `rendered: true` to `locate` to handle spacing and MathML glyphs in a browser selection. Use `selectedText` and `maxLength` on capture to keep the end of a shortened selection as context. If a paragraph can split, pass a containing element as `fallback` to `locate`. A match outside the paragraph needs stronger context. Omit it for a quote that must stay in one view.
 - `createCommentTargets().strokeTarget(surface, anchor)` remembers the image or named view under the first stroke. Check `containsArea` against its saved rectangle before using that target for the finished drawing.
 - `createCommentInk().capture(strokes, box)` keeps points relative to a rectangle in pixels. Use `replay(ink, svg, width, height)` when the rectangle changes size. `encodeInk(ink)` returns a metadata string or `null` if a simplified drawing still exceeds 4,000 characters. `decodeInk(value)` validates stored drawings before use.
 
@@ -279,6 +281,12 @@ A reply takes a `requestId` too. A second reply with the same `requestId` in the
 ### Outbox
 
 `createCommentsClient({ ..., outbox: { account } })` saves each new comment and reply in IndexedDB before it sends. `create` and `reply` show the draft with `delivery: { status: "pending" }` in `threads` and `outbox.entries` the moment you call them, and `onChange` fires before the save ends. The draft goes out, and other tabs see it, once it is saved. Drafts go out in the order you wrote them and survive a reload. If the save fails, as when the disk is full, the draft stays on the page as `failed` with its body and files, and `outbox.retry(id)` saves and sends it. The outbox checks the author on each write and stores progress so another tab can resume. When one origin serves more than one Comments API, give each its own `namespace`: entries saved under one never go out under another. See [Write comments offline](https://vitehub.dev/docs/comments/offline).
+
+A 401 or 402 pauses the account. If each destination has a separate quota, set `outbox.quotaScope` to `"entry"`. A 402 then fails only that draft. Its replies wait until the parent goes out. Retry with `outbox.retry(id)`. A 401 still pauses the account.
+
+For your own thread view, use `commentDelivery(entry)`, `commentNeedsAttention(entry, { now, online })` and `indexCommentDeliveries(threads, entries, clock)` from `@vite-hub/comments/client`. Only the active attempt has a `sendingSince` time. A custom transport can use `retryAfterOf(response)` for the delay in milliseconds, and `compareCommentActivity` and `matchesCommentQuery` for a local list.
+
+A standalone frame without storage can keep one `createCommentSubmission(commentRequestId)` per composer. Call `requestId(session, target, body, ...files)` on each attempt and `reset()` after success or discard. Reuse the same objects for a retry. To recover a lost response, `send({ signal, current, post, lookup, waiting })` checks the receipt before it posts again. The lookup returns the receipt as a Response, `null` for a confirmed miss, or `undefined` when the read failed. The caller keeps the draft if recovery stops.
 
 With an outbox, `files` may be a promise, such as of a screenshot that renders after Send:
 

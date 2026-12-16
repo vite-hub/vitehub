@@ -8,7 +8,7 @@ icon: i-lucide-users-round
 
 The Auth section of the [Console](/docs/console) appears when the app has a primary Auth Definition. To read stored data, it needs a Better Auth database adapter such as [`authDatabase()`](/docs/auth/configure#keep-users-in-the-app-database). With stateless Auth, it explains why the data is missing.
 
-Turn on and protect the [Console](/docs/console). The section id for `console.authorize` is `auth`, and it covers every Auth page and management request. Console access lets you look. Changes need a signed-in session from the primary Auth Definition. Better Auth checks the matching permission for every change except [first admin setup](#app-roles).
+Turn on and protect the [Console](/docs/console). The section id for `console.authorize` is `auth`, and it covers every Auth page and management request. Console access lets you look. Changes need a signed-in session from the primary Auth Definition. Better Auth checks the matching permission for every change.
 
 `console: { auth: false }` is for development. A production build with it fails. Set `console: true` and link the app in the Console at `https://console.vitehub.dev`, which shows the `VITEHUB_CONSOLE_KEY_<NAME>` line to set.
 
@@ -126,11 +126,7 @@ The `console` option also works in a request-time Auth Definition callback, and 
 
 ### App roles
 
-**Appoint the first admin.** If the linked app has no admins, a Console team owner with Auth write access can open **Auth → Users**, choose a verified user and confirm **Appoint first admin**. Sign in to the app with the same verified email as your Console account first. Both accounts must be active. The app chooses the first role in Better Auth’s `adminRoles`, normally `admin`. Other assigned roles stay in place.
-
-This action needs the Better Auth `admin()` plugin and a database. The app can turn it off with `console.roles: false` or `console.actions.setRole: false`. Computed roles, configured admin IDs, an admin list or a claim code also disable it. The app saves a one-time receipt with the actor, target, time and role. With `events.store`, **Auth → Activity** shows the change. Removing the last admin does not reset this receipt. Use a [one-time recovery code](/docs/auth/configure#claim-the-admin-role-with-a-code) if you lose access.
-
-If your [Console access policy](/docs/console/access) normally hides Auth from anyone without an app admin role, use `canAppointFirstAdmin(context)` from `vite-hub/auth/server` inside `defineConsoleAuthorize`. When it returns `true`, include `auth` in the sections you allow. This lets the owner read the Auth section during setup. The helper checks the app session and the same one-time setup rules. Signed section limits still apply and each change checks permissions again.
+**First admin.** The Console does not appoint the first admin. `canAppointFirstAdmin` and the `firstAdmin` input of `auth.set-role` are removed. Make the first admin with `firstUserAdmin` or `VITEHUB_ADMINS`. See [Give the first admin role](/docs/auth/configure#give-the-first-admin-role).
 
 **Change an existing role.**
 

@@ -204,7 +204,7 @@ async function mediaContext(section: string, access: ConsoleAccess): Promise<Med
   const actions = await loadConsoleDocumentActions(section)
   const context = await consoleDocumentActionContext(access)
   const granted = await runConsoleDocumentAction(() => actions.mediaAccess(context))
-  const writable = !access.readOnly && consoleAccessWrites(access, section)
+  const writable = consoleAccessWrites(access, section)
   const mediaAccess: ConsoleMediaAccess = { manage: writable && granted.manage === true, read: granted.read === true, write: writable && granted.write === true }
   if (!mediaAccess.read) throw failure(403, "MEDIA_FORBIDDEN", "You cannot open the media library.")
   return { ...await mediaStore(), access: mediaAccess, section }

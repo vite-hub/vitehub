@@ -300,7 +300,7 @@ interface NitroOptions {
   virtual?: Record<string, string | (() => string | Promise<string>)>
   rollupConfig?: { plugins?: unknown }
   publicAssets?: Array<{ baseURL?: string, dir: string, fallthrough?: boolean, maxAge?: number }>
-  prerender?: { crawlLinks?: boolean, autoSubfolderIndex?: boolean, routes?: string[], ignore?: Array<string | RegExp | ((path: string) => boolean | null | undefined)> }
+  prerender?: { concurrency?: number, crawlLinks?: boolean, autoSubfolderIndex?: boolean, routes?: string[], ignore?: Array<string | RegExp | ((path: string) => boolean | null | undefined)> }
 }
 
 interface AgentDiscoveryOptions {
@@ -453,6 +453,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     }
     const afterContentRead = (source: () => string | Promise<string>): string | Promise<string> => contentReadDone ? contentRead.then(source) : source()
     let sourcePages = new Map<string, string>()
+    let sourcesCleared = false
     function writeSources(files: DocsContentSnapshot["files"]) {
       sourcePages = new Map(files.map(file => [`${file.source}/${file.file}`, file.markdown]))
       rmSync(sourcesDir, { force: true, recursive: true })
@@ -490,7 +491,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
      * build folder after the modules load, so it runs before the build. It returns the paths of the copies.
      */
     async function writeAgentSources(snapshot = read): Promise<string[]> {
-      writeSources(snapshot.files)
+      if (!sourcesCleared || snapshot !== read) writeSources(snapshot.files)
       rmSync(agentDir, { force: true, recursive: true })
       mkdirSync(agentDir, { recursive: true })
       const rawMarkdown = options.rawMarkdown
@@ -508,7 +509,14 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       return written
     }
     let agentCopies: string[] = []
-    nuxt.hook("build:before", async () => { agentCopies = await writeAgentSources() })
+    nuxt.hook("build:before", async () => {
+      agentCopies = await writeAgentSources()
+      if (!nuxt.options.dev) {
+        sourcePages.clear()
+        read = { manifest, files: [] }
+        sourcesCleared = true
+      }
+    })
     const indexedPagePaths = docsManifestPages(manifest).filter(docsPageIndexed).map(page => docsAppPath(page.path, config.appBase))
     const indexedPageExclusions = new Set<string | RegExp>(indexedPagePaths)
     if (indexedPagePaths.length)
@@ -946,6 +954,10 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       ]
     }
 
+    const nitroOptions = (nuxt.options.nitro ??= {})
+    const prerenderOptions: { failOnError?: boolean, concurrency?: number } = (nitroOptions.prerender ??= {})
+    prerenderOptions.concurrency ??= 4
+
     const buildingHints = () => !nuxt.options.dev && !Reflect.get(nuxt.options, "_prepare") && !Reflect.get(nuxt.options, "vitehubCliDiscovery")
     const hintsConfig = () => ({ root: nuxt.options.rootDir, command: "build" as const, logger: useLogger("@vite-hub/docs") })
     const startHints = () => {
@@ -1009,9 +1021,14 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
         const pages: DocsSeoPage[] = []
         let sitemap: string[] = []
         nitro.hooks?.hook("prerender:generate", (route) => {
-          if (route.error || !route.contents) return
-          if (route.route === "/sitemap.xml") sitemap = docsSitemapPaths(route.contents, origin)
-          else if (route.fileName?.endsWith(".html") && route.contentType?.includes("text/html")) pages.push(readDocsSeoPage(route.route, route.contents, origin))
+          if (route.error) return
+          const isSitemap = route.route === "/sitemap.xml"
+          const isHtml = !isSitemap && Boolean(route.fileName?.endsWith(".html") && route.contentType?.includes("text/html"))
+          if (!isSitemap && !isHtml) return
+          const contents = route.contents
+          if (!contents) return
+          if (isSitemap) sitemap = docsSitemapPaths(contents, origin)
+          else pages.push(readDocsSeoPage(route.route, contents, origin))
         })
         const adapted = new Set((sources ?? []).flatMap((source, index) => source.frontmatter ? [`docs-${index}`] : []))
         nitro.hooks?.hook("prerender:done", async () => {
@@ -1022,6 +1039,9 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
             siteUrl: Boolean(config.site.url),
             withSourceLocation: candidates.length ? docsContentSeoLocation(await checkContent(), new Map(candidates.map(page => [page.path, page])), config.appBase) : undefined,
           })
+          pages.length = 0
+          sitemap = []
+          contentCheck = undefined
           if (!problems.length) return
           if (seoAudit === "error" || seoAudit === true) throw docsSeoError(problems)
           if (buildingHints()) for (const hint of docsSeoHints(problems)) reportViteHubHint(hintsConfig(), hint)

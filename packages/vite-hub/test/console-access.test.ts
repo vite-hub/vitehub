@@ -11,7 +11,7 @@ import { defineConsoleAuthorize } from "../src/console/auth.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { installConsoleDevelopment } from "../src/console/runtime/server/development.ts"
 
-import { bindConsoleAccess, consoleRealtimeAccess, installConsoleAccess, withConsoleAccess } from "../src/console/runtime/server/access.ts"
+import { bindConsoleAccess, consoleRealtimeAccess, installConsoleAccess, localConsoleUser, withConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { consoleOperationRegistry, handleConsoleRpcRequest } from "../src/console/runtime/server/rpc.ts"
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { consoleVitePlugin, resolveConsoleAccessBuild, resolveConsoleOptions, resolveConsoleUrl } from "../src/console/vite.ts"
@@ -260,6 +260,26 @@ describe("Console access policies", () => {
       await expect(rejection(bearer.result)).resolves.toMatchObject({ status: 401 })
       const signed = await run({ mode: "token" }, requestEvent(await signer.sign(new Request("https://app.example.com/_vitehub/rpc", { body: "{}", method: "POST" }), { id: "ada" })))
       expect(signed.result).toMatchObject({ mode: "token", sections: "all", user: { id: "ada" }, via: "console" })
+    }
+    finally {
+      signer.restore()
+    }
+  })
+
+  it("identifies local editors only when every required section allows writes", async () => {
+    const local = (address = "127.0.0.1") => requestEvent(new Request("http://localhost:3000/posts/hello"), { remoteAddress: address })
+    const editor = (address?: string) => localConsoleUser(local(address), "comments", "content:edit")
+    installConsoleAccess({ mode: "token" })
+    expect(await editor()).toBeNull()
+    installConsoleDevelopment("/test/app", true)
+    expect(await editor()).toEqual({ id: "local", name: "You" })
+    expect(await editor("192.168.0.18")).toBeNull()
+    installConsoleAccess({ mode: "token", authorize: () => ({ sections: ["comments", "content:read"] }) })
+    expect(await editor()).toBeNull()
+    installConsoleAccess({ mode: "token" })
+    const signer = await signedConsoleAccess()
+    try {
+      expect(await editor()).toBeNull()
     }
     finally {
       signer.restore()
@@ -553,6 +573,9 @@ describe("Realtime rooms from Console access", () => {
       const reader = await connect({ ...member, sections: ["content:read"] })
       await expect(content.authorize({ event: reader, mode: "read" })).resolves.toBe(true)
       await expect(content.authorize({ event: reader, mode: "write" })).resolves.toBe(false)
+      const readOnly = await connect({ ...member, readOnly: true })
+      await expect(content.authorize({ event: readOnly, mode: "read" })).resolves.toBe(true)
+      await expect(content.authorize({ event: readOnly, mode: "write" })).resolves.toBe(false)
       await expect(consoleRealtimeAccess("comments").identify({ event: editor })).resolves.toBeNull()
       await expect(content.identify({ event: await connect(member, room.replace("post", "page")) })).resolves.toBeNull()
       await expect(content.identify({ event: await connect(member, room.replace("app.", "other.")) })).resolves.toBeNull()

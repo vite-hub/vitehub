@@ -4,7 +4,7 @@ import type {
   ContentPublishedDocument,
   ContentRef,
 } from "./collections-types.ts"
-import type { ContentFieldIssue, ContentFormat } from "./documents.ts"
+import type { ContentFieldIssue, ContentFormat, DocumentComponent } from "./documents.ts"
 import type { ContentMissingReference, ContentReference, ContentReferrer } from "./reference.ts"
 import type { ContentSchedule } from "./schedules.ts"
 import type { ContentSitemapEntry } from "./sitemap.ts"
@@ -65,6 +65,8 @@ export interface ContentDevSchemaResult {
   url?: string
   locales?: string[]
   fields: ContentDevSchemaField[]
+  /** Comark components for the Markdown body, keyed by tag. */
+  components?: Readonly<Record<string, DocumentComponent>>
   /** The JSON Schema of the frontmatter. */
   schema: Record<string, unknown>
 }

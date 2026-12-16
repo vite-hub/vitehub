@@ -88,6 +88,7 @@ export default defineNuxtConfig({
   },
   sourcemap: { server: false },
   docs: {
+    parser: "./modules/vitehub-docs/parser.ts",
     runnable: {
       fixtures: "../fixtures/tutorials",
       initialPreviews: { "playground-notes": "src/App.vue" },

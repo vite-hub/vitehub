@@ -38,8 +38,8 @@ export default defineAuth(({ env, requestOrigin }) => ({
     },
     session: {
       create: {
-        async before(session, context) {
-          const team = await sessionTeam(session.userId, context, useDatabase("default").db)
+        async before(session) {
+          const team = await sessionTeam(session.userId, useDatabase("default").db)
           return { data: { ...session, activeOrganizationId: team ?? null } }
         },
       },

@@ -15,6 +15,7 @@
     "@vite-hub/agent": "*",
     "@vite-hub/blob": "*",
     "@vite-hub/cms": "*",
+    "@vite-hub/comments": "*",
     "@vite-hub/content": "*",
     "@vite-hub/database": "*",
     "@vite-hub/kit": "*",
