@@ -79,7 +79,7 @@ function stream() {
 function helpNames(output: string, heading: string): string[] {
   const section = output.split(`${heading}\n`, 2)[1];
   if (section === undefined) throw new TypeError(`Missing CLI help heading: ${heading}`);
-  return [...section.matchAll(/^ {2}(\S+)(?:\s{2,}|$)/gm)].map((match) => match[1]!);
+  return [...new Set([...section.matchAll(/^ {2}(\S+)(?: \S+)*?(?:\s{2,}|$)/gm)].map((match) => match[1]!))];
 }
 
 function documentedCommands(): string[] {
