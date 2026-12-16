@@ -80,12 +80,13 @@ function createHarness(options: { appBase?: string, dev?: boolean, saveData?: bo
     exports: componentExports,
     useDocsConfig: () => ({ appBase }),
     useDocsManifest: () => ({
+      pages: [{ path: "/hidden", sourceTitle: "Hidden", navigation: false }],
       sections: [
         {
           id: "kv",
           title: "KV",
           path: "/docs/kv",
-          pages: [{ title: "KV", path: "/docs/kv", navigation: true }],
+          pages: [{ title: "KV", sourceTitle: "KV", path: "/docs/kv", navigation: true }],
         },
       ],
     }),
@@ -224,6 +225,29 @@ describe("AppSearch lazy loading and shortcut", () => {
     }
   })
 
+  it("finds visible pages while the index loads, then searches the full text", async () => {
+    const index = Promise.withResolvers<DocsSearchSection[]>()
+    const harness = createHarness({ dev: true, fetchImpl: () => index.promise })
+    try {
+      harness.open.value = true
+      await flushPromises()
+      const input = harness.wrapper.get("input")
+      await input.setValue("kv")
+      await flushPromises()
+      expect(harness.wrapper.get("a").attributes("href")).toBe("/docs/kv")
+      await input.setValue("Hidden")
+      await flushPromises()
+      expect(harness.wrapper.find("a").exists()).toBe(false)
+      await input.setValue("background jobs")
+      index.resolve(sampleSections)
+      await flushPromises()
+      expect(harness.wrapper.get("a").attributes("href")).toBe("/docs/queue")
+    }
+    finally {
+      harness.wrapper.unmount()
+    }
+  })
+
   it("deduplicates hover or focus prefetch with opening the dialog", async () => {
     const harness = createHarness()
     try {
@@ -341,7 +365,8 @@ describe("AppSearch lazy loading and shortcut", () => {
       const input = wrapper.get("input")
       await input.setValue("kv")
       await flushPromises()
-      expect(wrapper.get('[role="alert"]').text()).toContain("Search")
+      expect(wrapper.get('[role="alert"]').text()).toContain("Showing page matches only")
+      expect(wrapper.get("a").attributes("href")).toBe("/docs/kv")
       const retry = wrapper.get<HTMLButtonElement>('[data-slot="empty-content"] button')
       expect(retry.text()).toBe("Retry search")
       retry.element.focus()

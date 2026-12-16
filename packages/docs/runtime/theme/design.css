@@ -319,7 +319,7 @@ html:where(.vh-docs).dark .shiki span {
   order: -1;
 }
 
-.vh-docs-search-modal [data-slot="leadingIcon"] {
+.vh-docs-search-modal [data-slot="input"] > [data-slot="leading"] [data-slot="leadingIcon"] {
   width: 1.25rem;
   height: 1.25rem;
   margin: 0;
