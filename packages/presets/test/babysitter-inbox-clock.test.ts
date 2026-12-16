@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createLibsqlAgentState } from '@vite-hub/agent/state'
-import { claimStopReason } from '../src/babysitter/inbox/claim-state.ts'
+import { claimStopReason, claimStateOf } from '../src/babysitter/inbox/claim-state.ts'
 import { PullRequestInbox } from '../src/babysitter/inbox/store.ts'
 
 const repository = 'vite-hub/vitehub'
@@ -50,7 +50,7 @@ it.each([
   const stolen = await withHostClock(takerSkew, async () => {
     const claims = await taker.claim(1)
     const current = await taker.get(repository, 7)
-    return { claims, stop: claimStopReason(claim!, current, undefined, taker.now()) }
+    return { claims, stop: claimStopReason(claim!, current && claimStateOf(current), undefined, taker.now()) }
   })
   expect(stolen.claims).toEqual([])
   expect(stolen.stop).toBeUndefined()
@@ -72,7 +72,7 @@ it('does not reclaim a live lease after the host clock steps forward', async () 
     expect(await taker.claim(1)).toEqual([])
     await withHostClock(3 * hours, async () => {
       expect(await taker.claim(1)).toEqual([])
-      expect(claimStopReason(claim!, await claimer.get(repository, 7), undefined, claimer.now())).toBeUndefined()
+      expect(claimStopReason(claim!, await claimer.claimState(repository, 7), undefined, claimer.now())).toBeUndefined()
     })
   }
   finally {

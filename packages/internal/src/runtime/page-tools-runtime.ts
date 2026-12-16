@@ -161,9 +161,11 @@ function mountOffMark(pill: PageToolsPill, isDefaultPill: boolean, stopped: Abor
   mark.setAttribute("collapsed", "")
   if (from) mark.setAttribute("closing", "")
   mark.style.viewTransitionName = pill.name
-  let dock = storedViteHubPageDock(pill.dock) ?? pill.initialDock ?? { edge: "bottom", at: 50 }
+  const stored = storedViteHubPageDock(pill.dock)
+  let dock = stored ?? pill.initialDock ?? { edge: "bottom", at: 50 }
+  let chosen = stored !== undefined
   const place = () => {
-    const shown = isDefaultPill && pageAsksForMark() && !mark.hasAttribute("dragging") ? asideOf(dock) : dock
+    const shown = isDefaultPill && pageAsksForMark() && !chosen && !mark.hasAttribute("dragging") ? asideOf(dock) : dock
     mark.setAttribute("edge", shown.edge)
     mark.style.setProperty("--at", String(shown.at))
   }
@@ -209,6 +211,7 @@ function mountOffMark(pill: PageToolsPill, isDefaultPill: boolean, stopped: Abor
     },
     place: (next) => { dock = next; place() },
     drop: () => {
+      chosen = true
       place()
       try { localStorage.setItem(pill.dock, JSON.stringify(dock)) }
       catch {

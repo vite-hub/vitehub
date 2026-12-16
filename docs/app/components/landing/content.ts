@@ -17,7 +17,7 @@ export const installOptions = {
   prompt: {
     label: "Prompt",
     value: "prompt",
-    text: "Read https://vitehub.dev, then suggest ViteHub primitives for a new project or a migration plan for my existing app. Ask before editing.",
+    text: "Read https://vitehub.dev, suggest primitives for a new project or migration steps for my existing app, and show me the plan before editing code.",
   },
   packages: [
     { label: "pnpm", value: "pnpm", command: "pnpm add vite-hub nitro vite" },
