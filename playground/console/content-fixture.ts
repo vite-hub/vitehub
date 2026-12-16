@@ -63,6 +63,7 @@ async function load(): Promise<ConsoleDocumentActions> {
   await store(workspaceLiteral ?? contentStoreDefaultWorkspace)
   const module: { default: ContentDocumentsRuntime } = await import(/* @vite-ignore */ pathToFileURL(entry).href)
   await seed(module.default)
+  // SAFETY: The Console host calls owner actions with this type too, and each Content action validates its own input.
   return createContentConsoleActions(module) as ConsoleDocumentActions
 }
 

@@ -11,6 +11,8 @@
     "@libsql/client": "catalog:database",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "catalog:tooling",
+    "@vite-hub/internal": "workspace:*",
+    "@vite-hub/workspace": "workspace:*",
     "@vitejs/plugin-vue": "^6.0.11",
     "valibot": "catalog:runtime",
     "vite": "catalog:vite"
