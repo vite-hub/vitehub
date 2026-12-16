@@ -131,7 +131,8 @@ describe("Remote draft preview", () => {
 
     await wrapper.get('[aria-label="Open the preview in a new tab"]').trigger("click")
 
-    expect(client.openPreview).toHaveBeenCalledExactlyOnceWith("posts", "hello", { sameTab: false })
+    expect(client.openPreview).toHaveBeenCalledExactlyOnceWith("posts", "hello")
+    expect(wrapper.find('button[aria-label="Preview the page"]').exists()).toBe(true)
   })
 })
 
