@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, posix, relative, resolve, sep } from "node:path";
 
+import { detachString } from "@vite-hub/internal/strings";
 import { ELEMENT_NODE, parse, walkSync } from "ultrahtml";
 
 import { docsErrorDiagnostics } from "./error-diagnostics.ts";
@@ -82,31 +83,30 @@ export function checkDocsLinks(options: DocsLinkCheckOptions): { pages: number }
   const excludedPage = matcher(options.excludePages);
   const excludedLink = docsLinkExclusion(options.excludeLinks);
   const ignoredFragment = matcher(options.ignoreFragments);
-  const cache = new Map<string, { ids: Set<string>; links: string[]; base?: string }>();
-  const document = (file: string) => {
-    const cached = cache.get(file);
-    if (cached) return cached;
-    const result: { ids: Set<string>; links: string[]; base?: string } = {
-      ids: new Set(),
-      links: [],
-    };
+  const idsCache = new Map<string, Set<string>>();
+  const parseDocument = (file: string, includeLinks: boolean) => {
+    const ids = new Set<string>();
+    const links: string[] = [];
+    let base: string | undefined;
     walkSync(parse(readFileSync(file, "utf8")), (node) => {
       if (node.type !== ELEMENT_NODE) return;
       for (const key of ["id", "name"])
-        if (node.attributes[key]) result.ids.add(decode(node.attributes[key]));
-      if (node.name === "base" && node.attributes.href && !result.base)
-        result.base = decode(node.attributes.href);
+        if (node.attributes[key]) ids.add(detachString(decode(node.attributes[key])));
+      if (!includeLinks) return;
+      if (node.name === "base" && node.attributes.href && !base)
+        base = decode(node.attributes.href);
       if (node.name !== "base" && node.attributes.href)
-        result.links.push(decode(node.attributes.href));
+        links.push(decode(node.attributes.href));
       if (
         /^(audio|embed|iframe|img|input|script|source|track|video)$/.test(node.name) &&
         node.attributes.src
       )
-        result.links.push(decode(node.attributes.src));
+        links.push(decode(node.attributes.src));
     });
-    cache.set(file, result);
-    return result;
+    idsCache.set(file, ids);
+    return { ids, links, base };
   };
+  const idsOf = (file: string) => idsCache.get(file) ?? parseDocument(file, false).ids;
   const outputFile = docsOutputFile(root, appBase);
   const targets = new Map<string, string | null>();
   function fileOf(path: string) {
@@ -120,6 +120,7 @@ export function checkDocsLinks(options: DocsLinkCheckOptions): { pages: number }
     .filter((entry) => entry.isFile() && entry.name.endsWith(".html"))
     .map((entry) => join(entry.parentPath, entry.name));
   const problems = new Set<string>();
+  const pendingFragments: Array<{ path: string; target: string; pathname: string; hash: string; id: string }> = [];
   let pages = 0;
   for (const file of files) {
     const path = `${appBase}/${relative(root, file).replaceAll("\\", "/")}`
@@ -127,7 +128,7 @@ export function checkDocsLinks(options: DocsLinkCheckOptions): { pages: number }
       .replace(/\.html$/, "");
     if (excludedPage(path)) continue;
     pages++;
-    const page = document(file);
+    const page = parseDocument(file, true);
     const pageUrl = new URL(path, origin);
     let base = pageUrl;
     if (page.base) {
@@ -173,11 +174,28 @@ export function checkDocsLinks(options: DocsLinkCheckOptions): { pages: number }
         problems.add(`${path} has an invalid fragment: ${link}`);
         continue;
       }
-      if (!document(target).ids.has(id))
-        problems.add(
-          `${path} links to ${url.pathname}${url.hash}, but that page has no element with id "${id}"`,
-        );
+      const knownIds = idsCache.get(target);
+      if (knownIds) {
+        if (!knownIds.has(id))
+          problems.add(
+            `${path} links to ${url.pathname}${url.hash}, but that page has no element with id "${id}"`,
+          );
+      } else {
+        pendingFragments.push({
+          path,
+          target,
+          pathname: detachString(url.pathname),
+          hash: detachString(url.hash),
+          id: detachString(id),
+        });
+      }
     }
+  }
+  for (const fragment of pendingFragments) {
+    if (!idsOf(fragment.target).has(fragment.id))
+      problems.add(
+        `${fragment.path} links to ${fragment.pathname}${fragment.hash}, but that page has no element with id "${fragment.id}"`,
+      );
   }
   if (problems.size) throw docsLinkError([...problems].sort());
   return { pages };
