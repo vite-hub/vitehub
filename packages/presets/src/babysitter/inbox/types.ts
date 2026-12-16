@@ -25,6 +25,7 @@ const pullRequestSchema = v.looseObject({
   mergeable: v.nullish(v.boolean()), mergeable_state: v.optional(v.string()),
   reviewDecision: v.nullish(v.string()),
 })
+interface GitHubApp { id?: number; slug?: string; name?: string }
 interface GitHubActor { login?: string; type?: string; __typename?: string }
 interface GitHubTimestamps {
   updated_at?: string | null; updatedAt?: string | null; created_at?: string | null; createdAt?: string | null
@@ -55,6 +56,8 @@ export function parsePullRequest(value: unknown): GitHubPullRequestRecord {
   }
 }
 
+const storedApp = v.nullish(v.object({ id: v.optional(v.number()), slug: v.optional(v.string()), name: v.optional(v.string()) }))
+const storedRepository = v.nullish(v.object({ full_name: v.optional(v.string()) }))
 const evidenceSchema = v.looseObject({
   id: v.optional(v.union([v.string(), v.number()])), node_id: v.optional(v.string()), databaseId: v.nullish(v.number()),
   ...timestampFields, user: actor, author: actor,
@@ -62,26 +65,28 @@ const evidenceSchema = v.looseObject({
   state: v.optional(v.string()), name: v.optional(v.string()), status: v.optional(v.string()), conclusion: v.nullish(v.string()),
   head_sha: v.optional(v.string()), sha: v.optional(v.string()), context: v.optional(v.string()),
   description: v.nullish(v.string()), details_url: v.nullish(v.string()), target_url: v.nullish(v.string()),
-  performed_via_github_app: v.nullish(v.looseObject({ id: v.number() })),
-  app: v.nullish(v.looseObject({ slug: v.optional(v.string()), id: v.optional(v.number()) })),
+  performed_via_github_app: storedApp, app: storedApp,
+  check_suite: v.optional(v.object({ id: v.optional(v.number()), head_branch: v.nullish(v.string()), head_sha: v.optional(v.string()), status: v.nullish(v.string()), conclusion: v.nullish(v.string()) })),
+  repository: storedRepository, head_repository: storedRepository, actor, triggering_actor: actor,
+  head_commit: v.nullish(v.object({ id: v.optional(v.string()), timestamp: v.optional(v.string()) })),
   output: v.optional(v.object({ summary: v.nullish(v.string()), text: v.nullish(v.string()) })),
   pull_requests: v.optional(v.array(v.object({ number: v.pipe(v.number(), v.integer(), v.minValue(1)) }))),
   commit_id: v.optional(v.string()), original_commit_id: v.optional(v.string()),
-  commit: v.nullish(v.looseObject({ oid: v.optional(v.string()) })),
+  commit: v.nullish(v.object({ oid: v.optional(v.string()), sha: v.optional(v.string()) })),
   pull_request_review_id: v.optional(v.number()), in_reply_to_id: v.optional(v.number()),
   path: v.optional(v.string()), line: v.nullish(v.number()), original_line: v.nullish(v.number()),
   start_line: v.nullish(v.number()), original_start_line: v.nullish(v.number()), side: v.optional(v.string()), start_side: v.nullish(v.string()),
 })
-/** Fields consumed from comments, reviews, checks, and statuses. Extra GitHub fields remain stored. */
+/** Fields consumed from comments, reviews, checks, and statuses. Extra scalar GitHub fields remain stored. */
 export interface GitHubEvidence extends GitHubTimestamps {
   [key: string]: unknown
   id?: string | number; node_id?: string; databaseId?: number | null; user?: GitHubActor | null; author?: GitHubActor | null
   body?: string | null; html_url?: string; url?: string; deleted?: boolean
   state?: string; name?: string; status?: string; conclusion?: string | null
   head_sha?: string; sha?: string; context?: string; description?: string | null; details_url?: string | null; target_url?: string | null
-  performed_via_github_app?: { id: number } | null
-  app?: { [key: string]: unknown; slug?: string; id?: number } | null; output?: { summary?: string | null; text?: string | null }
-  pull_requests?: { number: number }[]; commit_id?: string; original_commit_id?: string; commit?: { [key: string]: unknown; oid?: string } | null
+  performed_via_github_app?: GitHubApp | null
+  app?: GitHubApp | null; output?: { summary?: string | null; text?: string | null }
+  pull_requests?: { number: number }[]; commit_id?: string; original_commit_id?: string; commit?: { oid?: string; sha?: string } | null
   pull_request_review_id?: number; in_reply_to_id?: number; path?: string; line?: number | null
   original_line?: number | null; start_line?: number | null; original_start_line?: number | null; side?: string; start_side?: string | null
 }
