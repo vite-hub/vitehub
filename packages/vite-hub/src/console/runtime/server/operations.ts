@@ -6,9 +6,9 @@ import { consoleAttachmentRequestBytes, consoleMediaUploadRequestBytes, maximumC
 import { consoleRequestError } from "./request.ts"
 import { loadConsoleRuntime } from "./runtime.ts"
 
-import type { AnyOperation, OperationApp, OperationDefinition, OperationInit, OperationRunContext, OperationSection } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationDefinition, OperationInit, OperationSection } from "@vite-hub/internal/operations"
 import type { ConsoleViewerBundle } from "../definitions.ts"
-import type { ConsoleAccess } from "./access.ts"
+import type { ConsoleOperationContext } from "./access.ts"
 import type { ConsoleRequestEvent } from "./request.ts"
 
 type QueryValue = string | number | boolean | readonly string[] | undefined
@@ -19,12 +19,6 @@ interface LegacyRequest {
   id?: string
   query?: Record<string, QueryValue>
 }
-
-/** The operation app with the Console access of the caller. */
-export type ConsoleOperationApp = Omit<OperationApp, "access"> & { access: ConsoleAccess }
-
-/** The context of a Console operation handler: `ctx.app` has the checked Console access. */
-export type ConsoleOperationContext = Omit<OperationRunContext, "app"> & { app: ConsoleOperationApp }
 
 /** Builds the request event that a Console route handler reads, for a call of an operation. */
 export function legacyEvent(route: string, method: "GET" | "POST", request: LegacyRequest, { app }: ConsoleOperationContext): ConsoleRequestEvent {

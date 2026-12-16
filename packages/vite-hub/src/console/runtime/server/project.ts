@@ -8,7 +8,7 @@ import { consoleState } from "../../internal.ts"
 
 import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import type { AnyOperation, OperationKind, OperationUser } from "@vite-hub/internal/operations"
-import type { ConsoleOperationContext } from "./operations.ts"
+import type { ConsoleOperationContext } from "./access.ts"
 import type { ConsoleSectionsResponse } from "./sections.get.ts"
 
 /** What the production build of the app recorded about its source. A development server has none. */

@@ -6,7 +6,7 @@ import { getConsoleAgentCapabilities, getConsoleAgentDefinition } from "../../co
 import { consoleAccessInvoker, readConsoleAccessUser } from "../../console/runtime/server/access.ts"
 import { consoleRequestError } from "../../console/runtime/server/request.ts"
 
-import type { ConsoleOperationContext } from "../../console/runtime/server/operations.ts"
+import type { ConsoleOperationContext } from "../../console/runtime/server/access.ts"
 
 const maximumReplayItemsPerRequest = 100
 

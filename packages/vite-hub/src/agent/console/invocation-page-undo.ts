@@ -5,7 +5,7 @@ import { consoleHttpError } from "../../console/runtime/server/http-error.ts"
 import { getConsoleInvocations } from "../../console/runtime/server/invocations.ts"
 import { viteHubErrorDiagnostics } from "../../error-diagnostics.ts"
 
-import type { ConsoleOperationContext } from "../../console/runtime/server/operations.ts"
+import type { ConsoleOperationContext } from "../../console/runtime/server/access.ts"
 
 /** What an operator's undo did: the page put the value back, or why it could not. */
 export interface ConsolePageUndoResult {

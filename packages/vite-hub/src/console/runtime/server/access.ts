@@ -15,7 +15,7 @@ import { consoleRequestError, isConsoleDevelopmentRuntime, type ConsoleRequestEv
 import { isConsoleLoopbackRequest } from "./loopback.ts"
 import { loadConsoleRuntime } from "./runtime.ts"
 
-import type { AnyOperation, OperationRunContext } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationApp, OperationRunContext } from "@vite-hub/internal/operations"
 import type { ConsoleAuthorize, ConsoleUser } from "../../auth-types.ts"
 import type { AgentInvoker } from "@vite-hub/agent"
 import type { ConsoleSectionId } from "../sections.ts"
@@ -69,6 +69,9 @@ export interface ConsoleAccess {
    */
   readonly signature?: { readonly key: string, readonly bodySha256: string }
 }
+
+/** The context of a Console operation handler: `ctx.app` has the checked Console access. */
+export type ConsoleOperationContext = Omit<OperationRunContext, "app"> & { app: Omit<OperationApp, "access"> & { access: ConsoleAccess } }
 
 /**
  * The Console section that a guarded route belongs to.

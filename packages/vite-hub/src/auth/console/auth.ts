@@ -3,7 +3,7 @@ import type { AuthConsole, AuthConsoleErrorCode, AuthConsoleHostOptions, AuthCon
 import type { Result, ResultError } from "@vite-hub/runtime";
 import { getAuthConsoleForRequest } from "@vite-hub/auth/server";
 import { consoleAccessWrites, consoleImpersonation, consolePerson, readConsoleAccessUser } from "../../console/runtime/server/access.ts";
-import type { ConsoleOperationContext } from "../../console/runtime/server/operations.ts";
+import type { ConsoleOperationContext } from "../../console/runtime/server/access.ts";
 import { consoleRequestError, type ConsoleRequestEvent } from "../../console/runtime/server/request.ts";
 import { getConsoleSections } from "../../console/runtime/server/sections.ts";
 
