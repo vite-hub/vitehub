@@ -506,8 +506,8 @@ catalogs:
       specifier: 0.1.0
       version: 0.1.0
     whocalls:
-      specifier: ^0.0.3
-      version: 0.0.3
+      specifier: ^0.1.0
+      version: 0.1.0
     zod:
       specifier: ^4.6.7
       version: 4.6.7
@@ -1865,6 +1865,9 @@ importers:
       valibot:
         specifier: catalog:runtime
         version: 1.6.0(typescript@6.0.3)
+      whocalls:
+        specifier: catalog:runtime
+        version: 0.1.0
       yaml:
         specifier: catalog:tooling
         version: 2.9.1
@@ -2330,7 +2333,7 @@ importers:
         version: link:../vite-hub
       whocalls:
         specifier: catalog:runtime
-        version: 0.0.3
+        version: 0.1.0
       zod:
         specifier: catalog:runtime
         version: 4.6.7
@@ -3401,7 +3404,7 @@ importers:
         version: 7.8.6
       whocalls:
         specifier: catalog:runtime
-        version: 0.0.3
+        version: 0.1.0
     devDependencies:
       '@babel/types':
         specifier: ^8.1.3
@@ -20484,8 +20487,8 @@ packages:
       h3:
         optional: true
 
-  whocalls@0.0.3:
-    resolution: {integrity: sha512-LfcKQmGPLKJARxhe2v1hjiaSIBm1RGlynzQI9ek8vU4qSZX5+pNq+DU7GLZvkOWj5PqnYm5MCIM1j2aX3ZdCHg==}
+  whocalls@0.1.0:
+    resolution: {integrity: sha512-p21KQDoe2qsGM7oY54/VpNjoAUTJM98rljtDyhSpFo+f4yLaZfNsSJde7ONTtymE4kBVi+sS+HvCrfeWKXfFmQ==}
     engines: {node: '>=22.12.0'}
     hasBin: true
 
@@ -49517,7 +49520,7 @@ snapshots:
     optionalDependencies:
       h3: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
 
-  whocalls@0.0.3:
+  whocalls@0.1.0:
     dependencies:
       readerly: 0.2.1
 
