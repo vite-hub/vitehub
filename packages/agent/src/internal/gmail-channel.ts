@@ -286,6 +286,8 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
     })
     return retry
   }
+  // IDs the history page already lists under INBOX, so they skip the minimal label check. Not persisted: resumed pending IDs are checked.
+  let historyInboxIds = new Set<string>()
   const dispatchMessageIds = async (ids: readonly string[], retrying = false): Promise<boolean> => {
     for (let start = 0; start < ids.length; start += messageFetchConcurrency) {
       if (lease.pastDeadline()) return false
@@ -293,7 +295,7 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
       const batch = ids.slice(start, start + messageFetchConcurrency)
       const fetched = await Promise.allSettled(batch.map(id => retrying
         ? getGmailMessage(client, id, sync.bodyLimit)
-        : getGmailInboxMessage(client, id, sync.bodyLimit)))
+        : historyInboxIds.has(id) ? getGmailMessage(client, id, sync.bodyLimit) : getGmailInboxMessage(client, id, sync.bodyLimit)))
       for (const [index, id] of batch.entries()) {
         const result = fetched[index]!
         if (result.status === "rejected") {
@@ -322,6 +324,7 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
       let ids: string[]
       let nextPageToken: string | undefined
       let historyId = progress.historyId
+      historyInboxIds = new Set()
       if (progress.mode === "history") {
         const page = await listGmailHistory(client, { pageToken: progress.pageToken, startHistoryId: cursor }).catch(async (error: unknown) => {
           if (await restartExpiredPageToken(error)) return null
@@ -339,6 +342,7 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
           continue
         }
         ids = page.ids
+        historyInboxIds = new Set(page.inboxIds)
         nextPageToken = page.nextPageToken
         historyId = page.historyId
       } else {
