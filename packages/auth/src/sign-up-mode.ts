@@ -12,7 +12,7 @@ import { claimStorage } from "./admin-claim.ts"
 import { isAdminEmail } from "./admins.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 
-import type { AuthContext, BetterAuthOptions, BetterAuthPlugin } from "better-auth"
+import type { AuthContext, BetterAuthOptions, BetterAuthPlugin, GenericEndpointContext } from "better-auth"
 import type { AdminEntry } from "./admins.ts"
 
 /** The id of the Better Auth plugin that gates sign-ups. The Auth Console shows the mode only when it is installed. */
@@ -66,7 +66,7 @@ export function createSignUpModePlugin(admins: readonly AdminEntry[], plugins: r
   }
 
   /** Admits or removes a user that waits for a `VITEHUB_ADMINS` account in this endpoint. */
-  const settle = async (context: AuthContext, userId: string, endpoint: object | null | undefined, listed: boolean): Promise<void> => {
+  const settle = async (context: AuthContext, userId: string, endpoint: GenericEndpointContext | null | undefined, listed: boolean): Promise<void> => {
     const emails = endpoint ? waiting.get(endpoint) : undefined
     if (!emails?.size) return
     const user = await context.internalAdapter.findUserById(userId)

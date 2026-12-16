@@ -181,7 +181,7 @@ describe("sign-up mode", () => {
   it("admits only the GitHub account that VITEHUB_ADMINS lists", async () => {
     vi.stubEnv("VITEHUB_ADMINS", "github:22072217")
     let profile = { id: 1, email: "stranger@example.com" }
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    vi.stubGlobal("fetch", async (input: Request | string | URL) => {
       const url = input instanceof Request ? input.url : String(input)
       if (url.startsWith("https://github.com/login/oauth/access_token")) return Response.json({ access_token: "token", token_type: "bearer", scope: "read:user,user:email" })
       if (url === "https://api.github.com/user") return Response.json({ id: profile.id, login: "someone", name: "Someone", email: profile.email, avatar_url: "" })
