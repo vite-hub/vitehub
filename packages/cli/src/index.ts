@@ -19,12 +19,13 @@ interface ViteHubCliStreams {
 
 interface ViteHubCliStream {
   flush?: () => unknown
+  isTTY?: boolean
   write: (chunk: string | Uint8Array, encoding?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void) => unknown
 }
 
 type ViteHubCliEntrypointStream =
-  | { flush: () => unknown, write: (chunk: string | Uint8Array) => unknown }
-  | { flush?: never, write: (chunk: string | Uint8Array) => void | PromiseLike<unknown> }
+  | { flush: () => unknown, isTTY?: boolean, write: (chunk: string | Uint8Array) => unknown }
+  | { flush?: never, isTTY?: boolean, write: (chunk: string | Uint8Array) => void | PromiseLike<unknown> }
 
 interface OperationResolveConfig {
   alias?: Readonly<Record<string, string>> | readonly { find: string | RegExp, replacement: string }[]
@@ -383,7 +384,7 @@ async function getFastStdout(stdout?: ViteHubCliStream): Promise<ViteHubCliStrea
 
 export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise<number> {
   const routing = resolveViteHubCliArgs(options.args || process.argv.slice(2))
-  const { args, commandArgs, team } = routing
+  const { args, cliArgs, commandArgs, team } = routing
   if (team !== undefined && (!team || team.startsWith("-"))) {
     const { cliErrorDiagnostics } = await import("./error-diagnostics.ts")
     throw cliErrorDiagnostics.CLI_R0003({ message: "[vitehub] --team needs the id or slug of a team. Run `vitehub teams list` to see yours." })
@@ -414,7 +415,7 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   ])
   const builtinNames = new Set(reservedOperationNamespaces)
   // SAFETY: The default Node stream is adapted to the narrower ViteHub stream contract, as in withStdoutOnStderr().
-  const stdout: ViteHubCliStream = { write: options.stdout ? options.stdout.write.bind(options.stdout) : getStableStdoutWrite() as ViteHubCliStream["write"] }
+  const stdout: ViteHubCliStream = { isTTY: options.stdout ? options.stdout.isTTY : process.stdout.isTTY, write: options.stdout ? options.stdout.write.bind(options.stdout) : getStableStdoutWrite() as ViteHubCliStream["write"] }
   const stderr = options.stderr || ({
     write: (chunk: string | Uint8Array, encoding?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void) => typeof encoding === "function"
       ? process.stderr.write(chunk, encoding)
@@ -556,18 +557,18 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   if (!complete) helpRecording?.stop()
   const runtimeNames = new Set(runtimeNamespaces.map(namespace => namespace.name))
   const [
-    { createOperationNamespaces, mergeOperationNamespaces },
+    { createOperationCli, operationCliPath, operationNamespaces },
     { createInspectNamespace },
     provisionNamespace,
     { createSeedNamespace },
   ] = await Promise.all([
-    import("./operations.ts"),
+    import("./operation-cli.ts"),
     import("./inspect.ts"),
     getProvisionNamespace(),
     import("./seed.ts"),
   ])
   const namespaces = [
-    ...mergeOperationNamespaces(contribution.namespaces, createOperationNamespaces(operations)).filter(namespace => !builtinNames.has(namespace.name) && !runtimeNames.has(namespace.name)),
+    ...contribution.namespaces.filter(namespace => !builtinNames.has(namespace.name) && !runtimeNames.has(namespace.name)),
     createInspectNamespace(plugins, operations, handlers),
     provisionNamespace,
     createSeedNamespace(contribution.seeds),
@@ -591,14 +592,18 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
     stdout,
   }
 
-  if (complete) helpRecording?.write(namespaces, (await loadCommands()).map(({ description, name }) => ({ description, name })), inputs)
+  const cliOperations = operations.filter(operation => !runtimeNames.has(operationCliPath(operation).namespace))
+  const operationCli = createOperationCli(cliOperations, context, { io: { env, stderr: { write: chunk => stderr.write(chunk) }, stdout }, version: await readPackageVersion() })
+  const listed = [...namespaces, ...operationNamespaces(cliOperations, namespaces)]
+  if (complete) helpRecording?.write(listed, (await loadCommands()).map(({ description, name }) => ({ description, name })), inputs)
   if (!args.length || isRootHelp(args)) {
-    writeRootHelp(namespaces, await loadCommands(), stdout)
+    writeRootHelp(listed, await loadCommands(), stdout)
     return 0
   }
 
   const namespaceName = args[0]!
   const namespace = namespaces.find(item => item.name === namespaceName)
+  if ((!namespace || !namespace.features.some(feature => feature.name === args[1])) && operationCli.matches(cliArgs)) return await operationCli.run(cliArgs)
   if (!namespace) {
     if (await writeRuntimeFeatureHelp()) return 0
     stderr.write(`Unknown ViteHub CLI namespace: ${namespaceName}\n`)
@@ -643,6 +648,7 @@ function trackStream(stream: ViteHubCliStream) {
   const writes: Array<Promise<PromiseSettledResult<unknown>>> = []
   return {
     stream: {
+      isTTY: stream.isTTY,
       write(chunk: string | Uint8Array, encoding?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void) {
         const result = Reflect.apply(stream.write, stream, [chunk, encoding, callback])
         writes.push(Promise.resolve(result).then<PromiseSettledResult<unknown>, PromiseSettledResult<unknown>>(
@@ -676,6 +682,7 @@ function trackStream(stream: ViteHubCliStream) {
 
 function processEntrypointStream(stream: NodeJS.WriteStream): ViteHubCliEntrypointStream {
   return {
+    isTTY: stream.isTTY,
     flush: () => new Promise<void>((resolveFlush, rejectFlush) => stream.write("", (error) => {
       if (error) {
         rejectFlush(error)
