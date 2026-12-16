@@ -29,7 +29,7 @@ import type { ConsoleRequestEvent } from "../src/console/runtime/server/request.
 import { requestEvent, routeRequest } from "./console-event.ts"
 import { consoleEvent } from "./console-event.ts"
 import { signedConsoleAccess } from "./support/console-signature.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const policyKey = Symbol.for("vitehub.console.access")
 const serverRoot = fileURLToPath(new URL("../src/console/runtime/server/", import.meta.url))
@@ -344,8 +344,8 @@ describe("Console access grants", () => {
   it("does not run RPC operations with a forged access", async () => {
     installConsoleSections("/console-access", ["agents"])
     const forged: ConsoleAccess = Object.freeze({ mode: "local", sections: "all" })
-    const response = await handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
-      body: operationRpcBody("sections.list", {}),
+    const response = await handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/sections.list", {
+      body: JSON.stringify({}),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
       method: "POST",
     }), { access: forged })
@@ -372,8 +372,8 @@ describe("read-only section access", () => {
   const readOnly: ConsoleAuthorize = () => ({ sections: ["agents:read"] })
 
   function rpc(operation: string, input: unknown = {}) {
-    return handleGuardedRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
-      body: operationRpcBody(operation, input),
+    return handleGuardedRpcRequest(new Request(`http://vitehub.local/_vitehub/rpc/${operation}`, {
+      body: JSON.stringify(input),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
       method: "POST",
     }))

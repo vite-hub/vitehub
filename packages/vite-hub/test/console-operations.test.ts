@@ -12,13 +12,13 @@ import { installConsoleRuntime } from "../src/console/runtime/server/runtime.ts"
 import { consoleOperationRegistry as installedRegistry, installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
 import { installConsoleProjectRoot } from "../src/console/runtime/server/project-root.ts"
 import consoleRpcHandler, { consoleOperationRegistry } from "../src/console/runtime/server/rpc.ts"
-import { callOperation, installedOperationRegistry, installOperationRegistryLoader, operationResultOf, operationRootHeader, projectRootHash } from "@vite-hub/internal/operations"
+import { callOperation, installedOperationRegistry, installOperationRegistryLoader, operationRootHeader, projectRootHash } from "@vite-hub/internal/operations"
 import { consoleForwardCaller } from "../../console/src/caller.ts"
 import { forwardProjectRequest } from "../../console/src/forward.ts"
 import { installViteHubConsoleOperations } from "./support/console-operations.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { signedConsoleAccess } from "./support/console-signature.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationResultOf, operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 import type { OperationRegistry } from "@vite-hub/internal/operations"
 
@@ -48,8 +48,8 @@ const secret = defineOperation({
 let signAs: ((request: Request) => Promise<Request>) | undefined
 
 async function call(operation: string, input: unknown = {}, headers: Record<string, string> = {}, url = "http://vitehub.local/_vitehub/rpc", remoteAddress: string | null = "127.0.0.1") {
-  const request = new Request(url, {
-    body: operationRpcBody(operation, input),
+  const request = new Request(`${url}/${operation}`, {
+    body: JSON.stringify(input),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1", ...headers },
     method: "POST",
   })
@@ -122,8 +122,8 @@ describe("operations that run app code", () => {
     })
     installConsoleSections("/work/app", ["fixture"])
     installConsoleOperations([{ operations: [probe], plugin: "fixture-plugin" }])
-    const response = await consoleRpcHandler.fetch(new Request("http://vitehub.local/_vitehub/rpc", {
-      body: operationRpcBody("fixture.event", {}),
+    const response = await consoleRpcHandler.fetch(new Request("http://vitehub.local/_vitehub/rpc/fixture.event", {
+      body: JSON.stringify({}),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1", cookie: "sid=ada" },
       method: "POST",
     }))
@@ -437,8 +437,8 @@ describe("contributed operations over the Console RPC", () => {
 
   it("checks the peer address when the host exposes it, and leaves production alone", async () => {
     installConsoleOperations([{ operations: [greet], plugin: "fixture-plugin" }])
-    const handle = (remoteAddress: string) => handleConsoleRpcRequest(new Request("http://localhost:5173/_vitehub/rpc", {
-      body: operationRpcBody("fixture.greet", { name: "Ada" }),
+    const handle = (remoteAddress: string) => handleConsoleRpcRequest(new Request("http://localhost:5173/_vitehub/rpc/fixture.greet", {
+      body: JSON.stringify({ name: "Ada" }),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
       method: "POST",
     }), { remoteAddress })

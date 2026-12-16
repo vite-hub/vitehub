@@ -6,7 +6,7 @@ import { consoleLiveDefinition } from "../src/console/runtime/client/presence.ts
 import { parseConsoleDocumentSetup } from "../src/console/runtime/definitions.ts"
 import { requestConsoleOperation } from "../src/console/runtime/client/request.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
-import { operationRpcFetch } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcFetch } from "./support/operation-rpc.ts"
 
 const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({ ok: true, value: [] }))
 const pageProject = consoleProject()

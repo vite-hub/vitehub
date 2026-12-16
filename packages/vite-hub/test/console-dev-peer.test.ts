@@ -10,7 +10,7 @@ import { installConsoleOperations } from "../src/console/runtime/server/operatio
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { consoleVitePlugin } from "../src/console/vite.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
-import { operationRpcBody } from "../../internal/test-utils/operation-rpc.ts"
+
 
 const greet = defineOperation({
   description: "Greet someone.",
@@ -33,8 +33,8 @@ async function throughFront(remoteAddress: string | undefined, headers: Record<s
 }
 
 function rpc(headers: Record<string, string>, remoteAddress?: string, path = rpcPath) {
-  return handleConsoleRpcRequest(new Request(`http://localhost:3000${path}`, {
-    body: operationRpcBody("fixture.greet", { name: "Ada" }),
+  return handleConsoleRpcRequest(new Request(`http://localhost:3000${path}/fixture.greet`, {
+    body: JSON.stringify({ name: "Ada" }),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1", ...headers },
     method: "POST",
   }), { remoteAddress })

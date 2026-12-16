@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import * as v from "valibot"
 import { afterEach, describe, expect, it } from "vitest"
-import { defineOperation, operationResultOf } from "@vite-hub/internal/operations"
+import { defineOperation } from "@vite-hub/internal/operations"
 
 import { discoverConsoleBuildCatalog, withConsoleDocumentEditorSections } from "../src/console/build.ts"
 import { consoleStateKey } from "../src/console/internal.ts"
@@ -18,6 +18,7 @@ import { consoleAccess } from "./support/console-access.ts"
 
 import type { AnyOperation, OperationApp, OperationRegistry } from "@vite-hub/internal/operations"
 import type { OperationConsoleSection } from "@vite-hub/internal/operation-definition"
+import { operationResultOf } from "./support/operation-rpc.ts"
 
 const roots: string[] = []
 

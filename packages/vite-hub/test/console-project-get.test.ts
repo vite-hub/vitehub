@@ -9,7 +9,7 @@ import { installConsoleBuild, installConsoleProjectName, installConsoleSections,
 import { consoleState } from "../src/console/internal.ts"
 import { taskOperations } from "../src/task/operations.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 import type { ConsoleProject } from "../src/console/runtime/server/project.ts"
 
@@ -21,8 +21,8 @@ const kvOperations = [fixtureOperation("kv.list", "kv"), fixtureOperation("kv.ge
 const contentOperations = [fixtureOperation("content.list", "content")]
 
 async function call(operation: string, headers: Record<string, string> = {}): Promise<{ status: number, value?: unknown }> {
-  const response = await handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
-    body: operationRpcBody(operation, {}),
+  const response = await handleConsoleRpcRequest(new Request(`http://vitehub.local/_vitehub/rpc/${operation}`, {
+    body: JSON.stringify({}),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1", ...headers },
     method: "POST",
   }))

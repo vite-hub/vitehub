@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { operationResultOf } from "@vite-hub/internal/operations"
 
 import { consoleState } from "../src/console/internal.ts"
 import { listConsoleDefinitions } from "../src/console/runtime/server/definitions.get.ts"
@@ -8,6 +7,7 @@ import { consoleOperationRegistry } from "../src/console/runtime/server/operatio
 
 import type { ConsoleDefinitionSummary, ConsoleSectionCatalog } from "../src/console/runtime/definitions.ts"
 import { consoleAccess } from "./support/console-access.ts"
+import { operationResultOf } from "./support/operation-rpc.ts"
 
 async function definitions(section: string) {
   return listConsoleDefinitions({ section }, await consoleAccess())

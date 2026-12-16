@@ -1,4 +1,3 @@
-import { operationResultOf } from "@vite-hub/internal/operations"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { consoleStateKey } from "../src/console/internal.ts"
@@ -6,6 +5,7 @@ import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleDocuments } from "../src/console/runtime/server/documents.ts"
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { installViteHubConsoleOperations } from "./support/console-operations.ts"
+import { operationResultOf } from "./support/operation-rpc.ts"
 
 afterEach(() => {
   for (const key of [consoleStateKey, Symbol.for("vitehub.console.access")]) {

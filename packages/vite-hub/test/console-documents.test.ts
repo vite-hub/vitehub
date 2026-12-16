@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url"
 
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { createViteHubConsoleActionError } from "@vite-hub/internal/console"
-import { operationAccessAllows, operationResultOf, operationSection } from "@vite-hub/internal/operations"
+import { operationAccessAllows, operationSection } from "@vite-hub/internal/operations"
 import { github } from "@vite-hub/source"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -33,7 +33,7 @@ import { signedConsoleAccess, signedRpcRequest } from "./support/console-signatu
 import type { ConsoleDocumentActions } from "../src/console/runtime/server/documents.ts"
 import { requestEvent } from "./console-event.ts"
 import { generatedModules } from "../src/internal/generated-modules.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationResultOf, operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const contentConsoleModule = ownModule(new URL("../../content/package.json", import.meta.url).href, "runtime/console")
 
@@ -92,8 +92,8 @@ function install(actions: ConsoleDocumentActions, sections: readonly string[] = 
 let signAs: ((request: Request) => Promise<Request>) | undefined
 
 async function call(operation: string, input: Record<string, unknown>, headers: Record<string, string> = {}): Promise<{ body: Record<string, unknown>, status: number }> {
-  const unsigned = new Request("http://localhost/_vitehub/rpc", {
-    body: operationRpcBody(operation, input),
+  const unsigned = new Request(`http://localhost/_vitehub/rpc/${operation}`, {
+    body: JSON.stringify(input),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1", ...headers },
     method: "POST",
   })

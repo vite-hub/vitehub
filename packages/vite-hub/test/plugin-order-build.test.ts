@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest"
 import { vitehub } from "vite-hub"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { productionConsole } from "./support/console-authorize.ts"
-import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const ci = await consoleTestKey("CI")
 const link = await consoleTestKey("CONSOLE_01234567")

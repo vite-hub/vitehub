@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { commentsOperations } from "../../comments/dist/operations.js"
 import { commentsOperationsConsoleSection as commentsConsoleSection } from "@vite-hub/comments/vite"
 import { describeViteHubConsoleSection } from "@vite-hub/internal/console"
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { createRpcTransport } from "@vite-hub/comments/rpc"
 import { commentsTables } from "@vite-hub/comments/database"
 import { createCommentsStore, installCommentsRuntime } from "@vite-hub/comments/server"
@@ -25,7 +25,7 @@ import { installConsoleOperations } from "../src/console/runtime/server/operatio
 import { installConsoleProjectRoot } from "../src/console/runtime/server/project-root.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { signedConsoleAccess } from "./support/console-signature.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationResultOf, operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 import type { Comments, CommentsPeople, CommentUser, DefineCommentsOptions } from "@vite-hub/comments"
 import type { CommentsStore } from "@vite-hub/comments/server"
@@ -55,8 +55,8 @@ function signed(request: Request): Promise<Request> {
 }
 
 async function call(operation: string, input: unknown = {}) {
-  return handleConsoleRpcRequest(await signed(new Request("http://localhost/_vitehub/rpc", {
-    body: operationRpcBody(operation, input),
+  return handleConsoleRpcRequest(await signed(new Request(`http://localhost/_vitehub/rpc/${operation}`, {
+    body: JSON.stringify(input),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
     method: "POST",
   })), { waitUntil: task => void pending.push(task) })
@@ -320,8 +320,8 @@ describe("comments in the CLI, the Console, and the browser transport", () => {
     installConsoleDevelopment("/test/app", true)
     for (const mode of ["local", "open"] as const) {
       installConsoleAccess({ mode })
-      const response = await handleConsoleRpcRequest(new Request("http://localhost:5173/_vitehub/rpc", {
-        body: operationRpcBody("comments.create", { anchor: { kind: "page" }, body: `From ${mode}`, subject: page }),
+      const response = await handleConsoleRpcRequest(new Request("http://localhost:5173/_vitehub/rpc/comments.create", {
+        body: JSON.stringify({ anchor: { kind: "page" }, body: `From ${mode}`, subject: page }),
         headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
         method: "POST",
       }), { remoteAddress: "127.0.0.1" })

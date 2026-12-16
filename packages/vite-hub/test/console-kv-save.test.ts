@@ -3,7 +3,7 @@ import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils"
 import { createMemoryHistory, createRouter } from "vue-router"
 import { afterEach, expect, it, vi } from "vitest"
 
-import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcRequest, operationRpcResponse } from "./support/operation-rpc.ts"
 import { useConsoleToast } from "../src/console/runtime/client/toast"
 import KV from "../src/console/runtime/components/console-kv.vue"
 
@@ -27,17 +27,17 @@ async function startSave(options: { fail?: boolean, pendingRead?: boolean } = {}
   let signal: AbortSignal | null | undefined
   const calls: ReturnType<typeof operationRpcRequest>[] = []
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-    const call = operationRpcRequest(init.body)
+    const call = operationRpcRequest(_url, init.body)
     calls.push(call)
     const { input, operation } = call
-    const reply = (value: unknown) => operationRpcResponse(init.body, { ok: true, value })
+    const reply = (value: unknown) => operationRpcResponse(_url, { ok: true, value })
     if (operation === "sections.list") return reply({ sections: ["kv"] })
     if (!input || typeof input !== "object" || !("store" in input)) throw new Error("Missing KV store")
     const { store } = input
     if (operation === "kv.list") return reply({ keys: ["first", "second"], store, stores: ["default", "other"] })
     if (operation === "kv.set") {
       await save.pending
-      if (options.fail) return operationRpcResponse(init.body, { ok: false, code: "KV_WRITE_FAILED", message: "Write failed", status: 500 })
+      if (options.fail) return operationRpcResponse(_url, { ok: false, code: "KV_WRITE_FAILED", message: "Write failed", status: 500 })
       saved = true
       return reply({ created: false, key: "first", store, type: "string" })
     }

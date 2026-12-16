@@ -8,7 +8,7 @@ import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { createProject } from "./support/content-cms.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 
-import { operationRpcBody } from "../../internal/test-utils/operation-rpc.ts"
+
 
 import type { ConsoleOptions } from "../src/index.ts"
 
@@ -151,8 +151,8 @@ describe("paths that the Console RPC route serves", () => {
   it("answers only POST /_vitehub/rpc, every other path is 404", async () => {
     const served: string[] = []
     for (const path of ["/_vitehub/rpc", "/_vitehub/rpc/", "/_vitehub/rpc/__call", "/_vitehub/rpc/__upload", "/_vitehub/rpc/__other"]) {
-      const response = await handleConsoleRpcRequest(new Request(`http://app.test${path}`, {
-        body: operationRpcBody("sections.list"),
+      const response = await handleConsoleRpcRequest(new Request(`http://app.test${path}/sections.list`, {
+        body: "{}",
         headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
         method: "POST",
       }))
