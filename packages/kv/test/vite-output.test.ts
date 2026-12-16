@@ -121,7 +121,7 @@ describe("KV Vite output", () => {
         assert.equal(text, "123456")
         const get = kvOperations.find(operation => operation.name === "kv.get")
         // Loading the lazy handler works; operations require the generated config that this Node consumer omits.
-        await assert.rejects(get.run({ key: "token" }), { code: "KV_DISABLED" })
+        await assert.rejects(get.run({ key: "token" }), error => error.failure.code === "KV_DISABLED")
       }
       finally {
         await disposeKVStores()
