@@ -53,7 +53,7 @@ To accept WebSockets, turn on Nitro WebSockets:
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
+```ts [nuxt.config.ts] fragment
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
   nitro: { features: { websocket: true } },
