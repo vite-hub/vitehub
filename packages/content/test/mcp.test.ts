@@ -224,6 +224,7 @@ describe("seo.mcp for Sources", () => {
 
     expect(await content.pages({ limit: 2_000 })).toHaveLength(1_000)
     expect(await paths({})).toHaveLength(100)
+    expect((await tool(handler, "list-pages")).content!.slice(1)).toEqual([{ type: "text", text: "Pages 1 to 100 of 1006. Pass offset 100 for the next ones." }])
     expect(await paths({ offset: 1_005 })).toEqual(["/blog/z-match"])
     url.mockClear()
     expect(await paths({ query: "rate limit" })).toEqual(["/blog/z-match"])
