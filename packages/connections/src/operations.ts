@@ -61,12 +61,12 @@ function time(value: Date | undefined): number | undefined {
   return value?.getTime()
 }
 
-const credentialLabels = {
-  "api-key": "API key",
-  "app-password": "App password",
-  chatgpt: "ChatGPT",
-  oauth2: "OAuth 2.0",
-}
+const credentialLabels = new Map<ConnectionInspection["credential"], string>([
+  ["api-key", "API key"],
+  ["app-password", "App password"],
+  ["chatgpt", "ChatGPT"],
+  ["oauth2", "OAuth 2.0"],
+])
 
 function setupCommand(connection: ConnectionInspection): string {
   const name = `'${connection.name.replaceAll("'", `'"'"'`)}'`
@@ -79,7 +79,7 @@ function item(connection: ConnectionInspection): ConnectionsConsoleItem {
   const { account: identity, credential, status } = connection
   const account = identity?.email?.trim() || (identity?.handle ? `@${identity.handle}` : identity?.id)
   const needsSetup = status === "disconnected" || status === "revoked"
-  const credentialLabel = connection.keySource === "fallback" ? "Fallback API key" : credentialLabels[credential]
+  const credentialLabel = connection.keySource === "fallback" ? "Fallback API key" : credentialLabels.get(credential)
   return {
     id: connection.name,
     ...(account ? { account } : { credentialLabel: needsSetup && credential === "oauth2" ? "—" : credentialLabel }),
