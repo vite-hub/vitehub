@@ -116,6 +116,7 @@ const runtimeEntries = [
   "src/console/runtime/client/env-groups.ts",
   "src/console/runtime/client/env-status.ts",
   "src/console/runtime/client/live.ts",
+  "src/console/runtime/client/live-lazy.ts",
   "src/console/runtime/client/media.ts",
   "src/console/runtime/client/media-library.ts",
   "src/console/runtime/client/media-uploads.ts",
