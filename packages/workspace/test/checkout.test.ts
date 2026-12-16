@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
@@ -83,7 +83,7 @@ async function app(user: OperationUser | null = null, rules?: WorkspaceDefinitio
     if (Buffer.byteLength(String(init!.body)) > (registry.get(operation)?.maxRequestBytes ?? 64 * 1_024)) {
       return operationRpcResponse(init!.body, { ok: false, code: "OPERATION_REQUEST_TOO_LARGE", message: "Operation request exceeds the byte limit.", status: 413 })
     }
-    const result = await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, surface: "cli", user })
+    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user }, caller: "cli" }).then(operationResultOf)
     return operationRpcResponse(init!.body, result)
   }
   const edit = async (changes: { put?: Record<string, string | Uint8Array>, delete?: string[] }) => {
@@ -529,7 +529,7 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect((await local.run("push")).code).toBe(0)
     expect(written).toEqual(["draft docs/en/guide.md"])
 
-    const listed = await runOperation(registry, "workspace.stale", { ref: "draft", workspace: "content" }, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
+    const listed = await registry.call("workspace.stale", { ref: "draft", workspace: "content" }, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" }).then(operationResultOf)
     const sourceDigest = lineageDigest(new TextEncoder().encode(edited))
     expect(listed).toMatchObject({ ok: true, value: { ref: "draft", stale: [{ derivedFrom: { digest: translated, path: "docs/en/guide.md" }, path: "docs/es/guide.md", reason: "changed", sourceDigest }] } })
 
@@ -634,7 +634,7 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     } } } })
     const local = await project(async (_url, init) => {
       const { operation, input } = operationRpcRequest(init!.body)
-      const result = await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
+      const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" }).then(operationResultOf)
       return operationRpcResponse(init!.body, result, { status: 200 })
     }, "fork-attributes")
     expect((await local.run("pull", "content", "--dir", "content", "--ref", "draft", "--url", remote)).code).toBe(0)
@@ -733,7 +733,7 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect(pushed.value[0].revision).toBeTruthy()
     const revision = await remoteApp.history.head({ ref: "draft" })
     expect(revision!.metadata).toEqual({ author: { email: "ana@example.com", id: "user-1", name: "Ana" }, source: "cli" })
-    const listed = await runOperation(registry, "workspace.history", { workspace: "content", ref: "draft", limit: 1 }, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
+    const listed = await registry.call("workspace.history", { workspace: "content", ref: "draft", limit: 1 }, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" }).then(operationResultOf)
     expect(listed).toMatchObject({ ok: true, value: { revisions: [{ author: "Ana", id: revision!.id }] } })
 
     resetWorkspaceRegistry()
@@ -777,7 +777,7 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect((await remoteApp.history.head({ ref: "draft" }))!.id).toBe(head!.id)
     expect(commits[0]).toEqual({ message: "Push 3 files", metadata: { source: "cli" }, paths: ["posts/free.md", "posts/held-2.md", "posts/held.md"] })
     expect(Object.isFrozen(commits[0]!.metadata) && Object.isFrozen(commits[0]!.paths)).toBe(true)
-    const failure = await runOperation(registry, "workspace.commit", { workspace: "content", ref: "draft", ifHead: head!.id, put: { "posts/held.md": { content: "x", encoding: "utf8" } } }, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
+    const failure = await registry.call("workspace.commit", { workspace: "content", ref: "draft", ifHead: head!.id, put: { "posts/held.md": { content: "x", encoding: "utf8" } } }, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" }).then(operationResultOf)
     expect(failure).toEqual({ ok: false, code: "TEST_LEASE_HELD", message: "Ana is editing posts/held.md. Nothing was saved.", fix: "Wait for Ana, or pass --override-lease.", details: { paths: ["posts/held.md"] }, status: 409 })
 
     const pushed = await local.json("push", "--override-lease")
@@ -791,13 +791,13 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     const remoteApp = await app()
     const head = await remoteApp.edit({ put: { "posts/hello.md": post("Hello", "One.") } })
     const input = { workspace: "content", ref: "draft", ifHead: head.id, lease: "override", put: { "posts/hello.md": { content: post("Hello", "Agent."), encoding: "utf8" } } }
-    const context = { access: { mode: "local", sections: "all" }, surface: "agent", user: null } as const
+    const context = { access: { mode: "local", sections: "all" }, user: null } as const
 
-    for (const surface of ["agent", "mcp"] as const) {
-      expect(await runOperation(registry, "workspace.commit", input, { ...context, surface })).toMatchObject({ ok: false, code: "WORKSPACE_FORBIDDEN", fix: expect.stringContaining("operations({ overrideLeases: true })"), status: 403 })
+    for (const caller of ["agent", "mcp"] as const) {
+      expect(await registry.call("workspace.commit", input, { app: context, caller }).then(operationResultOf)).toMatchObject({ ok: false, code: "WORKSPACE_FORBIDDEN", fix: expect.stringContaining("operations({ overrideLeases: true })"), status: 403 })
     }
     expect((await remoteApp.history.head({ ref: "draft" }))!.id).toBe(head.id)
-    expect(await runOperation(registry, "workspace.commit", input, { ...context, overrideLeases: true })).toMatchObject({ ok: true })
+    expect(await registry.call("workspace.commit", input, { app: { ...context, overrideLeases: true }, caller: "agent" }).then(operationResultOf)).toMatchObject({ ok: true })
     expect((await remoteApp.history.head({ ref: "draft" }))!.metadata).toEqual({ lease: "override", source: "agent" })
   })
 

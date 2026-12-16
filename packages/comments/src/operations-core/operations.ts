@@ -13,7 +13,7 @@ import { commentsRuntime } from "./server.ts"
 import { attachmentThread, base64, can, createThread, deniedError, earlierReply, earlierThread, editMessage, fail, maximumAttachmentBytes, maximumAttachments, maximumCommentBodyLength, maximumMentions, readAttachment, replyToThread, requestIdSchema, retried, retriedReply, storeAttachment, suggest, threadChanged } from "./service.ts"
 
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
-import type { AnyOperation, OperationContext } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationApp } from "@vite-hub/internal/operations"
 import type { CommentWriter } from "./actions.ts"
 import type { CommentAction, CommentsPolicyGate, CommentsUser } from "./define.ts"
 import type { CommentsAttachmentBody, CommentsRuntime } from "./service.ts"
@@ -115,7 +115,7 @@ const originSchema = v.object({
   })),
 })
 
-function originOf(actor: OperationContext["actor"]) {
+function originOf(actor: OperationApp["actor"]) {
   if (!actor) return {}
   const { id, label, meta } = actor
   const parsed = v.safeParse(originSchema, meta)
@@ -149,7 +149,7 @@ export interface CommentsCaller {
   waitUntil?: (task: Promise<unknown>) => void
 }
 
-async function caller(context: OperationContext): Promise<CommentsCaller> {
+async function caller(context: OperationApp): Promise<CommentsCaller> {
   const runtime = await commentsRuntime()
   const development = runtime.development ?? context.development === true
   const signed = context.access.via === "console" ? context.access.user : undefined
@@ -512,8 +512,9 @@ const list = defineOperation({
   description: "ViteHub Comments: list threads on any subject, such as the app's pages where people comment with the Comments toolbar, newest first, as full threads. Filter by subject, page, status, author, mention, or subject revision. Pass the last thread as `before` for the next page. For a short list of page threads, use comments.threads.",
   input: listInput,
   kind: "read",
+  mcp: { catalog: true },
   name: "comments.list",
-  run: async (input, context): Promise<CommentThread[]> => commentActions.list(input, await caller(context)),
+  run: async (input, ctx): Promise<CommentThread[]> => commentActions.list(input, await caller(ctx.app)),
   section: "comments",
 })
 
@@ -522,10 +523,11 @@ const threads = defineOperation({
   input: threadsInput,
   kind: "read",
   name: "comments.threads",
-  run: async (input, context): Promise<CommentThreadsPage> => commentActions.threads(input, await caller(context)),
+  run: async (input, ctx): Promise<CommentThreadsPage> => commentActions.threads(input, await caller(ctx.app)),
   mcp: {
     format: ({ status, threads, note }) => commentThreadsText(threads, status, note ?? ""),
     title: "List ViteHub Comments threads",
+    tool: "comments_threads",
   },
   section: "comments",
 })
@@ -535,10 +537,11 @@ const get = defineOperation({
   input: getInput,
   kind: "read",
   name: "comments.get",
-  run: async (input, context): Promise<CommentThread | null> => commentActions.get(input, await caller(context)),
+  run: async (input, ctx): Promise<CommentThread | null> => commentActions.get(input, await caller(ctx.app)),
   mcp: {
     format: thread => thread ? describeCommentThread(thread) : "No thread with this id that you may read.",
     title: "Read a comment thread",
+    tool: "comments_get",
   },
   section: "comments",
 })
@@ -547,9 +550,11 @@ const create = defineOperation({
   description: "Start a comment thread on a subject, such as a page, with an anchor and a first message. Send the same `requestId` again to retry: you get the first thread, not a second one.",
   input: createInput,
   kind: "write",
+  mcp: { catalog: true },
   name: "comments.create",
-  run: async (input, context): Promise<CommentThread> => commentActions.create(input, await caller(context)),
+  run: async (input, ctx): Promise<CommentThread> => commentActions.create(input, await caller(ctx.app)),
   section: "comments",
+  report: thread => `Started the thread ${thread.id}.`,
 })
 
 const reply = defineOperation({
@@ -557,27 +562,32 @@ const reply = defineOperation({
   input: replyInput,
   kind: "write",
   name: "comments.reply",
-  run: async (input, context): Promise<CommentThread> => (await commentActions.reply(input, await caller(context), { allowResolved: true })).thread,
-  mcp: { format: thread => `Replied to thread ${thread.id}.`, title: "Reply to a comment thread" },
+  run: async (input, ctx): Promise<CommentThread> => (await commentActions.reply(input, await caller(ctx.app), { allowResolved: true })).thread,
+  mcp: { catalog: true, format: thread => `Replied to thread ${thread.id}.` },
   section: "comments",
+  report: thread => `Replied to thread ${thread.id}.`,
 })
 
 const edit = defineOperation({
   description: "Change the text of your own message.",
   input: editInput,
   kind: "write",
+  mcp: { catalog: true },
   name: "comments.edit",
-  run: async (input, context): Promise<CommentThread> => commentActions.edit(input, await caller(context)),
+  run: async (input, ctx): Promise<CommentThread> => commentActions.edit(input, await caller(ctx.app)),
   section: "comments",
+  report: () => "Changed the message.",
 })
 
 const remove = defineOperation({
   description: "Delete a message, or the whole thread. Deleting the first message deletes the thread.",
   input: deleteInput,
   kind: "destructive",
+  mcp: { catalog: true },
   name: "comments.delete",
-  run: async (input, context): Promise<CommentThread | null> => commentActions.delete(input, await caller(context)),
+  run: async (input, ctx): Promise<CommentThread | null> => commentActions.delete(input, await caller(ctx.app)),
   section: "comments",
+  report: () => "Deleted the message.",
 })
 
 const resolve = defineOperation({
@@ -586,14 +596,15 @@ const resolve = defineOperation({
   kind: "write",
   maxRequestBytes: 3_200_000,
   name: "comments.resolve",
-  run: async (input, context): Promise<CommentThread | CommentThread[]> => {
-    const who = await caller(context)
+  run: async (input, ctx): Promise<CommentThread | CommentThread[]> => {
+    const who = await caller(ctx.app)
     if ("threads" in input) return commentActions.resolveThreads(input.threads, who)
     const [thread] = await commentActions.resolveThreads([input], who)
     return thread!
   },
-  mcp: { format: output => [output].flat().map(thread => `Thread ${thread.id} is ${thread.status}.`).join("\n"), title: "Resolve comment threads" },
+  mcp: { catalog: true, format: output => [output].flat().map(thread => `Thread ${thread.id} is ${thread.status}.`).join("\n") },
   section: "comments",
+  report: output => `Resolved ${[output].flat().length} comment ${[output].flat().length === 1 ? "thread" : "threads"}.`,
 })
 
 const reopen = defineOperation({
@@ -601,39 +612,42 @@ const reopen = defineOperation({
   input: threadId,
   kind: "write",
   name: "comments.reopen",
-  run: async (input, context): Promise<CommentThread> => commentActions.setStatus(input, await caller(context), "open"),
-  mcp: { format: thread => `Thread ${thread.id} is ${thread.status}.`, title: "Reopen a comment thread" },
+  run: async (input, ctx): Promise<CommentThread> => commentActions.setStatus(input, await caller(ctx.app), "open"),
+  mcp: { catalog: true, format: thread => `Thread ${thread.id} is ${thread.status}.` },
   section: "comments",
+  report: thread => `Opened thread ${thread.id} again.`,
 })
 
 const users = defineOperation({
   description: "Find people to mention by name. Needs at least two characters, and the right to write.",
   input: usersInput,
   kind: "read",
+  mcp: { catalog: true },
   name: "comments.users",
-  run: async (input, context): Promise<CommentUser[]> => commentActions.users(input, await caller(context)),
+  run: async (input, ctx): Promise<CommentUser[]> => commentActions.users(input, await caller(ctx.app)),
   section: "comments",
 })
 
 const upload = defineOperation({
   description: "Store a file to attach to a comment. Pass the returned key in `attachments` of comments.create or comments.reply.",
   input: uploadInput,
+  exclude: { mcp: "A model cannot attach a file. The comments overlay uploads files for a person." },
   kind: "write",
   maxRequestBytes: Math.ceil(maximumAttachmentBytes / 3) * 4 + 4_096,
-  mcp: false,
   name: "comments.upload",
-  run: async (input, context): Promise<CommentAttachment> => commentActions.upload(input, await caller(context)),
+  run: async (input, ctx): Promise<CommentAttachment> => commentActions.upload(input, await caller(ctx.app)),
   section: "comments",
+  report: output => `Stored the file ${output.name}.`,
 })
 
 const attachment = defineOperation({
   description: "Read the file of an attachment key, Base64-encoded, from a thread that you may read.",
   input: attachmentInput,
+  exclude: { mcp: "A model cannot read the file of an attachment as Base64. The comments overlay shows attachments to a person." },
   kind: "read",
-  mcp: false,
   name: "comments.attachment",
-  run: async (input, context): Promise<CommentAttachment & { data: string, inline: boolean }> => {
-    const file = await commentActions.attachment(input, await caller(context))
+  run: async (input, ctx): Promise<CommentAttachment & { data: string, inline: boolean }> => {
+    const file = await commentActions.attachment(input, await caller(ctx.app))
     return { data: base64(new Uint8Array(await file.data.arrayBuffer())), inline: file.inline, key: file.key, name: file.name, size: file.size, type: file.type }
   },
   section: "comments",
@@ -643,16 +657,17 @@ const session = defineOperation({
   description: "Tell the comments overlay who is signed in and what that person may do. Nothing else leaves the server.",
   input: v.strictObject({ subject: v.optional(subject), threadId: v.optional(id) }),
   kind: "read",
+  mcp: { catalog: true },
   name: "comments.session",
-  run: async (input, context) => {
-    const who = await caller(context)
+  run: async (input, ctx) => {
+    const who = await caller(ctx.app)
     if (!who.user) return { canRead: false, canWrite: false, user: null }
     if (input.threadId) {
       const found = await load(who, input.threadId)
       const can = (action: CommentAction) => permitted(who, action, { thread: found }).catch(() => false)
       const [write, resolve, remove] = await Promise.all([can("write"), can("resolve"), can("delete")])
-      const writes = operationAccessAllows(context.access, "comments", { kind: "write" })
-      const deletes = operationAccessAllows(context.access, "comments", { kind: "destructive" })
+      const writes = operationAccessAllows(ctx.app.access, "comments", { kind: "write" })
+      const deletes = operationAccessAllows(ctx.app.access, "comments", { kind: "destructive" })
       const signedIn = who.user.guest !== true
       const userId = who.user.id
       const owns = (message: CommentMessage) => signedIn && !who.actor && !message.author.guest && message.author.id === userId
@@ -673,7 +688,7 @@ const session = defineOperation({
     }
     const allowed = (action: CommentAction) => permitted(who, action, input.subject ? { subject: input.subject } : {}).catch(() => false)
     const [canRead, canWrite] = await Promise.all([allowed("read"), allowed("write")])
-    return { canRead, canWrite: canRead && canWrite && operationAccessAllows(context.access, "comments", { kind: "write" }), user: personOf(who.user) }
+    return { canRead, canWrite: canRead && canWrite && operationAccessAllows(ctx.app.access, "comments", { kind: "write" }), user: personOf(who.user) }
   },
   section: "comments",
 })

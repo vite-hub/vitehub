@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 import { installViteHubSiteVisitor } from "@vite-hub/internal/runtime/page-tools"
 
 import { commentsAgentPrompt, commentsPagePrompt } from "../src/client.ts"
@@ -200,11 +200,10 @@ describe("Copy prompt in the pill", () => {
     const selected: string[] = JSON.parse(json!)
     expect(selected.toSorted()).toEqual(ids.slice(0, 2).toSorted())
     const registry = createOperationRegistry([{ operations: commentsOperations }])
-    const threads = await Promise.all(selected.map(threadId => runOperation(registry, operation!, { threadId }, {
+    const threads = await Promise.all(selected.map(threadId => registry.call(operation!, { threadId }, { app: {
       access: { mode: "auth", sections: "all" },
-      surface: "console",
       user: { id: member.id, name: member.name, email: "ada@example.com" },
-    })))
+    }, caller: "http" }).then(operationResultOf)))
     expect(threads).toEqual(expect.arrayContaining([
       { ok: true, value: expect.objectContaining({ id: ids[0], messages: [expect.objectContaining({ body: "Fix 0" }), expect.objectContaining({ body: "Also on a tablet" })] }) },
       { ok: true, value: expect.objectContaining({ id: ids[1], messages: [expect.objectContaining({ body: "Fix 1" })] }) },

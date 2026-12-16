@@ -44,5 +44,5 @@ it("lists the definitions and their changes without row data", async () => {
   expect(text).toContain("SUBSETS")
   expect(text).toContain("TRIGGERS")
   expect(JSON.stringify(changes)).not.toContain("secret")
-  await expect(operation("sync.changes").run({ name: "nope" }, undefined as never)).rejects.toMatchObject({ code: "SYNC_UNKNOWN_NAME" })
+  await expect(operation("sync.changes").run({ name: "nope" }, undefined as never)).rejects.toMatchObject({ failure: { code: "SYNC_UNKNOWN_NAME" } })
 })

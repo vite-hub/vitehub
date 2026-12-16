@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { z } from "zod"
 
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 
 import { runContentCli } from "../src/cli.ts"
@@ -47,14 +47,14 @@ async function setup(options: { authorize?: ContentAuthorize, draftFiles?: Recor
   return { content, authors: content.collection("authors"), posts: content.collection("posts"), notes: content.collection("notes") }
 }
 
-function cli(content: unknown, surface: "cli" | "console" = "cli") {
+function cli(content: unknown, surface: "cli" | "http" = "cli") {
   vi.stubEnv("NODE_ENV", "development")
   const registry = createOperationRegistry([{ operations: contentOperations }])
   Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
   cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
   const fetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
     const { input, operation } = operationRpcRequest(init?.body)
-    return operationRpcResponse(init?.body, await runOperation(registry, operation, input, { access: { mode: surface === "cli" ? "local" : "open", sections: "all" }, development: true, surface, user: null }))
+    return operationRpcResponse(init?.body, await registry.call(operation, input, { app: { access: { mode: surface === "cli" ? "local" : "open", sections: "all" }, development: true, user: null }, caller: surface }).then(operationResultOf))
   })
   return async (...args: string[]) => {
     let stdout = ""
@@ -162,7 +162,7 @@ describe("reference()", { timeout: 30_000 }, () => {
     await posts.save("links", { data: { title: "Links", author: "hidden", related: ["visible", "hidden", "missing"] } })
     await content.publish()
 
-    const run = cli(content, "console")
+    const run = cli(content, "http")
     const visibleUse = [{ collection: "posts", id: "visible", field: "author" }]
     expect(await content.usedIn("authors", "ada")).toHaveLength(3)
     expect(JSON.parse((await run("get", "authors", "ada", "--json")).stdout).usedIn).toEqual(visibleUse)

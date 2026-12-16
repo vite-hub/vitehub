@@ -9,7 +9,6 @@ import { createServer } from "vite"
 
 import { contributeProviderDeploymentOutput, createDefaultCloudflareOutputRoot, createDefaultNetlifyOutputRoot, createDefaultVercelOutputRoot, finalizeProviderDeploymentOutputs, useProviderOutputCatalog } from "@vite-hub/internal/build/deployment-output"
 import { VITEHUB_NITRO_CONFIG_CONTEXT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
 import { defineSchedule } from "../src/definition.ts"
 import { executeCloudflareStaticSchedules } from "../src/runtime/static.ts"
 import { createScheduleNitroConfig, hubSchedule } from "../src/vite.ts"
@@ -108,8 +107,11 @@ describe("Vite schedule integration", () => {
       const state = await server.ssrLoadModule(ownRuntime("runtime/state")) as typeof import("../src/runtime/state.ts")
       const { default: registry } = await server.ssrLoadModule("#vitehub/schedule/registry") as typeof import("#vitehub/schedule/registry")
       state.setHostScheduleInventory({ registry, timings: {} })
-      const operations = createOperationRegistry([{ operations: scheduleOperations }])
-      const run = (name: string) => runOperation(operations, "schedule.run", { name }, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
+      const scheduleRun = scheduleOperations.find(operation => operation.name === "schedule.run")
+      const run = async (name: string) => await Promise.resolve(scheduleRun?.run({ name }, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" } as never)).then(
+        () => ({ ok: true }),
+        (error: unknown) => ({ ok: false, ...Object(Reflect.get(Object(error), "failure")) }),
+      )
       const disabled = { code: "SCHEDULE_MANUAL_RUN_DISABLED", fix: expect.stringContaining("manual: false"), ok: false, status: 403 }
       const notFound = { code: "SCHEDULE_DEFINITION_NOT_FOUND", ok: false, status: 404 }
 

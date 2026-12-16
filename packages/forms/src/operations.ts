@@ -4,7 +4,7 @@ import * as v from "valibot"
 
 import { formsDiagnostics } from "./errors.ts"
 
-import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
 import type { FormReservation, FormReservationResolveAction, FormSubmission, ResolveFormReservationResult } from "./types.ts"
 
 async function inbox() {
@@ -19,8 +19,8 @@ async function unwrap<T>(result: Promise<[Error, undefined] | [undefined, T]>): 
   return value as T
 }
 
-function defineFormsOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "section" | "user">): OperationDefinition<Input, Output> {
-  return defineOperation({ ...definition, cli: { namespace: "forms", ...definition.cli }, section: "forms", user: false })
+function defineFormsOperation<Input, Output>(definition: Omit<OperationInit<Input, Output> & { name: string }, "section" | "user">): OperationDefinition<Input, Output> {
+  return defineOperation({ ...definition, section: "forms", user: false })
 }
 
 const status = v.picklist(["open", "done", "spam"])
@@ -65,6 +65,7 @@ const list = defineFormsOperation<{ form?: string, status?: "open" | "done" | "s
     before: v.optional(v.object({ createdAt: v.number(), id: v.string() })),
   }),
   kind: "read",
+  mcp: { catalog: true },
   name: "forms.list",
   run: async input => await unwrap((await inbox()).list(input)),
 })
@@ -74,6 +75,7 @@ const get = defineFormsOperation<{ id: string }, FormSubmission>({
   description: "Show one form submission.",
   input: v.object({ id: v.pipe(v.string(), v.minLength(1)) }),
   kind: "read",
+  mcp: { catalog: true },
   name: "forms.get",
   run: async input => await unwrap((await inbox()).get(input.id)),
 })
@@ -83,8 +85,10 @@ const mark = defineFormsOperation<{ id: string, status: "open" | "done" | "spam"
   description: "Mark a form submission open, done, or spam.",
   input: v.object({ id: v.pipe(v.string(), v.minLength(1)), status }),
   kind: "write",
+  mcp: { catalog: true },
   name: "forms.mark",
   run: async input => await unwrap((await inbox()).setStatus(input.id, input.status)),
+  report: row => `Marked ${row.id} ${row.status}.`,
 })
 
 const reservationAction = v.picklist(["release", "commit"])
@@ -105,7 +109,7 @@ function formatResolve(result: ResolveFormReservationResult): string {
 }
 
 const reservationsList = defineFormsOperation<{ form?: string, minAgeMs?: number, limit?: number }, FormReservation[]>({
-  cli: { command: "reservations list", format: formatReservations },
+  cli: { command: ["forms", "reservations", "list"], format: formatReservations },
   description: "List pending form submission reservations, oldest first, with phase, age, and revision.",
   input: v.object({
     form: v.optional(v.pipe(v.string(), v.description("Only this form, such as contact."))),
@@ -113,12 +117,13 @@ const reservationsList = defineFormsOperation<{ form?: string, minAgeMs?: number
     limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(500))),
   }),
   kind: "read",
+  mcp: { catalog: true },
   name: "forms.reservations-list",
   run: async input => await unwrap((await inbox()).reservations.list(input)),
 })
 
 const reservationsResolve = defineFormsOperation<{ id: string, expectedRevision: string, action: FormReservationResolveAction }, ResolveFormReservationResult>({
-  cli: { command: "reservations resolve", format: formatResolve, positional: ["id", "action"] },
+  cli: { command: ["forms", "reservations", "resolve"], format: formatResolve, positional: ["id", "action"] },
   description: "Resolve one stuck pending reservation conditionally by expectedRevision: release to allow retry, or commit to publish without re-running onSubmit.",
   input: v.object({
     id: v.pipe(v.string(), v.minLength(1)),
@@ -126,8 +131,10 @@ const reservationsResolve = defineFormsOperation<{ id: string, expectedRevision:
     action: reservationAction,
   }),
   kind: "destructive",
+  mcp: { catalog: true },
   name: "forms.reservations-resolve",
   run: async input => await unwrap((await inbox()).reservations.resolve(input.id, { expectedRevision: input.expectedRevision, action: input.action })),
+  report: (_output, input) => `Resolved the reservation ${input.id} with ${input.action}.`,
 })
 
 /** The `forms.*` operations: list, get, mark, reservations-list, and reservations-resolve. The Console, `vitehub forms`, and MCP run them. */

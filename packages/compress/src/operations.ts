@@ -10,7 +10,7 @@ import * as v from "valibot"
 import { resolveCompressPlan } from "./plan.ts"
 
 import type { AnyOperation } from "@vite-hub/internal/operations"
-import type { CompressHost, ResolvedCompressPlan } from "./plan.ts"
+import type { CompressHost } from "./plan.ts"
 import type { CompressOption } from "./types.ts"
 
 const hosts = ["node", "cloudflare", "vercel", "netlify", "deno"] as const
@@ -22,11 +22,11 @@ const planInput = v.object({
 
 /** Builds the `compress.*` operations for the options that the app configured. */
 export function createCompressOperations(options: CompressOption = true, defaultHost?: CompressHost): readonly AnyOperation[] {
-  const plan = defineOperation<{ dev?: boolean, host?: CompressHost }, ResolvedCompressPlan | null>({
-    cli: { namespace: "compress" },
+  const plan = defineOperation({
     description: "Show the resolved compression and ETag plan for a host.",
     input: planInput,
     kind: "read",
+    mcp: { catalog: true },
     name: "compress.plan",
     run: input => resolveCompressPlan(options, input.host ?? defaultHost ?? detectHost() ?? "node", { dev: input.dev === true }) ?? null,
     user: false,

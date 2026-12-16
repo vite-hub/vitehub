@@ -130,7 +130,7 @@ describe("webhook route without deliveryId", () => {
     await send(body, "repeat")
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1))
     installChannelsConsoleHost({ agents: { review: agent }, handlers: { review: handler }, options: () => ({ agentName: "review", webhookState: state }) })
-    const { deliveries: listed } = await agentChannelOperations[5].run({ agent: "review", channel: "github" }, { access: { mode: "open", sections: "all" }, request: new Request("http://vitehub.local/_vitehub/rpc"), surface: "console", user: null })
+    const { deliveries: listed } = await agentChannelOperations[5].run({ agent: "review", channel: "github" }, { app: { access: { mode: "open", sections: "all" }, request: new Request("http://vitehub.local/_vitehub/rpc"), user: null }, caller: "http", call: () => Promise.reject(new Error("This test makes no nested calls.")), signal: new AbortController().signal })
     expect(listed.find(delivery => delivery.sourceId === "repeat")).toMatchObject({ reason: "duplicate", status: "received" })
     expect(listed.find(delivery => delivery.sourceId === "first")).not.toHaveProperty("reason")
   })

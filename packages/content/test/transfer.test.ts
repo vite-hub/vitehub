@@ -9,7 +9,7 @@ import { blob } from "@vite-hub/blob"
 import { setBlobRuntimeConfig } from "@vite-hub/blob/runtime/state"
 import { bindConsoleContentAccess } from "@vite-hub/internal/console"
 import { consoleCallerHeader, createConsoleKeyPair } from "@vite-hub/internal/console-signature"
-import { consoleTeamHeader, createOperationRegistry, operationConfirmationHeader, runOperation } from "@vite-hub/internal/operations"
+import { consoleTeamHeader, createOperationRegistry, operationConfirmationHeader, operationResultOf } from "@vite-hub/internal/operations"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { blobOperations } from "../../blob/src/operations.ts"
@@ -61,12 +61,9 @@ async function app(beforeCall?: (operation: string) => Promise<void>, workspaceN
       const member = String(url) === "https://console.example.com/p/site/_vitehub/rpc" && headers.get("authorization") === "Bearer example" && headers.get(consoleTeamHeader) === "editors"
       const user = member ? { id: "editor" } : null
       if (user) bindConsoleContentAccess(user, "write")
-      return operationRpcResponse(init?.body, await runOperation(registry, operation, input, {
-        access: { mode: "token", sections, via: member ? "console" : "cli" },
-        surface: "cli", user,
-      }))
+      return operationRpcResponse(init?.body, await registry.call(operation, input, { app: { access: { mode: "token", sections, via: member ? "console" : "cli" }, user }, caller: "cli" }).then(operationResultOf))
     }
-    return operationRpcResponse(init?.body, await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, development: true, surface: "cli", user: null }))
+    return operationRpcResponse(init?.body, await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" }).then(operationResultOf))
   })
   const run = async (...args: string[]) => {
     let stdout = ""
@@ -195,7 +192,7 @@ it("denies a snapshot when the caller cannot read every document", async () => {
   await posts.save("one", { data: { title: "Live" } })
   await content.publish()
   vi.spyOn(content, "can").mockImplementation(async ({ id }) => id === undefined)
-  const result = await runOperation(registry, "content.snapshot", {}, { access: { mode: "user", sections: "all" }, surface: "mcp", user: null })
+  const result = await registry.call("content.snapshot", {}, { app: { access: { mode: "user", sections: "all" }, user: null }, caller: "mcp" }).then(operationResultOf)
   expect(result).toMatchObject({ ok: false, code: "CONTENT_FORBIDDEN" })
 })
 

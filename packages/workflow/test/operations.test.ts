@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
-import { createOperationRegistry, operationCliOptions, operationCliPath, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationCliPath, operationResultOf } from "@vite-hub/internal/operations"
 
 import { workflowOperations } from "../src/operations.ts"
 import { defineWorkflow } from "../src/definition.ts"
@@ -15,12 +15,12 @@ const access = { mode: "local", sections: "all" } as const
 
 it("prints a continuation cursor even when the list page has no matching runs", () => {
   const operation = registry.get("workflow.list")!
-  const { format } = operationCliOptions(operation) ?? {}
+  const { format } = operation.cli ?? {}
   expect(format?.({ cursor: "next-page", runs: [] } as never)).toBe("No runs.\nOlder runs: --cursor next-page\n")
 })
 
 async function call(name: string, input: unknown, sections: "all" | readonly string[] = "all") {
-  return await runOperation(registry, name, input, { access: { ...access, sections }, surface: "cli", user: null })
+  return await registry.call(name, input, { app: { access: { ...access, sections }, user: null }, caller: "cli" }).then(operationResultOf)
 }
 
 beforeEach(() => {
@@ -38,7 +38,7 @@ afterEach(async () => {
 
 describe("workflow operations", () => {
   it("are the workflow commands of the Workflows Console section", () => {
-    expect(registry.list().map(operation => [operation.name, operation.kind, operation.section])).toEqual([
+    expect(registry.operations.map(operation => [operation.name, operation.kind, operation.section])).toEqual([
       ["workflow.cancel", "destructive", "workflows"],
       ["workflow.get", "read", "workflows"],
       ["workflow.list", "read", "workflows"],
@@ -50,7 +50,7 @@ describe("workflow operations", () => {
       ["workflow.start", "write", "workflows"],
       ["workflow.start-batch", "write", "workflows"],
     ])
-    expect(registry.list().map(operation => operationCliPath(operation))).toEqual([
+    expect(registry.operations.map(operation => operationCliPath(operation))).toEqual([
       { command: "cancel", namespace: "workflow" },
       { command: "runs get", namespace: "workflow" },
       { command: "list", namespace: "workflow" },
@@ -239,7 +239,7 @@ describe("workflow operations", () => {
       ["workflow.restart", { runId: "wrun_1", workflow: "welcome" }],
       ["workflow.send-event", { runId: "wrun_1", type: "approval", workflow: "welcome" }],
     ] as const) {
-      expect(await call(name, input, readOnly)).toMatchObject({ code: "INTERNAL_R0023", ok: false, status: 403 })
+      expect(await call(name, input, readOnly)).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false, status: 403 })
     }
   })
 

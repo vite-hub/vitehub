@@ -9,7 +9,7 @@ import { openWorkspaceFiles } from "../core/use.ts"
 import { readDerivedFrom, staleDerivedFiles } from "../lineage.ts"
 import { workspaceHistoryDefaultLimit } from "../results.ts"
 
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationRunContext } from "@vite-hub/internal/operations"
 import type { InferDiagnosticCodes } from "nostics"
 import type { WorkspaceEntry, WorkspaceHistoryFileInput, WorkspaceHistoryReader, WorkspaceRevision, WorkspaceRevisionView } from "../core/types.ts"
 import type {
@@ -237,26 +237,26 @@ function replacement(content: string | Uint8Array, before: WorkspaceEntry | unde
   return file
 }
 
-function callerMetadata(context: OperationContext): Record<string, unknown> {
+function callerMetadata(context: OperationRunContext): Record<string, unknown> {
   const author = Object.fromEntries(["id", "name", "email"].flatMap((key) => {
-    const value = context.user?.[key]
+    const value = context.app.user?.[key]
     return typeof value === "string" && value ? [[key, value]] : []
   }))
   return {
-    source: context.surface,
+    source: context.caller,
     ...(Object.keys(author).length ? { author } : {}),
-    ...(context.actor?.id ? { agent: { actor: context.actor.id } } : {}),
+    ...(context.app.actor?.id ? { agent: { actor: context.app.actor.id } } : {}),
   }
 }
 
-function modelSurface(context: OperationContext): boolean {
-  return context.surface === "agent" || context.surface === "mcp"
+function modelSurface(context: OperationRunContext): boolean {
+  return context.caller === "agent" || context.caller === "mcp"
 }
 
-async function commitChanges(workspace: string, request: WorkspaceCommitInput, context: OperationContext): Promise<WorkspaceCommitResult> {
+async function commitChanges(workspace: string, request: WorkspaceCommitInput, context: OperationRunContext): Promise<WorkspaceCommitResult> {
   const remove = request.delete ?? []
   if (!Object.keys(request.put ?? {}).length && !remove.length) throw workspaceErrorDiagnostics.WORKSPACE_HISTORY_INVALID({ problem: "empty-commit" })
-  if (request.lease === "override" && modelSurface(context) && !context.overrideLeases) {
+  if (request.lease === "override" && modelSurface(context) && !context.app.overrideLeases) {
     throw workspaceErrorDiagnostics.WORKSPACE_FORBIDDEN()
   }
   const { history } = openWorkspaceFiles(workspace, { mode: "write" })
@@ -328,7 +328,7 @@ export async function runWorkspaceChanges(input: WorkspaceChangesInput): Promise
 }
 
 /** Commits files to a ref when its head is still `ifHead`, for `vitehub push`. Write rules and validators run. */
-export async function runWorkspaceCommit(input: WorkspaceCommitInput, context: OperationContext): Promise<WorkspaceCommitResult> {
+export async function runWorkspaceCommit(input: WorkspaceCommitInput, context: OperationRunContext): Promise<WorkspaceCommitResult> {
   try {
     return await commitChanges(input.workspace, input, context)
   }

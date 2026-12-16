@@ -54,20 +54,20 @@ it.each([["serve", false], ["serve", undefined], ["build", false], ["build", und
     tsconfigRaw: {},
     stdin: {
       contents: `
-        import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+        import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
         import { emailOperations } from ${JSON.stringify(resolve("src/operations.ts"))}
         const registry = createOperationRegistry([{ operations: emailOperations }])
         const context = { access: { mode: "app", sections: ["email"] }, surface: "console", user: null }
         const outbox = await Promise.all([
-          runOperation(registry, "email.outbox-list", {}, context),
-          runOperation(registry, "email.outbox-show", { id: "outbox-1" }, context),
-          runOperation(registry, "email.outbox-clear", {}, context),
+          registry.call("email.outbox-list", {}, { app: context, caller: "http" }).then(operationResultOf),
+          registry.call("email.outbox-show", { id: "outbox-1" }, { app: context, caller: "http" }).then(operationResultOf),
+          registry.call("email.outbox-clear", {}, { app: context, caller: "http" }).then(operationResultOf),
         ])
         const results = await Promise.all([
-          runOperation(registry, "email.preview", { template: "welcome", data: { name: "Ada" } }, context),
-          runOperation(registry, "email.preview", { template: "receipt", data: { id: 42 } }, context),
-          runOperation(registry, "email.preview", { template: "missing" }, context),
-          runOperation(registry, "email.preview", { template: "welcome" }, { ...context, access: { mode: "app", sections: ["kv"] } }),
+          registry.call("email.preview", { template: "welcome", data: { name: "Ada" } }, { app: context, caller: "http" }).then(operationResultOf),
+          registry.call("email.preview", { template: "receipt", data: { id: 42 } }, { app: context, caller: "http" }).then(operationResultOf),
+          registry.call("email.preview", { template: "missing" }, { app: context, caller: "http" }).then(operationResultOf),
+          registry.call("email.preview", { template: "welcome" }, { app: { ...context, access: { mode: "app", sections: ["kv"] } }, caller: "http" }).then(operationResultOf),
         ])
         console.log(JSON.stringify({ outbox, previews: results }))
       `,
@@ -88,6 +88,6 @@ it.each([["serve", false], ["serve", undefined], ["build", false], ["build", und
     { ok: true, value: { file: "app/server/emails/welcome.md", html: '<h1 id="hello-ada">Hello Ada</h1>', template: "welcome", text: "# Hello Ada" } },
     { ok: true, value: { file: "layer/server/emails/receipt.md", template: "receipt", text: "Receipt 42" } },
     { ok: false, code: "EMAIL_TEMPLATE_NOT_FOUND", status: 404, message: expect.stringContaining("Templates: welcome, receipt.") },
-    { ok: false, code: "INTERNAL_R0023", status: 403 },
+    { ok: false, code: "WHOCALLS_NOT_ALLOWED", status: 403 },
   ])
 }, 30_000)

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { kv } from "@vite-hub/kv"
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { github } from "@vite-hub/source"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -70,7 +70,7 @@ function app(sources: Record<string, ReturnType<typeof github>> = { docs: github
   cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
   const server = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
     const { input, operation } = operationRpcRequest(init?.body)
-    const result = await runOperation(registry, operation, input, { access, development: true, surface: "cli", user: null })
+    const result = await registry.call(operation, input, { app: { access, development: true, user: null }, caller: "cli" }).then(operationResultOf)
     return operationRpcResponse(init?.body, result)
   })
   const run = async (...args: string[]) => {

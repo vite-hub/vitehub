@@ -299,7 +299,7 @@ describe("vitehub blob", () => {
 
     const forbidden = context()
     await expect(runBlobCli(["list"], forbidden.context, {
-      fetch: vi.fn(async () => Response.json({ ok: false, code: "INTERNAL_R0023", message: "No access to the blob section.", status: 403 }, { status: 403 })),
+      fetch: vi.fn(async () => Response.json({ ok: false, code: "WHOCALLS_NOT_ALLOWED", message: "No access to the blob section.", status: 403 }, { status: 403 })),
     })).resolves.toBe(1)
     expect(forbidden.stderr.output()).toContain("No access to the blob section.")
   })

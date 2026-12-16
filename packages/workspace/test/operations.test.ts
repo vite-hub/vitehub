@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, operationCliPath, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationCliPath, operationResultOf } from "@vite-hub/internal/operations"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
@@ -17,7 +17,7 @@ import { registerWorkspace, resetWorkspaceRegistry } from "../src/core/registry.
 import { useWorkspaceFacade } from "../src/core/use-tools.ts"
 import { workspaceOperations } from "../src/operations.ts"
 
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationApp } from "@vite-hub/internal/operations"
 import type { WorkspaceDefinition } from "../src/core/types.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
@@ -30,12 +30,12 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-function context(sections: OperationContext["access"]["sections"] = "all"): OperationContext {
-  return { access: { mode: "local", sections }, surface: "cli", user: null }
+function context(sections: OperationApp["access"]["sections"] = "all"): OperationApp {
+  return { access: { mode: "local", sections }, user: null }
 }
 
-async function call(name: string, input: unknown, access?: OperationContext["access"]["sections"]) {
-  return await runOperation(registry, `workspace.${name}`, input, context(access))
+async function call(name: string, input: unknown, access?: OperationApp["access"]["sections"]) {
+  return await registry.call(`workspace.${name}`, input, { app: context(access), caller: "http" }).then(operationResultOf)
 }
 
 async function tempRoot() {

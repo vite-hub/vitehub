@@ -8,7 +8,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
-import { collectOperationContributions, createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { collectOperationContributions, createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 import { createStandaloneOperationHandler } from "@vite-hub/internal/operations-dev"
 
 import { runViteHubCli } from "../../cli/src/index.ts"
@@ -164,8 +164,8 @@ describe("webhooks operations through the RPC", () => {
     expect(tested.id).not.toBe(pendingSend!.id)
     await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 5_000 })
     const registry = createOperationRegistry([{ operations: webhooksOperations }])
-    const context = { access: { mode: "console", sections: ["webhooks:personal"] }, surface: "mcp" as const, user: { id: "ana" } }
-    expect(await runOperation(registry, "webhooks.redeliver", { id: tested.id, subscriptionId: "whe_other" }, context)).toMatchObject({ ok: false, status: 404 })
+    const context = { access: { mode: "console", sections: ["webhooks:personal"] }, user: { id: "ana" } }
+    expect(await registry.call("webhooks.redeliver", { id: tested.id, subscriptionId: "whe_other" }, { app: context, caller: "mcp" }).then(operationResultOf)).toMatchObject({ ok: false, status: 404 })
     expect(received[0]!.headers).toMatchObject({ "x-vitehub-event": "webhooks.test", "x-vitehub-delivery": tested.id, "x-vitehub-events": "1" })
     expect(JSON.parse(received[0]!.body)).toEqual({ test: true, webhook: "digest" })
     await sent(tested.id)
@@ -223,7 +223,7 @@ describe("webhooks operations through the RPC", () => {
 
   it("lets a read-only grant, such as the read_operation tool of MCP, read and nothing else", async () => {
     const registry = createOperationRegistry([{ operations: webhooksOperations }])
-    const context = { access: { mode: "console", sections: ["webhooks:read"] }, surface: "mcp" as const, user: null }
+    const context = { access: { mode: "console", sections: ["webhooks:read"] }, user: null }
     const kinds = Object.fromEntries(webhooksOperations.map(operation => [operation.name, operation.kind]))
     expect(kinds).toEqual({
       "webhooks.list": "read",
@@ -247,10 +247,10 @@ describe("webhooks operations through the RPC", () => {
       "webhooks.subscription-delete": "destructive",
       "webhooks.subscription-deliveries": "read",
     })
-    expect(await runOperation(registry, "webhooks.list", {}, context)).toMatchObject({ ok: true })
-    expect(await runOperation(registry, "webhooks.pending", {}, context)).toMatchObject({ ok: true })
+    expect(await registry.call("webhooks.list", {}, { app: context, caller: "mcp" }).then(operationResultOf)).toMatchObject({ ok: true })
+    expect(await registry.call("webhooks.pending", {}, { app: context, caller: "mcp" }).then(operationResultOf)).toMatchObject({ ok: true })
     for (const [name, input] of [["webhooks.test", { name: "now" }], ["webhooks.flush", { id: "whd_x" }], ["webhooks.cancel", { id: "whd_x" }], ["webhooks.redeliver", { id: "whd_x" }]] as const) {
-      expect(await runOperation(registry, name, input, context)).toMatchObject({ ok: false, code: "INTERNAL_R0023", status: 403 })
+      expect(await registry.call(name, input, { app: context, caller: "mcp" }).then(operationResultOf)).toMatchObject({ ok: false, code: "WHOCALLS_NOT_ALLOWED", status: 403 })
     }
     expect(received).toHaveLength(0)
   })

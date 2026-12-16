@@ -1,4 +1,4 @@
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 import { describe, expect, it } from "vitest"
 
 import { compressOperations, createCompressOperations } from "../src/operations.ts"
@@ -12,14 +12,14 @@ const modes = ["auto", "always", "off"] as const
 
 function call(operations: typeof compressOperations, input: unknown) {
   const registry = createOperationRegistry([{ operations }])
-  return runOperation(registry, "compress.plan", input, { access: { mode: "app", sections: "all" }, surface: "console", user: null })
+  return registry.call("compress.plan", input, { app: { access: { mode: "app", sections: "all" }, user: null }, caller: "http" }).then(operationResultOf)
 }
 
 describe("compress.plan operation", () => {
-  it("declares a read operation in the compress CLI namespace", () => {
+  it("declares a read operation", () => {
     expect(compressOperations).toHaveLength(1)
     const [plan] = compressOperations
-    expect(plan).toMatchObject({ cli: { namespace: "compress" }, kind: "read", name: "compress.plan", user: false })
+    expect(plan).toMatchObject({ kind: "read", name: "compress.plan", user: false })
     expect(plan?.description).toBe("Show the resolved compression and ETag plan for a host.")
   })
 
