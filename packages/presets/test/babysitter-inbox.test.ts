@@ -217,6 +217,16 @@ test('queued and running CI persist without waking, failure and final green wake
   assert.deepEqual((await post(inbox, 'green', 'check_run', { action: 'completed', check_run: { id: 1, head_sha: 'a', status: 'completed', conclusion: 'success' } })).queued, [7])
   assert.equal((await inbox.claim(1)).length, 1)
 })
+test('a stored check keeps the fields the Babysitter reads and drops the App, repository and commit GitHub repeats', async t => {
+  const inbox = memory(t); await inbox.seed(repository, pr())
+  const app = { id: 15368, slug: 'github-actions', name: 'GitHub Actions', owner: { login: 'github' }, permissions: { checks: 'write' }, events: ['check_run'] }
+  await post(inbox, 'check', 'check_run', { action: 'completed', check_run: { id: 1, name: 'test', head_sha: 'a', status: 'completed', conclusion: 'failure',
+    details_url: 'https://github.com/vite-hub/vitehub/actions/runs/9/job/1', app,
+    check_suite: { id: 3, head_branch: 'fix', head_sha: 'a', app, repository: { full_name: repository, owner: { login: 'vite-hub' } }, head_commit: { id: 'a', tree_id: 'tree' } } } })
+  assert.deepEqual((await inbox.get(repository, 7))?.checks['check_run:1'], { id: 1, name: 'test', head_sha: 'a', status: 'completed', conclusion: 'failure',
+    details_url: 'https://github.com/vite-hub/vitehub/actions/runs/9/job/1', app: { id: 15368, slug: 'github-actions', name: 'GitHub Actions' },
+    check_suite: { id: 3, head_branch: 'fix', head_sha: 'a' } })
+})
 test('pending status does not wake but invalidates in-flight stale hydration', async t => {
   const inbox = memory(t); await inbox.seed(repository, pr()); const claim = (await inbox.claim(1))[0]!
   await post(inbox, 'pending-status', 'status', { sha: 'a', context: 'deploy', state: 'pending' })
