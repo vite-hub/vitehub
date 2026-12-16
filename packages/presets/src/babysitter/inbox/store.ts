@@ -434,7 +434,9 @@ export class PullRequestInbox {
     await this.init()
     const [row] = await this.storage.execute(`SELECT lease, lease_until, status, state, head_sha FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
     if (!row) return undefined
-    return { lease: row.lease === null ? null : stringValue(row.lease), leaseUntil: Number(row.lease_until), status: stringValue(row.status) as Snapshot['status'], state: row.state === null ? undefined : stringValue(row.state), headSha: row.head_sha === null ? undefined : stringValue(row.head_sha) }
+    const status = stringValue(row.status)
+    if (status !== 'ready' && status !== 'working' && status !== 'waiting' && status !== 'terminal') return undefined
+    return { lease: row.lease === null ? null : stringValue(row.lease), leaseUntil: Number(row.lease_until), status, state: row.state === null ? undefined : stringValue(row.state), headSha: row.head_sha === null ? undefined : stringValue(row.head_sha) }
   }
   async all(): Promise<Snapshot[]> {
     if (!this.repositories.length) return []
