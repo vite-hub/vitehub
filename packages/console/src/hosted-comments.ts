@@ -416,7 +416,7 @@ export async function runHostedCommentsOperation(db: ConsoleDatabase, project: H
     return failure(404, consoleErrorDiagnostics.CONSOLE_SITE_OPERATION_UNSUPPORTED({ operation: input.operation, operations: ["project.get", ...siteOperations.keys()].join(", ") }))
   }
   if (readsOnly && operation.kind !== "read") {
-    return { error: { code: "CONSOLE_ACCESS_DENIED", message: `${operation.name} is a ${operation.kind} operation, and this caller may only read.` }, ok: false, status: 403 }
+    return { error: { code: "WHOCALLS_READ_ONLY", message: `${operation.name} is a ${operation.kind} operation and this call is read-only.` }, ok: false, status: 403 }
   }
   const member = await hostedMember(db, project, input.userId)
   if (!member) return failure(403, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_ACCESS_ENDED())

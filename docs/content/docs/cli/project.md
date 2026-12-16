@@ -854,7 +854,7 @@ The Console refused the request. The message has the Console's code, such as `CO
 
 ### `CLI_CONSOLE_OUTDATED`
 
-The Console does not serve the operation route under `/api/operations/`. For a self-hosted Console, [upgrade the server first](/docs/console/self-host#upgrade) or keep using the older CLI. The older routes, such as `/api/whoami` and `/api/projects`, stay in place for older CLIs.
+The Console does not serve the operation route under `/api/operations/`, or answers it in the format of an older version. In the second case the operation may have run, so check its result before you repeat a change. For a self-hosted Console, [upgrade the server first](/docs/console/self-host#upgrade) or keep using the older CLI. The older routes, such as `/api/whoami` and `/api/projects`, stay in place for older CLIs.
 
 ## Pull env values from a Console
 

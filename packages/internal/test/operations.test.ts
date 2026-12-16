@@ -2,6 +2,7 @@ import * as v from "valibot"
 import { describe, expect, it, vi } from "vitest"
 
 import { createConsoleKeyPair } from "../src/console-signature.ts"
+import { toOperationFailure } from "../src/operation-definition.ts"
 import { OperationDefinitionError } from "whocalls"
 import { callOperation, collectOperationContributions, createOperationRegistry, defineOperation, isPromptFreeMcpWrite, operationCliPath, operationInputJsonSchema, operationListed, operationSection, operationsOf, projectRootHash, promptFreeMcpWriteList, table } from "../src/operations.ts"
 
@@ -229,6 +230,28 @@ describe("operations", () => {
     const headers = new Headers(fetch.mock.calls[0]![1]?.headers)
     expect(headers.has("x-vitehub-signature")).toBe(!discovered)
     for (const header of ["authorization", "cookie"]) expect(headers.has(header), header).toBe(false)
+  })
+
+  it("says to upgrade an app that is older than the operation paths", async () => {
+    const old = { code: "CONSOLE_NOT_FOUND", docs: "https://vitehub.dev/docs/console/limits-and-errors#error-codes", fix: "Reload the Console to see the current data.", message: "Nothing serves this path. ViteHub routes below /_vitehub have their own paths.", ok: false, status: 404 }
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(old, { status: 404 }))
+    expect(await callOperation({ env: {}, fetch, url: "https://example.com" }, "demo.greet", { name: "Ada" })).toMatchObject({
+      changed: "no",
+      failure: { code: "INTERNAL_R0024", fix: expect.stringContaining("Upgrade vite-hub in the app"), status: 502, why: "https://example.com runs an older vite-hub than this command, so it did not run demo.greet." },
+      ok: false,
+    })
+  })
+
+  it("reads a refusal without a failure as no ViteHub answer", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ code: "OLD", message: "No.", ok: false }, { status: 403 }))
+    expect(await callOperation({ env: {}, fetch, url: "https://example.com" }, "demo.greet", { name: "Ada" })).toMatchObject({
+      failure: { code: "INTERNAL_R0024", status: 403, why: expect.stringContaining("did not answer as a ViteHub app (HTTP 403)") },
+      ok: false,
+    })
+  })
+
+  it("drops the details of a server error", () => {
+    expect(toOperationFailure(Object.assign(new Error("Down."), { details: { host: "db" }, status: 503 }))).not.toHaveProperty("details")
   })
 
   it.each([true, false])("says to pass --url when a dev server that the command found asks for sign-in (found: %s)", async found => {

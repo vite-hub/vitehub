@@ -194,7 +194,7 @@ export function toOperationFailure(error: unknown): Failure & { status: number }
   const details: unknown = Reflect.get(value, "details")
   if (fix) failure.fix = fix
   if (docs) failure.docs = docs
-  if (isObject(details)) failure.details = details
+  if (status < 500 && isObject(details)) failure.details = details
   return failure
 }
 

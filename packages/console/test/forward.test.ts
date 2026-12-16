@@ -51,12 +51,17 @@ describe("forwardProjectRequest", () => {
     expect(init?.method).toBe("POST")
   })
 
-  it("asks to upgrade an app that refuses a caller with sections, and passes the same refusal through without sections", async () => {
-    const refusal = () => operationRpcResponse(`${target.url}${rpc}`, { failure: { code: "CONSOLE_SIGNATURE_INVALID", status: 401, why: "The `x-vitehub-signature` header is malformed." }, ok: false })
-    const sectioned = await forwardProjectRequest(call(), { ...target, caller: { ...caller, sections: ["comments:read"] } }, rpc, upstream(refusal()))
-    expect(sectioned.status).toBe(502)
-    await expect(sectioned.json()).resolves.toMatchObject({ failure: { code: "CONSOLE_FORWARD_SECTIONS_UNSUPPORTED", fix: expect.stringContaining("Upgrade vite-hub"), status: 502 }, ok: false, operation: "project.get" })
-    expect((await forwardProjectRequest(call(), target, rpc, upstream(refusal()))).status).toBe(401)
+  it("asks to upgrade an app that is older than the operation paths", async () => {
+    const old = { code: "CONSOLE_NOT_FOUND", docs: "https://vitehub.dev/docs/console/limits-and-errors#error-codes", fix: "Reload the Console to see the current data.", message: "Nothing serves this path. ViteHub routes below /_vitehub have their own paths.", ok: false, status: 404 }
+    const response = await forwardProjectRequest(call(), target, rpc, upstream(Response.json(old, { status: 404 })))
+    expect(response.status).toBe(502)
+    await expect(response.json()).resolves.toMatchObject({ changed: "no", failure: { code: "CONSOLE_FORWARD_APP_OUTDATED", fix: "Upgrade vite-hub in the app and deploy it again.", status: 502 }, ok: false, operation: "project.get" })
+  })
+
+  it("passes on the 404 of an operation that the app does not serve", async () => {
+    const response = await forwardProjectRequest(call(), target, rpc, upstream(operationRpcResponse(`${target.url}${rpc}`, { failure: { code: "WHOCALLS_UNKNOWN_OPERATION", status: 404, why: "No operation." }, ok: false })))
+    expect(response.status).toBe(404)
+    await expect(response.json()).resolves.toMatchObject({ failure: { code: "WHOCALLS_UNKNOWN_OPERATION" } })
   })
 
   it("preserves a key mismatch from an app that supports section limits", async () => {

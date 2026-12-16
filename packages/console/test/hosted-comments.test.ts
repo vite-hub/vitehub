@@ -496,7 +496,7 @@ describe("comment operations of a site", () => {
     expect(await run("project.get", {})).not.toHaveProperty("value.reference")
 
     expect(await run("kv.list", {})).toMatchObject({ ok: false, status: 404, error: { code: "CONSOLE_SITE_OPERATION_UNSUPPORTED", message: expect.stringContaining("comments.threads") } })
-    expect(await run("comments.resolve", { threadId: "x" }, { readOnly: true })).toEqual({ ok: false, status: 403, error: { code: "CONSOLE_ACCESS_DENIED", message: "comments.resolve is a write operation, and this caller may only read." } })
+    expect(await run("comments.resolve", { threadId: "x" }, { readOnly: true })).toEqual({ ok: false, status: 403, error: { code: "WHOCALLS_READ_ONLY", message: "comments.resolve is a write operation and this call is read-only." } })
     expect(await run("comments.threads", {}, { readOnly: true })).toMatchObject({ ok: true })
     expect(await run("comments.threads", { limit: 0 })).toMatchObject({ ok: false, status: 400, error: { code: "WHOCALLS_INVALID_INPUT" } })
     expect(await run("comments.reply", { threadId: "missing", body: "Hi" })).toMatchObject({ ok: false, status: 404 })

@@ -311,7 +311,7 @@ describe("Console-owned paths of a member with section limits", () => {
       value: { operations: ["comments.threads", "comments.get"], reference: [{ name: "comments.threads" }, { name: "comments.get" }] },
     })
     await expect(callProjectOperation(reader, blog.id, "comments.threads", {})).resolves.toMatchObject({ ok: true })
-    await expect(callProjectOperation(reader, blog.id, "comments.reply", reply)).resolves.toMatchObject(denied)
+    await expect(callProjectOperation(reader, blog.id, "comments.reply", reply)).resolves.toMatchObject({ ok: false, status: 403, error: { code: "WHOCALLS_READ_ONLY" } })
     await expect(run("access.comments-list", { id: blog.id }, "u-bob")).resolves.toMatchObject({ invites: [] })
 
     const writer = await bobWith(["comments"])

@@ -96,6 +96,7 @@ function createConsoleCli(context: ViteHubCliContext, version: string) {
         body: confirmed && key ? { ...teamInput, [key]: true } : teamInput,
         method: "POST",
       })
+      if (body.ok === true && "value" in body) throw Object.assign(cliErrorDiagnostics.CLI_CONSOLE_OUTDATED({ console: origin, name: operation.name }), { changed: "unknown" })
       if (body.ok === true) return { changed: operation.kind === "read" ? "no" : "yes", durationMs: 0, ...body, ok: true, operation: operation.name, output: body.output }
       throw cliErrorDiagnostics.CLI_CONSOLE_REQUEST_FAILED({
         code: String(status),

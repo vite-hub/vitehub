@@ -146,6 +146,14 @@ describe("vitehub apps", () => {
     expect(result.failure?.fix).toContain("pin")
   })
 
+  it("names an older Console when its answer has no output", async () => {
+    const home = await createProject()
+    const old = (async () => Response.json({ ok: true, value: { apps: [] } })) as unknown as typeof globalThis.fetch
+    const result = await runOperationCommand(["apps", "list", "--json"], home, env(home), { fetch: old })
+    expect(result.exitCode).toBe(1)
+    expect(result.failure?.code).toBe("CLI_CONSOLE_OUTDATED")
+  })
+
   it("passes the Console's refusal on, and asks for a login without a key", async () => {
     const home = await createProject()
     const member = await runOperationCommand(["apps", "link", "https://app.example.com", "--json"], home, env(home), { fetch: fakeConsole({ role: "member" }).fetch })

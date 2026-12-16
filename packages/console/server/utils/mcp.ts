@@ -62,10 +62,10 @@ export async function projectOperation(caller: McpToolCaller | undefined, id: st
   if (!result) throw await consoleToolError(projectNotFound())
   if (result.ok) return result.value ?? null
   const { code, fix, message } = result.error
-  if (member.readOnly && code === "CONSOLE_ACCESS_DENIED" && message.endsWith("this caller may only read.")) {
+  if (member.readOnly && code === "WHOCALLS_READ_ONLY") {
     throw new HTTPError({ message: `${operation} changes data, and you only read the apps of this team. Ask an owner or admin of the team to give you write access.`, status: 403 })
   }
-  if (options.readOnly && code === "CONSOLE_ACCESS_DENIED" && message.endsWith("this caller may only read.")) {
+  if (options.readOnly && code === "WHOCALLS_READ_ONLY") {
     const next = isPromptFreeMcpWrite(operation) ? "Use run_operation." : "Explain the change and use run_destructive_operation with confirm: true after the user agrees."
     throw new HTTPError({ message: `${operation} changes data, and read_operation runs only reads and dry runs. ${next}`, status: 403 })
   }

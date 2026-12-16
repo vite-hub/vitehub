@@ -1,7 +1,7 @@
 import type { ViteHubCliContext } from "./cli.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecordOrFunction as isObject } from "./object.ts"
-import { operationRpcBase, operationRpcPath } from "./operation-rpc-path.ts"
+import { isOutdatedOperationRpc, operationRpcBase, operationRpcPath } from "./operation-rpc-path.ts"
 
 import { hasOperationDefinition, invalidDefinition, isOperation, isSectionId, nameOperationFromPath, operationCallers, operationErrorOf, reservedOperationNamespaces } from "./operation-definition.ts"
 import type { AnyOperation, OperationAccess, OperationActor, OperationApp, OperationKind, OperationUser } from "./operation-definition.ts"
@@ -385,6 +385,7 @@ export function assertOperationConfirmed(call: OperationCallKind, confirmed: boo
 export async function callOperation(target: OperationTarget, name: string, input: unknown): Promise<Result> {
   let origin = "the ViteHub app"
   let answer: Response | undefined
+  let outdated = false
   try {
     const base = new URL(target.url)
     if (!base.pathname.endsWith("/")) base.pathname = `${base.pathname}/`
@@ -410,6 +411,7 @@ export async function callOperation(target: OperationTarget, name: string, input
         if (target.roots?.length) headers.set(operationExpectedRootsHeader, target.roots.map(projectRootHash).join(","))
         init?.signal?.throwIfAborted()
         answer = await (target.fetch ?? fetch)(url, { ...init, headers, redirect: "manual" })
+        outdated = await isOutdatedOperationRpc(answer)
         return answer
       },
     })
@@ -419,8 +421,9 @@ export async function callOperation(target: OperationTarget, name: string, input
       const error = internalErrorDiagnostics.INTERNAL_R0025({ message: `The server at ${origin} runs another project than ${target.roots[0]}.` })
       return failed(name, result.changed, { code: error.code, fix: error.fix, status: 409, why: error.message })
     }
+    if (outdated) return failed(name, "no", { code: "INTERNAL_R0024", fix: "Upgrade vite-hub in the app and deploy it again, or use the CLI version that the app has.", status: 502, why: `${origin} runs an older vite-hub than this command, so it did not run ${name}.` })
     if (result.ok) return result
-    if (result.failure.code === "WHOCALLS_BAD_RESPONSE") {
+    if (!("failure" in result) || result.failure.code === "WHOCALLS_BAD_RESPONSE") {
       const status = answer?.status ?? 502
       if (status === 401 || (status >= 300 && status < 400)) return unreachable(name, `${origin} asked for authentication (HTTP ${status}).`, 401)
       return unreachable(name, `${origin} did not answer as a ViteHub app (HTTP ${status}). ${status === 404 && !target.roots?.length ? "A production build answers ViteHub operations only when `vitehub()` sets `console`. Set it, deploy again, and pass the origin of that app." : "Pass the origin of an app that runs ViteHub."}`, status)

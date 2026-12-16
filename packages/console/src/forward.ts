@@ -1,5 +1,5 @@
 import { signConsoleRequest } from "@vite-hub/internal/console-signature"
-import { operationRpcBase } from "@vite-hub/internal/operation-rpc"
+import { isOutdatedOperationRpc, operationRpcBase } from "@vite-hub/internal/operation-rpc"
 
 import { operationOfPath, operationRefusal } from "./operation-refusal.ts"
 
@@ -47,14 +47,6 @@ function redirectProblem(response: Response, upstream: URL): Response {
   return upstreamProblem(upstream, 502, "CONSOLE_FORWARD_REDIRECT", `${upstream.host} answered with a redirect${target}.`, "Link the project with the URL that serves it, such as the address after the redirect.")
 }
 
-async function refusesSignatureFormat(response: Response): Promise<boolean> {
-  if (response.status !== 401 || !response.headers.get("content-type")?.includes("json")) return false
-  const body: unknown = await response.clone().json().catch(() => undefined)
-  const failure: unknown = body instanceof Object ? Reflect.get(body, "failure") : undefined
-  return failure instanceof Object && Reflect.get(failure, "code") === "CONSOLE_SIGNATURE_INVALID"
-    && Reflect.get(failure, "why") === "The `x-vitehub-signature` header is malformed."
-}
-
 /**
  * Send one Console call to a project. `path` is the app path after the project prefix, with its query, such as
  * `/_vitehub/rpc/kv.get`. Only the operation RPC goes through. The project's answer comes back with its status and body,
@@ -96,8 +88,8 @@ export async function sendProjectRequest(request: Request, target: ForwardTarget
     return upstreamProblem(upstream, 502, "CONSOLE_FORWARD_UNREACHABLE", `The Console could not reach ${upstream.host}.`, undefined, { changed: "unknown" })
   }
   if (response.status >= 300 && response.status < 400 && response.status !== 304) return redirectProblem(response, upstream)
-  if (target.caller.via === "console" && target.caller.sections && await refusesSignatureFormat(response)) {
-    return upstreamProblem(upstream, 502, "CONSOLE_FORWARD_SECTIONS_UNSUPPORTED", `${upstream.host} refused the call: its vite-hub version does not know the section limits of members.`, "Upgrade vite-hub in the app, or remove this member's section limits for the app in Members.")
+  if (operationRpcBase(upstream.pathname) && await isOutdatedOperationRpc(response)) {
+    return upstreamProblem(upstream, 502, "CONSOLE_FORWARD_APP_OUTDATED", `${upstream.host} runs an older vite-hub than this Console, so it did not run the call.`, "Upgrade vite-hub in the app and deploy it again.")
   }
 
   const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
