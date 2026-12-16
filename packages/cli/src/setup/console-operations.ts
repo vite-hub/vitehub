@@ -29,7 +29,7 @@ import type { AnsweringConsole } from "./console-formatters/index.ts"
 
 type ConsoleTarget = { credential: ResolvedCredential, origin: string } | { failure: Failure }
 
-const confirmKeys = new Map(consoleOperations.map(operation => [operation.name as string, consoleOperationConfirmKey(operation)]))
+const confirmKeys = new Map<string, string | undefined>(consoleOperations.map(operation => [operation.name, consoleOperationConfirmKey(operation)]))
 
 function withoutConfirmKey(operation: AnyOperation, key: string): AnyOperation {
   const { jsonSchema, validate, ...standard } = operation.input["~standard"]

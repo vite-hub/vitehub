@@ -28,6 +28,25 @@ function statusAction(status: number, code: string, docs: string | undefined): C
   return docs ? "docs" : "reload"
 }
 
+function requestProblem(error: ConsoleRequestError): ConsoleProblem {
+  if (isConsoleDiagnosticCode(error.code)) {
+    const problem = fromCode(error.code, error.message)
+    return { ...problem, fix: error.fix ?? problem.fix, status: error.status }
+  }
+  if (error.code === "WHOCALLS_UNKNOWN_OPERATION") {
+    const missing = fromCode("CONSOLE_FEATURE_DISABLED")
+    return { action: "docs", code: error.code, docs: error.docs ?? missing.docs, fix: error.fix ?? missing.fix, status: error.status, why: error.message }
+  }
+  return {
+    action: statusAction(error.status, error.code, error.docs),
+    code: error.code,
+    docs: error.docs,
+    fix: error.fix,
+    status: error.status,
+    why: error.message,
+  }
+}
+
 /**
  * Turns a thrown value into the problem that a Console state shows. Returns `undefined` for no error.
  * A Console code uses its catalog action. Another code uses its status: `401` asks to sign in, a transient status
@@ -36,24 +55,7 @@ function statusAction(status: number, code: string, docs: string | undefined): C
  */
 export function consoleProblem(error: unknown, context: { online?: boolean } = {}): ConsoleProblem | undefined {
   if (error === undefined || error === null || error === false) return undefined
-  if (error instanceof ConsoleRequestError) {
-    if (isConsoleDiagnosticCode(error.code)) {
-      const problem = fromCode(error.code, error.message)
-      return { ...problem, fix: error.fix ?? problem.fix, status: error.status }
-    }
-    if (error.code === "WHOCALLS_UNKNOWN_OPERATION") {
-      const missing = fromCode("CONSOLE_FEATURE_DISABLED")
-      return { action: "docs", code: error.code, docs: error.docs ?? missing.docs, fix: error.fix ?? missing.fix, status: error.status, why: error.message }
-    }
-    return {
-      action: statusAction(error.status, error.code, error.docs),
-      code: error.code,
-      docs: error.docs,
-      fix: error.fix,
-      status: error.status,
-      why: error.message,
-    }
-  }
+  if (error instanceof ConsoleRequestError) return requestProblem(error)
   if (error instanceof Error && Reflect.get(error, "code") === "CONSOLE_UNAVAILABLE") return fromCode(context.online === false ? "CONSOLE_OFFLINE" : "CONSOLE_UNAVAILABLE")
   if (error instanceof Error) {
     const code = text(Reflect.get(error, "code"))

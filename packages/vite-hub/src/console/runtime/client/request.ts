@@ -399,7 +399,7 @@ export async function requestConsoleOperation(
     baseUrl: rpcPath,
     fetch: async (url, init) => {
       if (consoleProject() !== project) throw new DOMException("The selected project changed.", "AbortError")
-      const headers: Record<string, string> = { "content-type": "application/json", [consoleRpcHeader]: "1", ...(cached ? { "if-none-match": cached.etag } : {}) }
+      const headers = { "content-type": "application/json", [consoleRpcHeader]: "1", ...(cached ? { "if-none-match": cached.etag } : {}) }
       let response: Response
       try {
         const request = { ...init, cache: "no-store", headers, ...(options.keepalive ? { keepalive: true } : {}) } as const

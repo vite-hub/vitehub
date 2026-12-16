@@ -44,13 +44,11 @@ function invalidInput(operation: AnyOperation, issues: ReadonlyArray<{ message: 
 
 export function operationRegistry<App>(operations: readonly AnyOperation[], version: string, send: (call: OperationCall<App>) => Promise<Result>): Registry<App> {
   const byName = new Map(operations.map(operation => [operation.name, operation]))
-  const served = operations.filter(operation => operation.exclude?.cli === undefined)
-  return {
-    // SAFETY: The CLI reads only the definition of each operation; `call` below gives it to `send`, which runs no handler.
-    operations: operations as unknown as Registry<App>["operations"],
+  const registry = {
+    operations,
     options: { callers: ["cli"], name: "vitehub", version },
-    get: name => byName.get(name) as Registry<App>["operations"][number] | undefined,
-    list: async () => served as unknown as Registry<App>["operations"][number][],
+    get: (name: string) => byName.get(name),
+    list: async () => operations.filter(operation => operation.exclude?.cli === undefined),
     denied: async () => [],
     async call(name: string, input: Record<string, unknown>, ctx: Parameters<Registry<App>["list"]>[0]): Promise<Result> {
       const operation = byName.get(name)
@@ -69,7 +67,9 @@ export function operationRegistry<App>(operations: readonly AnyOperation[], vers
         ...(deadline === undefined ? {} : { signal: AbortSignal.timeout(deadline) }),
       })
     },
-  } as Registry<App>
+  }
+  // SAFETY: The CLI reads only the definition of each operation. `call` gives it to `send`, which runs no handler.
+  return registry as Registry<App>
 }
 
 export function operationIo({ env, stderr, stdout }: Pick<ViteHubCliContext, "env" | "stderr" | "stdout">): NonNullable<CliOptions<unknown>["io"]> {

@@ -1,3 +1,5 @@
+import { isRecord } from "@vite-hub/internal/object"
+
 import type { ViteHubCliConsoleRoute, ViteHubCliContext } from "@vite-hub/internal/cli"
 
 /** The Console route for a call on `url` after `vitehub login`, or nothing when the CLI calls the app directly. Never throws. */
@@ -19,8 +21,8 @@ export async function throughConsole(url: string, context: Pick<ViteHubCliContex
     if (body.cliForwarding !== true) return
     const projects: unknown[] = body.projects
     for (const project of projects) {
-      if (project === null || typeof project !== "object") continue
-      const { id, publicKey, url: linked } = project as Record<string, unknown>
+      if (!isRecord(project)) continue
+      const { id, publicKey, url: linked } = project
       if (typeof id === "string" && id && typeof publicKey === "string" && publicKey && typeof linked === "string" && sameApp(linked, url)) {
         const team = context.env[consoleTeamVariable]?.trim()
         return { authorization: `Bearer ${credential.token}`, target: `${credential.origin}/p/${encodeURIComponent(id)}`, ...(team ? { team } : {}) }
