@@ -48,7 +48,7 @@ afterEach(() => {
 
 describe("requestConsoleUsage()", () => {
   const query = { agent: "bot", window: "24h" }
-  const missing = { code: "CONSOLE_NOT_FOUND", message: "Unknown Console operation.", ok: false, status: 404 }
+  const missing = { code: "WHOCALLS_UNKNOWN_OPERATION", message: "Unknown Console operation.", ok: false, status: 404 }
 
   it("asks invocations.usage and does not call usage.get when the app answers", async () => {
     mocks.call.mockResolvedValue({ ok: true, value: { totals: { invocations: 2 } } })

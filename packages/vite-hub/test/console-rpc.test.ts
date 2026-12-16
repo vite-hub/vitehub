@@ -86,9 +86,9 @@ describe("Console RPC", () => {
       [call("sections.list", JSON.stringify({ limit: 10 })), 400],
       [call("sections.list", JSON.stringify({ method: "DELETE" })), 400],
     ]
-    for (const [pending, status] of cases) {
+    for (const [index, [pending, status]] of cases.entries()) {
       const response = await pending
-      expect(response.status).toBe(status)
+      expect(response.status, `case ${index}`).toBe(status)
       expect(response.headers.get("cache-control")).toBe("no-store")
       await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ ok: false, status })
     }

@@ -356,7 +356,7 @@ describe("Console media library", () => {
   it("rejects cross-site and oversized uploads, and unknown actions", async () => {
     await expect(upload({ file: file("a.txt", "a") }, { origin: "https://evil.example" })).resolves.toMatchObject({ status: 403 })
     const huge = new Request("http://localhost/_vitehub/rpc/media.upload", { body: JSON.stringify({ files: [{ data: "A".repeat(45 * 1024 * 1024) }] }), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
-    await expect(respond(huge)).resolves.toMatchObject({ body: { code: "CONSOLE_REQUEST_INVALID" }, status: 413 })
+    await expect(respond(huge)).resolves.toMatchObject({ body: { code: "WHOCALLS_BODY_TOO_LARGE" }, status: 413 })
     const malformed = new Request("http://localhost/_vitehub/rpc/media.upload", {
       body: JSON.stringify({ files: [{ data: "not base64", filename: "a.txt" }], section: "content" }),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },

@@ -1,5 +1,5 @@
 import { failureStatus, operationRpcBase, type Result } from "@vite-hub/internal/operations"
-import { operationRpcRequest as readRequest, operationRpcResponse as resultResponse, operationRpcResult as testResultBody, type OperationRpcTestResult } from "../../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponse as resultResponse } from "../../../internal/test-utils/operation-rpc.ts"
 
 export type OperationTestAnswer =
   | { ok: true, value: unknown }
@@ -9,30 +9,41 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined
 }
 
-function absolute(url: string | URL | Request): URL | Request {
-  return typeof url === "string" ? new URL(url, "http://localhost") : url
+/** The whocalls routes of the account Console server, which serve `POST <base>/<operation>` outside the app RPC. */
+const consoleServerRpcBases = ["/api/mcp-client"]
+
+function rpcBase(pathname: string): string | undefined {
+  return operationRpcBase(pathname) ?? consoleServerRpcBases.find(base => pathname.startsWith(`${base}/`) && !pathname.slice(base.length + 1).includes("/"))
 }
 
-export function operationRpcRequest(url: string | URL | Request, body: unknown): ReturnType<typeof readRequest> {
-  return readRequest(absolute(url), body)
+function operationOf(url: string | URL | Request): string {
+  const { pathname } = new URL(url instanceof Request ? url.url : url, "http://localhost")
+  const base = rpcBase(pathname)
+  if (!base) throw new TypeError(`Not an operation RPC URL: ${String(url)}`)
+  return pathname.slice(base.length + 1)
+}
+
+export function operationRpcRequest(url: string | URL | Request, body: unknown): { input: unknown, operation: string } {
+  return { input: typeof body === "string" && body !== "" ? JSON.parse(body) : {}, operation: operationOf(url) }
 }
 
 export function operationRpcUrl(rpc: string | URL, operation: string): string {
   return `${String(rpc).replace(/\/$/, "")}/${operation}`
 }
 
-function testResult(answer: OperationTestAnswer): OperationRpcTestResult {
-  if (answer.ok) return { ok: true, output: answer.value }
+function testResult(url: string | URL | Request, answer: OperationTestAnswer): Result {
+  const operation = operationOf(url)
+  if (answer.ok) return { changed: "no", durationMs: 0, ok: true, operation, output: answer.value }
   const { ok: _ok, message, ...failure } = answer
-  return { ok: false, failure: { ...failure, why: message } }
+  return { changed: "unknown", durationMs: 0, failure: { ...failure, why: message }, ok: false, operation }
 }
 
 export function operationRpcResponse(url: string | URL | Request, answer: OperationTestAnswer, init: ResponseInit = {}): Response {
-  return resultResponse(absolute(url), testResult(answer), init)
+  return resultResponse(url, testResult(url, answer), init)
 }
 
-export function operationRpcReply(url: string | URL | Request, answer: OperationTestAnswer): ReturnType<typeof testResultBody> {
-  return testResultBody(absolute(url), testResult(answer))
+export function operationRpcReply(url: string | URL | Request, answer: OperationTestAnswer): Result {
+  return testResult(url, answer)
 }
 
 export function operationRpcResult(body: unknown, status?: number): ReturnType<typeof JSON.parse> {
@@ -62,7 +73,7 @@ function isTestAnswer(value: unknown): value is OperationTestAnswer {
 
 function rpcUrl(input: unknown): string | undefined {
   const url = input instanceof Request ? input.url : input instanceof URL || typeof input === "string" ? String(input) : undefined
-  return url !== undefined && operationRpcBase(new URL(url, "http://localhost").pathname) ? url : undefined
+  return url !== undefined && rpcBase(new URL(url, "http://localhost").pathname) ? url : undefined
 }
 
 export function operationRpcFetch<Input, Init extends RequestInit | undefined>(fetch: (input: Input, init: Init) => Promise<Response>): (input: Input, init: Init) => Promise<Response> {

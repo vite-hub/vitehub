@@ -154,7 +154,7 @@ describe("Console RPC ETag and compression", () => {
       buffer.append(logEntry(`cf-${index}`, { detail: "cloudflare worker payload text repeated" }))
     }
     installLogSource("/cf-compress-test", buffer.source)
-    const app = new H3().use("/_vitehub/rpc", (event) => {
+    const app = new H3().use("/_vitehub/rpc/**", (event) => {
       Object.assign(event.context, { cloudflare: { env: {} } })
       installStandardContext(event)
       event.res.headers.set("x-route-rule", "applied")

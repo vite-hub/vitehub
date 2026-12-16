@@ -96,14 +96,14 @@ describe("operations that run app code", () => {
 
     installConsoleOperations([{ operations: [greet, start], plugin: "fixture-plugin" }], { invoke: true })
     expect(consoleOperationRegistry().get("fixture.start")).toBeDefined()
-    await expect(operationRpcResponseResult(await call("fixture.start"))).resolves.toEqual({ ok: true, output: { started: true } })
+    await expect(operationRpcResponseResult(await call("fixture.start"))).resolves.toEqual({ ok: true, value: { started: true } })
   })
 
   it("names an operation without a name from the path of its file", async () => {
     const hello = defineOperation({ description: "Say hello.", input: v.strictObject({}), kind: "read", mcp: { catalog: true }, run: () => "hello" })
     installConsoleOperations([{ operations: hello, path: "fixture/hello", plugin: "app" }])
     expect(consoleOperationRegistry().get("fixture.hello")).toMatchObject({ section: "fixture" })
-    await expect(operationRpcResponseResult(await call("fixture.hello"))).resolves.toEqual({ ok: true, output: "hello" })
+    await expect(operationRpcResponseResult(await call("fixture.hello"))).resolves.toEqual({ ok: true, value: "hello" })
   })
 
   it("hands them the request event, the Request with its Standard Context, for app hooks that read its session", async () => {
@@ -199,16 +199,16 @@ describe("contributed operations over the Console RPC", () => {
         authorization: "Bearer login-key", confirmed, env: {}, url: "http://localhost:3001/p/app",
         fetch: async (input, init) => {
           const request = new Request(input, init)
-          return forwardProjectRequest(request, { caller: consoleForwardCaller(request, caller, "app"), key: signer.key, url: "http://vitehub.local" }, "/_vitehub/rpc", async (url, upstreamInit) => {
+          return forwardProjectRequest(request, { caller: consoleForwardCaller(request, caller, "app"), key: signer.key, url: "http://vitehub.local" }, `/_vitehub/rpc/${operation.name}`, async (url, upstreamInit) => {
             const upstream = new Request(url, upstreamInit)
             expect(upstream.headers.has("authorization")).toBe(false)
             return handleConsoleRpcRequest(upstream, { remoteAddress: "127.0.0.1" })
           })
         },
       }, operation.name, {})
-      await expect(proxy(false)).resolves.toMatchObject({ ok: false, status: 409, code: "INTERNAL_R0026" })
+      expect(operationResultOf(await proxy(false))).toMatchObject({ ok: false, status: 409, code: "INTERNAL_R0026" })
       expect(run).not.toHaveBeenCalled()
-      await expect(proxy(true)).resolves.toEqual({ ok: true, value: { caller: "http", dryRun: false, user: "ada" } })
+      expect(operationResultOf(await proxy(true))).toEqual({ ok: true, value: { caller: "http", dryRun: false, user: "ada" } })
       expect(run).toHaveBeenCalledOnce()
       expect(authorize).toHaveBeenLastCalledWith(expect.objectContaining({ via: "console", surface: "cli", user: { id: "ada" }, team: { id: "team", role: "member" } }))
     }
@@ -246,7 +246,7 @@ describe("contributed operations over the Console RPC", () => {
       url: "http://localhost:5173", env: {}, roots: ["/work/expected"],
       fetch: async (input, init) => handleConsoleRpcRequest(new Request(input, init)),
     }, "fixture.fail", {})
-    expect(result).toMatchObject({ ok: false, code: "INTERNAL_R0025", status: 409 })
+    expect(operationResultOf(result)).toMatchObject({ ok: false, code: "INTERNAL_R0025", status: 409 })
     expect(mutate).not.toHaveBeenCalled()
     expect(await callOperation({ url: "http://localhost:5173", env: {}, roots: ["/work/other"], fetch: async (input, init) => handleConsoleRpcRequest(new Request(input, init)) }, "fixture.fail", {})).toMatchObject({ ok: true, output: "changed" })
     expect(mutate).toHaveBeenCalledOnce()
@@ -285,9 +285,9 @@ describe("contributed operations over the Console RPC", () => {
     const root = defineOperation({ description: "Read the project root.", input: v.object({}), kind: "read", mcp: { catalog: true }, name: "fixture.root", section: false, user: false, run: (_input, { app }) => ({ projectRoot: app.projectRoot ?? null }) })
     installConsoleOperations([{ operations: [root] }])
     installConsoleDevelopment("/work/app", true)
-    await expect(operationRpcResponseResult(await call("fixture.root", {}, {}, "http://localhost:5173/_vitehub/rpc"))).resolves.toEqual({ ok: true, output: { projectRoot: "/work/app" } })
+    await expect(operationRpcResponseResult(await call("fixture.root", {}, {}, "http://localhost:5173/_vitehub/rpc"))).resolves.toEqual({ ok: true, value: { projectRoot: "/work/app" } })
     installConsoleDevelopment("/work/app", false)
-    await expect(operationRpcResponseResult(await call("fixture.root"))).resolves.toEqual({ ok: true, output: { projectRoot: null } })
+    await expect(operationRpcResponseResult(await call("fixture.root"))).resolves.toEqual({ ok: true, value: { projectRoot: null } })
   })
 
   it("runs a CLI call over HTTP as the http caller", async () => {
