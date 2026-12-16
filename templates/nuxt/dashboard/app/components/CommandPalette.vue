@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { BookOpenIcon, InboxIcon, KeyRoundIcon, MoonIcon, NotebookPenIcon, PenLineIcon, SettingsIcon, SparklesIcon, SunIcon, UsersIcon } from "@lucide/vue"
+import { useShortcut } from "@ui-sdk/vue/shortcuts"
 import { t } from "vite-hub/i18n"
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandItemText, CommandList } from "@/components/ui/command"
 
 const open = useState("palette-open", () => false)
 const assistant = useState("assistant-open", () => false)
 const theme = useTheme()
+const list = useTemplateRef("list")
+
+useShortcut("mod+k", () => { open.value = true })
+useShortcut(() => list.value ? "mod+k" : null, () => { open.value = false }, () => ({ layer: list.value?.$el }))
 
 const pages = computed(() => [
   { value: "/dashboard", title: t`Inbox`, icon: InboxIcon, keywords: ["feedback", "messages"] },
@@ -27,7 +32,7 @@ async function run(value: string) {
 <template>
   <CommandDialog v-model:open="open" :title="t`Command palette`" :description="t`Go to a page or run an action.`" @action="run">
     <CommandInput :placeholder="t`Type a command or search`" />
-    <CommandList>
+    <CommandList ref="list">
       <CommandEmpty>{{ t`No results.` }}</CommandEmpty>
       <CommandGroup :heading="t`Pages`">
         <CommandItem v-for="page in pages" :key="page.value" :value="page.value" :keywords="page.keywords">
