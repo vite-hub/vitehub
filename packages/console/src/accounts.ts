@@ -72,6 +72,20 @@ function emptyPersonalTeam(teams: { id: string, emptyPersonal: boolean }[]) {
   return teams.length === 2 ? teams.find(team => team.emptyPersonal)?.id : undefined
 }
 
+export function defaultTeamInvitation(db: ConsoleDatabase, teamId: string, user: { email?: unknown, emailVerified?: unknown }) {
+  const email = String(user.email ?? "").toLowerCase()
+  if (!email || user.emailVerified !== true || isPasskeyEmail(email) || isGitHubInvitationEmail(email)) return []
+  return db.select({ id: invitation.id, teamName: organization.name }).from(invitation)
+    .innerJoin(organization, eq(organization.id, invitation.organizationId))
+    .where(and(
+      eq(invitation.organizationId, teamId),
+      sql`lower(${invitation.email}) = ${email}`,
+      eq(invitation.status, "pending"),
+      gt(invitation.expiresAt, new Date()),
+    ))
+    .orderBy(asc(invitation.createdAt), asc(invitation.id)).limit(1)
+}
+
 /**
  * The account of a signed-in person: their teams, their roles in the session's team, and its projects. The caller
  * checked the session once and passes its user. The reads run in parallel.
@@ -101,17 +115,7 @@ export async function readConsoleAccount(
       .where(eq(member.userId, user.id))
       .orderBy(asc(member.createdAt), asc(organization.id)),
     sessionTeam ? listConsoleProjects(db, sessionTeam) : [],
-    preferred && preferred !== sessionTeam && user.emailVerified === true && !isPasskeyEmail(email) && !isGitHubInvitationEmail(email)
-      ? db.select({ id: invitation.id, teamName: organization.name }).from(invitation)
-        .innerJoin(organization, eq(organization.id, invitation.organizationId))
-        .where(and(
-          eq(invitation.organizationId, preferred),
-          sql`lower(${invitation.email}) = ${email.toLowerCase()}`,
-          eq(invitation.status, "pending"),
-          gt(invitation.expiresAt, new Date()),
-        ))
-        .orderBy(asc(invitation.createdAt), asc(invitation.id)).limit(1)
-      : [],
+    preferred && preferred !== sessionTeam ? defaultTeamInvitation(db, preferred, user) : [],
   ])
   const active = memberships.find(team => team.id === sessionTeam)
   const personal = emptyPersonalTeam(memberships)
@@ -146,7 +150,7 @@ export function personalTeam(userId: string): { name: string, slug: string } {
   return { name: "Personal", slug: `${personalTeamSlugPrefix}${userId.toLowerCase()}` }
 }
 
-function defaultTeamId() {
+export function defaultTeamId() {
   return readConsoleRuntimeEnv("VITEHUB_CONSOLE_DEFAULT_TEAM")?.trim()
 }
 

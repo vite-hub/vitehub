@@ -419,14 +419,50 @@ export function createGitHubPullRequestOperations(
     return { provider, run: { ref, raw: run.raw } }
   }
 
+  const jobLogCache = new Map<string, { log: Promise<string>, size: number }>()
+  let jobLogCacheBytes = 0
+
+  /** The compacted log of one failed job, fetched once while it stays in the bounded cache. */
+  function jobLog(provider: GitHubProvider, job: { ref: CiRunRef, name: string }): Promise<string> {
+    const key = String(job.ref.id)
+    const cached = jobLogCache.get(key)
+    if (cached) return cached.log
+    const entry: { log: Promise<string>, size: number } = { size: 0, log: Promise.resolve("") }
+    entry.log = (async () => {
+      const text = `## ${job.name}\n${compactCiLog(await new Response(await provider.ci.log(job.ref, { signal })).text())}`
+      if (jobLogCache.get(key) !== entry) return text
+      entry.size = text.length * 2
+      jobLogCacheBytes += entry.size
+      while (jobLogCache.size > 1 && (jobLogCache.size > 16 || jobLogCacheBytes > 8_000_000)) {
+        const [oldest, evicted] = jobLogCache.entries().next().value!
+        jobLogCache.delete(oldest)
+        jobLogCacheBytes -= evicted.size
+      }
+      return text
+    })()
+    entry.log.catch(() => {
+      if (jobLogCache.get(key) !== entry) return
+      jobLogCache.delete(key)
+      jobLogCacheBytes -= entry.size
+    })
+    jobLogCache.set(key, entry)
+    return entry.log
+  }
+
   /** The compacted logs of the failed jobs of one run, each under a `## <job>` heading. */
   async function failedJobLogs(provider: GitHubProvider, run: { ref: CiRunRef }): Promise<string> {
-    const logs: string[] = []
+    const failed: { ref: CiRunRef, name: string }[] = []
     for await (const job of provider.ci.jobs(run.ref, { signal })) {
-      if (job.state !== "failure") continue
-      const log = await new Response(await provider.ci.log(job.ref, { signal })).text()
-      logs.push(`## ${job.name}\n${compactCiLog(log)}`)
+      if (job.state === "failure") failed.push(job)
     }
+    const logs = Array.from<string>({ length: failed.length })
+    let next = 0
+    await Promise.all(Array.from({ length: Math.min(3, failed.length) }, async () => {
+      while (next < failed.length) {
+        const index = next++
+        logs[index] = await jobLog(provider, failed[index]!)
+      }
+    }))
     return logs.join("\n")
   }
 
