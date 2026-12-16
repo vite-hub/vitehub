@@ -12,7 +12,7 @@ import { resolveGeneratedConsoleApp } from "../src/console/vite.ts"
 import { freePort, startBuiltServer } from "./content-preview-fixture.ts"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { createProject, path, runCli } from "./support/content-cms.ts"
-import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const _standardContext: NonNullable<Parameters<typeof createFormsHandler>[0]["context"]> = getStandardContext
 

@@ -3,7 +3,7 @@ import { mount } from "@vue/test-utils"
 import { afterEach, expect, it, vi } from "vitest"
 import { createMemoryHistory, createRouter } from "vue-router"
 
-import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcRequest, operationRpcResponse } from "./support/operation-rpc.ts"
 import { setConsoleProject } from "../src/console/runtime/client/project.ts"
 import { parseConsoleNavigation, seedConsoleNavigation } from "../src/console/runtime/client/sections.ts"
 import AppPage from "../src/console/runtime/components/console-app-page.vue"
@@ -87,12 +87,12 @@ it("loads an async page without a list and binds reads and writes to the origina
   vi.spyOn(URL, "createObjectURL").mockReturnValue("data:text/javascript," + encodeURIComponent(code))
   const requests: unknown[] = []
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-    const request = operationRpcRequest(init.body)
+    const request = operationRpcRequest(_url, init.body)
     requests.push(request)
     const value = request.operation === "sections.viewer"
       ? { entry: "orders", section: "shop", code, css: "" }
       : { id: "tea", label: "Pack tea" }
-    return operationRpcResponse(init.body, { ok: true, value })
+    return operationRpcResponse(_url, { ok: true, value })
   })
   const capture = vi.fn<(call: (name: string) => Promise<unknown>) => void>()
   const wrapper = mount(AppPage, { props, global: { provide: { capture }, stubs } })

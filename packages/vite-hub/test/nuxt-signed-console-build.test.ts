@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest"
 import viteHubNuxt from "vite-hub/nuxt"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { buildNitro, createNuxt, nuxtFixture } from "./support/nuxt-nitro-build.ts"
-import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const ci = await consoleTestKey("CI")
 const publicUrl = "http://app.example.com"

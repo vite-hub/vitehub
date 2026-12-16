@@ -8,7 +8,7 @@ import { installConsoleOperations } from "../src/console/runtime/server/operatio
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
-import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 import type { ConsoleCaller, ConsoleSigningKey } from "@vite-hub/internal/console-signature"
 import type { ConsoleAuthorize } from "../src/console/auth.ts"

@@ -7,7 +7,7 @@ import { consoleProject, setConsoleProject } from "../src/console/runtime/client
 import { ConsoleRequestError, requestConsoleOperation } from "../src/console/runtime/client/request.ts"
 import { installConsoleDefinitions } from "../src/console/runtime/server/definitions.ts"
 import { describeViteHubConsoleSection, readViteHubConsoleSection } from "@vite-hub/internal/console"
-import { operationRpcFetch, operationRpcRequest } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcFetch, operationRpcRequest } from "./support/operation-rpc.ts"
 
 import type { ViteHubConsoleOperationSection } from "@vite-hub/internal/console"
 
@@ -89,7 +89,7 @@ describe("operation view", () => {
     const older = { id: "older", updatedAt: 0 }
     const requests: unknown[] = []
     vi.stubGlobal("fetch", operationRpcFetch(async (_url: string, init: RequestInit) => {
-      requests.push(operationRpcRequest(init.body).input)
+      requests.push(operationRpcRequest(_url, init.body).input)
       return Response.json({ ok: true, value: requests.length === 1 ? first : [older] })
     }))
     expect(await loadOperationItems(section.view, { mine: true }, new AbortController().signal)).toEqual([...first, older])
@@ -155,7 +155,7 @@ describe("operation view", () => {
     const calls: Array<{ input: unknown, operation: string }> = []
     vi.stubGlobal("fetch", operationRpcFetch(async (url: string, init?: RequestInit) => {
       expect(url).toBe("/portal/_vitehub/rpc")
-      const body = operationRpcRequest(init?.body)
+      const body = operationRpcRequest(url, init?.body)
       calls.push(body)
       if (body.operation === "comments.session") return Response.json({ ok: true, value: { canRead: true, canWrite: false, capabilities: { reply: false, resolve: true, deleteThread: false, edit: ["m1"], delete: ["m2"] }, user: { id: "u1", name: "Ann" } } })
       if (body.operation === "comments.reply") return Response.json({ code: "COMMENTS_R0009", message: "You may not write here.", ok: false, status: 403 }, { status: 403 })
@@ -193,12 +193,12 @@ describe("operation view", () => {
     const calls: Array<{ body: string, url: string }> = []
     vi.stubGlobal("fetch", operationRpcFetch(async (url: string, init?: RequestInit) => {
       calls.push({ body: String(init?.body), url })
-      return Reflect.get(Object(operationRpcRequest(init?.body).input), "fail")
+      return Reflect.get(Object(operationRpcRequest(url, init?.body).input), "fail")
         ? Response.json({ code: "COMMENTS_R0006", fix: "Add authorize.", message: "No policy.", ok: false, status: 403 }, { status: 403 })
         : Response.json({ ok: true, value: [{ id: "a" }] })
     }))
     expect(await requestConsoleOperation("fixtures.list", { mine: true })).toEqual([{ id: "a" }])
-    expect({ ...calls[0], body: operationRpcRequest(calls[0]!.body) }).toEqual({ body: { input: { mine: true }, operation: "fixtures.list" }, url: "/portal/_vitehub/rpc" })
+    expect({ ...calls[0], body: operationRpcRequest(calls[0]!.url, calls[0]!.body) }).toEqual({ body: { input: { mine: true }, operation: "fixtures.list" }, url: "/portal/_vitehub/rpc/fixtures.list" })
     const failure = await requestConsoleOperation("fixtures.list", { fail: true }).catch(error => error)
     expect(failure).toBeInstanceOf(ConsoleRequestError)
     expect(failure).toMatchObject({ code: "COMMENTS_R0006", fix: "Add authorize.", status: 403 })

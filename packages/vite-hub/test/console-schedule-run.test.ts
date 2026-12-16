@@ -26,7 +26,7 @@ import { installConsoleSections } from "../src/console/runtime/server/sections.t
 import { consoleAccess } from "./support/console-access.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { generatedModules } from "../src/internal/generated-modules.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const schedules = async () => listConsoleDefinitions({ section: "schedules" }, await consoleAccess())
 
@@ -64,8 +64,8 @@ function installSchedules(handler: (context: { scheduledAt: Date }) => unknown =
 }
 
 async function call(operation: string, input: Record<string, unknown>): Promise<unknown> {
-  const response = await handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
-    body: operationRpcBody(operation, input),
+  const response = await handleConsoleRpcRequest(new Request(`http://vitehub.local/_vitehub/rpc/${operation}`, {
+    body: JSON.stringify(input),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
     method: "POST",
   }))

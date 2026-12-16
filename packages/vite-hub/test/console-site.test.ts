@@ -22,7 +22,7 @@ import { readConsoleSiteVisitor, siteCookieNames, siteSessionLifetime } from "..
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { siteActionBrowser } from "./support/site-token.ts"
-import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 import type { SiteTokenClaims } from "@vite-hub/internal/site-token"
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"

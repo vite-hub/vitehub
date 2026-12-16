@@ -2,7 +2,7 @@ import { once } from "node:events"
 import { createServer, request as httpRequest } from "node:http"
 
 import { consoleCallerHeader, consoleSignatureHeader } from "@vite-hub/internal/console-signature"
-import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation-rpc"
+import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { callOperation, defineOperation, installedOperationSectionResolver } from "@vite-hub/internal/operations"
 import { defineHandler, H3, toNodeHandler } from "h3"
 import * as v from "valibot"
@@ -19,7 +19,7 @@ import { installConsoleOperations } from "../src/console/runtime/server/operatio
 import consoleRpcHandler from "../src/console/runtime/server/rpc.ts"
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult, type OperationTestAnswer } from "./support/operation-rpc.ts"
 
 import type { ConsoleCaller } from "@vite-hub/internal/console-signature"
 import type { ConsoleAuthorize, ConsoleAuthorizeContext } from "../src/console/auth-types.ts"
@@ -141,7 +141,7 @@ describe("signed Console requests", () => {
         expect(response.status, await response.clone().text()).toBe(200)
 
         stubKeys(link.env)
-        const page = new Request(`${publicUrl}/p/self/_vitehub/rpc`, { body: operationRpcBody("test.whoami", {}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
+        const page = new Request(`${publicUrl}/p/self/_vitehub/rpc/test.whoami`, { body: JSON.stringify({}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
         const selfLink = await forwardProjectRequest(page, { caller: person, key: link.key, url: publicUrl }, "/_vitehub/rpc", (url, init) => sendToNode(new Request(url, init), "127.0.0.1"))
         expect(selfLink.status, await selfLink.clone().text()).toBe(200)
         await expect(operationRpcResponseResult(selfLink)).resolves.toMatchObject({ ok: true, value: { caller: "ui", user: { email: "ada@example.com" } } })
@@ -170,8 +170,8 @@ describe("signed Console requests", () => {
 
   const now = Date.now()
   it.each([
-    ["an unsigned request", "CONSOLE_SIGNATURE_MISSING", async () => new Request(`${app}/_vitehub/rpc`, { body: operationRpcBody("sections.list", {}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })],
-    ["a bearer token and a cookie", "CONSOLE_SIGNATURE_MISSING", async () => new Request(`${app}/_vitehub/rpc`, { body: operationRpcBody("sections.list", {}), headers: { authorization: "Bearer test-console-token-0123456789abcdef", "content-type": "application/json", cookie: "better-auth.session_token=abc", [consoleRpcHeader]: "1" }, method: "POST" })],
+    ["an unsigned request", "CONSOLE_SIGNATURE_MISSING", async () => new Request(`${app}/_vitehub/rpc/sections.list`, { body: JSON.stringify({}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })],
+    ["a bearer token and a cookie", "CONSOLE_SIGNATURE_MISSING", async () => new Request(`${app}/_vitehub/rpc/sections.list`, { body: JSON.stringify({}), headers: { authorization: "Bearer test-console-token-0123456789abcdef", "content-type": "application/json", cookie: "better-auth.session_token=abc", [consoleRpcHeader]: "1" }, method: "POST" })],
     ["a signature from 6 minutes ago", "CONSOLE_SIGNATURE_STALE", () => signedRpcRequest({ key: ci.key, now: now - 6 * 60_000 })],
     ["a signature 6 minutes in the future", "CONSOLE_SIGNATURE_STALE", () => signedRpcRequest({ key: ci.key, now: now + 6 * 60_000 })],
     ["a signature for another origin", "CONSOLE_SIGNATURE_ORIGIN", async () => {
@@ -180,7 +180,7 @@ describe("signed Console requests", () => {
     }],
     ["a changed body", "CONSOLE_SIGNATURE_BODY", async () => {
       const signed = await signedRpcRequest({ input: {}, key: ci.key, operation: "sections.list" })
-      return new Request(signed.url, { body: operationRpcBody("test.whoami", {}), headers: signed.headers, method: "POST" })
+      return new Request(`${signed.url}/test.whoami`, { body: JSON.stringify({}), headers: signed.headers, method: "POST" })
     }],
     ["a key name that the app does not know", "CONSOLE_KEY_UNKNOWN", () => signedRpcRequest({ key: { ...ci.key, name: "OTHER" } })],
     ["a signature from another key", "CONSOLE_SIGNATURE_INVALID", () => signedRpcRequest({ key: { ...link.key, name: "CI" } })],
@@ -293,8 +293,8 @@ describe("signed callers", () => {
       user: consoleCallerUser({ email: "ada@example.com", id: "user-1", name: "a".repeat(length) }),
       roles: ["owner"], teamId: "team-1",
     })
-    const page = new Request("https://console.vitehub.dev/p/1/_vitehub/rpc", {
-      body: operationRpcBody("test.whoami", {}),
+    const page = new Request("https://console.vitehub.dev/p/1/_vitehub/rpc/test.whoami", {
+      body: JSON.stringify({}),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST",
     })
     const response = await forwardProjectRequest(page, { caller, key: link.key, url: app }, "/_vitehub/rpc", (url, init) => send(new Request(url, init)))
@@ -309,8 +309,8 @@ describe("signed callers", () => {
       seen.push(context)
       return true
     })
-    const page = new Request("https://console.vitehub.dev/p/1/_vitehub/rpc", {
-      body: operationRpcBody("test.whoami", {}),
+    const page = new Request("https://console.vitehub.dev/p/1/_vitehub/rpc/test.whoami", {
+      body: JSON.stringify({}),
       headers: { "content-type": "application/json", cookie: "console=1", [consoleRpcHeader]: "1" },
       method: "POST",
     })
@@ -323,7 +323,7 @@ describe("signed callers", () => {
   it("the Console forwarder keeps a mount prefix in the signed path", async () => {
     stubKeys(link.env)
     install()
-    const page = new Request("https://console.vitehub.dev/p/1/_vitehub/rpc", { body: operationRpcBody("sections.list", {}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
+    const page = new Request("https://console.vitehub.dev/p/1/_vitehub/rpc/sections.list", { body: JSON.stringify({}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
     const response = await forwardProjectRequest(page, { caller: person, key: link.key, url: `${app}/portal` }, "/_vitehub/rpc", (url, init) => send(new Request(url, init)))
     expect(response.status, await response.clone().text()).toBe(200)
   })
@@ -353,11 +353,12 @@ describe("calls of the ViteHub MCP in the Console", () => {
   const mcpCaller = (confirmed = false): ConsoleCaller => ({ ...person, surface: "mcp", ...(confirmed ? { confirmed: true } : {}) })
 
   async function callAsMcp(name: string, input: unknown, caller: ConsoleCaller = mcpCaller()) {
-    return callOperationRpc(name, input, async (body) => {
-      const call = new Request("https://console.invalid/", { body, headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
-      const response = await forwardProjectRequest(call, { caller, key: link.key, url: app }, operationRpcPath, (url, init) => send(new Request(url, init)))
-      return { body: await response.json().catch(() => undefined), response }
-    })
+    const call = new Request("https://console.invalid/", { body: JSON.stringify(input ?? {}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
+    const response = await forwardProjectRequest(call, { caller, key: link.key, url: app }, `${operationRpcPath}/${name}`, (url, init) => send(new Request(url, init)))
+    const result: OperationTestAnswer = await operationRpcResponseResult(response)
+    if (result.ok) return result
+    const { ok, ...error } = result
+    return { error, ok }
   }
 
   it("recovers only the signed actor's pending Connection link without write confirmation", async () => {
@@ -453,7 +454,7 @@ describe("calls of the ViteHub MCP in the Console", () => {
     const response = await send(new Request(signed.url, { body: await signed.text(), headers, method: "POST" }))
     expect(response.status).toBe(409)
     headers.set(consoleCallerHeader, Buffer.from(JSON.stringify(mcpCaller(true))).toString("base64url"))
-    const forged = await send(new Request(signed.url, { body: operationRpcBody("test.drop", { key: "a" }), headers, method: "POST" }))
+    const forged = await send(new Request(`${signed.url}/test.drop`, { body: JSON.stringify({ key: "a" }), headers, method: "POST" }))
     expect(forged.status).toBe(401)
   })
 

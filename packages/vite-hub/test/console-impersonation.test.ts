@@ -13,7 +13,7 @@ import { installViteHubConsoleOperations } from "./support/console-operations.ts
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { cookieJar, siteActionBrowser } from "./support/site-token.ts"
-import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 import type { AuthConsoleHostOptions } from "../../auth/src/console-types.ts"
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"

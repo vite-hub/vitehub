@@ -12,7 +12,7 @@ import {
   isConsoleDiagnosticCode,
   type ConsoleDiagnosticCode,
 } from "../src/console/runtime/diagnostics.ts"
-import { operationRpcFetch } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcFetch } from "./support/operation-rpc.ts"
 
 const codes = [
   "CONSOLE_ACCESS_DENIED",

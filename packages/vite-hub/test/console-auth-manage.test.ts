@@ -11,7 +11,7 @@ import { startConsoleProjects } from "../src/console/runtime/client/project-sess
 import { changeAuthConsole, readAuthConsole } from "../src/console/runtime/client/auth-management.ts";
 import { installViteHubConsoleOperations } from "./support/console-operations.ts";
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts";
-import { operationRpcBody, operationRpcFetch, operationRpcRequest, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcFetch, operationRpcRequest, operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const state = vi.hoisted(() => ({ inspect: undefined as unknown, signed: undefined as ((host: AuthConsoleHostOptions) => unknown) | undefined }));
 vi.mock("@vite-hub/auth/server", () => import("../../auth/src/server.ts"));
@@ -39,9 +39,9 @@ async function call(command: Record<string, unknown>, extra: Record<string, stri
     ? authConsoleReadOperations[operation as keyof typeof authConsoleReadOperations]
     : authConsoleActionOperations[action as keyof typeof authConsoleActionOperations];
   const input = { ...fields, ...Object(query), ...Object(activity) };
-  return await handleConsoleRpcRequest(new Request("http://localhost:3000/_vitehub/rpc", {
+  return await handleConsoleRpcRequest(new Request(`http://localhost:3000/_vitehub/rpc/${name}`, {
     method: "POST",
-    body: operationRpcBody(name, input),
+    body: JSON.stringify(input),
     headers: { ...headers, ...extra },
   }));
 }
@@ -104,9 +104,9 @@ describe("Auth Console operations", () => {
     installConsoleSections("auth-sign-ups", ["auth"]);
     installConsoleAccess({ mode: "open", authorize: () => ({ sections: ["auth"] }) });
     const as = (user: { request: Request }, body: Record<string, unknown>) => call(body, { cookie: user.request.headers.get("cookie")! });
-    const choose = (user: { request: Request }, mode: string) => handleConsoleRpcRequest(new Request("http://localhost:3000/_vitehub/rpc", {
+    const choose = (user: { request: Request }, mode: string) => handleConsoleRpcRequest(new Request("http://localhost:3000/_vitehub/rpc/auth.set-sign-up-mode", {
       method: "POST",
-      body: operationRpcBody("auth.set-sign-up-mode", { mode }),
+      body: JSON.stringify({ mode }),
       headers: { ...headers, cookie: user.request.headers.get("cookie")! },
     }));
     expect(await value(as(operator, { operation: "describe" }))).toMatchObject({ signUps: { mode: "open", invitations: true, edit: { enabled: true } } });
@@ -226,7 +226,7 @@ describe("Auth Console client", () => {
         sent.push({ body: JSON.parse(String(init?.body)), path: input });
         return Response.json({ url: `https://app.example.com/_vitehub/site?intent=${sent.length}`, expiresAt: "2026-11-11T00:01:00.000Z" }, { status: 201 });
       }
-      const body = operationRpcRequest(init?.body);
+      const body = operationRpcRequest(input, init?.body);
       sent.push({ body, path: input });
       return Response.json({ ok: true, value: { total: 0 } });
     }));
