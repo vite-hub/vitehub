@@ -270,6 +270,8 @@ describe("codemods that add vite-hub/nuxt on Nuxt 4.7", () => {
 
   it.each([
     ["dependencies", { nuxt: "^4.7.0", nitro: "^3.0.261103-rc" }],
+    ["dependencies", { nuxt: "^4.7.0", nitro: "3.0.261211-rc" }],
+    ["dependencies", { nuxt: "^4.7.0", nitro: "^3.0.261211-rc" }],
     ["dependencies", { nuxt: "^4.7.0", nitro: "3.0.261103-rc || ^3.0.261103" }],
     ["devDependencies", { nuxt: "~4.7.2" }],
   ])("leaves nitro and Nuxt as they are when %s list nitro", async (section, extra) => {
@@ -315,6 +317,7 @@ describe("codemods that add vite-hub/nuxt on Nuxt 4.7", () => {
   it.each([
     ["^2.12.0", nitroRange],
     ["3.0.261103-rc", "catalog:"],
+    ["3.0.261211-rc", "catalog:"],
   ])("reads nitro from a pnpm catalog that sets %s", async (catalogNitro, expected) => {
     const directory = await app(`nitro-catalog-${encodeURIComponent(catalogNitro)}`, {
       "pnpm-workspace.yaml": `catalog:\n  nitro: ${catalogNitro}\n`,
