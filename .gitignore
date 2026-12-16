@@ -26,6 +26,7 @@ test-results
 **/.data
 **/.nitro
 **/.generated
+**/.generated-*
 **/.vitest-tmp
 **/.vitehub
 **/.fallow
