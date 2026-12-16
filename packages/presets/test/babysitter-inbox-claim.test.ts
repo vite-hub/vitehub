@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PullRequestInbox } from '../src/babysitter/inbox/store.ts'
-import { snapshotPullRequest, claimStopReason, createClaimStopCheck } from '../src/babysitter/inbox/claim-state.ts'
+import { PullRequestInbox, type Claim } from '../src/babysitter/inbox/store.ts'
+import { snapshotPullRequest, claimStopReason, createClaimStopCheck, claimStateOf } from '../src/babysitter/inbox/claim-state.ts'
 
 async function fixture(clock?: () => number) {
   const inbox = new PullRequestInbox({path: ':memory:', repositories: ['vite-hub/vitehub'], clock})
@@ -31,9 +31,9 @@ test('same-head feedback leaves active pass running; new head cancels without ne
     const claim = (await inbox.claim(1))[0]!
     const current = structuredClone(claim.snapshot)
     current.generation++
-    assert.equal(claimStopReason(claim, current), undefined)
+    assert.equal(claimStopReason(claim, claimStateOf(current)), undefined)
     current.pr!.head!.sha = 'newer'
-    assert.equal(claimStopReason(claim, current), 'Pull request head changed.')
+    assert.equal(claimStopReason(claim, claimStateOf(current)), 'Pull request head changed.')
   } finally { await inbox.close() }
 })
 
@@ -43,9 +43,9 @@ test('terminal webhook and lost lease cancel active pass', async () => {
     const claim = (await inbox.claim(1))[0]!
     const current = structuredClone(claim.snapshot)
     current.status = 'terminal'
-    assert.equal(claimStopReason(claim, current), 'Pull request is no longer open.')
+    assert.equal(claimStopReason(claim, claimStateOf(current)), 'Pull request is no longer open.')
     current.lease = 'another-owner'
-    assert.equal(claimStopReason(claim, current), 'Pull request lease lost.')
+    assert.equal(claimStopReason(claim, claimStateOf(current)), 'Pull request lease lost.')
   } finally { await inbox.close() }
 })
 
@@ -68,7 +68,7 @@ test('own repair head proven from provider Git survives cleanup; external head s
   const claim = (await inbox.claim(1))[0]!
   const current = structuredClone(claim.snapshot)
   let reads = 0, cleanup = false
-  const check = createClaimStopCheck(claim, async () => current, async () => { reads++; if (cleanup) throw new Error('provider directory removed'); return 'repair' })
+  const check = createClaimStopCheck(claim, async () => claimStateOf(current), async () => { reads++; if (cleanup) throw new Error('provider directory removed'); return 'repair' })
   assert.equal(await check(), undefined)
   assert.equal(reads, 0)
   current.pr!.head!.sha = 'repair'
@@ -89,10 +89,10 @@ test('head change without a provider HEAD match cancels regardless of bot identi
   const claim = (await inbox.claim(1))[0]!, current = structuredClone(claim.snapshot)
   current.pr!.head!.sha = 'external'; current.pr!.user = { login: 'vitehub-bot' }
   for (const providerHead of [undefined, 'different']) {
-   const check = createClaimStopCheck(claim, async () => current, async () => providerHead)
+   const check = createClaimStopCheck(claim, async () => claimStateOf(current), async () => providerHead)
    assert.equal(await check(), 'Pull request head changed.')
   }
-  const failed = createClaimStopCheck(claim, async () => current, async () => { throw new Error('git failed') })
+  const failed = createClaimStopCheck(claim, async () => claimStateOf(current), async () => { throw new Error('git failed') })
   assert.equal(await failed(), 'Pull request head changed.')
  } finally { await inbox.close() }
 })
@@ -102,7 +102,7 @@ test('closed PR and lease loss win even after a verified repair push', async () 
  try {
   const claim = (await inbox.claim(1))[0]!, current = structuredClone(claim.snapshot)
   current.pr!.head!.sha = 'repair'
-  const check = createClaimStopCheck(claim, async () => current, async () => 'repair')
+  const check = createClaimStopCheck(claim, async () => claimStateOf(current), async () => 'repair')
   assert.equal(await check(), undefined)
   current.status = 'terminal'
   assert.equal(await check(), 'Pull request is no longer open.')
@@ -116,7 +116,7 @@ test('new remote event during provider HEAD read is rechecked before accepting p
  try {
   const claim = (await inbox.claim(1))[0]!, current = structuredClone(claim.snapshot)
   current.pr!.head!.sha = 'repair'
-  const check = createClaimStopCheck(claim, async () => current, async () => { current.pr!.head!.sha = 'external'; return 'repair' })
+  const check = createClaimStopCheck(claim, async () => claimStateOf(current), async () => { current.pr!.head!.sha = 'external'; return 'repair' })
   assert.equal(await check(), 'Pull request head changed.')
  } finally { await inbox.close() }
 })
@@ -127,7 +127,7 @@ test('expired lease cancels before recovery changes its token', async () => {
     const claim = (await inbox.claim(1))[0]!
     const current = structuredClone(claim.snapshot)
     current.leaseUntil = Date.now() - 1
-    assert.equal(claimStopReason(claim, current), 'Pull request lease lost.')
+    assert.equal(claimStopReason(claim, claimStateOf(current)), 'Pull request lease lost.')
   } finally { await inbox.close() }
 })
 
@@ -204,7 +204,7 @@ test('a verified repair head rejects rollback even if the provider also rolls ba
  try {
   const claim = (await inbox.claim(1))[0]!, current = structuredClone(claim.snapshot)
   current.pr!.head!.sha = 'repair'
-  const check = createClaimStopCheck(claim, async () => current, async () => current.pr!.head!.sha)
+  const check = createClaimStopCheck(claim, async () => claimStateOf(current), async () => current.pr!.head!.sha)
   assert.equal(await check(), undefined)
   current.pr!.head!.sha = claim.snapshot.pr!.head!.sha
   assert.equal(await check(), 'Pull request head changed.')
@@ -217,7 +217,7 @@ test('each successive worker repair head is verified while unrelated heads still
   try {
     const claim = (await inbox.claim(1))[0]!, current = structuredClone(claim.snapshot)
     let providerHead = 'repair-first', reads = 0
-    const check = createClaimStopCheck(claim, async () => current, async () => { reads++; return providerHead })
+    const check = createClaimStopCheck(claim, async () => claimStateOf(current), async () => { reads++; return providerHead })
     current.pr!.head!.sha = providerHead
     assert.equal(await check(), undefined)
     assert.equal(reads, 1)
@@ -480,5 +480,37 @@ test('a sibling fold never replaces an earlier fold that still holds the parent'
     assert.equal(await inbox.beginDirectMerge(claim(1), 'parent-sha', true), false)
     assert.equal(await inbox.clearDirectMerge('vite-hub/vitehub', 2, claim(2).token), true)
     assert.equal(await inbox.beginDirectMerge(claim(3), 'second-sha', true, 1), true)
+  } finally { await inbox.close() }
+})
+
+test('claimState from columns stops a pass exactly like the full snapshot', async () => {
+  let now = Date.now()
+  const repository = 'vite-hub/vitehub'
+  const seed = (inbox: PullRequestInbox, sha: string, state = 'open') => inbox.seed(repository, { number: 42, state, user: { login: 'onmax' }, head: { sha, ref: 'feature', repo: { full_name: repository } }, base: { sha: 'base', ref: 'main' }, title: 'Test', html_url: 'https://github.com/vite-hub/vitehub/pull/42', updated_at: '2026-09-13T00:00:00Z' })
+  const cases: Array<[string, string | undefined, (inbox: PullRequestInbox, claim: Claim) => Promise<unknown>, string?]> = [
+    ['unchanged', undefined, async () => {}],
+    ['lease released', 'Pull request lease lost.', (inbox, claim) => inbox.release(claim)],
+    ['lease expired', 'Pull request lease lost.', async (_inbox, claim) => { now = claim.snapshot.leaseUntil }],
+    ['closed', 'Pull request is no longer open.', inbox => seed(inbox, 'new', 'closed')],
+    ['uppercase CLOSED', 'Pull request is no longer open.', inbox => seed(inbox, 'new', 'CLOSED')],
+    ['head changed', 'Pull request head changed.', inbox => seed(inbox, 'newer')],
+    ['accepted self head', undefined, inbox => seed(inbox, 'repair'), 'repair'],
+  ]
+  for (const [name, expected, change, accepted] of cases) {
+    now = Date.now()
+    const inbox = await fixture(() => now)
+    try {
+      const claim = (await inbox.claim(1))[0]!
+      await change(inbox, claim)
+      const columns = await inbox.claimState(repository, 42), full = await inbox.get(repository, 42)
+      assert.equal(claimStopReason(claim, columns, accepted, inbox.now()), expected, name)
+      assert.equal(claimStopReason(claim, full && claimStateOf(full), accepted, inbox.now()), expected, name)
+      assert.deepEqual(columns, full && claimStateOf(full), name)
+    } finally { await inbox.close() }
+  }
+  const inbox = await fixture()
+  try {
+    assert.equal(await inbox.claimState(repository, 404), undefined)
+    assert.equal(claimStopReason((await inbox.claim(1))[0]!, await inbox.claimState(repository, 404)), 'Pull request lease lost.')
   } finally { await inbox.close() }
 })

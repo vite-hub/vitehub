@@ -335,7 +335,7 @@ export function createCommentsHandler(options: CommentsHandlerOptions): { fetch(
     const route = pathname.slice(0, pathname.indexOf(commentsRoute) + commentsRoute.length)
     const signIn = !user && !comments.options.identify && github ? { provider: "github" as const, url: `${route}/auth/github` } : undefined
     const signOut = user && user.github && github ? `${route}/auth/sign-out` : undefined
-    const agent = identity.commentsAgent && read ? { ...identity.commentsAgent, mcp: `${configuredConsoleOrigin()}/mcp/account` } : undefined
+    const agent = identity.commentsAgent && read && !comments.options.authorize ? { ...identity.commentsAgent, mcp: `${configuredConsoleOrigin()}/mcp/account` } : undefined
     return json({
       data: {
         user: user ? authorOf(user) : null,

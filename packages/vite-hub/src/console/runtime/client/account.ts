@@ -122,7 +122,9 @@ export async function signInWithGitHub(callbackURL: string): Promise<void> {
 }
 
 export async function signInWithPasskey(): Promise<void> {
-  const result = await auth().signIn.passkey()
+  const gate = useConsoleProjects().gate.value
+  const directInvite = gate.kind === "account" && gate.invitation
+  const result = await auth().signIn.passkey(directInvite ? { fetchOptions: { headers: { "x-vitehub-invitation": "1" } } } : undefined)
   if (result.error) throw failure(result.error, "The passkey did not sign you in.")
 }
 

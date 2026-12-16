@@ -1,16 +1,17 @@
 /*
- * Stores an invitation's app policy. Both acceptance paths create the membership, copy its policy,
+ * Stores an invitation's app policy. All acceptance paths create the membership, copy its policy,
  * and consume the invitation in one SQLite batch. No membership is visible without its policy.
  */
-import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api"
+import { APIError, createAuthEndpoint, createAuthMiddleware, getOAuthState, sessionMiddleware } from "better-auth/api"
 import { organization as organizationPlugin } from "better-auth/plugins"
 import { and, eq, exists, gt, notExists, sql } from "drizzle-orm"
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 import { z } from "zod"
 
-import { isPasskeyEmail } from "./accounts.ts"
+import { defaultTeamId, defaultTeamInvitation, isPasskeyEmail } from "./accounts.ts"
 import { consoleMemberApps, projectSectionsIn } from "./member-apps.ts"
+import { readConsoleRuntimeEnv } from "./runtime-env.ts"
 
 import type { ConsoleProjectSections } from "@vite-hub/internal/console-operations"
 import type { ConsoleDatabase } from "./projects.ts"
@@ -47,10 +48,11 @@ const notFound = { status: 404, code: "CONSOLE_INVITATION_NOT_FOUND", message: "
 const wrongRecipient = { status: 403, code: "CONSOLE_INVITATION_RECIPIENT", message: "This invitation was sent to another email address than the one of your Console account.", fix: "Sign in with the invited email, or ask for a new invitation." } as const
 
 /** Accept a pending invitation and return the policy written to the new membership. */
-export async function acceptConsoleInvitation(db: InvitationDatabase, invitationId: string, userId: string, sessionId?: string) {
+export async function acceptConsoleInvitation(db: InvitationDatabase, invitationId: string, userId: string, target?: { sessionId: string, defaultTeamId?: string }) {
   const [person] = await db.select({ email: user.email, name: user.name }).from(user).where(eq(user.id, userId))
   const now = new Date()
-  const pending = and(eq(invitation.id, invitationId), eq(invitation.status, "pending"), gt(invitation.expiresAt, now))
+  const pending = and(eq(invitation.id, invitationId), eq(invitation.status, "pending"), gt(invitation.expiresAt, now),
+    target?.defaultTeamId ? eq(invitation.organizationId, target.defaultTeamId) : undefined)
   const [found] = await db.select({ invitation, team: { id: organization.id, name: organization.name } }).from(invitation)
     .innerJoin(organization, eq(organization.id, invitation.organizationId)).where(pending)
   if (!found) return { error: notFound }
@@ -59,7 +61,10 @@ export async function acceptConsoleInvitation(db: InvitationDatabase, invitation
   const teamId = found.team.id
   const existing = db.select({ id: member.id }).from(member).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
   const full = db.select({ id: member.id }).from(member).where(eq(member.organizationId, teamId)).limit(1).offset(membershipLimit - 1)
-  const recipient = db.select({ id: user.id }).from(user).where(and(eq(user.id, userId), eq(user.email, person.email), sql`lower(${user.email}) = lower(${invitation.email})`))
+  const recipient = db.select({ id: user.id }).from(user).where(and(
+    eq(user.id, userId), eq(user.email, person.email), sql`lower(${user.email}) = lower(${invitation.email})`,
+    target?.defaultTeamId ? eq(user.emailVerified, true) : undefined,
+  ))
   const memberId = crypto.randomUUID()
   const created = db.select({ id: member.id }).from(member).where(eq(member.id, memberId))
   const join = db.insert(member).select(sql`select ${memberId}, ${invitation.organizationId}, ${userId}, coalesce(${invitation.role}, 'member'), ${now.getTime()}
@@ -70,8 +75,8 @@ export async function acceptConsoleInvitation(db: InvitationDatabase, invitation
     .returning({ projectIds: consoleMemberApps.projectIds, projectSections: consoleMemberApps.projectSections })
   const claim = db.update(invitation).set({ status: "accepted" }).where(and(pending, exists(created))).returning()
   const statements = [join, policy, claim] as const
-  const [[joined], [apps], [accepted]] = await (sessionId ? db.batch([...statements,
-    db.update(session).set({ activeOrganizationId: teamId, updatedAt: now }).where(and(eq(session.id, sessionId), eq(session.userId, userId), exists(created))),
+  const [[joined], [apps], [accepted]] = await (target ? db.batch([...statements,
+    db.update(session).set({ activeOrganizationId: teamId, updatedAt: now }).where(and(eq(session.id, target.sessionId), eq(session.userId, userId), exists(created))),
   ]) : db.batch([...statements]))
   if (joined && accepted) return { invitation: accepted, member: joined, person, projectIds: apps?.projectIds ?? null, projectSections: projectSectionsIn(apps?.projectSections, apps?.projectIds ?? null), team: found.team }
   if ((await existing).length) return { error: { status: 409, code: "CONSOLE_INVITATION_MEMBER", message: `You are already a member of ${found.team.name}.` } as const }
@@ -84,6 +89,21 @@ export function consoleOrganization(options: { database: () => InvitationDatabas
   const plugin = organizationPlugin({ creatorRole: "owner" })
   return {
     ...plugin,
+    hooks: { after: [{
+      matcher: ctx => ctx.path?.startsWith("/callback/") || ctx.path === "/passkey/verify-authentication",
+      handler: createAuthMiddleware(async (ctx) => {
+        const current = ctx.context.newSession
+        if (!current || readConsoleRuntimeEnv("VITEHUB_CONSOLE_AUTO_ACCEPT_INVITES") !== "true") return
+        const teamId = defaultTeamId()
+        if (!teamId || current.session.activeOrganizationId === teamId) return
+        if (ctx.headers?.get("x-vitehub-invitation") === "1") return
+        const destination = (await getOAuthState())?.callbackURL
+        if (destination && URL.parse(destination, ctx.context.baseURL)?.pathname.startsWith("/invite/")) return
+        const db = options.database()
+        const [invite] = await defaultTeamInvitation(db, teamId, current.user)
+        if (invite) await acceptConsoleInvitation(db, invite.id, current.user.id, { sessionId: current.session.id, defaultTeamId: teamId })
+      }),
+    }] },
     endpoints: {
       ...plugin.endpoints,
       acceptInvitation: createAuthEndpoint("/organization/accept-invitation", {
@@ -93,7 +113,7 @@ export function consoleOrganization(options: { database: () => InvitationDatabas
         use: [sessionMiddleware],
       }, async (ctx) => {
         const { session, user } = ctx.context.session
-        const result = await acceptConsoleInvitation(options.database(), ctx.body.invitationId, user.id, session.id)
+        const result = await acceptConsoleInvitation(options.database(), ctx.body.invitationId, user.id, { sessionId: session.id })
         if (result.error) {
           const { status, code, message } = result.error
           throw new APIError(status, { code, message })
