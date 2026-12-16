@@ -6,13 +6,14 @@ import type { EnvInspectResult } from "./runtime/operations.ts"
 
 const runtime = () => import("./runtime/operations.ts")
 
-const inspect = defineOperation<Record<string, never>, EnvInspectResult>({
-  cli: { command: "list" },
+const inspect = defineOperation({
+  cli: { command: ["env", "list"] },
   description: "Show the status of each Server Env value as the running app sees it. Values are never returned.",
   input: v.strictObject({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "env.inspect",
-  run: async (_input, context) => await (await runtime()).inspectEnvOperation(context),
+  run: async (_input, ctx) => await (await runtime()).inspectEnvOperation(ctx.app),
   section: "env",
   user: false,
 })
