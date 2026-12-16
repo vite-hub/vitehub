@@ -458,7 +458,7 @@ describe("calls of the ViteHub MCP in the Console", () => {
     expect(forged.status).toBe(401)
   })
 
-  it("sends a call larger than 64 KiB through birpc and the signed forwarder", async () => {
+  it("sends a call larger than 64 KiB through the operation rpc and the signed forwarder", async () => {
     stubKeys(link.env)
     install()
     const text = "x".repeat(512 * 1024)

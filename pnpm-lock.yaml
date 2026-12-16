@@ -475,9 +475,6 @@ catalogs:
     '@valibot/to-json-schema':
       specifier: ^1.8.1
       version: 1.8.1
-    birpc:
-      specifier: ^4.2.0
-      version: 4.2.0
     diff:
       specifier: ^9.0.0
       version: 9.0.0
@@ -1545,9 +1542,6 @@ importers:
       aws4fetch:
         specifier: catalog:storage
         version: 1.0.20
-      birpc:
-        specifier: catalog:runtime
-        version: 4.2.0
       cjs-module-lexer:
         specifier: 2.3.0
         version: 2.3.0
@@ -1841,9 +1835,6 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
-      birpc:
-        specifier: catalog:runtime
-        version: 4.2.0
       diff:
         specifier: catalog:runtime
         version: 9.0.0
@@ -2392,9 +2383,6 @@ importers:
       '@vite-hub/source':
         specifier: workspace:*
         version: link:../source
-      birpc:
-        specifier: catalog:runtime
-        version: 4.2.0
       comark-content:
         specifier: catalog:markdown-ui
         version: 0.7.0(forges@0.3.1)
@@ -2966,9 +2954,6 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
-      birpc:
-        specifier: catalog:runtime
-        version: 4.2.0
       nostics:
         specifier: catalog:runtime
         version: 1.4.0
@@ -3141,9 +3126,6 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
-      birpc:
-        specifier: catalog:runtime
-        version: 4.2.0
       nostics:
         specifier: catalog:runtime
         version: 1.4.0
@@ -3527,9 +3509,6 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
-      birpc:
-        specifier: catalog:runtime
-        version: 4.2.0
       defu:
         specifier: catalog:unjs
         version: 6.1.7
@@ -3865,9 +3844,6 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
-      birpc:
-        specifier: catalog:runtime
-        version: 4.2.0
       h3:
         specifier: catalog:unjs
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
@@ -4382,9 +4358,6 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
-      birpc:
-        specifier: catalog:runtime
-        version: 4.2.0
       nostics:
         specifier: catalog:runtime
         version: 1.4.0
@@ -5294,9 +5267,6 @@ importers:
       '@vite-hub/source':
         specifier: workspace:*
         version: link:../source
-      birpc:
-        specifier: catalog:runtime
-        version: 4.2.0
       defu:
         specifier: catalog:unjs
         version: 6.1.7

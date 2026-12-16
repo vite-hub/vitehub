@@ -10,7 +10,7 @@ An **operation** is one named action of your app, such as `content.publish` or `
 
 | Surface | How it calls the operation |
 | --- | --- |
-| Console | Sends one birpc call, `{ m: operation, a: [input] }`, to `POST /_vitehub/rpc`. See [Call format](#call-format). |
+| Console | Sends the input to `POST /_vitehub/rpc/<operation>`. See [Call format](#call-format). |
 | CLI | `vitehub <namespace> <command>` sends the same request. |
 | Agent | The `operations()` capability turns the operation into a tool. |
 | MCP | `read_operation`, `run_operation`, or `run_destructive_operation` of the [ViteHub MCP](/docs/console/mcp#project-tools) sends the same request, signed by the Console. |
@@ -190,7 +190,7 @@ An operation fails by throwing an error with these fields:
 | `details` | JSON for a program, such as per-field issues. Kept for a status below 500. |
 | `status` | An HTTP status from 400 to 599. Defaults to 500. |
 
-Every surface reports them. The RPC answers `{ ok: false, code, message, fix, status }`, the CLI exits with `1` and prints the failure on stderr, or in the [result document](/docs/cli/inspect#result-document) with `--json` or in a pipe, and an Agent tool returns `{ ok: false, error }` for a status below 500, so the model can act on it.
+Every surface reports them. The RPC answers a [failed `Result`](#call-format), the CLI exits with `1` and prints the failure on stderr, or in the [result document](/docs/cli/inspect#result-document) with `--json` or in a pipe, and an Agent tool returns `{ ok: false, error }` for a status below 500, so the model can act on it.
 
 | Code | When |
 | --- | --- |
@@ -207,19 +207,21 @@ Every surface reports them. The RPC answers `{ ok: false, code, message, fix, st
 
 ## Call format
 
-A `POST /_vitehub/rpc` request carries one birpc message as JSON: `m` is the operation, `a` holds its input, and the reply repeats the id `i`.
+The path of a `POST /_vitehub/rpc/<operation>` request names the operation, and the JSON body is its input:
 
-```json [Request]
-{ "m": "sections.list", "a": [{}], "t": "q", "i": "V1StGXR8_Z5jdHi6B-myT" }
+```bash [Request]
+POST /_vitehub/rpc/sections.list
+
+{}
 ```
 
-The reply holds the value in `r`, with HTTP status `200` or the `http.status` of the operation, such as `202`:
+The answer is the [whocalls](https://github.com/words-with-agents/whocalls) `Result`. It holds the value in `output`, with HTTP status `200` or the `http.status` of the operation, such as `202`:
 
 ```json [Response]
-{ "t": "s", "i": "V1StGXR8_Z5jdHi6B-myT", "r": { "sections": ["agents", "kv"] } }
+{ "ok": true, "operation": "sections.list", "changed": "no", "durationMs": 3, "output": { "sections": ["agents", "kv"] } }
 ```
 
-A failure has `e` instead, with `code`, `message` and `status`, plus `fix`, `docs` or `details` when present, and never a stack. Its HTTP status matches `status`. A request that the endpoint cannot read, such as a body over the limit, gets a reply without `i`. Unknown names get `404` with `Console operation not found.` Each call is stateless, so a host such as Cloudflare Workers can route consecutive calls to different instances.
+A failed call has `"ok": false` and a `failure` instead of `output`, with `code` and `why`, plus `fix`, `docs`, `details` or `status` when present, and never a stack. `changed` is `yes`, `no`, or `unknown`, so a caller knows whether a retry is safe. Unknown names get `404` with `WHOCALLS_UNKNOWN_OPERATION`, and a body over the limit gets `413` with `WHOCALLS_BODY_TOO_LARGE`. Each call is stateless, so a host such as Cloudflare Workers can route consecutive calls to different instances.
 
 ## Built-in operations
 
