@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import postgres from "postgres"
 import { afterEach, beforeEach, expect, it } from "vitest"
 
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 
 import { defineWorkflow, useWorkflow } from "../src/index.ts"
 import { workflowOperations } from "../src/operations.ts"
@@ -17,7 +17,7 @@ const registry = createOperationRegistry([{ operations: workflowOperations }])
 const postgresUrl = process.env.VITEHUB_TEST_POSTGRES_URL
 
 async function call(name: string, input: unknown) {
-  return await runOperation(registry, name, input, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
+  return await registry.call(name, input, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" }).then(operationResultOf)
 }
 
 beforeEach(() => {
