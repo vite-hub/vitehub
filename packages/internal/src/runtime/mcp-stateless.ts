@@ -3,6 +3,7 @@ import { internalErrorDiagnostics } from "../error-diagnostics.ts"
 import { isRecord } from "../object.ts"
 import { deriveViteHubSecret, readViteHubSecret } from "../secret.ts"
 import { getCloudflareEnv } from "./cloudflare-env-lookup.ts"
+import type { McpFormElicitation, McpServerInfo } from "./mcp-server.ts"
 
 /**
  * The stateless part of MCP, revision `2026-07-28`: each request names its revision and the client capabilities in
@@ -18,7 +19,7 @@ const metaKeys = {
 } as const
 
 const cacheableMethods = new Set(["server/discover", "tools/list", "prompts/list", "resources/list", "resources/templates/list", "resources/read"])
-const nameParams: Readonly<Record<string, string>> = { "prompts/get": "name", "resources/read": "uri", "tools/call": "name" }
+const nameParams = new Map([["prompts/get", "name"], ["resources/read", "uri"], ["tools/call", "name"]])
 const errorStatuses: Readonly<Record<number, number>> = { [-32601]: 404, [-32020]: 400, [-32021]: 400, [-32022]: 400 }
 const answerTimeMs = 10 * 60_000
 
@@ -56,7 +57,7 @@ export function statelessRequestProblem(request: Request, method: string, params
     return { code: -32022, message: `Unsupported protocol version ${JSON.stringify(version)}. This server speaks ${supported.join(", ")}.`, data: { supported, requested: version } }
   }
   if (!isRecord(meta[metaKeys.capabilities])) return { code: -32602, message: `The request needs the object _meta[${JSON.stringify(metaKeys.capabilities)}].` }
-  const name = params[nameParams[method] ?? ""]
+  const name = params[nameParams.get(method) ?? ""]
   const expected = { "MCP-Protocol-Version": version, "Mcp-Method": method, ...(typeof name === "string" ? { "Mcp-Name": name } : {}) }
   for (const [header, value] of Object.entries(expected)) {
     const sent = headerValue(request.headers.get(header))
@@ -69,9 +70,9 @@ export function statelessCapabilities(params: Record<string, unknown>): unknown 
   return isRecord(params._meta) ? params._meta[metaKeys.capabilities] : undefined
 }
 
-/** A result with the `resultType` and the cache hints that the stateless protocol needs. Clients do not cache it. */
-export function statelessResult(method: string, result: object): object {
-  return { resultType: "complete", ...(cacheableMethods.has(method) ? { ttlMs: 0, cacheScope: "private" } : {}), ...result }
+/** The `resultType` and the cache hints that a result of the stateless protocol needs. Clients do not cache it. */
+export function statelessResultFields(method: string): Record<string, unknown> {
+  return { resultType: "complete", ...(cacheableMethods.has(method) ? { ttlMs: 0, cacheScope: "private" } : {}) }
 }
 
 /** The JSON-RPC code and the HTTP status of an error on the stateless protocol. An unknown resource is `-32602`. */
@@ -80,7 +81,7 @@ export function statelessError(code: number, status: number): { code: number, st
 }
 
 /** The `_meta` of `server/discover`, which names the server. */
-export function statelessServerMeta(serverInfo: object): Record<string, unknown> {
+export function statelessServerMeta(serverInfo: McpServerInfo): Record<string, unknown> {
   return { [metaKeys.serverInfo]: serverInfo }
 }
 
@@ -129,7 +130,7 @@ export interface McpQuestionRun {
   /** Each server instance can read the state of this call, because the app has `VITEHUB_SECRET`. */
   anyInstance: boolean
   /** Returns the answer of the client to this question, or throws `INTERNAL_MCP_INPUT_REQUIRED` to end the run. */
-  ask(form: object): Record<string, unknown>
+  ask(form: McpFormElicitation): Record<string, unknown>
   /** The run asked a question that has no answer yet. */
   pending(): boolean
   /** The `input_required` result with the questions that have no answer. */

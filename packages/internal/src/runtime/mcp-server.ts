@@ -1,5 +1,5 @@
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
-import { isStatelessMcpRequest, mcpStatelessVersion, startQuestionRun, statelessCapabilities, statelessError, statelessRequestProblem, statelessResult, statelessServerMeta } from "./mcp-stateless.ts"
+import { isStatelessMcpRequest, mcpStatelessVersion, startQuestionRun, statelessCapabilities, statelessError, statelessRequestProblem, statelessResultFields, statelessServerMeta } from "./mcp-stateless.ts"
 import { applicationRequestOrigin } from "./request-origin.ts"
 
 import type { ViteHubMcpToolResult } from "./mcp-tools.ts"
@@ -471,7 +471,7 @@ function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, 
     }
   }
   async function result(answer: McpJsonRpcResult): Promise<Response> {
-    const value = stateless ? statelessResult(method, answer) : answer
+    const value = stateless ? { ...statelessResultFields(method), ...answer } : answer
     let response: Response
     try {
       response = await reply(id, value, acceptEncoding)
