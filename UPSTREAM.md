@@ -19,6 +19,7 @@ The upstream issue or pull request is still open.
 | --- | --- | --- | --- |
 | `packages/browser/vite.config.ts` | `browser` | Not reported. | A combined `vp pack` build emits `drivers/cdp.d.ts` even when `internal/host-driver` imports the driver before its entry resolves. |
 | `packages/i18n/vite.config.ts` | `i18n` | Not reported. | A combined `vp pack` build emits `runtime.d.ts` even when `index` imports the runtime before its entry resolves. |
+| `patches/@voidzero-dev__vite-plus-core@8.4.2000.patch` | `createGeneratePlugin` (`isEntry`) | Not reported. | The dts plugin of `vp pack` emits the declaration file of every entry, also when another entry imports it before Rolldown resolves the entry. |
 
 ### babel/babel
 
