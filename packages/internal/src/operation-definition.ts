@@ -87,8 +87,11 @@ export interface OperationApp {
 /** The context of a ViteHub operation handler. */
 export type OperationRunContext = RunContext<OperationApp>
 
-/** The callers of the ViteHub registry. The Console RPC is `http`. */
-export const operationCallers = ["cli", "mcp", "http", "agent"] as const
+/**
+ * The callers of the ViteHub registry. The Console page is `ui`. A tool that calls the app over HTTP, such as the
+ * `vitehub` CLI, is `http`, so `exclude.cli` only removes the generated command.
+ */
+export const operationCallers = ["cli", "mcp", "http", "ui", "agent"] as const
 
 export type OperationCaller = (typeof operationCallers)[number]
 

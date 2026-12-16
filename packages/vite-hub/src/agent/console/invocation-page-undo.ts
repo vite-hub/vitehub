@@ -5,7 +5,7 @@ import { consoleHttpError } from "../../console/runtime/server/http-error.ts"
 import { getConsoleInvocations } from "../../console/runtime/server/invocations.ts"
 import { viteHubErrorDiagnostics } from "../../error-diagnostics.ts"
 
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { ConsoleOperationContext } from "../../console/runtime/server/operations.ts"
 
 /** What an operator's undo did: the page put the value back, or why it could not. */
 export interface ConsolePageUndoResult {
@@ -27,7 +27,7 @@ function actionError(statusCode: number, message: string): Error {
  * only while the field still shows the Agent's value, so this sends no value. The undo is appended to the Invocation. It
  * runs no Agent, so it needs write access to the Agents section, not Console invoke access.
  */
-export async function undoConsolePageChange(input: { change: string, id: string }, context: OperationContext): Promise<ConsolePageUndoResult> {
+export async function undoConsolePageChange(input: { change: string, id: string }, ctx: ConsoleOperationContext): Promise<ConsolePageUndoResult> {
   const invocations = getConsoleInvocations()
   const record = await invocations.get(input.id)
   if (!record) throw consoleHttpError(404, viteHubErrorDiagnostics.VITE_HUB_R0054({ message: "Invocation not found" }))
@@ -40,7 +40,7 @@ export async function undoConsolePageChange(input: { change: string, id: string 
   const page = answer && typeof answer === "object" ? answer : {}
   const restored = !error && "ok" in page && page.ok === true
   const notRestored = "notRestored" in page && Array.isArray(page.notRestored) ? page.notRestored : []
-  const by = context.user?.id ?? context.actor?.id ?? context.surface
+  const by = ctx.app.user?.id ?? ctx.app.actor?.id ?? ctx.caller
   await invocations.appendObservation(input.id, {
     attributes: { "page.change.id": change.id, "page.id": change.page, "page.undo.by": by, "page.undo.restored": restored },
     name: "agent.page.undo",

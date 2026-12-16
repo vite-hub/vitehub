@@ -93,7 +93,7 @@ export function createStandaloneOperationHandler(sources: { operations: unknown,
           failure: toOperationFailure,
           operations,
           run: async (operation, input) => {
-            const result = operationResultOf(await registry.call(operation.name, input, { caller: "cli", app }))
+            const result = operationResultOf(await registry.call(operation.name, input, { caller: "http", app }))
             if (!result.ok) throw Object.assign(new Error(result.message), result)
             return result.value
           },
