@@ -1,4 +1,4 @@
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 import { shouldBypassCache } from "@vite-hub/internal/runtime/cache-bypass"
 import { H3 } from "h3"
 import { afterEach, expect, it, vi } from "vitest"
@@ -56,12 +56,7 @@ async function setup(options: Pick<DefineContentOptions, "authorize" | "authoriz
 
 async function render(input: Record<string, unknown>, surface: "mcp" | "agent" = "mcp") {
   const registry = createOperationRegistry([{ operations: contentOperations }])
-  return await runOperation(registry, "content.render", input, {
-    access: { mode: "local", sections: "all" },
-    ...(surface === "mcp" ? { request: new Request("https://site.test/_vitehub/rpc", { method: "POST" }) } : { actor: { id: "editor" } }),
-    surface,
-    user: null,
-  })
+  return await registry.call("content.render", input, { app: { access: { mode: "local", sections: "all" }, ...(surface === "mcp" ? { request: new Request("https://site.test/_vitehub/rpc", { method: "POST" }) } : { actor: { id: "editor" } }), user: null }, caller: surface }).then(operationResultOf)
 }
 
 it("renders drafts without serializing a credential and bypasses the cache", async () => {

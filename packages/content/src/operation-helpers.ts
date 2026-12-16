@@ -5,7 +5,7 @@ import * as v from "valibot"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentInputErrorCodes } from "./input-errors.ts"
 
-import type { OperationActor, OperationContext } from "@vite-hub/internal/operations"
+import type { OperationActor, OperationRunContext } from "@vite-hub/internal/operations"
 import type { AnyContentCollection, ContentDocumentStatus, ContentWriteOptions } from "./collections-types.ts"
 import type { ContentAction, ContentActor, ContentDocumentsRuntime } from "./index.ts"
 
@@ -78,8 +78,8 @@ export async function contentRuntime(): Promise<ContentOperationsRuntime> {
   return content
 }
 
-export function trusted(context: OperationContext): boolean {
-  return context.surface === "cli" && (context.access.mode === "local" || context.access.mode === "open") && context.development === true
+export function trusted(ctx: OperationRunContext): boolean {
+  return ctx.caller === "cli" && (ctx.app.access.mode === "local" || ctx.app.access.mode === "open") && ctx.app.development === true
 }
 
 export interface Guard {
@@ -92,14 +92,14 @@ function isContentActor(actor: OperationActor): actor is ContentActor {
   return actor.meta === undefined || isObject(actor.meta)
 }
 
-export function guard(content: ContentOperationsRuntime, context: OperationContext): Guard {
+export function guard(content: ContentOperationsRuntime, ctx: OperationRunContext): Guard {
   const can = async (action: CollectionAction, collection: string, id?: string): Promise<boolean> => {
-    if (trusted(context)) return true
-    const actor = context.actor
+    if (trusted(ctx)) return true
+    const actor = ctx.app.actor
     return await content.can({
       action,
       collection,
-      user: context.user,
+      user: ctx.app.user ?? null,
       ...(actor ? { actor: isContentActor(actor) ? actor : { ...actor, meta: undefined } } : {}),
       ...(id === undefined ? {} : { id }),
     })
@@ -119,24 +119,24 @@ export function guard(content: ContentOperationsRuntime, context: OperationConte
   }
 }
 
-export function modelSurface(context: OperationContext): boolean {
-  return context.surface === "agent" || context.surface === "mcp"
+export function modelCaller(ctx: OperationRunContext): boolean {
+  return ctx.caller === "agent" || ctx.caller === "mcp"
 }
 
-export function leaseOption(lease: "override" | undefined, context: OperationContext): Pick<ContentWriteOptions, "lease"> {
+export function leaseOption(lease: "override" | undefined, ctx: OperationRunContext): Pick<ContentWriteOptions, "lease"> {
   if (lease === undefined) return {}
-  if (modelSurface(context) && !context.overrideLeases) {
+  if (modelCaller(ctx) && !ctx.app.overrideLeases) {
     throw withStatus(contentErrorDiagnostics.CONTENT_FORBIDDEN({}), 403, "Tell the person you work for who is editing it, and try again after they finish. A developer allows overrides with operations({ overrideLeases: true }).")
   }
   return { lease }
 }
 
-export async function write<T>(context: OperationContext, work: () => Promise<T>): Promise<T> {
+export async function write<T>(ctx: OperationRunContext, work: () => Promise<T>): Promise<T> {
   try {
     return await attempt(work)
   }
   catch (error) {
-    if (!modelSurface(context) || errorCode(error) !== "CONTENT_LEASE_HELD") throw error
+    if (!modelCaller(ctx) || errorCode(error) !== "CONTENT_LEASE_HELD") throw error
     const details: unknown = Reflect.get(Object(error), "details")
     const holder: unknown = Reflect.get(Object(details), "holder")
     const user: unknown = Reflect.get(Object(holder), "user")
@@ -146,15 +146,15 @@ export async function write<T>(context: OperationContext, work: () => Promise<T>
   }
 }
 
-export function metadata(context: OperationContext): Record<string, unknown> {
+export function metadata(ctx: OperationRunContext): Record<string, unknown> {
   const author = Object.fromEntries(["id", "name", "email"].flatMap((key) => {
-    const value = context.user?.[key]
+    const value = ctx.app.user?.[key]
     return String(value) === value && value ? [[key, value]] : []
   }))
   return {
-    source: context.surface,
+    source: ctx.caller === "http" ? "console" : ctx.caller,
     ...(Object.keys(author).length ? { author } : {}),
-    ...(context.actor?.id ? { agent: { actor: context.actor.id } } : {}),
+    ...(ctx.app.actor?.id ? { agent: { actor: ctx.app.actor.id } } : {}),
   }
 }
 

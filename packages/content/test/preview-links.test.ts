@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { kv } from "@vite-hub/kv"
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { github } from "@vite-hub/source"
 import { registerWorkspace } from "@vite-hub/workspace/test"
@@ -246,7 +246,7 @@ describe("vitehub content previews comment", { timeout: 30_000 }, () => {
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const server = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
       const { input, operation } = operationRpcRequest(init?.body)
-      const result = await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, development: true, surface: "cli", user: null })
+      const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" }).then(operationResultOf)
       return operationRpcResponse(init?.body, result)
     })
     return async (...args: string[]) => {
