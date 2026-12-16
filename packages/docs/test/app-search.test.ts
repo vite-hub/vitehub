@@ -4,6 +4,8 @@ import { resolve } from "node:path"
 import { runInNewContext } from "node:vm"
 
 import * as command from "@ui-sdk/vue/command"
+import * as dialog from "@ui-sdk/vue/dialog"
+import * as shortcuts from "@ui-sdk/vue/shortcuts"
 import { Button, Empty, Icon } from "@vite-hub/ui"
 import { flushPromises, mount } from "@vue/test-utils"
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
@@ -34,14 +36,13 @@ const sampleSections: DocsSearchSection[] = [
   { id: "/docs/queue", title: "Queue", titles: ["Docs"], level: 1, content: "Run background jobs." },
 ]
 
-function createHarness(options: { appBase?: string, dev?: boolean, saveData?: boolean, fetchImpl?: (url: string) => Promise<DocsSearchSection[]> } = {}) {
+function createHarness(options: { appBase?: string, dev?: boolean, modal?: boolean, saveData?: boolean, fetchImpl?: (url: string) => Promise<DocsSearchSection[]> } = {}) {
   const dev = options.dev ?? false
   const appBase = options.appBase ?? "/"
   const fetchMock = vi.fn<(url: string) => Promise<DocsSearchSection[]>>(options.fetchImpl ?? (async () => sampleSections))
   const open = vue.ref(false)
   const online = vue.ref(true)
   const onNuxtReady = vi.fn()
-  const useDocsShortcut = vi.fn()
   const nav = { connection: options.saveData ? { saveData: true } : { saveData: false } }
 
   const utilCode = transpileModule(searchUtilSource.replaceAll("import.meta.dev", String(dev)), {
@@ -86,14 +87,14 @@ function createHarness(options: { appBase?: string, dev?: boolean, saveData?: bo
     }),
     useDocsIcons: () => ({ section: () => "i-lucide-database", page: () => "i-lucide-file" }),
     useDocsSearchOpen: () => open,
-    useDocsShortcut,
     onNuxtReady,
     require: (id: string) => {
       if (id === "vue") return vue
       if (id === "@vite-hub/ui") return { Button, Empty, Icon }
       if (id === "@vueuse/core") return { useOnline: () => online }
       if (id === "@ui-sdk/vue/command") return command
-      if (id === "@ui-sdk/vue/dialog") return { Dialog, DialogContent: "div", DialogTitle: "h2", DialogBackdrop: "div" }
+      if (id === "@ui-sdk/vue/dialog") return options.modal ? dialog : { Dialog, DialogContent: "div", DialogTitle: "h2", DialogBackdrop: "div" }
+      if (id === "@ui-sdk/vue/shortcuts") return shortcuts
       if (id === "#docs/navigation") return navigation
       if (id === "../utils/docs-search") return utilExports
       throw new Error(`Unexpected AppSearch import: ${id}`)
@@ -111,9 +112,12 @@ function createHarness(options: { appBase?: string, dev?: boolean, saveData?: bo
     online,
     fetchMock,
     onNuxtReady,
-    useDocsShortcut,
     prefetchDocsSearch: utilExports.prefetchDocsSearch!,
   }
+}
+
+function pressSearchKeys(target: Element) {
+  target.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", ctrlKey: true, bubbles: true, cancelable: true, composed: true }))
 }
 
 describe("AppSearch lazy loading and shortcut", () => {
@@ -130,23 +134,22 @@ describe("AppSearch lazy loading and shortcut", () => {
     }
   })
 
-  it("registers the shortcut once and loads search on first trigger", async () => {
-    const harness = createHarness()
+  it("opens search with Mod+K, closes it from its modal dialog, and loads the index once", async () => {
+    const harness = createHarness({ modal: true })
     try {
-      expect(harness.useDocsShortcut).toHaveBeenCalledOnce()
-      expect(harness.useDocsShortcut).toHaveBeenCalledWith("k", expect.any(Function))
-
-      harness.useDocsShortcut.mock.calls[0]![1]()
+      pressSearchKeys(document.body)
       await flushPromises()
-
       expect(harness.open.value).toBe(true)
       expect(harness.fetchMock).toHaveBeenCalledExactlyOnceWith("/api/_docs/search.json")
-      await harness.wrapper.get("input").setValue("kv")
-      expect(harness.wrapper.get("a").attributes("href")).toBe("/docs/kv")
+      await expect.poll(() => document.querySelector("[role=dialog] input")).not.toBeNull()
 
-      harness.useDocsShortcut.mock.calls[0]![1]()
+      pressSearchKeys(document.querySelector("[role=dialog] input")!)
       await flushPromises()
       expect(harness.open.value).toBe(false)
+
+      pressSearchKeys(document.body)
+      await flushPromises()
+      expect(harness.open.value).toBe(true)
       expect(harness.fetchMock).toHaveBeenCalledOnce()
     }
     finally {
@@ -160,8 +163,9 @@ describe("AppSearch lazy loading and shortcut", () => {
       harness.open.value = true
       await flushPromises()
 
-      expect(harness.wrapper.find("input").exists()).toBe(true)
       expect(harness.fetchMock).toHaveBeenCalledExactlyOnceWith("/portal/api/_docs/search.json")
+      await harness.wrapper.get("input").setValue("kv")
+      expect(harness.wrapper.get("a").attributes("href")).toBe("/docs/kv")
       expect(harness.wrapper.find('[role="status"]').exists()).toBe(false)
     }
     finally {

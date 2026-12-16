@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Dialog, DialogBackdrop, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/vue/dialog"
+import { useShortcut } from "@ui-sdk/vue/shortcuts"
 import { createReusableTemplate, useEventListener } from "@vueuse/core"
 import { Button, CopyButton, Icon } from "@vite-hub/ui"
 import { computed, nextTick, onScopeDispose, ref, useId, watch, watchEffect } from "vue"
@@ -127,6 +128,8 @@ watch(open, async (value) => {
   const target = returnTo?.isConnected ? returnTo : document.getElementById("docs-assistant-trigger")
   target?.focus()
 }, { immediate: true })
+
+useShortcut(() => open.value && !docked.value ? "mod+i" : null, () => toggle(false), () => ({ layer: heading.value }))
 
 function closeOnEscape(event: KeyboardEvent) {
   if (event.isComposing) return
