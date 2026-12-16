@@ -175,12 +175,12 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 | `list_apps` | `vitehub apps list` |
 | `link_app` | `vitehub apps link <url>` |
 | `check_app` | `vitehub apps check <id>` |
-| `unlink_app` | `vitehub apps unlink <id> --delete-hosted-comments` |
+| `unlink_app` | `vitehub apps unlink <id>` |
 | `list_api_keys`, `create_api_key`, `revoke_api_key` | [`vitehub keys`](/docs/console/account/keys) |
 | `list_mcp_connections`, `revoke_mcp_connection` | [`vitehub mcp-connections`](/docs/console/account/keys) |
 | `update_account` | [`vitehub account update <name>`](/docs/console/account/account) |
 | `list_operations` | `vitehub project get --url <app>` reports the operation names allowed for the CLI caller, not the MCP caller's list or schemas. Namespace `--help` shows commands from local config, not remote operations. |
-| `read_operation`, `run_operation`, `run_destructive_operation` | `vitehub <namespace> <operation> --url <app>` runs an operation that has a CLI command. For a destructive change, the CLI prompts interactively or accepts `--yes` for non-interactive use. |
+| `read_operation`, `run_operation`, `run_destructive_operation` | `vitehub <namespace> <operation> --url <app>` runs an operation that has a CLI command. For a destructive change, the CLI prompts interactively or accepts `--yes` in a script. It ignores `--yes` from a coding agent. |
 
 The `--url` commands above call the app directly. Give the CLI [its own app signing key](/docs/console/signed-requests#make-a-key-for-the-cli). `vitehub login` alone does not sign direct app requests.
 
@@ -198,7 +198,7 @@ The `--url` commands above call the app directly. Give the CLI [its own app sign
 
 Each account tool takes its name, title, description, input schema, and hints from its operation. A `write` operation that can overwrite data has `destructiveHint: true`. A `write` operation that only adds data, such as `link_app`, sets `additive: true` and has `destructiveHint: false`.
 
-Every surface refuses a destructive operation until its confirm key is `true`. For `apps.unlink`, the key is `deleteHostedComments`. The CLI sets it when you confirm at the prompt or pass `--yes`.
+Every surface refuses a destructive operation until its confirm key is `true`. For `apps.unlink`, the key is `deleteHostedComments`. The CLI sets it only when you confirm at the prompt or a script passes `--yes`. It has no flag for the key and refuses the key in `--input`.
 
 The other tools are not in the list. `list_operations`, `read_operation`, `run_operation`, and `run_destructive_operation` send a call to an app operation by its name, with any input. The docs tools read vitehub.dev.
 
@@ -282,7 +282,7 @@ The MCP and the CLI share an operation catalog, but listing an operation is not 
 | Content | `documents.action`, `documents.preview` |
 | Blob | `media.action`, `media.crop` |
 
-**Confirmation.** The CLI requires confirmation for `destructive` operations that make changes. Confirm at the prompt or pass `--yes`. It runs `write` operations such as `kv.set` without a prompt. For MCP changes, use `run_destructive_operation` with `confirm: true`, even for `write` operations. The tool rejects a missing or false `confirm` before it contacts the app. The exceptions are `comments.reply`, `comments.resolve`, and `content.save`, which use `run_operation` without confirmation. `content.save` writes only the draft and needs `ifDigest` on MCP, so a stale write fails. Visitors keep the published version until `content.publish`, which still needs confirmation, like `content.remove`.
+**Confirmation.** The CLI requires confirmation for `destructive` operations that make changes. Confirm at the prompt or pass `--yes` in a script. The CLI ignores `--yes` from a coding agent. It runs `write` operations such as `kv.set` without a prompt. For MCP changes, use `run_destructive_operation` with `confirm: true`, even for `write` operations. The tool rejects a missing or false `confirm` before it contacts the app. The exceptions are `comments.reply`, `comments.resolve`, and `content.save`, which use `run_operation` without confirmation. `content.save` writes only the draft and needs `ifDigest` on MCP, so a stale write fails. Visitors keep the published version until `content.publish`, which still needs confirmation, like `content.remove`.
 
 The Console runs each operation with a [signed request](/docs/console/signed-requests), as its UI does, so the app's `console.authorize` gets `via: "console"` and your Console user and decides what the agent may do. The agent's sign-in and the link's key never reach your app or the agent. An operation with `exclude.mcp` is [hidden from the MCP](#where-the-mcp-and-the-cli-differ). Clients that prompt only for tools marked destructive let agents reply to and resolve comments, and save Content drafts, through `run_operation` without asking. Other changes use `run_destructive_operation`, which is marked destructive. The client decides whether to prompt based on that hint. The agent must ask before passing `confirm: true`: this is the caller's assertion, not proof of consent. The app refuses other changes from signed MCP callers without signed confirmation.
 

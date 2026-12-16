@@ -137,7 +137,7 @@ pnpm vitehub status --json
 - `live`: the deployment that receives production traffic of the `link` target, with its commit and how many commits it is `behind` and `ahead` of HEAD. See [List deployments](#list-deployments).
 - `features`: each feature as `on`, `off`, or `unknown`. The reason is `config` when the config sets the key, `default` when it does not (including file discovery in `server/`), and `implied` when another feature turns it on or may turn it on. Expressions and keys overridden by a spread are `unknown`; their implications remain uncertain, respecting explicit `false`. An enabled feature lists `missingPackages` and a `fix`, such as the install command.
 
-With `--json`, a command prints exactly one JSON document on stdout, `{ "schemaVersion": 1, ... }`. A failure prints `{ "schemaVersion": 1, "error": { "code", "message", "why", "fix", "docs" } }`. The exit code is `0` when the command is done, `1` for an error, `2` when input is needed, `3` for an unsupported or conflicting change, and `4` for a stale plan.
+With `--json`, a command prints exactly one JSON document on stdout, `{ "schemaVersion": 1, ... }`. A failure prints `{ "schemaVersion": 1, "error": { "code", "message", "why", "fix", "docs" } }`. The exit code is `0` when the command is done, `1` for an error, `2` when input is needed, `3` for an unsupported or conflicting change, and `4` for a stale plan. The commands that call a Console, such as `vitehub apps` and `vitehub whoami`, print the [result document](/docs/cli/inspect#result-document) instead.
 
 ## Add a feature
 
@@ -766,7 +766,7 @@ Next, paste this into your coding agent:
 
 The CLI saves the key in `$XDG_CONFIG_HOME/vitehub/credentials.json`, else `~/.config/vitehub/credentials.json`, with mode `600`, one entry for each Console origin. Console commands use `--console` where supported, else `VITEHUB_CONSOLE_URL`, else a literal `console.url` in the ViteHub options of the app in the current folder. If none is set, `vitehub login` uses `https://console.vitehub.dev`. Other commands use the only saved Console if there is one, else `https://console.vitehub.dev`. `vitehub deploy` does not accept `--console`; use `--no-console` to skip linking. Plain `http://` works only for `localhost`.
 
-- `vitehub whoami` shows the person, whether the key is account-wide, the team that the call acts on and whether you chose it, the role in that team, and the projects of the key. With `--json`, `accountWide` and `teamChosen` carry the same.
+- `vitehub whoami` shows the person, whether the key is account-wide, the team that the call acts on and whether you chose it, the role in that team, and the projects of the key. `--json` prints the answer of the Console in `output`, where `expiresAt` is a number in milliseconds.
 - `vitehub logout` revokes the key on the Console and removes it from the file.
 - In CI, set `VITEHUB_CONSOLE_TOKEN` to an API key from **Account settings** > **API keys** in the Console. The token wins over a saved key only for its Console: `--console` where supported, else `VITEHUB_CONSOLE_URL`, else `https://console.vitehub.dev`. App config can select a saved login, but cannot change where the CLI sends the token.
 
@@ -804,7 +804,7 @@ A leaked login key reaches every team that you are in, with your role in each. R
 
 ## List your teams
 
-`vitehub teams list` lists the teams that you are a member of in the Console, with your roles. It matches the `list_teams` tool of the Console MCP. The `default` column marks the team that a call acts on when you name none: the team of your Console key. A key from `vitehub login` acts on any team in the list when you pass `--team <id|slug>`. A key made in the Console acts only on its own team. With `--json`, the default team has `default: true`.
+`vitehub teams list` lists the teams that you are a member of in the Console, with your roles. It matches the `list_teams` tool of the Console MCP. The `default` column marks the team that a call acts on when you name none: the team of your Console key. A key from `vitehub login` acts on any team in the list when you pass `--team <id|slug>`. A key made in the Console acts only on its own team. With `--json`, the default team has `default: true` in `output`.
 
 ```bash [Terminal]
 vitehub teams list
@@ -817,14 +817,14 @@ team_a1b2  Acme  acme  owner   yes
 
 ## Link an app to a Console
 
-`vitehub apps` lists, links, checks, and unlinks the apps of your team in the Console, with the key of `vitehub login`. It needs no project. The commands cover the same tasks as the Console MCP tools. `--json` prints a CLI result, not an MCP tool response.
+`vitehub apps` lists, links, checks, and unlinks the apps of your team in the Console, with the key of `vitehub login`. It needs no project. The commands cover the same tasks as the Console MCP tools. With `--json` or in a pipe, they print the [result document](/docs/cli/inspect#result-document), not an MCP tool response.
 
 | CLI | Console MCP tool |
 | --- | --- |
 | `vitehub apps list` | `list_apps` |
 | `vitehub apps link <url> [--label <name>] [--kind site]` | `link_app` |
 | `vitehub apps check <id>` | `check_app` |
-| `vitehub apps unlink <id> --delete-hosted-comments` | `unlink_app` |
+| `vitehub apps unlink <id>` | `unlink_app` |
 
 ```bash [Terminal]
 vitehub apps link https://app.example.com --label Docs
@@ -846,7 +846,7 @@ The app answers signed requests of https://console.vitehub.dev.
 - `apps link` of a URL that the team already linked prints the same link and key again, so you can run it on every deploy. Only owners and admins may link.
 - The variable holds the public key of the link. It is not a secret, but set it as a secret on Cloudflare so that a deploy from the dashboard or `wrangler deploy` keeps it.
 - `apps check` exits with `1` if the deployed app does not accept the Console's signed request.
-- `apps unlink` deletes the private key of the link and the hosted comment threads of the app. Confirm at the prompt, or pass `--yes` or `--delete-hosted-comments`.
+- `apps unlink` deletes the private key of the link and the hosted comment threads of the app. Confirm at the prompt, or pass `--yes` in a script. The CLI ignores `--yes` from a coding agent.
 
 ### `CLI_CONSOLE_REQUEST_FAILED`
 

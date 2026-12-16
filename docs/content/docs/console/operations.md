@@ -143,13 +143,13 @@ pnpm vitehub reports list --help
 pnpm vitehub reports list acme --url https://app.example.com --json
 ```
 
-Each input key becomes a flag unless it is in `cli.positional`. The flags `--timeout`, `--json`, `--yes` and `--input` belong to every command, so an input key with one of these names fails with `INTERNAL_R0020`, unless the key is in `cli.positional` or the operation sets `exclude.cli`.
+Each input key becomes a flag unless it is in `cli.positional`. These flags belong to every command: `--color`, `--format`, `--full`, `--help`, `--input`, `--json`, `--max-chars`, `--no-input`, `--non-interactive`, `--quiet`, `--read-only`, `--timeout`, `--verbose`, `--version`, and `--yes`. An input key with one of these names, such as `format` or `readOnly`, fails with `INTERNAL_R0020`, unless the operation sets `exclude.cli`.
 
-If `url` is an input flag, `--url` after the command name is the input, and `--url` before the command name names the app. For example, `vitehub --url https://app.example.com pages fetch --url https://example.com` fetches `https://example.com` on the deployed app. A second `--url` after the command name fails with `CLI_R0003` unless the input is a repeatable list. If `url` is positional or not an input, `--url` always names the app. See [Run any operation](/docs/cli/inspect#run-any-operation) for `--json`, `--yes`, `--url` and credentials.
+If `url` is an input flag, `--url` after the command name is the input, and `--url` before the command name names the app. For example, `vitehub --url https://app.example.com pages fetch --url https://example.com` fetches `https://example.com` on the deployed app. If `url` is not an input, `--url` always names the app. See [Run any operation](/docs/cli/inspect#run-any-operation) for `--json`, `--yes`, `--url` and credentials.
 
 Two operations on the same `vitehub <namespace> <command>` fail the build, so rename one with `cli.command`.
 
-A `destructive` operation asks for confirmation, or needs `--yes`. The CLI applies the schema's defaults and transforms first, and if the server still parses a call as destructive that the CLI treated as a read, it fails with `INTERNAL_R0026`; check the call and pass `--yes`.
+A `destructive` operation asks for confirmation, or needs `--yes` in a script. The CLI ignores `--yes` from a coding agent. The CLI applies the schema's defaults and transforms first, and if the server still parses a call as destructive that the CLI treated as a read, it fails with `INTERNAL_R0026`; check the call and pass `--yes`.
 
 ::note
 The generated commands call the Console RPC that `vitehub()` installs.
@@ -190,18 +190,19 @@ An operation fails by throwing an error with these fields:
 | `details` | JSON for a program, such as per-field issues. Kept for a status below 500. |
 | `status` | An HTTP status from 400 to 599. Defaults to 500. |
 
-Every surface reports them. The RPC answers `{ ok: false, code, message, fix, status }`, the CLI prints the code, message and fix on stderr and exits with `1`, and an Agent tool returns `{ ok: false, error }` for a status below 500, so the model can act on it.
+Every surface reports them. The RPC answers `{ ok: false, code, message, fix, status }`, the CLI exits with `1` and prints the failure on stderr, or in the [result document](/docs/cli/inspect#result-document) with `--json` or in a pipe, and an Agent tool returns `{ ok: false, error }` for a status below 500, so the model can act on it.
 
 | Code | When |
 | --- | --- |
 | `CLI_OPERATIONS_LOAD_FAILED` | The CLI could not load an operation module, so its commands are missing. The message names the module and the error. |
 | `INTERNAL_R0020` | The definition is not valid: a bad name, a reserved input key, or an `http.maxBytes` below 64 KiB. |
-| `INTERNAL_R0021` | The app has no operation with that name. |
+| `WHOCALLS_UNKNOWN_OPERATION` | The app has no operation with that name. |
+| `WHOCALLS_USAGE` | The CLI does not know a flag or a command, or a value is missing. The command exits with `2`. |
 | `WHOCALLS_INVALID_INPUT` | The input does not match the schema. The message lists the fields. |
 | `WHOCALLS_NOT_ALLOWED` | The access lacks the operation's section, or only reads it (`'<section>:read'`) and the call writes. |
 | `INTERNAL_R0024` | The CLI could not reach the app. |
 | `INTERNAL_R0025` | A dev server answered for another project. |
-| `INTERNAL_R0026` | The server parsed a destructive call that the generated CLI command did not confirm. Review the call and pass `--yes`. |
+| `INTERNAL_R0026` | The server parsed a destructive call that the generated CLI command did not confirm. Approve it at the prompt, or pass `--yes` in a script. |
 | `INTERNAL_B0048` | Two operations have the same name. |
 
 ## Call format
@@ -240,6 +241,6 @@ A failure has `e` instead, with `code`, `message` and `status`, plus `fix`, `doc
 
 `blob.put`, `blob.delete`, `kv.set` and `kv.delete` write, so a read-only role needs `'blob:read'` or `'kv:read'`. `databases.browse`, `databases.migrations` and `databases.tables` run as `vitehub database rows`, `migrations` and `tables`, and the Workspace operations, which read kept history, as `vitehub workspace history`, `refs` and `get`. `content.render` has no CLI command, because it returns page HTML for agents. An app without `server/content.ts` has no Content operations.
 
-The task operations exist only when the app has tasks, and `task.run` is `destructive`, so the CLI asks for `--yes` and Agents need approval. The Console shows no `tasks` section, but `authorize` can grant it by name. Queue has no peek, because the provider-independent Queue contract cannot read a backlog.
+The task operations exist only when the app has tasks, and `task.run` is `destructive`, so the CLI asks first, or takes `--yes` in a script, and Agents need approval. The Console shows no `tasks` section, but `authorize` can grant it by name. Queue has no peek, because the provider-independent Queue contract cannot read a backlog.
 
 `cache.list`, `cache.get`, and `cache.delete` exist only when the app sets `cache`. They run as `vitehub cache list`, `get`, and `delete`. `cache.delete` is destructive, so a role needs `cache`. `cache:read` lists and reads.

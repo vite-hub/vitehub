@@ -13,7 +13,7 @@ The app's own Site access policy decides what you see and what you give. A perso
 | Operation | MCP tool | CLI command | Kind |
 | --- | --- | --- | --- |
 | `access.site-list` | `list_site_access` | `vitehub access site-list <id>` | Read |
-| `access.site-invite` | `invite_site_guest` | `vitehub access site-invite <id> <name> --grants a,b` | Write |
+| `access.site-invite` | `invite_site_guest` | `vitehub access site-invite <id> <name> --grants a --grants b` | Write |
 | `access.site-revoke-invite` | `revoke_site_invite` | `vitehub access site-revoke-invite <id> <invite>` | Destructive |
 | `access.site-revoke-session` | `revoke_site_session` | `vitehub access site-revoke-session <id> <session>` | Destructive |
 | `access.site-phone-link` | None | `vitehub access site-phone-link <id>` | Write |
@@ -35,7 +35,7 @@ Hosted Comments guests belong to the Console, not to the app. Every member lists
 | `access.comments-revoke-invite` | `revoke_comments_invite` | `vitehub access comments-revoke-invite <id> <invite>` | Destructive |
 | `access.comments-revoke-access` | `revoke_comments_access` | `vitehub access comments-revoke-access <id> <session>` | Destructive |
 
-A destructive operation refuses the call until `confirm` is `true`. The CLI sets it when you confirm at the prompt or pass `--yes`.
+A destructive operation refuses the call until `confirm` is `true`. The CLI sets it only when you confirm at the prompt or a script passes `--yes`.
 
 ## Members and these grants
 
