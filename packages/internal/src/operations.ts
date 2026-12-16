@@ -2,6 +2,7 @@ import type { ViteHubCliContext } from "./cli.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecordOrFunction as isObject } from "./object.ts"
 import { operationRpcPath } from "./operation-rpc-path.ts"
+import { standardIssueText } from "./standard-schema.ts"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import { hasOperationDefinition, invalidDefinition, isOperation, isSectionId, nameOperationFromPath, operationInputJsonSchema, reservedOperationNamespaces } from "./operation-definition.ts"
@@ -182,10 +183,7 @@ export { installOperationRegistry, installOperationRegistryLoader, installOperat
 
 /** Issues of a failed Standard Schema check as one short line per issue. */
 export function describeInputIssues(issues: readonly StandardSchemaV1.Issue[]): string {
-  return issues.slice(0, 5).map((issue) => {
-    const path = (issue.path ?? []).map(segment => String(isObject(segment) && "key" in segment ? segment.key : segment)).join(".")
-    return path ? `${path}: ${issue.message}` : issue.message
-  }).join(" ")
+  return issues.slice(0, 5).map(standardIssueText).join(" ")
 }
 
 function describeInputFields(schema: Record<string, unknown>): string | undefined {

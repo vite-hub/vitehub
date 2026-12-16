@@ -1,7 +1,7 @@
 import { readElicitation, toElicitation } from "@vite-hub/forms"
 import { mcpArgumentsInvalid, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
-import { standardJsonSchema } from "@vite-hub/internal/standard-schema"
+import { standardIssueText, standardJsonSchema } from "@vite-hub/internal/standard-schema"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
@@ -112,10 +112,7 @@ function failure(name: string, error: unknown): McpToolResult {
 }
 
 function issueLines(issues: ReadonlyArray<{ message: string, path?: ReadonlyArray<PropertyKey | { key: PropertyKey }> }>): string {
-  return issues.slice(0, 5).map((issue) => {
-    const path = (issue.path ?? []).map(segment => String(isRecord(segment) ? segment.key : segment)).join(".")
-    return path ? `${path}: ${issue.message}` : issue.message
-  }).join("; ")
+  return issues.slice(0, 5).map(standardIssueText).join("; ")
 }
 
 function issuesText(name: string, issues: Parameters<typeof issueLines>[0]): string {
