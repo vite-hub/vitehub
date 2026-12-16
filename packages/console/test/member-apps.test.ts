@@ -325,10 +325,7 @@ describe("Console-owned paths of a member with section limits", () => {
     vi.stubEnv("VITEHUB_CONSOLE_ENV_VALUES", "1")
     vi.stubEnv("VITEHUB_CONSOLE_ENV_KEY", "e".repeat(64))
     const { docs, run, shop } = await setup()
-    vi.stubGlobal("fetch", async (_target: unknown, init?: RequestInit) => {
-      const body: unknown = JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer))
-      return operationRpcResponse(body, { ok: true, value: { sections: ["comments"] } })
-    })
+    vi.stubGlobal("fetch", async (target: Request | string | URL) => operationRpcResponse(target, { ok: true, output: { sections: ["comments"] } }))
     await expect(run("apps.check", { id: shop.id })).resolves.toMatchObject({ linked: true, consoleEnvValues: true, answer: { sections: ["comments"] } })
     await run("app-env.set", { id: shop.id, name: "API_TOKEN", value: "test-value" })
     await run("members.update", { id: "m2", projectIds: [docs.id, shop.id], projectSections: { [docs.id]: ["site"], [shop.id]: ["comments:read", "env:read"] } })
@@ -340,11 +337,11 @@ describe("Console-owned paths of a member with section limits", () => {
 describe("the default access of a member", () => {
   function stubApp() {
     const callers: Record<string, unknown>[] = []
-    vi.stubGlobal("fetch", async (_target: unknown, init?: RequestInit) => {
-      const body: unknown = JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer))
-      const { operation } = operationRpcRequest(body)
+    vi.stubGlobal("fetch", async (target: Request | string | URL, init?: RequestInit) => {
+      const body = new TextDecoder().decode(init?.body as ArrayBuffer)
+      const { operation } = operationRpcRequest(target, body)
       callers.push(JSON.parse(Buffer.from(new Headers(init?.headers).get("x-vitehub-caller") ?? "", "base64url").toString()))
-      return operationRpcResponse(body, { ok: true, value: operation === "site.access" ? { write: true, roles: [{ id: "comments-write", label: "Comment" }] } : { reference: [] } })
+      return operationRpcResponse(target, { ok: true, output: operation === "site.access" ? { write: true, roles: [{ id: "comments-write", label: "Comment" }] } : { reference: [] } })
     })
     return callers
   }

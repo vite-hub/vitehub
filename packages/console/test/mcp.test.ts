@@ -124,30 +124,30 @@ beforeAll(async () => {
 
   vi.stubGlobal("fetch", vi.fn(async (target: Request | string | URL, init?: RequestInit) => {
     const url = String(target)
-    const body: unknown = JSON.parse(init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : String(init?.body ?? "{}"))
+    const body = init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : String(init?.body ?? "")
     if (url === "https://vitehub.dev/mcp") {
-      const params = Reflect.get(Object(body), "params") as { name: string, arguments: Record<string, unknown> }
+      const params = Reflect.get(Object(JSON.parse(body)), "params") as { name: string, arguments: Record<string, unknown> }
       const result = { content: [{ text: `# ${params.name} ${JSON.stringify(params.arguments)}`, type: "text" }], isError: false }
       return new Response(`event: message\ndata: ${JSON.stringify({ id: 1, jsonrpc: "2.0", result })}\n\n`, { headers: { "content-type": "text/event-stream" } })
     }
-    expect(url).toBe(`${appUrl}/_vitehub/rpc`)
     const headers = new Headers(init?.headers)
     const [name, value] = linkVariable.split("=")
     const keys = readConsolePublicKeys({ [name!]: value })
     const verified = keys instanceof Map ? await verifyConsoleSignature({ headers, keys, method: "POST", origin: appUrl, url }) : keys
-    const answer = (result: Parameters<typeof operationRpcResponse>[1]) => operationRpcResponse(body, result)
+    const answer = (result: Parameters<typeof operationRpcResponse>[1]) => operationRpcResponse(target, result)
     if (!("caller" in verified)) return Response.json({ code: verified.code, message: verified.message, ok: false, status: 401 }, { status: 401 })
-    const { input, operation } = operationRpcRequest(body)
+    const { input, operation } = operationRpcRequest(target, body)
+    expect(url).toBe(`${appUrl}/_vitehub/rpc/${operation}`)
     appCalls.push({ caller: verified.caller, headers, input, operation })
     const mcp = verified.caller.via === "console" && verified.caller.surface === "mcp"
     const confirmed = verified.caller.via === "console" && verified.caller.confirmed === true
     const readOnly = verified.caller.via === "console" && verified.caller.readOnly === true
-    if (operation === "project.get") return answer({ ok: true, value: { name: "probe", operations: ["kv.list", "kv.del", "content.save"], protocol: 1, sections: ["kv", "content"], vitehub: "0.0.1", ...(mcp ? { reference: operationReference } : {}) } })
-    if (readOnly && !["kv.list", "webhooks.subscriptions", "webhooks.subscription-deliveries"].includes(operation) && !(operation === "content.publish" && Reflect.get(Object(input), "dryRun") === true)) return answer({ code: "CONSOLE_ACCESS_DENIED", message: `${operation} is a write operation, and this caller may only read.`, ok: false, status: 403 })
-    if (mcp && operation === "documents.action") return answer({ code: "CONSOLE_ACCESS_DENIED", message: "documents.action is not open to MCP clients. Use it from the Console.", ok: false, status: 403 })
-    if (mcp && operation === "content.save" && Reflect.get(Object(input), "ifDigest") === undefined) return answer({ code: "CONTENT_R0009", message: "content.save requires ifDigest on MCP calls.", ok: false, status: 400 })
-    if (mcp && operation === "kv.del" && !confirmed) return answer({ code: "INTERNAL_R0026", message: "Confirm the change.", ok: false, status: 409 })
-    return answer({ ok: true, value: { deleted: 1 } })
+    if (operation === "project.get") return answer({ ok: true, output: { name: "probe", operations: ["kv.list", "kv.del", "content.save"], protocol: 1, sections: ["kv", "content"], vitehub: "0.0.1", ...(mcp ? { reference: operationReference } : {}) } })
+    if (readOnly && !["kv.list", "webhooks.subscriptions", "webhooks.subscription-deliveries"].includes(operation) && !(operation === "content.publish" && Reflect.get(Object(input), "dryRun") === true)) return answer({ failure: { code: "CONSOLE_ACCESS_DENIED", status: 403, why: `${operation} is a write operation, and this caller may only read.` }, ok: false })
+    if (mcp && operation === "documents.action") return answer({ failure: { code: "CONSOLE_ACCESS_DENIED", status: 403, why: "documents.action is not open to MCP clients. Use it from the Console." }, ok: false })
+    if (mcp && operation === "content.save" && Reflect.get(Object(input), "ifDigest") === undefined) return answer({ failure: { code: "CONTENT_R0009", status: 400, why: "content.save requires ifDigest on MCP calls." }, ok: false })
+    if (mcp && operation === "kv.del" && !confirmed) return answer({ failure: { code: "INTERNAL_R0026", status: 409, why: "Confirm the change." }, ok: false })
+    return answer({ ok: true, output: { deleted: 1 } })
   }))
 })
 

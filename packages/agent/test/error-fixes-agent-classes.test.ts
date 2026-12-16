@@ -14,7 +14,7 @@ import { runConversationsExportCli } from "../src/internal/conversations-cli.ts"
 
 import { agentChannelOperations } from "../src/operations.ts"
 
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 
 const directories: string[] = []
 afterEach(async () => {
@@ -40,10 +40,10 @@ it("prints the fix of a bad conversations export command", async () => {
 
 it("answers a Channel operation failure with its code, status, and fix", async () => {
   const registry = createOperationRegistry([{ operations: agentChannelOperations }])
-  const call = async (name: string, input: object) => operationResultOf(await registry.call(name, input, { app: { access: { mode: "open", sections: "all" }, env: {}, user: null }, caller: "http" }))
-  await expect(call("channels.list", {})).resolves.toMatchObject({ code: "AGENT_CHANNELS_HOST_UNAVAILABLE", fix: expect.stringContaining("VITEHUB_AGENT_STATE_URL"), status: 503 })
+  const call = async (name: string, input: object) => await registry.call(name, input, { app: { access: { mode: "open", sections: "all" }, env: {}, user: null }, caller: "http" })
+  await expect(call("channels.list", {})).resolves.toMatchObject({ failure: { code: "AGENT_CHANNELS_HOST_UNAVAILABLE", fix: expect.stringContaining("VITEHUB_AGENT_STATE_URL"), status: 503 }, ok: false })
   installChannelsConsoleHost({ agents: {}, handlers: {}, options: () => ({}) })
-  await expect(call("channels.threads", { agent: "ghost", channel: "telegram" })).resolves.toMatchObject({ code: "AGENT_CHANNELS_NOT_FOUND", fix: expect.stringContaining("vitehub channels list"), status: 404 })
+  await expect(call("channels.threads", { agent: "ghost", channel: "telegram" })).resolves.toMatchObject({ failure: { code: "AGENT_CHANNELS_NOT_FOUND", fix: expect.stringContaining("vitehub channels list"), status: 404 }, ok: false })
 })
 
 it("keeps the status and message of an Agent HTTP error and gives it a fix", async () => {

@@ -8,11 +8,10 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { VITEHUB_PROJECT_ROOT } from "@vite-hub/internal/build/vite"
-import { collectOperationContributions, createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { collectOperationContributions, createOperationRegistry, failureStatus } from "@vite-hub/internal/operations"
 import { createStandaloneOperationHandler } from "@vite-hub/internal/operations-dev"
 
 import { runViteHubCli } from "../../cli/src/index.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
 import { createLocalQueueClient, createLocalQueueEngine, localQueueDeliveryRules } from "../../queue/src/drivers/local.ts"
 import { createDrizzleWebhookStore, webhooksTables } from "../src/database.ts"
 import { defineWebhook, sendWebhook } from "../src/index.ts"
@@ -20,6 +19,7 @@ import { webhooksOperations } from "../src/operations.ts"
 import { deliverWebhookWake, installWebhooks, webhooksQueueName } from "../src/runtime.ts"
 import { hubWebhooks } from "../src/vite.ts"
 
+import type { Result } from "@vite-hub/internal/operations"
 import type { IncomingHttpHeaders, Server } from "node:http"
 import type { LocalQueueEngine } from "../../queue/src/drivers/local.ts"
 import type { WebhookDefinition } from "../src/index.ts"
@@ -105,19 +105,24 @@ function local(url: string | URL | Request, init?: RequestInit): Promise<Respons
   return handler.fetch(Object.assign(new Request(url, init), { ip: "127.0.0.1" }))
 }
 
-async function rpc(operation: string, input?: unknown) {
-  const response = await local("http://localhost:5173/_vitehub/rpc", {
+function withStatus(result: Result): Result {
+  return result.ok ? result : { ...result, failure: { ...result.failure, status: result.failure.status ?? failureStatus(result.failure.code) } }
+}
+
+async function rpc(operation: string, input: unknown = {}): Promise<Result> {
+  const response = await local(`http://localhost:5173/_vitehub/rpc/${operation}`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-vitehub-console": "1" },
-    body: operationRpcBody(operation, input),
+    body: JSON.stringify(input),
   })
-  return operationRpcResponseResult(response)
+  const result = await response.json() as Result
+  return result.ok ? result : { ...result, failure: { ...result.failure, status: response.status } }
 }
 
 async function value<T = Record<string, unknown>>(operation: string, input?: unknown): Promise<T> {
   const result = await rpc(operation, input)
-  expect(result, JSON.stringify(result)).toMatchObject({ ok: true })
-  return result.value
+  if (!result.ok) throw new Error(`${operation} failed: ${JSON.stringify(result)}`)
+  return result.output as T
 }
 
 async function sent(id: string) {
@@ -165,7 +170,7 @@ describe("webhooks operations through the RPC", () => {
     await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 5_000 })
     const registry = createOperationRegistry([{ operations: webhooksOperations }])
     const context = { access: { mode: "console", sections: ["webhooks:personal"] }, user: { id: "ana" } }
-    expect(await registry.call("webhooks.redeliver", { id: tested.id, subscriptionId: "whe_other" }, { app: context, caller: "mcp" }).then(operationResultOf)).toMatchObject({ ok: false, status: 404 })
+    expect(await registry.call("webhooks.redeliver", { id: tested.id, subscriptionId: "whe_other" }, { app: context, caller: "mcp" }).then(withStatus)).toMatchObject({ failure: { status: 404 }, ok: false })
     expect(received[0]!.headers).toMatchObject({ "x-vitehub-event": "webhooks.test", "x-vitehub-delivery": tested.id, "x-vitehub-events": "1" })
     expect(JSON.parse(received[0]!.body)).toEqual({ test: true, webhook: "digest" })
     await sent(tested.id)
@@ -208,14 +213,13 @@ describe("webhooks operations through the RPC", () => {
 
   it("fails with the Webhooks code, the fix, and an HTTP status", async () => {
     const [, pendingSend] = await sendWebhook("digest", {}, { event: "test", key: "errors" })
-    expect(await rpc("webhooks.redeliver", { id: pendingSend!.id })).toMatchObject({ ok: false, code: "WEBHOOKS_DELIVERY_ACTIVE", status: 409 })
+    expect(await rpc("webhooks.redeliver", { id: pendingSend!.id })).toMatchObject({ failure: { code: "WEBHOOKS_DELIVERY_ACTIVE", status: 409 }, ok: false })
     await value("webhooks.cancel", { id: pendingSend!.id })
-    expect(await rpc("webhooks.flush", { id: pendingSend!.id })).toMatchObject({ ok: false, code: "WEBHOOKS_DELIVERY_NOT_PENDING", status: 409, fix: expect.stringContaining("redeliver") })
-    expect(await rpc("webhooks.get", { id: "whd_missing" })).toMatchObject({ ok: false, code: "WEBHOOKS_DELIVERY_NOT_FOUND", status: 404 })
-    expect(await rpc("webhooks.test", { name: "missing" })).toMatchObject({ ok: false, code: "WEBHOOKS_NOT_FOUND", status: 404 })
+    expect(await rpc("webhooks.flush", { id: pendingSend!.id })).toMatchObject({ failure: { code: "WEBHOOKS_DELIVERY_NOT_PENDING", status: 409, fix: expect.stringContaining("redeliver") }, ok: false })
+    expect(await rpc("webhooks.get", { id: "whd_missing" })).toMatchObject({ failure: { code: "WEBHOOKS_DELIVERY_NOT_FOUND", status: 404 }, ok: false })
+    expect(await rpc("webhooks.test", { name: "missing" })).toMatchObject({ failure: { code: "WEBHOOKS_NOT_FOUND", status: 404 }, ok: false })
     const unset = await rpc("webhooks.test", { name: "unset" })
-    expect(unset).toMatchObject({ ok: false, code: "WEBHOOKS_URL_UNSET", status: 409, fix: expect.stringContaining("Set the variable") })
-    expect(unset.message).toContain("WEBHOOK_OPS_UNSET_URL")
+    expect(unset).toMatchObject({ failure: { code: "WEBHOOKS_URL_UNSET", status: 409, fix: expect.stringContaining("Set the variable"), why: expect.stringContaining("WEBHOOK_OPS_UNSET_URL") }, ok: false })
     expect((await rpc("webhooks.deliveries", { limit: 0 })).ok).toBe(false)
     expect((await rpc("webhooks.flush", {})).ok).toBe(false)
     expect(received).toHaveLength(0)
@@ -247,10 +251,10 @@ describe("webhooks operations through the RPC", () => {
       "webhooks.subscription-delete": "destructive",
       "webhooks.subscription-deliveries": "read",
     })
-    expect(await registry.call("webhooks.list", {}, { app: context, caller: "mcp" }).then(operationResultOf)).toMatchObject({ ok: true })
-    expect(await registry.call("webhooks.pending", {}, { app: context, caller: "mcp" }).then(operationResultOf)).toMatchObject({ ok: true })
+    expect(await registry.call("webhooks.list", {}, { app: context, caller: "mcp" }).then(withStatus)).toMatchObject({ ok: true })
+    expect(await registry.call("webhooks.pending", {}, { app: context, caller: "mcp" }).then(withStatus)).toMatchObject({ ok: true })
     for (const [name, input] of [["webhooks.test", { name: "now" }], ["webhooks.flush", { id: "whd_x" }], ["webhooks.cancel", { id: "whd_x" }], ["webhooks.redeliver", { id: "whd_x" }]] as const) {
-      expect(await registry.call(name, input, { app: context, caller: "mcp" }).then(operationResultOf)).toMatchObject({ ok: false, code: "WHOCALLS_NOT_ALLOWED", status: 403 })
+      expect(await registry.call(name, input, { app: context, caller: "mcp" }).then(withStatus)).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED", status: 403 }, ok: false })
     }
     expect(received).toHaveLength(0)
   })

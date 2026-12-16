@@ -23,7 +23,7 @@ import { createCloudflareAgentState } from "../src/state/providers/cloudflare.ts
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import { createFakeCloudflareStateNamespace } from "./support/cloudflare-state-namespace.ts"
 
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 
 import type { AgentCapabilityDefinition, AgentChatOptions } from "../src/types.ts"
 import type { OperationApp } from "@vite-hub/internal/operations"
@@ -274,7 +274,7 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
 
 const adminContext = (overrides: Partial<OperationApp> = {}): OperationApp => ({
   access: { mode: "open", sections: "all" },
-  request: new Request("http://vitehub.local/_vitehub/rpc"),
+  request: new Request("http://vitehub.local/_vitehub/rpc/channels.list"),
   user: null,
   ...overrides,
 })
@@ -295,9 +295,9 @@ const registry = createOperationRegistry([{ operations: agentChannelOperations }
 
 function operation<Name extends keyof Operations>(name: Name, overrides: Partial<OperationApp> = {}, caller: "http" | "agent" = "http") {
   return async (input: OperationRequest<Name>): Promise<Awaited<ReturnType<Operations[Name]["run"]>>> => {
-    const result = operationResultOf(await registry.call(name, input, { app: adminContext(overrides), caller }))
-    if (!result.ok) throw Object.assign(new Error(result.message), result)
-    return result.value as Awaited<ReturnType<Operations[Name]["run"]>>
+    const result = await registry.call(name, input, { app: adminContext(overrides), caller })
+    if (!result.ok) throw Object.assign(new Error(result.failure.why), result.failure)
+    return result.output as Awaited<ReturnType<Operations[Name]["run"]>>
   }
 }
 
