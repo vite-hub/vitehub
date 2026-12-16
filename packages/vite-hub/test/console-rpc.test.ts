@@ -74,9 +74,9 @@ describe("Console RPC", () => {
   it("rejects malformed calls before running an operation", async () => {
     const cases: Array<[Promise<Response>, number]> = [
       [handleConsoleRpcRequest(new Request(`${callURL}/sections.list`, { headers: { [consoleRpcHeader]: "1" } })), 405],
-      [handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/__sse", { body: "{}", headers: { [consoleRpcHeader]: "1" }, method: "POST" })), 404],
-      [handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/other/_vitehub/rpc", { body: "{}", headers: { [consoleRpcHeader]: "1" }, method: "POST" })), 404],
-      [handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/__call", { body: "{}", headers: { [consoleRpcHeader]: "1" }, method: "POST" })), 404],
+      [handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/__sse", { body: "{}", headers, method: "POST" })), 404],
+      [handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/other/_vitehub/rpc", { body: "{}", headers, method: "POST" })), 404],
+      [handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/__call", { body: "{}", headers, method: "POST" })), 404],
       [call("sections.list", "{"), 400],
       [call("sections.list", `{"operation":"sections.list","input":{}}`), 400],
       [call("sections.list", JSON.stringify({ m: "sections.list", a: [] })), 400],
@@ -128,7 +128,7 @@ describe("Console RPC", () => {
     installConsoleSections("/console-rpc-test", ["agents"])
     const response = await handleConsoleRpcRequest(new Request("https://vitehub.local/tools/_vitehub/rpc/sections.list", {
       body: "{}",
-      headers,
+      headers: { "content-type": "application/json", ...headers },
       method: "POST",
     }))
     expect(response.status).toBe(200)
@@ -138,7 +138,7 @@ describe("Console RPC", () => {
   it("accepts browser same-origin metadata behind TLS termination", async () => {
     const response = await handleConsoleRpcRequest(new Request(`${callURL}/sections.list`, {
       body: "{}",
-      headers: { origin: "https://vitehub.local", "sec-fetch-site": "same-origin" },
+      headers: { "content-type": "application/json", origin: "https://vitehub.local", "sec-fetch-site": "same-origin" },
       method: "POST",
     }))
     expect(response.status).toBe(200)
