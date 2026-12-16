@@ -14,7 +14,7 @@ import type {
   AuthConsoleQuery,
 } from "@vite-hub/auth/console";
 
-import { authConsoleActionOperations, authConsoleReadOperations } from "../auth-operations";
+import { authConsoleActionOperations, authConsoleReadOperations, authConsoleSignUpOperation } from "../auth-operations";
 import { consoleDateTime } from "./format";
 import { requestConsoleOperation } from "./request";
 import { openSiteAction } from "./site-link";
@@ -64,3 +64,7 @@ export const authFieldValue = (value: unknown) =>
     : Array.isArray(value)
       ? value.join(", ")
       : String(value);
+/** Chooses who may sign up with `auth.set-sign-up-mode`. */
+export async function changeSignUpMode(mode: "invite" | "open"): Promise<void> {
+  await requestConsoleOperation(authConsoleSignUpOperation, { mode });
+}

@@ -1,3 +1,5 @@
+import { isRecord } from "../object.ts"
+import { nitroFetchOwner } from "./nitro-fetch.ts"
 import { pageToolsHtmlTransform, scriptPolicyNonce } from "./page-tools-html.ts"
 import { readViteHubPageAccount, readViteHubPageSession, viteHubBasePath, viteHubPageSessionPath, viteHubPageToolsAssets, viteHubPageToolsCookie, viteHubPageToolsHintCookie, viteHubPageToolsInlineScript, viteHubPageToolsLoader, viteHubPageToolsMarker, viteHubPageToolsQuery, viteHubPageToolsWanted, viteHubPageSessionHandoffScript, withViteHubBase } from "./page-tools-shared.ts"
 import { applicationRequestOrigin, matchesPublicOrigin, setApplicationRequestOrigin } from "./request-origin.ts"
@@ -510,7 +512,6 @@ export interface ViteHubPageToolsInstallOptions {
  * bootstrap is in prerendered pages too, so a host that serves them as static files, such as Cloudflare Workers
  * static assets, still shows the pill. Call it from each owner's Nitro plugin: it installs once per app, whatever the
  * number of calls. It reads that app's registry and configured base on each request, so plugin order does not matter.
- * It wraps `nitroApp.fetch`, the Web entry that every preset and the prerenderer call. The tag uses `options.base`.
  * It binds each request to the app in Nitro's `request` hook too, since another wrapper of `fetch` may pass a copy of
  * the request inward, such as the `security` policy of `vite-hub` on Node.js.
  *
@@ -527,7 +528,7 @@ export interface ViteHubPageToolsInstallOptions {
  * hook changes the URL of a real Node.js request and not of a copy.
  */
 export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageToolsInstallOptions = {}): void {
-  if (nitroApp === null || typeof nitroApp !== "object") return
+  if (!isRecord(nitroApp)) return
   const { installed, bases } = state()
   if (options.base !== undefined) bases.set(nitroApp, viteHubBasePath(options.base))
   if (options.origins !== undefined) (state().origins ??= new WeakMap()).set(nitroApp, options.origins)
@@ -543,22 +544,23 @@ export function installViteHubPageTools(nitroApp: unknown, options: ViteHubPageT
     }])
   }
 
-  const fetch: unknown = Reflect.get(nitroApp, "fetch")
+  const owner = nitroFetchOwner(nitroApp)
+  const fetch = owner.fetch
   if (fetch instanceof Function) {
-    Reflect.set(nitroApp, "fetch", async (request: Request, ...rest: unknown[]) => {
+    Reflect.set(owner, "fetch", async (request: Request, ...rest: unknown[]) => {
       const base = state().bases.get(nitroApp) ?? ""
       const conditional = request instanceof Request && hasPageConditions(request)
       const handing = state().sessionHandoffs?.has(nitroApp) === true && request instanceof Request && mayHandOffSession(request)
       const early = conditional || handing ? pageAddition(nitroApp, request, base) : undefined
       const pending = handing && early === "loader" ? startHandoff(async (inner: Request): Promise<unknown> => {
         state().apps.set(inner, nitroApp)
-        return await Reflect.apply(fetch, nitroApp, [inner])
+        return await Reflect.apply(fetch, owner, [inner])
       }, request, base) : undefined
       const revalidates = early && revalidatesPage(request)
       const ifNoneMatch = revalidates ? request.headers.get("if-none-match") : null
       if (revalidates) request = withoutPageConditions(request)
       if (request instanceof Request) state().apps.set(request, nitroApp)
-      const response: unknown = await Reflect.apply(fetch, nitroApp, [request, ...rest])
+      const response: unknown = await Reflect.apply(fetch, owner, [request, ...rest])
       if (!(response instanceof Response) || !(request instanceof Request) || !isHtmlPage(response)) return response
       const addition = conditional || handing ? early : pageAddition(nitroApp, request, base)
       if (addition === "loader") {

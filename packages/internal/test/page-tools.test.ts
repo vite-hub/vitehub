@@ -205,6 +205,16 @@ describe("injectPageToolsLoader", () => {
 })
 
 describe("installViteHubPageTools on Nitro 3", () => {
+  it("adds the loader after Nitro captured its fetch during async startup", async () => {
+    const h3 = { fetch: (_request: Request) => streamed(["<body>Post</body>"]) }
+    const app = { h3, fetch: (request: Request) => h3.fetch(request) }
+    const serve = app.fetch
+    registerViteHubPageTool(app, comments)
+    installViteHubPageTools(app)
+    const page = await serve(new Request("http://site.test/posts/a?vitehub"))
+    expect(await page.text()).toContain(loaderTag)
+  })
+
   it("returns a response that is not an HTML page without reading its body or the request URL", async () => {
     const reads = { body: 0, url: 0 }
     class CountedResponse extends Response {

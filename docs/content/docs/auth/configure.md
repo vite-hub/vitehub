@@ -678,7 +678,24 @@ With a claim code set, Auth sets `verification.storeInDatabase: true`, including
 
 ## Choose who can sign in
 
-By default, anyone can sign up. Set `VITEHUB_MEMBERS` to let only some people sign up and sign in. Separate the entries with commas:
+Two settings decide who can sign up. The sign-up mode says whether a new person needs an invitation. `VITEHUB_MEMBERS` says who is allowed at all.
+
+### Choose the sign-up mode
+
+An admin picks the mode in the [Auth Console](/docs/auth/console), under Users, with the Sign-ups select:
+
+- **Invitation only** is the default. A new person can sign up only with a pending, unexpired team invitation for the email that the sign-in provider verified. This needs Better Auth's `organization()` plugin.
+- **Anyone** lets in every person that `VITEHUB_MEMBERS` allows, or everyone when it is not set.
+
+Auth stores the mode in its database, so no environment variable sets it. The mode checks only new users. Existing users keep signing in. These people always get in: the first user of an empty database, anonymous users, and the accounts and verified emails in `VITEHUB_ADMINS`.
+
+An email that the provider did not verify, such as one from an email and password sign-up, matches no invitation. An app without `organization()` has no invitations, so it needs Anyone. By default, every signed-in user can create a team and invite people, so limit who can invite in `organization()` when that is too wide. Auth gates sign-ups only when it has a database and Better Auth's `admin()` plugin, because only an admin can change the mode. Without them, anyone that `VITEHUB_MEMBERS` allows can sign up. It keeps the mode in the `verification` table, so it sets `verification.storeInDatabase: true`, including when sessions use `secondaryStorage`. Add the table to such an app before you upgrade.
+
+Upgrading changes the default: new sign-ups are refused until an admin picks Anyone. `VITEHUB_MEMBERS` still bounds both modes.
+
+### Limit who can sign up
+
+By default, `VITEHUB_MEMBERS` is not set and it lets in everyone that the sign-up mode allows. Set it to let only some people sign up and sign in. Separate the entries with commas:
 
 ```bash [Terminal]
 VITEHUB_MEMBERS=github:22072217,ada@example.com,@acme.com,github-org:acme pnpm dev

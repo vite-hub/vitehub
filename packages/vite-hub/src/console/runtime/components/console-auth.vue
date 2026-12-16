@@ -20,6 +20,7 @@ import {
   authDate,
   authFieldValue,
   changeAuthConsole,
+  changeSignUpMode,
   readAuthConsole,
 } from "../client/auth-management";
 import { queryChoice, queryInteger, querySelection, queryText, useConsoleQuery } from "../client/route-query";
@@ -102,6 +103,21 @@ const impersonating = computed(() => description.value?.impersonation?.active ??
 const appRoot = computed(() => (impersonating.value ? projectAppUrl("/") : "/"));
 const stopping = ref(false);
 const stopError = ref("");
+const signUpPending = ref(false);
+const signUpError = ref("");
+async function chooseSignUps(mode: string | number | (string | number)[] | null | undefined) {
+  if (mode !== "invite" && mode !== "open") return;
+  signUpPending.value = true;
+  signUpError.value = "";
+  try {
+    await changeSignUpMode(mode);
+    await refresh();
+  } catch (cause) {
+    signUpError.value = cause instanceof Error ? cause.message : "Could not change sign-ups.";
+  } finally {
+    signUpPending.value = false;
+  }
+}
 async function stopImpersonating() {
   const target = impersonating.value?.user.id;
   stopping.value = true;
@@ -360,6 +376,22 @@ onBeforeUnmount(() => {
           </p>
           <div v-else class="min-h-0 flex-1 overflow-auto">
             <div class="vitehub-console-page flex flex-col gap-3">
+              <div v-if="description?.signUps && page === 'users'" class="flex flex-wrap items-center gap-2 text-xs text-muted">
+                <span id="auth-sign-ups-label">Sign-ups</span>
+                <ConsoleSelect
+                  :model-value="description.signUps.mode"
+                  aria-labelledby="auth-sign-ups-label"
+                  :items="[
+                    { label: 'Invitation only', value: 'invite', description: description.signUps.invitations ? 'A new person needs a pending team invitation.' : 'This app has no teams, so nobody new can sign up.' },
+                    { label: 'Anyone', value: 'open', description: 'Anyone that VITEHUB_MEMBERS allows can sign up.' },
+                  ]"
+                  :disabled="!description.signUps.edit.enabled || signUpPending"
+                  :title="description.signUps.edit.reason"
+                  class="w-44"
+                  @update:model-value="chooseSignUps"
+                />
+                <p v-if="signUpError" role="alert" class="text-error">{{ signUpError }}</p>
+              </div>
               <details v-if="description?.access.length && page === 'users'" class="group text-xs text-muted">
                 <summary class="inline-flex cursor-pointer items-center gap-1 rounded-md select-none hover:text-highlighted">
                   <Icon name="i-lucide-chevron-right" class="size-3.5 group-open:rotate-90" aria-hidden="true" />

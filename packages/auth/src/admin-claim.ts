@@ -30,7 +30,8 @@ function claimIdentifier(hash: string): string {
   return `vitehub-admin-claim:${hash}`
 }
 
-function claimStorage<Options extends BetterAuthOptions>(context: AuthContext<Options>): AuthContext["internalAdapter"] {
+/** The verification storage that reads and writes the Auth database only, whatever `secondaryStorage` is. */
+export function claimStorage<Options extends BetterAuthOptions>(context: AuthContext<Options>): AuthContext["internalAdapter"] {
   // SAFETY: Better Auth accepts only the base adapter type here. Verification storage never calls the app-specific schema builder.
   return createInternalAdapter(context.adapter as DBAdapter, {
     options: { ...context.options, secondaryStorage: undefined },

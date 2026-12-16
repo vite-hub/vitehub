@@ -483,6 +483,23 @@ describe("Comments API", () => {
     await waitUntil.mock.calls[0]![0]
   })
 
+  it("includes replies saved by onComment in the create and reply responses", async () => {
+    const { call, comments } = await setup({
+      options: {
+        async onComment({ thread, message }) {
+          if (message.author.id === "ada") await comments.reply(thread.id, { author: { id: "editor" }, body: "Saved" })
+        },
+      },
+    })
+    const created = await call("/threads", { method: "POST", json: { page: "/", body: "One" } })
+    expect(created.body.data.messages).toMatchObject([{ body: "One" }, { body: "Saved" }])
+    const reply = await call(`/threads/${created.body.data.id}/comments`, { method: "POST", json: { body: "Two" } })
+    expect(reply.body).toMatchObject({
+      data: { body: "Two" },
+      thread: { messages: [{ body: "One" }, { body: "Saved" }, { body: "Two" }, { body: "Saved" }] },
+    })
+  })
+
   it("answers before the work that onComment gives to waitUntil, and the host keeps that work", async () => {
     let finish!: () => void
     let finished = false
