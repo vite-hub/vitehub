@@ -1,17 +1,19 @@
 import type { ViteHubCliContext } from "./cli.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecordOrFunction as isObject } from "./object.ts"
-import { operationRpcPath } from "./operation-rpc-path.ts"
+import { operationRpcBase, operationRpcPath } from "./operation-rpc-path.ts"
 
 import { hasOperationDefinition, invalidDefinition, isOperation, isSectionId, nameOperationFromPath, operationCallers, operationErrorOf, reservedOperationNamespaces } from "./operation-definition.ts"
-import type { AnyOperation, OperationAccess, OperationActor, OperationApp, OperationKind, OperationResult, OperationUser } from "./operation-definition.ts"
+import type { AnyOperation, OperationAccess, OperationActor, OperationApp, OperationKind, OperationUser } from "./operation-definition.ts"
 import { createRegistry } from "whocalls"
-import type { CallContext, Registry, Result, Verdict } from "whocalls"
+import { createClient } from "whocalls/client"
+import type { CallContext, Failure, Registry, RegistryOptions, Result, Verdict } from "whocalls"
 import packageJson from "../package.json" with { type: "json" }
 
 export * from "./operation-definition.ts"
+export type { Failure, Result } from "whocalls"
 
-export { operationRpcPath }
+export { operationRpcBase, operationRpcPath }
 /** Header that proves the caller is not a browser page. A foreign page cannot send it without a CORS preflight. */
 export const operationRpcHeader = "x-vitehub-console"
 /** Response header of the local dev RPC. Its value is {@link projectRootHash} of the project that the server runs. */
@@ -122,7 +124,7 @@ export function commandOf(operation: Pick<AnyOperation, "cli" | "name">): string
  * contribute fails with `INTERNAL_B0048`, a reserved CLI namespace with `INTERNAL_R0020`; whocalls checks the rest.
  * The registry turns thrown errors into an `OperationError`, since each built package has its own copy of that class.
  */
-export function createOperationRegistry(sources: Iterable<{ operations: readonly AnyOperation[], plugin?: string }>): OperationRegistry {
+export function createOperationRegistry(sources: Iterable<{ operations: readonly AnyOperation[], plugin?: string }>, options: Pick<RegistryOptions<OperationApp>, "unknown"> = {}): OperationRegistry {
   const byName = new Map<string, { operation: AnyOperation, plugin?: string }>()
   for (const source of sources) {
     for (const operation of source.operations) {
@@ -142,7 +144,7 @@ export function createOperationRegistry(sources: Iterable<{ operations: readonly
       throw invalidDefinition(operation.name, `the CLI namespace ${JSON.stringify(namespace)} is reserved for built-in commands. Set cli.command to other words.`)
     }
   }
-  return createRegistry(operations.map(operation => ({ ...operation, allow: sectionAllow(operation), run: registryRun(operation) })), { name: "vitehub", version: packageJson.version, callers: [...operationCallers] })
+  return createRegistry(operations.map(operation => ({ ...operation, allow: sectionAllow(operation), run: registryRun(operation) })), { ...options, name: "vitehub", version: packageJson.version, callers: [...operationCallers] })
 }
 
 function registryRun(operation: AnyOperation): AnyOperation["run"] {
@@ -281,23 +283,6 @@ export function isPromptFreeMcpWrite(name: string): boolean {
 
 export const promptFreeMcpWriteList: string = promptFreeMcpWrites.join(", ").replace(/, ([^,]+)$/, " or $1")
 
-const failureStatus: Readonly<Record<string, number>> = {
-  WHOCALLS_INVALID_INPUT: 400,
-  WHOCALLS_NOT_ALLOWED: 403,
-  WHOCALLS_READ_ONLY: 403,
-  WHOCALLS_UNKNOWN_OPERATION: 404,
-  WHOCALLS_EXCLUDED: 404,
-  WHOCALLS_APPROVAL_REQUIRED: 409,
-  WHOCALLS_TIMEOUT: 504,
-}
-
-/** A whocalls result in the shape that the Console RPC, the CLI, and agent tools send today. The HTTP adapter of the next step replaces it. */
-export function operationResultOf(result: Result): OperationResult {
-  if (result.ok) return { ok: true, value: result.output }
-  const { code, why, fix, docs, details, status } = result.failure
-  return { ok: false, code, message: why, ...(fix ? { fix } : {}), ...(docs ? { docs } : {}), ...(details ? { details } : {}), status: status ?? failureStatus[code] ?? 500 }
-}
-
 /** Operation names that other packages call by name, such as the Agent Invocations CLI. */
 export const invocationOperationNames = {
   cancel: "invocations.cancel",
@@ -359,9 +344,13 @@ export async function signedOperationHeaders(env: Record<string, string | undefi
   return headers
 }
 
-function unreachable(message: string, status = 503): OperationResult {
-  const error = internalErrorDiagnostics.INTERNAL_R0024({ message })
-  return { ok: false, code: error.code, fix: error.fix, message, status }
+function unreachable(operation: string, why: string, status = 503, changed: Result["changed"] = "no"): Result {
+  const error = internalErrorDiagnostics.INTERNAL_R0024({ message: why })
+  return failed(operation, changed, { code: error.code, fix: error.fix, status, why })
+}
+
+function failed(operation: string, changed: Result["changed"], failure: Failure): Result {
+  return { changed: changed === "yes" ? "unknown" : changed, durationMs: 0, failure, ok: false, operation }
 }
 
 function hasCredentials(env: Record<string, string | undefined>): boolean {
@@ -391,14 +380,15 @@ export function assertOperationConfirmed(call: OperationCallKind, confirmed: boo
   throw Object.assign(internalErrorDiagnostics.INTERNAL_R0026(), { status: 409 })
 }
 
-/** Call one operation over the RPC of a dev server or a deployed app. Never throws. */
-export async function callOperation(target: OperationTarget, name: string, input: unknown): Promise<OperationResult> {
+/** Call one operation over the RPC of a dev server or a deployed app with the whocalls client. Never throws. */
+export async function callOperation(target: OperationTarget, name: string, input: unknown): Promise<Result> {
   let origin = "the ViteHub app"
+  let answer: Response | undefined
   try {
     const base = new URL(target.url)
     if (!base.pathname.endsWith("/")) base.pathname = `${base.pathname}/`
-    const url = new URL(operationRpcPath.slice(1), base)
-    origin = url.origin
+    const rpc = new URL(operationRpcPath.slice(1), base)
+    origin = rpc.origin
     const env = target.roots?.length ? {} : target.env
     if (!target.authorization) {
       try {
@@ -406,56 +396,40 @@ export async function callOperation(target: OperationTarget, name: string, input
         readConsoleSigningKey(env)
       }
       catch (error) {
-        return { ok: false, code: "INTERNAL_R0024", fix: "Run `vitehub secret console-key` for a new key pair. Set its private key here and its public key on the app.", message: error instanceof Error ? error.message : String(error), status: 401 }
+        return failed(name, "no", { code: "INTERNAL_R0024", fix: "Run `vitehub secret console-key` for a new key pair. Set its private key here and its public key on the app.", status: 401, why: error instanceof Error ? error.message : String(error) })
       }
     }
-    const { callOperationRpc, readOperationRpcError } = await import("./operation-rpc.ts")
-    const outcome = await callOperationRpc(name, input ?? {}, async (body) => {
-      const signal = target.signal ?? AbortSignal.timeout(target.timeout ?? 30_000)
-      const headers = target.authorization ? operationHeaders() : await signedOperationHeaders(env, url, body)
-      if (target.authorization) headers.set("authorization", target.authorization)
-      if (target.authorization && target.team) headers.set(consoleTeamHeader, target.team)
-      if (target.confirmed !== undefined) headers.set(operationConfirmationHeader, target.confirmed ? "confirmed" : "required")
-      if (target.roots?.length) headers.set(operationExpectedRootsHeader, target.roots.map(projectRootHash).join(","))
-      signal.throwIfAborted()
-      const response = await (target.fetch ?? fetch)(url.href, {
-        body,
-        headers,
-        method: "POST",
-        redirect: "manual",
-        signal,
-      })
-      const text = await response.text()
-      let json: unknown
-      try {
-        json = text ? JSON.parse(text) : undefined
-      }
-      catch {
-        json = undefined
-      }
-      return { body: json, response }
+    const client = createClient<OperationRegistry>({
+      baseUrl: rpc.href,
+      fetch: async (url, init) => {
+        const headers = target.authorization ? operationHeaders() : await signedOperationHeaders(env, String(url), String(init?.body))
+        if (target.authorization) headers.set("authorization", target.authorization)
+        if (target.authorization && target.team) headers.set(consoleTeamHeader, target.team)
+        if (target.confirmed !== undefined) headers.set(operationConfirmationHeader, target.confirmed ? "confirmed" : "required")
+        if (target.roots?.length) headers.set(operationExpectedRootsHeader, target.roots.map(projectRootHash).join(","))
+        answer = await (target.fetch ?? fetch)(url, { ...init, headers, redirect: "manual" })
+        return answer
+      },
     })
-    const { response } = outcome.answer
-    const served = response.headers.get(operationRootHeader)
+    const result = await client.call(name, input ?? {}, { signal: target.signal ?? AbortSignal.timeout(target.timeout ?? 30_000) })
+    const served = answer?.headers.get(operationRootHeader)
     if (served && target.roots?.length && !target.roots.some(root => projectRootHash(root) === served)) {
-      const message = `The server at ${url.origin} runs another project than ${target.roots[0]}.`
-      const error = internalErrorDiagnostics.INTERNAL_R0025({ message })
-      return { ok: false, code: error.code, fix: error.fix, message, status: 409 }
+      const error = internalErrorDiagnostics.INTERNAL_R0025({ message: `The server at ${origin} runs another project than ${target.roots[0]}.` })
+      return failed(name, result.changed, { code: error.code, fix: error.fix, status: 409, why: error.message })
     }
-    if (outcome.ok) return { ok: true, value: outcome.value }
-    const failure = outcome.error ?? readOperationRpcError(isObject(outcome.answer.body) ? { status: response.status, ...outcome.answer.body } : undefined)
-    if (failure) {
-      if (target.roots?.length && failure.status === 401) failure.fix = `Pass --url ${base.href.slice(0, -1)} to send credentials. A command sends none to the dev server that it finds. ${failure.fix ?? operationCredentialHint}`
-      if ((failure.status === 401 || failure.status === 403) && !target.authorization && !hasCredentials(env) && !failure.fix) failure.fix = target.roots?.length ? `Pass --url <origin> to send deployment credentials. ${operationCredentialHint}` : operationCredentialHint
-      return { ok: false, ...failure }
+    if (result.ok) return result
+    const status = result.failure.status ?? answer?.status ?? 500
+    if (result.failure.code === "WHOCALLS_BAD_RESPONSE") {
+      if (status === 401 || (status >= 300 && status < 400)) return unreachable(name, `${origin} asked for authentication (HTTP ${status}).`, 401)
+      return unreachable(name, `${origin} did not answer as a ViteHub app (HTTP ${status}). ${status === 404 && !target.roots?.length ? "A production build answers ViteHub operations only when `vitehub()` sets `console`. Set it, deploy again, and pass the origin of that app." : "Pass the origin of an app that runs ViteHub."}`, status)
     }
-    if (response.status === 401 || (response.status >= 300 && response.status < 400)) {
-      return unreachable(`${url.origin} asked for authentication (HTTP ${response.status}).`, 401)
-    }
-    return unreachable(`${url.origin} did not answer as a ViteHub app (HTTP ${response.status}). ${response.status === 404 && !target.roots?.length ? "A production build answers ViteHub operations only when `vitehub()` sets `console`. Set it, deploy again, and pass the origin of that app." : "Pass the origin of an app that runs ViteHub."}`, response.status)
+    const failure = { ...result.failure, status }
+    if (target.roots?.length && status === 401) failure.fix = `Pass --url ${base.href.slice(0, -1)} to send credentials. A command sends none to the dev server that it finds. ${failure.fix ?? operationCredentialHint}`
+    if ((status === 401 || status === 403) && !target.authorization && !hasCredentials(env) && !failure.fix) failure.fix = target.roots?.length ? `Pass --url <origin> to send deployment credentials. ${operationCredentialHint}` : operationCredentialHint
+    return { ...result, failure }
   }
   catch (error) {
-    return unreachable(`The request to ${origin} failed: ${error instanceof Error ? error.message : String(error)}`)
+    return unreachable(name, `The request to ${origin} failed: ${error instanceof Error ? error.message : String(error)}`, 503, answer ? "unknown" : "no")
   }
 }
 
@@ -482,7 +456,7 @@ export interface CliOperationCall {
  * started. A call on `--url` goes through the Console when `consoleRoute` finds the app there. Never throws. Without a
  * dev server the result is an `INTERNAL_R0024` failure that says to start one.
  */
-export async function callOperationFromCli(call: CliOperationCall, name: string, input: unknown): Promise<OperationResult> {
+export async function callOperationFromCli(call: CliOperationCall, name: string, input: unknown): Promise<Result> {
   const [{ resolveViteHubProjectRoot }, { findViteHubDevServerUrl }] = await Promise.all([
     import("./build/vite.ts"),
     import("./cli.ts"),
@@ -501,7 +475,7 @@ export async function callOperationFromCli(call: CliOperationCall, name: string,
     return await callOperation({ ...target, ...(route ? { authorization: route.authorization, ...(route.team ? { team: route.team } : {}) } : {}), signal, url: route?.target ?? call.url }, name, input)
   }
   const url = call.url ?? findViteHubDevServerUrl(roots, call.env)
-  if (!url) return unreachable(`No dev server is running for ${roots.at(-1)}.`)
+  if (!url) return unreachable(name, `No dev server is running for ${roots.at(-1)}.`)
   return await callOperation({ ...target, ...(call.url ? {} : { roots }), ...(call.timeout ? { timeout: call.timeout } : {}), url }, name, input)
 }
 
