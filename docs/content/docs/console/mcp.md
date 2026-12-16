@@ -186,7 +186,17 @@ The `--url` commands above call the app directly. Give the CLI [its own app sign
 
 ### One list of account operations
 
-`whoami`, `list_teams`, `list_apps`, `link_app`, `check_app`, and `unlink_app` come from one list of Console account operations, such as `apps.list`. Their CLI commands come from the same list, so the two cannot drift. The Console runs each operation at `POST /api/operations/<name>` for a Console session or a CLI key. Send the input with `Content-Type: application/json`. Session requests must come from the Console's own origin. To select a team, use the operation's `team` input, not the `x-vitehub-team` header. The answer is `{ "ok": true, "value": ... }`.
+`whoami`, `list_teams`, `list_apps`, `link_app`, `check_app`, and `unlink_app` come from one list of Console account operations, such as `apps.list`. Their CLI commands come from the same list, so the two cannot drift. The Console runs each operation at `POST /api/operations/<name>` for a Console session or a CLI key. Send the input with `Content-Type: application/json`. Session requests must come from the Console's own origin. To select a team, use the operation's `team` input, not the `x-vitehub-team` header. A success answers `{ "ok": true, "output": ... }`. A refusal or an error answers `{ "ok": false, "failure": { "code", "why", "fix" } }` with an HTTP error status. These codes come from the route itself, before an operation runs:
+
+| Code | When |
+| --- | --- |
+| `WHOCALLS_UNKNOWN_OPERATION` | The Console has no operation with that name. |
+| `WHOCALLS_UNSUPPORTED_MEDIA_TYPE` | The request has no `Content-Type: application/json`. |
+| `WHOCALLS_INVALID_JSON` | The body is not valid JSON. |
+| `WHOCALLS_INVALID_INPUT` | The input does not match the schema. The message names the fields. |
+| `CONSOLE_OPERATION_ORIGIN_FORBIDDEN` | A session request came from another origin. |
+
+Each account tool takes its name, title, description, input schema, and hints from its operation. A `write` operation that can overwrite data has `destructiveHint: true`. A `write` operation that only adds data, such as `link_app`, sets `additive: true` and has `destructiveHint: false`.
 
 Every surface refuses a destructive operation until its confirm key is `true`. For `apps.unlink`, the key is `deleteHostedComments`. The CLI sets it when you confirm at the prompt or pass `--yes`.
 
@@ -194,10 +204,10 @@ The other tools are not in the list. `list_operations`, `read_operation`, `run_o
 
 To add an account operation to the ViteHub repository:
 
-1. Add an entry with `defineConsoleOperation()` in `packages/internal/src/console-operations/<group>.ts`. Give its name (`<group>.<verb>`), kind, input schema, description, MCP tool (`mcp: { tool, title }`, with a snake case name), and CLI command (`cli: { command }`, a list of words). Use `exclude.mcp` or `exclude.cli` with the reason to leave one out. Set `oauthScope` when an agent needs a scope to call it.
+1. Add an entry with `defineConsoleOperation()` in `packages/internal/src/console-operations/<group>.ts`. Give its name (`<group>.<verb>`), kind, input schema, description, MCP tool (`mcp: { tool, title }`, with a snake case name), and CLI command (`cli: { command }`, a list of words). Use `exclude.mcp` or `exclude.cli` with the reason to leave one out. Set `additive: true` on a `write` that only adds data. Set `oauthScope` when an agent needs a scope to call it.
 2. Add its handler in `packages/console/server/console-operations/<group>.ts`. The Console typecheck fails until each entry has a handler.
 3. Add `packages/console/server/mcp/tools/<tool>.ts` with one line: `export default consoleMcpTool(<entry>)`.
-4. Map its Console UI action to the operation in `packages/cli/test/console-ui-actions/<group>.ts`.
+4. Map its Console UI action to the operation in `packages/console/test/console-ui-actions/<group>.ts`.
 5. Print its answer, when the JSON value is not enough, in `packages/cli/src/setup/console-presenters/<group>.ts`, and answer it in `packages/cli/test/fake-console/<group>.ts`.
 6. Describe it on the page of its group, listed below.
 
@@ -215,11 +225,11 @@ Each group has its own file in each folder, so a change to one group touches onl
 
 `vitehub env` diffs, pushes, and pulls the env of a project, so the Console's app env operations use the namespace `app-env`. The CLI builds a command for each namespace of the list, and `setupCommandNames` in `packages/internal/src/operation-definition.ts` already reserves each name above.
 
-The CLI builds the command from the entry. `packages/cli/test/console-mcp-parity.test.ts` fails when an entry has no MCP tool or no CLI command.
+The CLI builds the command from the entry. `packages/console/test/console-interfaces.test.ts` reads the MCP tool list, the CLI help, the HTTP routes, and the calls of the Console page. It fails when an entry is missing from one of them without a reason, or when a tool or command reaches no operation.
 
 ### Console actions and operations without a tool or command
 
-Each Console action in the parity test's lists maps to an account operation or has a UI-only reason. An account operation has both an MCP tool and a CLI command unless it has an exception. `packages/cli/test/console-mcp-parity.test.ts` checks the lists against the table below. It does not discover actions from Console components. The first rows are UI-only actions. The last rows are operations without an MCP tool.
+Each Console action in `packages/console/test/console-ui-actions/` maps to an account operation or has a UI-only reason. An account operation has both an MCP tool and a CLI command unless it has an exception. `packages/console/test/console-interfaces.test.ts` checks the lists against the table below. It does not discover actions from Console components. The first rows are UI-only actions. The last rows are operations without an MCP tool.
 
 | Console action or operation | Why |
 | --- | --- |
