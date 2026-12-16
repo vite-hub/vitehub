@@ -262,7 +262,7 @@ Anthropic also takes `serviceAccountId` and `workspaceId`. Set `workspaceId` whe
 
 ViteHub reads the identity token of the running Function: the `x-vercel-oidc-token` request header, then the `VERCEL_OIDC_TOKEN_FILE` file, then `VERCEL_OIDC_TOKEN`. On another host, pass `identityToken`, a function that returns the token. On Cloudflare Workers, add an `oidc_tokens` binding to the Wrangler config, with the provider's audience, such as `https://api.openai.com/v1`, and register the issuer `https://oidc.cloudflare.com/accounts/<account-id>`. That issuer has no `/federated` suffix, because `getToken()` tokens do not come from a `federated_credentials` binding.
 
-```ts [server/utils/gpt.ts]
+```ts [server/utils/gpt.ts] fragment
 import { env } from 'cloudflare:workers'
 import { openai } from 'vite-hub/gateways'
 
