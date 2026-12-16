@@ -5751,6 +5751,9 @@ importers:
       '@vite-hub/cms':
         specifier: '*'
         version: link:../../../packages/cms
+      '@vite-hub/comments':
+        specifier: '*'
+        version: link:../../../packages/comments
       '@vite-hub/content':
         specifier: '*'
         version: link:../../../packages/content
