@@ -98,7 +98,9 @@ CI
 <the x-vitehub-caller header>
 ```
 
-The path and query are the ones that the app receives, with any mount, such as `/portal/_vitehub/rpc`. Signed requests reach only `POST /_vitehub/rpc`.
+The path and query are the ones that the app receives, with any mount, such as `/portal/_vitehub/rpc`. Operations use `POST /_vitehub/rpc`.
+
+For [live editing](/docs/content/editing-together#connect-through-an-account-console), the Console server also signs a WebSocket upgrade (`GET`) and a binary save (`POST ?document=save`) for one `/_vitehub/realtime/content/<room>`. The signature covers the room, query and body. These requests require a Console member. The CLI and MCP cannot open a room. The app checks the document permissions on each connection and save.
 
 The server checks in this order, and each refusal is `401` with a code and a fix:
 

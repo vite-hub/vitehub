@@ -108,3 +108,23 @@ describe("Console forward budget", () => {
     expect(rows.map(row => [row.key, row.count])).toEqual([[`console-forward:u-ada:${app.id}`, 1], [`console-forward:u-bob:${app.id}`, 1]])
   })
 })
+
+describe("Content rooms on linked projects", () => {
+  const origin = "https://console.example.com"
+  function save(id: string, headers: Record<string, string> = { origin }) {
+    return forward.fetch(new Request(`${origin}/p/${id}/_vitehub/realtime/content/blog/post?document=save`, {
+      body: Uint8Array.of(1, 0xFE, 0, 3), headers, method: "POST",
+    }))
+  }
+
+  it("only sends saves from the Console origin for a project that the member can reach", async () => {
+    const { app } = await setup()
+    await expect(save(app.id, {})).resolves.toMatchObject({ status: 403 })
+    await expect(save(app.id, { origin: "https://another.example.com" })).resolves.toMatchObject({ status: 403 })
+    await expect(save(app.id, { origin, "sec-fetch-site": "cross-site" })).resolves.toMatchObject({ status: 403 })
+    await expect(save("unknown")).resolves.toMatchObject({ status: 404 })
+    expect(sent).toEqual([])
+    await expect(save(app.id)).resolves.toMatchObject({ status: 200 })
+    expect(sent).toEqual(["app.example.com"])
+  })
+})

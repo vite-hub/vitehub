@@ -1779,7 +1779,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       if (!live) return
       if (session !== undefined && session === await contentLiveSession(name, id)) return
       try {
-        await live.refresh(contentLiveRoom(name, id))
+        await live.refresh(single ? name : contentLiveRoom(name, id))
       }
       catch {
         // The room finds the change at its next save.

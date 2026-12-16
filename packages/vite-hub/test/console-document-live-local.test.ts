@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
 import { flushPromises, shallowMount } from "@vue/test-utils"
-import { defineComponent, h, ref, shallowRef } from "vue"
+import { type DefineComponent, defineComponent, h, ref, shallowRef } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createConsoleDocumentsClient } from "../src/console/runtime/client/documents"
+import { consoleLiveBodyMatches, useConsoleLiveDocument } from "../src/console/runtime/client/live"
+import { setConsoleProject } from "../src/console/runtime/client/project"
 import { readConsoleLocalDraft } from "../src/console/runtime/client/preview"
 import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import ConsoleDocumentEditor from "../src/console/runtime/components/console-document-editor.vue"
+import ConsoleDocumentDiff from "../src/console/runtime/components/console-document-diff.vue"
 
 import type { ConsoleDocument, ConsoleDocumentCollection } from "../src/console/runtime/client/documents"
 import { ButtonStub } from "./console-button"
@@ -14,6 +17,8 @@ import { ButtonStub } from "./console-button"
 const roomBody = vi.hoisted(() => ({ value: "" }))
 const roomSave = vi.hoisted(() => vi.fn(async (): Promise<string | null> => "room-1"))
 const roomOpen = vi.hoisted(() => vi.fn())
+const roomReady = ref(true)
+const roomReadOnly = ref<"access" | null>(null)
 const room = vi.hoisted(() => ({ fields: undefined as { value: Record<string, unknown> | undefined } | undefined }))
 
 const route = vi.hoisted(() => ({ current: { query: {} as Record<string, string | null> } }))
@@ -33,25 +38,23 @@ vi.mock("../src/console/runtime/components/console-markdown-editor.vue", () => (
     return () => null
   } },
 }))
-vi.mock("../src/console/runtime/client/live", () => ({
-  useConsoleLiveDocument: (options: unknown) => {
-    roomOpen(options)
-    return {
-      document: shallowRef({}),
-      fields: (room.fields = shallowRef<Record<string, unknown> | undefined>()),
-      focus: () => undefined,
-      issues: ref([]),
-      readOnlyReason: ref(null),
-      saveStatus: ref({ savedAt: null }),
-      writeFields: () => undefined,
-      identity: shallowRef({ name: "Ana", color: "#000" }),
-      others: ref([]),
-      provider: shallowRef({}),
-      ready: ref(true),
-      save: roomSave,
-      status: ref("connected"),
-    }
-  },
+vi.mock("../src/console/runtime/client/live", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../src/console/runtime/client/live")>(),
+  useConsoleLiveDocument: vi.fn((options: unknown) => (roomOpen(options), {
+    document: shallowRef({}),
+    fields: (room.fields = shallowRef<Record<string, unknown> | undefined>()),
+    focus: () => undefined,
+    issues: ref([]),
+    readOnlyReason: roomReadOnly,
+    saveStatus: ref({ savedAt: null }),
+    writeFields: () => undefined,
+    identity: shallowRef({ name: "Ana", color: "#000" }),
+    others: ref([]),
+    provider: shallowRef({}),
+    ready: roomReady,
+    save: roomSave,
+    status: ref("connected"),
+  })),
 }))
 vi.mock("../src/console/runtime/client/presence", async (importOriginal) => ({
   ...await importOriginal<typeof import("../src/console/runtime/client/presence")>(),
@@ -103,6 +106,11 @@ afterEach(() => {
   for (const wrapper of wrappers.splice(0)) wrapper.unmount()
   sessionStorage.clear()
   roomSave.mockClear()
+  vi.mocked(useConsoleLiveDocument).mockClear()
+  roomReady.value = true
+  roomReadOnly.value = null
+  vi.useRealTimers()
+  setConsoleProject({ origin: "", base: "" })
   route.current.query = {}
 })
 
@@ -111,6 +119,186 @@ function chooseLocal(wrapper: ReturnType<typeof shallowMount>): void {
   const items = (menu.props("items") as Array<Array<{ label: string, onUpdateChecked?: () => void }>>).flat()
   items.find(item => item.label === "Local only")!.onUpdateChecked!()
 }
+
+describe("Remote Markdown drafts", () => {
+  async function remote(signed?: true) {
+    setConsoleProject({ origin: "", base: "/p/site", remote: true })
+    const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async () => structuredClone(shared)) }
+    const wrapper = shallowMount(ConsoleDocumentEditor, {
+      props: { changes: 0, client, collection, documentId: "hello", setup: { live: { definition: "content", signed } } },
+      global: { stubs: { ...stubs, RouterLink: true, ConsoleMarkdownEditor: false } },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    return wrapper
+  }
+
+  it("keeps the normal draft editor for an older app", async () => {
+    const wrapper = await remote()
+    expect(useConsoleLiveDocument).not.toHaveBeenCalled()
+    expect(wrapper.getComponent({ name: "ConsoleMarkdownEditor" }).props("modelValue")).toBe(shared.body)
+  })
+
+  it.each(["stale", "source-changed"] as const)("keeps a copy of unsaved fields and Markdown after a %s reset", async (reason) => {
+    const wrapper = await remote(true)
+    const [options] = vi.mocked(useConsoleLiveDocument).mock.calls[0]!
+    options.onReset({ reason, unsaved: { fields: { title: "Not saved" }, body: "## Local edits" } })
+    await flushPromises()
+    expect(wrapper.getComponent({ name: "CopyButton" }).props("value")).toContain("Not saved")
+    expect(wrapper.getComponent({ name: "CopyButton" }).props("value")).toContain("## Local edits")
+    expect(roomSave).not.toHaveBeenCalled()
+  })
+
+  it("keeps fields read-only when the room only grants read access", async () => {
+    roomReadOnly.value = "access"
+    const wrapper = await remote(true)
+    expect(wrapper.getComponent({ name: "ConsoleSchemaForm" }).props("disabled")).toBe(true)
+  })
+
+  it("keeps a joined room when the socket reconnects at the end of the join timeout", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    roomReady.value = false
+    const wrapper = await remote(true)
+    const [options] = vi.mocked(useConsoleLiveDocument).mock.calls[0]!
+    roomReady.value = true
+    await vi.advanceTimersByTimeAsync(7_999)
+    roomReady.value = false
+    await vi.advanceTimersByTimeAsync(1)
+    expect(options.room()).toBe("posts/hello")
+    roomReady.value = true
+    await flushPromises()
+    expect(wrapper.getComponent({ name: "ConsoleMarkdownEditor" }).props("live")).toBeTruthy()
+  })
+
+  it("joins the signed room and falls back to one editor after eight seconds without a reply", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    roomReady.value = false
+    const wrapper = await remote(true)
+    const [options] = vi.mocked(useConsoleLiveDocument).mock.calls[0]!
+    expect(options).toMatchObject({ definition: "content", baseURL: "/p/site" })
+    expect(options.room()).toBe("posts/hello")
+    await vi.advanceTimersByTimeAsync(7_999)
+    expect(wrapper.text()).toContain("Joining the live session")
+    expect(wrapper.getComponent({ name: "ConsoleSchemaForm" }).props("disabled")).toBe(true)
+    expect(wrapper.find('[data-label="Publish"]').exists()).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(options.room()).toBeUndefined()
+    expect(wrapper.getComponent({ name: "ConsoleSchemaForm" }).props("disabled")).toBe(false)
+    expect(wrapper.getComponent({ name: "ConsoleMarkdownEditor" }).props("modelValue")).toBe(shared.body)
+  })
+})
+
+describe("Review a shared Markdown draft", () => {
+  const newer = { ...shared, body: "A later save", digest: "room-2" }
+
+  async function open(live: boolean, conflict = false) {
+    const stored = { ...shared, conflict: conflict ? { published: "site-1" } : undefined }
+    const client = {
+      ...createConsoleDocumentsClient("", "content"),
+      get: vi.fn(async (_collection: string, _id: string, ref?: "draft" | "published"): Promise<ConsoleDocument> =>
+        ref === "published" ? { ...shared, body: "From the site", digest: "site-2" } : stored),
+      publish: vi.fn(async () => ({ documents: [], revision: null })),
+      schedule: vi.fn(async () => { throw new ConsoleRequestError(409, "Conflict", { code: "WORKSPACE_CONFLICT" }) }),
+      save: vi.fn(async () => shared),
+    }
+    const props = { changes: 0, client, collection, documentId: "hello", setup: live ? { live: { definition: "content" } } : {} }
+    const wrapper = shallowMount<typeof ConsoleDocumentEditor, DefineComponent<typeof props>>(ConsoleDocumentEditor, {
+      props,
+      global: { stubs: { ...stubs, RouterLink: true, ConsoleMarkdownEditor: false, ConsoleDialog: {
+        props: ["open"], template: '<section v-if="open"><slot name="body" /><slot name="footer" /></section>',
+      } } },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    if (live) {
+      room.fields!.value = shared.data
+      roomBody.value = shared.body
+      await flushPromises()
+    }
+    return { client, wrapper }
+  }
+
+  it("allows an unchanged list in the editor's spelling and preserves meaningful whitespace", async () => {
+    await expect(consoleLiveBodyMatches("- First", "* First\n")).resolves.toBe(true)
+    await expect(consoleLiveBodyMatches("First", "Second\n")).resolves.toBe(false)
+    await expect(consoleLiveBodyMatches("First", "First\u00A0")).resolves.toBe(false)
+  })
+
+  it.each([newer, { ...shared, data: { title: "Another title" }, digest: "room-2" }])("requires review when another edit reached the room before the save ($body, $data.title)", async (document) => {
+    const { client, wrapper } = await open(true)
+    roomSave.mockResolvedValueOnce(document.digest)
+    client.get.mockResolvedValue(document)
+    await wrapper.get('[data-label="Publish"]').trigger("click")
+    await flushPromises()
+    expect(roomSave).toHaveBeenCalledOnce()
+    expect(client.publish).not.toHaveBeenCalled()
+  })
+
+  it.each([shared, newer])("checks the stored draft without saving for a publisher with read-only room access ($digest)", async (document) => {
+    roomReadOnly.value = "access"
+    const { client, wrapper } = await open(true)
+    await wrapper.setProps({ collection: { ...collection, access: { ...collection.access, write: false } } })
+    client.get.mockResolvedValue(document)
+    await wrapper.get('[data-label="Publish"]').trigger("click")
+    await flushPromises()
+    expect(roomSave).not.toHaveBeenCalled()
+    if (document === shared) expect(client.publish).toHaveBeenCalledWith("posts", [{ id: "hello", digest: shared.digest }])
+    else expect(client.publish).not.toHaveBeenCalled()
+  })
+
+  it("does not publish another save that arrives between the room acknowledgement and the refresh", async () => {
+    const { client, wrapper } = await open(true)
+    client.get.mockResolvedValue(newer)
+    await wrapper.get('[data-label="Publish"]').trigger("click")
+    await flushPromises()
+    expect(roomSave).toHaveBeenCalledOnce()
+    expect(client.publish).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])("publishes the reviewed draft when it has not changed (live: %s)", async (live) => {
+    const { client, wrapper } = await open(live)
+    await wrapper.get('[data-label="Publish"]').trigger("click")
+    await flushPromises()
+    expect(client.publish).toHaveBeenCalledWith("posts", [{ id: "hello", digest: shared.digest }])
+  })
+
+  it.each(["editor", "publisher", "solo"])("schedules only the version reviewed when the dialog opened (%s)", async (role) => {
+    if (role === "publisher") roomReadOnly.value = "access"
+    const { client, wrapper } = await open(role !== "solo")
+    const menu = wrapper.findAllComponents(ConsoleMenu).find(item => item.find('[aria-label="More publish options"]').exists())!
+    const items = menu.props("items") as Array<Array<{ onSelect: () => Promise<void> }>>
+    await items[0]![0]!.onSelect()
+    client.get.mockResolvedValue(newer)
+    await wrapper.setProps({ changes: 1 })
+    await flushPromises()
+    await wrapper.get('[data-label="Schedule"]').trigger("click")
+    await flushPromises()
+    expect(roomSave).toHaveBeenCalledTimes(role === "editor" ? 1 : 0)
+    expect(client.schedule).toHaveBeenCalledWith("posts", expect.any(String), [{ digest: shared.digest, id: "hello" }])
+  })
+
+  it.each([true, false])("compares and keeps the current Markdown when the site changed (live: %s)", async (live) => {
+    const { client, wrapper } = await open(live, true)
+    await wrapper.get("header button").trigger("click")
+    await flushPromises()
+    expect(wrapper.getComponent(ConsoleDocumentDiff).props()).toMatchObject({ after: { body: shared.body, data: shared.data } })
+    await wrapper.get('[data-label="Keep my draft"]').trigger("click")
+    await flushPromises()
+    expect(client.save).toHaveBeenCalledWith("posts", "hello", expect.objectContaining({ body: shared.body, data: shared.data, ifDigest: shared.digest, ifPublishedDigest: "site-2" }))
+  })
+
+  it("asks for another comparison when someone edits the room while the site diff is open", async () => {
+    const { client, wrapper } = await open(true, true)
+    await wrapper.get("header button").trigger("click")
+    await flushPromises()
+    client.get.mockResolvedValueOnce(newer).mockResolvedValueOnce(newer)
+    roomSave.mockResolvedValueOnce(newer.digest).mockResolvedValueOnce(newer.digest)
+    await wrapper.get('[data-label="Keep my draft"]').trigger("click")
+    await flushPromises()
+    expect(client.save).not.toHaveBeenCalled()
+    expect(wrapper.getComponent(ConsoleDocumentDiff).props()).toMatchObject({ after: { body: newer.body } })
+  })
+})
 
 describe("Local only from a live room", () => {
   it("keeps the body typed after the room took its save", async () => {
