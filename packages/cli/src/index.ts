@@ -546,7 +546,7 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   if (!complete) helpRecording?.stop()
   const runtimeNames = new Set(runtimeNamespaces.map(namespace => namespace.name))
   const [
-    { createOperationCli, operationCliPath, operationNamespaces },
+    { createOperationCli, operationCliPath, withOperationNamespaces },
     { createInspectNamespace },
     provisionNamespace,
     { createSeedNamespace },
@@ -583,7 +583,7 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
 
   const cliOperations = operations.filter(operation => !runtimeNames.has(operationCliPath(operation).namespace))
   const operationCli = createOperationCli(cliOperations, context, await readPackageVersion())
-  const listed = [...namespaces, ...operationNamespaces(cliOperations, namespaces)]
+  const listed = withOperationNamespaces(namespaces, cliOperations, () => operationCli.run(cliArgs))
   if (complete) helpRecording?.write(listed, (await loadCommands()).map(({ description, name }) => ({ description, name })), inputs)
   if (!args.length || isRootHelp(args)) {
     writeRootHelp(listed, await loadCommands(), stdout)
@@ -591,15 +591,17 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   }
 
   const namespaceName = args[0]!
-  const namespace = namespaces.find(item => item.name === namespaceName)
-  if ((!namespace || !namespace.features.some(feature => feature.name === args[1])) && operationCli.matches(cliArgs)) return await operationCli.run(cliArgs)
+  const written = namespaces.find(item => item.name === namespaceName)
+  const namespace = listed.find(item => item.name === namespaceName)
+  const ownCommand = written?.features.some(feature => feature.name === args[1]) || (written?.defaultFeature && args[1]?.startsWith("-"))
+  if (namespace && args[1] && !isHelpFlag(args[1]) && !ownCommand && (!written || operationCli.matches(cliArgs))) return await operationCli.run(cliArgs)
   if (!namespace) {
     if (await writeRuntimeFeatureHelp()) return 0
     stderr.write(`Unknown ViteHub CLI namespace: ${namespaceName}\n`)
     if (namespaces.every(item => builtinNames.has(item.name) || item === hostEnvFeatures)) {
       stderr.write(`No ViteHub integration contributed the "${namespaceName}" commands. Run this from a configured project and enable the matching integration in vite.config.ts or nuxt.config.ts.\n`)
     }
-    writeRootHelp(namespaces, await loadCommands(), stderr)
+    writeRootHelp(listed, await loadCommands(), stderr)
     return 1
   }
 

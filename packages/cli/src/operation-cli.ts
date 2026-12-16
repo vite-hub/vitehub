@@ -16,7 +16,7 @@ import { throughConsole } from "./console-route.ts"
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
 import { failureOf, operationIo, operationRegistry, refused } from "./operation-registry.ts"
 
-import type { ViteHubCliCommandNamespace, ViteHubCliContext } from "@vite-hub/internal/cli"
+import type { ViteHubCliCommandNamespace, ViteHubCliContext, ViteHubCliFeature } from "@vite-hub/internal/cli"
 import type { AnyOperation } from "@vite-hub/internal/operations"
 import type { Failure, Result } from "whocalls"
 import type { Cli } from "whocalls/cli"
@@ -74,8 +74,16 @@ export function createOperationCli(operations: readonly AnyOperation[], context:
 
 export { operationCliPath }
 
-/** A root help entry for each CLI namespace of the operations that no hand-written namespace has. */
-export function operationNamespaces(operations: readonly AnyOperation[], written: readonly ViteHubCliCommandNamespace[]): ViteHubCliCommandNamespace[] {
-  const names = new Set(operations.filter(operation => operation.exclude?.cli === undefined).map(operation => operationCliPath(operation).namespace))
-  return [...names].filter(name => !written.some(namespace => namespace.name === name)).map(name => ({ description: `Run the ${name} operations of the app.`, features: [], name }))
+/** Adds the commands of the operations to the namespaces that packages wrote by hand. A hand-written command wins. */
+export function withOperationNamespaces(written: readonly ViteHubCliCommandNamespace[], operations: readonly AnyOperation[], run: ViteHubCliFeature["run"]): ViteHubCliCommandNamespace[] {
+  const merged = written.map(namespace => ({ ...namespace, features: [...namespace.features] }))
+  for (const operation of operations) {
+    if (operation.exclude?.cli !== undefined) continue
+    const { command, namespace: name } = operationCliPath(operation)
+    let namespace = merged.find(item => item.name === name)
+    if (!namespace) merged.push(namespace = { description: `Run the ${name} operations of the app.`, features: [], name })
+    if (!namespace.features.some(feature => feature.name === command)) namespace.features.push({ description: operation.description, name: command, run })
+    if (operation.cli?.default) namespace.defaultFeature ??= command
+  }
+  return merged
 }
