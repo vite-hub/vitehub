@@ -71,6 +71,18 @@ describe("firstUserAdmin", () => {
     expect(await roleOf(auth, "owner@example.com")).toBe("admin")
   })
 
+  it("keeps VITEHUB_MEMBERS for the first sign-up", async () => {
+    vi.stubEnv("VITEHUB_MEMBERS", "github:1")
+    const auth = firstAdminAuth()
+    const outsider = await auth.handler(new Request(`${origin}/api/auth/sign-up/email`, {
+      body: JSON.stringify({ email: "outsider@elsewhere.dev", name: "Outsider", password: "correct-horse-battery" }),
+      headers: { "content-type": "application/json", origin },
+      method: "POST",
+    }))
+    expect(outsider.status).toBe(403)
+    expect(await roleOf(auth, "outsider@elsewhere.dev")).toBeUndefined()
+  })
+
   it("puts the admin role in the cached session of the first sign-up", async () => {
     const auth = firstAdminAuth({ cookieCache: true })
     const cookie = await signUp(auth, "owner@example.com")
