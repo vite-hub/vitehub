@@ -346,7 +346,7 @@ describe("comments in the CLI, the Console, and the browser transport", () => {
       }) as typeof fetch,
     })
     const thread = await transport.create({ anchor: { kind: "page" }, body: "Hi", subject: page })
-    expect(seen[0]).toBe("/portal/_vitehub/rpc")
+    expect(seen[0]).toBe("/portal/_vitehub/rpc/comments.create")
     expect(await transport.list({ page: "/pricing" })).toEqual([thread])
     expect(await transport.get({ n: 1, scope: "site" })).toEqual(thread)
     expect((await transport.reply({ body: "Again", threadId: thread.id })).messages).toHaveLength(2)

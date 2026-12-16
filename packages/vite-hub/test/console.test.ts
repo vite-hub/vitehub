@@ -178,7 +178,7 @@ describe("Agent invocation console", () => {
       expect(config.nitro.handlers.map((handler) => handler.route)).toEqual([
         "/_vitehub/**",
         "/_vitehub",
-        "/_vitehub/rpc",
+        "/_vitehub/rpc/**",
         "/_vitehub/site",
       ])
       expect(config.nitro.publicAssets).toBeUndefined()
@@ -317,7 +317,7 @@ describe("Agent invocation console", () => {
       expect(config.nitro?.handlers.map(handler => handler.route)).toEqual([
         `${mount}/_vitehub/**`,
         `${mount}/_vitehub`,
-        `${mount}/_vitehub/rpc`,
+        `${mount}/_vitehub/rpc/**`,
         `${mount}/_vitehub/site`,
       ])
       expect(config.nitro?.publicAssets ?? []).toEqual([])
@@ -348,7 +348,7 @@ describe("Agent invocation console", () => {
       expect(resolvedConfig.nitro?.handlers.map(handler => handler.route)).toEqual([
         "/portal/_vitehub/**",
         "/portal/_vitehub",
-        "/portal/_vitehub/rpc",
+        "/portal/_vitehub/rpc/**",
         "/portal/_vitehub/site",
       ])
       expect(resolvedConfig.nitro?.publicAssets).toEqual([
@@ -398,7 +398,7 @@ describe("Agent invocation console", () => {
       await callPluginHook(plugin.configResolved, {}, [withViteLogger(resolved)])
 
       expect(resolved.nitro.handlers.filter(handler => handler.route?.startsWith("/.well-known/"))).toEqual(applicationHandlers)
-      expect(resolved.nitro.handlers.map(handler => handler.route).filter(route => !route?.startsWith("/.well-known/"))).toEqual(["/portal/_vitehub/**", "/portal/_vitehub", "/portal/_vitehub/rpc", "/portal/_vitehub/site"])
+      expect(resolved.nitro.handlers.map(handler => handler.route).filter(route => !route?.startsWith("/.well-known/"))).toEqual(["/portal/_vitehub/**", "/portal/_vitehub", "/portal/_vitehub/rpc/**", "/portal/_vitehub/site"])
     }
     finally {
       await rm(root, { force: true, recursive: true })
@@ -410,13 +410,15 @@ describe("Agent invocation console", () => {
     addConsoleRpcHandler(config, "/runtime", "/early/")
     addConsoleRpcHandler(config, "/runtime", "/portal/")
 
-    expect(config.handlers.map(handler => handler.route)).toEqual(["/portal/_vitehub/**", "/portal/_vitehub", "/portal/_vitehub/rpc", "/portal/_vitehub/site"])
+    expect(config.handlers.map(handler => handler.route)).toEqual(["/portal/_vitehub/**", "/portal/_vitehub", "/portal/_vitehub/rpc/**", "/portal/_vitehub/site"])
   })
 
   it("refuses an app route in the Nitro routes option on a Console path", () => {
     expect(() => addConsoleRpcHandler({ routes: { "/portal/_vitehub/rpc": "./server/rpc.ts" } }, "/runtime", "/portal/"))
       .toThrow("the Nitro routes option uses that path")
     expect(() => addConsoleRpcHandler({ routes: { "/portal/_vitehub/rpc/": "./server/rpc.ts" } }, "/runtime", "/portal/"))
+      .toThrow("the Nitro routes option uses that path")
+    expect(() => addConsoleRpcHandler({ routes: { "/portal/_vitehub/rpc/kv.get": "./server/rpc.ts" } }, "/runtime", "/portal/"))
       .toThrow("the Nitro routes option uses that path")
     expect(() => addConsoleRpcHandler({ routes: { "/portal/_vitehub/other": "./server/other.ts" } }, "/runtime", "/portal/")).not.toThrow()
   })
@@ -444,7 +446,7 @@ describe("Agent invocation console", () => {
       expect(config.nitro?.handlers.map(handler => handler.route)).toEqual([
         "/_vitehub/**",
         "/_vitehub",
-        "/_vitehub/rpc",
+        "/_vitehub/rpc/**",
         "/_vitehub/site",
       ])
       const generated = await readFile(consoleAppFile(plugin), "utf8")
@@ -507,7 +509,7 @@ describe("Agent invocation console", () => {
 
       await Reflect.apply(configHandler, {}, [config, { command: "build", mode: "production" }])
 
-      expect(config.nitro?.handlers.map((handler) => handler.route)).toEqual(["/_vitehub/**", "/_vitehub", "/_vitehub/rpc", "/_vitehub/site"])
+      expect(config.nitro?.handlers.map((handler) => handler.route)).toEqual(["/_vitehub/**", "/_vitehub", "/_vitehub/rpc/**", "/_vitehub/site"])
       const generated = await readFile(consoleAppFile(plugin), "utf8")
       expect(generated).toContain(`from ${JSON.stringify(generatedModules.consoleSetup)}`)
       expect(generated).not.toContain(`from "vite-hub/console/server"`)
@@ -644,7 +646,7 @@ describe("Agent invocation console", () => {
       expect(config.nitro?.handlers.map(handler => handler.route)).toEqual([
         "/_vitehub/**",
         "/_vitehub",
-        "/_vitehub/rpc",
+        "/_vitehub/rpc/**",
         "/_vitehub/site",
       ])
       const generated = await readFile(consoleAppFile(plugin), "utf8")
@@ -691,7 +693,7 @@ describe("Agent invocation console", () => {
       expect(config.nitro?.handlers.map(handler => handler.route)).toEqual([
         "/_vitehub/**",
         "/_vitehub",
-        "/_vitehub/rpc",
+        "/_vitehub/rpc/**",
         "/_vitehub/site",
       ])
       const generated = await readFile(consoleAppFile(plugin), "utf8")
@@ -737,7 +739,7 @@ describe("Agent invocation console", () => {
       expect(config.nitro?.handlers.map(handler => handler.route)).toEqual([
         "/_vitehub/**",
         "/_vitehub",
-        "/_vitehub/rpc",
+        "/_vitehub/rpc/**",
         "/_vitehub/site",
       ])
       const generated = await readFile(consoleAppFile(plugin), "utf8")
@@ -817,7 +819,7 @@ describe("Agent invocation console", () => {
       expect(config.nitro?.handlers.map(handler => handler.route)).toEqual([
         "/_vitehub/**",
         "/_vitehub",
-        "/_vitehub/rpc",
+        "/_vitehub/rpc/**",
         "/_vitehub/site",
       ])
       const generated = await readFile(consoleAppFile(plugin), "utf8")
@@ -1046,7 +1048,7 @@ describe("Agent invocation console", () => {
       const plugin = consoleVitePlugin({ console: { invoke: true }, resolveAuthConfig: () => auth, sections: ["agents"] })
       const config: { nitro?: { handlers: Array<{ route: string }> }; root: string } = { root }
       await callPluginHook(plugin.config, {}, [config, { command: "build", mode: "production" }])
-      expect(config.nitro?.handlers).toEqual(["/_vitehub/**", "/_vitehub", "/_vitehub/rpc", "/_vitehub/site"].map(route => ({
+      expect(config.nitro?.handlers).toEqual(["/_vitehub/**", "/_vitehub", "/_vitehub/rpc/**", "/_vitehub/site"].map(route => ({
         handler: expect.stringMatching(/server\/entry-hosted-comments\.js$/), lazy: true, meta: { vitehubAuthAccess: "handler" }, route,
       })))
       const generated = await readFile(resolve(root, ".vitehub/nitro/console/app.mjs"), "utf8")

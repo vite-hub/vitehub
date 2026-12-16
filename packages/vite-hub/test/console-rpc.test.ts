@@ -179,11 +179,11 @@ describe("Console RPC", () => {
       const held = await call("fixture.start", JSON.stringify({}))
       expect(held.status).toBe(404)
       const failure = await operationRpcResponseResult(held)
-      expect(failure).toMatchObject({ code: "CONSOLE_NOT_FOUND", message: expect.stringContaining("console.invoke"), status: 404 })
+      expect(failure).toMatchObject({ code: "WHOCALLS_UNKNOWN_OPERATION", message: expect.stringContaining("console.invoke"), status: 404 })
       expect(failure).toMatchObject({ fix: expect.stringContaining("invoke: true") })
 
       const missing = await operationRpcResponseResult(await call("fixture.nothing", JSON.stringify({})))
-      expect(missing).toMatchObject({ code: "CONSOLE_NOT_FOUND", message: "Console operation not found." })
+      expect(missing).toMatchObject({ code: "WHOCALLS_UNKNOWN_OPERATION", message: "This app has no operation named `fixture.nothing`." })
       expect(missing).toMatchObject({ fix: expect.not.stringContaining("Reload") })
     }
     finally {

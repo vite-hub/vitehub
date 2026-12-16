@@ -24,13 +24,23 @@ interface ConsoleRouteGuardNitro {
   scannedHandlers: ReadonlyArray<{ handler: string, middleware?: boolean, route?: string }>
 }
 
+function takesConsoleRoute(routes: ReadonlyArray<string | undefined>, route: string): boolean {
+  const path = withoutTrailingSlashes(route)
+  return routes.some((taken) => {
+    if (taken === path) return true
+    if (!taken?.endsWith("/_vitehub/rpc/**")) return false
+    const rpc = taken.slice(0, -"/**".length)
+    return path === rpc || path.startsWith(`${rpc}/`)
+  })
+}
+
 function consoleRouteGuard(handler: string): { name: string, setup: (nitro: ConsoleRouteGuardNitro) => void } {
   return {
     name: consoleRouteGuardName,
     setup(nitro) {
       nitro.hooks.hook("build:before", () => {
-        const routes = new Set(nitro.options.handlers.filter(candidate => candidate.handler === handler).map(candidate => candidate.route))
-        const conflict = nitro.scannedHandlers.find(candidate => !candidate.middleware && candidate.route !== undefined && routes.has(withoutTrailingSlashes(candidate.route)))
+        const routes = nitro.options.handlers.filter(candidate => candidate.handler === handler).map(candidate => candidate.route)
+        const conflict = nitro.scannedHandlers.find(candidate => !candidate.middleware && candidate.route !== undefined && takesConsoleRoute(routes, candidate.route))
         if (!conflict) return
         throw viteHubErrorDiagnostics.VITE_HUB_R0040({ message: `Cannot mount the ViteHub Console handler at "${conflict.route}" because the app route "${conflict.handler}" uses that path. Move the app route to another path.` })
       })
@@ -75,7 +85,7 @@ export function addConsoleRpcHandler(
   handlers.splice(0, handlers.length, ...retainedHandlers)
 
   const routes = suffixes.map(path => mountPath(base, path))
-  const taken = (path: string) => routes.includes(withoutTrailingSlashes(path))
+  const taken = (path: string) => takesConsoleRoute(routes, path)
   const conflict = retainedHandlers.find(candidate => candidate.route !== undefined && taken(candidate.route))
   if (conflict) {
     throw viteHubErrorDiagnostics.VITE_HUB_R0040({ message: `Cannot mount the ViteHub Console handler at "${conflict.route}" because that route already uses "${conflict.handler}".` })

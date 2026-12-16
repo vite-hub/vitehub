@@ -19,7 +19,7 @@ import { installConsoleOperations } from "../src/console/runtime/server/operatio
 import consoleRpcHandler from "../src/console/runtime/server/rpc.ts"
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
-import { operationRpcResponseResult, type OperationTestAnswer } from "./support/operation-rpc.ts"
+import { operationResultOf, operationRpcResponseResult, type OperationTestAnswer } from "./support/operation-rpc.ts"
 
 import type { ConsoleCaller } from "@vite-hub/internal/console-signature"
 import type { ConsoleAuthorize, ConsoleAuthorizeContext } from "../src/console/auth-types.ts"
@@ -142,7 +142,7 @@ describe("signed Console requests", () => {
 
         stubKeys(link.env)
         const page = new Request(`${publicUrl}/p/self/_vitehub/rpc/test.whoami`, { body: JSON.stringify({}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
-        const selfLink = await forwardProjectRequest(page, { caller: person, key: link.key, url: publicUrl }, "/_vitehub/rpc", (url, init) => sendToNode(new Request(url, init), "127.0.0.1"))
+        const selfLink = await forwardProjectRequest(page, { caller: person, key: link.key, url: publicUrl }, "/_vitehub/rpc/test.whoami", (url, init) => sendToNode(new Request(url, init), "127.0.0.1"))
         expect(selfLink.status, await selfLink.clone().text()).toBe(200)
         await expect(operationRpcResponseResult(selfLink)).resolves.toMatchObject({ ok: true, value: { caller: "ui", user: { email: "ada@example.com" } } })
       }
@@ -176,11 +176,11 @@ describe("signed Console requests", () => {
     ["a signature 6 minutes in the future", "CONSOLE_SIGNATURE_STALE", () => signedRpcRequest({ key: ci.key, now: now + 6 * 60_000 })],
     ["a signature for another origin", "CONSOLE_SIGNATURE_ORIGIN", async () => {
       const signed = await signedRpcRequest({ key: ci.key, url: "https://other.example.com/_vitehub/rpc" })
-      return new Request(`${app}/_vitehub/rpc`, { body: await signed.text(), headers: signed.headers, method: "POST" })
+      return new Request(`${app}/_vitehub/rpc/sections.list`, { body: await signed.text(), headers: signed.headers, method: "POST" })
     }],
     ["a changed body", "CONSOLE_SIGNATURE_BODY", async () => {
       const signed = await signedRpcRequest({ input: {}, key: ci.key, operation: "sections.list" })
-      return new Request(`${signed.url}/test.whoami`, { body: JSON.stringify({}), headers: signed.headers, method: "POST" })
+      return new Request(signed.url, { body: "{ }", headers: signed.headers, method: "POST" })
     }],
     ["a key name that the app does not know", "CONSOLE_KEY_UNKNOWN", () => signedRpcRequest({ key: { ...ci.key, name: "OTHER" } })],
     ["a signature from another key", "CONSOLE_SIGNATURE_INVALID", () => signedRpcRequest({ key: { ...link.key, name: "CI" } })],
@@ -192,7 +192,7 @@ describe("signed Console requests", () => {
     }],
     ["a signature for another path", "CONSOLE_SIGNATURE_INVALID", async () => {
       const signed = await signedRpcRequest({ key: ci.key, url: `${app}/portal/_vitehub/rpc` })
-      return new Request(`${app}/_vitehub/rpc`, { body: await signed.text(), headers: signed.headers, method: "POST" })
+      return new Request(`${app}/_vitehub/rpc/sections.list`, { body: await signed.text(), headers: signed.headers, method: "POST" })
     }],
     ["a malformed signature header", "CONSOLE_SIGNATURE_INVALID", async () => {
       const signed = await signedRpcRequest({ key: ci.key })
@@ -297,7 +297,7 @@ describe("signed callers", () => {
       body: JSON.stringify({}),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST",
     })
-    const response = await forwardProjectRequest(page, { caller, key: link.key, url: app }, "/_vitehub/rpc", (url, init) => send(new Request(url, init)))
+    const response = await forwardProjectRequest(page, { caller, key: link.key, url: app }, "/_vitehub/rpc/test.whoami", (url, init) => send(new Request(url, init)))
     expect(response.status, await response.clone().text()).toBe(200)
     await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { caller: "ui", user: { email: "ada@example.com", id: "user-1" } } })
   })
@@ -314,7 +314,7 @@ describe("signed callers", () => {
       headers: { "content-type": "application/json", cookie: "console=1", [consoleRpcHeader]: "1" },
       method: "POST",
     })
-    const response = await forwardProjectRequest(page, { caller: person, key: link.key, url: app }, "/_vitehub/rpc", (url, init) => send(new Request(url, init)))
+    const response = await forwardProjectRequest(page, { caller: person, key: link.key, url: app }, "/_vitehub/rpc/test.whoami", (url, init) => send(new Request(url, init)))
     expect(response.status, await response.clone().text()).toBe(200)
     await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { caller: "ui", user: { email: "ada@example.com", id: "user-1", name: "Ada" } } })
     expect(seen[0]).toMatchObject({ key: "CONSOLE_3F9A12BC", via: "console" })
@@ -324,7 +324,7 @@ describe("signed callers", () => {
     stubKeys(link.env)
     install()
     const page = new Request("https://console.vitehub.dev/p/1/_vitehub/rpc/sections.list", { body: JSON.stringify({}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
-    const response = await forwardProjectRequest(page, { caller: person, key: link.key, url: `${app}/portal` }, "/_vitehub/rpc", (url, init) => send(new Request(url, init)))
+    const response = await forwardProjectRequest(page, { caller: person, key: link.key, url: `${app}/portal` }, "/_vitehub/rpc/sections.list", (url, init) => send(new Request(url, init)))
     expect(response.status, await response.clone().text()).toBe(200)
   })
 
@@ -336,15 +336,15 @@ describe("signed callers", () => {
       fetch: async (url, init) => send(new Request(url, init)),
       url: app,
     }, "test.whoami", {})
-    expect(result).toEqual({ ok: true, value: { caller: "http", user: null } })
+    expect(operationResultOf(result)).toEqual({ ok: true, value: { caller: "http", user: null } })
     const unsigned = await callOperation({ env: {}, fetch: async (url, init) => send(new Request(url, init)), url: app }, "test.whoami", {})
-    expect(unsigned).toMatchObject({ code: "CONSOLE_SIGNATURE_MISSING", fix: expect.stringContaining("vitehub secret console-key"), ok: false, status: 401 })
+    expect(operationResultOf(unsigned)).toMatchObject({ code: "CONSOLE_SIGNATURE_MISSING", fix: expect.stringContaining("vitehub secret console-key"), ok: false, status: 401 })
   })
 
   it("the CLI refuses a malformed private key or two keys before it sends anything", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
-    await expect(callOperation({ env: { VITEHUB_CONSOLE_PRIVATE_KEY_CI: "not-a-key" }, fetch, url: app }, "test.whoami", {})).resolves.toMatchObject({ message: expect.stringContaining("VITEHUB_CONSOLE_PRIVATE_KEY_CI must be the 43-character private key"), ok: false })
-    await expect(callOperation({ env: { VITEHUB_CONSOLE_PRIVATE_KEY_A: ci.key.privateKey, VITEHUB_CONSOLE_PRIVATE_KEY_B: link.key.privateKey }, fetch, url: app }, "test.whoami", {})).resolves.toMatchObject({ message: expect.stringContaining("Set one VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> variable"), ok: false })
+    expect(operationResultOf(await callOperation({ env: { VITEHUB_CONSOLE_PRIVATE_KEY_CI: "not-a-key" }, fetch, url: app }, "test.whoami", {}))).toMatchObject({ message: expect.stringContaining("VITEHUB_CONSOLE_PRIVATE_KEY_CI must be the 43-character private key"), ok: false })
+    expect(operationResultOf(await callOperation({ env: { VITEHUB_CONSOLE_PRIVATE_KEY_A: ci.key.privateKey, VITEHUB_CONSOLE_PRIVATE_KEY_B: link.key.privateKey }, fetch, url: app }, "test.whoami", {}))).toMatchObject({ message: expect.stringContaining("Set one VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> variable"), ok: false })
     expect(fetch).not.toHaveBeenCalled()
   })
 })

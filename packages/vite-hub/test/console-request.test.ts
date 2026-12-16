@@ -121,7 +121,7 @@ describe("Console requests", () => {
     await expect(requestConsole("/_vitehub/api/sections"))
       .resolves.toEqual({ sections: ["kv"] })
 
-    expect(fetchMock).toHaveBeenCalledWith("/tenant/_vitehub/api/thing/_vitehub/rpc", expect.any(Object))
+    expect(fetchMock).toHaveBeenCalledWith("/tenant/_vitehub/api/thing/_vitehub/rpc/sections.list", expect.any(Object))
     expect(mocks.call).toHaveBeenCalledWith("sections.list", {})
   })
 
@@ -195,7 +195,7 @@ describe("Console requests", () => {
 
     await expect(requestConsole("/_vitehub/api/sections"))
       .resolves.toEqual({ sections: ["kv"] })
-    expect(fetchMock).toHaveBeenCalledWith("/first/_vitehub/rpc", expect.objectContaining({ method: "POST", signal: undefined }))
+    expect(fetchMock).toHaveBeenCalledWith("/first/_vitehub/rpc/sections.list", expect.objectContaining({ method: "POST", signal: undefined }))
     expect(mocks.call).toHaveBeenCalledWith("sections.list", {})
   })
 

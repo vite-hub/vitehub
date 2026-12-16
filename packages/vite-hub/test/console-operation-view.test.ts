@@ -154,7 +154,7 @@ describe("operation view", () => {
     setConsoleProject({ origin: "", base: "/portal" })
     const calls: Array<{ input: unknown, operation: string }> = []
     vi.stubGlobal("fetch", operationRpcFetch(async (url: string, init?: RequestInit) => {
-      expect(url).toBe("/portal/_vitehub/rpc")
+      expect(url.slice(0, url.lastIndexOf("/"))).toBe("/portal/_vitehub/rpc")
       const body = operationRpcRequest(url, init?.body)
       calls.push(body)
       if (body.operation === "comments.session") return Response.json({ ok: true, value: { canRead: true, canWrite: false, capabilities: { reply: false, resolve: true, deleteThread: false, edit: ["m1"], delete: ["m2"] }, user: { id: "u1", name: "Ann" } } })

@@ -26,7 +26,7 @@ describe("Console project transport", () => {
 
     expect(fetchMock).toHaveBeenCalledOnce()
     const [url, init] = fetchMock.mock.calls[0]!
-    expect(url).toBe("/_vitehub/rpc")
+    expect(url).toBe("/_vitehub/rpc/kv.list")
     expect(init?.credentials).toBe("same-origin")
     expect(init?.headers).toEqual({ "content-type": "application/json", [consoleRpcHeader]: "1" })
   })
@@ -77,7 +77,7 @@ describe("Console project transport", () => {
     await requestConsoleOperation("kv.list", {})
 
     const [rpcUrl, rpcInit] = fetchMock.mock.calls[0]!
-    expect(rpcUrl).toBe("https://agents.example.com/portal/_vitehub/rpc")
+    expect(rpcUrl).toBe("https://agents.example.com/portal/_vitehub/rpc/kv.list")
     expect(rpcInit?.headers).toEqual({ "content-type": "application/json", [consoleRpcHeader]: "1" })
     expect(rpcInit?.credentials).toBe("same-origin")
   })

@@ -166,7 +166,7 @@ describe("Console Schedule runs", () => {
     expect(content.kind === "record-table" && content.records.filter(record => record.runnable).map(record => record.id)).toEqual(["definition:alias", "definition:plain"])
     installConsoleSchedules(root, {})
     installConsoleOperations([{ operations: scheduleOperations, plugin: "@vite-hub/schedule/vite" }], { invoke: false })
-    expect(await call("schedule.run", { name: "alias" })).toMatchObject({ code: "CONSOLE_NOT_FOUND", message: expect.stringContaining("console.invoke") })
+    expect(await call("schedule.run", { name: "alias" })).toMatchObject({ code: "WHOCALLS_UNKNOWN_OPERATION", message: expect.stringContaining("console.invoke") })
     expect(await schedules()).toMatchObject({ kind: "record-table", records: expect.not.arrayContaining([expect.objectContaining({ runnable: true })]) })
   })
 

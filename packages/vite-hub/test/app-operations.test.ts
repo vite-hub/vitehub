@@ -109,19 +109,19 @@ describe("operations in server/operations/", () => {
     try {
       await server.listen()
       const target = { env: {}, roots: [root], url: server.resolvedUrls!.local[0]! }
-      await expect(callOperation(target, "reports.list", { team: "acme" })).resolves.toMatchObject({ ok: true, value: [{ team: "acme" }] })
-      await expect(callOperation(target, "archive.list", { team: "acme" })).resolves.toMatchObject({ ok: true, value: [{ team: "acme" }] })
+      await expect(callOperation(target, "reports.list", { team: "acme" })).resolves.toMatchObject({ ok: true, output: [{ team: "acme" }] })
+      await expect(callOperation(target, "archive.list", { team: "acme" })).resolves.toMatchObject({ ok: true, output: [{ team: "acme" }] })
 
       await writeFile(join(root, "server/operations/digest.ts"), operationModule("digest.list", { description: "List the digests of a team." }))
       await vi.waitFor(async () => {
-        await expect(callOperation(target, "digest.list", { team: "acme" })).resolves.toMatchObject({ ok: true, value: [{ team: "acme" }] })
+        await expect(callOperation(target, "digest.list", { team: "acme" })).resolves.toMatchObject({ ok: true, output: [{ team: "acme" }] })
       }, { interval: 250, timeout: 20_000 })
 
       await rm(join(root, "server/operations/reports.ts"))
       await vi.waitFor(async () => {
-        await expect(callOperation(target, "reports.list", { team: "acme" })).resolves.toMatchObject({ ok: false, code: "CONSOLE_NOT_FOUND" })
+        await expect(callOperation(target, "reports.list", { team: "acme" })).resolves.toMatchObject({ failure: { code: "WHOCALLS_UNKNOWN_OPERATION" }, ok: false })
       }, { interval: 250, timeout: 20_000 })
-      await expect(callOperation(target, "project.get", {})).resolves.toMatchObject({ ok: true, value: { name: "reports-app" } })
+      await expect(callOperation(target, "project.get", {})).resolves.toMatchObject({ ok: true, output: { name: "reports-app" } })
       await expect(callOperation(target, "digest.list", { team: "acme" })).resolves.toMatchObject({ ok: true })
     }
     finally {
