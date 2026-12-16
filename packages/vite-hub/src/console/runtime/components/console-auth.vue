@@ -371,7 +371,7 @@ onBeforeUnmount(() => {
             title="No stored Auth data"
             :description="description.storage.reason"
           />
-          <p v-else-if="loading" role="status" class="p-4 text-sm text-muted">
+          <p v-else-if="loading" role="status" class="vitehub-console-page text-sm text-muted">
             Loading {{ labels[page].toLowerCase() }}…
           </p>
           <div v-else class="min-h-0 flex-1 overflow-auto">
@@ -484,7 +484,7 @@ onBeforeUnmount(() => {
                     <td class="text-right">
                       <Button
                         :title="description?.actions.revokeSession.reason"
-                        data-variant="ghost"
+                        data-variant="outline"
                         data-size="xs"
                         :disabled="!description?.actions.revokeSession.enabled"
                         @click="
@@ -535,7 +535,7 @@ onBeforeUnmount(() => {
                     <td class="text-muted">{{ authDate(client.lastUsed) }}</td>
                     <td class="text-right">
                       <Button
-                        data-variant="ghost"
+                        data-variant="outline"
                         data-size="xs"
                         :disabled="!description?.actions.revokeConsent.enabled"
                         @click="

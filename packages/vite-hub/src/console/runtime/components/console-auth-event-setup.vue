@@ -26,7 +26,7 @@ const toast = useConsoleToast();
   <ConsoleSection
     title="Record auth events"
     description="Activity and sign-in analytics need an event store in your Auth Definition."
-    class="p-4 text-sm"
+    class="text-sm"
   >
     <ConsoleCopyPrompt :prompt="prompt" class="max-w-2xl">
       <p class="text-pretty text-muted">

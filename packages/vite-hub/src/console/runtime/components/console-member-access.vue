@@ -134,7 +134,7 @@ watch(() => props.apps, () => {
             <p v-if="reported.get(app.id)?.loading" class="text-xs text-muted" role="status">Asking {{ app.name }} for its sections…</p>
             <p v-else-if="reported.get(app.id)?.problem" role="alert" class="flex flex-wrap items-center gap-2 text-xs text-error">
               {{ reported.get(app.id)?.problem }}
-              <Button data-variant="ghost" type="button" data-size="xs" @click="load(app)"><span data-slot="label">Retry</span></Button>
+              <Button data-variant="outline" type="button" data-size="xs" @click="load(app)"><span data-slot="label">Retry</span></Button>
             </p>
             <p v-else-if="!app.hosted && !reported.get(app.id)?.report?.supportedSectionLimits" class="text-xs text-muted">{{ app.name }} does not report which limits it supports. Update vite-hub in this app before setting limits.</p>
             <p v-if="reported.get(app.id)?.report && !sectionsOf(app).length" class="text-xs text-muted">{{ app.name }} reports no sections.</p>

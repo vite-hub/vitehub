@@ -339,7 +339,7 @@ onBeforeUnmount(() => {
                     <td v-if="!readOnly" class="whitespace-nowrap px-3 py-2 text-right">
                       <Button
                         :aria-label="`${endpoint.disabledAt === null ? 'Disable' : 'Enable'} the endpoint of ${memberEndpointOwner(endpoint)}`"
-                        data-variant="ghost"
+                        data-variant="outline"
                         data-size="xs"
                         :disabled="busy.has(endpoint.id)"
                         :aria-busy="(busy.has(endpoint.id)) || undefined"
@@ -383,7 +383,7 @@ onBeforeUnmount(() => {
                 <ConsoleTooltip v-if="!readOnly" :text="webhook.urlSet && webhook.secretSet ? 'Send a test delivery now, without the debounce' : 'Set the URL and secret in Env first'">
                   <Button
                     :aria-label="`Send a test to ${webhook.name}`"
-                    data-variant="ghost"
+                    data-variant="outline"
                     data-size="xs"
                     :disabled="(!webhook.urlSet || !webhook.secretSet) || (busy.has(`test:${webhook.name}`))"
                     :aria-busy="(busy.has(`test:${webhook.name}`)) || undefined"
@@ -408,8 +408,8 @@ onBeforeUnmount(() => {
                 </span>
                 <span class="ms-auto shrink-0 text-xs tabular-nums text-muted" :title="consoleDateTime(entry.dueAt)">{{ webhookCountdown(entry.dueAt, now) }}</span>
                 <template v-if="!readOnly">
-                  <Button v-if="canSendNow(entry)" :aria-label="`Send ${entry.event} to ${deliveryTarget(entry)} now`" data-variant="ghost" data-size="xs" :disabled="busy.has(entry.id)" @click="sendNow(entry)"><span data-slot="label">Send now</span></Button>
-                  <Button :aria-label="`Cancel ${entry.event} to ${deliveryTarget(entry)}`" data-variant="ghost" data-size="xs" :disabled="busy.has(entry.id)" @click="cancelling = entry"><span data-slot="label">Cancel</span></Button>
+                  <Button v-if="canSendNow(entry)" :aria-label="`Send ${entry.event} to ${deliveryTarget(entry)} now`" data-variant="outline" data-size="xs" :disabled="busy.has(entry.id)" @click="sendNow(entry)"><span data-slot="label">Send now</span></Button>
+                  <Button :aria-label="`Cancel ${entry.event} to ${deliveryTarget(entry)}`" data-variant="outline" data-size="xs" :disabled="busy.has(entry.id)" @click="cancelling = entry"><span data-slot="label">Cancel</span></Button>
                 </template>
               </li>
             </ul>
@@ -443,7 +443,7 @@ onBeforeUnmount(() => {
                   v-if="!readOnly && canRedeliver(entry)"
                   class="relative ms-auto"
                   :aria-label="`Redeliver ${entry.event} to ${deliveryTarget(entry)}`"
-                  data-variant="ghost"
+                  data-variant="outline"
                   data-size="xs"
                   :disabled="busy.has(entry.id)"
                   @click="redeliver(entry)"

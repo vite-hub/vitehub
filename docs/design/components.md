@@ -1,19 +1,25 @@
 # Components
 
-Use the controls from `@vite-hub/ui` and the tokens from `@vite-hub/kit`. For interactions the shared controls do not cover, use UI SDK. Use native HTML for simple controls.
+Use the controls from `@vite-hub/ui` and the tokens from `@vite-hub/kit`. For interactions the shared controls do not cover, use UI SDK. Use native HTML for simple controls. The Console and Docs follow the same visual rules.
 
 ## Button
 
-Use `Button` for actions and `NuxtLink` for links in Docs. Pass `to` to `Button` for a link that looks like a button.
+Use `Button` for actions and `NuxtLink` for links in Docs. Pass `to` to `Button` for a link that looks like a button. Console views that still use `Button` from `@ui-sdk/vue/button` set `data-variant` and `data-size` instead of the props.
 
-- Give the primary action the default solid style.
-- Use `variant="outline"` beside a primary action, such as Cancel.
-- Use `variant="ghost"` in toolbars and rows.
-- Use `color="error"` for a destructive action inside the confirmation.
+- Give the main action on a view the default solid style. Limit it to one per view.
+- Use `variant="outline"` for a secondary action such as Cancel and for text actions in table, list, and property rows. A button such as Revoke must be visible before hover. Apply the same rule to links styled as row actions.
+- Use `variant="ghost"` for toolbar controls such as Refresh and for icon-only controls. Keep navigation and selection borderless.
+- Use `color="error"` for the destructive action inside the confirmation. Keep the button that opens it neutral.
 
-The default size is `md`. The kit sets icons to 14px in `xs` and `sm`, 16px in `md` and 18px in `lg`. Give each icon-only button an accessible name.
+`Button` renders `md` when you pass no size. Use `sm` in toolbars and rows, `xs` in dense rows and `md` in a form's submit row. The kit sets icons to 14px in `xs` and `sm`, 16px in `md` and 18px in `lg`. Give each icon-only button an accessible name.
 
 ```vue
+<!-- Console row action -->
+<Button data-variant="outline" data-size="xs" @click="askRevoke">
+  <span data-slot="label">Revoke</span>
+</Button>
+
+<!-- Docs toolbar -->
 <Button variant="ghost" aria-label="Search docs" @click="open = true">
   <template #icon><Icon name="i-lucide-search" /></template>
 </Button>
@@ -80,6 +86,8 @@ Use `kbd` for shortcut labels. Hide keyboard hints on touch screens when the sam
 Use the ViteHub set (`i-vitehub-*`) for Server Primitives and docs areas, and Lucide (`i-lucide-*`) for other interface icons. The docs draw both on a 24px grid with a 1.5px stroke, round caps, and round joins. Add a missing primitive icon to `packages/icons`. Brand logos come from Simple Icons (`i-simple-icons-*`). Never mix in another icon set.
 
 ## Console parts
+
+Use `vitehub-console-page` once below the page header or toolbar. It leaves 8px above the content and 16px at each side, or 24px at each side on wider screens. Use gaps between sections. Full-width pages that need the same top spacing can use `--vh-console-page-top`.
 
 The Console builds its pages from a few parts in `packages/vite-hub/src/console/runtime/components`. Use them before you write markup:
 

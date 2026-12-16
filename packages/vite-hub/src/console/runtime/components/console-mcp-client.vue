@@ -128,7 +128,7 @@ onBeforeUnmount(() => request?.abort());
     </McpClient>
     <div v-else class="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <ConsoleState v-if="error" :error title="Couldn't load MCP connections" :retry="load" />
-      <div v-else-if="loading && !overview" class="mx-auto grid w-full max-w-xl gap-3 p-6" aria-busy="true">
+      <div v-else-if="loading && !overview" class="mx-auto grid w-full max-w-xl gap-3 px-6 pt-(--vh-console-page-top) pb-6" aria-busy="true">
         <div data-slot="skeleton" aria-hidden="true" class="h-6 w-56" />
         <div data-slot="skeleton" aria-hidden="true" class="h-16 w-full" />
       </div>
@@ -136,7 +136,7 @@ onBeforeUnmount(() => request?.abort());
         v-else-if="project && !overview?.servers.length"
         section="mcp"
         :docs="`${consoleDocsBase}/console/mcp-client`"
-        icon="i-lucide-plug"
+        icon="ismcpok:logo"
         title="This app announces no MCP server"
         description="The Console finds the MCP server of an app in the OAuth metadata that the app serves at /.well-known/oauth-protected-resource. Connect to another server from the MCP client page."
       />
@@ -144,7 +144,7 @@ onBeforeUnmount(() => request?.abort());
         v-else
         :section="project ? 'mcp' : 'mcp-client'"
         :docs="`${consoleDocsBase}/console/mcp-client`"
-        icon="i-lucide-plug"
+        icon="ismcpok:logo"
         :title="project ? 'Connect to the MCP server of this app' : 'Connect to an MCP server'"
         description="The Console connects from the server as you, with OAuth or a token, and keeps every token on the server. Your connections work in every app. Connect again as other accounts to compare what each one sees."
         :actions="[{ label: 'Connect', icon: 'i-lucide-plus', onClick: () => connect(project ? { server: overview!.servers[0]!.url } : undefined) }]"

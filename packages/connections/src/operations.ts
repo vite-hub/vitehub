@@ -17,6 +17,7 @@ export interface ConnectionsConsoleItem {
   account?: string
   connectedAt?: number
   credential: ConnectionInspection["credential"]
+  credentialLabel?: string
   expiresAt?: number
   keyError?: ConnectionInspection["keyError"]
   /** Declared scopes that the grant lacks. */
@@ -24,6 +25,7 @@ export interface ConnectionsConsoleItem {
   name: string
   provider: string
   refreshedAt?: number
+  setupCommand?: string
   status: ConnectionStatus
 }
 
@@ -59,20 +61,38 @@ function time(value: Date | undefined): number | undefined {
   return value?.getTime()
 }
 
+const credentialLabels = new Map<ConnectionInspection["credential"], string>([
+  ["api-key", "API key"],
+  ["app-password", "App password"],
+  ["chatgpt", "ChatGPT"],
+  ["oauth2", "OAuth 2.0"],
+])
+
+function setupCommand(connection: ConnectionInspection): string {
+  const name = `'${connection.name.replaceAll("'", `'"'"'`)}'`
+  if (connection.credential === "chatgpt") return `vitehub connections connect ${name}`
+  const variable = connection.credential === "app-password" ? "$APP_PASSWORD" : "$KEY"
+  return `printf %s "${variable}" | vitehub connections set-key ${name}`
+}
+
 function item(connection: ConnectionInspection): ConnectionsConsoleItem {
-  const account = connection.account?.email ?? (connection.account?.handle ? `@${connection.account.handle}` : connection.account?.id)
+  const { account: identity, credential, status } = connection
+  const account = identity?.email?.trim() || (identity?.handle ? `@${identity.handle}` : identity?.id)
+  const needsSetup = status === "disconnected" || status === "revoked"
+  const credentialLabel = connection.keySource === "fallback" ? "Fallback API key" : credentialLabels.get(credential)
   return {
     id: connection.name,
-    ...(account ? { account } : {}),
+    ...(account ? { account } : { credentialLabel: needsSetup && credential === "oauth2" ? "—" : credentialLabel }),
     ...(connection.connectedAt ? { connectedAt: time(connection.connectedAt) } : {}),
-    credential: connection.credential,
+    credential,
     ...(connection.expiresAt ? { expiresAt: time(connection.expiresAt) } : {}),
     ...(connection.keyError ? { keyError: connection.keyError } : {}),
     missingScopes: connection.scopes.missing,
     name: connection.name,
     provider: connection.provider,
     ...(connection.refreshedAt ? { refreshedAt: time(connection.refreshedAt) } : {}),
-    status: connection.status,
+    ...(needsSetup && credential !== "oauth2" ? { setupCommand: setupCommand(connection) } : {}),
+    status,
   }
 }
 

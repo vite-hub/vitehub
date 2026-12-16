@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { join, relative } from "node:path"
 import { createSourceFile, getLeadingCommentRanges, getTrailingCommentRanges, ScriptTarget } from "typescript"
 import { describe, expect, it } from "vitest"
+import { parse } from "vue/compiler-sfc"
 import { repoRoot, walkFiles } from "./utils/repo"
 import type { Node } from "typescript"
 
@@ -230,8 +231,27 @@ function withoutComments(file: string, text: string): string {
   return result
 }
 
+function ghostRowActions(file: string, text: string): Finding[] {
+  const { descriptor } = parse(text, { filename: file })
+  const nodes = (descriptor.template?.ast?.children ?? []).map(node => ({ node, row: false }))
+  const findings: Finding[] = []
+  for (const { node, row } of nodes) {
+    if (!("tag" in node) || node.tag === "nav") continue
+    const inRow = row || ["td", "dd", "ConsolePropertyList"].includes(node.tag) || (node.tag === "li" && node.children.length > 1)
+    for (const child of node.children) nodes.push({ node: child, row: inRow })
+    if (!row || !["Button", "a", "RouterLink"].includes(node.tag)) continue
+    if (!node.props.some(prop => prop.name === "data-variant" && "value" in prop && prop.value?.content === "ghost")) continue
+    const labelled = node.children.some(child => "tag" in child
+      ? child.props.some(prop => prop.name === "data-slot" && "value" in prop && prop.value?.content === "label")
+      : child.loc.source.trim() && !child.loc.source.startsWith("<!--"))
+    if (labelled) findings.push({ file, line: node.loc.start.line, rule: "ghost row action", text: node.tag })
+  }
+  return findings.sort((a, b) => a.line - b.line)
+}
+
 function scanSource(file: string, text: string): Finding[] {
   const findings: Finding[] = []
+  if (file.endsWith(".vue") && text.includes("ghost")) findings.push(...ghostRowActions(file, text))
   const source = withoutComments(file, text)
   for (const { rule, pattern } of rules) {
     const global = new RegExp(pattern.source, `${pattern.flags}g`)
@@ -267,6 +287,23 @@ describe("design rules", () => {
       expect(found, `${found.length} × ${rule}. See docs/DESIGN.md.\n${found.join("\n")}`).toEqual([])
     })
   }
+
+  it("distinguishes row actions from toolbar and icon buttons", () => {
+    const source = `<template>
+      <Button data-variant="ghost">Refresh</Button>
+      <table><tr><td>
+        <Button data-variant="ghost" aria-label="More"><Icon /></Button>
+        <Button data-variant="ghost">{{ action.label }}</Button>
+      </td></tr></table>
+      <ul><li><span>App</span><a data-slot="button" data-variant="ghost"><span data-slot="label">Visit</span></a></li></ul>
+    </template>`
+    expect(ghostRowActions("example.vue", source).map(finding => finding.line)).toEqual([5, 7])
+  })
+
+  it("keeps labelled row actions visible before hover", () => {
+    const found = findings.filter(finding => finding.rule === "ghost row action").map(finding => `${finding.file}:${finding.line}`)
+    expect(found, "Use outline for labelled row actions. See docs/design/components.md#button.").toEqual([])
+  })
 
   describe("hand-written motion", () => {
     const motion = scanMotionSurfaces()

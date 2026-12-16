@@ -50,7 +50,7 @@ const title = computed(() => {
           </span>
           <span v-else-if="entry.state === 'done'" class="shrink-0 text-xs text-dimmed tabular-nums">{{ consoleBytes(entry.file.size) }}</span>
           <template v-else>
-            <Button data-variant="ghost" data-size="xs" @click="uploads.retry(entry.id)"><span data-slot="label">Retry</span></Button>
+            <Button data-variant="outline" data-size="xs" @click="uploads.retry(entry.id)"><span data-slot="label">Retry</span></Button>
             <Button :aria-label="`Dismiss ${entry.file.name}`" data-variant="ghost" data-size="xs" data-square @click="uploads.dismiss(entry.id)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
           </template>
         </div>
