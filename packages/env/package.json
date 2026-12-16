@@ -69,9 +69,9 @@
       "default": "./dist/internal/connections.js"
     },
     "./internal/server": {
-      "types": "./dist/internal/server.d.ts",
-      "import": "./dist/internal/server.js",
-      "default": "./dist/internal/server.js"
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js",
+      "default": "./dist/server.js"
     },
     "./seal": {
       "types": "./dist/seal.d.ts",
