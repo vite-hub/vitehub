@@ -1,18 +1,20 @@
 <script setup lang="ts">
+import { Button, Icon, Tooltip } from "@vite-hub/ui"
+import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/vue/dialog"
 import { useMediaQuery } from "@vueuse/core"
 import { docsHomePath, isDocsPath, normalizeDocsPath } from "#docs/navigation"
 import { useDocsHeaderActionsTarget } from "../composables/headerActions"
-import { prefetchDocsSearch } from "../utils/docs-search"
 
 const route = useRoute()
-const { appBase, base, github, site, socials, start } = useDocsConfig()
-const prefetchSearch = () => prefetchDocsSearch(appBase)
+const { base, github, site, socials, start } = useDocsConfig()
 const docsHome = docsHomePath(useDocsManifest(), start)
 const brandLink = useDocsBrandLink()
 const shell = useDocsShell()
 const error = useError()
 const isDocsRoute = computed(() => shell.value && !error.value)
 const menuOpen = ref(false)
+const searchOpen = useDocsSearchOpen()
+watch([() => route.fullPath, searchOpen], () => { menuOpen.value = false })
 const wide = useMediaQuery("(min-width: 64rem)", { ssrWidth: 0 })
 const actionsTargetId = useDocsHeaderActionsTarget()
 const actionsTarget = computed(() => wide.value && actionsTargetId.value ? document.getElementById(actionsTargetId.value) : null)
@@ -39,95 +41,59 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
 
 <template>
   <div class="vh-docs-header sticky top-0 z-50">
-    <UHeader
-      v-model:open="menuOpen"
-      :ui="withDocsTheme('header', {
-        // Docs pages pin the rail to the left edge, so the header spans the full width.
-        container: isDocsRoute ? 'max-w-none' : undefined,
-        right: 'pointer-coarse:gap-0.5',
-        toggle: touchIconButton,
-      })"
-    >
-      <template #left>
+    <header class="vh-grain-surface flex h-(--ui-header-height) items-center justify-between gap-4 border-b border-default bg-default ps-[1.125rem] pe-4 lg:grid lg:grid-cols-[minmax(max-content,1fr)_minmax(12rem,24rem)_minmax(max-content,1fr)]">
+      <div class="flex min-w-0 items-center gap-8">
         <div v-if="site.badge?.to" class="vh-brand-group">
-          <ULink v-bind="brandLink" class="vh-brand" :aria-label="site.name">
+          <NuxtLink v-bind="brandLink" class="vh-brand" :aria-label="site.name">
             <DocsBrandMark class="vh-brand-mark" />
             <span class="vh-brand-name">
               <span>{{ site.name }}</span>
             </span>
-          </ULink>
-          <UTooltip
+          </NuxtLink>
+          <Tooltip
             :text="site.badge.tooltip ?? undefined"
             :disabled="!site.badge.tooltip || menuOpen"
             :content="{ side: 'bottom', sideOffset: 8 }"
-            ignore-non-keyboard-focus
-            :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
           >
-            <ULink :to="site.badge.to" class="vh-brand-alpha vh-brand-badge-link">
+            <NuxtLink :to="site.badge.to" class="vh-brand-alpha vh-brand-badge-link">
               {{ site.badge.label }}
-            </ULink>
-          </UTooltip>
+            </NuxtLink>
+          </Tooltip>
         </div>
         <!-- The menu repeats this slot and focuses the brand first. Its tooltip would take the first Escape, so it is off there. -->
-        <UTooltip
+        <Tooltip
           v-else
           :text="site.badge?.tooltip ?? undefined"
           :disabled="!site.badge?.tooltip || menuOpen"
           :content="{ side: 'bottom', sideOffset: 8 }"
-          ignore-non-keyboard-focus
-          :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
         >
-          <ULink v-bind="brandLink" class="vh-brand" :aria-label="site.badge ? `${site.name} ${site.badge.label}` : site.name">
+          <NuxtLink v-bind="brandLink" class="vh-brand" :aria-label="site.badge ? `${site.name} ${site.badge.label}` : site.name">
             <DocsBrandMark class="vh-brand-mark" />
             <span class="vh-brand-name">
               <span>{{ site.name }}</span>
               <span v-if="site.badge" class="vh-brand-alpha">{{ site.badge.label }}</span>
             </span>
-          </ULink>
-        </UTooltip>
+          </NuxtLink>
+        </Tooltip>
 
         <nav v-if="!isDocsRoute" class="hidden items-center gap-1 lg:flex" aria-label="Primary">
-          <UButton
+          <Button
             v-for="link in navLinks"
             :key="link.to"
             :to="link.to"
             :label="link.label"
-            :active="isActiveLink(link.to)"
-            variant="ghost"
-            active-variant="soft"
+            :aria-current="isActiveLink(link.to) ? 'page' : undefined"
+            :variant="isActiveLink(link.to) ? 'soft' : 'ghost'"
           />
         </nav>
-      </template>
-
-      <UContentSearchButton
-        :collapsed="false"
-        label="Search docs"
-        :kbds="['meta', 'K']"
-        :ui="withDocsTheme('contentSearchButton', {
-          base: 'vh-header-search hidden w-full lg:inline-flex',
-          trailing: 'ms-auto flex items-center gap-0.5',
-        })"
-        @pointerenter="prefetchSearch"
-        @focus="prefetchSearch"
-      />
-
-      <template #right>
+      </div>
+      <DocsSearchButton class="vh-header-search hidden w-full justify-start lg:inline-flex" />
+      <div class="flex items-center justify-end gap-1 pointer-coarse:gap-0.5">
         <!-- Empty here: an app adds its own items with a `DocsHeaderActions` component, such as the package a page documents. -->
         <!-- Move one instance between shells so app state, IDs, and subscriptions stay unique. -->
         <Teleport :to="actionsTarget || '#teleports'" :disabled="!actionsTarget">
           <DocsHeaderActions />
         </Teleport>
-        <UContentSearchButton
-          collapsed
-          :kbds="[]"
-          :ui="withDocsTheme('contentSearchButton', {
-            base: '!w-8 shrink-0 justify-center !p-1.5 text-default pointer-coarse:!size-11 max-[22.5rem]:pointer-coarse:!w-10 lg:hidden',
-            label: 'sr-only',
-            trailing: 'hidden',
-          })"
-          @pointerenter="prefetchSearch"
-          @focus="prefetchSearch"
-        />
         <a
           v-if="github"
           :href="github.url"
@@ -136,32 +102,45 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
           class="vh-header-github"
           :aria-label="stars ? `${site.name} on GitHub, ${stars} stars` : `${site.name} on GitHub`"
         >
-          <UIcon name="i-simple-icons-github" class="size-4 shrink-0" />
+          <Icon name="i-simple-icons-github" class="size-4 shrink-0" />
           <span class="vh-header-github-label">GitHub</span>
           <span v-if="stars" class="vh-header-github-stars">
-            <UIcon name="i-lucide-star" class="size-3.5 shrink-0" />
+            <Icon name="i-lucide-star" class="size-3.5 shrink-0" />
             {{ stars }}
           </span>
         </a>
-        <UButton
+        <Button
           v-for="link in socials"
           :key="link.to"
           :to="link.to"
           target="_blank"
-          :icon="link.icon"
           :label="link.icon ? undefined : link.label"
           variant="ghost"
           :aria-label="link.label"
           :class="['hidden lg:inline-flex', link.icon ? touchIconButton : 'pointer-coarse:h-11']"
-        />
+        >
+          <template #icon v-if="link.icon"><Icon :name="link.icon" /></template>
+        </Button>
         <!-- The button renders both icons and the color mode class picks one, so the server draws it too. -->
-        <UColorModeButton :class="touchIconButton" />
-      </template>
-
-      <template #body>
-        <div v-if="isDocsRoute" class="vh-docs-menu -mx-4 -my-2" data-motion-press="none">
+        <DocsColorModeButton :class="touchIconButton" />
+        <Button variant="ghost" aria-label="Open menu" aria-haspopup="dialog" class="lg:hidden" :class="touchIconButton" @click="menuOpen = true">
+          <template #icon><Icon name="i-lucide-menu" /></template>
+        </Button>
+      </div>
+    </header>
+    <Dialog v-model:open="menuOpen">
+      <DialogBackdrop />
+      <DialogContent class="vh-mobile-menu">
+        <DialogTitle class="sr-only">Navigation</DialogTitle>
+        <div class="flex items-center gap-2">
+          <DocsSearchButton class="h-11 flex-1 justify-start" />
+          <Button variant="ghost" aria-label="Close menu" class="size-11" @click="menuOpen = false">
+            <template #icon><Icon name="i-lucide-x" /></template>
+          </Button>
+        </div>
+        <div v-if="isDocsRoute" class="vh-docs-menu" data-motion-press="none">
           <nav class="flex shrink-0 flex-wrap items-center gap-1 border-b border-default px-2 py-1.5" aria-label="Site">
-            <UButton
+            <Button
               v-for="link in docsMobileLinks"
               :key="link.to"
               :to="link.to"
@@ -169,43 +148,43 @@ const touchIconButton = "pointer-coarse:size-11 max-[22.5rem]:pointer-coarse:w-1
               variant="ghost"
               class="pointer-coarse:h-11"
             />
-            <UButton
+            <Button
               v-for="link in socials"
               :key="link.to"
               :to="link.to"
               :label="link.label"
-              :icon="link.icon"
               target="_blank"
               variant="ghost"
               class="pointer-coarse:h-11"
-            />
+            >
+              <template #icon v-if="link.icon"><Icon :name="link.icon" /></template>
+            </Button>
           </nav>
           <LazyDocsSidebars v-if="menuOpen" class="vh-docs-menu-sidebars" panel labeled />
         </div>
         <nav v-else-if="!isDocsRoute" class="grid gap-1">
-          <UButton
+          <Button
             v-for="link in mobileLinks"
             :key="link.to"
             :to="link.to"
             :label="link.label"
             variant="ghost"
-            block
             class="justify-start"
           />
-          <UButton
+          <Button
             v-for="link in socials"
             :key="link.to"
             :to="link.to"
             :label="link.label"
-            :icon="link.icon"
             target="_blank"
             variant="ghost"
-            block
             class="justify-start pointer-coarse:h-11"
-          />
+          >
+            <template #icon v-if="link.icon"><Icon :name="link.icon" /></template>
+          </Button>
         </nav>
-      </template>
-    </UHeader>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>
 

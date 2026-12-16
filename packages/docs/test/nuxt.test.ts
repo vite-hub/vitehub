@@ -130,7 +130,7 @@ function appWithDocs(files: Record<string, string>, ownApp = false) {
     writeFileSync(join(root, "content", file), `---\ntitle: ${title}\n---\n`)
   }
   mkdirSync(join(root, "app"))
-  if (ownApp) writeFileSync(join(root, "app/app.vue"), "<template><UApp><NuxtLayout><NuxtPage /></NuxtLayout></UApp></template>\n")
+  if (ownApp) writeFileSync(join(root, "app/app.vue"), "<template><NuxtLayout><NuxtPage /></NuxtLayout></template>\n")
   return { dir: join(root, "content"), srcDir: join(root, "app") }
 }
 
@@ -174,8 +174,8 @@ describe("docs in an existing app", () => {
     expect(options.app.head).toEqual({})
     expect(templates.get("docs/shell.mjs")?.()).toBe("export const ownsApp = false\nexport const articleLayout = \"docs-article\"\n")
     expect(templates.get("docs/shell.d.mts")?.()).toContain("export declare const articleLayout: \"docs-article\"\n")
-    expect(options.appConfig).toEqual({ ui: { prose: { codeIcon: expect.any(Object) } } })
-    expect(templates.get("docs/theme.mjs")?.()).toContain('"pageHeader":{')
+    expect(options.appConfig).toEqual({})
+    expect(templates.has("docs/theme.mjs")).toBe(false)
     const css = templates.get("docs/theme.css")!()
     expect(templates.get("docs/docs.css")!()).toContain(`${options.buildDir}/docs/theme.css`)
     expect(css).toContain("html:where(.vh-docs)")
@@ -198,8 +198,8 @@ describe("docs in an existing app", () => {
     const options = await setupDocs({}) as Awaited<ReturnType<typeof setupDocs>> & { app: { head: { titleTemplate?: string, htmlAttrs?: { class?: string } } } }
     expect(options.app.head.titleTemplate).toBe("%s · Docs")
     expect(options.app.head.htmlAttrs?.class).toBe("vh-docs")
-    expect(options.appConfig).toMatchObject({ ui: { colors: { primary: "neutral", neutral: "neutral" } } })
-    expect(templates.get("docs/theme.mjs")?.()).toBe('export default {"ui":{},"props":{}}\n')
+    expect(options.appConfig).toEqual({})
+    expect(templates.has("docs/theme.mjs")).toBe(false)
     expect(templates.has("docs/theme.css")).toBe(false)
     expect(templates.get("docs/shell.mjs")?.()).toBe("export const ownsApp = true\nexport const articleLayout = \"default\"\n")
     expect(templates.get("docs/shell.d.mts")?.()).toContain("export declare const articleLayout: \"default\"\n")
@@ -212,22 +212,20 @@ describe("docs in an existing app", () => {
     expect(resolved.errorComponent).toMatch(/runtime\/app\/error\.vue$/)
   })
 
-  it.each([false, true])("builds docs classes in the app's Tailwind build, with mapped sources: %s", async (mapped) => {
+  it.each([false, true])("builds docs classes without editing app styles, with mapped sources: %s", async (mapped) => {
     const app = appWithDocs({ "docs/guide/index.md": "Guide" })
     writeFileSync(join(app.dir, "docs/guide/index.md"), '---\ntitle: Guide\n---\nGuide with [vitehub:agent]\n\n<div class="h-[32rem] max-w-lg">Preview</div>\n')
-    writeFileSync(join(app.srcDir, "main.css"), '@import "tailwindcss";\n@import "@nuxt/ui";\n')
+    writeFileSync(join(app.srcDir, "main.css"), '@import "tailwindcss";\n')
     const options = await setupDocs(mapped ? { sources: [app.dir] } : { dir: app.dir }) as Awaited<ReturnType<typeof setupDocs>> & { css: string[], alias: Record<string, string> }
     const docsCss = templates.get("docs/docs.css")!
     expect(docsCss()).toMatch(/@import "\/.+\/tailwindcss\/index\.css";/)
     expect(docsCss()).not.toContain("default.scoped.css")
     options.alias["~"] = app.srcDir
     options.css.push("~/main.css")
-    expect(docsCss()).not.toContain("tailwindcss")
-    expect(docsCss()).toContain("theme/design.css")
-    const ui = { filename: "ui.css", getContents: async () => '@source "/app/**/*";' }
-    await callHook("app:templates", { layouts: {}, templates: [ui] })
-    const contents = await ui.getContents()
-    expect(contents).toContain('@source "/app/**/*";')
+    const contents = docsCss()
+    expect(contents).toContain("theme/design.css")
+    expect(contents).toContain("/styles/tailwind.css")
+    expect(contents).not.toContain("/main.css")
     expect(contents).not.toContain(`@source "${app.dir}";`)
     expect(contents).toMatch(/@source ".*docs\/content-classes\.txt";/)
     expect(contents).toMatch(/@source ".*runtime\/app";/)
@@ -242,9 +240,9 @@ describe("docs in an existing app", () => {
     writeFileSync(file, docsCss())
 
     expect(docsCss()).toMatch(/@import "\/.+\/tailwindcss\/index\.css";/)
-    expect(docsCss()).toMatch(/@import "\/.+\/@nuxt\/ui\/dist\/runtime\/index\.css";/)
+    expect(docsCss()).toMatch(/@import "\/.+\/kit\/dist\/styles\/tailwind\.css";/)
     expect(docsCss()).toMatch(/@layer theme, base, kit, comark, components, utilities;[\s\S]*@import "[^"]+\/tailwindcss\/index\.css";/)
-    for (const [, file] of docsCss().matchAll(/@import "([^"]+(?:tailwindcss|@nuxt\/ui)[^"]+)";/g)) expect(existsSync(file!)).toBe(true)
+    for (const [, file] of docsCss().matchAll(/@import "([^"]+(?:tailwindcss|kit\/dist)[^"]+)";/g)) expect(existsSync(file!)).toBe(true)
   })
 
   it("lets docs pages link to the app's own pages, which the build does not prerender", async () => {
@@ -411,7 +409,7 @@ describe("docs Nuxt setup", () => {
   it("prefetches no lazy chunk, such as the editor, a comark block, or a panel", async () => {
     await setupDocs({})
     const chunks: Record<string, { file: string, prefetch?: boolean }> = {
-      "node_modules/@nuxt/ui/dist/runtime/components/Editor.vue": { file: "editor.js" },
+      "node_modules/@ui-sdk/vue/editor/index.js": { file: "editor.js" },
       "node_modules/comark-charts/dist/vue.mjs": { file: "charts.js" },
       ".nuxt/docs/panels/0.mjs": { file: "panel.js" },
     }
@@ -800,9 +798,9 @@ describe("docs Nuxt setup", () => {
     resolveApp(defaults)
     expect(defaults.mainComponent).toMatch(/runtime\/app\/app\.vue$/)
     expect(defaults.errorComponent).toMatch(/runtime\/app\/error\.vue$/)
-    const template = { mainComponent: "/node_modules/@nuxt/ui-templates/templates/dashboard/app.vue", errorComponent: "/app/error.vue" }
+    const template = { mainComponent: "/node_modules/host/templates/dashboard/app.vue", errorComponent: "/app/error.vue" }
     resolveApp(template)
-    expect(template.mainComponent).toMatch(/runtime\/app\/app\.vue$/)
+    expect(template.mainComponent).toBe("/node_modules/host/templates/dashboard/app.vue")
     expect(template.errorComponent).toBe("/app/error.vue")
     const own = { mainComponent: "/app/app.vue", errorComponent: "/app/error.vue" }
     resolveApp(own)
@@ -1116,7 +1114,7 @@ describe("docs Nuxt setup", () => {
 
   it("loads each Vue file of the examples folder in the page and gives its source to the parser", async () => {
     const dir = mkdtempSync(join(tmpdir(), "docs-examples-"))
-    writeFileSync(join(dir, "ButtonExample.vue"), "<template><UButton /></template>\n")
+    writeFileSync(join(dir, "ButtonExample.vue"), "<template><DemoButton /></template>\n")
     writeFileSync(join(dir, "notes.md"), "Not an example.\n")
     const options = await setupDocs({ examples: dir })
     expect(options.watch).not.toContain(dir)
@@ -1124,7 +1122,7 @@ describe("docs Nuxt setup", () => {
     for (const hook of hooks.get("nitro:config") ?? []) await hook(nitro as never)
 
     expect(templates.get("docs/examples.mjs")?.()).toBe(`export default {\n  "ButtonExample": () => import(${JSON.stringify(join(dir, "ButtonExample.vue"))}),\n}\n`)
-    expect(templates.get("docs/example-sources.mjs")?.()).toBe(`export default {"ButtonExample":"<template><UButton /></template>\\n"}\n`)
+    expect(templates.get("docs/example-sources.mjs")?.()).toBe(`export default {"ButtonExample":"<template><DemoButton /></template>\\n"}\n`)
     expect(nitro.alias?.["#docs/example-sources"]).toBe(join(options.buildDir, "docs/example-sources.mjs"))
     rmSync(dir, { recursive: true, force: true })
   })

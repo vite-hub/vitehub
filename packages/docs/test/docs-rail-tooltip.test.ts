@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs"
-import { createRequire } from "node:module"
 import { resolve } from "node:path"
 import { runInNewContext } from "node:vm"
 
+import { Icon, Tooltip } from "@vite-hub/ui"
 import { mount } from "@vue/test-utils"
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -12,22 +12,10 @@ import { compileScript, parse } from "vue/compiler-sfc"
 
 import * as primitiveRail from "../src/primitive-rail.ts"
 
-const { TooltipProvider, TooltipRoot, TooltipTrigger } = createRequire(import.meta.resolve("@nuxt/ui"))("reka-ui") as Record<"TooltipProvider" | "TooltipRoot" | "TooltipTrigger", vue.Component>
 const NuxtLink = vue.defineComponent({
   props: { to: String },
   setup: (props, { slots }) => () => vue.h("a", { href: props.to }, slots.default?.()),
 })
-const Tooltip = vue.defineComponent({
-  props: { open: { type: Boolean, default: undefined }, disabled: Boolean, delayDuration: Number },
-  emits: ["update:open"],
-  setup: (props, { emit, slots }) => () => vue.h(TooltipRoot, {
-    ...props,
-    "onUpdate:open": (open: boolean) => emit("update:open", open),
-  }, {
-    default: ({ open }: { open: boolean }) => vue.h(TooltipTrigger, { asChild: true, "data-tooltip-open": String(open) }, slots.default),
-  }),
-})
-
 function loadComponent(name: string, globals: Record<string, unknown> = {}) {
   const filename = resolve(import.meta.dirname, "../runtime/app/components", `${name}.vue`)
   const script = compileScript(parse(readFileSync(filename, "utf8"), { filename }).descriptor, { id: filename, inlineTemplate: true }).content
@@ -35,6 +23,7 @@ function loadComponent(name: string, globals: Record<string, unknown> = {}) {
   const exports: { default?: vue.Component } = {}
   const imports: Record<string, unknown> = {
     vue,
+    "@vite-hub/ui": { Icon, Tooltip },
     "#components": { NuxtLink },
     "#docs/primitive-rail": primitiveRail,
     "#docs/navigation": { docsRailEntries: () => [], docsStartPage: () => null },
@@ -45,15 +34,13 @@ function loadComponent(name: string, globals: Record<string, unknown> = {}) {
   return exports.default!
 }
 
-const DocsRailTooltip = loadComponent("DocsRailTooltip")
-
 function mountRail(badge?: { label: string, tooltip: string, to?: string }, labeled = false) {
   const context = {
     HTMLElement,
     ResizeObserver,
     useDocsConfig: () => ({ site: { name: "Docs", badge } }),
     useDocsSidebarToggle: () => ({ focusMounted() {}, toggle() {} }),
-    useContentSearch: () => ({}),
+    useDocsSearchOpen: () => vue.ref(false),
     useDocsSection: () => vue.ref(null),
     useDocsManifest: () => ({}),
     useDocsIcons: () => ({}),
@@ -61,15 +48,18 @@ function mountRail(badge?: { label: string, tooltip: string, to?: string }, labe
     useDocsBrandLink: () => ({ to: "/docs" }),
   }
   const DocsRail = loadComponent("DocsRail", context)
-  return mount(TooltipProvider, {
+  return mount(DocsRail, {
     attachTo: document.body,
-    slots: { default: () => vue.h(DocsRail, { brand: true, labeled, toggle: "show" }) },
+    props: { brand: true, labeled, toggle: "show" },
     global: {
-      components: { DocsRailTooltip, UTooltip: Tooltip },
       mocks: { docsSidebarToggleIds: { show: "show-navigation" } },
-      stubs: ["UIcon", "DocsAsideFooter", "DocsBrandMark"],
+      stubs: ["DocsAsideFooter", "DocsBrandMark"],
     },
   })
+}
+
+function openTooltip() {
+  return document.querySelector('[data-slot="tooltip-content"][data-open]')?.textContent
 }
 
 beforeEach(() => {
@@ -89,18 +79,21 @@ it.each([0, 110])("closes or suppresses the Search tooltip when hover starts %i 
     const search = rail.get('[aria-label="Search docs"]')
     await rail.trigger("pointerenter", { pointerType: "mouse" })
     await vi.advanceTimersByTimeAsync(offset)
-    await search.trigger("pointermove", { pointerType: "mouse" })
+    await search.trigger("pointerenter", { pointerType: "mouse" })
     await vi.advanceTimersByTimeAsync(150 - offset)
-    expect(search.attributes("data-tooltip-open")).toBe(String(offset === 0))
+    if (offset === 0) expect(openTooltip()).toBe("Search docs")
     await vi.advanceTimersByTimeAsync(150)
     expect(rail.attributes("data-expanded")).toBe("")
-    expect(search.attributes("data-tooltip-open")).toBe("false")
+    expect(openTooltip()).toBeUndefined()
+    await search.trigger("pointerenter", { pointerType: "mouse" })
+    await vi.advanceTimersByTimeAsync(150)
+    expect(openTooltip()).toBeUndefined()
     await search.trigger("pointerleave", { pointerType: "mouse" })
     await rail.trigger("pointerleave", { pointerType: "mouse" })
-    expect(search.attributes("data-tooltip-open")).toBe("false")
-    await search.trigger("pointermove", { pointerType: "mouse" })
+    expect(openTooltip()).toBeUndefined()
+    await search.trigger("pointerenter", { pointerType: "mouse" })
     await vi.advanceTimersByTimeAsync(150)
-    expect(search.attributes("data-tooltip-open")).toBe("true")
+    expect(openTooltip()).toBe("Search docs")
   } finally {
     view.unmount()
   }
@@ -113,12 +106,12 @@ it("keeps the custom badge tooltip enabled when the rail expands", async () => {
     const brand = rail.get('[aria-label="Docs beta"]')
     await rail.trigger("pointerenter", { pointerType: "mouse" })
     await vi.advanceTimersByTimeAsync(200)
-    await brand.trigger("pointermove", { pointerType: "mouse" })
+    await brand.trigger("pointerenter", { pointerType: "mouse" })
     await vi.advanceTimersByTimeAsync(150)
     expect(rail.attributes("data-expanded")).toBe("")
     expect(brand.attributes("href")).toBe("/docs")
     expect(brand.get("span.vh-docs-rail-brand-badge").text()).toBe("beta")
-    expect(brand.attributes("data-tooltip-open")).toBe("true")
+    expect(openTooltip()).toBe("About the beta")
   } finally {
     view.unmount()
   }
@@ -138,10 +131,12 @@ it.each([false, true])("links the badge separately from the brand in a rail with
     const badge = rail.get('a[href="/releases"]')
     expect(brand.attributes("aria-label")).toBe("Docs")
     expect(badge.text()).toBe("beta")
-    expect(badge.element.parentElement).toBe(brand.element.parentElement)
-    await badge.trigger("pointermove", { pointerType: "mouse" })
+    const slot = (link: Element) => link.closest("[data-slot=tooltip]")?.parentElement
+    expect(brand.element.contains(badge.element)).toBe(false)
+    expect(slot(badge.element)).toBe(slot(brand.element))
+    await badge.trigger("pointerenter", { pointerType: "mouse" })
     await vi.advanceTimersByTimeAsync(150)
-    expect(badge.attributes("data-tooltip-open")).toBe("true")
+    expect(openTooltip()).toBe("About the beta")
   } finally {
     view.unmount()
   }

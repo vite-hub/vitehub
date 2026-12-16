@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { TabList } from "@vite-hub/ui";
 import { highlightedPreClass } from "~/utils/highlight-plain";
 import { useLandingCode } from "~/utils/landing-code";
 import { heroHosts, heroJobs, heroPaneText } from "./content";
@@ -20,7 +21,7 @@ const job = computed(() => heroJobs.find((item) => item.id === activeJob.value) 
 
 <template>
   <div class="flex h-full min-w-0 flex-col overflow-hidden rounded-lg border border-default">
-    <UTabs v-model="activeJob" :items="jobItems" :content="false" class="hero-tabs font-mono" aria-label="Job" />
+    <TabList v-model="activeJob" :items="jobItems" class="hero-tabs font-mono" aria-label="Job" />
     <div class="flex min-h-8 items-center border-b border-default bg-muted px-3.5 font-mono text-xs text-muted">
       <MorphText :text="job.path" class="truncate" />
     </div>
@@ -39,7 +40,7 @@ const job = computed(() => heroJobs.find((item) => item.id === activeJob.value) 
         v-html="line || ' '"
       /></code></pre>
     </div>
-    <UTabs v-model="activeHost" :items="hostItems" :content="false" class="hero-tabs font-mono" aria-label="Host" />
+    <TabList v-model="activeHost" :items="hostItems" class="hero-tabs font-mono" aria-label="Host" />
     <div class="grid" role="status">
       <p
         v-for="row in providerRows"
@@ -54,7 +55,7 @@ const job = computed(() => heroJobs.find((item) => item.id === activeJob.value) 
           <template v-if="row.provider.configure"><span class="text-muted">{{ heroPaneText.configure }}</span> {{ row.provider.configure }}</template>
         </span>
         <span v-else class="text-dimmed">{{ heroPaneText.unsupported }}</span>
-        <UBadge v-if="row.provider && row.experimental" :label="heroPaneText.experimental" class="ml-auto shrink-0" />
+        <span data-slot="vh-badge" v-if="row.provider && row.experimental" class="ml-auto shrink-0">{{ heroPaneText.experimental }}</span>
       </p>
     </div>
   </div>
@@ -68,7 +69,7 @@ const job = computed(() => heroJobs.find((item) => item.id === activeJob.value) 
   scrollbar-width: none;
 }
 
-.hero-tabs :deep([data-slot="list"]) {
+.hero-tabs :deep([data-slot="tabs-list"]) {
   width: max-content;
   min-width: 100%;
   align-self: flex-start;

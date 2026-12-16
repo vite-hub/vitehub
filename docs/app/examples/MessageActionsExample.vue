@@ -1,3 +1,7 @@
+<script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui";
+</script>
+
 <template>
   <div class="flex w-full max-w-sm flex-col gap-8">
     <Message>
@@ -6,9 +10,15 @@
           <BubbleContent>The install failure comes from the workspace package.</BubbleContent>
         </Bubble>
         <MessageFooter>
-          <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-copy" aria-label="Copy" />
-          <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-thumbs-up" aria-label="Like" />
-          <UButton color="neutral" variant="ghost" size="sm" square icon="i-lucide-thumbs-down" aria-label="Dislike" />
+          <Button variant="ghost" size="sm" aria-label="Copy">
+            <template #icon><Icon name="i-lucide-copy" /></template>
+          </Button>
+          <Button variant="ghost" size="sm" aria-label="Like">
+            <template #icon><Icon name="i-lucide-thumbs-up" /></template>
+          </Button>
+          <Button variant="ghost" size="sm" aria-label="Dislike">
+            <template #icon><Icon name="i-lucide-thumbs-down" /></template>
+          </Button>
         </MessageFooter>
       </MessageContent>
     </Message>
@@ -19,7 +29,9 @@
         </Bubble>
         <MessageFooter class="gap-2">
           <span class="font-normal text-error">Failed to send</span>
-          <UButton color="neutral" variant="ghost" size="xs" square icon="i-lucide-rotate-cw" aria-label="Retry" />
+          <Button variant="ghost" size="xs" aria-label="Retry">
+            <template #icon><Icon name="i-lucide-rotate-cw" /></template>
+          </Button>
         </MessageFooter>
       </MessageContent>
     </Message>

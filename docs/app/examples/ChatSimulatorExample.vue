@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { TabList } from "@vite-hub/ui";
 import { computed, ref } from "vue";
 import { renderSimulatorPage, type SimulatorPlatform } from "vite-hub/channels/simulator";
 
@@ -33,12 +34,9 @@ const page = computed(() =>
 
 <template>
   <div class="flex h-full flex-col">
-    <UTabs
+    <TabList
       v-model="platform"
       :items="platforms"
-      :content="false"
-      variant="link"
-      size="sm"
       class="shrink-0 px-3"
       aria-label="Chat app"
     />

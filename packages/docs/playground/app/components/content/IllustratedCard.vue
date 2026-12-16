@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui"
 defineProps<{ title: string, to: string, illustration: string, alt: string }>()
 </script>
 
@@ -7,7 +8,7 @@ defineProps<{ title: string, to: string, illustration: string, alt: string }>()
     <LumenIllustration :name="illustration" :alt="alt" class="mx-auto w-full max-w-72" />
     <span class="mt-4 flex items-center gap-1.5 text-sm font-semibold text-highlighted">
       {{ title }}
-      <UIcon name="i-lucide-arrow-right" class="size-3.5 text-muted transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+      <Icon name="i-lucide-arrow-right" class="size-3.5 text-muted transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
     </span>
     <div class="mt-1.5 text-sm leading-6 text-muted text-pretty [&_p]:m-0"><slot /></div>
   </NuxtLink>

@@ -1,17 +1,17 @@
 # Components
 
-The Console uses ui-sdk components. Docs sites use Nuxt UI with `vitehubTheme` from `packages/docs/src/vitehub-theme.ts`. Both surfaces use the same visual rules.
+Use the controls from `@vite-hub/ui` and the tokens from `@vite-hub/kit`. For interactions the shared controls do not cover, use UI SDK. Use native HTML for simple controls. The Console and Docs follow the same visual rules.
 
 ## Button
 
-Use `Button` from `@ui-sdk/vue/button` with `data-variant` and `data-size` in the Console. Use `UButton` with `variant` and `size` on docs sites. Use a link for navigation.
+Use `Button` for actions and `NuxtLink` for links in Docs. Pass `to` to `Button` for a link that looks like a button. Console views that still use `Button` from `@ui-sdk/vue/button` set `data-variant` and `data-size` instead of the props.
 
-- Use `solid` for the main action on a view. Limit it to one per view.
-- Use `outline` for a secondary action such as Cancel and for text actions in table, list, and property rows. A button such as Revoke must be visible before hover. Apply the same rule to links styled as row actions.
-- Use `ghost` for toolbar controls such as Refresh and for icon-only controls. Keep navigation and selection borderless.
-- Use the error color for the destructive action inside the confirmation. Keep the button that opens it neutral.
+- Give the main action on a view the default solid style. Limit it to one per view.
+- Use `variant="outline"` for a secondary action such as Cancel and for text actions in table, list, and property rows. A button such as Revoke must be visible before hover. Apply the same rule to links styled as row actions.
+- Use `variant="ghost"` for toolbar controls such as Refresh and for icon-only controls. Keep navigation and selection borderless.
+- Use `color="error"` for the destructive action inside the confirmation. Keep the button that opens it neutral.
 
-Use `sm` by default, `xs` in dense rows and `md` only in a form's submit row.
+`Button` renders `md` when you pass no size. Use `sm` in toolbars and rows, `xs` in dense rows and `md` in a form's submit row. The kit sets icons to 14px in `xs` and `sm`, 16px in `md` and 18px in `lg`. Give each icon-only button an accessible name.
 
 ```vue
 <!-- Console row action -->
@@ -20,12 +20,14 @@ Use `sm` by default, `xs` in dense rows and `md` only in a form's submit row.
 </Button>
 
 <!-- Docs toolbar -->
-<UButton icon="i-lucide-copy" variant="ghost" aria-label="Copy the command" @click="copy" />
+<Button variant="ghost" aria-label="Search docs" @click="open = true">
+  <template #icon><Icon name="i-lucide-search" /></template>
+</Button>
 ```
 
 ## Copy
 
-`CopyButton` from `@vite-hub/ui` for every control that copies text. It is a ghost `UButton` with the theme's `copy` icon, swaps to `copyCheck` for 2 seconds, and announces "Copied". Give an icon-only one an `aria-label` that names the thing. Pass `icon` for a resting icon of its own, such as `i-lucide-link` for a link; the check still shows after a copy. A menu item or a toast action that copies uses `useCopy()` from the same entry and confirms with a toast. Never call `navigator.clipboard` in a component.
+`CopyButton` from `@vite-hub/ui` for every control that copies text. It is a ghost `Button` with the theme's `copy` icon, swaps to `copyCheck` for 2 seconds, and announces "Copied". Give an icon-only one an `aria-label` that names the thing. Pass `icon` for a resting icon of its own, such as `i-lucide-link` for a link; the check still shows after a copy. A menu item or a toast action that copies uses `useCopy()` from the same entry and confirms with a toast. Never call `navigator.clipboard` in a component.
 
 ```vue
 <CopyButton :value="run.id" size="xs" aria-label="Copy run ID" />
@@ -41,54 +43,43 @@ Use `sm` by default, `xs` in dense rows and `md` only in a form's submit row.
 
 ## Tabs
 
-`UTabs` for every set of views that share one place, from the Console to a code group in the docs. The theme makes them underline tabs: the label is `text-muted`, the active label `text-highlighted` with a 1px line under it, and the line slides. Do not pass `variant="pill"`; a segmented pill is not part of the system.
-
-```
-Switch between views of the same thing (Terminal / Agent prompt)?  → UTabs
-Pick one value for a form (a host, a region)?                      → URadioGroup
-Turn one thing on or off?                                          → USwitch
-Filter a list (All / Errors / Warnings)?                           → UTabs with :content="false"
-```
+Use `TabList` to switch an existing view between modes. Give the list a name. For a set of tabs with separate panels, use the UI SDK tabs and panels together.
 
 ```vue
-<!-- Correct -->
-<UTabs v-model="mode" :items="modeItems" :content="false" />
-
-<!-- Incorrect: a hand-made tab strip -->
-<div role="tablist"><button role="tab" :aria-selected="mode === 'command'">Terminal</button></div>
+<TabList v-model="mode" :items="modeItems" aria-label="Command format" />
 ```
 
 ## Badge
 
-`UBadge` for a short label beside a name: a status, a count, a version. Default is `variant="subtle"`, `color="neutral"`. Use a status `color` (`success`, `warning`, `error`, `info`) only when the badge is a status. Never use a badge for a button or a link.
+Use the kit badge for short labels such as a count or version. Reserve status colors for status information.
 
 ## Text fields
 
-`UInput`, `UTextarea`, `USelect`, `USelectMenu`, `UInputMenu`. Wrap them in `UFormField` for the label, the hint, and the error. On focus the frame turns blue; never add a ring. Fields are 16px on touch screens, so iOS does not zoom.
+Use a native field for plain text and the UI SDK combobox for a searchable list. Associate each field with its label, hint and error. The theme draws the focus ring. Set the font size to at least 16px on touch screens.
 
 ## Checkbox and radio
 
-`UCheckbox` and `URadioGroup`. `variant="card"` with `indicator="end"` for a choice that needs a description, such as a host or a feature. The focused box gets the ring; the card does not get a second one.
+Use a checkbox to turn an option on or off. Group radio buttons under one legend when only one option can be active.
 
 ## Card and list
 
-`UCard` for a framed group of related content with a header or footer. `UPageCard` in a `UPageGrid` for a link to another page with an icon, a title, and a description; the card draws one ring in its own shape. A list of rows is not a set of cards: use a `divide-y divide-default` list with `hover:bg-elevated` rows. The landing primitive grid is a hairline grid and stays hand-built.
+Use a list for related items. A card that leads to another page has one link and one focus ring.
 
 ## Alert
 
-`UAlert` for a notice inside a page or a panel: a failed load, a missing permission, a setting that blocks the next step. The theme makes it compact and neutral. Pass `color="error"` or `color="warning"` only when the notice is that status. A page that has nothing to show uses `UEmpty`, not an alert.
+Show a failed load next to the affected content. Keep usable results and the user's input. Announce the failure once and give a recovery action when one is available.
 
 ## Empty state
 
-`UEmpty` for every empty list, panel, or search result: a title that names what is missing, one line on how to add it, and the action. Size it like the filled state, so adding the first item moves nothing.
+Use `Empty` from `@vite-hub/ui` for a list, panel or search with no results. Name what is missing and help the reader take the next step.
 
 ## Floating surfaces
 
-`UDropdownMenu` for actions, `UPopover` for content, `UTooltip` for a label of an icon-only control, `UModal` for a task that blocks the page. The theme gives them the 12px radius, the floating surface, and the layered shadow, and dialogs are 448px wide. Menus open at once. A tooltip rises from behind its trigger, as [Motion](motion.md) says. Only a dialog that shows a diff or a picker sets a wider `content`.
+Use `Tooltip` from `@vite-hub/ui` for a hint. Use UI SDK menus for actions, popovers for content and dialogs for tasks that block the page. Return focus to the trigger on close.
 
 ## Keyboard keys
 
-`UKbd` for every shortcut. Size `sm` beside 12px text, `md` beside 14px text.
+Use `kbd` for shortcut labels. Hide keyboard hints on touch screens when the same control has a tap target.
 
 ## Icons
 
@@ -108,7 +99,7 @@ A list of events with Refresh and Load older         → ConsoleActivityFeed
 Confirm a change, or a destructive action            → ConsoleConfirm
 A loading, error, or empty section                   → ConsoleState
 Inline code, a name, or a path                       → ConsoleCodeText
-An icon, such as i-lucide-x or i-vitehub-kv          → Icon from console-icon.vue, not UIcon
+An icon, such as i-lucide-x or i-vitehub-kv          → Icon from console-icon.vue
 A time, a duration, a number, a size, or initials    → client/format.ts
 ```
 

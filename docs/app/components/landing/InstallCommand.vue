@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CopyButton } from "@vite-hub/ui";
+import { CopyButton, TabList } from "@vite-hub/ui";
 import { installOptions } from "./content";
 
 const { prompt, packages } = installOptions;
@@ -13,7 +13,7 @@ const copyValue = computed(() => activePackage.value?.command ?? prompt.text);
 <template>
   <div class="w-full max-w-[35rem] overflow-hidden rounded-lg border border-default">
     <div class="overflow-x-auto border-b border-default px-2 [scrollbar-width:none]">
-      <UTabs v-model="active" :items="tabItems" :content="false" :ui="{ list: 'min-w-max', trigger: 'font-mono text-xs' }" aria-label="Install" />
+      <TabList v-model="active" :items="tabItems" aria-label="Install" />
     </div>
 
     <div class="flex items-start gap-2 bg-muted py-2.5 pr-1.5 pl-3.5 text-[0.8125rem]/5">

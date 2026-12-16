@@ -29,12 +29,6 @@ const TooltipStub = vue.defineComponent({
   },
 })
 
-const HeaderStub = vue.defineComponent({
-  setup(_, { slots }) {
-    return () => vue.h("header", [slots.left?.(), slots.default?.(), slots.right?.()])
-  },
-})
-
 function loadComponent(name: string, globals: Record<string, unknown>) {
   const filename = resolve(import.meta.dirname, "../runtime/app/components", `${name}.vue`)
   const script = compileScript(parse(readFileSync(filename, "utf8"), { filename }).descriptor, { id: filename, inlineTemplate: true }).content
@@ -42,6 +36,8 @@ function loadComponent(name: string, globals: Record<string, unknown>) {
   const exports: { default?: vue.Component } = {}
   const imports: Record<string, unknown> = {
     vue,
+    "@vite-hub/ui": { Tooltip: TooltipStub, Button: "button", Icon: "span" },
+    "@ui-sdk/vue/dialog": { Dialog: () => null },
     "@vueuse/core": { useMediaQuery: () => vue.ref(false) },
     "#docs/navigation": {
       docsHomePath: () => "/docs",
@@ -64,27 +60,19 @@ function mountHeader(badge: { label: string, tooltip: string | null, to: string 
     useDocsBrandLink: () => ({ to: "/" }),
     useDocsShell: () => vue.ref(false),
     useError: () => vue.ref(null),
-    withDocsTheme: (_name: string, ui: Record<string, unknown>) => ui,
+    useDocsSearchOpen: () => vue.ref(false),
   })
   return mount(AppHeader, {
     global: {
       components: {
         NuxtLink: LinkStub,
-        UHeader: HeaderStub,
-        ULink: LinkStub,
-        UTooltip: TooltipStub,
-      },
-      mocks: {
-        withDocsTheme: (_name: string, ui: Record<string, unknown>) => ui,
       },
       stubs: [
         "DocsBrandMark",
         "DocsHeaderActions",
         "LazyDocsSidebars",
-        "UButton",
-        "UColorModeButton",
-        "UContentSearchButton",
-        "UIcon",
+        "DocsColorModeButton",
+        "DocsSearchButton",
         "Teleport",
       ],
     },
@@ -104,10 +92,9 @@ function mountAsideTop(badge: { label: string, tooltip: string | null, to: strin
     global: {
       components: {
         NuxtLink: LinkStub,
-        UTooltip: TooltipStub,
       },
       mocks: { docsSidebarToggleIds: { hide: "hide-navigation" } },
-      stubs: ["DocsBrandMark", "UContentSearchButton", "UIcon"],
+      stubs: ["DocsBrandMark", "DocsSearchButton"],
     },
   })
 }

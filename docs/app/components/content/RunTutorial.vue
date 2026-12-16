@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
 import { isIsolatedTutorialPath } from "~/utils/runnable-tutorial";
 
 defineProps<{ to: string }>();
@@ -8,7 +9,7 @@ const runnable = computed(() => isIsolatedTutorialPath(route.path));
 
 <template>
   <p v-if="!runnable" class="vh-run-tutorial">
-    <UIcon name="i-lucide-play" class="size-4 shrink-0 self-center" aria-hidden="true" />
+    <Icon name="i-lucide-play" class="size-4 shrink-0 self-center" aria-hidden="true" />
     <span>Prefer to skip the setup? <NuxtLink :to="to" class="font-medium text-highlighted underline underline-offset-2">Run this tutorial in your browser</NuxtLink> with a live editor and preview.</span>
   </p>
 </template>

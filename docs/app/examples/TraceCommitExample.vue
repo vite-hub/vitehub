@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@ui-sdk/vue/dialog";
+import { Icon } from "@vite-hub/ui";
 type LineKind = "added" | "removed" | undefined;
 
 const files = [
@@ -47,29 +49,30 @@ function lines(diff: string) {
     <TraceCollapsible default-open>
       <TraceCollapsibleTrigger>
         <TraceLine>
-          <TraceIcon><UIcon name="i-lucide-git-commit-horizontal" /></TraceIcon>
+          <TraceIcon><Icon name="i-lucide-git-commit-horizontal" /></TraceIcon>
           <TraceTitle>Committed a1b2c3d: Fix the login redirect</TraceTitle>
         </TraceLine>
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
         <Trace>
-          <USlideover
+          <Dialog
             v-for="file in files"
-            :key="file.path"
-            :title="file.path"
-            :description="`${file.additions} additions, ${file.deletions} deletions`"
-          >
-            <button type="button">
+            :key="file.path">
+            <DialogTrigger>
               <TraceLine>
-                <TraceIcon><UIcon :name="file.added ? 'i-lucide-file-plus' : 'i-lucide-square-pen'" /></TraceIcon>
+                <TraceIcon><Icon :name="file.added ? 'i-lucide-file-plus' : 'i-lucide-square-pen'" /></TraceIcon>
                 <TraceTitle>{{ file.added ? "Added" : "Edited" }} {{ file.path }}</TraceTitle>
                 <TraceDescription class="font-mono">
                   +{{ file.additions }} −{{ file.deletions }}
                 </TraceDescription>
-                <TraceIcon><UIcon name="i-lucide-chevron-right" /></TraceIcon>
+                <TraceIcon><Icon name="i-lucide-chevron-right" /></TraceIcon>
               </TraceLine>
-            </button>
-            <template #body>
+            </DialogTrigger>
+            <DialogBackdrop />
+      <DialogContent class="vh-docs-sheet p-5">
+        <DialogTitle>{{ file.path }}</DialogTitle>
+        <DialogDescription>{{ `${file.additions} additions, ${file.deletions} deletions` }}</DialogDescription>
+        <DialogClose aria-label="Close"><Icon name="i-lucide-x" /></DialogClose>
               <CodeBlock>
                 <CodeBlockContent>
                   <CodeBlockLine
@@ -82,8 +85,8 @@ function lines(diff: string) {
                   </CodeBlockLine>
                 </CodeBlockContent>
               </CodeBlock>
-            </template>
-          </USlideover>
+            </DialogContent>
+    </Dialog>
         </Trace>
       </TraceCollapsibleContent>
     </TraceCollapsible>

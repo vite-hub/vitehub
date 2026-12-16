@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui"
 import { useDocsHeaderActionsTarget } from "../composables/headerActions"
 
 defineProps<{ stacked?: boolean }>()
@@ -23,26 +24,26 @@ const stars = github && typeof github.stars === "number" ? new Intl.NumberFormat
       class="vh-docs-aside-github"
       :aria-label="stars ? `${site.name} on GitHub, ${stars} stars` : `${site.name} on GitHub`"
     >
-      <UIcon name="i-simple-icons-github" class="size-4 shrink-0" />
+      <Icon name="i-simple-icons-github" class="size-4 shrink-0" />
       <span v-if="stars && !stacked" class="vh-docs-aside-stars">
-        <UIcon name="i-lucide-star" class="size-3.5 shrink-0" />
+        <Icon name="i-lucide-star" class="size-3.5 shrink-0" />
         {{ stars }}
       </span>
     </a>
-    <UButton
+    <Button
       v-for="link in socials"
       :key="link.to"
       :to="link.to"
       target="_blank"
-      :icon="link.icon"
       :label="link.icon ? undefined : link.label"
-      color="neutral"
       variant="ghost"
       size="sm"
       :aria-label="link.label"
-    />
+    >
+      <template #icon v-if="link.icon"><Icon :name="link.icon" /></template>
+    </Button>
     <!-- The button renders both icons and the color mode class picks one, so the server draws it too. -->
-    <UColorModeButton color="neutral" variant="ghost" size="sm" :class="{ 'ms-auto': !stacked }" />
+    <DocsColorModeButton size="sm" :class="{ 'ms-auto': !stacked }" />
   </div>
 </template>
 

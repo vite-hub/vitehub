@@ -1,24 +1,21 @@
 <script setup lang="ts">
+import { Toast, ToastAction, ToastClose, ToastDescription, ToastRegion, ToastTitle } from "@ui-sdk/vue/toast"
+import { Icon } from "@vite-hub/ui"
 import { docsCanonicalUrl } from "#docs/navigation"
 import { ownsApp } from "#docs/shell"
-import design from "#docs/theme"
-
-import { resolveDocsTheme } from "../utils/docs-theme"
-
 const props = defineProps<{
   layout?: boolean
 }>()
 
 const active = !props.layout || !ownsApp
+const toast = active ? provideDocsToaster() : undefined
 const route = useRoute()
 const words = (text: string) => ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `
 const { site, appBase } = useDocsConfig()
-const appConfig = useAppConfig()
-const theme = computed(() => resolveDocsTheme(design, appConfig.ui))
-
 const canonical = () => docsCanonicalUrl(site.url, route.path, appBase)
 
 if (active) {
+  useDocsKitCss()
   useHead({
     titleTemplate: title => !title ? site.name : words(title).includes(words(site.name)) ? title : `${title} · ${site.name}`,
     link: site.url ? [{ rel: "canonical", href: canonical }] : [],
@@ -37,19 +34,26 @@ if (active) {
 </script>
 
 <template>
-  <!-- In an app with its own `app.vue`, the theme reaches the docs pages through `<UTheme>`. Its maps are empty in a docs site. -->
-  <UTheme v-if="active" :ui="theme.ui" :props="theme.props">
-    <div class="flex">
-      <div class="min-w-0 flex-1">
-        <AppHeader v-if="$route.meta.header !== false" />
-        <slot />
+  <div v-if="active" class="vh-docs-root ui-sdk flex">
+    <div class="min-w-0 flex-1">
+      <AppHeader v-if="$route.meta.header !== false" />
+      <slot />
 
-        <ClientOnly>
-          <AppSearch />
-        </ClientOnly>
-        <DocsAssistant />
-      </div>
+      <ClientOnly>
+        <AppSearch />
+      </ClientOnly>
+      <DocsAssistant />
+      <ToastRegion v-if="toast" :toaster="toast">
+        <Toast>
+          <div class="grid min-w-0 gap-1">
+            <ToastTitle />
+            <ToastDescription class="select-text wrap-anywhere" />
+          </div>
+          <ToastAction />
+          <ToastClose aria-label="Dismiss"><Icon name="i-lucide-x" /></ToastClose>
+        </Toast>
+      </ToastRegion>
     </div>
-  </UTheme>
+  </div>
   <slot v-else />
 </template>

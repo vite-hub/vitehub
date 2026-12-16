@@ -39,6 +39,12 @@ async function render(current: Section, options: { page?: Section["pages"][numbe
     exports,
     require: (name: string) => {
       if (name === "vue") return vue
+      if (name === "@vite-hub/ui") return {
+        Icon: vue.defineComponent({
+          props: ["name"],
+          setup: props => () => vue.h("span", { "data-icon": props.name }),
+        }),
+      }
       if (name === "#docs/navigation") return navigation
       throw new Error(`Unexpected component import: ${name}`)
     },
@@ -51,10 +57,6 @@ async function render(current: Section, options: { page?: Section["pages"][numbe
   app.component("NuxtLink", vue.defineComponent({
     props: ["to"],
     setup: (props, { slots }) => () => vue.h("a", { href: props.to }, slots.default?.()),
-  }))
-  app.component("UIcon", vue.defineComponent({
-    props: ["name"],
-    setup: props => () => vue.h("span", { "data-icon": props.name }),
   }))
   return await renderToString(app)
 }

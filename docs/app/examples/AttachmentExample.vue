@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
 const images = [
   { name: "pull-requests.jpg", meta: "JPG · 64 KB", src: "/examples/my-pull-requests.jpg", alt: "A list of open pull requests" },
   { name: "org-avatar.png", meta: "PNG · 12 KB", src: "/github-org-avatar.png", alt: "The GitHub organization avatar" },
@@ -21,7 +22,7 @@ const images = [
     </AttachmentGroup>
     <Attachment status="uploading" class="w-full">
       <AttachmentMedia>
-        <UIcon name="i-lucide-circle-dashed" />
+        <Icon name="i-lucide-circle-dashed" />
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle>sales-dashboard.pdf</AttachmentTitle>
@@ -33,7 +34,7 @@ const images = [
     </Attachment>
     <Attachment class="w-full">
       <AttachmentMedia>
-        <UIcon name="i-lucide-file-code" />
+        <Icon name="i-lucide-file-code" />
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle>message-renderer.vue</AttachmentTitle>

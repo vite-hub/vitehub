@@ -21,7 +21,6 @@ import {
   useLogger,
 } from "@nuxt/kit"
 import { findContentEntry } from "@vite-hub/source/vite"
-import { vitehubTheme } from "./vitehub-theme.ts"
 import { defu } from "defu"
 import { formatDiagnostic } from "nostics"
 import { addRoute, createRouter, findAllRoutes, routeToRegExp } from "rou3"
@@ -45,7 +44,6 @@ import { stylesheet } from "./package-stylesheet.ts"
 import { publicImageSizes } from "./public-image-sizes.ts"
 import { docsErrorDiagnostics } from "./error-diagnostics.ts"
 import { docsSeoError, docsSeoHints, docsSeoProblems, docsSitemapPaths, readDocsSeoPage, type DocsSeoPage } from "./seo-audit.ts"
-import { docsAppConfigUi, docsThemeAdditions, docsThemeScope, docsUi, type DocsThemeUi } from "./theme.ts"
 import { docsThemeCss } from "./theme-css.ts"
 
 import type { ContentCheckResult, ContentLlmsSection } from "@vite-hub/content"
@@ -55,7 +53,6 @@ import type { DocsContentSnapshot, DocsSourceInput } from "./manifest.ts"
 import type { DocsSectionFile } from "./schema.ts"
 import type { DocsManifest, DocsPage } from "./types.ts"
 
-export type { DocsThemeScope } from "./theme.ts"
 export type { DocsCommentsOptions } from "./comments-nuxt.ts"
 export type { DocsRunnableOptions } from "./runnable/nuxt.ts"
 
@@ -317,8 +314,6 @@ interface AgentDiscoveryOptions {
 
 interface DocsNuxtOptions {
   rootDir: string
-  appConfig: { ui?: DocsThemeUi }
-  _layers: ReadonlyArray<{ config: { appConfig?: { ui?: DocsThemeUi } } }>
   runtimeConfig: { public: { mdc?: unknown } }
   agentDiscovery?: AgentDiscoveryOptions
   linkChecker?: { excludeLinks?: Array<string | RegExp> }
@@ -345,9 +340,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     // SAFETY: the `docs` key and the inline entry options of this module are its options.
     const docs = (await readModuleOptions(nuxt, ["@vite-hub/docs", "@vite-hub/docs/nuxt", "vite-hub/docs/nuxt"], "docs") ?? {}) as DocsModuleOptions
     const fontsPath = dependency("@nuxt/fonts")
-    const uiFontsPath = createRequire(dependency("@nuxt/ui")).resolve("@nuxt/fonts")
     nuxt.options.alias["@nuxt/fonts"] = fontsPath
-    nuxt.options.alias[uiFontsPath] = fontsPath
     const comments = await docsCommentsDependencies(nuxt, docs.comments)
     const { manifestOptions } = docsContentOf(docs, nuxt.options.rootDir)
     const webContainer = await docsWebContainerDefaults(nuxt, webContainerRoutes(docsManifestPages((await readDocsContent(manifestOptions)).manifest)))
@@ -355,7 +348,8 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     return {
       ...Object.keys(vitehubDefaults).length > 0 ? { "vite-hub/nuxt": { optional: true, defaults: vitehubDefaults } } : {},
       "@nuxt/fonts": { defaults: { throwOnError: false } },
-      "@nuxt/ui": { defaults: { prose: true, content: true } },
+      [dependency("@nuxt/icon")]: {},
+      [dependency("@nuxtjs/color-mode")]: { defaults: { classSuffix: "" } },
       [dependency("@vite-hub/ui/nuxt")]: {},
       [dependency("nuxt-agent-discovery")]: {},
       [dependency("nuxt-site-config")]: { defaults: { name: docs.site?.name ?? "Docs", url: docs.site?.url, description: docs.site?.description, defaultLocale: "en" } },
@@ -404,8 +398,11 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     const articleLayout = ownsApp ? "default" : "docs-article"
     nuxt.options.alias["#docs/shell"] = addTemplate({ filename: "docs/shell.mjs", write: true, getContents: () => `export const ownsApp = ${ownsApp}\nexport const articleLayout = ${JSON.stringify(articleLayout)}\n` }).dst
     addTemplate({ filename: "docs/shell.d.mts", write: true, getContents: () => `export declare const ownsApp: boolean\nexport declare const articleLayout: ${JSON.stringify(articleLayout)}\n` })
-    nuxt.hook("vite:extend", ({ config }) => {
-      (config.plugins ??= []).push(optionalKatexPlugin())
+    nuxt.hook("vite:extend", async ({ config }) => {
+      const { default: tailwind } = await import("@tailwindcss/vite")
+      const plugins = config.plugins ??= []
+      plugins.push(optionalKatexPlugin())
+      if (!plugins.flat().some(plugin => plugin && "name" in plugin && plugin.name.startsWith("@tailwindcss/vite:"))) plugins.push(...tailwind())
     })
     const stylesDir = join(nuxt.options.buildDir, "docs/styles")
     const comarkCss = comarkStylesheets(import.meta.url)
@@ -537,11 +534,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     }
 
     moduleOptions.runtimeConfig.public.mdc ??= { headings: { anchorLinks: { h1: false, h2: true, h3: true, h4: true, h5: false, h6: false } } }
-    const design = docsUi(config.site.name)
-    moduleOptions.appConfig.ui = docsAppConfigUi(ownsApp ? design : docsThemeAdditions(design), moduleOptions.appConfig.ui, moduleOptions._layers.map(layer => layer.config.appConfig?.ui))
-    nuxt.options.alias["#docs/theme"] = addTemplate({ filename: "docs/theme.mjs", write: true, getContents: () => `export default ${JSON.stringify(ownsApp ? { ui: {}, props: {} } : docsThemeScope(design))}\n` }).dst
-    addTemplate({ filename: "docs/theme.d.mts", write: true, getContents: () => `import type { DocsThemeScope } from "@vite-hub/docs/nuxt"\ndeclare const theme: DocsThemeScope\nexport default theme\n` })
-
     const fonts = moduleOptions.fonts ??= {}
     const families = fonts.families ??= []
     for (const name of ["Geist", "Geist Mono"]) {
@@ -831,13 +823,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       })
     }
 
-    const designClasses = addTemplate({ filename: "docs/design.json", write: true, getContents: () => JSON.stringify(design, null, 1) }).dst
-    const cssSources = [join(runtime, "app"), designClasses, contentClasses].map(source => `@source "${source}";`).join("\n")
-    nuxt.hook("app:templates", (app) => {
-      const ui = app.templates.find(template => template.filename === "ui.css")
-      const getContents = ui?.getContents
-      if (ui && getContents) ui.getContents = async (data) => `${await getContents(data)}\n${cssSources}\n`
-    })
+    const cssSources = [join(runtime, "app"), contentClasses].map(source => `@source "${source}";`).join("\n")
     const sharedTheme = join(runtime, "theme/vitehub.css")
     const scopedTheme = ownsApp ? null : addTemplate({
       filename: "docs/theme.css",
@@ -849,9 +835,11 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       write: true,
       getContents: (): string => [
         `@layer theme, base, kit, comark, components, utilities;`,
-        ...importsNuxtUi(nuxt.options.css, nuxt.options.alias, docsCss.dst) ? [] : [`@import "${stylesheet("tailwindcss")}";`, `@import "${stylesheet("@nuxt/ui")}";`],
+        `@import "${stylesheet("tailwindcss")}";`,
+        `@import "${dependency("@vite-hub/kit/styles/tailwind.css")}";`,
         `@import "${scopedTheme?.dst ?? sharedTheme}";`,
         `@import "${join(runtime, "theme/design.css")}";`,
+        cssSources,
         "",
       ].join("\n"),
     })
@@ -866,7 +854,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
       const pages = bundleContent ? docsManifestPages(manifest) : []
       const names = [
         ...shellIcons,
-        ...Object.values(vitehubTheme.icons),
         config.icons.page,
         config.icons.section,
         ...[...config.start?.links ?? [], ...config.socials].map(link => link.icon),
@@ -913,7 +900,6 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     })
     addPlugin({ src: join(runtime, "app/plugins/theme-color.ts"), mode: "all" })
     addPlugin({ src: join(runtime, "app/plugins/icon-stroke.ts"), mode: "all" })
-    addPlugin({ src: join(runtime, "app/plugins/vitehub-ui.ts"), mode: "all" })
     addRouteMiddleware({ name: "docs-layout", path: join(runtime, "app/middleware/docs-layout.ts"), global: true })
     /** Link patterns of the app's own pages, which the Content check of the docs links accepts. */
     let appPageLinks: string[] = []
@@ -928,7 +914,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     const nuxtApp = [resolve(nuxt.options.appDir, "components/welcome.vue"), resolve(nuxt.options.appDir, "../pages/runtime/app.vue")]
     const nuxtErrorPage = resolve(nuxt.options.appDir, "components/nuxt-error-page.vue")
     nuxt.hook("app:resolve", (app) => {
-      if (ownsApp && (!app.mainComponent || nuxtApp.includes(app.mainComponent) || app.mainComponent.includes("@nuxt/ui-templates"))) app.mainComponent = join(runtime, "app/app.vue")
+      if (ownsApp && (!app.mainComponent || nuxtApp.includes(app.mainComponent))) app.mainComponent = join(runtime, "app/app.vue")
       if (ownsApp && (!app.errorComponent || app.errorComponent === nuxtErrorPage)) app.errorComponent = join(runtime, "app/error.vue")
       if (!ownsApp && app.mainComponent) warnAppComponent(app.mainComponent)
     })
@@ -1138,6 +1124,8 @@ function docsRuntimePath(nitro: NitroOptions, appBase: string, mount: string): (
 }
 
 const shellIcons = [
+  "i-lucide-file-text", "i-lucide-search-x", "i-lucide-menu", "i-lucide-moon", "i-lucide-sun", "i-lucide-corner-down-left",
+  "i-lucide-panel-left-open", "i-lucide-panel-left-close", "i-lucide-circle-alert", "i-lucide-star", "i-lucide-refresh-cw",
   "i-lucide-arrow-left", "i-lucide-arrow-right", "i-lucide-book-open", "i-lucide-check", "i-lucide-chevron-down", "i-lucide-chevron-right", "i-lucide-copy", "i-lucide-file",
   "i-lucide-folder-open", "i-lucide-link", "i-lucide-panel-left", "i-lucide-plug", "i-lucide-search", "i-lucide-x",
   "i-simple-icons-anthropic", "i-simple-icons-claude", "i-simple-icons-cursor", "i-simple-icons-windsurf",
@@ -1173,18 +1161,7 @@ function hasAppComponent(srcDirs: string[], extensions: string[]): boolean {
 function warnAppComponent(file: string): void {
   if (!existsSync(file)) return
   const source = readFileSync(file, "utf8")
-  const missing = [/<(UApp|u-app)\b/.test(source) ? null : "`<UApp>`, which Nuxt UI needs for search, tooltips, and menus", /<(NuxtLayout|nuxt-layout)\b/.test(source) ? null : "`<NuxtLayout>`, which draws the docs navigation"].filter(Boolean)
-  if (missing.length) useLogger("@vite-hub/docs").warn(`${file} has no ${missing.join(", and no ")}. Wrap \`<NuxtPage />\` in both, or remove app.vue to use the docs one.`)
-}
-
-function importsNuxtUi(css: ReadonlyArray<string | { src?: string }>, alias: Record<string, string>, docsCss: string): boolean {
-  return css.some((entry) => {
-    const src = typeof entry === "string" ? entry : entry.src
-    if (!src?.endsWith(".css") || src === docsCss) return false
-    const prefix = Object.keys(alias).filter(key => src.startsWith(`${key}/`)).sort((left, right) => right.length - left.length)[0]
-    const file = prefix ? join(alias[prefix]!, src.slice(prefix.length)) : src
-    return existsSync(file) && /@import\s+["']@nuxt\/ui["']/.test(readFileSync(file, "utf8"))
-  })
+  if (!/<(NuxtLayout|nuxt-layout)\b/.test(source)) useLogger("@vite-hub/docs").warn(`${file} has no NuxtLayout. Wrap NuxtPage in NuxtLayout for docs navigation, or remove app.vue to use the docs shell.`)
 }
 
 function dependency(name: string): string {

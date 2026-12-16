@@ -11,29 +11,27 @@ const page = computed(() => props.response.page)
 </script>
 
 <template>
-  <UPage v-if="header" :ui="withDocsTheme('page', { root: 'lg:!grid-cols-1 lg:!gap-0', center: 'lg:!col-span-1', right: 'hidden' })" :data-path="page.path">
-    <UPageHeader :headline="page.eyebrow ?? undefined" :title="page.sourceTitle" :description="page.tagline ?? undefined">
-      <template #links>
-        <DocsPageHeaderLinks />
-      </template>
-    </UPageHeader>
+  <div v-if="header" :data-path="page.path">
+    <DocsPageHeading class="px-4 pt-10 sm:px-8" :headline="page.eyebrow ?? undefined" :title="page.sourceTitle" :description="page.tagline ?? undefined">
+          <DocsPageHeaderLinks />
+    </DocsPageHeading>
 
-    <UPageBody prose class="docs-content docs-catalog-content pb-16">
+    <div class="docs-content mt-8 px-4 sm:px-8 docs-catalog-content pb-16">
       <DocsMarkdown :document="response.document" />
       <DocsPageCredits v-if="response.credits" :credits="response.credits" class="not-prose mt-10" />
       <DocsBuiltWith class="not-prose mt-8" />
-    </UPageBody>
-  </UPage>
+    </div>
+  </div>
 
   <article v-else class="vh-product-landing" :data-path="page.path">
     <div class="vh-product-actions">
       <DocsPageHeaderLinks />
     </div>
 
-    <UPageBody prose class="docs-content vh-product-body !px-0">
+    <div class="docs-content mt-8 px-4 sm:px-8 vh-product-body !px-0">
       <DocsMarkdown :document="response.document" />
       <DocsPageCredits v-if="response.credits" :credits="response.credits" class="not-prose mt-10" />
-    </UPageBody>
+    </div>
 
     <!-- Below the content: its links work before it hydrates. -->
     <LazyDocsCatalogFooter hydrate-on-visible :current="section" />

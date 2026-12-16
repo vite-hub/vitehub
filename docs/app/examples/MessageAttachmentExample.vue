@@ -1,3 +1,7 @@
+<script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
+</script>
+
 <template>
   <div class="flex w-full max-w-sm flex-col gap-8">
     <Message align="end">
@@ -19,14 +23,14 @@
         </Bubble>
         <Attachment>
           <AttachmentMedia>
-            <UIcon name="i-lucide-file-text" />
+            <Icon name="i-lucide-file-text" />
           </AttachmentMedia>
           <AttachmentContent>
             <AttachmentTitle>release-notes.pdf</AttachmentTitle>
             <AttachmentDescription>PDF · 2.4 MB</AttachmentDescription>
           </AttachmentContent>
           <AttachmentActions>
-            <AttachmentAction label="Download release-notes.pdf"><UIcon name="i-lucide-download" /></AttachmentAction>
+            <AttachmentAction label="Download release-notes.pdf"><Icon name="i-lucide-download" /></AttachmentAction>
           </AttachmentActions>
         </Attachment>
       </MessageContent>

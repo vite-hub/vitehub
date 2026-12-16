@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
 const channels = [
   {
     name: "Web chat",
@@ -68,7 +69,7 @@ const channels = [
         :to="channel.to"
         class="flex items-center gap-2 text-sm text-muted hover:text-highlighted"
       >
-        <UIcon :name="channel.icon" class="size-4 shrink-0" aria-hidden="true" />
+        <Icon :name="channel.icon" class="size-4 shrink-0" aria-hidden="true" />
         <span>{{ channel.name }}</span>
       </NuxtLink>
     </li>

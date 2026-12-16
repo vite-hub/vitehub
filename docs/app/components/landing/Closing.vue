@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
 import { closing } from "./content";
 </script>
 
@@ -18,7 +19,7 @@ import { closing } from "./content";
       <nav class="closing-links grid sm:grid-cols-2" :aria-label="closing.title">
         <NuxtLink v-for="link in closing.links" :key="link.to" :to="link.to" data-focus-inset class="closing-card group">
           {{ link.label }}
-          <UIcon name="i-lucide-arrow-right" class="size-3.5 text-muted" aria-hidden="true" />
+          <Icon name="i-lucide-arrow-right" class="size-3.5 text-muted" aria-hidden="true" />
         </NuxtLink>
       </nav>
     </div>

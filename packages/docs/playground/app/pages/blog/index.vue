@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@vite-hub/ui"
 const { data: posts } = await useFetch("/api/blog", { key: "blog" })
 
 useSeoMeta({ title: "Blog", description: "Releases, engineering notes, and guides from the Lumen team." })
@@ -12,7 +13,7 @@ useHead({ link: [{ rel: "alternate", type: "application/rss+xml", title: "Lumen 
         <h1 class="text-balance text-[38px] font-semibold leading-[46px] tracking-[-0.03em] text-highlighted">Blog</h1>
         <p class="mt-3 text-pretty text-lg leading-8 text-muted">Releases, engineering notes, and guides from the Lumen team.</p>
       </div>
-      <UButton to="/blog/rss.xml" external target="_blank" icon="i-lucide-rss" label="RSS" color="neutral" variant="outline" size="sm" />
+      <Button to="/blog/rss.xml" external target="_blank" icon="i-lucide-rss" label="RSS" color="neutral" variant="outline" size="sm" />
     </header>
 
     <ol v-if="posts?.length">
@@ -24,9 +25,9 @@ useHead({ link: [{ rel: "alternate", type: "application/rss+xml", title: "Lumen 
             <p class="mt-2 text-pretty leading-7 text-muted">{{ post.description }}</p>
             <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
               <span class="inline-flex items-center gap-2">
-                <UAvatarGroup size="2xs">
-                  <UAvatar v-for="author in post.authors" :key="author.id" :alt="author.name" />
-                </UAvatarGroup>
+                <div class="flex -space-x-1">
+                  <span data-slot="avatar" v-for="author in post.authors" :key="author.id" :title="author.name">{{ author.name.slice(0, 1) }}</span>
+                </div>
                 {{ post.authors.map(author => author.name).join(", ") }}
               </span>
               <span v-for="tag in post.tags" :key="tag" class="font-mono text-xs">#{{ tag }}</span>
@@ -40,7 +41,7 @@ useHead({ link: [{ rel: "alternate", type: "application/rss+xml", title: "Lumen 
       <LumenIllustration name="edit-this-site" alt="A monitor with the Console editor, two databases, and a media crate." class="w-full max-w-xs" />
       <h2 class="mt-6 font-semibold text-highlighted">No posts yet</h2>
       <p class="mt-2 max-w-sm text-pretty text-sm leading-6 text-muted">Editors write posts in the Console. A published post shows here on the next visit.</p>
-      <UButton to="/docs/this-site/edit-and-publish" class="mt-5" color="neutral" variant="outline" size="sm" label="How to publish" />
+      <Button to="/docs/this-site/edit-and-publish" class="mt-5" color="neutral" variant="outline" size="sm" label="How to publish" />
     </div>
   </div>
 </template>

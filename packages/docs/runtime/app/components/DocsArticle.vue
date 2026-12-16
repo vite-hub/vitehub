@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import DocsCodePre from "./DocsCodePre.vue"
 
-import type { ComponentPublicInstance } from "vue"
 import type { DocsPageResponse } from "@vite-hub/docs"
 
 const props = defineProps<{
@@ -13,11 +12,7 @@ const tutorial = computed(() => page.value.layout === "tutorial")
 const tocLinks = computed(() => page.value.toc ? props.response.document.toc : [])
 const section = useDocsSection()
 const hasCodePanel = computed(() => tutorial.value && page.value.codePanel === true)
-const body = useTemplateRef<ComponentPublicInstance>("body")
-const bodyElement = computed(() => {
-  const element: unknown = body.value?.$el
-  return import.meta.client && element instanceof HTMLElement ? element : null
-})
+const body = useTemplateRef<HTMLElement>("body")
 const pageUi = computed(() => ({
   root: hasCodePanel.value
     ? "!grid !grid-cols-1 !gap-0 lg:!grid-cols-1 lg:!gap-0 xl:!grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] xl:!gap-8"
@@ -27,70 +22,42 @@ const pageUi = computed(() => ({
   center: "min-w-0 lg:!col-span-1",
   right: hasCodePanel.value ? "hidden xl:block xl:!col-span-1 xl:!w-full" : "hidden xl:block xl:!col-span-1 xl:!w-[calc(100%+0.5rem)]",
 }))
-const headerUi = {
-  root: "!px-0 !pt-6 sm:!pt-10 !pb-0",
-  title: "max-sm:flex-auto wrap-anywhere text-[1.75rem] sm:text-[2rem] leading-[1.15] tracking-[-0.025em] font-semibold text-highlighted text-balance",
-  description: "mt-2 max-w-[34rem] text-[1.0625rem] leading-[1.7] text-muted text-pretty",
-}
-const outlineUi = {
-  root: "!static !mx-0 !px-0 !overflow-visible",
-  container: "!pt-0 !border-s-0 !ps-0",
-  link: "!h-auto min-h-6 !py-1 text-[0.8125rem] leading-5 !text-dimmed hover:!text-highlighted data-[active]:!text-highlighted",
-  linkText: "!whitespace-normal !overflow-visible !text-clip [overflow-wrap:anywhere]",
-  content: "!min-h-0 !overflow-visible",
-}
-const mobileTocUi = {
-  root: "xl:hidden !static !px-0 !mx-0",
-  container: "!border-s-0 !border-b !border-default !ps-0 !py-2",
-  trigger: "!py-1 pointer-coarse:min-h-11 text-sm font-medium text-muted",
-  content: "!pb-2",
-  link: "!text-muted hover:!text-highlighted",
-}
 </script>
 
 <template>
   <article class="vh-docs-article" :class="{ 'has-code-panel': hasCodePanel }" :data-path="page.path">
-    <UPage :ui="withDocsTheme('page', pageUi)">
-      <UPageHeader :headline="page.eyebrow ?? undefined" :title="page.sourceTitle" :description="page.tagline ?? undefined" :ui="withDocsTheme('pageHeader', headerUi)">
-        <template #links>
+    <div :class="pageUi.root">
+      <div :class="pageUi.center">
+        <DocsPageHeading :headline="page.eyebrow" :title="page.sourceTitle" :description="page.tagline" class="pt-6 sm:pt-10">
           <DocsPageHeaderLinks />
-        </template>
-      </UPageHeader>
+        </DocsPageHeading>
+        <details v-if="tocLinks.length" class="vh-mobile-outline border-b border-default py-2 xl:hidden">
+          <summary class="cursor-pointer py-1 text-sm font-medium text-muted pointer-coarse:min-h-11">On this page</summary>
+          <DocsOutline :links="tocLinks" />
+        </details>
 
-      <UContentToc
-        v-if="tocLinks.length"
-        class="vh-mobile-outline"
-        title="On this page"
-        :highlight="false"
-        :links="tocLinks"
-        :ui="withDocsTheme('contentToc', mobileTocUi)"
-      />
+        <div
+          ref="body"
+          class="docs-content vh-article-body mt-8 max-xl:mt-5 !px-0 !pb-16"
+          :class="{ 'docs-tutorial-content': tutorial }"
+        >
+          <!-- Code is comark-ui's code block, except beside a code panel, which reads the file name bar of DocsCodePre. -->
+          <DocsMarkdown :document="response.document" :components="hasCodePanel ? { pre: DocsCodePre } : undefined" />
+          <DocsPageCredits v-if="response.credits" :credits="response.credits" class="not-prose mt-10" />
+        </div>
 
-      <UPageBody
-        ref="body"
-        prose
-        class="docs-content vh-article-body max-xl:mt-5 !px-0 !pb-16"
-        :class="{ 'docs-tutorial-content': tutorial }"
-      >
-        <!-- Code is comark-ui's code block, except beside a code panel, which reads the file name bar of DocsCodePre. -->
-        <DocsMarkdown :document="response.document" :components="hasCodePanel ? { pre: DocsCodePre } : undefined" />
-        <DocsPageCredits v-if="response.credits" :credits="response.credits" class="not-prose mt-10" />
-      </UPageBody>
-
-      <!-- Every page ends with the full product list, in the content column. -->
-      <!-- Below the content: its links work before it hydrates. -->
-      <LazyDocsCatalogFooter hydrate-on-visible :current="section" class="vh-article-explore" />
-
-      <template v-if="hasCodePanel" #right>
-        <DocsCodePanel :body="bodyElement" />
-      </template>
-
-      <template v-else-if="tocLinks.length" #right>
-        <aside class="vh-article-outline" aria-label="Page outline">
-          <UContentToc title="On this page" :highlight="false" :links="tocLinks" :ui="withDocsTheme('contentToc', outlineUi)" />
+        <!-- Every page ends with the full product list, in the content column. -->
+        <!-- Below the content: its links work before it hydrates. -->
+        <LazyDocsCatalogFooter hydrate-on-visible :current="section" class="vh-article-explore" />
+      </div>
+      <div v-if="hasCodePanel || tocLinks.length" :class="pageUi.right">
+        <DocsCodePanel v-if="hasCodePanel" :body="body" />
+        <aside v-else class="vh-article-outline" aria-label="Page outline">
+          <p class="mb-2 text-sm font-medium text-highlighted">On this page</p>
+          <DocsOutline :links="tocLinks" />
         </aside>
-      </template>
-    </UPage>
+      </div>
+    </div>
   </article>
 </template>
 
@@ -149,28 +116,6 @@ const mobileTocUi = {
 @media (min-width: 40rem) {
   .vh-docs-article {
     padding-inline: 2rem;
-  }
-}
-</style>
-
-<!--
-  Nuxt UI opens the outline from the lg breakpoint, but the right column starts at xl.
-  Between the two, keep the collapsed toggle. UContentToc's root does not carry this component's scope, so these rules are global.
--->
-<style>
-@media (max-width: 79.99rem) {
-  .vh-mobile-outline button[data-slot="trigger"],
-  .vh-mobile-outline [data-slot="trailingIcon"] {
-    display: flex;
-  }
-
-  .vh-mobile-outline [data-slot="content"][data-state="open"] {
-    display: block;
-  }
-
-  .vh-mobile-outline p[data-slot="trigger"],
-  .vh-mobile-outline [data-slot="content"]:not([data-state]) {
-    display: none;
   }
 }
 </style>

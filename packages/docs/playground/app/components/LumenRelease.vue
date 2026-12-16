@@ -18,13 +18,13 @@ const field = (name: string) => contentField("changelog", props.release.id, name
         <NuxtLink :to="release.url" class="hover:underline hover:underline-offset-4" v-bind="field('version')">v{{ release.version }}</NuxtLink>
       </component>
       <time :datetime="release.date" class="mt-1 block text-sm text-muted">{{ formatDate(release.date) }}</time>
-      <UBadge v-if="release.breaking" label="Breaking" color="warning" variant="subtle" size="sm" class="mt-3" />
+      <span data-slot="badge" v-if="release.breaking" class="mt-3">Breaking</span>
     </div>
     <div class="min-w-0">
       <p class="text-balance text-xl font-semibold leading-7 tracking-[-0.01em] text-highlighted" v-bind="field('title')">{{ release.title }}</p>
-      <UPageBody prose class="docs-content !mt-0 !px-0 !pb-0 pt-2" v-bind="field('body')">
+      <div class="docs-content !mt-0 !px-0 !pb-0 pt-2" v-bind="field('body')">
         <DocsMarkdown :document="release.document" :components="{ pre: resolveComponent('DocsCodePre') }" />
-      </UPageBody>
+      </div>
     </div>
   </section>
 </template>

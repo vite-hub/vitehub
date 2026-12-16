@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { TabList } from "@vite-hub/ui"
 import type { VNode } from "vue";
 
 const props = defineProps<{
@@ -36,16 +37,16 @@ const items = computed(() => {
   <div class="vh-files-frame">
     <div class="vh-files">
       <!-- Both tab lists render on the server. The container query shows one, so the layout never moves. -->
-      <UTabs v-for="orientation in (['horizontal', 'vertical'] as const)" :key="orientation" v-model="selected" :items="items" :content="false" :orientation="orientation" class="vh-files-tabs items-start font-mono" :class="orientation === 'vertical' ? 'is-column' : 'is-row'" aria-label="Files">
+      <TabList v-for="orientation in (['horizontal', 'vertical'] as const)" :key="orientation" v-model="selected" :items="items" :orientation="orientation" class="vh-files-tabs items-start font-mono" :class="orientation === 'vertical' ? 'is-column' : 'is-row'" aria-label="Files">
         <template #leading="{ item }">
           <!-- The file's language icon, as in Nuxt UI code block headers. The box keeps the names aligned when a
                file has no icon. -->
-          <span class="vh-files-icon" aria-hidden="true"><ProseCodeIcon :filename="item.value" /></span>
+          <span class="vh-files-icon" aria-hidden="true"><DocsFileIcon :path="item.value" /></span>
         </template>
         <template #default="{ item }">
           <span><span v-if="item.folder" class="text-dimmed">{{ item.folder }}</span>{{ item.label }}</span>
         </template>
-      </UTabs>
+      </TabList>
 
       <!-- Inactive files stay mounted but hidden, so switching files does not move the page. -->
       <div v-for="file in files" v-show="selected === file.path" :key="file.path" role="tabpanel" class="vh-files-code" :aria-label="file.path">
@@ -92,12 +93,12 @@ const items = computed(() => {
   scrollbar-width: none;
 }
 
-.vh-files-tabs.is-row :deep([data-slot="list"]) {
+.vh-files-tabs.is-row :deep([data-slot="tabs-list"]) {
   width: max-content;
   min-width: 100%;
 }
 
-.vh-files-tabs.is-row :deep([data-slot="trigger"]) {
+.vh-files-tabs.is-row :deep([data-slot="tabs-tab"]) {
   flex: none;
 }
 

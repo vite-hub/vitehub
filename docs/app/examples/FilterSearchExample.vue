@@ -36,8 +36,8 @@ const choices = {
   <div class="w-full max-w-md space-y-3">
     <FilterSearch :choices="choices" label="Filter demand" placeholder="Try: suppliers except those starting with vak" />
     <div class="flex flex-wrap gap-2">
-      <UBadge v-for="name in selected.include" :key="`in-${name}`" color="neutral" variant="subtle">{{ name }}</UBadge>
-      <UBadge v-for="name in selected.exclude" :key="`out-${name}`" color="error" variant="subtle">not {{ name }}</UBadge>
+      <span data-slot="vh-badge" v-for="name in selected.include" :key="`in-${name}`">{{ name }}</span>
+      <span data-slot="vh-badge" v-for="name in selected.exclude" :key="`out-${name}`" class="text-error">not {{ name }}</span>
     </div>
   </div>
 </template>

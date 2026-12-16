@@ -897,9 +897,6 @@ importers:
       '@nuxt/icon':
         specifier: ^2.6.3
         version: 2.6.3(@nuxt/schema@4.7.0)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(nitro@3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a))(nitropack@2.14.0(cdce51c9026fe1a8e533315eedf95f41))(oxc-parser@0.139.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))(vue@3.5.47(typescript@6.0.3))
-      '@nuxt/ui':
-        specifier: catalog:nuxt
-        version: 4.13.2(79a8a5d3c1195c83e806bdd188908837)
       '@ui-sdk/core':
         specifier: 0.1.0-beta.25
         version: 0.1.0-beta.25(patch_hash=14d94d336bcab138910d16be6b20a4eb122b6ecafb9de32b4d959226445139f9)
@@ -2691,9 +2688,18 @@ importers:
       '@nuxt/fonts':
         specifier: ^1.2.0
         version: 1.2.0(77048839724779a7e460ca39cee5570e)
+      '@nuxt/icon':
+        specifier: ^2.6.3
+        version: 2.6.3(@nuxt/schema@4.7.0)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(nitro@3.0.261103-rc(patch_hash=d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a))(nitropack@2.14.0(cdce51c9026fe1a8e533315eedf95f41))(oxc-parser@0.139.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))(vue@3.5.47(typescript@6.0.3))
       '@nuxt/kit':
         specifier: 4.6.4
         version: 4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))
+      '@nuxtjs/color-mode':
+        specifier: ^4.1.0
+        version: 4.1.0(@nuxt/schema@4.6.4)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.160.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))
+      '@tailwindcss/vite':
+        specifier: ^4.3.5
+        version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))
       '@takumi-rs/core':
         specifier: catalog:nuxt
         version: 2.22.1(csstype@3.2.4)(react@19.2.6)
@@ -2763,6 +2769,9 @@ importers:
       shiki:
         specifier: ^4.6.0
         version: 4.6.0
+      tailwindcss:
+        specifier: ^4.3.5
+        version: 4.3.5
       ultrahtml:
         specifier: ^1.7.0
         version: 1.7.0
@@ -2782,9 +2791,6 @@ importers:
       '@comark/vue':
         specifier: 0.10.1
         version: 0.10.1(@nuxt/kit@4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2)))(@nuxt/schema@4.7.0)(vue@3.5.47(typescript@6.0.3))
-      '@nuxt/ui':
-        specifier: catalog:nuxt
-        version: 4.13.2(57204e830e8de17a759c6642fd06cbdc)
       '@types/node':
         specifier: catalog:tooling
         version: 24.19.5
@@ -2830,9 +2836,6 @@ importers:
       publint:
         specifier: catalog:tooling
         version: 0.3.25
-      tailwindcss:
-        specifier: ^4.3.5
-        version: 4.3.5
       typescript:
         specifier: catalog:tooling
         version: 6.0.3
@@ -2857,9 +2860,6 @@ importers:
       '@better-auth/drizzle-adapter':
         specifier: catalog:auth
         version: 1.7.30(@better-auth/core@1.7.30(@better-auth/utils@0.5.2)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.9.1)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.6)(nanostores@1.5.4))(@better-auth/utils@0.5.2)(drizzle-orm@1.0.0-rc.6(@cloudflare/workers-types@5.20261123.1)(@electric-sql/pglite@0.5.17)(@libsql/client@0.18.0)(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(better-sqlite3@12.9.0)(bun-types@1.4.5)(effect@4.2.0)(pg@8.23.1)(postgres@3.4.9)(sql.js@1.14.2)(valibot@1.6.0(typescript@6.0.3))(zod@4.6.7))
-      '@nuxt/ui':
-        specifier: catalog:nuxt
-        version: 4.13.2(c5d2baa4c603c0d5ab70dfc5348684aa)
       '@vite-hub/agent':
         specifier: workspace:*
         version: link:../../agent
@@ -2923,9 +2923,6 @@ importers:
       nuxt:
         specifier: catalog:nuxt
         version: nuxt-nightly@5.0.0-2611222336-0ed8910(5dfdb2a6698b172007a508e3fe505996)
-      tailwindcss:
-        specifier: ^4.3.5
-        version: 4.3.5
       vite-hub:
         specifier: workspace:*
         version: link:../../vite-hub
@@ -5510,9 +5507,6 @@ importers:
       '@iconify-json/ph':
         specifier: 1.2.2
         version: 1.2.2
-      '@nuxt/ui':
-        specifier: 4.13.0
-        version: 4.13.0(10ae56737967e0514db9f29f86077ec9)
       '@vite-hub/agent':
         specifier: workspace:*
         version: link:../../packages/agent
@@ -5570,9 +5564,6 @@ importers:
       nuxt:
         specifier: npm:nuxt-nightly@5.0.0-2611222336-0ed8910
         version: nuxt-nightly@5.0.0-2611222336-0ed8910(aa4c430c5fd11535df0bd2889e1cedc9)
-      tailwindcss:
-        specifier: 4.3.5
-        version: 4.3.5
       vite-hub:
         specifier: workspace:*
         version: link:../../packages/vite-hub

@@ -1,24 +1,30 @@
 <script setup lang="ts">
+import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@ui-sdk/vue/dialog";
+import { Icon } from "@vite-hub/ui";
 const files = ["server/api/chat.post.ts", "server/agents/reviewer.ts", "nuxt.config.ts", "package.json"];
 </script>
 
 <template>
   <Trace class="w-full max-w-sm">
-    <USlideover title="Explored 4 files" description="Files read while preparing the response.">
-      <button type="button">
+    <Dialog>
+      <DialogTrigger>
         <TraceLine>
-          <TraceIcon><UIcon name="i-lucide-folder-open" /></TraceIcon>
+          <TraceIcon><Icon name="i-lucide-folder-open" /></TraceIcon>
           <TraceTitle>Explored {{ files.length }} files</TraceTitle>
-          <TraceIcon><UIcon name="i-lucide-chevron-right" /></TraceIcon>
+          <TraceIcon><Icon name="i-lucide-chevron-right" /></TraceIcon>
         </TraceLine>
-      </button>
-      <template #body>
+      </DialogTrigger>
+      <DialogBackdrop />
+      <DialogContent class="vh-docs-sheet p-5">
+        <DialogTitle>Explored 4 files</DialogTitle>
+        <DialogDescription>Files read while preparing the response.</DialogDescription>
+        <DialogClose aria-label="Close"><Icon name="i-lucide-x" /></DialogClose>
         <ul class="flex flex-col gap-2 font-mono text-xs">
           <li v-for="file in files" :key="file">
             {{ file }}
           </li>
         </ul>
-      </template>
-    </USlideover>
+      </DialogContent>
+    </Dialog>
   </Trace>
 </template>

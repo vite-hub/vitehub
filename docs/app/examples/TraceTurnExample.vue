@@ -1,3 +1,7 @@
+<script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
+</script>
+
 <template>
   <div class="w-full max-w-sm">
     <TraceCollapsible default-open>
@@ -11,7 +15,7 @@
           <TraceCollapsible>
             <TraceCollapsibleTrigger>
               <TraceLine>
-                <TraceIcon><UIcon name="i-lucide-brain" /></TraceIcon>
+                <TraceIcon><Icon name="i-lucide-brain" /></TraceIcon>
                 <TraceTitle>Thought</TraceTitle>
                 <TraceDescription>12 s</TraceDescription>
               </TraceLine>
@@ -23,20 +27,20 @@
           <TraceCollapsible default-open>
             <TraceCollapsibleTrigger>
               <TraceLine status="error">
-                <TraceIcon><UIcon name="i-lucide-terminal" /></TraceIcon>
+                <TraceIcon><Icon name="i-lucide-terminal" /></TraceIcon>
                 <TraceTitle>Ran 2 commands, 1 failed</TraceTitle>
               </TraceLine>
             </TraceCollapsibleTrigger>
             <TraceCollapsibleContent>
               <Trace>
                 <TraceLine>
-                  <TraceIcon><UIcon name="i-lucide-terminal" /></TraceIcon>
+                  <TraceIcon><Icon name="i-lucide-terminal" /></TraceIcon>
                   <TraceTitle>Ran node --version</TraceTitle>
                 </TraceLine>
                 <TraceCollapsible>
                   <TraceCollapsibleTrigger>
                     <TraceLine status="error">
-                      <TraceIcon><UIcon name="i-lucide-terminal" /></TraceIcon>
+                      <TraceIcon><Icon name="i-lucide-terminal" /></TraceIcon>
                       <TraceTitle>Failed to run pnpm --version</TraceTitle>
                     </TraceLine>
                   </TraceCollapsibleTrigger>
@@ -56,9 +60,9 @@
         <Trace>
           <a href="#whole-turn">
             <TraceLine>
-              <TraceIcon><UIcon name="i-lucide-file-text" /></TraceIcon>
+              <TraceIcon><Icon name="i-lucide-file-text" /></TraceIcon>
               <TraceTitle>Read nuxt.config.ts</TraceTitle>
-              <TraceIcon><UIcon name="i-lucide-chevron-right" /></TraceIcon>
+              <TraceIcon><Icon name="i-lucide-chevron-right" /></TraceIcon>
             </TraceLine>
           </a>
         </Trace>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
 interface Item {
   name: string;
   meta: string;
@@ -22,7 +23,7 @@ const items: Item[] = [
           <img :src="item.src" :alt="item.name">
         </AttachmentMedia>
         <AttachmentMedia v-else-if="item.icon">
-          <UIcon :name="item.icon" />
+          <Icon :name="item.icon" />
         </AttachmentMedia>
         <AttachmentContent>
           <AttachmentTitle>{{ item.name }}</AttachmentTitle>

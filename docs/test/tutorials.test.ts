@@ -106,7 +106,7 @@ describe("documentation tutorials", () => {
     const article = await readFile(resolve(packageApp, "components/DocsArticle.vue"), "utf8");
 
     expect(article).toContain('aria-label="Page outline"');
-    expect(article).toContain('title="On this page"');
+    expect(article).toContain(">On this page<");
     expect(article).toContain("props.response.document.toc");
     expect(article).toContain("margin-inline: auto");
     expect(article).toContain("counter-reset: tutorial-step");

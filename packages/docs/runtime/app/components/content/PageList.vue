@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui"
 import { docsPanelOf, docsPanelPages } from "#docs/navigation"
 
 const props = defineProps<{
@@ -47,13 +48,13 @@ const groups = computed(() => {
         <li v-for="item in group.pages" :key="item.path">
           <NuxtLink :to="item.path" class="vh-page-list-link">
             <span class="vh-page-list-icon">
-              <UIcon :name="icons.page(item)" class="size-4" aria-hidden="true" />
+              <Icon :name="icons.page(item)" class="size-4" aria-hidden="true" />
             </span>
             <span class="vh-page-list-text">
               <span class="vh-page-list-title">{{ item.title }}</span>
               <span v-if="item.description" class="vh-page-list-description">{{ item.description }}</span>
             </span>
-            <UIcon name="i-lucide-arrow-right" class="vh-page-list-arrow size-4" aria-hidden="true" />
+            <Icon name="i-lucide-arrow-right" class="vh-page-list-arrow size-4" aria-hidden="true" />
           </NuxtLink>
         </li>
       </ul>

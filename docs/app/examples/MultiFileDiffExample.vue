@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@vite-hub/ui";
 import type { FileContents } from "@vite-hub/ui";
 import { ref } from "vue";
 
@@ -32,11 +33,10 @@ const diffStyle = ref<"unified" | "split">("split");
 <template>
   <div class="min-w-0 space-y-3">
     <div class="flex gap-1" role="group" aria-label="Diff layout">
-      <UButton
+      <Button
         v-for="style in ['split', 'unified'] as const"
         :key="style"
         :label="style"
-        color="neutral"
         size="xs"
         :variant="diffStyle === style ? 'solid' : 'outline'"
         :aria-pressed="diffStyle === style"

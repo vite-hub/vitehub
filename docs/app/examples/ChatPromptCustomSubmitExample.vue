@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui";
 import { ref } from "vue";
 
 const input = ref("");
@@ -18,16 +19,16 @@ const sent = ref<string[]>([]);
         <PromptInputTextarea />
         <PromptInputToolbar>
           <PromptInputAttach />
-          <UButton
+          <Button variant="solid"
             class="ms-auto"
             type="submit"
             label="Publish"
-            trailing-icon="i-lucide-arrow-up"
-            color="neutral"
             size="sm"
             :loading="preparing"
             :disabled="!canSubmit"
-          />
+          >
+            <template #trailing><Icon name="i-lucide-arrow-up" /></template>
+          </Button>
         </PromptInputToolbar>
       </template>
     </PromptInput>

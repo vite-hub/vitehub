@@ -11,7 +11,7 @@
       </Message>
       <Message>
         <MessageAvatar>
-          <UAvatar src="/vitehub-mark.png" alt="Agent" />
+          <img class="size-8 rounded-full" src="/vitehub-mark.png" alt="Agent" />
         </MessageAvatar>
         <MessageContent>
           <Bubble variant="soft">
