@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import { readStartMigrations, resolveMigrateOnStart } from "../../database/src/internal/migrate-on-start.ts"
 import { ensureDatabaseMigrations } from "../../database/src/runtime/migrate-on-start.ts"
+import { consoleMemberApps, memberAppColumns, memberPolicyFor } from "../src/member-apps.ts"
 import { selfHostedDatabase } from "../src/self-hosted-database.ts"
 
 const folder = resolve(import.meta.dirname, "../server/databases/default/migrations")
@@ -54,6 +55,32 @@ describe("Console migrations", () => {
     expect((await client.execute("select * from pragma_table_info('console_api_keys') where name = 'account_wide'")).rows[0]).toMatchObject({ dflt_value: "false", notnull: 1, type: "INTEGER" })
     expect((await client.execute("select account_wide from console_api_keys where id = 'k1'")).rows[0]).toMatchObject({ account_wide: 0 })
     expect(await readFile(resolve(folder, added, "migration.sql"), "utf8")).toMatch(/^(?:--[^\n]*\n)?ALTER TABLE `console_api_keys` ADD `account_wide` integer DEFAULT false NOT NULL;$/)
+  })
+
+  it("keep the app lists of members and invitations, and make a member without a list read-only", async () => {
+    const { cp, mkdtemp, readFile } = await import("node:fs/promises")
+    const { tmpdir } = await import("node:os")
+    const added = "20261216124616_member_write_every_app"
+    const before = await mkdtemp(resolve(tmpdir(), "console-migrations-"))
+    await cp(folder, before, { filter: source => (/\/(\d{14})_/.exec(source.slice(folder.length))?.[1] ?? "") < added.slice(0, 14), recursive: true })
+    const client = createClient({ url: ":memory:" })
+    const db = drizzle({ client })
+    await migrate(db, { migrationsFolder: before })
+    const now = Date.now()
+    await client.execute({ sql: "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Ada', 'ada@example.com', 0, ?, ?), ('u2', 'Bob', 'bob@example.com', 0, ?, ?)", args: [now, now, now, now] })
+    await client.execute({ sql: "insert into organization (id, name, slug, created_at) values ('t1', 'Acme', 'acme', ?)", args: [now] })
+    await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values ('m1', 't1', 'u1', 'member', ?), ('m2', 't1', 'u2', 'member', ?)", args: [now, now] })
+    await client.execute({ sql: "insert into invitation (id, organization_id, email, role, status, expires_at, created_at, inviter_id) values ('i1', 't1', 'cy@example.com', 'member', 'pending', ?, ?, 'u1')", args: [now + 1000, now] })
+    await client.execute(`insert into console_member_apps (member_id, project_ids, project_sections) values ('m1', '["p1"]', '{"p1":["kv:read"]}')`)
+    await client.execute(`insert into console_invitation_apps (invitation_id, project_ids, project_sections) values ('i1', '["p1"]', null)`)
+
+    await migrate(db, { migrationsFolder: folder })
+    expect((await client.execute("select member_id, project_ids, project_sections, write_every_app from console_member_apps")).rows.map(row => ({ ...row }))).toEqual([{ member_id: "m1", project_ids: '["p1"]', project_sections: '{"p1":["kv:read"]}', write_every_app: null }])
+    expect((await client.execute("select invitation_id, project_ids, project_sections, write_every_app from console_invitation_apps")).rows.map(row => ({ ...row }))).toEqual([{ invitation_id: "i1", project_ids: '["p1"]', project_sections: null, write_every_app: null }])
+    const [listed] = await db.select(memberAppColumns).from(consoleMemberApps)
+    expect(memberPolicyFor(["member"], listed)).toEqual({ access: "apps", projectIds: ["p1"], projectSections: { p1: ["kv:read"] }, readOnly: false })
+    expect(memberPolicyFor(["member"], undefined)).toMatchObject({ access: "read", projectIds: null, readOnly: true })
+    expect(await readFile(resolve(folder, added, "migration.sql"), "utf8")).not.toMatch(/\b(?:DROP TABLE|INSERT INTO|UPDATE|DELETE)\b/)
   })
 
   it("backs up the old admin columns before migrating a self-hosted Console", async () => {

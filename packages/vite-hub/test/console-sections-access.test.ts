@@ -1,3 +1,4 @@
+import { signConsoleRequest } from "@vite-hub/internal/console-signature"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { consoleStateKey } from "../src/console/internal.ts"
@@ -7,6 +8,7 @@ import { listConsoleSections } from "../src/console/runtime/server/sections.get.
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { requestEvent } from "./console-event.ts"
 import { consoleAccess } from "./support/console-access.ts"
+import { signedConsoleAccess } from "./support/console-signature.ts"
 
 afterEach(() => {
   for (const key of [consoleStateKey, Symbol.for("vitehub.console.access")]) {
@@ -36,5 +38,19 @@ describe("Console section access metadata", () => {
 
     const result = await listConsoleSections(await consoleAccess(requestEvent(new Request("https://app.example/_vitehub/api/sections"))))
     expect(result).toEqual({ readOnly: ["kv"], scoped: true, sections: ["kv", "blob"] })
+  })
+
+  it("reports every section read-only for a read-only Console caller", async () => {
+    const signer = await signedConsoleAccess()
+    try {
+      installConsoleSections("/app", ["kv", "blob"])
+      const url = "http://localhost/_vitehub/rpc"
+      const headers = await signConsoleRequest({ body: "{}", caller: { readOnly: true, team: { id: "team-1", role: "member" }, user: { id: "user-1" }, via: "console" }, key: signer.key, method: "POST", url })
+      const result = await listConsoleSections(await consoleAccess(requestEvent(new Request(url, { body: "{}", headers, method: "POST" }))))
+      expect(result).toEqual({ readOnly: ["kv", "blob"], sections: ["kv", "blob"] })
+    }
+    finally {
+      signer.restore()
+    }
   })
 })

@@ -4,7 +4,7 @@ import { and, asc, desc, eq, gt, ne, notExists, sql } from "drizzle-orm"
 import { alias } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
-import { consoleMemberApps, memberAppsFor, memberSectionsFor } from "./member-apps.ts"
+import { consoleMemberApps, memberAppColumns, memberPolicyFor } from "./member-apps.ts"
 import { consoleProjects, listConsoleProjects } from "./projects.ts"
 import { readConsoleRuntimeEnv } from "./runtime-env.ts"
 
@@ -55,6 +55,8 @@ export interface ConsoleAccountAnswer {
   hiddenPersonalTeamId?: string
   /** The roles of the person in that team, such as `owner`. */
   roles: string[]
+  /** Set when the person is a member without a write grant: the Console shows every app and section, but no change. */
+  readOnly?: true
   /**
    * The linked projects of that team that the person may reach. `memberSections` is the section list that an owner or
    * admin gave a member in the project, such as `["kv", "logs:read"]`. Not set: the sections that the app gives.
@@ -108,7 +110,7 @@ export async function readConsoleAccount(
   const email = String(user.email ?? "")
   const preferred = defaultTeamId()
   const [memberships, projects, [invite]] = await Promise.all([
-    db.select({ ...teamFields(db, user.id), name: organization.name, slug: organization.slug, logo: organization.logo, role: member.role, owner: sql<string | null>`(${ownerName})`, projectIds: consoleMemberApps.projectIds, projectSections: consoleMemberApps.projectSections })
+    db.select({ ...teamFields(db, user.id), name: organization.name, slug: organization.slug, logo: organization.logo, role: member.role, owner: sql<string | null>`(${ownerName})`, ...memberAppColumns })
       .from(member)
       .innerJoin(organization, eq(organization.id, member.organizationId))
       .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
@@ -120,8 +122,7 @@ export async function readConsoleAccount(
   const active = memberships.find(team => team.id === sessionTeam)
   const personal = emptyPersonalTeam(memberships)
   const roles = active ? active.role.split(",").map(role => role.trim()).filter(Boolean) : []
-  const reached = active ? memberAppsFor(roles, active.projectIds) : null
-  const sections = active ? memberSectionsFor(roles, active.projectIds, active.projectSections) : null
+  const policy = active ? memberPolicyFor(roles, active) : undefined
   return {
     user: { id: user.id, name: String(user.name ?? ""), email, image: typeof user.image === "string" ? user.image : null },
     hasEmail: !isPasskeyEmail(email),
@@ -130,9 +131,10 @@ export async function readConsoleAccount(
     ...(active ? { teamId: active.id } : {}),
     ...(active && personal && active.id !== personal ? { hiddenPersonalTeamId: personal } : {}),
     roles,
-    projects: active
-      ? projects.filter(project => !reached || reached.includes(project.id)).map((project) => {
-        const memberSections = sections?.[project.id]
+    ...(policy?.readOnly ? { readOnly: true as const } : {}),
+    projects: policy
+      ? projects.filter(project => !policy.projectIds || policy.projectIds.includes(project.id)).map((project) => {
+        const memberSections = policy.projectSections?.[project.id]
         return memberSections ? { ...project, memberSections } : project
       })
       : [],

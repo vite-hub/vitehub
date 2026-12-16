@@ -13,6 +13,8 @@ export interface ConsoleWhoami {
   projectIds: string[] | null
   /** The Console sections that the calls reach in some of those apps, by app id. An app without an entry keeps what the app gives. */
   projectSections?: ConsoleProjectSections
+  /** Set when the person only reads the apps of the team: a member without write access. Calls that change an app fail. */
+  readOnly?: true
   /** The CLI key of the call. Only a call with a key has it. An account-wide key acts on every team of the person. */
   key?: { id: string, expiresAt: number, accountWide: boolean }
   /** The OAuth scopes of the MCP grant, and the tools that each missing scope unlocks. Only an MCP call has it. */
@@ -22,7 +24,7 @@ export interface ConsoleWhoami {
 export const accountWhoami = defineConsoleOperation<ConsoleWhoami>()({
   name: "account.whoami",
   kind: "read",
-  description: "Show the person that the tools act as, and the team and roles that they act on: the team that you pass, else the team that the person opened last in the Console. Only owners and admins may link and unlink apps. projectIds is the list of apps that the calls reach, or null for every app of the team. With a CLI key, key.accountWide is true when the key acts on every team that you are in.",
+  description: "Show the person that the tools act as, and the team and roles that they act on: the team that you pass, else the team that the person opened last in the Console. Only owners and admins may link and unlink apps. projectIds is the list of apps that the calls reach, or null for every app of the team. readOnly is true when the person may only read the apps of the team. With a CLI key, key.accountWide is true when the key acts on every team that you are in.",
   input: v.object({ team: teamInput }),
   mcp: { name: "whoami", title: "Who am I", idempotent: true },
   cli: { namespace: "whoami", command: "whoami", default: true },

@@ -17,18 +17,20 @@ export interface ConsoleCallOptions {
   readOnly?: boolean
 }
 
-/** The person, team, and roles of a call, and the section limits of the member by app id. */
+/** The person, team, and roles of a call, the section limits of the member by app id, and whether the member only reads. */
 export interface ConsoleCallerSource {
   user: ConsoleCallerUser
   teamId: string
   roles: readonly string[]
   projectSections?: Readonly<ConsoleProjectSections> | null
+  readOnly?: boolean
 }
 
 /**
  * The person that the Console signs into each call to a project: the signed-in user, the team, and the role. The app's
  * `console.authorize` receives them with `via: "console"`. When the member has section limits for `projectId`, the
- * caller names them in `sections`, and the app gives no section outside them.
+ * caller names them in `sections`, and the app gives no section outside them. A member who only reads signs `readOnly`
+ * on every call, so the app refuses each write.
  */
 export function consoleCallerOf(caller: ConsoleCallerSource, options: ConsoleCallOptions = {}, projectId?: string): ConsoleCaller {
   const role = presentationText(caller.roles.join(","))
@@ -38,7 +40,7 @@ export function consoleCallerOf(caller: ConsoleCallerSource, options: ConsoleCal
     user: caller.user,
     via: "console",
     ...(options.surface ? { surface: options.surface, ...(options.confirmed ? { confirmed: true } : {}) } : {}),
-    ...(options.readOnly ? { readOnly: true } : {}),
+    ...(options.readOnly || caller.readOnly ? { readOnly: true } : {}),
     ...(sections ? { sections: [...sections] } : {}),
   }
 }

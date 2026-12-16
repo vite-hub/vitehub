@@ -11,7 +11,12 @@ describe("vitehub members and invitations", () => {
     const console = fakeConsole()
 
     const list = await runSetup(["members", "list"], home, env(home), { fetch: console.fetch })
-    expect(list.stdout).toMatch(/^id\s+name\s+email\s+role\s+apps\nm1\s+Ada\s+ada@example.com\s+owner\s+all\nm2\s+Bob\s+bob@example.com\s+member\s+all\n$/)
+    expect(list.stdout).toMatch(/^id\s+name\s+email\s+role\s+apps\nm1\s+Ada\s+ada@example.com\s+owner\s+all\nm2\s+Bob\s+bob@example.com\s+member\s+all, read only\n$/)
+
+    const writer = await runSetup(["members", "update", "m2", "--access", "write"], home, env(home), { fetch: console.fetch })
+    expect(writer.stdout).toBe("Bob is now member and reaches every app of the team, to change.\n")
+    expect(console.requests.at(-1)?.body).toEqual({ access: "write", id: "m2" })
+    expect((await runSetup(["members", "list"], home, env(home), { fetch: console.fetch })).stdout).toMatch(/m2\s+Bob\s+bob@example.com\s+member\s+all\n$/)
 
     const limited = await runSetup(["members", "update", "m2", "--project-ids", "p-docs"], home, env(home), { fetch: console.fetch })
     expect(limited.stdout).toBe("Bob is now member and reaches 1 app of the team: p-docs.\n")
@@ -62,6 +67,11 @@ describe("vitehub members and invitations", () => {
     const byGitHub = await runSetup(["invitations", "create", "--github", "octocat", "--json"], home, env(home), { fetch: console.fetch })
     expect(byGitHub.json).toMatchObject({ created: true, invitation: { invitee: "@octocat", role: "member" } })
     expect(byGitHub.stdout).not.toContain("octocat@")
+    expect(byGitHub.json).toMatchObject({ invitation: { access: "read", projectIds: null } })
+
+    const writer = await runSetup(["invitations", "create", "--email", "ivy@example.com", "--access", "write"], home, env(home), { fetch: console.fetch })
+    expect(writer.stdout).toContain("Invited ivy@example.com as member for every app of the team, to change.")
+    expect(console.requests.at(-1)?.body).toEqual({ access: "write", email: "ivy@example.com" })
 
     const unknown = await runSetup(["invitations", "create", "--github", "ghost"], home, env(home), { fetch: console.fetch })
     expect(unknown.exitCode).toBe(1)
@@ -76,6 +86,8 @@ describe("vitehub members and invitations", () => {
 
     const list = await runSetup(["invitations", "list"], home, env(home), { fetch: console.fetch })
     expect(list.stdout).toMatch(/eve@example.com\s+admin\s+all/)
+    expect(list.stdout).toMatch(/@octocat\s+member\s+all, read only/)
+    expect(list.stdout).toMatch(/ivy@example.com\s+member\s+all\s/)
     expect(list.stdout).toMatch(/grace@example.com\s+member\s+p-docs \[comments:read\], p-blog/)
     expect(list.stdout).toMatch(/hal@example.com\s+member\s+none/)
 

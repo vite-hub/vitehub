@@ -421,6 +421,15 @@ describe("calls of the ViteHub MCP in the Console", () => {
     await expect(callAsMcp("test.drop", { key: "a" }, reader)).resolves.toMatchObject({ error: { code: "CONSOLE_ACCESS_DENIED", message: "test.drop is a destructive operation, and this caller may only read.", status: 403 }, ok: false })
   })
 
+  it("runs only reads for a read-only member from a Console page", async () => {
+    stubKeys(link.env)
+    install()
+    const reader: ConsoleCaller = { ...person, team: { id: "team-1", role: "member" }, readOnly: true }
+    await expect(callAsMcp("test.whoami", {}, reader)).resolves.toMatchObject({ ok: true })
+    await expect(callAsMcp("test.store", { text: "x" }, reader)).resolves.toMatchObject({ error: { code: "CONSOLE_ACCESS_DENIED", message: "test.store is a write operation, and this caller may only read.", status: 403 }, ok: false })
+    await expect(callAsMcp("test.drop", { key: "a" }, reader)).resolves.toMatchObject({ error: { code: "CONSOLE_ACCESS_DENIED", status: 403 }, ok: false })
+  })
+
   it("requires signed MCP confirmation for ordinary writes but not for dry runs or CLI writes", async () => {
     stubKeys(link.env)
     install()
