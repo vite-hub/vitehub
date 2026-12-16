@@ -38,6 +38,7 @@ export const appsLink = defineConsoleOperation<{ app: ConsoleApp, created: boole
     kind: v.optional(v.pipe(v.literal("site"), v.description("\"site\" registers a site that is not a ViteHub app, for Hosted Comments. A site has no key."))),
   }),
   mcp: { tool: "link_app", title: "Link an app" },
+  additive: true,
   idempotent: true,
   cli: { positional: ["url"] },
   report: output => output.created ? `Linked the app ${output.app.label}.` : `The app ${output.app.label} was already linked.`,

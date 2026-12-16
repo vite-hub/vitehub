@@ -32,6 +32,7 @@ export const teamsCreate = defineConsoleOperation<{ team: ConsoleTeam }>()({
   description: "Make a team. Any signed-in person can; the person becomes its owner. Without slug, the Console makes one from the name. The new team does not become your default team: pass its id or slug as team to the other tools. A CLI key from `vitehub login` and an MCP grant can make a team; a key that you made in the Console cannot.",
   input: v.object({ name: teamName, slug: v.optional(teamSlug), logoUrl: v.optional(teamLogoUrl) }),
   mcp: { tool: "create_team", title: "Create a team" },
+  additive: true,
   cli: { positional: ["name"] },
   oauthScope: "teams:write",
   report: output => `Created the team ${output.team.name} (${output.team.slug}).`,

@@ -68,6 +68,7 @@ export const accessSiteInvite = defineConsoleOperation<ConsoleAccessLink & { inv
   description: "Invite a guest to open the site of an app with the roles that you give. The answer has the invite link, which the guest opens once. Only a person whom the app's Site access policy lets write can invite.",
   input: v.object({ ...guestInput, path: v.optional(v.pipe(v.string(), v.description("The page that the guest opens first, such as /runs/42. Defaults to /."))) }),
   mcp: { tool: "invite_site_guest", title: "Invite a site guest" },
+  additive: true,
   cli: { positional: ["id", "name"] },
   report: output => `Made the site invite ${output.invite.id}.`,
 })
@@ -120,6 +121,7 @@ export const accessCommentsInvite = defineConsoleOperation<ConsoleAccessLink & {
   description: "Invite a guest to comment on an app or a site with the roles that you give. The answer has the invite link, which the guest opens once. Only owners and admins of the team invite.",
   input: v.object(guestInput),
   mcp: { tool: "invite_comments_guest", title: "Invite a comments guest" },
+  additive: true,
   cli: { positional: ["id", "name"] },
   report: output => `Made the comments invite ${output.invite.id}.`,
 })

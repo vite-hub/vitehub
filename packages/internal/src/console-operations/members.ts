@@ -182,6 +182,7 @@ export const invitationsAccept = defineConsoleOperation<{ invitation: ConsoleInv
   input: v.object({ id: invitationId }),
   oauthScope: "teams:write",
   mcp: { tool: "accept_invitation", title: "Accept an invitation" },
+  additive: true,
   cli: { positional: ["id"] },
   report: output => `Joined the team ${output.team.name}.`,
 })

@@ -6,7 +6,8 @@
  *
  * Invariants: each entry is a whocalls operation. An entry without an MCP tool or a CLI command names the reason in
  * `exclude`. A destructive entry names the input key that confirms it (`confirm`, by default), and every surface refuses
- * the call until that key is `true`. An entry with `oauthScope` runs on MCP only for a grant that has that scope. The
+ * the call until that key is `true`. An entry with `oauthScope` runs on MCP only for a grant that has that scope. An
+ * entry stays inside the Console unless it sets `openWorld`, and a write that is not `additive` can overwrite data. The
  * input keys cannot use the CLI flags of every Console command (`consoleOperationFlags`).
  */
 import * as v from "valibot"
@@ -67,7 +68,7 @@ export function defineConsoleOperation<Output>() {
     const run = (): never => {
       throw invalidDefinition(name, "a Console account operation runs only in the Console.")
     }
-    const operation: ConsoleOperation<Name, Input, Output, Accepts> = { ...defineOperation({ ...definition, run, section: false }, { flags: consoleOperationFlags }), section: false }
+    const operation: ConsoleOperation<Name, Input, Output, Accepts> = { ...defineOperation({ openWorld: false, ...definition, run, section: false }, { flags: consoleOperationFlags }), section: false }
     const confirm = consoleOperationConfirmKey(operation)
     const properties = operationInputJsonSchema(operation).properties
     if (confirm && !(isRecord(properties) && confirm in properties)) throw invalidDefinition(name, `the input has no ${JSON.stringify(confirm)} key to confirm the call.`)

@@ -1,6 +1,7 @@
 import { HTTPError } from "h3"
 import { isPromptFreeMcpWrite } from "@vite-hub/internal/operations"
 import { defineMcpTool } from "vite-hub/mcp"
+import { toolOf } from "whocalls/mcp"
 import { z } from "zod"
 
 import { ConsoleOperationProblem, consoleOperationMember, problemOf, runConsoleOperation } from "../console-operations/index.ts"
@@ -35,13 +36,15 @@ export async function mcpTeamCaller(caller: McpToolCaller | undefined, team?: st
 }
 
 export function consoleMcpTool<Name extends string, Input, Output, Accepts>(operation: ConsoleOperation<Name, Input, Output, Accepts>) {
-  const { description, idempotent, input, kind, mcp, name, oauthScope, openWorld } = operation
-  if (!mcp || !("tool" in mcp)) throw new Error(`${name} has no MCP tool: ${operation.exclude?.mcp ?? ""}`)
+  const { exclude, input, name, oauthScope } = operation
+  const tool = toolOf(operation)
+  if (!tool) throw new Error(`${name} has no MCP tool: ${exclude?.mcp ?? ""}`)
+  const { annotations, description = operation.description, title } = tool
   return defineMcpTool({
-    title: mcp.title,
+    title,
     description,
     input,
-    annotations: { title: mcp.title, readOnlyHint: kind === "read", destructiveHint: kind === "destructive", idempotentHint: idempotent === true, openWorldHint: openWorld === true },
+    annotations,
     ...(oauthScope ? { scopes: [oauthScope] } : {}),
     handler: (value, { caller, event }) => runConsoleOperation(name, value, { identity: mcpIdentity(caller), request: event.req, scopes: caller?.scopes ?? [], surface: "mcp" }).catch(toolErrorOf),
   })
