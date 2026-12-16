@@ -173,16 +173,19 @@ export function consoleActiveTeamOf(session: object): string {
   return typeof active === "string" ? active : ""
 }
 
-export function consoleTeamRoute(handler: (request: Request, caller: ConsoleTeamCaller) => Promise<Response>): { fetch(request: Request): Promise<Response> } {
+export function consoleTeamRoute(
+  handler: (request: Request, caller: ConsoleTeamCaller) => Promise<Response>,
+  refuse: (request: Request, refusal: Response) => Response | Promise<Response> = (_request, refusal) => refusal,
+): { fetch(request: Request): Promise<Response> } {
   const withSession = withAuthorization(true, async (request: Request, authorization) => {
     const caller = await consoleTeamCaller(consoleCallerUser(authorization.user), consoleActiveTeamOf(authorization.session))
-    return caller instanceof Response ? caller : handler(request, caller)
+    return caller instanceof Response ? refuse(request, caller) : handler(request, caller)
   })
   return {
     async fetch(request) {
       const caller = await consoleKeyCaller(request)
       if (caller === undefined) return withSession(request)
-      return caller instanceof Response ? caller : handler(request, caller)
+      return caller instanceof Response ? refuse(request, caller) : handler(request, caller)
     },
   }
 }
