@@ -262,8 +262,6 @@ The MCP and the CLI share an operation catalog, but listing an operation is not 
 
 **App roles.** To replace a user's role in an app, run `auth.set-role` with `run_destructive_operation`, `confirm: true`, and an input such as `{ "userId": "usr_123", "role": "admin" }`. Use the user ID from the app's [Auth section](/docs/auth/console#app-roles) and a role that the app defines. Console team roles stay unchanged.
 
-For [first admin setup](/docs/auth/console#app-roles), a verified Console team owner can use the same confirmed operation with `{ "userId": "usr_123", "role": "admin", "firstAdmin": true }`. Use the first admin role configured by the app. The grant works once and only when there are no app admins.
-
 **Operations that the MCP hides.** An operation with `mcp: false` is not in `list_operations`, and the app refuses it when the MCP calls it. The Console page can still run it, and `vitehub project get` can still list it. These built-in operations set `mcp: false`. Each one exists only when the app uses its primitive:
 
 | Section | Operations |
