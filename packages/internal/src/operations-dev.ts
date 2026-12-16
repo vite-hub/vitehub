@@ -2,9 +2,9 @@ import { validateViteHubNitroDevRequest } from "./dev-endpoint.ts"
 import { isViteHubLoopbackPeer } from "./dev-peer.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { answerOperationRpc, operationRpcRefusal, readOperationRpcCall } from "./operation-rpc.ts"
-import { assertOperationProject, createOperationRegistry, operationRootHeader, operationRpcHeader, operationsOf, projectRootHash, runOperation, toOperationFailure } from "./operations.ts"
+import { assertOperationProject, createOperationRegistry, operationResultOf, operationRootHeader, operationRpcHeader, operationsOf, projectRootHash, toOperationFailure } from "./operations.ts"
 
-import type { OperationContext } from "./operations.ts"
+import type { OperationApp } from "./operations.ts"
 
 function readPath(value: unknown, ...path: string[]): unknown {
   for (const key of path) value = value !== null && typeof value === "object" ? Reflect.get(value, key) : undefined
@@ -45,8 +45,8 @@ function reject(status: number, message: string): never {
 export function createStandaloneOperationHandler(sources: { operations: unknown, plugin: string }[], root: string): { fetch(request: Request): Promise<Response> } {
   const registry = createOperationRegistry(sources.map(source => ({ ...source, operations: operationsOf(source.operations) })))
   const defaultLimit = 64 * 1_024
-  const maximum = Math.max(defaultLimit, ...registry.list().map(operation => operation.maxRequestBytes ?? defaultLimit))
-  const operations = Object.fromEntries(registry.list().map(operation => [operation.name, operation]))
+  const maximum = Math.max(defaultLimit, ...registry.operations.map(operation => operation.maxRequestBytes ?? defaultLimit))
+  const operations = Object.fromEntries(registry.operations.map(operation => [operation.name, operation]))
   return {
     async fetch(request) {
       const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff", [operationRootHeader]: projectRootHash(root) }
@@ -85,15 +85,15 @@ export function createStandaloneOperationHandler(sources: { operations: unknown,
         if (!call) reject(400, "Invalid operation request.")
         if (bytes > (registry.get(call.m)?.maxRequestBytes ?? defaultLimit)) reject(413, "Operation request exceeds the byte limit.")
         const response: { status?: number } = {}
-        const context: OperationContext = {
-          access: { mode: "local", sections: "all" }, development: true, projectRoot: root, surface: "cli", user: null, request, event: request, response,
+        const app: OperationApp = {
+          access: { mode: "local", sections: "all" }, development: true, projectRoot: root, user: null, request, event: request, response,
           env: requestEnv(request), waitUntil: requestWaitUntil(request),
         }
         const reply = await answerOperationRpc(call, {
           failure: toOperationFailure,
           operations,
           run: async (operation, input) => {
-            const result = await runOperation(registry, operation.name, input, context)
+            const result = operationResultOf(await registry.call(operation.name, input, { caller: "cli", app }))
             if (!result.ok) throw Object.assign(new Error(result.message), result)
             return result.value
           },

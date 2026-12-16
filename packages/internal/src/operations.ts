@@ -3,9 +3,11 @@ import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecordOrFunction as isObject } from "./object.ts"
 import { operationRpcPath } from "./operation-rpc-path.ts"
 
-import type { StandardSchemaV1 } from "@standard-schema/spec"
-import { hasOperationDefinition, invalidDefinition, isOperation, isSectionId, nameOperationFromPath, operationInputJsonSchema, reservedOperationNamespaces } from "./operation-definition.ts"
-import type { AnyOperation, OperationAccess, OperationActor, OperationContext, OperationFailure, OperationKind, OperationResult, OperationUser } from "./operation-definition.ts"
+import { hasOperationDefinition, invalidDefinition, isOperation, isSectionId, nameOperationFromPath, operationCallers, reservedOperationNamespaces } from "./operation-definition.ts"
+import type { AnyOperation, OperationAccess, OperationActor, OperationApp, OperationKind, OperationResult, OperationUser } from "./operation-definition.ts"
+import { createRegistry } from "whocalls"
+import type { CallContext, Registry, Result, Verdict } from "whocalls"
+import packageJson from "../package.json" with { type: "json" }
 
 export * from "./operation-definition.ts"
 
@@ -102,35 +104,23 @@ export function operationsOf(value: unknown, path?: string): AnyOperation[] {
   return operations
 }
 
-export interface OperationRegistry {
-  get(name: string): AnyOperation | undefined
-  list(): AnyOperation[]
+export type OperationRegistry = Registry<OperationApp, readonly AnyOperation[]>
+
+/** The CLI namespace and command of an operation: the first word of its whocalls command, and the rest. */
+export function operationCliPath(operation: Pick<AnyOperation, "cli" | "name">): { command: string, namespace: string } {
+  const [namespace = "", ...command] = commandOf(operation)
+  return { command: command.join(" "), namespace }
 }
 
-/** The CLI namespace and command of an operation. Defaults: the section (or the name prefix) and the verb. */
-export function operationCliPath(operation: Pick<AnyOperation, "cli" | "name" | "section">): { command: string, namespace: string } {
-  const dot = operation.name.indexOf(".")
-  const cli = operationCliOptions(operation)
-  return {
-    command: cli?.command ?? operation.name.slice(dot + 1),
-    namespace: cli?.namespace ?? (typeof operation.section === "string" ? operation.section : operation.name.slice(0, dot)),
-  }
-}
-
-/** The CLI options of an operation, or undefined for an operation without options or with `cli: false`. */
-export function operationCliOptions(operation: Pick<AnyOperation, "cli">): Exclude<AnyOperation["cli"], false> {
-  return operation.cli || undefined
+/** The command words of an operation. Defaults to the segments of its name: `app-env.set` is `app-env set`. */
+export function commandOf(operation: Pick<AnyOperation, "cli" | "name">): string[] {
+  return operation.cli?.command ?? operation.name.split(".")
 }
 
 /**
- * The MCP tool name of an operation: every character outside `[a-zA-Z0-9_-]` becomes `_`, since clients such as
- * Claude reject a dot in a tool name. `content.publish` is `content_publish`.
+ * Build the whocalls registry. Each operation gets its Console section access as `allow`. A name that two plugins
+ * contribute fails with `INTERNAL_B0048`, a reserved CLI namespace with `INTERNAL_R0020`; whocalls checks the rest.
  */
-export function operationToolName(name: string): string {
-  return name.replace(/[^\w-]/g, "_")
-}
-
-/** Build the registry by name. A duplicate name or CLI command fails with `INTERNAL_B0048` or `INTERNAL_B0049`, two MCP tool names that match with `INTERNAL_B0050`. */
 export function createOperationRegistry(sources: Iterable<{ operations: readonly AnyOperation[], plugin?: string }>): OperationRegistry {
   const byName = new Map<string, { operation: AnyOperation, plugin?: string }>()
   for (const source of sources) {
@@ -144,31 +134,25 @@ export function createOperationRegistry(sources: Iterable<{ operations: readonly
     }
   }
   const operations = [...byName.values()].map(entry => entry.operation).sort((left, right) => left.name.localeCompare(right.name))
-  const commands = new Map<string, AnyOperation>()
   for (const operation of operations) {
-    if (operation.cli === false) continue
-    const { command, namespace } = operationCliPath(operation)
+    if (operation.exclude?.cli !== undefined) continue
+    const { namespace } = operationCliPath(operation)
     if (reservedOperationNamespaces.includes(namespace)) {
-      throw invalidDefinition(operation.name, `the CLI namespace ${JSON.stringify(namespace)} is reserved for built-in commands. Set cli.namespace to another name.`)
+      throw invalidDefinition(operation.name, `the CLI namespace ${JSON.stringify(namespace)} is reserved for built-in commands. Set cli.command to other words.`)
     }
-    const key = `${namespace} ${command}`
-    const other = commands.get(key)
-    if (other) {
-      throw internalErrorDiagnostics.INTERNAL_B0049({ message: `[vitehub] The operations ${JSON.stringify(other.name)} and ${JSON.stringify(operation.name)} are both the CLI command \`vitehub ${key}\`.` })
-    }
-    commands.set(key, operation)
   }
-  const tools = new Map<string, AnyOperation>()
-  for (const operation of operations) {
-    if (operation.mcp === false) continue
-    const tool = operationToolName(operation.name)
-    const other = tools.get(tool)
-    if (other) {
-      throw internalErrorDiagnostics.INTERNAL_B0050({ message: `[vitehub] The operations ${JSON.stringify(other.name)} and ${JSON.stringify(operation.name)} are both the MCP tool ${JSON.stringify(tool)}.` })
-    }
-    tools.set(tool, operation)
+  return createRegistry(operations.map(operation => ({ ...operation, allow: sectionAllow(operation) })), { name: "vitehub", version: packageJson.version, callers: [...operationCallers] })
+}
+
+function sectionAllow(operation: AnyOperation): (ctx: CallContext<OperationApp>, input?: unknown) => Verdict {
+  return (ctx, input) => {
+    const { access } = ctx.app
+    if (input === undefined) return operationListed(access, operation) ? true : { needs: operationAccessDenial(operation.name, operationSection(operation, undefined)).fix }
+    const section = operationSection(operation, input)
+    if (!operationAccessAllows(access, section)) return { needs: operationAccessDenial(operation.name, section).fix }
+    if (!operationAccessAllows(access, section, operationCall(operation, input))) return { needs: `the ${JSON.stringify(section)} section without ":read" in console.authorize, since ${operation.name} is a ${operation.kind} operation` }
+    return true
   }
-  return { get: name => byName.get(name)?.operation, list: () => [...operations] }
 }
 
 /**
@@ -179,34 +163,6 @@ export function createOperationRegistry(sources: Iterable<{ operations: readonly
 export type OperationSectionResolver = (call: { actor?: OperationActor, user: OperationUser | null }) => Promise<"all" | readonly string[]>
 
 export { installOperationRegistry, installOperationRegistryLoader, installOperationSectionResolver, installedOperationRegistry, installedOperationSectionResolver } from "./operation-registry.ts"
-
-/** Issues of a failed Standard Schema check as one short line per issue. */
-export function describeInputIssues(issues: readonly StandardSchemaV1.Issue[]): string {
-  return issues.slice(0, 5).map((issue) => {
-    const path = (issue.path ?? []).map(segment => String(isObject(segment) && "key" in segment ? segment.key : segment)).join(".")
-    return path ? `${path}: ${issue.message}` : issue.message
-  }).join(" ")
-}
-
-function describeInputFields(schema: Record<string, unknown>): string | undefined {
-  const shapes = (Array.isArray(schema.anyOf) ? schema.anyOf : [schema]).map((shape) => {
-    if (!isObject(shape) || !isObject(shape.properties)) return undefined
-    const required = Array.isArray(shape.required) ? shape.required : []
-    const fields = Object.keys(shape.properties).map(field => required.includes(field) ? field : `${field}?`)
-    return fields.length ? `{ ${fields.join(", ")} }` : "{}"
-  })
-  return shapes.every(shape => shape !== undefined) ? shapes.join(" or ") : undefined
-}
-
-/** Validate `input` with the schema of the operation. Throws `INTERNAL_R0022` with `status: 400`. */
-export async function parseOperationInput(operation: AnyOperation, input: unknown): Promise<unknown> {
-  const result = await operation.input["~standard"].validate(input ?? {})
-  if (!result.issues) return result.value
-  const fields = describeInputFields(operationInputJsonSchema(operation))
-  const issues = describeInputIssues(result.issues)
-  const message = `Invalid input for ${operation.name}. ${issues}${fields ? `${/[.!?]$/.test(issues) ? "" : "."} ${operation.name} takes ${fields}.` : ""}`
-  throw Object.assign(internalErrorDiagnostics.INTERNAL_R0022({ message }), { status: 400 })
-}
 
 /**
  * The section that grants a call, or `false` for any Console user. `undefined` means the input names no valid section.
@@ -308,66 +264,21 @@ export function isPromptFreeMcpWrite(name: string): boolean {
 
 export const promptFreeMcpWriteList: string = promptFreeMcpWrites.join(", ").replace(/, ([^,]+)$/, " or $1")
 
-function text(value: unknown): string | undefined {
-  return String(value) === value && value ? value : undefined
+const failureStatus: Readonly<Record<string, number>> = {
+  WHOCALLS_INVALID_INPUT: 400,
+  WHOCALLS_NOT_ALLOWED: 403,
+  WHOCALLS_READ_ONLY: 403,
+  WHOCALLS_UNKNOWN_OPERATION: 404,
+  WHOCALLS_EXCLUDED: 404,
+  WHOCALLS_APPROVAL_REQUIRED: 409,
+  WHOCALLS_TIMEOUT: 504,
 }
 
-/** Read the shared failure fields from anything an operation throws. */
-export function toOperationFailure(error: unknown): OperationFailure {
-  const value = Object(error)
-  const rawStatus: unknown = Reflect.get(value, "status") ?? Reflect.get(value, "statusCode")
-  const status = Number.isInteger(rawStatus) && Number(rawStatus) >= 400 && Number(rawStatus) <= 599 ? Number(rawStatus) : 500
-  const message = text(Reflect.get(value, "statusMessage")) ?? (error instanceof Error ? error.message : undefined) ?? "The operation failed."
-  const failure: OperationFailure = { code: text(Reflect.get(value, "code")) ?? (status >= 500 ? "OPERATION_FAILED" : "OPERATION_REJECTED"), message, status }
-  const fix = text(Reflect.get(value, "fix"))
-  const docs = text(Reflect.get(value, "docs"))
-  const details: unknown = Reflect.get(value, "details")
-  if (fix) failure.fix = fix
-  if (docs) failure.docs = docs
-  if (isObject(details)) failure.details = details
-  return failure
-}
-
-export interface RunOperationOptions {
-  /** Turns a thrown error into the failure fields. Defaults to {@link toOperationFailure}. */
-  failure?: (error: unknown) => OperationFailure
-}
-
-/**
- * Run one operation by name: validate the input, check the section against `context.access`, and run. Never throws.
- * The Console RPC and agent tools call it.
- */
-export async function runOperation(registry: OperationRegistry, name: string, input: unknown, context: OperationContext, options: RunOperationOptions = {}): Promise<OperationResult> {
-  const failure = options.failure ?? toOperationFailure
-  try {
-    const operation = registry.get(name)
-    if (!operation) throw Object.assign(internalErrorDiagnostics.INTERNAL_R0021({ message: `No operation is named ${JSON.stringify(name)}.` }), { status: 404 })
-    const parsed = await parseOperationInput(operation, input)
-    return await runParsedOperation(operation, parsed, context, options)
-  }
-  catch (error) {
-    return { ok: false, ...failure(error) }
-  }
-}
-
-/** Run input already validated by parseOperationInput, so approval and execution can share one normalization. */
-export async function runParsedOperation(operation: AnyOperation, parsed: unknown, context: OperationContext, options: RunOperationOptions = {}): Promise<OperationResult> {
-  const failure = options.failure ?? toOperationFailure
-  try {
-    const section = operationSection(operation, parsed)
-    if (!operationAccessAllows(context.access, section)) {
-      const denial = operationAccessDenial(operation.name, section)
-      throw Object.assign(internalErrorDiagnostics.INTERNAL_R0023({ message: `${denial.message} ${denial.fix}` }), { status: 403 })
-    }
-    if (!operationAccessAllows(context.access, section, operationCall(operation, parsed))) {
-      throw Object.assign(internalErrorDiagnostics.INTERNAL_R0023({ message: `This access to the ${JSON.stringify(section)} section is read-only, and ${operation.name} is a ${operation.kind} operation. Grant the section without ":read" to allow it.` }), { status: 403 })
-    }
-    // SAFETY: The schema of the operation produced `parsed`.
-    return { ok: true, value: await (operation.run as (value: unknown, context: OperationContext) => unknown)(parsed, context) }
-  }
-  catch (error) {
-    return { ok: false, ...failure(error) }
-  }
+/** A whocalls result in the shape that the Console RPC, the CLI, and agent tools send today. The HTTP adapter of the next step replaces it. */
+export function operationResultOf(result: Result): OperationResult {
+  if (result.ok) return { ok: true, value: result.output }
+  const { code, why, fix, docs, status } = result.failure
+  return { ok: false, code, message: why, ...(fix ? { fix } : {}), ...(docs ? { docs } : {}), status: status ?? failureStatus[code] ?? 500 }
 }
 
 /** Operation names that other packages call by name, such as the Agent Invocations CLI. */

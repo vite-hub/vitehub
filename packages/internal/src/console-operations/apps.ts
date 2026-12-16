@@ -23,8 +23,8 @@ export const appsList = defineConsoleOperation<{ apps: ConsoleApp[], team: { id:
   kind: "read",
   description: "List the apps that your team linked to the ViteHub Console, with the id that the other app tools take. Pass team (see list_teams) to choose the team, else the tools act on the team that you opened last in the Console. A site for Hosted Comments has keyVariable null. Use list_operations to see its operations, read_operation for comments.threads and comments.get, run_operation for comments.reply and comments.resolve, and run_destructive_operation with confirm: true for comments.reopen.",
   input: v.object({ team: teamInput }),
-  mcp: { name: "list_apps", title: "List apps", idempotent: true },
-  cli: { namespace: "apps", command: "list" },
+  mcp: { tool: "list_apps", title: "List apps" },
+  idempotent: true,
 })
 
 export const appsLink = defineConsoleOperation<{ app: ConsoleApp, created: boolean, next: string, script?: string, variable?: string }>()({
@@ -37,8 +37,10 @@ export const appsLink = defineConsoleOperation<{ app: ConsoleApp, created: boole
     label: v.optional(v.pipe(v.string(), v.description("A name for the app in the Console"))),
     kind: v.optional(v.pipe(v.literal("site"), v.description("\"site\" registers a site that is not a ViteHub app, for Hosted Comments. A site has no key."))),
   }),
-  mcp: { name: "link_app", title: "Link an app", idempotent: true },
-  cli: { namespace: "apps", command: "link", positional: ["url"] },
+  mcp: { tool: "link_app", title: "Link an app" },
+  idempotent: true,
+  cli: { positional: ["url"] },
+  report: output => output.created ? `Linked the app ${output.app.label}.` : `The app ${output.app.label} was already linked.`,
 })
 
 export const appsCheck = defineConsoleOperation<{ answer: unknown, linked: boolean, status: number, consoleEnvValues?: boolean }>()({
@@ -46,8 +48,10 @@ export const appsCheck = defineConsoleOperation<{ answer: unknown, linked: boole
   kind: "read",
   description: "Call project.get on a linked app with a signed request. linked is true once the app has the variable of the link. Before that, the answer has status 401 and the code CONSOLE_KEY_UNKNOWN, or 500 and CONSOLE_KEY_NOT_CONFIGURED when the app has no Console key.",
   input: v.object({ id: appId, team: teamInput }),
-  mcp: { name: "check_app", title: "Check an app", idempotent: true, openWorld: true },
-  cli: { namespace: "apps", command: "check", positional: ["id"] },
+  mcp: { tool: "check_app", title: "Check an app" },
+  idempotent: true,
+  openWorld: true,
+  cli: { positional: ["id"] },
 })
 
 export const appsUnlink = defineConsoleOperation<{ unlinked: string, app: ConsoleApp, next: string }>()({
@@ -60,8 +64,10 @@ export const appsUnlink = defineConsoleOperation<{ unlinked: string, app: Consol
     deleteHostedComments: v.optional(v.pipe(v.boolean(), v.description("Set true after the user confirms permanent deletion of hosted threads and replies."))),
   }),
   confirm: "deleteHostedComments",
-  mcp: { name: "unlink_app", title: "Unlink an app", idempotent: true },
-  cli: { namespace: "apps", command: "unlink", positional: ["id"] },
+  mcp: { tool: "unlink_app", title: "Unlink an app" },
+  idempotent: true,
+  cli: { positional: ["id"] },
+  report: output => `Unlinked the app ${output.app.label}.`,
 })
 
 export const appsRename = defineConsoleOperation<{ app: ConsoleApp }>()({
@@ -73,8 +79,10 @@ export const appsRename = defineConsoleOperation<{ app: ConsoleApp }>()({
     id: appId,
     label: v.pipe(v.string(), v.maxLength(200), v.description("The new name of the app in the Console. An empty string removes it.")),
   }),
-  mcp: { name: "rename_app", title: "Rename an app", idempotent: true },
-  cli: { namespace: "apps", command: "rename", positional: ["id", "label"] },
+  mcp: { tool: "rename_app", title: "Rename an app" },
+  idempotent: true,
+  cli: { positional: ["id", "label"] },
+  report: output => `Renamed the app to ${output.app.label}.`,
 })
 
 export const appsMove = defineConsoleOperation<{ app: ConsoleApp, from: { id: string, name: string }, to: { id: string, name: string }, revokedKeys: number, next: string }>()({
@@ -88,8 +96,10 @@ export const appsMove = defineConsoleOperation<{ app: ConsoleApp, from: { id: st
     confirm: v.optional(confirmInput),
   }),
   oauthScope: "teams:write",
-  mcp: { name: "move_app", title: "Move an app to another team", idempotent: true },
-  cli: { namespace: "apps", command: "move", positional: ["id"] },
+  mcp: { tool: "move_app", title: "Move an app to another team" },
+  idempotent: true,
+  cli: { positional: ["id"] },
+  report: output => `Moved the app ${output.app.label} from ${output.from.name} to ${output.to.name}, and revoked ${output.revokedKeys} API keys.`,
 })
 
 export const appsOperations = [appsList, appsLink, appsCheck, appsUnlink, appsRename, appsMove] as const

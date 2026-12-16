@@ -24,8 +24,9 @@ export const accountWhoami = defineConsoleOperation<ConsoleWhoami>()({
   kind: "read",
   description: "Show the person that the tools act as, and the team and roles that they act on: the team that you pass, else the team that the person opened last in the Console. Only owners and admins may link and unlink apps. projectIds is the list of apps that the calls reach, or null for every app of the team. With a CLI key, key.accountWide is true when the key acts on every team that you are in.",
   input: v.object({ team: teamInput }),
-  mcp: { name: "whoami", title: "Who am I", idempotent: true },
-  cli: { namespace: "whoami", command: "whoami", default: true },
+  mcp: { tool: "whoami", title: "Who am I" },
+  idempotent: true,
+  cli: { command: ["whoami", "whoami"], default: true },
 })
 
 export const accountUpdate = defineConsoleOperation<{ user: ConsoleCallerUser }>()({
@@ -33,8 +34,10 @@ export const accountUpdate = defineConsoleOperation<{ user: ConsoleCallerUser }>
   kind: "write",
   description: "Change the display name of your account, the name that the Console shows to your teams. Whitespace is trimmed. Only the person's own session or an account-wide CLI key from `vitehub login` may do it. Passkeys and the GitHub link need a browser and stay in the Console.",
   input: v.object({ name: v.pipe(v.string(), v.maxLength(100), v.description("The new display name")) }),
-  mcp: { name: "update_account", title: "Rename your account", idempotent: true },
-  cli: { namespace: "account", command: "update", positional: ["name"] },
+  mcp: { tool: "update_account", title: "Rename your account" },
+  idempotent: true,
+  cli: { positional: ["name"] },
+  report: output => `Renamed your account to ${output.user.name}.`,
 })
 
 export const accountOperations = [accountWhoami, accountUpdate] as const

@@ -57,8 +57,9 @@ export const accessSiteList = defineConsoleOperation<ConsoleAccessList>()({
   kind: "read",
   description: "List who can open the site of an app: the browsers with a pass (sessions), the guest invites that nobody opened yet, and the roles (grants) that an invite can give. The app's own Site access policy decides what you see and give.",
   input: v.object({ team: teamInput, id: appId }),
-  mcp: { name: "list_site_access", title: "List site access", idempotent: true },
-  cli: { namespace: "access", command: "site-list", positional: ["id"] },
+  mcp: { tool: "list_site_access", title: "List site access" },
+  idempotent: true,
+  cli: { positional: ["id"] },
 })
 
 export const accessSiteInvite = defineConsoleOperation<ConsoleAccessLink & { invite: ConsoleAccessInvite }>()({
@@ -66,8 +67,9 @@ export const accessSiteInvite = defineConsoleOperation<ConsoleAccessLink & { inv
   kind: "write",
   description: "Invite a guest to open the site of an app with the roles that you give. The answer has the invite link, which the guest opens once. Only a person whom the app's Site access policy lets write can invite.",
   input: v.object({ ...guestInput, path: v.optional(v.pipe(v.string(), v.description("The page that the guest opens first, such as /runs/42. Defaults to /."))) }),
-  mcp: { name: "invite_site_guest", title: "Invite a site guest" },
-  cli: { namespace: "access", command: "site-invite", positional: ["id", "name"] },
+  mcp: { tool: "invite_site_guest", title: "Invite a site guest" },
+  cli: { positional: ["id", "name"] },
+  report: output => `Made the site invite ${output.invite.id}.`,
 })
 
 export const accessSiteRevokeInvite = defineConsoleOperation<{ revoked: boolean }>()({
@@ -75,8 +77,10 @@ export const accessSiteRevokeInvite = defineConsoleOperation<{ revoked: boolean 
   kind: "destructive",
   description: "Revoke a guest invite of a site that nobody opened yet. The link stops working. Ask the user first.",
   input: v.object({ team: teamInput, id: appId, invite: itemId("invite"), confirm: v.optional(confirmInput) }),
-  mcp: { name: "revoke_site_invite", title: "Revoke a site invite", idempotent: true },
-  cli: { namespace: "access", command: "site-revoke-invite", positional: ["id", "invite"] },
+  mcp: { tool: "revoke_site_invite", title: "Revoke a site invite" },
+  idempotent: true,
+  cli: { positional: ["id", "invite"] },
+  report: output => output.revoked ? "Revoked the site invite." : "The site invite was already revoked.",
 })
 
 export const accessSiteRevokeSession = defineConsoleOperation<{ revoked: boolean, removedUser?: boolean }>()({
@@ -84,8 +88,10 @@ export const accessSiteRevokeSession = defineConsoleOperation<{ revoked: boolean
   kind: "destructive",
   description: "Stop the Console from renewing this browser's Site access. The browser keeps access until its app cookie expires, up to 12 hours. Ask the user first.",
   input: v.object({ team: teamInput, id: appId, session: itemId("session"), confirm: v.optional(confirmInput) }),
-  mcp: { name: "revoke_site_session", title: "Revoke a site session", idempotent: true },
-  cli: { namespace: "access", command: "site-revoke-session", positional: ["id", "session"] },
+  mcp: { tool: "revoke_site_session", title: "Revoke a site session" },
+  idempotent: true,
+  cli: { positional: ["id", "session"] },
+  report: output => output.revoked ? "Revoked the site session." : "The site session was already revoked.",
 })
 
 export const accessSitePhoneLink = defineConsoleOperation<ConsoleAccessLink>()({
@@ -93,9 +99,9 @@ export const accessSitePhoneLink = defineConsoleOperation<ConsoleAccessLink>()({
   kind: "write",
   description: "Make a short-lived, single-use link that signs you in to the site of an app on another device, such as a phone. Open the link, or show it as a QR code, on that device within ten minutes.",
   input: v.object({ team: teamInput, id: appId, path: v.optional(v.pipe(v.string(), v.description("The page to open, such as /runs/42. Defaults to /."))) }),
-  mcp: false,
-  reason: "The link signs in as you. Keep it out of the model's context and logs. Create it in the Console or with `vitehub access site-phone-link`.",
-  cli: { namespace: "access", command: "site-phone-link", positional: ["id"] },
+  exclude: { mcp: "The link signs in as you. Keep it out of the model's context and logs. Create it in the Console or with `vitehub access site-phone-link`." },
+  cli: { positional: ["id"] },
+  report: () => "Made a sign-in link for a phone.",
 })
 
 export const accessCommentsList = defineConsoleOperation<ConsoleAccessList>()({
@@ -103,8 +109,9 @@ export const accessCommentsList = defineConsoleOperation<ConsoleAccessList>()({
   kind: "read",
   description: "List who can comment on an app or a site: the browsers with a comments pass (sessions), the guest invites that nobody opened yet, and the roles (grants) that an invite can give.",
   input: v.object({ team: teamInput, id: appId }),
-  mcp: { name: "list_comments_access", title: "List comments access", idempotent: true },
-  cli: { namespace: "access", command: "comments-list", positional: ["id"] },
+  mcp: { tool: "list_comments_access", title: "List comments access" },
+  idempotent: true,
+  cli: { positional: ["id"] },
 })
 
 export const accessCommentsInvite = defineConsoleOperation<ConsoleAccessLink & { invite: ConsoleAccessInvite }>()({
@@ -112,8 +119,9 @@ export const accessCommentsInvite = defineConsoleOperation<ConsoleAccessLink & {
   kind: "write",
   description: "Invite a guest to comment on an app or a site with the roles that you give. The answer has the invite link, which the guest opens once. Only owners and admins of the team invite.",
   input: v.object(guestInput),
-  mcp: { name: "invite_comments_guest", title: "Invite a comments guest" },
-  cli: { namespace: "access", command: "comments-invite", positional: ["id", "name"] },
+  mcp: { tool: "invite_comments_guest", title: "Invite a comments guest" },
+  cli: { positional: ["id", "name"] },
+  report: output => `Made the comments invite ${output.invite.id}.`,
 })
 
 export const accessCommentsRevokeInvite = defineConsoleOperation<{ revoked: boolean }>()({
@@ -121,8 +129,10 @@ export const accessCommentsRevokeInvite = defineConsoleOperation<{ revoked: bool
   kind: "destructive",
   description: "Revoke a comments guest invite that nobody opened yet. The link stops working. Only owners and admins of the team revoke. Ask the user first.",
   input: v.object({ team: teamInput, id: appId, invite: itemId("invite"), confirm: v.optional(confirmInput) }),
-  mcp: { name: "revoke_comments_invite", title: "Revoke a comments invite", idempotent: true },
-  cli: { namespace: "access", command: "comments-revoke-invite", positional: ["id", "invite"] },
+  mcp: { tool: "revoke_comments_invite", title: "Revoke a comments invite" },
+  idempotent: true,
+  cli: { positional: ["id", "invite"] },
+  report: output => output.revoked ? "Revoked the comments invite." : "The comments invite was already revoked.",
 })
 
 export const accessCommentsRevokeAccess = defineConsoleOperation<{ revoked: boolean }>()({
@@ -130,8 +140,10 @@ export const accessCommentsRevokeAccess = defineConsoleOperation<{ revoked: bool
   kind: "destructive",
   description: "Revoke the comments pass of a browser. That browser can no longer comment. Only owners and admins of the team revoke. Ask the user first.",
   input: v.object({ team: teamInput, id: appId, session: itemId("session"), confirm: v.optional(confirmInput) }),
-  mcp: { name: "revoke_comments_access", title: "Revoke comments access", idempotent: true },
-  cli: { namespace: "access", command: "comments-revoke-access", positional: ["id", "session"] },
+  mcp: { tool: "revoke_comments_access", title: "Revoke comments access" },
+  idempotent: true,
+  cli: { positional: ["id", "session"] },
+  report: output => output.revoked ? "Revoked the comments access." : "The comments access was already revoked.",
 })
 
 export const accessOperations = [
