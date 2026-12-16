@@ -98,11 +98,13 @@ async function render(): Promise<void> {
   const key = ++frameCount;
   const name = frameName(key);
   clearTimeout(loadTimer);
-  loadTimer = setTimeout(() => {
-    if (run !== generation) return;
-    loading.value = false;
-    failure.value = "The page did not load in the preview. The site may not allow this Console to show it. Open it in a new tab instead.";
-  }, loadTimeout);
+  if (props.url.origin !== window.location.origin) {
+    loadTimer = setTimeout(() => {
+      if (run !== generation) return;
+      loading.value = false;
+      failure.value = "The page did not load in the preview. The site may not allow this Console to show it. Open it in a new tab instead.";
+    }, loadTimeout);
+  }
   frames.value = [...frames.value.filter(frame => frame.key === shown.value), form ? { key, name } : { key, name, src: consolePreviewPublishedUrl(props.url) }];
   if (!form) return;
   await nextTick();
