@@ -51,7 +51,7 @@ function defineDaemonOperation<Input, Output>(definition: Omit<OperationInit<Inp
 }
 
 const list = defineDaemonOperation<Record<string, never>, DaemonListResult>({
-  cli: { command: ["daemons", "list"], format: formatList },
+  cli: { format: formatList },
   description: "List the Daemons with their status, holder, last heartbeat, restarts, and last error.",
   input: v.object({}),
   kind: "read",
@@ -61,7 +61,7 @@ const list = defineDaemonOperation<Record<string, never>, DaemonListResult>({
 })
 
 const get = defineDaemonOperation<{ name: string }, DaemonInfo>({
-  cli: { command: ["daemons", "get"], format: formatDaemon, positional: ["name"] },
+  cli: { format: formatDaemon, positional: ["name"] },
   description: "Show one Daemon with its stored state. `status` is `running`, `restarting`, or `stopped`. `server.role` tells if the server that answered holds it (`holder`), waits to take over (`standby`), or has `DAEMONS=false` or a `disabled()` reason (`off`). `disabled` tells why this server keeps the Daemon off.",
   input: v.object({ name }),
   kind: "read",
@@ -71,7 +71,7 @@ const get = defineDaemonOperation<{ name: string }, DaemonInfo>({
 })
 
 const restart = defineDaemonOperation<{ name: string }, DaemonRestartResult>({
-  cli: { command: ["daemons", "restart"], format: formatRestart, positional: ["name"] },
+  cli: { format: formatRestart, positional: ["name"] },
   description: "Stop a Daemon and start it again. Its signal aborts and its onStop callbacks run. When another server holds it, the holder restarts it at its next heartbeat.",
   input: v.object({ name }),
   kind: "write",
