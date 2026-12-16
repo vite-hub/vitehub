@@ -8,6 +8,7 @@ import { defineFixedAuth } from "./fixed-auth.ts"
 
 import type { ForwardAuthOptions, ForwardAuthRefusal, ForwardedIdentity } from "../src/forward.ts"
 import type { AuthDefinition, AuthEvent, AuthEventStore } from "../src/index.ts"
+import { openSignUpRow } from "./open-sign-ups.ts"
 
 const origin = "http://localhost:3000"
 const secret = "vitehub-forward-auth-test-secret-8e3f1a6c2d"
@@ -20,7 +21,7 @@ const grace: ForwardedIdentity = { providerId: "github", accountId: "2", email: 
 const tokens: Record<string, ForwardedIdentity> = { gho_ada: ada, gho_grace: grace }
 
 function createForwardAuth(verify: ForwardAuthOptions["verify"] = ({ value }) => tokens[value] ?? null, options: Record<string, unknown> = {}, onRefused?: ForwardAuthOptions["onRefused"]) {
-  const db: Record<string, MemoryRow[]> = { account: [], session: [], user: [], verification: [] }
+  const db: Record<string, MemoryRow[]> = { account: [], session: [], user: [], verification: [openSignUpRow()] }
   const events: AuthEvent[] = []
   const store: AuthEventStore = {
     append: async (event) => { events.push(event) },

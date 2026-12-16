@@ -66,6 +66,19 @@ export async function runAuthConsoleAction(ctx: ConsoleOperationContext, mutatio
   return await response.json();
 }
 
+/** `auth.set-sign-up-mode`: choose who may sign up. It runs as the app user of the Console person, like the other Auth changes. */
+export async function runAuthConsoleSignUpMode(context: AuthOperationContext, mode: "invite" | "open"): Promise<{ mode: "invite" | "open" }> {
+  const { access } = context;
+  if (access.via === "cli")
+    throw consoleRequestError(403, "Auth changes run as an app user, and a CLI call names no person. Run them from the ViteHub Console, where you act as your app account.", "CONSOLE_ACCESS_DENIED");
+  if (access.via === "console" && readConsoleAccessUser(access)?.emailVerified !== true)
+    throw consoleRequestError(403, "Verify your Console email before changing who may sign up.", "CONSOLE_ACCESS_DENIED");
+  const { api, request } = await operationAuthConsole(context);
+  const [error, data] = await api.setSignUpMode(mode, request);
+  if (error) throw authConsoleFailure(error);
+  return data;
+}
+
 /**
  * `auth.impersonate` and `auth.stop-impersonating`: check the call and answer the app path to open, `/`. The Console
  * calls them as the member before it signs an `impersonate` Site access token, and the app's `/_vitehub/site` starts or

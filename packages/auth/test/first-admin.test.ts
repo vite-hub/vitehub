@@ -5,6 +5,7 @@ import { defineAuth } from "../src/index.ts"
 import { adminClaimHash, createAdminClaimCode } from "../src/admin-claim-code.ts"
 import { createAuthConsole } from "../src/console-runtime.ts"
 import { createAuthForRequest, createBetterAuthOptions, resetAuth } from "../src/internal/server.ts"
+import { openSignUps } from "./open-sign-ups.ts"
 
 const origin = "https://app.example.com"
 
@@ -16,6 +17,7 @@ afterEach(() => {
 type Auth = ReturnType<typeof createAuthForRequest>
 
 async function signUp(auth: Auth, email: string): Promise<string> {
+  await openSignUps(auth)
   const response = await auth.handler(new Request(`${origin}/api/auth/sign-up/email`, {
     body: JSON.stringify({ email, name: email, password: "correct-horse-battery" }),
     headers: { "content-type": "application/json", origin },

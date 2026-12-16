@@ -379,7 +379,8 @@ export const commentActions = {
     await allow(who, "read", { subject: input.subject })
     await allow(who, "write", { subject: input.subject })
     await limitGuest(who)
-    return createThread(who.runtime, { ...input, author: author(who), ...(who.actor ? { actor: who.actor } : {}) }, { ...writeOptions(who), canRead })
+    const created = await createThread(who.runtime, { ...input, author: author(who), ...(who.actor ? { actor: who.actor } : {}) }, { ...writeOptions(who), canRead })
+    return who.runtime.definition.onComment ? load(who, created.id) : created
   },
 
   async reply(input: CommentReplyInput, who: CommentsCaller, options: { allowResolved?: boolean } = {}): Promise<{ thread: CommentThread, message: CommentMessage }> {
@@ -389,7 +390,7 @@ export const commentActions = {
     if (earlier) return retriedReply(found, earlier, author(who))
     await allow(who, "write", { thread: found })
     await limitGuest(who)
-    return replyToThread(who.runtime, found, {
+    const saved = await replyToThread(who.runtime, found, {
       body: input.body,
       author: author(who),
       ...(input.mentions ? { mentions: input.mentions } : {}),
@@ -397,6 +398,7 @@ export const commentActions = {
       ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
       ...(who.actor ? { actor: who.actor } : {}),
     }, { allowResolved: options.allowResolved === true, ...writeOptions(who) })
+    return who.runtime.definition.onComment ? { message: saved.message, thread: await load(who, found.id) } : saved
   },
 
   async edit(input: CommentEditInput, who: CommentsCaller): Promise<CommentThread> {

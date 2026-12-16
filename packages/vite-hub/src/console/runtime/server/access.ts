@@ -89,9 +89,11 @@ export type ConsoleGuardedHandler<TEvent, TResult> = (event: TEvent, access: Con
 /** The route that `withConsoleAccess()` returns for a handler. Route files use it to type their default export. */
 export type ConsoleAccessRoute<THandler extends (event: never, access: ConsoleAccess) => unknown> = (event: Parameters<THandler>[0]) => Promise<Awaited<ReturnType<THandler>> | Response>
 
+type LocalConsoleUser = { id: string, name: string }
+
 const consoleAccessGrant = defineGrant("vitehub.console.access", (mode: ConsoleAccessMode) => mode)
 const checkedRequests = new WeakMap<Request, ConsoleAccess>()
-const localDevelopers = new WeakMap<ConsoleAccess, ConsoleUser>()
+const localDevelopers = new WeakMap<ConsoleAccess, LocalConsoleUser>()
 const routeScopes = new WeakMap<object, ConsoleRouteScope>()
 
 function rejection(status: number, code: ConsoleDiagnosticCode, message?: string): Response {
@@ -192,15 +194,26 @@ async function checkConsoleAccess(event: ConsoleRequestEvent, contentRoom = fals
   }
   const access = consoleAccessGrant.issue(mode, { mode, sections, ...(grants ? { grants } : {}), ...(user ? { user } : {}), ...(via ? { via } : {}), ...(team ? { team } : {}), ...(surface ? { surface } : {}), ...(confirmed ? { confirmed } : {}), ...(readOnly ? { readOnly } : {}), ...(signature ? { signature } : {}) })
   if ((mode === "local" || mode === "open") && isConsoleDevelopmentRuntime()) {
-    // SAFETY: The loopback check above verified this developer request. In-process Agent grants skip this path.
-    user = { id: "local", name: "You" } as ConsoleUser
-    localDevelopers.set(access, user)
+    const developer = { id: "local", name: "You" }
+    localDevelopers.set(access, developer)
+    user = developer
   }
   if (user && consoleAccessAllows(access, "content")) {
     const edit = !readOnly && consoleAccessWrites(access, "content:edit")
     bindConsoleContentAccess(user, !edit ? "read" : consoleAccessWrites(access, "content") ? "write" : "edit")
   }
   return access
+}
+
+/** Identify the local developer only when they can write to every requested Console section. */
+export async function localConsoleUser(event: ConsoleRequestEvent, section: ConsoleSectionId, ...others: ConsoleSectionId[]): Promise<LocalConsoleUser | null> {
+  if (!installedConsoleAccessPolicy()) await import("#vitehub/console/app")
+  const policy = installedConsoleAccessPolicy()
+  if (!policy || !isConsoleDevelopmentBuild() || requestAccessMode(policy, event) === "token") return null
+  const access = await checkConsoleAccess(event)
+  if (isRuntimeResponse(access) || ![section, ...others].every(name => consoleAccessWrites(access, name))) return null
+  const user = localDevelopers.get(access)
+  return user ? { ...user } : null
 }
 
 /** The page tool roles of a checked access, from `grants` of `console.authorize`, or `undefined` for every role. */
