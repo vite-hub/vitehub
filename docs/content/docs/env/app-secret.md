@@ -51,6 +51,7 @@ VITEHUB_SECRET=... pnpm vitehub secret derive my-app:session
 | --- | --- | --- |
 | `vitehub:seal:<purpose>` | The key of each [`seal()`](/docs/env/seal) purpose | Hand-written AES-GCM keys |
 | `vitehub:auth` | [Auth](/docs/auth/configure#secret) session signing when the app sets no Better Auth secret | `BETTER_AUTH_SECRET`, which still wins when it is set, as do `secret` and `secrets` in the Auth Definition |
+| `vitehub:mcp:request-state` | The state of an [MCP tool call that asks the person](/docs/mcp/server-api#ask-the-person-for-values), so any instance can continue it | Nothing |
 
 ## Development
 

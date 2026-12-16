@@ -1,13 +1,14 @@
 import { internalErrorDiagnostics } from "../error-diagnostics.ts"
+import { isStatelessMcpRequest, mcpStatelessVersion, startQuestionRun, statelessCapabilities, statelessError, statelessRequestProblem, statelessResult, statelessServerMeta } from "./mcp-stateless.ts"
 import { applicationRequestOrigin } from "./request-origin.ts"
 
 import type { ViteHubMcpToolResult } from "./mcp-tools.ts"
 
 /**
- * MCP revisions that this server answers, newest first. It speaks Streamable HTTP with JSON answers, and with an SSE
- * answer only for a tool call that elicits.
+ * MCP revisions that start with `initialize`, newest first. The server speaks Streamable HTTP with JSON answers, and with
+ * an SSE answer only for a tool call that elicits. `mcpStatelessVersion` has no `initialize` and no SSE answer.
  */
-export const mcpProtocolVersions: readonly string[] = ["2025-11-25", "2025-06-18"]
+export const mcpProtocolVersions: readonly string[] = ["2025-11-25", "2025-06-18", "2025-03-26"]
 
 /** One block of a tool result, such as `{ type: "text", text }`. */
 export type McpContentBlock = { type: "text", text: string } | { type: string, [key: string]: unknown }
@@ -65,8 +66,17 @@ export type McpElicitationResult
 
 /** What a tool handler can do during one `tools/call`, besides returning the result. */
 export interface McpToolCallContext {
-  /** The client declared the `elicitation` capability for form mode in `initialize`. */
+  /** The client declared the `elicitation` capability for form mode, in `initialize` or in the `_meta` of the request. */
   canElicit: boolean
+  /**
+   * The call uses MCP `2026-07-28`. There, `elicit()` without an answer throws `INTERNAL_MCP_INPUT_REQUIRED`, which ends
+   * the call. The client calls the tool again with the answer, and the handler runs again from the start.
+   */
+  stateless: boolean
+  /** Any server instance can continue this call after the client answers, not only the instance that asked. */
+  anyInstance: boolean
+  /** A question ended this call, so the client does not get the result of the handler. */
+  inputRequired(): boolean
   /** The `_meta` of the `tools/call` request, when it is an object. It is data of the client: do not trust it. */
   meta?: McpMeta
   /**
@@ -200,6 +210,7 @@ export interface McpResource {
 
 const mcpMethodRpcCodes: Readonly<Record<string, number>> = {
   INTERNAL_MCP_ARGUMENTS_INVALID: -32602,
+  INTERNAL_MCP_ELICITATION_MISSING: -32021,
   INTERNAL_MCP_METHOD_FAILED: -32603,
   INTERNAL_MCP_RESOURCE_NOT_FOUND: -32002,
 }
@@ -207,6 +218,11 @@ const mcpMethodRpcCodes: Readonly<Record<string, number>> = {
 /** `INTERNAL_MCP_ARGUMENTS_INVALID`: a prompt or resource got arguments it does not accept. Answers `-32602`. */
 export function mcpArgumentsInvalid(detail: string, cause?: unknown): Error {
   return internalErrorDiagnostics.INTERNAL_MCP_ARGUMENTS_INVALID(cause === undefined ? { detail } : { cause, detail })
+}
+
+/** `INTERNAL_MCP_ELICITATION_MISSING`: the client did not declare form elicitation, which the call needs. Answers `-32021`. */
+export function mcpElicitationMissing(detail: string): Error {
+  return Object.assign(internalErrorDiagnostics.INTERNAL_MCP_ELICITATION_MISSING({ detail }), { data: { requiredCapabilities: { elicitation: { form: {} } } } })
 }
 
 /** `INTERNAL_MCP_METHOD_FAILED`: a prompt or resource handler threw. Answers `-32603`. */
@@ -441,7 +457,7 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
 
 type McpOutcome = { result: object } | { error: { code: number, message: string } }
 
-function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, params: Readonly<Record<string, unknown>>, observe: McpServer["observe"]) {
+function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, params: Readonly<Record<string, unknown>>, observe: McpServer["observe"], stateless: boolean) {
   const started = performance.now()
   async function seen(outcome: McpOutcome): Promise<void> {
     if (!observe) return
@@ -454,7 +470,8 @@ function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, 
       console.error(`[vitehub] MCP request observer failed for ${method}:`, error)
     }
   }
-  async function result(value: McpJsonRpcResult): Promise<Response> {
+  async function result(answer: McpJsonRpcResult): Promise<Response> {
+    const value = stateless ? statelessResult(method, answer) : answer
     let response: Response
     try {
       response = await reply(id, value, acceptEncoding)
@@ -465,7 +482,8 @@ function answerer(id: JsonRpcId, acceptEncoding: string | null, method: string, 
     await seen({ result: value })
     return response
   }
-  async function error(code: number, message: string, status = 200, data?: unknown): Promise<Response> {
+  async function error(rpcCode: number, message: string, httpStatus = 200, data?: unknown): Promise<Response> {
+    const { code, status } = stateless ? statelessError(rpcCode, httpStatus) : { code: rpcCode, status: httpStatus }
     const response = rpcError(id, code, message, status, data)
     await seen({ error: { code, message } })
     return response
@@ -524,8 +542,8 @@ async function verifyElicitationSession(binding: string, session: string): Promi
   return crypto.subtle.verify("HMAC", await sessionKey, bytes, sessionData(binding, nonce))
 }
 
-function declaresFormElicitation(params: Record<string, unknown>): boolean {
-  const elicitation = record(record(params.capabilities)?.elicitation)
+function declaresFormElicitation(capabilities: unknown): boolean {
+  const elicitation = record(record(capabilities)?.elicitation)
   return elicitation !== undefined && (Object.keys(elicitation).length === 0 || "form" in elicitation)
 }
 
@@ -571,10 +589,34 @@ function answerElicitation(request: Request, server: McpServer, id: JsonRpcId, m
   return new Response(null, { headers, status: 202 })
 }
 
+async function callStatelessTool(request: Request, server: McpServer, tool: McpTool, input: Record<string, unknown>, params: Record<string, unknown>): Promise<McpJsonRpcResult> {
+  const run = await startQuestionRun(request, JSON.stringify([sessionBinding(request, server), tool.name, input]), params)
+  const meta = record(params._meta)
+  let result: McpToolResult | undefined
+  try {
+    result = await tool.handler(input, {
+      canElicit: declaresFormElicitation(statelessCapabilities(params)),
+      stateless: true,
+      anyInstance: run.anyInstance,
+      inputRequired: run.pending,
+      ...(meta ? { meta } : {}),
+      async elicit(form) {
+        const answer = readElicitationAnswer({ result: run.ask(form) })
+        if (answer instanceof Error) throw answer
+        return answer
+      },
+    })
+  }
+  catch (error) {
+    if (!run.pending()) throw error
+  }
+  return result && !run.pending() ? result : { ...await run.result() }
+}
+
 async function callTool(request: Request, server: McpServer, tool: McpTool, input: Record<string, unknown>, id: JsonRpcId, out: McpAnswerer, meta: McpMeta | undefined): Promise<Response> {
   const session = request.headers.get("mcp-session-id")
   if (!session?.startsWith(elicitationSession) || id === null) {
-    return await out.result(await tool.handler(input, { canElicit: false, elicit: async () => ({ action: "cancel" }), ...(meta ? { meta } : {}) }))
+    return await out.result(await tool.handler(input, { canElicit: false, stateless: false, anyInstance: false, inputRequired: () => false, elicit: async () => ({ action: "cancel" }), ...(meta ? { meta } : {}) }))
   }
   const binding = sessionBinding(request, server)
   const key = toolCallKey(binding, session, id)
@@ -620,6 +662,9 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
     const canElicit = await verifyElicitationSession(binding, session)
     return await tool.handler(input, {
       canElicit,
+      stateless: false,
+      anyInstance: false,
+      inputRequired: () => false,
       ...(meta ? { meta } : {}),
       async elicit(params) {
         if (finished || !canElicit) return { action: "cancel" }
@@ -669,10 +714,11 @@ async function callTool(request: Request, server: McpServer, tool: McpTool, inpu
 }
 
 /**
- * Answer one MCP request: JSON-RPC parsing, revision negotiation, `initialize`, `ping`, the `tools/*` methods, and the
- * `prompts/*` and `resources/*` methods when the server has prompts or resources.
+ * Answer one MCP request: JSON-RPC parsing, revision negotiation, `server/discover`, `initialize`, `ping`, the `tools/*`
+ * methods, and the `prompts/*` and `resources/*` methods when the server has prompts or resources.
  * It holds no session state. Every POST carries one message and gets one JSON answer, except a `tools/call` whose
- * handler elicits, which gets an SSE stream. The client answers `elicitation/create` with its own POST.
+ * handler elicits on a revision with `initialize`. That call gets an SSE stream, and the client answers
+ * `elicitation/create` with its own POST. On `2026-07-28` the call ends instead, and the client repeats it with the answer.
  */
 export async function serveMcp(request: Request, server: McpServer): Promise<Response> {
   if (request.method !== "POST") {
@@ -703,9 +749,15 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
   const method = message.method
   if (typeof method !== "string" || !method) return rpcError(id, -32600, "A request needs a method, such as tools/list.", 400)
   const params = record(message.params) ?? {}
-  const out = answerer(id, request.headers.get("accept-encoding"), method, params, id === null ? undefined : server.observe)
+  const stateless = isStatelessMcpRequest(request, method, params, mcpProtocolVersions)
+  const out = answerer(id, request.headers.get("accept-encoding"), method, params, id === null ? undefined : server.observe, stateless)
   const version = request.headers.get("mcp-protocol-version")
-  if (method !== "initialize" && version !== null && !mcpProtocolVersions.includes(version)) {
+  if (stateless && id === null) return new Response(null, { headers, status: 202 })
+  if (stateless) {
+    const problem = statelessRequestProblem(request, method, params, [mcpStatelessVersion, ...mcpProtocolVersions])
+    if (problem) return await out.error(problem.code, problem.message, 400, problem.data)
+  }
+  else if (method !== "initialize" && version !== null && !mcpProtocolVersions.includes(version)) {
     return await out.error(-32600, `Unsupported MCP-Protocol-Version ${JSON.stringify(version)}. This server speaks ${mcpProtocolVersions.join(", ")}.`, 400)
   }
   if (!("id" in message)) {
@@ -793,20 +845,31 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
     })
   }
 
+  const capabilities = {
+    tools: { listChanged: false },
+    ...(prompts.length ? { prompts: { listChanged: false } } : {}),
+    ...(resources.length ? { resources: { subscribe: false, listChanged: false } } : {}),
+  }
+  if (stateless && method === "server/discover") {
+    return await out.result({
+      supportedVersions: [mcpStatelessVersion, ...mcpProtocolVersions],
+      capabilities,
+      instructions: server.instructions,
+      _meta: statelessServerMeta(server.serverInfo),
+    })
+  }
+  if (stateless && method === "ping") return out.error(-32601, `${server.serverInfo.title} has no method ping in MCP ${mcpStatelessVersion}.`)
+
   switch (method) {
     case "initialize": {
       const requested = params.protocolVersion
       const response = await out.result({
         protocolVersion: typeof requested === "string" && mcpProtocolVersions.includes(requested) ? requested : mcpProtocolVersions[0],
-        capabilities: {
-          tools: { listChanged: false },
-          ...(prompts.length ? { prompts: { listChanged: false } } : {}),
-          ...(resources.length ? { resources: { subscribe: false, listChanged: false } } : {}),
-        },
+        capabilities,
         serverInfo: server.serverInfo,
         instructions: server.instructions,
       })
-      if (declaresFormElicitation(params)) response.headers.set("mcp-session-id", await issueElicitationSession(sessionBinding(request, server)))
+      if (declaresFormElicitation(params.capabilities)) response.headers.set("mcp-session-id", await issueElicitationSession(sessionBinding(request, server)))
       return response
     }
     case "ping":
@@ -836,7 +899,8 @@ export async function serveMcp(request: Request, server: McpServer): Promise<Res
       const input = params.arguments === undefined ? {} : record(params.arguments)
       if (!input) return out.error(-32602, `Invalid arguments for ${tool.name}: expected an object.`)
       const invalid = await tool.validate?.(input)
-      if (invalid) return version === "2025-11-25" ? await out.result({ content: [{ type: "text", text: invalid }], isError: true }) : out.error(-32602, invalid)
+      if (invalid) return stateless || version === "2025-11-25" ? await out.result({ content: [{ type: "text", text: invalid }], isError: true }) : out.error(-32602, invalid)
+      if (stateless) return await out.run(() => callStatelessTool(request, server, tool, input, params))
       return await callTool(request, server, tool, input, id, out, record(params._meta))
     }
     default:
