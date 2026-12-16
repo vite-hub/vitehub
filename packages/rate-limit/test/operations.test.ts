@@ -1,7 +1,7 @@
 import { mockEvent } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 
 import { runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 
@@ -16,7 +16,7 @@ const cloudflareReason = "The Cloudflare Rate Limiting binding of the cloudflare
 const registry = createOperationRegistry([{ operations: rateLimitOperations }])
 
 function call(name: string, input: unknown, sections: "all" | readonly string[] = "all") {
-  return runOperation(registry, name, input, { access: { mode: "app", sections }, surface: "console", user: null })
+  return registry.call(name, input, { app: { access: { mode: "app", sections }, user: null }, caller: "http" }).then(operationResultOf)
 }
 
 afterEach(() => {
@@ -107,17 +107,17 @@ describe("rate-limit operations", () => {
     { key: "a" },
     { name: "login" },
   ])("rejects the input %j", async input => {
-    expect(await call("rate-limit.peek", input)).toMatchObject({ code: "INTERNAL_R0022", ok: false, status: 400 })
+    expect(await call("rate-limit.peek", input)).toMatchObject({ code: "WHOCALLS_INVALID_INPUT", ok: false, status: 400 })
   })
 
   it("answers only to a call whose access includes the rate-limits section", async () => {
     const input = { key: "192.0.2.1", name: "login" }
-    expect(await call("rate-limit.peek", input, ["kv"])).toMatchObject({ code: "INTERNAL_R0023", ok: false, status: 403 })
+    expect(await call("rate-limit.peek", input, ["kv"])).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false, status: 403 })
     expect(await call("rate-limit.reset", input, ["rate-limits"])).toMatchObject({ ok: true })
   })
 
   it("marks peek as a read and reset as destructive, in the rate-limit CLI namespace", () => {
-    expect(registry.list().map(operation => [operation.name, operation.kind, (operation.cli || undefined)?.namespace])).toEqual([
+    expect(registry.operations.map(operation => [operation.name, operation.kind, operation.cli?.command?.[0] ?? operation.name.split(".")[0]])).toEqual([
       ["rate-limit.peek", "read", "rate-limit"],
       ["rate-limit.reset", "destructive", "rate-limit"],
     ])
