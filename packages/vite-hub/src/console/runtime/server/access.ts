@@ -374,7 +374,7 @@ export function consoleRouteScope(route: unknown): ConsoleRouteScope | undefined
 }
 
 /** Adapt an in-process agent call by checking the installed policy for its user. HTTP callers still need a Console grant. */
-export async function consoleOperationAccess({ app, caller }: OperationRunContext): Promise<ConsoleAccess> {
+export async function consoleOperationAccess({ app, caller }: Pick<OperationRunContext, "app" | "caller">): Promise<ConsoleAccess> {
   // SAFETY: The private grant registry proves this access came from the Console check.
   if (consoleAccessGrant.isValid(app.access)) return app.access as ConsoleAccess
   const policy = installedConsoleAccessPolicy()

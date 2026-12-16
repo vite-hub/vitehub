@@ -30,8 +30,8 @@ const set = defineServedSkillsOperation({
   input: v.strictObject({ name: v.pipe(v.string(), v.minLength(1)), enabled: v.boolean() }),
   kind: "write",
   name: "served-skills.set",
-  report: skill => `${skill.name} is ${skill.enabled ? "on" : "off"}.`,
   run: async ({ name, enabled }) => (await runtime()).setServedSkill(name, enabled),
+  report: skill => `${skill.name} is ${skill.enabled ? "on" : "off"}.`,
 })
 
 /** The `served-skills.*` operations: list and set. The Console, `vitehub served-skills`, and agents run them. */

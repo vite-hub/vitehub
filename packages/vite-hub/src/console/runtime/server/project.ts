@@ -76,7 +76,7 @@ export interface ConsoleProject {
  * Describe the project for one Console access. `console.authorize` limits the sections and the operations. With
  * `navigation`, the answer also has the sections that the Console page shows.
  */
-export async function readConsoleProject(ctx: ConsoleOperationContext, options: { navigation?: boolean } = {}): Promise<ConsoleProject> {
+export async function readConsoleProject(ctx: Pick<ConsoleOperationContext, "app" | "caller">, options: { navigation?: boolean } = {}): Promise<ConsoleProject> {
   const { access } = ctx.app
   const installed = getConsoleSections()
   const sections = allowedConsoleSections(access, installed)
@@ -96,7 +96,7 @@ export async function readConsoleProject(ctx: ConsoleOperationContext, options: 
   return { protocol: 1, ...(name ? { name } : {}), vitehub: consoleState().vitehub ?? "0.0.0", ...(build ? { build } : {}), ...(comments ? { comments } : {}), sections, supportedSectionLimits, operations, ...(reference ? { reference } : {}), ...(navigation ? { navigation } : {}) }
 }
 
-async function countOpenComments(registry: ReturnType<typeof consoleOperationRegistry>, ctx: ConsoleOperationContext): Promise<{ open: number } | undefined> {
+async function countOpenComments(registry: ReturnType<typeof consoleOperationRegistry>, ctx: Pick<ConsoleOperationContext, "app" | "caller">): Promise<{ open: number } | undefined> {
   // SAFETY: A Console user from the Auth adapter has the id that the operation user needs.
   const user = ctx.app.user ?? await readConsoleOperationUser(ctx.app.access) as OperationUser | undefined ?? null
   const result = operationResultOf(await registry.call("comments.list", { limit: 500 }, { ...ctx, app: { ...ctx.app, user } }))

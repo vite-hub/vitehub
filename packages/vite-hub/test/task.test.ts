@@ -19,7 +19,12 @@ import type { OperationRunContext } from "@vite-hub/internal/operations"
 
 const scope = globalThis as Record<symbol, unknown>
 const registryKey = Symbol.for(taskRegistryKey)
-const context: OperationRunContext = { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" }
+const context: OperationRunContext = {
+  app: { access: { mode: "local", sections: "all" }, user: null },
+  call: async () => undefined as never,
+  caller: "cli",
+  signal: new AbortController().signal,
+}
 const roots: string[] = []
 
 afterEach(async () => {

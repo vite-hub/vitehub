@@ -17,8 +17,8 @@ const mediaAction = defineConsoleOperation({
   maxRequestBytes: consoleOperationRequestBytes["media.action"],
   readOnlyWhen: ({ action }) => consoleMediaReadActions.has(action),
   name: "media.action",
-  report: (_output, { action, section }) => `Ran the media library action ${action} of the section ${section}.`,
   run: async ({ action, body, section }, ctx) => (await loadConsoleMedia()).runConsoleMediaAction(section, action, body, ctx.app.access),
+  report: (_output, { action, section }) => `Ran the media library action ${action} of the section ${section}.`,
   section: input => input.section,
 })
 
@@ -38,8 +38,8 @@ const mediaUpload = defineConsoleOperation({
   maxRequestBytes: consoleOperationRequestBytes["media.upload"],
   mcp: { catalog: true },
   name: "media.upload",
-  report: (_output, { files, section }) => `Uploaded ${files.length} ${files.length === 1 ? "file" : "files"} to the media library of the section ${section}.`,
   run: async (input, ctx) => (await loadConsoleMedia()).uploadConsoleMedia(input, ctx.app.access),
+  report: (_output, { files, section }) => `Uploaded ${files.length} ${files.length === 1 ? "file" : "files"} to the media library of the section ${section}.`,
   section: input => input.section,
 })
 
@@ -57,8 +57,8 @@ const mediaCrop = defineConsoleOperation({
   kind: "write",
   maxRequestBytes: consoleOperationRequestBytes["media.crop"],
   name: "media.crop",
-  report: (_output, { crop, pathname }) => `Replaced the crop ${crop} of ${pathname}.`,
   run: async (input, ctx) => (await loadConsoleMedia()).replaceConsoleMediaCrop(input, ctx.app.access),
+  report: (_output, { crop, pathname }) => `Replaced the crop ${crop} of ${pathname}.`,
   section: input => input.section,
 })
 

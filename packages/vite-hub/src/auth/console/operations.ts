@@ -51,8 +51,8 @@ function authAction<Input>(
     input,
     kind,
     name: authConsoleActionOperations[action],
-    report: (_output, input) => report(input),
     run: async (value, ctx) => (await import("./auth.ts")).runAuthConsoleAction(ctx, mutation(value)),
+    report: (_output, input) => report(input),
     section: "auth",
   })
 }
@@ -87,8 +87,8 @@ export const authConsoleOperations: readonly AnyOperation[] = [
     input: v.strictObject({ userId: authId }),
     kind: "write",
     name: authConsoleImpersonationOperations.start,
-    report: (_output, { userId }) => `The app can open as the user ${userId}.`,
     run: async ({ userId }, ctx) => (await import("./auth.ts")).checkImpersonation(ctx, userId),
+    report: (_output, { userId }) => `The app can open as the user ${userId}.`,
     section: "auth",
   }),
   defineConsoleOperation({
@@ -97,8 +97,8 @@ export const authConsoleOperations: readonly AnyOperation[] = [
     input: v.strictObject({}),
     kind: "write",
     name: authConsoleImpersonationOperations.stop,
-    report: () => "The app can end the impersonation.",
     run: async (_input, ctx) => (await import("./auth.ts")).checkImpersonation(ctx),
+    report: () => "The app can end the impersonation.",
     section: "auth",
   }),
 ]

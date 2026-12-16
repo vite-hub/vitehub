@@ -23,8 +23,8 @@ const agentsInvoke = defineConsoleOperation({
   maxRequestBytes: consoleOperationRequestBytes["agents.invoke"],
   mcp: { catalog: true },
   name: "agents.invoke",
-  report: (_output, { agent }) => `Started an Invocation of the Agent ${agent}.`,
   run: async ({ agent, agentRoute, ...body }, ctx) => (await import("./agent-invocations.post.ts")).default(legacyEvent(`agents/${agent}/invocations`, "POST", { agent, body, query: { agentRoute } }, ctx)),
+  report: (_output, { agent }) => `Started an Invocation of the Agent ${agent}.`,
   section: "agents",
 })
 
@@ -56,8 +56,8 @@ const channelsReplay = defineConsoleOperation({
   kind: "write",
   name: "channels.replay",
   readOnlyWhen: input => input.describe === true,
-  report: (_output, input) => input.describe ? `Described the history query of the Channel ${input.channel}.` : `Replayed one page of the history of the Channel ${input.channel}.`,
   run: async (input, ctx) => (await import("./channel-replay.ts")).replayConsoleChannel(input, ctx),
+  report: (_output, input) => input.describe ? `Described the history query of the Channel ${input.channel}.` : `Replayed one page of the history of the Channel ${input.channel}.`,
   section: "agents",
 })
 
@@ -68,8 +68,8 @@ const invocationsCancel = defineConsoleOperation({
   kind: "write",
   mcp: { catalog: true },
   name: "invocations.cancel",
-  report: (_output, { id }) => `Asked the Invocation ${id} to stop.`,
   run: async ({ id }, ctx) => (await import("./invocation.get.ts")).default(legacyEvent("invocations", "POST", { body: { action: "cancel" }, id }, ctx)),
+  report: (_output, { id }) => `Asked the Invocation ${id} to stop.`,
   section: "agents",
 })
 
@@ -103,8 +103,8 @@ const invocationsDelete = defineConsoleOperation({
   kind: "destructive",
   mcp: { catalog: true },
   name: "invocations.delete",
-  report: (_output, { id }) => `Deleted the Invocation ${id}.`,
   run: async ({ id }, ctx) => (await import("./invocation.get.ts")).default(legacyEvent("invocations", "POST", { body: { action: "delete" }, id }, ctx)),
+  report: (_output, { id }) => `Deleted the Invocation ${id}.`,
   section: "agents",
 })
 
@@ -168,8 +168,8 @@ const skillsSelect = defineConsoleOperation({
   kind: "write",
   mcp: { catalog: true },
   name: "skills.select",
-  report: (_output, input) => `Selected the revision ${input.revision} of ${input.path} for new Workspaces of the Agent ${input.agent}.`,
   run: async input => (await import("./skills.get.ts")).selectConsoleSkill(input),
+  report: (_output, input) => `Selected the revision ${input.revision} of ${input.path} for new Workspaces of the Agent ${input.agent}.`,
   section: "skills",
 })
 

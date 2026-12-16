@@ -28,8 +28,8 @@ const run = defineTaskOperation({
   invoke: true,
   kind: "destructive",
   name: "task.run",
-  report: (_output, { name }) => `Ran the task ${name}.`,
   run: async ({ name, payload }) => (await runtime()).runNamedTask(name, payload),
+  report: (_output, { name }) => `Ran the task ${name}.`,
 })
 
 /** The `task.*` operations: list and run. The Console, `vitehub task`, and agents run them. */

@@ -22,7 +22,6 @@ import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts
 import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
 
 import type { ConsoleCaller } from "@vite-hub/internal/console-signature"
-import type { OperationCaller, OperationUser } from "@vite-hub/internal/operations"
 import type { ConsoleAuthorize, ConsoleAuthorizeContext } from "../src/console/auth-types.ts"
 
 const app = "https://app.example.com"
@@ -30,7 +29,7 @@ const ci = await consoleTestKey("CI")
 const link = await consoleTestKey("CONSOLE_3F9A12BC")
 const person: ConsoleCaller = { team: { id: "team-1", role: "owner" }, user: { email: "ada@example.com", id: "user-1", name: "Ada" }, via: "console" }
 
-const whoami = defineOperation<Record<string, never>, { caller: OperationCaller, user: OperationUser | null }>({
+const whoami = defineOperation({
   description: "Who calls.",
   input: v.object({}),
   kind: "read",
@@ -40,7 +39,7 @@ const whoami = defineOperation<Record<string, never>, { caller: OperationCaller,
   section: false,
 })
 
-const hidden = defineOperation<Record<string, never>, string>({
+const hidden = defineOperation({
   description: "Only for the Console page.",
   input: v.object({}),
   kind: "write",
@@ -50,7 +49,7 @@ const hidden = defineOperation<Record<string, never>, string>({
   section: false,
   exclude: { mcp: "Only the Console page runs it." },
 })
-const drop = defineOperation<{ dryRun?: boolean, key: string }, { dropped: string } | { wouldDrop: string }>({
+const drop = defineOperation({
   description: "Delete one key.",
   input: v.object({ dryRun: v.optional(v.boolean()), key: v.string() }),
   kind: "destructive",
@@ -61,15 +60,15 @@ const drop = defineOperation<{ dryRun?: boolean, key: string }, { dropped: strin
   run: async ({ dryRun, key }) => dryRun ? { wouldDrop: key } : { dropped: key },
   section: false,
 })
-const store = defineOperation<{ text: string }, { bytes: number }>({
+const store = defineOperation({
   description: "Store a large text.",
   input: v.object({ text: v.string() }),
   kind: "write",
   maxRequestBytes: 1024 * 1024,
   mcp: { catalog: true },
   name: "test.store",
-  report: ({ bytes }) => `Stored ${bytes} bytes.`,
   run: async ({ text }) => ({ bytes: text.length }),
+  report: ({ bytes }) => `Stored ${bytes} bytes.`,
   section: false,
 })
 

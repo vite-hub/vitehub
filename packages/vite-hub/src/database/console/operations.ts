@@ -120,11 +120,11 @@ export function eventConsoleOperations(events: () => Promise<Pick<Events, "deliv
     kind: "write",
     mcp: { catalog: true },
     name: "events.retry",
-    report: (_output, { id }) => `The delivery ${id} runs again with new attempts.`,
     run: async ({ id }) => {
       if (!await (await events()).retry(id)) throw consoleRequestError(404, "No failed event delivery has this id.")
       return { retried: true }
     },
+    report: (_output, { id }) => `The delivery ${id} runs again with new attempts.`,
     section: "databases",
   })
 
@@ -136,12 +136,12 @@ export function eventConsoleOperations(events: () => Promise<Pick<Events, "deliv
     kind: "destructive",
     mcp: { catalog: true },
     name: "events.replay",
-    report: ({ delivery }) => `Saved the delivery ${delivery}. Only its listener runs again.`,
     run: async ({ id }) => {
       const delivery = await (await events()).replay(id)
       if (!delivery) throw consoleRequestError(404, "No finished event delivery has this id.")
       return { delivery }
     },
+    report: ({ delivery }) => `Saved the delivery ${delivery}. Only its listener runs again.`,
     section: "databases",
   })
 

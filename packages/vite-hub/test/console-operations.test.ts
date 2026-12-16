@@ -188,7 +188,7 @@ describe("contributed operations over the Console RPC", () => {
       kind: "destructive", mcp: { catalog: true }, name: "fixture.normalized", readOnlyWhen: input => input.dryRun, report: () => "Normalized the fixture.", run, section: "fixture",
     })
     installConsoleOperations([{ operations: [operation] }])
-    expect(v.parse(operation.input, {})).toEqual({ dryRun: true })
+    expect(await operation.input["~standard"].validate({})).toMatchObject({ value: { dryRun: true } })
     dryRun = false
     const signer = await signedConsoleAccess()
     const authorize = vi.fn(() => true)
@@ -225,7 +225,7 @@ describe("contributed operations over the Console RPC", () => {
       kind: "destructive", mcp: { catalog: true }, name: "fixture.normalized", readOnlyWhen: input => input.dryRun, report: () => "Normalized the fixture.", run, section: "fixture",
     })
     installConsoleOperations([{ operations: [operation] }])
-    expect(v.parse(operation.input, {})).toEqual({ dryRun: true })
+    expect(await operation.input["~standard"].validate({})).toMatchObject({ value: { dryRun: true } })
     dryRun = false
     const denied = await call(operation.name, {}, { "x-vitehub-surface": "cli", "x-vitehub-confirmation": "required" })
     await expect(operationRpcResponseResult(denied)).resolves.toMatchObject({ ok: false, status: 409, code: "INTERNAL_R0026", fix: expect.stringContaining("--yes") })

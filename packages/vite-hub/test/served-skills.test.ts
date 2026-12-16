@@ -23,7 +23,12 @@ import type { SkillSettingsStore } from "../src/skills.ts"
 
 const scope = globalThis as Record<symbol, unknown>
 const registryKey = Symbol.for(servedSkillsRegistryKey)
-const context: OperationRunContext = { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" }
+const context: OperationRunContext = {
+  app: { access: { mode: "local", sections: "all" }, user: null },
+  call: async () => undefined as never,
+  caller: "cli",
+  signal: new AbortController().signal,
+}
 const roots: string[] = []
 
 const release = defineSkill({ "SKILL.md": "---\nname: release\ndescription: Ship a release.\n---\n", "references/checklist.md": "# Checklist\n" })
