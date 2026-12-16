@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 import { hostedConsoleUrl } from "../src/index.ts"
-import { configuredConsoleOrigin, consoleEmbedMessage, hostedConsoleEditorUrl, normalizeConsolePath, normalizeConsoleProjectUrl, readConsoleEmbedMessage } from "../src/internal/console.ts"
+import { configuredConsoleOrigin, consoleEmbedMessage, hostedConsoleEditorUrl, isConsoleEditorEmbedPath, normalizeConsolePath, normalizeConsoleProjectUrl, readConsoleEmbedMessage } from "../src/internal/console.ts"
 
 describe("hosted Console links", () => {
   it("builds an /open URL with the project and the Console path", () => {
@@ -110,6 +110,15 @@ describe("Console editor embed", () => {
     const url = new URL(hostedConsoleEditorUrl("https://app.example.com/portal", "/content/posts/hello", "https://console.example.com"))
     expect(url.origin).toBe("https://console.example.com")
     expect(Object.fromEntries(url.searchParams)).toEqual({ project: "https://app.example.com/portal", path: "/content/posts/hello", embed: "editor" })
+  })
+
+  it.each(["/content/posts/hello", "/content/settings", "/content/docs/guide/intro", "/content/posts/h%C3%A9llo"])("allows the document editor path %s", (path) => {
+    expect(isConsoleEditorEmbedPath(path)).toBe(true)
+  })
+
+  it.each(["/", "/env", "/content", "/content/", "/content/-/settings", "/content/../env", "/content/%2e%2e/env", "/content/posts/./hello", "/content/posts/hello?tab=history", "/content/posts/hello#top", "/_vitehub/content/posts/hello", "//content/posts", "/content//hello", "/content/posts/héllo"])("refuses the path %s", (path) => {
+    expect(isConsoleEditorEmbedPath(path)).toBe(false)
+    expect(() => hostedConsoleEditorUrl("https://app.example.com", path, "https://console.example.com")).toThrow()
   })
 
   it("reads a message only from the Console origin", () => {

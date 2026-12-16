@@ -72,11 +72,24 @@ export function hostedConsoleUrl(projectUrl: string, path: string, consoleOrigin
 /** The query of a Console link that shows one document editor alone, for a frame on a page of the app: `embed=editor`. */
 export const consoleEditorEmbedQuery = { name: "embed", value: "editor" } as const
 
+const editorEmbedPath = /^\/content\/(?!-(?:\/|$))[^/?#\\]+(?:\/[^/?#\\]+)*$/
+
+/**
+ * Whether `path` is a Console path that the editor embed may show: the editor of one Content document, such as
+ * `/content/posts/hello`, or of a singleton, such as `/content/settings`. The path has no query, no hash, no dot segment,
+ * and no section page (`/content/-/<page>`). A frame of the embed cannot show another Console page.
+ */
+export function isConsoleEditorEmbedPath(path: string): boolean {
+  return editorEmbedPath.test(path) && new URL(path, pathBase).pathname === path
+}
+
 /**
  * The link of `hostedConsoleUrl()` with the editor embed query. Only a Console that allows the framing site answers it
- * with a page that a frame may show.
+ * with a page that a frame may show. Throws `RUNTIME_CONSOLE_PATH_INVALID` when `path` is not a document editor path
+ * (`isConsoleEditorEmbedPath()`).
  */
 export function hostedConsoleEditorUrl(projectUrl: string, path: string, consoleOrigin?: string): string {
+  if (!isConsoleEditorEmbedPath(path)) throw runtimeErrorDiagnostics.RUNTIME_CONSOLE_PATH_INVALID({ value: path })
   const url = new URL(hostedConsoleUrl(projectUrl, path, consoleOrigin))
   url.searchParams.set(consoleEditorEmbedQuery.name, consoleEditorEmbedQuery.value)
   return url.href

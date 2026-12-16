@@ -35,6 +35,18 @@ describe("the editor embed framing rule", () => {
     ["the link without the embed query", "project=https%3A%2F%2Fapp.example.com%2Fportal&path=%2Fcontent%2Fa", "/open"],
     ["another embed value", "project=https%3A%2F%2Fapp.example.com%2Fportal&embed=full", "/open"],
     ["another Console page", embed, "/content/posts/hello"],
+    ["a path to another section", "project=https%3A%2F%2Fapp.example.com%2Fportal&path=%2Fenv&embed=editor", "/open"],
+    ["the project overview", "project=https%3A%2F%2Fapp.example.com%2Fportal&path=%2F&embed=editor", "/open"],
+    ["no path", "project=https%3A%2F%2Fapp.example.com%2Fportal&embed=editor", "/open"],
+    ["the document list", "project=https%3A%2F%2Fapp.example.com%2Fportal&path=%2Fcontent&embed=editor", "/open"],
+    ["a section page", "project=https%3A%2F%2Fapp.example.com%2Fportal&path=%2Fcontent%2F-%2Fsettings&embed=editor", "/open"],
+    ["a dot segment out of the documents", "project=https%3A%2F%2Fapp.example.com%2Fportal&path=%2Fcontent%2F..%2Fenv&embed=editor", "/open"],
+    ["an encoded dot segment", "project=https%3A%2F%2Fapp.example.com%2Fportal&path=%2Fcontent%2F%252e%252e%2Fenv&embed=editor", "/open"],
+    ["a path with a query", "project=https%3A%2F%2Fapp.example.com%2Fportal&path=%2Fcontent%2Fposts%2Fhello%3Ftab%3Dhistory&embed=editor", "/open"],
+    ["the Console mount prefix", "project=https%3A%2F%2Fapp.example.com%2Fportal&path=%2F_vitehub%2Fcontent%2Fposts%2Fhello&embed=editor", "/open"],
+    ["a site sign-in link", `${embed}&site=%2F&state=${"a".repeat(43)}`, "/open"],
+    ["an app id", `${embed}&app=p-1`, "/open"],
+    ["a second path", `${embed}&path=%2Fenv`, "/open"],
   ])("keeps every other page unframable: %s", async (_name, search, path) => {
     expect(await consoleEditorEmbedFrameAncestor(open(search, path), await database())).toBeUndefined()
   })
