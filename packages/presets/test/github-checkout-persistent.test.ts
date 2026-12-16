@@ -57,7 +57,6 @@ it('keeps identical pack files from the previous pass with the host clone mode a
   await chmod(previousPath, 0o600)
   const skewed = new Date(1_700_000_000_000)
   await utimes(previousPath, skewed, skewed)
-  // Keep an open handle across prepare() so ext4 cannot recycle the inode if the file were unlinked.
   const pinned = await open(previousPath, 'r')
   try {
     expect(await prepare()).toEqual({ reused: true, reason: 'warm' })
