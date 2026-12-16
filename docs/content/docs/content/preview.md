@@ -82,11 +82,13 @@ Call `content.preview.run(event, callback)` yourself only for requests outside N
 
 ## Preview frames
 
-A preview frame renders a document's page through your routes with the on-screen fields and body, before anything saves. The side preview in the Content page of the Console uses it when the Console runs on your app or on the same origin. A Console for an app on another origin does not show it. The collection needs a `url` on the app origin, such as `documents({ url: '/blog/:id' })`.
+A preview frame renders a document's page through your routes with the on-screen fields and body, before anything saves. The side preview in the Content page of the Console uses it. The collection needs a `url` on the app origin, such as `documents({ url: '/blog/:id' })`.
 
 ```ts [server/content.ts] fragment
 posts: documents({ path: 'posts/**/*.md', url: '/blog/:id', fields: { title: z.string() } }),
 ```
+
+A frame form must come from the origin of the page. `vite-hub` also trusts the origin of the Console that your app links to, so a Console on another origin can post the form. Without `vite-hub`, pass `trustedFrameOrigins` to `defineContentPreviewPlugin()`: a list of origins, or a function that returns one. The form still needs a valid frame token. The answer to a trusted origin gets `Content-Security-Policy: frame-ancestors 'self' <origin>`, unless the page sets its own `frame-ancestors` policy.
 
 ```ts [server/routes/blog/[...id].get.ts] fragment
 const post = await content.collection('posts').get(id) // the document on screen in a preview frame
