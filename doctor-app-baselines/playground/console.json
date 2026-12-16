@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "fingerprintScheme": 5,
+  "doctorVersion": "0.3.3",
+  "diagnostics": [
+    {
+      "ruleId": "vitehub/no-internal-imports",
+      "file": "content-fixture.ts",
+      "fingerprint": "151b3c0a999ae542897593382238b1b08152ed7438c95ac749a6086d2fde623f"
+    }
+  ]
+}

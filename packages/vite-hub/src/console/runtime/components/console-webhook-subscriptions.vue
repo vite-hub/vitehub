@@ -229,15 +229,15 @@ onBeforeUnmount(() => {
           <span class="truncate text-xs text-dimmed"><span class="font-mono text-muted">{{ subscription.host }}</span> · {{ subscription.events.join(", ") }} · {{ subscriptionScopeLabel(subscription.scope) }}</span>
         </span>
         <template v-if="!readOnly">
-          <Button v-if="subscriptionNextStep(subscription)" :aria-label="`${stepLabels[subscriptionNextStep(subscription)!]} ${subscription.name}`" data-variant="ghost" data-size="xs" :disabled="busy.has(subscription.id)" @click="step(subscription)">
+          <Button v-if="subscriptionNextStep(subscription)" :aria-label="`${stepLabels[subscriptionNextStep(subscription)!]} ${subscription.name}`" data-variant="outline" data-size="xs" :disabled="busy.has(subscription.id)" @click="step(subscription)">
             <Icon v-if="busy.has(subscription.id)" name="i-lucide-loader-circle" data-slot="spinner" />
             <span data-slot="label">{{ stepLabels[subscriptionNextStep(subscription)!] }}</span>
           </Button>
-          <Button v-if="!subscription.disabled && subscription.state !== 'unverified'" :aria-label="`Test ${subscription.name}`" data-variant="ghost" data-size="xs" :disabled="busy.has(subscription.id)" @click="step(subscription, 'test')"><span data-slot="label">Test</span></Button>
-          <Button :aria-label="`Edit ${subscription.name}`" data-variant="ghost" data-size="xs" :disabled="busy.has(subscription.id) || subscription.disabled" @click="openForm(subscription)"><span data-slot="label">Edit</span></Button>
+          <Button v-if="!subscription.disabled && subscription.state !== 'unverified'" :aria-label="`Test ${subscription.name}`" data-variant="outline" data-size="xs" :disabled="busy.has(subscription.id)" @click="step(subscription, 'test')"><span data-slot="label">Test</span></Button>
+          <Button :aria-label="`Edit ${subscription.name}`" data-variant="outline" data-size="xs" :disabled="busy.has(subscription.id) || subscription.disabled" @click="openForm(subscription)"><span data-slot="label">Edit</span></Button>
         </template>
-        <Button :aria-label="`History of ${subscription.name}`" data-variant="ghost" data-size="xs" @click="openHistory(subscription)"><span data-slot="label">History</span></Button>
-        <Button v-if="!readOnly" :aria-label="`Delete ${subscription.name}`" data-variant="ghost" data-size="xs" :disabled="busy.has(subscription.id)" @click="removing = subscription"><span data-slot="label">Delete</span></Button>
+        <Button :aria-label="`History of ${subscription.name}`" data-variant="outline" data-size="xs" @click="openHistory(subscription)"><span data-slot="label">History</span></Button>
+        <Button v-if="!readOnly" :aria-label="`Delete ${subscription.name}`" data-variant="outline" data-size="xs" :disabled="busy.has(subscription.id)" @click="removing = subscription"><span data-slot="label">Delete</span></Button>
       </li>
     </ul>
     <p v-else class="rounded-lg border border-dashed border-default px-3 py-4 text-center text-xs text-dimmed">You have no subscriptions.<template v-if="canAdd"> Add one to get signed events at a URL.</template></p>
@@ -304,7 +304,7 @@ onBeforeUnmount(() => {
             <span class="truncate text-sm font-medium text-highlighted">{{ entry.event }}</span>
             <span class="truncate text-xs text-dimmed">{{ webhookAttempts(entry.attempts) }} · {{ deliveryLastResult(entry, []) }} · <ConsoleRelativeTime :value="isoTime(entry.createdAt)" :title="consoleDateTime(entry.createdAt)" /></span>
           </span>
-          <Button v-if="!readOnly && canRedeliverWebhook(entry.state)" :aria-label="`Redeliver ${entry.event}`" data-variant="ghost" data-size="xs" :disabled="busy.has(entry.id)" @click="redeliver(entry)"><span data-slot="label">Redeliver</span></Button>
+          <Button v-if="!readOnly && canRedeliverWebhook(entry.state)" :aria-label="`Redeliver ${entry.event}`" data-variant="outline" data-size="xs" :disabled="busy.has(entry.id)" @click="redeliver(entry)"><span data-slot="label">Redeliver</span></Button>
         </li>
       </ul>
       <p v-else class="rounded-lg border border-dashed border-default px-3 py-4 text-center text-xs text-dimmed">No deliveries yet. Events that match show here.</p>

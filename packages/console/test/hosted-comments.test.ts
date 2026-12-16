@@ -363,6 +363,18 @@ describe("hosted Comments API", () => {
     expect((await call(db, portal.id, bob, "/threads")).status).toBe(401)
   })
 
+  it("lets a member with no app grant read the comments, and refuses a guest that this member invited", async () => {
+    const { db, portal, grant, join } = await setup()
+    await join("u-bob")
+    const bob = await signIn(db, portal, { userId: "u-bob" })
+    expect((await call(db, portal.id, bob, "/session")).body.data).toMatchObject({ can: { read: true, comment: false, resolve: false } })
+    expect((await call(db, portal.id, bob, "/threads")).status).toBe(200)
+    expect((await call(db, portal.id, bob, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Review" } })).status).toBe(403)
+    expect((await authorize(db, portal, { cookie: await grant("g-bob", allRoles, { createdBy: "u-bob" }) })).status).toBe(401)
+    await setMemberApps(db, "m-u-bob", "write")
+    expect((await authorize(db, portal, { cookie: await grant("g-bob-write", allRoles, { createdBy: "u-bob" }) })).status).toBe(303)
+  })
+
   it("lets a guest act with the comment roles of a live pass only, and ends the session when the pass ends", async () => {
     const { db, portal, grant, count } = await setup()
     const guest = await signIn(db, portal, { cookie: await grant("g-live", ["comments-read", "comments-write"]) })
@@ -386,6 +398,7 @@ describe("hosted Comments API", () => {
   it("ends the session of a guest whose inviter left the team, and of a member who left", async () => {
     const { db, portal, grant, join, leave } = await setup()
     await join("u-bob")
+    await setMemberApps(db, "m-u-bob", "write")
     const guest = await signIn(db, portal, { cookie: await grant("g-bob", allRoles, { createdBy: "u-bob" }) })
     const bob = await signIn(db, portal, { userId: "u-bob" })
     expect((await call(db, portal.id, guest, "/threads")).status).toBe(200)
@@ -626,6 +639,7 @@ describe("hosted Comments notices", () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     const { db, portal, grant, join, queries } = await setup()
     await join("u-bob")
+    await setMemberApps(db, "m-u-bob", "write")
     const room = hostedCommentNoticeRoom(portal.id)
     const start = Date.now()
     const guest = await signIn(db, portal, { cookie: await grant("g-bob", allRoles, { createdBy: "u-bob" }) })

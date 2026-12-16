@@ -11,6 +11,7 @@ packages:
   - "playground/logs"
   - "templates/nuxt/*"
   - "templates/vite/*"
+  - "test/fixtures/nuxt-ui-host"
 catalog:
   "@cloudflare/vitest-plugin": ^1.11.3
   "@types/proper-lockfile": 4.1.4
@@ -170,7 +171,7 @@ catalogs:
     diff: ^9.0.0
     nostics: 1.4.0
     ocache: ^0.3.2
-    is-mcp-ok: 0.3.1
+    is-mcp-ok: 0.3.2
     my-bad: 1.3.1
     readerly: 0.2.1
     whoacted: 0.1.0
@@ -225,7 +226,6 @@ catalogs:
     "@iconify-json/vscode-icons": ^1.2.105
     "@iconify/vue": ^5.0.6
     "@vueuse/core": ^15.1.0
-    reka-ui: ^2.11.0
     uqr: ^0.1.3
     vue: 3.5.47
   unjs:
@@ -263,11 +263,9 @@ catalogs:
     tinyglobby: ^0.2.17
 
 overrides:
-  # Bundle the inspector from https://github.com/words-with-agents/is-mcp-ok/pull/56 until it ships on npm.
-  "@vite-hub/mcp>is-mcp-ok": https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@755239c
-  # Keep the preview out of published manifests until https://github.com/onmax/comark-ui/pull/564 ships.
-  comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@b56fef2
-  comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@b56fef2
+  # Keep the preview out of published manifests until https://github.com/onmax/comark-ui/pull/569 ships.
+  comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@ecb78af
+  comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@ecb78af
   # micromark 4.0.3 parses block quotes and nested lists in quadratic time.
   # Remove when micromark releases a fix (https://github.com/micromark/micromark/issues/246).
   "mdast-util-from-markdown>micromark": 4.0.2
@@ -331,7 +329,7 @@ minimumReleaseAgeExclude:
   - evlog@2.37.1 || 2.40.1
   - forges@0.4.1
   - ioredis@6.1.0
-  - is-mcp-ok@0.3.1
+  - is-mcp-ok@0.3.2
   - knip@6.48.0
   - nuxt-nightly@5.0.0-2611222336-0ed8910
   - posthog-node@6.0.6

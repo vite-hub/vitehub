@@ -1925,6 +1925,7 @@ describe("vitehub database migrate with D1 over HTTP", () => {
       "0012_invitation_apps.sql",
       "0013_member_app_sections.sql",
       "0014_mcp_client_per_user.sql",
+      "0015_member_write_every_app.sql",
     ]
     const project = await createProject()
     const migrationsDir = project.database.migrationsDir

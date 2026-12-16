@@ -16,6 +16,7 @@ import { consoleOAuthScopes, consoleOperations, defineConsoleOperation, teamsLis
 import { readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
 
 import { authorizeHostedComments, handleHostedCommentsApi, redeemHostedComments } from "../src/hosted-comments.ts"
+import { setMemberApps } from "../src/member-apps.ts"
 import { consoleSchema } from "../src/projects.ts"
 import { consoleMcpInstructions } from "../src/mcp-instructions.ts"
 import { consoleMcpTool } from "../server/utils/mcp.ts"
@@ -118,6 +119,7 @@ beforeAll(async () => {
     { createdAt: now, id: "m-ada", organizationId: teamId, role: "owner", userId: ids.ada! },
     { createdAt: now, id: "m-bob", organizationId: teamId, role: "member", userId: ids.bob! },
   ])
+  await setMemberApps(db, "m-bob", "write")
   tokens = { ada: await signInAgent("ada@example.com"), bob: await signInAgent("bob@example.com") }
 
   vi.stubGlobal("fetch", vi.fn(async (target: Request | string | URL, init?: RequestInit) => {
@@ -440,6 +442,25 @@ describe("ViteHub MCP at /mcp/account", () => {
     expect(appCalls.slice(confirmedFrom).map(entry => entry.caller.via === "console" && [entry.operation, entry.caller.surface, entry.caller.confirmed, entry.caller.user.email])).toEqual(
       changes.map(([operation]) => [operation, "mcp", true, "bob@example.com"]),
     )
+  })
+
+  it("signs every call of a member without an app grant read-only, and tells them to ask for write access", async () => {
+    const db = state.db as Awaited<ReturnType<typeof migrate>>
+    const apps = (await call("list_apps", {}, tokens.bob)).body!.result.structuredContent as { apps: Array<{ id: string }> }
+    const id = apps.apps[0]!.id
+    await setMemberApps(db, "m-bob", "read")
+    try {
+      expect((await call("read_operation", { id, input: { prefix: "a" }, operation: "kv.list" }, tokens.bob)).body!.result.isError).toBe(false)
+      const write = await call("run_destructive_operation", { confirm: true, id, input: { key: "a" }, operation: "kv.del" }, tokens.bob)
+      expect(write.body!.result).toMatchObject({ content: [{ text: "kv.del changes data, and you only read the apps of this team. Ask an owner or admin of the team to give you write access." }], isError: true })
+      expect(appCalls.map(entry => entry.caller.via === "console" && [entry.operation, entry.caller.readOnly, entry.caller.confirmed])).toEqual([
+        ["kv.list", true, undefined],
+        ["kv.del", true, true],
+      ])
+    }
+    finally {
+      await setMemberApps(db, "m-bob", "write")
+    }
   })
 
   it("acts on the team that the person opened last", async () => {

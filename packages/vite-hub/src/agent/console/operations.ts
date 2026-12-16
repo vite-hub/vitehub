@@ -158,7 +158,7 @@ const skillsInspect = defineConsoleOperation({
   kind: "read",
   mcp: { catalog: true },
   name: "skills.inspect",
-  run: async (input, { app: { access } }) => (await import("./skills.get.ts")).inspectConsoleSkills(input, !access.readOnly && consoleAccessWrites(access, "skills")),
+  run: async (input, { app: { access } }) => (await import("./skills.get.ts")).inspectConsoleSkills(input, consoleAccessWrites(access, "skills")),
   section: "skills",
 })
 

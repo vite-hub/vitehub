@@ -229,7 +229,7 @@ async function retry(): Promise<void> {
 
       <ConsoleSidebarItem
         label="MCP client"
-        icon="i-lucide-plug"
+        icon="ismcpok:logo"
         :href="pagePath('mcp-client')"
         :current="page === 'mcp-client'"
         @pointerenter="intent('mcp-client')"

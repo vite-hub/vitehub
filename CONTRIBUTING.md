@@ -97,7 +97,7 @@ Replace `vite-hub` with a manifest package name, such as `@vite-hub/agent`, and 
 | User documentation links | `corepack pnpm exec vp run --filter vitehub-docs test:links`. It runs the full docs build with `MIMALLOC_PURGE_DELAY=0` and `NODE_OPTIONS=--max-old-space-size=1536`, peaking at about 3.9 GB tree RSS (production `build` keeps the 4096 MB heap cap and peaks at about 4.4 GB; without `MIMALLOC_PURGE_DELAY=0` the peak is about 7 GB) |
 | Repository guides only | Review the changed instructions and verify their links and command examples |
 | Comments overlay in the page | `corepack pnpm --filter @vite-hub/comments exec playwright-core install chromium-headless-shell` once, then `corepack pnpm --filter @vite-hub/comments test:browser` (not in CI) |
-| The kit Tailwind bridge against Nuxt UI | `corepack pnpm --filter @vite-hub/ui test:bridge` (needs Chromium as above, not in CI) |
+| The kit Tailwind bridge against Nuxt UI | `corepack pnpm --filter nuxt-ui-host test:bridge` (needs Chromium as above, not in CI) |
 | Content live editing, previews, or signed Console rooms | Build `vite-hub`, then run `corepack pnpm --dir packages/vite-hub run build:console-account` and `node --test --test-concurrency=1 packages/vite-hub/test/console-live.browser.mjs packages/vite-hub/test/console-remote-live.browser.mjs`. The tests use two Chromium processes, temporary storage and virtual passkeys. |
 | Console styles that must not move pixels | `node packages/vite-hub/test/console-pixels.browser.mjs capture <dir>` on the base and on the branch, then `compare <base> <head>` (see the [Console playground](playground/console/README.md)). CI runs it on a pull request that changes the Console, its playground, or the kit styles. Add the `console-pixels:expected` label when pixels change on purpose |
 | Headless UI parts, such as Tabs, Collapsible, Toast, or Dialog | `corepack pnpm --filter @vite-hub/ui test:parity` (needs Chromium as above, not in CI) |
@@ -183,8 +183,8 @@ Write for a developer who has never used ViteHub. Explain a term the first time 
 
 A primitive landing (`index.md` with `layout: landing`) shows what the primitive does, how to add it, and where to go next, in one screen of prose. Set `landingTemplate: v2` in the frontmatter to opt in to the checks in `docs/test/product-landings.test.ts`:
 
-1. `::product-hero` sets `install` (for example, `install="vitehub add kv"`), a `headline` of 8 words or fewer, and a `tagline` of 20 words or fewer.
-2. The hero holds only `:landing-demo{name="<primitive>"}`. The demo shows the code, so the page has no `::code-tree`.
+1. `::product-hero` sets `install`, such as `install="vitehub add kv"`. Write the headline as a Markdown heading of up to 8 words and the tagline as a paragraph of up to 20 words. Existing pages can keep the `headline` and `tagline` props instead.
+2. End the hero with `:landing-demo{name="<primitive>"}` on its own line. The demo shows the code, so the page has no `::code-tree`.
 3. `## Use it when` compares the primitive with its neighbors, such as KV with Database and Rate Limit.
 4. `## Hosts` contains `::support-matrix` or a table when the primitive needs its own host guidance. Use `Driver | Hosts` when support depends on the driver.
 5. `## Limits` gives the hard numbers and links to `limits-and-errors`.

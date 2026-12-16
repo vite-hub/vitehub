@@ -24,6 +24,8 @@ export const DrawnIcon = defineComponent({
   },
 });
 
+export type IconProps = { name?: string };
+
 /** The icon of the parts: the component of `createViteHubUI({ iconComponent })`, else the drawn Lucide icons. */
 export const ViteHubIcon = defineComponent({
   name: "ViteHubIcon",
@@ -31,7 +33,7 @@ export const ViteHubIcon = defineComponent({
   props: { name: { default: "", type: String } },
   setup(props, { attrs }) {
     const own = inject(iconComponentKey, undefined);
-    return () => h(own ?? DrawnIcon, { ...attrs, name: props.name });
+    return () => h(own ?? DrawnIcon, { "aria-hidden": "true", "data-slot": "icon", ...attrs, name: props.name });
   },
 });
 
@@ -51,7 +53,7 @@ function buttonVariant(color: ButtonColor, variant: ButtonVariant): string | und
 }
 
 /**
- * The button of the parts, with the props of Nuxt UI's `UButton` that the parts use. A part that names its button, such as `data-slot="copy-button"`, finds the
+ * The internal button adapter for the parts. A part that names its button, such as `data-slot="copy-button"`, finds the
  * name in `data-part`, because `data-slot="button"` is what the kit styles.
  */
 export const ViteHubButton = defineComponent({

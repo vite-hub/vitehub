@@ -205,7 +205,47 @@ app.use(createViteHubUI({ iconComponent: ClassIcon, icons: { delete: "i-ph-trash
 | `edit` | ViteHub | `i-lucide-pencil` | Edit button of a comment |
 | `reopen` | ViteHub | `i-lucide-rotate-ccw` | Reopen button of a resolved `CommentThread` |
 
-In Nuxt, Nuxt UI fills `appConfig.ui.icons` with its own defaults, so a Nuxt UI name shows Nuxt UI's icon, such as `i-lucide-arrow-up-right` for `external`. The default in the table applies when nothing sets the name. If the app uses Nuxt Icon without `UIcon`, the composer draws its built-in MingCute icons directly, so these icons do not need a local collection or a network request.
+In Nuxt, Nuxt UI fills `appConfig.ui.icons` with its own defaults, so a Nuxt UI name shows Nuxt UI's icon, such as `i-lucide-arrow-up-right` for `external`. The default in the table applies when nothing sets the name. The module draws icons with `Icon` from `@nuxt/icon` when available. The composer draws its built-in MingCute icons directly without a local collection or a network request.
+
+## Shared controls
+
+Import `Button`, `Icon`, `Tooltip` and `TabList` from `vite-hub/ui`. Use a button for an action and set `to` for a link. In Nuxt the link uses Nuxt Link. In Vue it uses an anchor unless you pass a router link to `createViteHubUI({ linkComponent })`.
+
+```vue [components/GuideLink.vue]
+<script setup lang="ts">
+import { Button, Icon } from "vite-hub/ui";
+</script>
+
+<template>
+  <Button to="/guide" label="Read the guide" size="sm">
+    <template #trailing><Icon name="i-lucide-arrow-right" /></template>
+  </Button>
+</template>
+```
+
+Put a leading icon in the `icon` slot and a trailing icon in `trailing`. The button sizes both. Give an icon-only button an `aria-label`. A tooltip can add a hint to the button on focus or hover.
+
+### Reference
+
+#### Props
+
+| Prop | Use |
+| --- | --- |
+| `name` | Icon name for the installed icon component. Icons are decorative by default. |
+| `label` | Button text when the default slot is empty. |
+| `type` | Native button type. Defaults to `button`. |
+| `variant` | Button style. Choose `outline` (default), `solid`, `soft`, `ghost`, `link` or `destructive`. |
+| `size` | Button size. Icons use 14px for `xs` and `sm`, 16px for `md` (default) and 18px for `lg`. |
+| `to` | Link destination. |
+| `external` | Ask Nuxt Link to use an external link. |
+| `loading` | Show a spinner and disable the button or link. |
+| `disabled` | Disable the button or link, or close and disable a tooltip. |
+| `text` | Tooltip hint for the control in the default slot. Use the `content` slot for formatted text. |
+| `content` | Tooltip placement. Set `side` and `sideOffset`. The default is 6px above the control. |
+| `delay` | Wait this many milliseconds on hover before showing the tooltip. |
+| `items` | Tabs with a `label` and a string or number `value`. Set `aria-label` on `TabList` and render the selected panel in the app. |
+| `modelValue` | Selected tab value. Use `v-model` to update the panel when the selection changes. |
+| `defaultValue` | Initial tab value for an uncontrolled list. |
 
 ## Theme
 

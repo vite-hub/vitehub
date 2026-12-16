@@ -9,21 +9,20 @@ export const connectionsConsoleSection: ViteHubConsoleOperationSection = {
   id: "connections",
   label: "Connections",
   view: {
+    actionCommand: "setupCommand",
     actions: [
       { input: { name: "name" }, label: "Connect", operation: "connections.connect", tab: true, when: { credential: oauth, status: ["disconnected", "revoked"] } },
       { input: { name: "name" }, label: "Reconnect", operation: "connections.connect", tab: true, when: { credential: oauth, status: ["connected", "reauth_required"] } },
       { confirm: "Revoke {name}? Calls that use it fail until someone connects it again.", input: { name: "name" }, label: "Revoke", operation: "connections.revoke", when: { status: ["connected", "reauth_required"] } },
     ],
     columns: [
-      { key: "name", label: "Connection" },
-      { key: "provider", label: "Provider" },
-      { format: "status", key: "status", label: "Status", tones: { connected: "success", reauth_required: "warning" } },
-      { key: "keyError", label: "Key error" },
-      { key: "account", label: "Account" },
+      { key: "name", label: "Connection", secondary: "provider" },
+      { format: "excerpt", key: "account", label: "Account", secondary: "credentialLabel" },
+      { format: "status", key: "status", label: "Status", secondary: "keyError", tones: { connected: "success", reauth_required: "warning" } },
       { format: "datetime", key: "refreshedAt", label: "Refreshed" },
     ],
     kind: "operation-view",
-    notice: "Connect opens the provider in a new tab. The provider returns to the app, and the app keeps the grant: the Console never sees a token. API key and ChatGPT Connections connect with `vitehub connections`.",
+    notice: "",
     operation: "connections.list",
   },
 }

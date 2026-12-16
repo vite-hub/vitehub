@@ -525,7 +525,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
     </template>
     <template #body>
       <div class="usage-page">
-        <main class="usage-page__main" :aria-busy="loading">
+        <main class="vitehub-console-page usage-page__main" :aria-busy="loading">
           <div class="usage-page__controls">
             <nav class="usage-toggles" aria-label="Usage sections">
               <button v-for="item in sections" :key="item.value" type="button" :data-tab="item.value" :aria-current="section === item.value ? 'page' : undefined" @click="section = item.value as UsageSection">{{ item.label }}</button>
@@ -846,11 +846,8 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
   display: flex;
   flex-direction: column;
   gap: 1.75rem;
-  max-width: 78rem;
   min-height: 0;
   overflow-y: auto;
-  padding: 1.5rem 1.5rem 4rem;
-  width: 100%;
   container: usage-main / inline-size;
 }
 
@@ -946,6 +943,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 .usage-ranked ol {
   list-style: none;
   margin: 0;
+  overflow-x: auto;
   padding: 0;
 }
 
@@ -964,6 +962,20 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 
 .usage-ranked li > span:nth-child(n + 3) {
   text-align: end;
+}
+
+@container usage-main (width < 34rem) {
+  .usage-ranked ol {
+    column-gap: 0.5rem;
+    display: grid;
+    grid-template-columns: max-content minmax(6rem, 1fr) repeat(3, max-content);
+  }
+
+  .usage-ranked li {
+    column-gap: inherit;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
 }
 
 .usage-ranked li.usage-ranked__head {
@@ -1019,7 +1031,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
   gap: 1.5rem;
   min-height: 0;
   overflow-y: auto;
-  padding: 1rem 1rem 2rem;
+  padding: var(--vh-console-page-top) 1rem 2rem;
 }
 
 .usage-filters h2 {
@@ -1138,7 +1150,7 @@ onBeforeUnmount(() => { request?.abort(); clearTimeout(searchTimer); });
 @media (max-width: 40rem) {
   .usage-page__main {
     gap: 1.25rem;
-    padding: 1rem 1rem 3rem;
+    padding-bottom: 3rem;
   }
 }
 

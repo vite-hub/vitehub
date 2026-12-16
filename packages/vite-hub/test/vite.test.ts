@@ -916,7 +916,7 @@ describe("vitehub", () => {
       driver: "resend",
       hosting: "cloudflare-module",
       importBase: "vite-hub/email",
-      runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]internal[\\/]server\.js$/),
+      runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]server\.js$/),
     })
     expect(integrationMocks.hubChannels).toHaveBeenLastCalledWith(undefined, { databaseImport: "vite-hub/database", operationsImport: "vite-hub/channels/operations", queueImport: "vite-hub/queue", serverImport: "vite-hub/channels/server" })
     expect(integrationMocks.hubKV).toHaveBeenCalledWith(undefined, { databaseImport: "@vite-hub/database/runtime/registry", hosting: "cloudflare-module" })
@@ -1184,7 +1184,7 @@ describe("vitehub", () => {
       ...email,
       hosting: "node-server",
       importBase: "vite-hub/email",
-      runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]internal[\\/]server\.js$/),
+      runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]server\.js$/),
     })
   })
 
@@ -1195,7 +1195,7 @@ describe("vitehub", () => {
       driver: "cloudflare",
       hosting: "cloudflare-module",
       importBase: "vite-hub/email",
-      runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]internal[\\/]server\.js$/),
+      runtimeEnvImport: expect.stringMatching(/[\\/]env[\\/]dist[\\/]server\.js$/),
     })
   })
 
@@ -1245,7 +1245,7 @@ describe("vitehub", () => {
     expect(integrationMocks.hubEnv).toHaveBeenLastCalledWith({
       runtimeImports: {
         secret: "vite-hub/env",
-        server: expect.stringMatching(/[\\/]env[\\/]dist[\\/]internal[\\/]server\.js$/),
+        server: expect.stringMatching(/[\\/]env[\\/]dist[\\/]server\.js$/),
       },
     })
 
@@ -1347,7 +1347,7 @@ describe("vitehub", () => {
       "@vite-hub/env/internal/server",
       "\0#vitehub/env/server",
       pluginResolveOptions,
-    )).toMatch(/\/env\/dist\/internal\/server\.js$/)
+    )).toMatch(/\/env\/dist\/server\.js$/)
     expect(await resolveId.call(
       pluginContext,
       "@vite-hub/schedule/internal/runtime",

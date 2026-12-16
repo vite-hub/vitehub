@@ -113,6 +113,7 @@ const runtimeEntries = [
   "src/console/runtime/client/documents.ts",
   "src/console/runtime/client/format.ts",
   "src/console/runtime/client/editor.ts",
+  "src/console/runtime/client/editor-paste.ts",
   "src/console/runtime/client/embed.ts",
   "src/console/runtime/client/env-groups.ts",
   "src/console/runtime/client/env-status.ts",
@@ -414,7 +415,7 @@ export default defineConfig({
       ],
       deps: {
         neverBundle: ["vite", "#vitehub/console/app", /^@vite-hub\/(?!internal(?:\/|$)|icons$|database\/runtime\/libsql-drizzle$)/],
-        alwaysBundle: [/^@vite-hub\/internal/, "@vite-hub/icons", "@vite-hub/database/runtime/libsql-drizzle"],
+        alwaysBundle: [/^@vite-hub\/internal/, "comark-ui/editor/props", "@vite-hub/icons", "@vite-hub/database/runtime/libsql-drizzle"],
         onlyBundle: false,
       },
       dts: { entry: runtimeEntries.filter(entry => !["src/index.ts", "src/nuxt.ts"].includes(entry)) },

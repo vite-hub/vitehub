@@ -394,6 +394,24 @@
    * buttons, the `xs` and `sm` sizes, a spinner, a dialog footer, a menu item description, and a tab badge.
    */
   [data-slot="button"] {
+    --button-icon-size: 1rem;
+
+    &:is([data-size="xs"], [data-size="sm"]) {
+      --button-icon-size: 0.875rem;
+    }
+
+    &[data-size="lg"] {
+      --button-icon-size: 1.125rem;
+      height: calc(var(--ui-spacing) * 9);
+      padding-inline: calc(var(--ui-spacing) * 3.5);
+    }
+
+    > :is(svg, .iconify, [data-slot$="-icon"]) {
+      width: var(--button-icon-size);
+      height: var(--button-icon-size);
+      flex: none;
+    }
+
     &:is([data-variant="soft"], [data-variant="ghost"], [data-variant="link"]) {
       border-color: transparent;
     }
@@ -434,6 +452,13 @@
     }
 
     &[aria-label]:has(> :is(svg, .iconify, [data-slot$="-icon"]):only-child) {
+      width: calc(var(--ui-spacing) * 8);
+      padding: 0;
+
+      &[data-size="lg"] {
+        width: calc(var(--ui-spacing) * 9);
+      }
+
       &[data-size="xs"] {
         width: calc(var(--ui-spacing) * 6);
       }

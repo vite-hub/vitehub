@@ -21,7 +21,7 @@ import {
   siteRoute,
 } from "@vite-hub/internal/site-token"
 
-import { sectionModeIn } from "../../src/member-apps.ts"
+import { memberSectionMode } from "../../src/member-apps.ts"
 import { privateHttpProjectUrl } from "../../src/project-url.ts"
 import { consoleProjects } from "../../src/projects.ts"
 import { hostedCommentGuestRoles } from "../../src/hosted-comments.ts"
@@ -88,8 +88,8 @@ async function sitePolicy(caller: ConsoleTeamCaller, projectId: string, action: 
   }
   const policy = readSiteAccessPolicy(result.value)
   if (!policy) return consoleProblem(502, "CONSOLE_SITE_POLICY_INVALID", `The app answered ${siteAccessOperation} without { "write": boolean, "roles": [...] }.`)
-  if (action !== "list" && !policy.write) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "The app gives you read-only Site access.")
-  const comments = sectionModeIn(caller.projectSections?.[projectId], "comments")
+  if (action !== "list" && (!policy.write || caller.readOnly)) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "The app gives you read-only Site access.")
+  const comments = memberSectionMode(caller, projectId, "comments")
   if (comments === "write") return policy
   if (action === "visit" && !policy.signedRoles) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "Update vite-hub in this app before opening it with limited Comments access.")
   return { ...policy, roles: limitSiteComments(policy.roles, comments) }
@@ -353,7 +353,7 @@ export async function consoleSiteRoute(request: Request, caller: ConsoleTeamCall
   const project = await caller.projects.get(decodeURIComponent(rawId!))
   if (!project) return projectNotFound()
   if (!hosted && request.method === "POST" && !isSecureOrigin(project.url)) return consoleProblem(403, "CONSOLE_SITE_ORIGIN_INSECURE", insecureSiteOriginMessage)
-  if (hosted && !sectionModeIn(caller.projectSections?.[project.id], "comments")) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "Your access to this app does not include Comments.")
+  if (hosted && !memberSectionMode(caller, project.id, "comments")) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "Your access to this app does not include Comments.")
   if (hosted && route !== "GET " && !canManageProjects(caller)) return consoleProblem(403, "CONSOLE_SITE_FORBIDDEN", "Only owners and admins of the team invite and remove Comments guests.")
   if (route === "POST open") return openSiteIntent(request, caller, project)
   const policy: SiteAccessPolicy | Response = hosted

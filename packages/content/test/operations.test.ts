@@ -140,7 +140,19 @@ it.each([[undefined, 409], [412, 412]])("reports a custom Store conflict with st
 
 it("reads the schema of a collection only with draft read access", async () => {
   const workspace = await historyWorkspace(cleanup)
-  const content = defineContent({ workspace, authorize: () => false, collections: { posts: documents({ path: "posts/*.md", url: "/blog/:id", fields: { title: z.string().describe("The headline") } }) }, logger: false })
+  const content = defineContent({
+    workspace,
+    authorize: ({ actor, action }) => actor?.id === "reviewer" && action === "read-draft",
+    collections: {
+      posts: documents({
+        path: "posts/*.md",
+        url: "/blog/:id",
+        fields: { title: z.string().describe("The headline") },
+        components: { note: { props: { icon: { type: "image", store: "media" } } } },
+      }),
+    },
+    logger: false,
+  })
   cleanup.push(() => content.dispose())
   Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
   cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
@@ -152,6 +164,12 @@ it("reads the schema of a collection only with draft read access", async () => {
     value: { name: "posts", url: "/blog/:id", fields: [{ name: "title", type: "string", required: true, description: "The headline" }] },
   })
   await expect(registry.call("content.schema", { collection: "posts" }, { ...context, app: { ...context.app, access: { mode: "user", sections: "all" }, development: false } }).then(operationResultOf)).resolves.toMatchObject({ ok: false, status: 403 })
+  const mcp = { app: { access: { mode: "user", sections: "all" }, development: false, user: null }, caller: "mcp" } as const
+  await expect(registry.call("content.schema", { collection: "posts" }, mcp)).resolves.toMatchObject({ ok: false, failure: { status: 403 } })
+  await expect(registry.call("content.schema", { collection: "posts" }, { ...mcp, app: { ...mcp.app, actor: { id: "reviewer" } } })).resolves.toMatchObject({
+    ok: true,
+    output: { components: { note: { kind: "block", props: { icon: { type: "image", store: "media" } } } } },
+  })
 })
 
 it("requires draft read access to the singleton document before returning its schema", async () => {

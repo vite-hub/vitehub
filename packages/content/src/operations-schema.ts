@@ -41,7 +41,7 @@ function fieldsOf(schema: Record<string, unknown>): ContentDevSchemaField[] {
 
 export const schemaOperation = defineOperation({
   cli: { positional: ["collection"] },
-  description: "Show the schema of one collection: its fields with type, required, default, and description, its paths and format, and the JSON Schema of its frontmatter.",
+  description: "Show a collection's fields, paths, format, frontmatter JSON Schema, and available Comark components with their props.",
   input: v.strictObject({ collection: text }),
   kind: "read",
   mcp: { catalog: true },
@@ -63,6 +63,7 @@ export const schemaOperation = defineOperation({
       schema: collection.schema,
     }
     if (collection.titleField) result.titleField = collection.titleField
+    if (collection.kind === "documents" && Object.keys(collection.components).length) result.components = collection.components
     if (collection.kind === "documents" && collection.sort) result.sort = { ...collection.sort }
     if (collection.urlPattern) result.url = collection.urlPattern
     if (collection.locales) result.locales = [...collection.locales]

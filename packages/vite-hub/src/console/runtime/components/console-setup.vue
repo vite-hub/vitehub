@@ -326,12 +326,12 @@ onBeforeUnmount(() => events?.abort());
       </nav>
 
       <section class="flex min-h-0 min-w-0 flex-1 flex-col" aria-label="Change">
-        <div class="min-h-0 flex-1 overflow-y-auto">
-          <div v-if="!selected" class="p-6">
+        <div class="min-h-0 flex-1 overflow-y-auto pt-(--vh-console-page-top)">
+          <div v-if="!selected" class="px-6 pb-6">
             <ConsoleEmpty v-if="!loading" variant="naked" icon="i-lucide-blocks" title="Choose a feature" description="Pick a feature on the left to turn it on or off." />
           </div>
 
-          <div v-else class="grid max-w-3xl gap-5 p-6">
+          <div v-else class="grid max-w-3xl gap-5 px-6 pb-6">
             <header class="grid gap-1.5">
               <div class="flex flex-wrap items-center gap-2">
                 <h2 class="text-base font-semibold text-highlighted">{{ selected.title }}</h2>

@@ -1421,7 +1421,7 @@ export default {
       })
       await run("pnpm", ["run", "typecheck"], appDir)
       const generatedEnvTypes = await readFile(join(appDir, ".vitehub/env/server.d.ts"), "utf8")
-      expect(generatedEnvTypes).toMatch(/import\("[^"\n]*[\\/]env[\\/]dist[\\/]internal[\\/]server\.js"\)\.EnvAccessContext/)
+      expect(generatedEnvTypes).toMatch(/import\("[^"\n]*[\\/]env[\\/]dist[\\/]server\.js"\)\.EnvAccessContext/)
       expect(generatedEnvTypes).not.toContain('import("@vite-hub/env/bridge")')
       await writeFile(join(appDir, "env-typecheck.json"), JSON.stringify({
         compilerOptions: {

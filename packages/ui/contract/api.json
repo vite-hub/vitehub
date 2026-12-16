@@ -894,6 +894,101 @@
       ]
     },
     {
+      "name": "Button",
+      "entries": [
+        "."
+      ],
+      "source": "registry/button/Button.vue",
+      "props": [
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "external",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "loading",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "size",
+          "type": "ButtonSize | undefined",
+          "required": false,
+          "values": [
+            "lg",
+            "md",
+            "sm",
+            "xs"
+          ],
+          "default": "\"md\""
+        },
+        {
+          "name": "to",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "type",
+          "type": "\"button\" | \"submit\" | \"reset\" | undefined",
+          "required": false,
+          "values": [
+            "button",
+            "reset",
+            "submit"
+          ],
+          "default": "\"button\""
+        },
+        {
+          "name": "variant",
+          "type": "ButtonVariant | undefined",
+          "required": false,
+          "values": [
+            "destructive",
+            "ghost",
+            "link",
+            "outline",
+            "soft",
+            "solid"
+          ],
+          "default": "\"outline\""
+        }
+      ],
+      "events": [],
+      "slots": [
+        "default",
+        "icon",
+        "trailing"
+      ],
+      "dataSlots": [
+        "button",
+        "button-spinner"
+      ],
+      "rootDataSlots": [
+        "button"
+      ],
+      "dataAttributes": [
+        "data-loading",
+        "data-size",
+        "data-variant"
+      ],
+      "types": [
+        "ButtonProps",
+        "ButtonSlots"
+      ]
+    },
+    {
       "name": "Chat",
       "entries": [
         "."
@@ -1592,7 +1687,7 @@
         },
         {
           "name": "inset",
-          "type": "Partial<Record<\"top\" | \"bottom\" | \"right\" | \"left\", number>> | undefined",
+          "type": "Partial<Record<\"left\" | \"right\" | \"top\" | \"bottom\", number>> | undefined",
           "required": false
         },
         {
@@ -3785,7 +3880,7 @@
         },
         {
           "name": "tone",
-          "type": "\"neutral\" | \"error\" | undefined",
+          "type": "\"error\" | \"neutral\" | undefined",
           "required": false,
           "values": [
             "error",
@@ -4128,6 +4223,33 @@
         "HoldToDeleteProps",
         "HoldToDeleteEmits",
         "HoldToDeleteSlots"
+      ]
+    },
+    {
+      "name": "Icon",
+      "entries": [
+        "."
+      ],
+      "source": "src/ui-sdk/stand-ins.ts",
+      "props": [
+        {
+          "name": "name",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"\""
+        }
+      ],
+      "events": [],
+      "slots": [],
+      "dataSlots": [
+        "icon"
+      ],
+      "rootDataSlots": [
+        "icon"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "IconProps"
       ]
     },
     {
@@ -5658,7 +5780,7 @@
         },
         {
           "name": "variant",
-          "type": "\"ghost\" | \"outline\" | undefined",
+          "type": "\"outline\" | \"ghost\" | undefined",
           "required": false,
           "values": [
             "ghost",
@@ -6136,6 +6258,54 @@
       ]
     },
     {
+      "name": "TabList",
+      "entries": [
+        "."
+      ],
+      "source": "src/ui-sdk/components.ts",
+      "props": [
+        {
+          "name": "defaultValue",
+          "type": "string | number | undefined",
+          "required": false
+        },
+        {
+          "name": "items",
+          "type": "TabsItem[] | undefined",
+          "required": false,
+          "default": "[]"
+        },
+        {
+          "name": "modelValue",
+          "type": "string | number | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "update:modelValue",
+          "type": "[_value: string | number]"
+        }
+      ],
+      "slots": [
+        "default",
+        "leading"
+      ],
+      "dataSlots": [
+        "tab-list",
+        "tabs-tab-badge"
+      ],
+      "rootDataSlots": [
+        "tab-list"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "TabListProps",
+        "TabListEmits",
+        "TabListSlots"
+      ]
+    },
+    {
       "name": "ToolList",
       "entries": [
         "."
@@ -6181,6 +6351,53 @@
         "ToolListProps",
         "ToolListEmits",
         "ToolListSlots"
+      ]
+    },
+    {
+      "name": "Tooltip",
+      "entries": [
+        "."
+      ],
+      "source": "src/ui-sdk/components.ts",
+      "props": [
+        {
+          "name": "content",
+          "type": "{ side?: \"top\" | \"right\" | \"bottom\" | \"left\"; sideOffset?: number; } | undefined",
+          "required": false,
+          "default": "{}"
+        },
+        {
+          "name": "delay",
+          "type": "number | undefined",
+          "required": false
+        },
+        {
+          "name": "disabled",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "text",
+          "type": "string | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [
+        "content",
+        "default"
+      ],
+      "dataSlots": [
+        "tooltip",
+        "tooltip-content"
+      ],
+      "rootDataSlots": [
+        "tooltip"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "TooltipProps",
+        "TooltipSlots"
       ]
     },
     {

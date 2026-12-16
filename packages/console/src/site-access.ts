@@ -7,7 +7,7 @@ import { userAgentDevice } from "@vite-hub/internal/runtime/user-agent"
 import { isSiteTokenKind, readSiteTokenTarget, signSiteToken, siteTokenUrl } from "@vite-hub/internal/site-token"
 
 import { isPasskeyEmail } from "./accounts.ts"
-import { consoleMemberApps, memberReaches } from "./member-apps.ts"
+import { consoleMemberApps, memberAppColumns, memberPolicyFor, memberReaches } from "./member-apps.ts"
 import { consoleProjects } from "./projects.ts"
 
 import type { ConsoleSigningKey } from "@vite-hub/internal/console-signature"
@@ -160,7 +160,7 @@ async function isTeamMember(db: ConsoleDatabase, project: Pick<ConsoleProject, "
 export async function siteMemberAccess(db: ConsoleDatabase, project: Pick<ConsoleProject, "id" | "teamId">, userId: string) {
   const [row] = await db.select({
     email: authUser.email, image: authUser.image, name: authUser.name,
-    role: member.role, sections: consoleMemberApps.projectSections,
+    role: member.role, ...memberAppColumns,
   }).from(member)
     .innerJoin(authUser, eq(authUser.id, member.userId))
     .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
@@ -168,7 +168,7 @@ export async function siteMemberAccess(db: ConsoleDatabase, project: Pick<Consol
   if (!row) return undefined
   const email = isPasskeyEmail(row.email) ? undefined : row.email
   const person = { id: userId, name: row.name || email || "Member", ...(email ? { email } : {}), ...(row.image ? { image: row.image } : {}) }
-  return { person, role: row.role, sections: row.sections }
+  return { person, policy: memberPolicyFor(row.role.split(",").map(role => role.trim()), row) }
 }
 
 /** The person of a member of the project's team, or `undefined` when they are no member or may not reach the project. */

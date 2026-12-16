@@ -29,15 +29,32 @@ Blob, Databases, Email, Rate Limits, Sandboxes, Workspaces, Schedules, Workflows
 This playground does not change the Console routes generated for Vite
 or Nuxt applications.
 
+## Content
+
+Content answers `definitions.list` and `documents.action` with the real Content runtime and the real Console actions, from `content-fixture.ts`. The collections come from `playground/content/server/content.ts`. The first Content request saves and publishes the documents in `content/` into a temporary store. You sign in as Ada, an admin who can write and publish. Saves, publishes, and history work, and a restart resets the store.
+
+To edit the collections of another app, give its Content file and a folder with its documents:
+
+```bash
+VITEHUB_PLAYGROUND_CONTENT=/path/to/app/server/content.ts \
+VITEHUB_PLAYGROUND_CONTENT_FILES=/path/to/app/content \
+pnpm exec vp run console:dev
+```
+
+Each file in the folder must match a collection path of that Content file. The Content file must import `vite-hub/content` or `@vite-hub/content`, so that it uses the Content source of this checkout. Write the `workspace` of the Content file as a string literal, because the playground reads that name from the text of the file. Keep the files of a private app outside this repository.
+
+The Media page is not shown, because no fixture answers `media.*`. The preview pane has no page to show, because the playground does not run the site of the app.
+
 To check Content loading and Rich/Source editing, start this playground on a fixed port and run the browser regression:
 
 ```bash
 pnpm exec vp dev --config playground/console/vite.config.ts --host 127.0.0.1 --port 3087
 # In another terminal, from the repository root:
 CONSOLE_TEST_URL=http://127.0.0.1:3087 node --test packages/vite-hub/test/console-content.browser.mjs
+CONSOLE_TEST_URL=http://127.0.0.1:3087 node --test packages/vite-hub/test/console-comark.browser.mjs
 ```
 
-The check uses installed Playwright Chromium, the real Console components, and intercepted RPC responses with nine synthetic documents. Saves and publishes change only the fixture in that browser test. It covers delayed and failed loads, retry, empty filters, Rich hydration, mode switching, failed saves and publishes, keyboard controls, and mobile layouts. Set `CONSOLE_TEST_ARTIFACTS` to a project-local directory to save screenshots and element bounds. Stop the dev server when the check ends.
+Both checks use Playwright Chromium, the real Console components, and intercepted RPC responses with nine synthetic documents. Saves and publishes change only the fixture in that browser test. The first check covers delayed and failed loads, retry, empty filters, Rich hydration, mode switching, failed saves and publishes, keyboard controls, and mobile layouts. The second checks that authors can insert, edit, move, and paste Comark blocks and keep references and unknown blocks after a reload. Set `CONSOLE_TEST_ARTIFACTS` to a project-local directory to save screenshots and element bounds. Stop the dev server when the checks end.
 
 `packages/vite-hub/test/console-empty-states.browser.mjs` uses the same server. It answers some RPC calls with empty results or a failure and checks that the empty and error states of Env, Blob, Email, Workspaces, and KV sit in the middle of their pane, on desktop and narrow screens.
 

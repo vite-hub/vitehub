@@ -128,7 +128,7 @@ const contentDevTargetErrors = {
 
 const contentCommands: readonly ContentCliCommand[] = [
   { description: "List collections and singletons with their fields and document counts.", name: "collections", options: [], positionals: [] },
-  { description: "Show the fields of one collection with type, required, default, and description, then its paths, format, and URL pattern. --json also prints the JSON Schema.", name: "schema", options: [], positionals: ["collection"] },
+  { description: "Show a collection's fields, paths, format, URL pattern, and Comark components with their props. --json also prints the JSON Schema.", name: "schema", options: [], positionals: ["collection"] },
   { description: "List the documents of a collection with their state, title, and field issues. Reads the draft unless --ref published.", name: "list", options: ["ref", "search", "limit", "cursor"], positionals: ["collection"] },
   { description: "Print the stored file of one document, frontmatter included, and its field issues. Omit the id for a singleton.", name: "get", options: ["ref"], positionals: ["collection", "id?"] },
   { description: "Show whether each document is draft, published, changed, or deleted, with field issues and schedules.", name: "status", options: [], positionals: ["collection?", "id?"] },
@@ -531,6 +531,16 @@ function writeSchema(result: ContentDevSchemaResult, context: ContentCliContext)
     ...(result.sort ? [`  Sorted by: ${result.sort.field} ${result.sort.direction}`] : []),
     ...(result.locales ? [`  Locales: ${result.locales.join(", ")}`] : []),
   )
+  if (result.components) {
+    lines.push("\nComark components")
+    for (const [tag, component] of Object.entries(result.components)) {
+      const marker = component.kind === "inline" ? ":" : "::"
+      lines.push([`${marker}${tag}`, component.label, component.description].filter(Boolean).join("  "))
+      for (const [name, prop] of Object.entries(component.props ?? {})) {
+        lines.push(`  ${name}  ${prop.type}${prop.default === undefined ? "" : `, default ${JSON.stringify(prop.default)}`}`)
+      }
+    }
+  }
   context.stdout.write(`${lines.join("\n")}\n`)
 }
 

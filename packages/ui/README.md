@@ -15,6 +15,12 @@ Use `useAgentAttachments({ accept, maxFiles, maxSize, onReject })` for Vue draft
 
 A custom timestamp can call `injectRelativeNow()` from `@vite-hub/ui/headless` to read the same clock as `RelativeTime`. It returns a read-only ref when the Nuxt plugin or `provideRelativeNow()` supplies a clock, otherwise `undefined`.
 
+## Buttons and icons
+
+Import `Button` and `Icon` from `@vite-hub/ui`. Use the kit styles. Give an icon-only button an accessible name. The icon is decorative and follows the button size. The defaults are 14px for `xs` and `sm`, 16px for `md` and 18px for `lg`.
+
+In Nuxt a button with `to` uses Nuxt Link. In Vue it uses an anchor unless you pass a router link to `createViteHubUI({ linkComponent })`. Use `Tooltip` for a hint on an existing control and `TabList` to select an item for an external panel.
+
 ## Choose an entry point
 
 | Import                  | Use it for                                                                                | Application responsibility                                                                     |
@@ -369,7 +375,7 @@ For everything else, use the component or the helper:
 
 `CopyButton` uses all of them. Each helper can be called again in the middle of its motion and continues from where it is. The element keeps the final text for screen readers the whole time and holds plain text again at the end. Under reduced motion a label, an icon, or a digit crossfades in 150ms, and there is no ring. Inside `data-motion="none"` the change happens at once.
 
-The entry also has the spring engine (`createSpring`, `springs.snappy`, `springs.soft`), reduced motion (`prefersReducedMotion`, `onReducedMotionChange`, `forceReducedMotion`), `setMotionSlowFactor(4)` to watch an effect at ¼×, and `defineMotionEffect` to add an effect for a role. The motion page in `test/browser/motion/` renders every role; `pnpm --filter @vite-hub/ui test:motion` checks it in Chromium, and `MOTION_RECORD=<dir>` records each press at ¼×.
+The entry also has the spring engine (`createSpring`, `springs.snappy`, `springs.soft`), reduced motion (`prefersReducedMotion`, `onReducedMotionChange`, `forceReducedMotion`), `setMotionSlowFactor(4)` to watch an effect at ¼×, and `defineMotionEffect` to add an effect for a role. The [host fixture](../../test/fixtures/nuxt-ui-host/) renders the roles in a Nuxt UI app. `pnpm --filter nuxt-ui-host test:motion` checks them in Chromium, and `MOTION_RECORD=<dir>` records each press at ¼×.
 
 ## The ui-sdk components
 
@@ -402,7 +408,7 @@ import MyIcon from "./MyIcon.vue";
 app.use(createViteHubUI({ iconComponent: MyIcon }));
 ```
 
-In Nuxt, the module draws the icons with a `UIcon` that the app registers, else with the `Icon` component of `@nuxt/icon`, else with the Lucide icons that the parts draw.
+In Nuxt, the module uses `Icon` from `@nuxt/icon` when available. It draws its own MingCute icons and can draw the default Lucide icons without a provider.
 
 ### Nuxt UI apps
 

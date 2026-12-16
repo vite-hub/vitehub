@@ -246,6 +246,32 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect((await run("schema", "posts", "--url", "https://app.example.com")).code).toBe(0)
   })
 
+  it("shows Comark tags and their props from the collection in text and JSON", async () => {
+    const content = defineContent({
+      workspace: await historyWorkspace(),
+      collections: {
+        posts: documents({
+          path: "posts/*.md",
+          fields: { title: z.string() },
+          components: {
+            "field-note": { label: "Note", description: "Start with a heading.", props: { tone: { type: "string", default: "info" } } },
+            badge: { kind: "inline" },
+          },
+        }),
+      },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    const { run } = cli(content)
+    expect((await run("schema", "posts")).stdout).toContain([
+      "Comark components",
+      "::field-note  Note  Start with a heading.",
+      '  tone  string, default "info"',
+      ":badge",
+    ].join("\n"))
+    expect(JSON.parse((await run("schema", "posts", "--json")).stdout).components).toEqual(content.collection("posts").components)
+  })
+
   it("prints unions in text and JSON field summaries", async () => {
     const content = defineContent({
       workspace: await historyWorkspace(),

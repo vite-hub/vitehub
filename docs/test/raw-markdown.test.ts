@@ -5,6 +5,8 @@ import { createDocsManifest, createDocsParser, toRawMarkdown } from "@vite-hub/d
 import { describe, expect, it } from "vitest";
 import { landingDemos } from "../app/utils/landing-demo";
 import { expandCapabilityTools } from "../modules/vitehub-docs/capability-references";
+import { expandLandingDemos } from "../modules/vitehub-docs/landing-demo-markdown";
+import parser from "../modules/vitehub-docs/parser";
 import config from "../nuxt.config";
 
 const docsRoot = resolve(import.meta.dirname, "..");
@@ -66,6 +68,32 @@ describe("ViteHub raw Markdown", () => {
   it("points agents at the rendered page when a Capability has no generated contract", () => {
     const source = "::agent-capability-tools{name=\"missing\"}\n::";
     expect(expandCapabilityTools(source, {})).toBe("_Agent-visible tool contract is available on the rendered documentation page._");
+  });
+
+  it("keeps a hero saved by the Markdown editor and stops at its closing fence", () => {
+    const heading = '::product-hero{install="vitehub add content"}\n## Write together\n\nRead [the guide](/docs).\n\n';
+    const demo = ':landing-demo{name="cms"}\n::';
+    expect(expandLandingDemos(heading + demo)).toBe(heading + "::");
+    const separate = heading + "::\n\n::another\n" + demo;
+    expect(expandLandingDemos(separate)).toBe(separate);
+  });
+
+  it("uses the same CMS hero copy in the rich page and the agent Markdown", async () => {
+    const dir = resolve(docsRoot, "content");
+    const landing = findDocsPage(await createDocsManifest({ dir, base: "/docs" }), "/docs/cms");
+    if (!landing) throw new Error("Missing CMS page");
+    const source = readFileSync(resolve(dir, landing.page.file), "utf8");
+    const page = await createDocsParser(parser)(source);
+    const hero = page.nodes.find(node => Array.isArray(node) && node[0] === "product-hero");
+    expect(hero).toMatchObject({
+      2: ["template", { name: "headline" }, "Write Markdown together and publish from ViteHub."],
+      3: ["template", { name: "tagline" }, "Edit a draft in the ", ["a", { href: "/cms" }, "CMS demo"], ". Store your own drafts in Blob or GitHub."],
+      4: ["landing-demo", { name: "cms" }],
+    });
+    const raw = toRawMarkdown(await config.docs!.rawMarkdown!(source, landing.page), { siteUrl });
+    expect(raw.match(/Write Markdown together and publish from ViteHub\./g)).toHaveLength(1);
+    expect(raw).toContain("[CMS demo](https://vitehub.dev/cms)");
+    expect(raw).not.toContain(":landing-demo");
   });
 
   it("rewrites landing demos and Capability tools through the raw Markdown option", async () => {

@@ -1,24 +1,26 @@
 # Components
 
-Nuxt UI components, styled by `vitehubTheme`, the Nuxt UI app config of the docs (`packages/docs/src/vitehub-theme.ts`). The theme sets the defaults below, so most call sites pass no `variant`, `size`, or `color`. An unlisted variant is a bug, not an option.
+The Console uses ui-sdk components. Docs sites use Nuxt UI with `vitehubTheme` from `packages/docs/src/vitehub-theme.ts`. Both surfaces use the same visual rules.
 
 ## Button
 
-`UButton` for every action. A link that only navigates is `ULink`, or `UButton` with `to` when it must look like a button.
+Use `Button` from `@ui-sdk/vue/button` with `data-variant` and `data-size` in the Console. Use `UButton` with `variant` and `size` on docs sites. Use a link for navigation.
 
-- No `color` and no `variant`: black on light, white on dark. The single most important action on a view. One per view.
-- `variant="outline"`: the second action beside a primary one, such as Cancel.
-- `variant="ghost"`: toolbar, row, and icon-only actions. This is the most common button.
-- `color="error"`: destructive actions only, inside the confirmation, not on the button that opens it.
+- Use `solid` for the main action on a view. Limit it to one per view.
+- Use `outline` for a secondary action such as Cancel and for text actions in table, list, and property rows. A button such as Revoke must be visible before hover. Apply the same rule to links styled as row actions.
+- Use `ghost` for toolbar controls such as Refresh and for icon-only controls. Keep navigation and selection borderless.
+- Use the error color for the destructive action inside the confirmation. Keep the button that opens it neutral.
 
-Size `sm` is the default. Use `xs` in dense rows and `md` only in a form's submit row.
+Use `sm` by default, `xs` in dense rows and `md` only in a form's submit row.
 
 ```vue
-<!-- Correct -->
-<UButton icon="i-lucide-copy" variant="ghost" aria-label="Copy the command" @click="copy" />
+<!-- Console row action -->
+<Button data-variant="outline" data-size="xs" @click="askRevoke">
+  <span data-slot="label">Revoke</span>
+</Button>
 
-<!-- Incorrect: a hand-styled button, with its own focus ring -->
-<button class="rounded px-2 hover:bg-zinc-100 focus-visible:ring-2" @click="copy">Copy</button>
+<!-- Docs toolbar -->
+<UButton icon="i-lucide-copy" variant="ghost" aria-label="Copy the command" @click="copy" />
 ```
 
 ## Copy
@@ -93,6 +95,8 @@ Filter a list (All / Errors / Warnings)?                           → UTabs wit
 Use the ViteHub set (`i-vitehub-*`) for Server Primitives and docs areas, and Lucide (`i-lucide-*`) for other interface icons. The docs draw both on a 24px grid with a 1.5px stroke, round caps, and round joins. Add a missing primitive icon to `packages/icons`. Brand logos come from Simple Icons (`i-simple-icons-*`). Never mix in another icon set.
 
 ## Console parts
+
+Use `vitehub-console-page` once below the page header or toolbar. It leaves 8px above the content and 16px at each side, or 24px at each side on wider screens. Use gaps between sections. Full-width pages that need the same top spacing can use `--vh-console-page-top`.
 
 The Console builds its pages from a few parts in `packages/vite-hub/src/console/runtime/components`. Use them before you write markup:
 

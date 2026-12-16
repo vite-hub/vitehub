@@ -14,6 +14,8 @@ import { CommentPanel } from "../../../src/components/comment-panel.ts";
 import { CommentSelectionBar } from "../../../src/components/comment-selection-bar.ts";
 import { CommentThread } from "../../../src/components/comment-thread.ts";
 import { provideComments, useComments } from "../../../src/headless/comments.ts";
+import { Button } from "../../../registry/button/index.ts";
+import { ViteHubIcon } from "../../../src/ui-sdk/stand-ins.ts";
 import { CopyButton } from "../../../src/components/copy-button.ts";
 import { FilterSearch } from "../../../src/components/filter-search.ts";
 import { MessageParts } from "../../../src/components/message-parts.ts";
@@ -114,6 +116,10 @@ export const Parts: Component = defineComponent({
     const commentsClient = createCommentsClient({ transport: createMemoryTransport({ threads: [thread], user: ana, users: [ana] }), user: ana });
     const connect = defineConnect({ vercel: true });
     return () => h("main", [
+      section("Button", () => (["xs", "sm", "md", "lg"] as const).map(size => h(Button, { label: "Retry", size, variant: "outline" }, {
+        icon: () => h(ViteHubIcon, { name: "i-lucide-refresh-cw" }),
+        trailing: () => h(ViteHubIcon, { name: "i-lucide-check" }),
+      }))),
       section("CopyButton", () => h(CopyButton, { label: "Copy", value: "vitehub", onCopy: () => record("copy") })),
       section("CopyButton in a field group", () => ["horizontal", "vertical"].map(orientation => h("div", { "data-field-group": "", "data-orientation": orientation, style: { display: "inline-flex", flexDirection: orientation === "vertical" ? "column" : "row" } }, [
         h(CopyButton, { label: "Copy page", value: "page", variant: "outline" }),

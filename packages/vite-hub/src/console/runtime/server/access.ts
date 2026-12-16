@@ -199,7 +199,7 @@ async function checkConsoleAccess(event: ConsoleRequestEvent, contentRoom = fals
     user = developer
   }
   if (user && consoleAccessAllows(access, "content")) {
-    const edit = !readOnly && consoleAccessWrites(access, "content:edit")
+    const edit = consoleAccessWrites(access, "content:edit")
     bindConsoleContentAccess(user, !edit ? "read" : consoleAccessWrites(access, "content") ? "write" : "edit")
   }
   return access
@@ -254,9 +254,9 @@ export function consoleAccessAllows(access: ConsoleAccess, section: ConsoleSecti
   return operationAccessAllows(access, section)
 }
 
-/** Whether the access may change the section: it has the full grant, not `"<section>:read"`. */
+/** Whether the access may change the section: it has the full grant, not `"<section>:read"`, and the caller is not `readOnly`. */
 export function consoleAccessWrites(access: ConsoleAccess, section: ConsoleSectionId | undefined): boolean {
-  if (!consoleAccessGrant.isValid(access)) return false
+  if (!consoleAccessGrant.isValid(access) || access.readOnly) return false
   return operationAccessAllows(access, section, { kind: "write" })
 }
 
@@ -341,7 +341,7 @@ export function consoleRealtimeAccess(section: ConsoleSectionId): ConsoleRealtim
     },
     async authorize({ event, mode }) {
       const allowed = await access(event)
-      return Boolean(allowed && (mode === "read" || (!allowed.readOnly && consoleAccessWrites(allowed, section === "content" ? "content:edit" : section))))
+      return Boolean(allowed && (mode === "read" || consoleAccessWrites(allowed, section === "content" ? "content:edit" : section)))
     },
     async user({ event }) {
       const allowed = await access(event)

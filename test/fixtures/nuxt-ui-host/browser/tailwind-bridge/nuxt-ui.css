@@ -1,0 +1,5 @@
+/* The docs stylesheet: Tailwind, Nuxt UI, and the ViteHub theme. */
+@import "tailwindcss";
+@import "@nuxt/ui";
+@import "../../../../../packages/docs/runtime/theme/vitehub.css";
+@source inline("CLASSES");

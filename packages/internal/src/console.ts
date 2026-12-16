@@ -68,6 +68,8 @@ export interface ViteHubConsoleOperationColumn {
    * `switch` shows a boolean as a switch that calls the `switch` operation.
    */
   format?: "datetime" | "excerpt" | "status" | "switch"
+  /** Dot path for a second line when the value differs from the main cell. */
+  secondary?: string
   /** The color of each value of a `status` column, such as `{ open: "info", resolved: "success" }`. Other values are neutral. */
   tones?: Readonly<Record<string, "error" | "info" | "neutral" | "success" | "warning">>
   /**
@@ -120,6 +122,8 @@ export interface ViteHubConsoleSpecDetail {
  * array of objects with an `id`. A failure of the operation, with its `fix`, shows where the list would be.
  */
 export interface ViteHubConsoleOperationView {
+  /** Dot path to a CLI command that the user can inspect and copy from the action cell. */
+  actionCommand?: string
   /** Buttons on each row. A user who may only read the section does not see them. */
   actions?: readonly ViteHubConsoleOperationAction[]
   columns: readonly ViteHubConsoleOperationColumn[]

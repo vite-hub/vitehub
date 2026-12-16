@@ -76,6 +76,12 @@ test("loads no Nuxt UI module and throws nothing", async () => {
   assert.deepEqual(errors, [])
 })
 
+test("button icons follow the control size on both sides of the label", async () => {
+  const sizes = await part("Button").getByRole("button").evaluateAll(buttons => buttons.map(button =>
+    Array.from(button.querySelectorAll('svg[aria-hidden="true"]'), icon => [icon.getBoundingClientRect().width, icon.getBoundingClientRect().height])))
+  assert.deepEqual(sizes, [14, 14, 16, 18].map(size => [[size, size], [size, size]]))
+})
+
 test("every seam icon draws its shapes", async () => {
   const empty = await page.evaluate(() => [...document.querySelectorAll("main svg[viewBox='0 0 24 24']")]
     .filter(svg => svg.childElementCount === 0 && svg.checkVisibility())

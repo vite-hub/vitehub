@@ -84,9 +84,9 @@ describe("@vite-hub/content package contract", () => {
   })
 
   it.each([
-    ["editor", `await import("@vite-hub/content/editor")`],
-    ["realtime", `const { contentRealtime } = await import("@vite-hub/content/realtime"); await contentRealtime({ collection: () => ({ name: "posts", format: "markdown", kind: "documents" }) }).editor({ documentId: "posts/intro" })`],
-  ])("names the missing Tiptap packages when ./%s needs the editor without them", async (_entry, load) => {
+    ["editor", `const { createContentEditorCodec } = await import("@vite-hub/content/editor"); const codec = createContentEditorCodec()`],
+    ["realtime", `const { contentRealtime } = await import("@vite-hub/content/realtime"); const codec = await contentRealtime({ collection: () => ({ name: "posts", format: "markdown", kind: "documents" }) }).editor({ documentId: "posts/intro" })`],
+  ])("names missing Tiptap peers and protects reference links with the bundled ./%s codec", async (_entry, load) => {
     const app = await mkdtemp(join(tmpdir(), "content-editor-peers-"))
     try {
       const content = join(app, "node_modules/@vite-hub/content")
@@ -120,6 +120,12 @@ describe("@vite-hub/content package contract", () => {
         fix: expect.stringContaining("@tiptap/starter-kit"),
         cause: "ERR_MODULE_NOT_FOUND",
       })
+
+      await link("@tiptap")
+      const body = await readFile(new URL("./fixtures/markdown/cases/reference-links.md", import.meta.url), "utf8")
+      const verify = `${load}; console.log(JSON.stringify(await codec.verify(${JSON.stringify(body)}, {})))`
+      const result = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", verify], { cwd: app })
+      expect(JSON.parse(result.stdout)).toMatchObject({ writable: false })
     }
     finally {
       await rm(app, { recursive: true, force: true })

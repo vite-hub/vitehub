@@ -220,7 +220,6 @@ export const WorkspaceShell = defineComponent({
         h(ViteHubTabs, {
           "aria-label": "Workspace panels",
           class: "vh-ws-tab-list",
-          content: false,
           items: items.value.map(({ badge, label, value }) => ({ badge: badge === "" ? undefined : badge, label, value })),
           modelValue: active.value,
           "onUpdate:modelValue": (value: string | number) => {

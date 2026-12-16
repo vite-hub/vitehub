@@ -23,14 +23,16 @@ function render(access: Access, loadSections = vi.fn(async (): Promise<ConsoleAc
 }
 
 describe("member access values", () => {
-  it("sends an empty section map with a list, so a save clears old limits, and no sections for every app", () => {
+  it("sends an empty section map with a list, so a save clears old limits, and read or write for every app", () => {
     expect(accessInput({ projectIds: ["p1"], projectSections: {} })).toEqual({ projectIds: ["p1"], projectSections: {} })
     expect(accessInput({ projectIds: ["p1"], projectSections: { p1: ["site"], gone: ["env"] } })).toEqual({ projectIds: ["p1"], projectSections: { p1: ["site"] } })
-    expect(accessInput({ projectIds: null, projectSections: { p1: ["site"] } })).toEqual({ projectIds: null })
+    expect(accessInput({ projectIds: null, projectSections: { p1: ["site"] } })).toEqual({ access: "read" })
+    expect(accessInput({ projectIds: null, projectSections: {}, write: true })).toEqual({ access: "write" })
   })
 
-  it("summarizes every app, no app, and section limits", () => {
-    expect(accessSummary({ projectIds: null, projectSections: {} }, apps)).toBe("All apps")
+  it("summarizes every app to read or write, no app, and section limits", () => {
+    expect(accessSummary({ projectIds: null, projectSections: {} }, apps)).toBe("All apps · Read")
+    expect(accessSummary({ projectIds: null, projectSections: {}, write: true }, apps)).toBe("All apps · Write")
     expect(accessSummary({ projectIds: [], projectSections: {} }, apps)).toBe("No apps")
     expect(accessSummary({ projectIds: ["p1", "h1", "old"], projectSections: { h1: ["comments:read"] } }, apps)).toBe("Docs, Notes +1 · Section limits")
   })
@@ -52,10 +54,25 @@ describe("member access values", () => {
     expect(accessProblem({ projectIds: ["p1"], projectSections: { p1: ["env"] } }, apps)).toBeUndefined()
     expect(accessProblem({ projectIds: ["p1"], projectSections: { p1: ["mcp-client:read"] } }, apps)).toContain("Select an app section")
     expect(sameAccess({ projectIds: ["p1", "h1"], projectSections: { p1: ["site", "env"] } }, { projectIds: ["h1", "p1"], projectSections: { p1: ["env", "site"] } })).toBe(true)
+    expect(sameAccess({ projectIds: null, projectSections: {} }, { projectIds: null, projectSections: {}, write: true })).toBe(false)
   })
 })
 
 describe("the member access editor", () => {
+  it("shows read, write, and selected apps, and switches between read and write every app", async () => {
+    const { wrapper, model, radio } = render({ projectIds: null, projectSections: {} })
+    expect(radio("Apps")!.vm.$.props.modelValue).toBe("read")
+    expect(wrapper.text()).toContain("Read all apps")
+    expect(wrapper.text()).toContain("Write all apps")
+    radio("Apps")!.vm.$emit("update:modelValue", "write")
+    await flushPromises()
+    expect(model()).toEqual({ projectIds: null, projectSections: {}, write: true })
+    radio("Apps")!.vm.$emit("update:modelValue", "read")
+    await flushPromises()
+    expect(model()).toEqual({ projectIds: null, projectSections: {} })
+    wrapper.unmount()
+  })
+
   it("starts Selected apps with no app, and drops an app's limits when the app is unchecked", async () => {
     const { wrapper, model, radio } = render({ projectIds: null, projectSections: {} })
     radio("Apps")!.vm.$emit("update:modelValue", "some")

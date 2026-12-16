@@ -50,7 +50,7 @@ Generated Agent routes and Schedules pass the default export of `server/content.
 
 | Tool | Operation | Access check | Default policy | Effect |
 | --- | --- | --- | --- | --- |
-| `content_list_collections` | `read` | none | `allow` | Lists collections and singletons with `kind`, `label`, `titleField`, `format`, `fields`, `path`, the singleton `id`, and which of `read` (`read-draft` in `authorize`), `write`, and `publish` the user may do. |
+| `content_list_collections` | `read` | none | `allow` | Lists collections and singletons with `kind`, `label`, `titleField`, `format`, `fields`, `path`, the singleton `id`, and which of `read` (`read-draft` in `authorize`), `write`, and `publish` the user may do. With `read-draft`, it also lists registered [Markdown components](/docs/cms/markdown-components) and their prop defaults. |
 | `content_list_documents` | `read` | `read-draft`, then `read-draft` for each document | `allow` | Lists documents without bodies. Takes `ref`, `filter`, `search`, `sort`, `limit` (default 20, max 100), and `cursor`. |
 | `content_get_document` | `read` | `read-draft` for the document | `allow` | Returns one document with `data`, `body`, `digest`, `updatedAt`, and the field `issues` of a draft. |
 | `content_status` | `read` | `read-draft`, then `read-draft` for each document | `allow` | Compares draft and published: `draft`, `published`, `changed`, or `deleted`, with each draft digest, `issues` count, and `schedule`. |

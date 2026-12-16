@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from "vitest"
 import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 
 import { apiKey } from "../src/api-key.ts"
+import { bluesky } from "../src/bluesky.ts"
+import { chatgpt } from "../src/chatgpt.ts"
 import { connectionsConsoleSection } from "../src/console.ts"
 import { defineConnection } from "../src/definition.ts"
 import { createConnectionsHandler } from "../src/http.ts"
@@ -51,11 +53,26 @@ describe("Connections in the Console", () => {
       store: createStore(),
     })
     const rows = await operation("connections.list")({}, consoleCall()) as Array<{ name: string }>
-    expect(rows.find(row => row.name === "invalid")).toMatchObject({ keyError: "CONNECTIONS_INVALID_PROVIDER", status: "disconnected" })
-    expect(rows.find(row => row.name === "unset")).toMatchObject({ status: "disconnected" })
+    expect(rows.find(row => row.name === "invalid")).toMatchObject({ credentialLabel: "Fallback API key", keyError: "CONNECTIONS_INVALID_PROVIDER", status: "disconnected" })
+    expect(rows.find(row => row.name === "unset")).toMatchObject({ credentialLabel: "API key", setupCommand: `printf %s "$KEY" | vitehub connections set-key 'unset'`, status: "disconnected" })
     expect(rows.find(row => row.name === "unset")).not.toHaveProperty("keyError")
     expect(JSON.stringify(rows)).not.toContain(invalidKey)
-    expect(connectionsConsoleSection.view.columns).toContainEqual(expect.objectContaining({ key: "keyError" }))
+    expect(connectionsConsoleSection.view.columns).toContainEqual(expect.objectContaining({ key: "status", secondary: "keyError" }))
+  })
+
+  it("directs only Connections without a Connect button to the CLI", async () => {
+    setConnectionsRuntimeConfig({
+      definitions: {
+        "team's $feed": defineConnection({ provider: bluesky({ handle: "alice.test" }) }),
+        chat: defineConnection({ provider: chatgpt({ appName: "Example" }), access: { "agent:assistant": { read: true } } }),
+        mail: mailConnection(),
+      },
+      store: createStore(),
+    })
+    const rows = await operation("connections.list")({}, consoleCall()) as Array<{ name: string }>
+    expect(rows.find(row => row.name === "chat")).toMatchObject({ credentialLabel: "ChatGPT", setupCommand: "vitehub connections connect 'chat'" })
+    expect(rows.find(row => row.name === "team's $feed")).toMatchObject({ setupCommand: `printf %s "$APP_PASSWORD" | vitehub connections set-key 'team'"'"'s $feed'` })
+    expect(rows.find(row => row.name === "mail")).not.toHaveProperty("setupCommand")
   })
 
   it("connects through the app's callback without an app session", async () => {
@@ -73,6 +90,8 @@ describe("Connections in the Console", () => {
 
     const [connection] = await operation("connections.list")({}, consoleCall()) as Array<{ status: string, account: string }>
     expect(connection).toMatchObject({ account: "owner@example.com", id: "mail", status: "connected" })
+    expect(connection).not.toHaveProperty("credentialLabel")
+    expect(connection).not.toHaveProperty("setupCommand")
     const activity = await test.runtime.activity({ name: "mail" })
     expect(activity.some(event => event.action === "replace" && event.actor.id === "u1")).toBe(true)
   })

@@ -47,7 +47,7 @@ defineExpose({
         </component>
         <p v-if="description" class="mt-0.5 text-xs text-pretty text-muted">{{ description }}</p>
       </div>
-      <div v-if="$slots.actions" class="flex shrink-0 items-center gap-1">
+      <div v-if="$slots.actions" class="flex max-w-full shrink-0 items-center gap-1">
         <slot name="actions" />
       </div>
     </div>
