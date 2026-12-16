@@ -998,6 +998,21 @@ describe("MCP sign-in callback of an account Console", () => {
     await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith("/mcp-client?connection=mcp_1"))
   })
 
+  it("returns a sign-in that began in the MCP page of a project to that project, and only to a project of the person", async () => {
+    const tab = new Map<string, string>()
+    vi.stubGlobal("sessionStorage", { getItem: (key: string) => tab.get(key) ?? null, removeItem: (key: string) => tab.delete(key), setItem: (key: string, value: string) => tab.set(key, value) })
+    tab.set("vitehub-console:mcp-return:random", appB.id)
+    const first = await boot({ teamId: "t-b", projects: [appB] }, connected)
+    await first.module.finishConsoleMcpSignIn()
+    await vi.waitFor(() => expect(first.navigate).toHaveBeenCalledWith("/mcp?connection=mcp_1"))
+    expect(tab.has("vitehub-console:mcp-return:random")).toBe(false)
+
+    tab.set("vitehub-console:mcp-return:random", "https://evil.example.com")
+    const second = await boot({ teamId: "t-b", projects: [appB] }, connected)
+    await second.module.finishConsoleMcpSignIn()
+    await vi.waitFor(() => expect(second.navigate).toHaveBeenCalledWith("/mcp-client?connection=mcp_1"))
+  })
+
   it("says why the sign-in did not finish, with the way back", async () => {
     const refused = { ok: false, code: "CONSOLE_MCP_AUTHORIZATION_FAILED", message: "This sign-in is not known.", status: 404 }
     const { module, navigate } = await boot({ teamId: "t-b", projects: [appB] }, refused)

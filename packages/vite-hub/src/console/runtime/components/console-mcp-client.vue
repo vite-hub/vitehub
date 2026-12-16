@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
 import { McpClient, consoleMcpAdapter } from "../client/mcp-adapter";
 import { consoleMcpEndpoint, requestConsoleMcp } from "../client/mcp-client";
+import { consoleProject } from "../client/project";
 import { consoleDocsBase } from "../sections";
 import Icon from "./console-icon.vue";
 import ConsoleMcpConnect from "./console-mcp-connect.vue";
@@ -14,6 +15,8 @@ import ConsoleState from "./console-state.vue";
 import "./console-mcp.css";
 
 import type { ConsoleMcpConnection, ConsoleMcpOverview } from "../mcp-client";
+
+const props = defineProps<{ project?: boolean }>();
 
 const overview = ref<ConsoleMcpOverview>();
 const loading = ref(true);
@@ -51,7 +54,7 @@ async function load(): Promise<void> {
   loading.value = true;
   error.value = undefined;
   try {
-    const next = await requestConsoleMcp("mcp-client.list", {}, controller.signal);
+    const next = await requestConsoleMcp("mcp-client.list", props.project ? { origin: consoleProject().app?.origin ?? "" } : {}, controller.signal);
     if (!controller.signal.aborted) overview.value = next;
   }
   catch (cause) {
@@ -130,15 +133,23 @@ onBeforeUnmount(() => request?.abort());
         <div data-slot="skeleton" aria-hidden="true" class="h-16 w-full" />
       </div>
       <ConsoleState
-        v-else
-        section="mcp-client"
+        v-else-if="project && !overview?.servers.length"
+        section="mcp"
         :docs="`${consoleDocsBase}/console/mcp-client`"
         icon="ismcpok:logo"
-        title="Connect to an MCP server"
+        title="This app announces no MCP server"
+        description="The Console finds the MCP server of an app in the OAuth metadata that the app serves at /.well-known/oauth-protected-resource. Connect to another server from the MCP client page."
+      />
+      <ConsoleState
+        v-else
+        :section="project ? 'mcp' : 'mcp-client'"
+        :docs="`${consoleDocsBase}/console/mcp-client`"
+        icon="ismcpok:logo"
+        :title="project ? 'Connect to the MCP server of this app' : 'Connect to an MCP server'"
         description="The Console connects from the server as you, with OAuth or a token, and keeps every token on the server. Your connections work in every app. Connect again as other accounts to compare what each one sees."
-        :actions="[{ label: 'Connect', icon: 'i-lucide-plus', onClick: () => connect() }]"
+        :actions="[{ label: 'Connect', icon: 'i-lucide-plus', onClick: () => connect(project ? { server: overview!.servers[0]!.url } : undefined) }]"
       >
-        <ul v-if="overview?.servers.length" class="grid w-full max-w-md gap-2 text-start">
+        <ul v-if="!project && overview?.servers.length" class="grid w-full max-w-md gap-2 text-start">
           <li v-for="candidate in overview.servers" :key="candidate.url" class="flex min-w-0 items-center gap-3 rounded-lg border border-default px-3 py-2.5">
             <Icon name="i-lucide-server" class="size-4 shrink-0 text-muted" aria-hidden="true" />
             <span class="grid min-w-0 flex-1">
@@ -156,6 +167,7 @@ onBeforeUnmount(() => request?.abort());
     v-model:open="connectOpen"
     :preset="connectPreset"
     :servers="overview?.servers ?? []"
+    :return-to-project="project"
     @connected="connected"
   />
 </template>
