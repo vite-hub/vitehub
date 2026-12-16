@@ -2340,6 +2340,9 @@ importers:
       vite-hub:
         specifier: workspace:*
         version: link:../vite-hub
+      whocalls:
+        specifier: catalog:runtime
+        version: 0.0.1
       zod:
         specifier: catalog:runtime
         version: 4.6.7

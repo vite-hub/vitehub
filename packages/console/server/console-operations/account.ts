@@ -17,7 +17,7 @@ function scopeReport(held: readonly string[]) {
     granted: scopes.filter(scope => held.includes(scope)),
     missing: scopes.filter(scope => !held.includes(scope)).map(scope => ({
       scope,
-      tools: consoleOperations.flatMap(operation => "oauthScope" in operation && operation.oauthScope === scope && operation.mcp ? [operation.mcp.name] : []),
+      tools: consoleOperations.flatMap(operation => "oauthScope" in operation && operation.oauthScope === scope && operation.mcp && "tool" in operation.mcp ? [operation.mcp.tool] : []),
     })),
   }
 }

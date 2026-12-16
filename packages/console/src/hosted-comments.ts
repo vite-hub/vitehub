@@ -1,7 +1,7 @@
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm"
 
 import { readBoundedHttpBody } from "@vite-hub/internal/http-request"
-import { operationInputJsonSchema, parseOperationInput, toOperationFailure } from "@vite-hub/internal/operations"
+import { operationErrorOf, operationInputJsonSchema, operationResultOf } from "@vite-hub/internal/operations"
 import { getCloudflareEnv, runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { siteAccessRoles } from "@vite-hub/internal/site-token"
 import { authSqliteSchema } from "vite-hub/auth/schema"
@@ -9,6 +9,7 @@ import { commentsRoleAllows, defineComments } from "vite-hub/comments"
 import { createCommentsHandler } from "vite-hub/comments/runtime"
 import { commentActions, commentsOperations, hostedCommentNoticeRoom, hostedCommentsChangeNotice, hostedCommentsEndedNotice, hostedCommentsNoticeDefinition, installComments } from "vite-hub/comments/server"
 import { isRealtimeAvailable, useRealtime } from "vite-hub/realtime/server"
+import { createRegistry } from "whocalls"
 
 import { consoleErrorDiagnostics } from "./error-diagnostics.ts"
 import { renderHostedCommentsSignIn } from "./hosted-comments-page.ts"
@@ -25,6 +26,7 @@ import {
   redeemHostedCommentsCode,
 } from "./hosted-comments-session.ts"
 import { consoleMemberApps, memberReaches, sectionModeIn } from "./member-apps.ts"
+import { consoleHandledOperation } from "./operation-registry.ts"
 import { consoleProjects } from "./projects.ts"
 import { consoleSiteGrants, createConsoleSiteStore, siteMemberAccess, sitePassCookie, sitePassSetCookie } from "./site-access.ts"
 
@@ -369,22 +371,31 @@ async function runSiteOperation(name: string, input: unknown, who: CommentsCalle
     return commentActions.get(input as Parameters<typeof commentActions.get>[0], who)
   }
   if (name === "comments.threads") {
-    // SAFETY: parseOperationInput checked the input with the schema of comments.threads.
+    // SAFETY: The registry checked the input with the schema of comments.threads.
     return commentActions.threads(input as Parameters<typeof commentActions.threads>[0], who)
   }
   if (name === "comments.reply") {
-    // SAFETY: parseOperationInput checked the input with the schema of comments.reply.
+    // SAFETY: The registry checked the input with the schema of comments.reply.
     return (await commentActions.reply(input as Parameters<typeof commentActions.reply>[0], who, { allowResolved: true })).thread
   }
   if (name === "comments.resolve") {
-    // SAFETY: parseOperationInput checked the input with the schema of comments.resolve.
+    // SAFETY: The registry checked the input with the schema of comments.resolve.
     const resolve = input as ResolveEntry | { threads: ResolveEntry[] }
     if ("threads" in resolve) return commentActions.resolveThreads(resolve.threads, who)
     return (await commentActions.resolveThreads([resolve], who))[0]
   }
-  // SAFETY: parseOperationInput checked the input with the schema of comments.reopen.
+  // SAFETY: The registry checked the input with the schema of comments.reopen.
   return commentActions.setStatus(input as Parameters<typeof commentActions.setStatus>[0], who, "open")
 }
+
+const siteRegistry = createRegistry([...siteOperations.values()].map(operation => consoleHandledOperation<CommentsCaller>(operation, async (input, who) => {
+  try {
+    return await runSiteOperation(operation.name, input, who)
+  }
+  catch (error) {
+    throw operationErrorOf(error)
+  }
+})), { callers: ["mcp", "ui"], name: "vitehub-console", version: "0.0.0" })
 
 /**
  * Run an operation of a site project for a member of its team, on the comments that the Console keeps for the site.
@@ -410,13 +421,10 @@ export async function runHostedCommentsOperation(db: ConsoleDatabase, project: H
   const member = await hostedMember(db, project, input.userId)
   if (!member) return failure(403, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_ACCESS_ENDED())
   const who: CommentsCaller = { runtime: hostedComments(db, project).runtime, user: userOf(member), gate: {}, console: true }
-  try {
-    return { ok: true, status: 200, value: await runSiteOperation(operation.name, await parseOperationInput(operation, input.input), who) ?? null }
-  }
-  catch (error) {
-    const { code, fix, message, status } = toOperationFailure(error)
-    return { error: { code, message, ...(fix ? { fix } : {}) }, ok: false, status }
-  }
+  const result = operationResultOf(await siteRegistry.call(operation.name, input.input ?? {}, { app: who, caller: input.reference ? "mcp" : "ui" }))
+  if (result.ok) return { ok: true, status: 200, value: result.value ?? null }
+  const { code, fix, message, status } = result
+  return { error: { code, message, ...(fix ? { fix } : {}) }, ok: false, status }
 }
 
 function roomProjectId(documentId: string | null): string | undefined {
