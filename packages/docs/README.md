@@ -11,7 +11,7 @@ You write Markdown. The defaults give you a complete site. When a default does n
 ## Install
 
 ```sh
-pnpm add @vite-hub/docs nuxt @nuxt/ui tailwindcss comark @comark/vue @comark/html comark-ui
+pnpm add @vite-hub/docs nuxt comark @comark/vue @comark/html comark-ui
 ```
 
 ```ts
@@ -24,7 +24,7 @@ export default defineNuxtConfig({
 })
 ```
 
-The module installs Nuxt UI, `@vite-hub/ui`, `nuxt-agent-discovery`, and `nuxt-link-checker` for you, so a new site does not add them to `modules`. An app that already lists `@nuxt/ui` keeps it before the docs module, as in [Add docs to an existing app](#add-docs-to-an-existing-app). Content serves the agent files: `/raw/<page>.md`, `llms.txt`, `llms-full.txt`, `sitemap.md`, `sitemap.xml`, and the MCP server. Set `site.url` to the public origin: llms.txt, canonical links, and the raw Markdown links use it.
+The module installs ViteHub UI, Nuxt Icon, color mode, fonts, agent discovery, and the link checker. Content serves the agent files: `/raw/<page>.md`, `llms.txt`, `llms-full.txt`, `sitemap.md`, `sitemap.xml`, and the MCP server. Set `site.url` to the public origin: llms.txt, canonical links, and the raw Markdown links use it.
 
 The module turns off Nuxt's idle prefetch of lazy chunks in the whole app, such as the editor and the comark blocks. A page loads the chunks that it renders. A link loads its page and payload when the reader points at it or focuses it, unless the app sets `experimental.defaults.nuxtLink.prefetchOn`.
 
@@ -47,15 +47,15 @@ content/docs/
 ```ts
 // nuxt.config.ts
 export default defineNuxtConfig({
-  modules: ["@nuxt/ui", "@vite-hub/docs/nuxt"],
+  modules: ["@vite-hub/docs/nuxt"],
   docs: { site: { name: "Acme", url: "https://acme.dev" } },
 })
 ```
 
 - The docs page answers only below `/docs`. The app keeps its own pages, its layouts, and its error page, also next to its own `pages/[...slug].vue`.
-- The app keeps its `app.vue`. The docs layouts draw the site header, the search, and the page head on docs pages only. The `app.vue` must wrap `<NuxtPage />` in `<UApp>` and `<NuxtLayout>`, as Nuxt UI and Nuxt layouts need. The development server warns when one is missing.
+- The app keeps its `app.vue`. The docs layouts draw the site header, the search, and the page head on docs pages only. Wrap `<NuxtPage />` in `<NuxtLayout>` to use these layouts.
 - The build prerenders every docs page and crawls nothing else, so the app's own pages stay server-rendered.
-- The docs theme applies to the docs pages only. The app's pages keep its Nuxt UI theme. See [Theme](#theme).
+- The docs theme applies to the docs pages only. The rest of the app keeps its theme. See [Theme](#theme).
 
 ## Content
 
@@ -461,18 +461,16 @@ Set `docs: { parser: "./docs.parser.ts" }`. The page route, search, and Console 
 
 ### Design
 
-The design follows the comark-ui site on top of the ViteHub design system (`runtime/theme/vitehub.css` and `vitehubTheme` in `src/vitehub-theme.ts`): Geist, neutral grays, hairline rings, 6px controls and 8px cards, one blue focus ring, a faint grain on the page, and GitHub code colors. On docs pages the sidebar holds the brand, search, a rail of sections or groups next to the page list, and a row at its foot with GitHub, the socials, and the color mode button. Other pages, and phones, get a header with the same parts. Text, code, and focus rings pass WCAG AA in light and dark mode. Change it in two places:
+The site uses ViteHub UI controls and UI SDK for menus, search, tabs and dialogs. The module loads the kit's Tailwind utilities and `runtime/theme/vitehub.css`. Set CSS variables in your stylesheet to change the reading width (`--vh-content-width`), table of contents (`--vh-toc-width`), panel width (`--vh-panel-width`), or font (`--font-sans`).
 
-- `app.config.ts` `ui` keys. Your values win over the design. The design wins over the Nuxt UI defaults, also when `@nuxt/ui` comes first in `modules`.
-- CSS variables in your stylesheet, such as `--vh-content-width` (prose width), `--vh-toc-width`, `--vh-panel-width`, `--vh-grain` (`none` turns the grain off), `--font-sans`, and the Nuxt UI `--ui-*` colors.
+**Upgrading an existing site**. Docs no longer installs Nuxt UI or reads `app.config.ts` UI slots. Move docs overrides to CSS on `.vh-docs-root`. Remove the old provider and module from a standalone site. If other pages use them, keep them in the host. The module no longer exports `DocsThemeScope`.
 
 If a font provider fails, the build reports the error and continues. The browser can use the fallback fonts. To fail the build instead, set `fonts.throwOnError: true` in `nuxt.config.ts`.
 
 In an app with its own `app.vue`, the theme stays on the docs pages:
 
 - The theme's CSS applies below the `vh-docs` class. The docs layouts put it on `<html>` on docs pages only.
-- The docs layouts give the theme's slot classes and default props to Nuxt UI's `<UTheme>`, with the live `app.config.ts` UI values above the design. The app's pages keep their look.
-- The docs pages use the app's Nuxt UI colors and icons. To change the docs pages only, set the CSS variables on `:root.vh-docs`.
+- The kit colors apply inside `.vh-docs-root`. Your host retains its own app config and components.
 
 ### Link checks
 
@@ -501,7 +499,7 @@ Product landing components become plain Markdown, with the hero tagline, hosts, 
 
 Every page gets its title, description, canonical link, Open Graph and Twitter tags, Schema.org (`WebSite`, `WebPage`, `TechArticle`, and a breadcrumb), and a share image, from its frontmatter and the `site` options. [Nuxt SEO](https://nuxtseo.com) does the work: `nuxt-site-config` takes `site`, `nuxt-schema-org` writes the graph, and `nuxt-og-image` renders each image while the build prerenders, so the server carries no renderer and a Worker stays small. The default image shows the site, the section, the page title, and the description. A page sets `seo.image` to share a file of its own. For another design, add `components/OgImage/Docs.takumi.vue` with the props `title`, `description`, `site`, `section`, `logo`, and `host`, and set `ogImage: { component: "Docs" }`. An app page, such as a playground, calls `useDocsSeo({ title, description })` to get the same tags and image.
 
-Search indexes every page by heading. `⌘K` opens it. Page titles rank first, then headings, then text, and a typo still finds the page. A production page loads the index from `/api/_docs/search.json` when a reader hovers or focuses a search button, or when the dialog first opens. With Save-Data on, and in development, the index loads only when the dialog first opens. `::agent-only` content is not indexed.
+Search shows matching pages from the navigation while the full index loads. In development the server checks the Markdown on each request and only parses pages that changed. `⌘K` opens it. Page titles rank first, then headings, then text, and a typo still finds the page. A production page loads the index from `/api/_docs/search.json` when a reader hovers or focuses a search button, or when the dialog first opens. With Save-Data on, and in development, the index loads only when the dialog first opens. `::agent-only` content is not indexed.
 
 ## Comments
 

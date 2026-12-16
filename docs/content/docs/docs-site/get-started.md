@@ -32,18 +32,18 @@ Create a folder for the site. Add a `package.json` with the two scripts that Nux
 }
 ```
 
-Install Nuxt, Nuxt UI, Tailwind CSS, Comark with its Vue and HTML renderers, `comark-ui`, and the docs module. `vite-hub` gives the module its `vite-hub/docs/nuxt` path.
+Install Nuxt, Comark with its Vue and HTML renderers, `comark-ui`, and the docs module. `vite-hub` gives the module its `vite-hub/docs/nuxt` path.
 
 On Nuxt 4.7, add the `nitro` package, and use ViteHub 0.5.1 or newer:
 
 ```bash pm [commands/install-nuxt-47]
-pnpm add 'vite-hub@>=0.5.1 <1' '@vite-hub/docs@>=0.5.1 <1' nuxt@^4.7.0 nitro @nuxt/ui tailwindcss comark @comark/vue @comark/html comark-ui
+pnpm add 'vite-hub@>=0.5.1 <1' '@vite-hub/docs@>=0.5.1 <1' nuxt@^4.7.0 nitro comark @comark/vue @comark/html comark-ui
 ```
 
 Nuxt 5 is only in nightly builds for now:
 
 ```bash pm [commands/install]
-pnpm add vite-hub @vite-hub/docs nuxt@npm:nuxt-nightly@5x @nuxt/ui tailwindcss comark @comark/vue @comark/html comark-ui
+pnpm add vite-hub @vite-hub/docs nuxt@npm:nuxt-nightly@5x comark @comark/vue @comark/html comark-ui
 ```
 
 ::
@@ -69,7 +69,7 @@ export default defineNuxtConfig({
 
 - `name` shows in the page titles and in `llms.txt`.
 - `url` is the public address of the site. The links in `llms.txt` and in the Markdown copies start with it. `llms.txt` is the list of pages for coding agents.
-- `modules` has only one entry. The docs module adds Nuxt UI and the other modules that it needs.
+- `modules` has only one entry. The docs module sets up icons, color mode, fonts and the shared controls.
 
 ::
 

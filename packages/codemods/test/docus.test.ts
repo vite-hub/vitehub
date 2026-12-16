@@ -34,6 +34,19 @@ describe("docus", () => {
     await expect(formatReport(run)).toMatchFileSnapshot(join(fixtures, "docus", "output", "report.txt"))
   })
 
+  it("leaves a host app's own controls and styles at their installed versions", async () => {
+    const host = { "@nuxt/ui": "4.12.0", tailwindcss: "4.3.5" }
+    const cwd = await createApp({
+      "nuxt.config.ts": "export default defineNuxtConfig({ extends: 'docus', modules: ['@nuxt/ui'] })\n",
+      "package.json": JSON.stringify({ dependencies: { docus: "^5.0.0", ...host } }),
+      "content/index.md": "# Home\n",
+    })
+    const run = await runCodemod("docus", { cwd, dryRun: true })
+    const manifest = run.result.edits.find(edit => edit.path === "package.json")
+    expect(JSON.parse(manifest!.after!)).toMatchObject({ dependencies: host })
+    expect(run.result.edits.find(edit => edit.path === "nuxt.config.ts")?.after).toContain("'@nuxt/ui'")
+  })
+
   it("adds the module to an existing modules list and keeps other layers", async () => {
     const cwd = await createApp({
       "nuxt.config.ts": "export default defineNuxtConfig({\n  extends: ['docus', './theme'],\n  modules: ['@nuxt/image'],\n})\n",
