@@ -112,6 +112,7 @@ interface ContentReadOptions {
 }
 
 interface ContentCollectionHandle {
+  components?: Readonly<Record<string, unknown>>
   fields: readonly string[]
   format: "json" | "markdown" | "yaml"
   get: (id: string, options?: ContentReadOptions) => Promise<ContentDocumentRecord | null>
@@ -576,20 +577,24 @@ function contentTools(
   const tools: AgentToolSet = {}
   if (options.enabled.has("read")) {
     tools.content_list_collections = defineInternalTool<Record<string, never>>({
-      description: "List the Content collections and singletons this Agent can use, with their fields, format, locales (source locale first), and what the current user may do in each.",
+      description: "List the Content collections and singletons this Agent can use, with their fields, format, Comark components and props, locales (source locale first), and what the current user may do in each.",
       execute: async () => ({
-        collections: await Promise.all(scoped.map(async entry => ({
-          access: Object.fromEntries(await Promise.all(operationNames.map(async operation => [operation, await can(operation === "read" ? "read-draft" : operation, entry.name)] as const))),
-          fields: [...entry.fields],
-          format: entry.format,
-          kind: entry.kind,
-          label: entry.label,
-          name: entry.name,
-          path: entry.path,
-          ...(entry.kind === "singleton" ? { id: entry.id } : {}),
-          ...(entry.locales?.length ? { locales: [...entry.locales] } : {}),
-          ...(entry.titleField ? { titleField: entry.titleField } : {}),
-        }))),
+        collections: await Promise.all(scoped.map(async (entry) => {
+          const access = Object.fromEntries(await Promise.all(operationNames.map(async operation => [operation, await can(operation === "read" ? "read-draft" : operation, entry.name)] as const)))
+          return {
+            access,
+            fields: [...entry.fields],
+            format: entry.format,
+            kind: entry.kind,
+            label: entry.label,
+            name: entry.name,
+            path: entry.path,
+            ...(access.read && entry.components && Object.keys(entry.components).length ? { components: entry.components } : {}),
+            ...(entry.kind === "singleton" ? { id: entry.id } : {}),
+            ...(entry.locales?.length ? { locales: [...entry.locales] } : {}),
+            ...(entry.titleField ? { titleField: entry.titleField } : {}),
+          }
+        })),
       }),
       icon: "i-lucide-library",
       inputSchema: { additionalProperties: false, properties: {}, type: "object" },

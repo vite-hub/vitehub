@@ -35,7 +35,7 @@ When the app lacks something a feature needs, the Console shows the fix in its p
 | --- | --- |
 | Find a document | Search, filter by state (draft, changed, published, deleted) or by enum, boolean, and tag fields, and sort by title or the first date field. **Updated** shows the last change. Hover it for the exact time. |
 | Edit fields | Property rows under the title, from the collection's [JSON Schema](/docs/content/configure#fields). Empty optional fields fold behind **Show N more**. JSON and YAML documents have no body, so their rows fill the page and show every field. |
-| Edit the body | A block editor over the Markdown. Select text to format it. Type <kbd>/</kbd> to insert blocks, images, and the collection's [components](/docs/content/configure#define-collections). Hover a block for ⋮⋮ (move, turn into, duplicate, copy link, delete) and + (insert below). |
+| Edit the body | A block editor over the Markdown. Select text to format it. Type <kbd>/</kbd> to insert blocks, images, and the collection's [components](/docs/cms/markdown-components). Hover a block for ⋮⋮ (move, turn into, duplicate, copy link, delete) and + (insert below). |
 | Edit SEO | A [`seo()` field](/docs/content/seo#seo-fields) adds an **SEO** group with counters, fallbacks, previews, and **Hide from search**. See [SEO](/docs/content/seo#console). |
 | See the fields | **Fields** in the header of a collection, and on each row of **Settings**, opens a read-only list of the fields with their type, the title field, the path, and the format. Change the `fields` of the collection in code to change the form. |
 | Edit settings | Open **Settings**, or find the singleton with <kbd>⌘</kbd> <kbd>K</kbd>. It opens straight into its editor with field defaults until the first edit saves it. The Console cannot delete it. |
@@ -136,7 +136,7 @@ The editing menu in the header switches between **Collaborative** and **Local on
 
 The rich editor edits the Markdown body through Comark. Opening a document or switching between Rich and Source writes nothing, so the text stays byte for byte until someone edits it. A save keeps comments, quotes, and key order on unchanged frontmatter lines when it can edit the YAML safely. For files with CRLF line endings or frontmatter that cannot be edited safely, a save rewrites the frontmatter. After an edit, the editor writes canonical Markdown, so `*` bullets can become `-`. Marks around the same text are equal to the editor, so `**[a](/x)**` can become `[**a**](/x)`.
 
-If a body uses Markdown the rich editor would drop, such as a footnote definition the base parser drops, Rich mode is read-only for it and says so. Edit it in Source. Components round-trip through the shared Comark UI schema without a collection declaration.
+Rich mode opens a body read-only if saving would lose Markdown. For example, edit `[Walk][trail]` and its shared definition `[trail]: /walk` in Source. Inline links such as `[Walk](/walk)` stay editable in Rich mode. Components round-trip through the shared Comark UI schema without a collection declaration.
 
 Images from the `/` menu, or pasted or dropped into the body, go through the [media picker](#pick-media-for-documents). The title is the page heading, so start the body with its first paragraph, not a `# Title` that repeats it.
 
