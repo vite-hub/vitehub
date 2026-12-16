@@ -409,6 +409,7 @@ export async function requestConsoleOperation(
         if (error instanceof Error && error.name === "AbortError") throw error
         throw consoleNetworkError(error)
       }
+      if (consoleProject() !== project) throw new DOMException("The selected project changed.", "AbortError")
       answer = response.clone()
       if (response.status !== 304 || !cached || !cacheKey) return response
       writeRpcCache(cacheKey, { etag: response.headers.get("etag") ?? cached.etag, value: cached.value })
