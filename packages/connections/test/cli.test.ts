@@ -8,6 +8,7 @@ import { agentEnvAccess } from "../../env/test/agent-access.ts"
 
 import { createConnectionsCliContributor, runConnectionsCli } from "../src/cli.ts"
 import { defineConnection } from "../src/definition.ts"
+import { googleCloud } from "../src/google-cloud.ts"
 import { createConnectionsHandler } from "../src/http.ts"
 import { ACCESS_TOKEN, connect, createTestRuntime, REFRESH_TOKEN, testProvider } from "./helpers.ts"
 
@@ -165,6 +166,16 @@ describe("vitehub connections", () => {
     expect(harness.output.stdout).toMatch(/\n\nSign in with the \*\*support\*\* inbox\.\n$/)
     expect(await harness.run("inspect", ["mail", "--json"])).toBe(0)
     expect(harness.output.stdout).toContain('"docs": "Sign in with the **support** inbox.\\n"')
+  })
+
+  it("names the host identity, and says where to revoke it", async () => {
+    const provider = googleCloud({ origins: ["https://bigquery.googleapis.com"], serviceAccount: "analytics@example.iam.gserviceaccount.com", workloadIdentityProvider: "projects/1/locations/global/workloadIdentityPools/vercel/providers/vercel" })
+    const harness = cli(createTestRuntime(async () => defineConnection({ provider })))
+    expect(await harness.run("inspect", ["mail"])).toBe(0)
+    expect(harness.output.stdout).toContain("mail  google-cloud  connected\n  signed by the host: analytics@example.iam.gserviceaccount.com\n")
+    expect(await harness.run("revoke", ["mail", "--yes"])).toBe(1)
+    expect(harness.output.stderr).toContain("ViteHub stores no credential for it")
+    expect(harness.output.stderr).toContain("workloadIdentityPools/vercel/providers/vercel` in Google Cloud")
   })
 
   it("prints the connect URL for a deployed app", async () => {

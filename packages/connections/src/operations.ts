@@ -65,6 +65,7 @@ const credentialLabels = new Map<ConnectionInspection["credential"], string>([
   ["api-key", "API key"],
   ["app-password", "App password"],
   ["chatgpt", "ChatGPT"],
+  ["federated", "Signed by the host"],
   ["oauth2", "OAuth 2.0"],
 ])
 
@@ -82,7 +83,8 @@ function item(connection: ConnectionInspection): ConnectionsConsoleItem {
   const credentialLabel = connection.keySource === "fallback" ? "Fallback API key" : credentialLabels.get(credential)
   return {
     id: connection.name,
-    ...(account ? { account } : { credentialLabel: needsSetup && credential === "oauth2" ? "—" : credentialLabel }),
+    ...(account ? { account } : {}),
+    ...(!account || credential === "federated" ? { credentialLabel: needsSetup && credential === "oauth2" ? "—" : credentialLabel } : {}),
     ...(connection.connectedAt ? { connectedAt: time(connection.connectedAt) } : {}),
     credential,
     ...(connection.expiresAt ? { expiresAt: time(connection.expiresAt) } : {}),

@@ -17,6 +17,7 @@ icon: i-lucide-plug
 | You need | Use |
 | --- | --- |
 | Connected OAuth grants or runtime API keys | Connections |
+| AWS or Google Cloud APIs without a stored key | [`aws()` and `googleCloud()`](/docs/connections/aws-google-cloud) |
 | User sign-in and app sessions | [Auth](/docs/auth) |
 | Static deploy settings and server secrets | [Env](/docs/env) |
 
@@ -34,6 +35,7 @@ icon: i-lucide-plug
 - [Per-caller access rules](/docs/connections/configure#access-rules): allow, deny, or require approval per caller. An `access` map denies unlisted callers.
 - [Redacted activity log](/docs/connections/server-api#activity): audit calls without storing tokens, headers, or request bodies.
 - [Built-in providers](/docs/connections/configure#oauth-provider-objects): call OAuth 2, API key, Google, and Bluesky providers with `useConnection()`.
+- [AWS and Google Cloud without stored keys](/docs/connections/aws-google-cloud): a Cloudflare binding or the Vercel OIDC token signs the requests.
 - [ChatGPT plan grants](/docs/connections/chatgpt): run Agents through the ChatGPT gateway, not `useConnection()`.
 
 ## Limits
