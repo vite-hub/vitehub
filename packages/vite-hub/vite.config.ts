@@ -113,6 +113,7 @@ const runtimeEntries = [
   "src/console/runtime/client/documents.ts",
   "src/console/runtime/client/format.ts",
   "src/console/runtime/client/editor.ts",
+  "src/console/runtime/client/embed.ts",
   "src/console/runtime/client/env-groups.ts",
   "src/console/runtime/client/env-status.ts",
   "src/console/runtime/client/live.ts",
