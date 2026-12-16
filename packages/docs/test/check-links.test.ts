@@ -188,4 +188,31 @@ describe("built docs links", () => {
       },
     );
   });
+
+  it("checks fragments targeting excluded pages without retaining other pages' link lists", () => {
+    output(
+      {
+        "a.html": '<a href="/embed/frame#section">Frame</a><a href="/z#end">End</a>',
+        "embed/frame.html": '<h2 id="section">Section</h2><a href="/missing">Ignored broken link</a>',
+        "z.html": '<h2 id="end">End</h2>',
+      },
+      (dir) => {
+        expect(
+          checkDocsLinks({
+            dir,
+            siteUrl: "https://docs.test",
+            excludePages: [/^\/embed\//],
+          }).pages,
+        ).toBe(2);
+        writeFileSync(join(dir, "embed/frame.html"), '<h2 id="other">Other</h2>');
+        expect(() =>
+          checkDocsLinks({
+            dir,
+            siteUrl: "https://docs.test",
+            excludePages: [/^\/embed\//],
+          }),
+        ).toThrow('no element with id "section"');
+      },
+    );
+  });
 });

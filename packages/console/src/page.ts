@@ -56,9 +56,10 @@ export function renderConsolePage(html: string, request: Request): string {
  * for the one inline script that ViteHub adds, the page tools check, which loads Comments for the people in
  * VITEHUB_CONSOLE_COMMENTERS: ViteHub reads it from this header. img-src https: shows avatars, such as GitHub's.
  * blob: lets Console import a trusted project's viewer without opening script or network access to the project origin.
- * font-src data: the build inlines its fonts.
+ * font-src data: the build inlines its fonts. `frameAncestor` is the one origin that may frame the page, only for the editor
+ * embed (editor-embed.ts); no page has it otherwise.
  */
-export function consolePagePolicy(nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))): string {
+export function consolePagePolicy(nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))), frameAncestor?: string): string {
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval' blob:`,
@@ -72,6 +73,26 @@ export function consolePagePolicy(nonce = btoa(String.fromCharCode(...crypto.get
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
-    "frame-ancestors 'none'",
+    `frame-ancestors ${frameAncestor ?? "'none'"}`,
   ].join("; ")
+}
+
+/**
+ * The headers of the Console page. `frameAncestor` is the origin that may frame the editor embed, from
+ * `consoleEditorEmbedFrameAncestor()`. Without it, the page cannot be framed: `X-Frame-Options: DENY` and
+ * `frame-ancestors 'none'`. With it, the policy names the origin and `X-Frame-Options` is left out, because it cannot
+ * name an origin.
+ */
+export function consolePageHeaders(frameAncestor?: string): Record<string, string> {
+  return {
+    "cache-control": "no-cache",
+    "content-security-policy": consolePagePolicy(undefined, frameAncestor),
+    "content-type": "text/html; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()",
+    "referrer-policy": "no-referrer",
+    "vary": "cookie",
+    "x-content-type-options": "nosniff",
+    ...frameAncestor ? {} : { "x-frame-options": "DENY" },
+  }
 }

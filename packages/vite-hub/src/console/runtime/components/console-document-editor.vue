@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isConsoleEmbed } from "../client/embed";
 import { consoleTimeOfDay } from "../client/format";
 import { today } from "@internationalized/date";
 import { Button } from "@ui-sdk/vue/button";
@@ -49,7 +50,7 @@ import {
 import { useLazyConsoleLiveDocument } from "../client/live-lazy";
 import { consoleMarkdownFieldsKey, splitConsoleFrontmatter, type ConsoleMarkdownFieldEditor } from "../client/markdown-fields";
 import { contentDraftShareUrl } from "@vite-hub/content/client";
-import { isRemoteProject, projectAppUrl, resolveProjectUrl } from "../client/project";
+import { consoleAppOrigin, isRemoteProject, projectAppUrl, resolveProjectUrl } from "../client/project";
 import { consoleLiveDefinition, consoleLiveLabel, consoleLiveUnavailable, consoleTabSession, useConsoleDocumentPresence } from "../client/presence";
 import { clearConsoleLocalDraft, consoleEditorMinWidth, consolePreviewMinWidth, consolePreviewUrl, consolePreviewWidth, consolePublishPreviewUrl, readConsoleLocalDraft, writeConsoleLocalDraft } from "../client/preview";
 import { useConsoleToast } from "../client/toast";
@@ -530,7 +531,7 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value));
 }
 
-const back = computed(() => props.parent ?? (single.value ? undefined : { label: props.collection.label, to: listRoute() }));
+const back = computed(() => (isConsoleEmbed() ? undefined : props.parent ?? (single.value ? undefined : { label: props.collection.label, to: listRoute() })));
 
 function listRoute() {
   return { name: route.name ?? undefined, params: { collection: props.collection.name, document: [] }, query: consoleListQueryFor(props.collection.name) };
@@ -1674,13 +1675,13 @@ function onTitleKeydown(event: KeyboardEvent): void {
   }
 }
 
-const previewUrl = computed(() => (props.locale || remote ? undefined : consolePreviewUrl(base.value?.url, window.location.origin)));
+const previewUrl = computed(() => (props.locale ? undefined : consolePreviewUrl(base.value?.url, consoleAppOrigin(window.location.origin))));
 const openingPreview = ref(false);
-async function openPreviewTab(sameTab = false): Promise<void> {
+async function openPreviewTab(): Promise<void> {
   if (!props.documentId || openingPreview.value) return;
   openingPreview.value = true;
   try {
-    await props.client.openPreview(props.collection.name, props.documentId!, { sameTab });
+    await props.client.openPreview(props.collection.name, props.documentId!);
   }
   catch (error) {
     toast.error(consoleErrorMessage(error, "The Console could not open the preview."));
@@ -1694,8 +1695,8 @@ watch(() => route.query.draft, (draft) => {
   if (draft === undefined || !props.documentId || props.locale) return;
   const query = { ...route.query };
   delete query.draft;
-  if (!remote) query.preview = null;
-  void router.replace({ query }).then(() => { if (remote) void openPreviewTab(true); });
+  query.preview = null;
+  void router.replace({ query });
 }, { immediate: true });
 const previewView = ref<ConsolePreviewView>("draft");
 const previewViewport = ref<ConsolePreviewViewport>("desktop");
@@ -2003,7 +2004,7 @@ const menuItems = computed(() => [[
           <Icon name="i-lucide-chevron-down" data-slot="trailingIcon" />
         </Button>
       </ConsoleMenu>
-      <!-- The preview frame shows pages of the Console origin. A Console on another origin opens the page in a new tab. -->
+      <!-- A remote Console also opens the page in a new tab, where the page has its own cookies and full browser. -->
       <ConsoleTooltip v-if="remote && base && !creating && !missing && !locale" :text="base.url ? 'Open the page with the saved draft in a new tab' : 'Set url on the collection to preview its pages'">
         <Button
           aria-label="Open the preview in a new tab"
@@ -2018,7 +2019,7 @@ const menuItems = computed(() => [[
           <Icon v-else name="i-lucide-external-link" data-slot="leadingIcon" />
         </Button>
       </ConsoleTooltip>
-      <ConsoleTooltip v-if="!remote && base && !creating && !missing && !locale" :text="previewUrl ? 'Preview the page' : 'Set url on the collection to preview its pages'">
+      <ConsoleTooltip v-if="base && !creating && !missing && !locale" :text="previewUrl ? 'Preview the page' : 'Set url on the collection to preview its pages'">
         <Button
           aria-label="Preview the page"
           :aria-pressed="previewOpen"

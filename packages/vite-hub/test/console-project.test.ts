@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { consoleMediaFileUrl, consoleMediaUrl } from "../src/console/runtime/client/media-library.ts"
-import { consoleProject, projectFetch, resolveProjectUrl, setConsoleProject } from "../src/console/runtime/client/project.ts"
+import { consoleAppOrigin, consoleProject, projectFetch, resolveProjectUrl, setConsoleProject } from "../src/console/runtime/client/project.ts"
 import { consoleLiveDefinition } from "../src/console/runtime/client/presence.ts"
 import { parseConsoleDocumentSetup } from "../src/console/runtime/definitions.ts"
 import { requestConsoleOperation } from "../src/console/runtime/client/request.ts"
@@ -29,6 +29,14 @@ describe("Console project transport", () => {
     expect(url).toBe("/_vitehub/rpc")
     expect(init?.credentials).toBe("same-origin")
     expect(init?.headers).toEqual({ "content-type": "application/json", [consoleRpcHeader]: "1" })
+  })
+
+  it("names the origin of the app pages for the page preview", () => {
+    expect(consoleAppOrigin("https://console.test")).toBe("https://console.test")
+    setConsoleProject({ origin: "https://www.test", base: "" })
+    expect(consoleAppOrigin("https://console.test")).toBe("https://www.test")
+    setConsoleProject({ origin: "", base: "/p/site", remote: true, app: { origin: "https://www.test", base: "" } })
+    expect(consoleAppOrigin("https://console.test")).toBe("https://www.test")
   })
 
   it("keeps the application mount of the page", async () => {

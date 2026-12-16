@@ -147,6 +147,12 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | `packages/content/src/source-paths.ts` | `restoreSlugSegments` | Not reported. `comark-content` 0.7 keeps accents and `&` in derived paths. | `comark-content` derives the same ASCII path segments as `slugify`. |
 | `packages/content/src/content-hub.ts` | `contentHub` (the type assertion) | Not reported. `comark-content` 0.7 types `search`, `query`, and `media` only through plugin markers. | `contentHub` types the methods of the plugins that the instances use. |
 
+### harlan-zw/nuxt-link-checker
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `patches/nuxt-link-checker@6.0.1.patch` | `extractPayload` and `prerender` | Not reported. `nuxt-link-checker` 6.0.1 stores sliced substrings of full prerendered HTML pages in `linkMap`, reads `ctx.contents` on non-HTML routes, and keeps `linkMap` alive after `prerender:done`. | `nuxt-link-checker` stops retaining full HTML strings in `linkMap` and clears `linkMap` after `prerender:done`. |
+
 ### vitest-dev/vitest
 
 | File | Symbol | Upstream | Remove when |

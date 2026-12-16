@@ -44,7 +44,7 @@ afterEach(() => {
   document.body.innerHTML = ""
 })
 
-function setup(tokens: Array<Promise<PreviewToken>>, view: "draft" | "published" = "draft", textFields: string[] = []) {
+function setup(tokens: Array<Promise<PreviewToken>>, view: "draft" | "published" = "draft", textFields: string[] = [], url = "https://site.test/blog/hello") {
   vi.spyOn(formPrototype, "submit").mockImplementation(function (this: SubmittedForm) {
     const input = this.querySelector("input")
     submitted.push({ target: this.target, value: JSON.parse(input?.value ?? "null"), connected: this.isConnected })
@@ -57,7 +57,7 @@ function setup(tokens: Array<Promise<PreviewToken>>, view: "draft" | "published"
     client,
     collection: { name: "posts", kind: "documents" },
     documentId: "hello",
-    url: new URL("https://site.test/blog/hello"),
+    url: new URL(url),
     document: state.document,
     textFields,
     local: false,
@@ -173,6 +173,40 @@ describe("Console document preview renders", () => {
     await load(reopened.wrapper, frame!.name)
     expect(loading(reopened.wrapper)).toBe(false)
     reopened.wrapper.unmount()
+  })
+
+  it("shows a failure with Retry when a frame of another origin does not load in 20 seconds", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { wrapper, preview } = setup([Promise.resolve(tokenOf("a")), Promise.resolve(tokenOf("a"))])
+    await flushPromises()
+    expect(submitted).toHaveLength(1)
+    vi.advanceTimersByTime(19_999)
+    expect(loading(wrapper)).toBe(true)
+    vi.advanceTimersByTime(1)
+    await flushPromises()
+    expect(loading(wrapper)).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).toContain("The page did not load in the preview.")
+
+    await wrapper.get('[role="alert"] button').trigger("click")
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(submitted).toHaveLength(2)
+    expect(preview).toHaveBeenCalledOnce()
+    await load(wrapper, frames(wrapper).at(-1)!.name)
+    vi.advanceTimersByTime(20_000)
+    await flushPromises()
+    expect(loading(wrapper)).toBe(false)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it("keeps waiting for a slow frame of the Console origin", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    const { wrapper } = setup([Promise.resolve(tokenOf("a"))], "draft", [], new URL("/blog/hello", Reflect.get(globalThis, "location").href).href)
+    await flushPromises()
+    vi.advanceTimersByTime(60_000)
+    await flushPromises()
+    expect(loading(wrapper)).toBe(true)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
   it("shows the error page of a draft render as a failure with Retry, never as the Draft page", async () => {

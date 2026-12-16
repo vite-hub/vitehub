@@ -1,8 +1,10 @@
 import { addCacheBypass } from "@vite-hub/internal/runtime/cache-bypass"
+import { configuredConsoleOrigin } from "@vite-hub/runtime/internal/console"
 import { defineGrant } from "@vite-hub/runtime/internal/grant"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { frameAnswer, frameError, frameHop, framePageUrl } from "./preview-frame.ts"
+import { allowFrameAncestor, frameSource, isResponseLike, privateHeaders, privateResponse } from "./preview-response.ts"
 import { contentDraftTag, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter } from "./preview-parameters.ts"
 import { isPlainRecord } from "@vite-hub/internal/object"
 
@@ -174,11 +176,6 @@ function appendResponseHeader(event: ContentPreviewEvent, name: string, value: s
   }
 }
 
-const privateHeaders: ReadonlyArray<readonly [string, string]> = [
-  ["cache-control", "private, no-store"],
-  ["x-robots-tag", "noindex, nofollow"],
-]
-
 function markPrivate(event: ContentPreviewEvent): void {
   for (const [name, value] of privateHeaders) appendResponseHeader(event, name, value, "set")
 }
@@ -186,26 +183,6 @@ function markPrivate(event: ContentPreviewEvent): void {
 function taggedResponse<TResult>(result: TResult, tag: string): TResult {
   if (isResponseLike(result)) result.headers.set("etag", tag)
   return result
-}
-
-function isResponseLike(value: unknown): value is Response {
-  if (!isObjectOrFunction(value) || !isObjectOrFunction(value.headers)) return false
-  const headers = value.headers
-  return headers.set instanceof Function && typeof value.status === "number" && "body" in value
-}
-
-function privateResponse<TResult>(result: TResult): TResult {
-  if (!isResponseLike(result)) return result
-  try {
-    for (const [name, value] of privateHeaders) result.headers.set(name, value)
-    return result
-  }
-  catch {
-    const copy = new Response(result.body, result)
-    for (const [name, value] of privateHeaders) copy.headers.set(name, value)
-    // SAFETY: The copy is a Response, the same type as the result it replaces.
-    return copy as TResult
-  }
 }
 
 function cookieValues(header: string | undefined, name: string): string[] {
@@ -669,13 +646,6 @@ function forbidden(message: string): Response {
   return frameError(403, message)
 }
 
-function crossSite(headers: unknown, url: URL): boolean {
-  const site = readHeader(headers, "sec-fetch-site")
-  if (site !== undefined && site !== "same-origin") return true
-  const origin = readHeader(headers, "origin")
-  return origin !== undefined && origin !== "null" && origin !== url.origin
-}
-
 function frameUrl(value: unknown, headers: unknown, secure: boolean): URL | undefined {
   if (String(value) !== value) return
   try {
@@ -814,6 +784,20 @@ export interface ContentPreviewHost {
   preview?: ContentPreview
 }
 
+/** Options of {@link defineContentPreviewPlugin}. */
+export interface ContentPreviewPluginOptions {
+  /**
+   * Origins, such as `https://console.example.com`, that may post a preview frame form from another origin. Each must
+   * equal the `Origin` of the post. The list can be a function that runs for each frame post, so it can read the
+   * runtime environment. Default: the origin of the ViteHub Console of the app, from `vitehub({ console: { url } })`,
+   * `VITEHUB_CONSOLE_URL`, or the hosted Console. A list replaces the default, and an empty list lets only the page
+   * origin post. A trusted origin still needs a valid frame token, and the answer gets
+   * `Content-Security-Policy: frame-ancestors 'self' <origin>` unless the page sets its own `frame-ancestors` or
+   * `X-Frame-Options`.
+   */
+  trustedFrameOrigins?: readonly string[] | (() => readonly string[])
+}
+
 /** Loads the Content runtime, such as `() => import("./server/content.ts").then(module => module.default)`. */
 export type ContentPreviewHostLoader = () => Promise<ContentPreviewHost>
 
@@ -859,8 +843,9 @@ function hasPreviewCookie(event: ContentPreviewEvent): boolean {
  * stored draft. The page runs as a GET request without the parameter. Collection `get()` and `list()` without `ref` or
  * `revision` read that one document as a draft; every other read is published. Nothing is stored, and the response is
  * `private, no-store`. A form from another site, without a valid frame token, or with a document that the token does
- * not sign gets 403. A preview cookie token is not a frame token, and a frame token is not a cookie token. A redirect
- * of the page to the same origin becomes a `307` with the frame parameter, so the browser posts the same form there with
+ * not sign gets 403. `trustedFrameOrigins`, by default the ViteHub Console of the app, adds the origins whose form is
+ * not "from another site", such as a Console on another origin; see {@link ContentPreviewPluginOptions}. A preview cookie token is not a frame token, and a frame
+ * token is not a cookie token. A redirect of the page to the same origin becomes a `307` with the frame parameter, so the browser posts the same form there with
  * its own cookies for that URL and sets the cookies of the redirect itself. A redirect to another origin, or past five,
  * gets an error page, so the form never leaves the origin.
  *
@@ -875,7 +860,7 @@ function hasPreviewCookie(event: ContentPreviewEvent): boolean {
  * The loader runs on the first request with a preview cookie, a preview frame form, or the published parameter. Other
  * requests never load it.
  */
-export function defineContentPreviewPlugin(content: ContentPreviewHost | ContentPreviewHostLoader): (nitroApp: unknown) => void {
+export function defineContentPreviewPlugin(content: ContentPreviewHost | ContentPreviewHostLoader, options: ContentPreviewPluginOptions = {}): (nitroApp: unknown) => void {
   return (nitroApp) => {
     if (!isObjectOrFunction(nitroApp) || (!(content instanceof Function) && !content.preview)) return
     const source = previewSource(content)
@@ -928,15 +913,16 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
       })
     }
     /** Checks a preview frame form and runs the page with its grant, or returns the 403 error page. */
-    async function runFrame(blocked: boolean, body: string | undefined, ifNoneMatch: string | null, next: () => unknown): Promise<unknown> {
+    async function runFrame(blocked: boolean, body: string | undefined, ifNoneMatch: string | null, next: () => unknown, ancestor?: string): Promise<unknown> {
+      const framed = <TResult>(result: TResult): TResult => ancestor ? allowFrameAncestor(result, ancestor) : result
       if (blocked) return forbidden("A preview frame must come from this site.")
-      if (body === undefined) return forbidden("The preview form was larger than 1 MiB or did not arrive whole.")
+      if (body === undefined) return framed(forbidden("The preview form was larger than 1 MiB or did not arrive whole."))
       const form = parseContentPreviewFrameForm(body)
       const preview = form && await source.load()
       const frame = preview && frames.get(preview)
       const ran = form && frame ? await frame.run(form, next, ifNoneMatch) : undefined
-      if (!ran) return forbidden("The preview expired. Open the preview again.")
-      return ran.tag ? taggedResponse(privateResponse(ran.result), ran.tag) : privateResponse(ran.result)
+      if (!ran) return framed(forbidden("The preview expired. Open the preview again."))
+      return framed(ran.tag ? taggedResponse(privateResponse(ran.result), ran.tag) : privateResponse(ran.result))
     }
     const h3 = nitroApp.h3
     const owner = isObjectOrFunction(h3) && h3.fetch instanceof Function ? h3 : nitroApp
@@ -962,7 +948,8 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
           return scoped(request, () => call(request))
         }
         return (async () => {
-          const blocked = crossSite(request.headers, url)
+          const trusted = options.trustedFrameOrigins ?? (() => [configuredConsoleOrigin()])
+          const { blocked, origin: ancestor } = frameSource({ origin: readHeader(request.headers, "origin"), site: readHeader(request.headers, "sec-fetch-site") }, url.origin, trusted instanceof Function ? trusted : () => trusted)
           if (blocked) discardRequestBody(request)
           const body = blocked ? undefined : await readRequestBody(request)
           const page = framePageUrl(url)
@@ -975,7 +962,7 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
               ? await Reflect.apply(nitroFetch, nitroApp, [next, ...rest])
               : await scoped(next, () => call(next))
             return frameAnswer(result, page, frameHop(url))
-          })
+          }, ancestor)
         })()
       }
       return
