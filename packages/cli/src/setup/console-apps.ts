@@ -47,11 +47,15 @@ export function consoleClient(context: Pick<ViteHubCliContext, "fetch"> & Partia
         throw cliErrorDiagnostics.CLI_CONSOLE_OUTDATED({ console: credential.origin, name: path.slice(operationsPath.length) })
       }
       if (!response.ok) {
+        const failure = record.failure instanceof Object ? record.failure : record
+        const code: unknown = Reflect.get(failure, "code")
+        const fix: unknown = Reflect.get(failure, "fix")
+        const message: unknown = Reflect.get(failure, "why") ?? Reflect.get(failure, "message")
         throw cliErrorDiagnostics.CLI_CONSOLE_REQUEST_FAILED({
-          code: typeof record.code === "string" ? record.code : String(response.status),
+          code: typeof code === "string" ? code : String(response.status),
           console: credential.origin,
-          ...(typeof record.fix === "string" ? { fix: record.fix } : {}),
-          message: typeof record.message === "string" ? record.message : `${credential.origin} answered ${response.status} to ${path}.`,
+          ...(typeof fix === "string" ? { fix } : {}),
+          message: typeof message === "string" ? message : `${credential.origin} answered ${response.status} to ${path}.`,
         })
       }
       return { body: record, status: response.status }

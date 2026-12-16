@@ -1,56 +1,34 @@
 import { configuredAppOrigin } from "@vite-hub/runtime/internal/public-url"
 import { withAuthorization } from "vite-hub/auth/server"
 
-import { ConsoleOperationProblem, runConsoleOperation } from "../../console-operations/index.ts"
+import { problemOf, serveConsoleOperation } from "../../console-operations/index.ts"
 import { consoleActiveTeamOf, consoleCallerUser, consoleJson, consoleKeyHolder, consoleProblem } from "../../utils/console.ts"
 
-import type { ConsoleOperationCall } from "../../console-operations/index.ts"
+import type { Result } from "whocalls"
 
-const prefix = "/api/operations/"
-
-function problemResponse({ code, fix, message, status }: ConsoleOperationProblem): Response {
-  return consoleJson({ code, ...(fix ? { fix } : {}), message, ok: false, status }, status)
+function publicOrigin(request: Request): string {
+  return configuredAppOrigin(request) ?? new URL(request.url).origin
 }
 
-function inputOf(text: string): unknown {
-  try {
-    return text ? JSON.parse(text) : {}
-  }
-  catch {
-    throw new ConsoleOperationProblem(400, "CONSOLE_OPERATION_INVALID_INPUT", "Send the input of the operation as a JSON object, such as {}.")
-  }
-}
-
-async function run(request: Request, identity: ConsoleOperationCall["identity"], surface: ConsoleOperationCall["surface"]): Promise<Response> {
-  const url = new URL(request.url)
-  const name = decodeURIComponent(url.pathname.slice(url.pathname.indexOf(prefix) + prefix.length))
-  try {
-    const value = await runConsoleOperation(name, inputOf(await request.text()), { identity, request, surface })
-    return consoleJson({ ok: true, value: value ?? null })
-  }
-  catch (error: unknown) {
-    if (error instanceof ConsoleOperationProblem) return problemResponse(error)
-    throw error
-  }
+async function refusal(request: Request, response: Response): Promise<Response> {
+  const { code, fix, message, status } = await problemOf(response)
+  const operation = new URL(request.url).pathname.split("/").at(-1)!
+  return consoleJson({ ok: false, operation, changed: "no", failure: { code, why: message, ...(fix ? { fix } : {}), status }, durationMs: 0 } satisfies Result, status)
 }
 
 const withSession = withAuthorization(true, async (request: Request, authorization) => {
-  const origin = configuredAppOrigin(request) ?? new URL(request.url).origin
+  const origin = publicOrigin(request)
   const fetchSite = request.headers.get("sec-fetch-site")
   if (request.headers.get("origin") !== origin || (fetchSite !== null && fetchSite !== "same-origin")) {
-    return consoleProblem(403, "CONSOLE_OPERATION_ORIGIN_FORBIDDEN", "Send session requests from the Console's own origin.")
+    return refusal(request, consoleProblem(403, "CONSOLE_OPERATION_ORIGIN_FORBIDDEN", "Send session requests from the Console's own origin."))
   }
-  return run(request, { team: consoleActiveTeamOf(authorization.session), user: consoleCallerUser(authorization.user) }, "console")
+  return serveConsoleOperation({ identity: { team: consoleActiveTeamOf(authorization.session), user: consoleCallerUser(authorization.user) }, request, surface: "console" }, origin)
 })
 
 export default {
   async fetch(request: Request): Promise<Response> {
-    const mediaType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()
-    if (mediaType !== "application/json") {
-      return consoleProblem(415, "CONSOLE_OPERATION_UNSUPPORTED_MEDIA_TYPE", "Send the input of the operation with Content-Type: application/json.")
-    }
     const key = await consoleKeyHolder(request)
     if (key === undefined) return withSession(request)
-    return key instanceof Response ? key : run(request, { key }, "cli")
+    return key instanceof Response ? refusal(request, key) : serveConsoleOperation({ identity: { key }, request, surface: "cli" }, publicOrigin(request))
   },
 }

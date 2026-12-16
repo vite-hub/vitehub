@@ -34,8 +34,8 @@ export async function callConsole<Name extends ConsoleOperationName>(call: Conso
       message: `The Console did not answer ${name} with ok: true.`,
     })
   }
-  // SAFETY: A Console answer with `ok: true` holds the output of the operation in `value`.
-  return body.value as ConsoleOperationOutput<Name>
+  // SAFETY: A Console answer with `ok: true` holds the output of the operation in `output`.
+  return body.output as ConsoleOperationOutput<Name>
 }
 
 export function write(call: ConsoleCall, result: Record<string, unknown>, text: string): number {

@@ -1,6 +1,7 @@
 import { consoleOperationConfirmKey, consoleOperations, findConsoleOperation } from "@vite-hub/internal/console-operations"
 import { operationErrorOf, operationResultOf } from "@vite-hub/internal/operations"
 import { createRegistry } from "whocalls"
+import { createHttpHandler } from "whocalls/http"
 
 import { consoleErrorDiagnostics } from "../../src/error-diagnostics.ts"
 import { consoleHandledOperation } from "../../src/operation-registry.ts"
@@ -69,4 +70,14 @@ export async function runConsoleOperation(name: string, input: unknown, call: Co
   if (result.ok) return result.value
   if (app.unexpected) throw app.unexpected.error
   throw new ConsoleOperationProblem(result.status, result.code, result.message, result.fix)
+}
+
+export async function serveConsoleOperation(call: ConsoleOperationCall, origin: string): Promise<Response> {
+  const app: ConsoleOperationApp = { ...call }
+  const request = new Request(call.request)
+  request.headers.set("whocalls-caller", callers[call.surface])
+  const response = await createHttpHandler(registry, { base: "/api/operations", context: () => ({ app }), origins: [origin] }).fetch(request)
+  if (app.unexpected) throw app.unexpected.error
+  response.headers.set("cache-control", "no-store")
+  return response
 }

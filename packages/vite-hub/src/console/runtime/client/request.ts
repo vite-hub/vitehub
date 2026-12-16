@@ -71,19 +71,20 @@ export function consoleErrorFields(value: unknown): ConsoleErrorFields {
   const body = record(value)
   const authRefusal = record(body?.data)?.code
   if (body?.code === undefined && (authRefusal === "SIGNED_OUT" || authRefusal === "FORBIDDEN")) return {}
-  const nested = record(body?.error)
+  const nested = record(body?.failure) ?? record(body?.error)
   const source = nested ?? body
   const docs = textField(source?.docs)
   return {
     code: textField(source?.code),
     docs: docs?.startsWith("https://") ? docs : undefined,
     fix: textField(source?.fix),
-    message: textField(source?.message),
+    message: textField(source?.why) ?? textField(source?.message),
   }
 }
 
 function consoleFailureFields(value: unknown): { code?: string, details?: Record<string, unknown> } {
-  const body = record(value)
+  const envelope = record(value)
+  const body = record(envelope?.failure) ?? envelope
   return {
     code: typeof body?.code === "string" ? body.code : undefined,
     details: record(body?.details),

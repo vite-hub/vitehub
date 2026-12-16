@@ -34,7 +34,7 @@ function fakeConsole(options: { accountWide?: boolean, deny?: boolean, pending?:
     }
     if (url.pathname === "/api/operations/account.whoami") {
       if (revoked || headers.get("authorization") !== `Bearer ${token}`) return Response.json({ code: "CONSOLE_API_KEY_INVALID" }, { status: 401 })
-      return Response.json({ ok: true, value: { key: { expiresAt: Date.UTC(2027, 1, 13), id: "key-1" }, projectIds: null, roles: ["owner"], team: { id: "t1", name: "Ada's team" }, user } })
+      return Response.json({ ok: true, output: { key: { expiresAt: Date.UTC(2027, 1, 13), id: "key-1" }, projectIds: null, roles: ["owner"], team: { id: "t1", name: "Ada's team" }, user } })
     }
     if (url.pathname === "/api/api-keys/current" && init?.method === "DELETE") {
       revoked = true
@@ -200,7 +200,7 @@ describe("vitehub login, whoami, and logout", () => {
       const url = new URL(String(input))
       calls.push(url.origin)
       if (new Headers(init?.headers).get("authorization") !== `Bearer ${keys[url.origin]}`) return Response.json({ code: "CONSOLE_API_KEY_INVALID" }, { status: 401 })
-      return Response.json({ ok: true, value: { key: { expiresAt: Date.UTC(2027, 1, 13), id: "key-1" }, projectIds: null, roles: ["owner"], team: { id: "t1", name: "Ada's team" }, user: { email: "ada@example.com", id: "u1", name: "Ada" } } })
+      return Response.json({ ok: true, output: { key: { expiresAt: Date.UTC(2027, 1, 13), id: "key-1" }, projectIds: null, roles: ["owner"], team: { id: "t1", name: "Ada's team" }, user: { email: "ada@example.com", id: "u1", name: "Ada" } } })
     }) as typeof globalThis.fetch
     const env = { XDG_CONFIG_HOME: join(root, "xdg") }
 

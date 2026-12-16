@@ -182,7 +182,7 @@ describe("project.get probe", () => {
 
   it("keeps the name, the build, and the open comments of a connected app from the check of the Console server", async () => {
     const build = { commit: { sha: "4f9c2e1" }, time: "2026-11-14T10:00:00.000Z" }
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, value: { answer: { ...projectGet.value, build, comments: { open: 3 } }, linked: true, status: 200 } })))
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, output: { answer: { ...projectGet.value, build, comments: { open: 3 } }, linked: true, status: 200 } })))
     const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
     expect(await checkConsoleAccountProject("p-1")).toEqual({ build, code: 200, comments: { open: 3 }, name: "Shop", sections: ["kv", "logs"], status: "connected" })
   })
@@ -192,7 +192,7 @@ describe("project.get probe", () => {
     [401, { code: "CONSOLE_SIGNATURE_ORIGIN", message: "The request was signed for another origin." }, "unconfigured", "The request was signed for another origin."],
     [502, { code: "CONSOLE_FORWARD_UNREACHABLE" }, "unreachable", "app.example.com did not answer this Console."],
   ] as const)("keeps the app's %s diagnostic in a connection check", async (status, answer, appStatus, message) => {
-    vi.stubGlobal("fetch", async () => Response.json({ ok: true, value: { answer, linked: false, status } }))
+    vi.stubGlobal("fetch", async () => Response.json({ ok: true, output: { answer, linked: false, status } }))
     const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
     const checked = await checkConsoleAccountProject("p-1")
     expect(checked.status).toBe(appStatus)
@@ -203,13 +203,13 @@ describe("project.get probe", () => {
     { section: "comments", comments: {} },
     { section: "logs", comments: undefined },
   ])("uses the $section section to check Comments availability when there is no count", async ({ section, comments }) => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, value: { answer: { sections: [section] }, linked: true, status: 200 } })))
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, output: { answer: { sections: [section] }, linked: true, status: 200 } })))
     const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
     expect((await checkConsoleAccountProject("p-1")).comments).toEqual(comments)
   })
 
   it("uses the Site access operation, not the Comments section, to detect support for signed visits", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, value: { answer: { sections: ["comments", "site"], operations: ["site.access"] }, linked: true, status: 200 } })))
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ok: true, output: { answer: { sections: ["comments", "site"], operations: ["site.access"] }, linked: true, status: 200 } })))
     const { checkConsoleAccountProject } = await import("../src/console/runtime/client/account.ts")
     expect(await checkConsoleAccountProject("p-1")).toMatchObject({ siteAccess: true })
   })
@@ -509,10 +509,10 @@ describe("account Console", () => {
     const { state } = await account(async (url, init) => {
       const name = decodeURIComponent(url.slice("/api/operations/".length))
       calls.push([name, JSON.parse(String(init.body))])
-      if (name === "access.site-invite") return Response.json({ code: "CONSOLE_SITE_INVITE_INVALID", message: "An invite lasts 1, 7, 30 days.", ok: false, status: 400 }, { status: 400 })
-      if (name === "access.site-list") return Response.json({ ok: true, value: { sessions: [], invites: [], grants: [{ id: "comments-read", label: "Read comments" }] } })
-      if (name === "access.site-phone-link") return Response.json({ ok: true, value: { url: "https://console.example.com/go/x", expiresAt: "2026-11-23T00:10:00.000Z" } })
-      return Response.json({ ok: true, value: { revoked: true } })
+      if (name === "access.site-invite") return Response.json({ ok: false, failure: { code: "CONSOLE_SITE_INVITE_INVALID", why: "An invite lasts 1, 7, 30 days.", status: 400 } }, { status: 400 })
+      if (name === "access.site-list") return Response.json({ ok: true, output: { sessions: [], invites: [], grants: [{ id: "comments-read", label: "Read comments" }] } })
+      if (name === "access.site-phone-link") return Response.json({ ok: true, output: { url: "https://console.example.com/go/x", expiresAt: "2026-11-23T00:10:00.000Z" } })
+      return Response.json({ ok: true, output: { revoked: true } })
     })
     state.info.value = { protocol: 1, name: "Shop", sections: ["kv"], operations: ["kv.list", "site.access"] }
     const site = await import("../src/console/runtime/client/site-access.ts")
@@ -798,7 +798,7 @@ describe("account Console", () => {
 
   it("renames an app", async () => {
     vi.doUnmock("../src/console/runtime/client/account.ts")
-    const fetch = vi.fn(json(200, { ok: true, value: { app: { ...linked, label: "Handbook" } } }))
+    const fetch = vi.fn(json(200, { ok: true, output: { app: { ...linked, label: "Handbook" } } }))
     const { module } = await account(fetch)
     await module.renameAccountProject(linked.id, "  Handbook ")
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
