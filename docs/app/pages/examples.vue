@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
 import { examples } from "~/data/examples";
 
 useSeoMeta({
@@ -25,7 +26,7 @@ const catalogs = [
       <h2 class="text-lg font-semibold">
         <NuxtLink :to="catalog.to" class="inline-flex min-h-11 items-center gap-2 text-highlighted underline-offset-4 hover:underline">
           {{ catalog.title }}
-          <UIcon name="i-lucide-arrow-right" class="size-4" aria-hidden="true" />
+          <Icon name="i-lucide-arrow-right" class="size-4" aria-hidden="true" />
         </NuxtLink>
       </h2>
       <ul class="divide-y divide-default border-t border-default">
@@ -38,7 +39,7 @@ const catalogs = [
             <h3 class="font-medium text-highlighted">{{ example.name }}</h3>
             <p class="mt-1 max-w-prose text-pretty leading-6 text-muted">{{ example.description }}</p>
           </div>
-          <ULink
+          <NuxtLink
             :to="example.action.to"
             external
             :target="example.action.kind === 'open' ? undefined : '_blank'"
@@ -47,7 +48,7 @@ const catalogs = [
             class="inline-flex items-center justify-self-start font-medium text-highlighted underline underline-offset-4 max-sm:min-h-11 pointer-coarse:min-h-11"
           >
             {{ example.action.label }}
-          </ULink>
+          </NuxtLink>
         </li>
       </ul>
     </section>

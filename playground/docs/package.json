@@ -12,7 +12,6 @@
     "@comark/vue": "0.10.1",
     "@iconify-json/lucide": "1.2.158",
     "@iconify-json/ph": "1.2.2",
-    "@nuxt/ui": "4.13.0",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/blob": "workspace:*",
     "@vite-hub/cms": "workspace:*",

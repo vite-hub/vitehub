@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui"
 defineProps<{
   title: string
   icon?: string
@@ -7,17 +8,14 @@ defineProps<{
 </script>
 
 <template>
-  <UPageCard :to="to" :icon="icon">
+  <NuxtLink :to="to" class="block rounded-lg border border-default p-5 hover:bg-elevated">
+    <Icon v-if="icon" :name="icon" class="mb-3 size-5" />
     <!-- Each feature is a heading of the landing page, so readers can jump between them. -->
-    <template #title>
       <h2>{{ title }}</h2>
-    </template>
-    <template #description>
       <div class="vh-feature-description">
         <slot />
       </div>
-    </template>
-  </UPageCard>
+  </NuxtLink>
 </template>
 
 <style scoped>

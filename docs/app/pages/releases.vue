@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxItemIndicator, ComboboxList } from "@ui-sdk/vue/combobox";
 import releases from "#vitehub-releases";
-import { CopyButton } from "@vite-hub/ui";
+import { Button, CopyButton, Empty, Icon } from "@vite-hub/ui";
 import { buildReleasesQuery, filterRelease, formatReleaseDate, parseReleasesQuery } from "~/utils/releases-filter";
 
 useSeoMeta({
@@ -20,7 +21,7 @@ const availablePrimitives = computed(() => {
   return [...set].sort();
 });
 
-const primitiveFilter = useTemplateRef("primitiveFilter");
+const primitiveFilter = useId();
 const initial = parseReleasesQuery(route.query, availablePrimitives.value);
 const selectedPrimitives = ref<string[]>(initial.primitives);
 const breakingOnly = ref<boolean>(initial.breakingOnly);
@@ -58,12 +59,12 @@ watch([selectedPrimitives, breakingOnly], ([primitives, breaking]) => {
 function clearFilters() {
   selectedPrimitives.value = [];
   breakingOnly.value = false;
-  primitiveFilter.value?.triggerRef?.focus();
+  document.getElementById(primitiveFilter)?.focus();
 }
 
 function removePrimitive(primitive: string) {
   selectedPrimitives.value = selectedPrimitives.value.filter(item => item !== primitive);
-  primitiveFilter.value?.triggerRef?.focus();
+  document.getElementById(primitiveFilter)?.focus();
 }
 
 function formatChangeCount(count: number, breaking: boolean): string {
@@ -92,34 +93,38 @@ const sectionMeta = [
       <h1 class="text-3xl font-semibold tracking-tight text-highlighted sm:text-4xl">
         Releases
       </h1>
-      <UButton v-if="hasActiveFilters && filteredReleases.length" variant="ghost" label="Clear filters" @click="clearFilters" />
+      <Button v-if="hasActiveFilters && filteredReleases.length" variant="ghost" label="Clear filters" @click="clearFilters" />
     </header>
 
     <section aria-label="Release filters" class="mt-4 space-y-3">
       <div class="flex flex-wrap items-center gap-3">
-        <USelectMenu
-          ref="primitiveFilter"
-          v-model="selectedPrimitives"
-          :items="availablePrimitives"
-          multiple
-          placeholder="All primitives"
-          aria-label="Filter releases by primitive"
-          class="min-w-48 flex-1"
-        />
-        <USwitch v-model="breakingOnly" label="Breaking only" />
+        <Combobox v-model:value="selectedPrimitives" multiple>
+          <ComboboxInput :id="primitiveFilter" class="min-w-48 flex-1" aria-label="Filter releases by primitive" placeholder="All primitives" />
+          <ComboboxContent>
+            <ComboboxEmpty>No matching primitives</ComboboxEmpty>
+            <ComboboxList>
+              <ComboboxItem v-for="name in availablePrimitives" :key="name" :value="name">
+                {{ name }}
+                <ComboboxItemIndicator><Icon name="i-lucide-check" /></ComboboxItemIndicator>
+              </ComboboxItem>
+            </ComboboxList>
+          </ComboboxContent>
+        </Combobox>
+        <label class="inline-flex items-center gap-2 text-sm"><input v-model="breakingOnly" type="checkbox" role="switch" />Breaking only</label>
       </div>
 
       <div v-if="selectedPrimitives.length" class="flex flex-wrap items-center gap-1.5">
-        <UButton
+        <Button
           v-for="primitive in selectedPrimitives"
           :key="primitive"
           variant="outline"
           size="xs"
-          trailing-icon="i-lucide-x"
           :label="primitive"
           :aria-label="`Remove ${primitive} filter`"
           @click="removePrimitive(primitive)"
-        />
+        >
+          <template #trailing><Icon name="i-lucide-x" /></template>
+        </Button>
       </div>
     </section>
 
@@ -159,22 +164,22 @@ const sectionMeta = [
             class="inline-flex min-h-11 items-center gap-1 font-medium text-highlighted underline-offset-4 hover:underline"
           >
             {{ formatChangeCount(item.breaking.length, true) }}
-            <UIcon name="i-lucide-arrow-right" class="size-3.5 max-[375px]:hidden" />
+            <Icon name="i-lucide-arrow-right" class="size-3.5 max-[375px]:hidden" />
           </NuxtLink>
-          <ULink
+          <NuxtLink
             :to="releaseTagUrl(item.release.version)"
             class="inline-flex min-h-11 items-center gap-1 hover:text-highlighted"
           >
             <span>GitHub<span class="max-sm:sr-only"> release</span></span>
-            <UIcon name="i-lucide-arrow-up-right" class="size-3.5 max-[375px]:hidden" />
-          </ULink>
-          <ULink
+            <Icon name="i-lucide-arrow-up-right" class="size-3.5 max-[375px]:hidden" />
+          </NuxtLink>
+          <NuxtLink
             v-if="item.release.pullRequest"
             :to="pullRequestUrl(item.release.pullRequest)"
             class="inline-flex min-h-11 items-center gap-1 hover:text-highlighted"
           >
-            Changelog <UIcon name="i-lucide-arrow-up-right" class="size-3.5 max-[375px]:hidden" />
-          </ULink>
+            Changelog <Icon name="i-lucide-arrow-up-right" class="size-3.5 max-[375px]:hidden" />
+          </NuxtLink>
         </div>
 
         <ReleaseExample v-if="item.example" :example="item.example" />
@@ -219,7 +224,7 @@ const sectionMeta = [
                     <span v-if="entry.scope" class="font-mono text-xs text-muted">{{ entry.scope }}</span>
                     <span class="text-default">{{ entry.text }}</span>
                   </div>
-                  <ULink
+                  <NuxtLink
                     v-if="entry.pr"
                     :to="pullRequestUrl(entry.pr)"
                     target="_blank"
@@ -227,7 +232,7 @@ const sectionMeta = [
                     class="shrink-0 font-mono text-xs text-dimmed hover:text-highlighted tabular-nums"
                   >
                     #{{ entry.pr }}
-                  </ULink>
+                  </NuxtLink>
                 </li>
               </ul>
             </details>
@@ -237,14 +242,13 @@ const sectionMeta = [
     </div>
 
     <div v-else class="py-12">
-      <UEmpty
-        icon="i-lucide-filter-x"
+      <Empty
         title="No matching releases"
       >
         <template #actions>
-          <UButton variant="outline" label="Clear filters" @click="clearFilters" />
+          <Button variant="outline" label="Clear filters" @click="clearFilters" />
         </template>
-      </UEmpty>
+      </Empty>
     </div>
   </div>
 </template>

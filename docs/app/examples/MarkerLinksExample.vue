@@ -1,5 +1,6 @@
 <script setup lang="ts">
-const toast = useToast();
+import { Icon } from "@vite-hub/ui";
+const toast = useDocsToaster();
 </script>
 
 <template>
@@ -9,16 +10,16 @@ const toast = useToast();
         <a v-bind="props" href="#links-and-buttons"><component :is="children" /></a>
       </template>
       <MarkerIcon>
-        <UIcon name="i-lucide-git-branch" />
+        <Icon name="i-lucide-git-branch" />
       </MarkerIcon>
       <MarkerContent>View the pull request</MarkerContent>
     </Marker>
     <Marker class="cursor-pointer transition-colors hover:text-highlighted">
       <template #render="{ props, children }">
-        <button v-bind="props" type="button" @click="toast.add({ title: 'Reverted the change' })"><component :is="children" /></button>
+        <button v-bind="props" type="button" @click="toast('Reverted the change')"><component :is="children" /></button>
       </template>
       <MarkerIcon>
-        <UIcon name="i-lucide-rotate-ccw" />
+        <Icon name="i-lucide-rotate-ccw" />
       </MarkerIcon>
       <MarkerContent>Revert this change</MarkerContent>
     </Marker>

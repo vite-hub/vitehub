@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui"
 import { contentField } from "vite-hub/content/client"
 
 const route = useRoute()
@@ -14,7 +15,7 @@ useSeoMeta({ title: post.value.title, ogTitle: post.value.title, description: po
 <template>
   <article v-if="post" class="mx-auto w-full max-w-3xl px-4 pb-24 pt-10 sm:px-6 sm:pt-14 lg:px-8">
     <NuxtLink to="/blog" class="inline-flex items-center gap-1.5 text-sm text-muted hover:text-highlighted">
-      <UIcon name="i-lucide-arrow-left" class="size-3.5" aria-hidden="true" />
+      <Icon name="i-lucide-arrow-left" class="size-3.5" aria-hidden="true" />
       Blog
     </NuxtLink>
 
@@ -29,7 +30,7 @@ useSeoMeta({ title: post.value.title, ogTitle: post.value.title, description: po
       <p class="mt-4 text-pretty text-lg leading-8 text-muted" v-bind="field('description')">{{ post.description }}</p>
       <ul class="mt-6 flex flex-wrap gap-x-6 gap-y-3" v-bind="field('authors')">
         <li v-for="author in post.authors" :key="author.id" class="flex items-center gap-2.5">
-          <UAvatar :alt="author.name" size="sm" />
+          <span data-slot="avatar" :title="author.name">{{ author.name.slice(0, 1) }}</span>
           <span class="text-sm leading-5">
             <a v-if="author.github" :href="`https://github.com/${author.github}`" class="font-medium text-highlighted hover:underline">{{ author.name }}</a>
             <span v-else class="font-medium text-highlighted">{{ author.name }}</span>
@@ -43,8 +44,8 @@ useSeoMeta({ title: post.value.title, ogTitle: post.value.title, description: po
       <LumenIllustration :light="post.cover.light" :dark="post.cover.dark" :alt="`Illustration for ${post.title}`" eager class="mx-auto max-w-lg" />
     </figure>
 
-    <UPageBody prose class="docs-content !px-0 !pb-0 pt-8" v-bind="field('body')">
+    <div class="docs-content !px-0 !pb-0 pt-8" v-bind="field('body')">
       <DocsMarkdown :document="post.document" :components="{ pre: resolveComponent('DocsCodePre') }" />
-    </UPageBody>
+    </div>
   </article>
 </template>

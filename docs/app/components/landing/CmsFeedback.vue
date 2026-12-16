@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CommentComposer, CommentPin, CommentSelectionBar } from "@vite-hub/ui";
+import { Button, Icon, CommentComposer, CommentPin, CommentSelectionBar } from "@vite-hub/ui";
 import { onKeyStroke, useEventListener } from "@vueuse/core";
 
 const props = defineProps<{ title: string; example?: boolean; pressing?: boolean; target?: HTMLElement | null; selecting?: boolean; message?: string }>();
@@ -75,7 +75,9 @@ function clear() {
         <span class="relative size-7 shrink-0"><CommentPin class="top-full left-0" :author="mia" active draft @select="compose" /></span>
         <strong class="shrink-0">Mia</strong>
         <span class="truncate border-l-2 border-warning pl-2 text-muted">{{ pending.quote || title }}</span>
-        <UButton v-if="!example" class="ml-auto" size="xs" variant="ghost" aria-label="Close comment" icon="i-lucide-x" @click="emit('interact'); clear()" />
+        <Button v-if="!example" class="ml-auto" size="xs" variant="ghost" aria-label="Close comment" @click="emit('interact'); clear()">
+          <template #icon><Icon name="i-lucide-x" /></template>
+        </Button>
       </div>
       <CommentComposer
         :model-value="message ?? pending.body" :user="mia" size="sm" layout="row" label="Page comment" submit-label="Comment as Mia"

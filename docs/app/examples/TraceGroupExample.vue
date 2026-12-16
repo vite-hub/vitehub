@@ -1,15 +1,19 @@
+<script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
+</script>
+
 <template>
   <Trace class="w-full max-w-sm">
     <TraceLine>
-      <TraceIcon><UIcon name="i-lucide-search" /></TraceIcon>
+      <TraceIcon><Icon name="i-lucide-search" /></TraceIcon>
       <TraceTitle>Searched for minimumReleaseAge</TraceTitle>
     </TraceLine>
     <TraceLine>
-      <TraceIcon><UIcon name="i-lucide-file-text" /></TraceIcon>
+      <TraceIcon><Icon name="i-lucide-file-text" /></TraceIcon>
       <TraceTitle>Read pnpm-workspace.yaml</TraceTitle>
     </TraceLine>
     <TraceLine>
-      <TraceIcon><UIcon name="i-lucide-terminal" /></TraceIcon>
+      <TraceIcon><Icon name="i-lucide-terminal" /></TraceIcon>
       <TraceTitle>Ran pnpm install</TraceTitle>
     </TraceLine>
   </Trace>

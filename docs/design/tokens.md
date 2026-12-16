@@ -23,7 +23,7 @@ The page                                    → bg-default (no class)
 A sidebar, a rail, a code block             → bg-muted
 A hovered row, a selected item, a well      → bg-elevated
 A pressed or active control                 → bg-accented
-The primary button                          → handled by UButton, do not set
+The primary button                          → handled by Button, do not set
 A menu, popover, or tooltip                 → handled by the theme: --vh-floating
 ```
 

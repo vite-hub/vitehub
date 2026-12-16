@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui";
 const reasoning = "The build log shows install and compile finish in under a minute. Image optimization takes almost four, and it runs again on every deploy because the cache key includes the commit hash.";
 const answer = "Image optimization is the bottleneck. Key its cache on the lockfile and the image directory instead of the commit hash.";
 
@@ -40,13 +41,13 @@ onBeforeUnmount(() => clearInterval(timer));
       <MessageContent class="gap-4">
         <Trace>
           <TraceLine v-if="!text" status="running">
-            <TraceIcon><UIcon name="i-lucide-brain" /></TraceIcon>
+            <TraceIcon><Icon name="i-lucide-brain" /></TraceIcon>
             <TraceTitle>Thinking</TraceTitle>
           </TraceLine>
           <TraceCollapsible v-else :open="open ?? running" @update:open="open = $event">
             <TraceCollapsibleTrigger>
               <TraceLine :status="running ? 'running' : undefined">
-                <TraceIcon><UIcon name="i-lucide-brain" /></TraceIcon>
+                <TraceIcon><Icon name="i-lucide-brain" /></TraceIcon>
                 <TraceTitle>{{ running ? "Thinking" : "Thought" }}</TraceTitle>
               </TraceLine>
             </TraceCollapsibleTrigger>
@@ -60,8 +61,8 @@ onBeforeUnmount(() => clearInterval(timer));
         </p>
       </MessageContent>
     </Message>
-    <UButton v-if="!started" color="neutral" variant="outline" size="sm" class="mt-auto self-start" @click="send">
+    <Button v-if="!started" variant="outline" size="sm" class="mt-auto self-start" @click="send">
       Send message
-    </UButton>
+    </Button>
   </div>
 </template>

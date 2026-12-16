@@ -11,26 +11,20 @@ const sidebar = useDocsSidebar()
 const route = useRoute()
 const fills = computed(() => isDocsWorkspaceLayout(found.value?.page.layout) || (sidebar.value.collapsible && route.meta.sidebar === "collapsed"))
 
-const docsShellUi = {
-  root: "lg:!flex lg:!flex-row lg:!items-start lg:!gap-0",
-  left: "lg:!w-(--vh-sidebar-width) lg:shrink-0",
-  center: "lg:!flex-1 lg:!min-w-0",
-}
 </script>
 
 <template>
   <DocsAppShell layout>
     <!-- On wide screens the sidebar carries the brand, search, and the site links, so the site header hides beside it. -->
-    <UMain class="vh-docs-shell" :class="{ 'is-tutorial': hasCodePanel, 'has-sidebar': sidebar.state !== 'hidden', 'is-collapsed': sidebar.state === 'collapsed' }">
+    <main class="vh-docs-shell" :class="{ 'is-tutorial': hasCodePanel, 'has-sidebar': sidebar.state !== 'hidden', 'is-collapsed': sidebar.state === 'collapsed' }">
       <!-- The sidebar holds about 30 links, so keyboard users can jump past it. The link shows only when it has focus. -->
       <a href="#docs-content" class="vh-skip-link">Skip to content</a>
-      <UPage :ui="withDocsTheme('page', docsShellUi)">
-        <template v-if="sidebar.state !== 'hidden'" #left>
-          <UPageAside class="vh-docs-aside hidden lg:flex">
+      <div class="flex items-start">
+        <aside v-if="sidebar.state !== 'hidden'" class="vh-docs-aside hidden w-(--vh-sidebar-width) shrink-0 border-e border-default lg:sticky lg:top-(--ui-header-height) lg:flex lg:h-[calc(100dvh-var(--ui-header-height))]">
             <!-- Phones hide this column and open the sidebar from the header menu, so it hydrates only once it shows. -->
             <LazyDocsSidebars hydrate-on-visible class="vh-docs-aside-sidebars" :panel="sidebar.state === 'open'" head :collapsible="sidebar.collapsible" />
-          </UPageAside>
-        </template>
+        </aside>
+        <div class="min-w-0 flex-1">
 
         <!-- The window does not scroll. A page that is taller than the viewport, such as the playground intro on a phone, scrolls in here. -->
         <div v-if="fills" id="docs-content" tabindex="-1" class="vh-docs-fill">
@@ -46,8 +40,9 @@ const docsShellUi = {
           </div>
           <slot />
         </template>
-      </UPage>
-    </UMain>
+        </div>
+      </div>
+    </main>
   </DocsAppShell>
 </template>
 

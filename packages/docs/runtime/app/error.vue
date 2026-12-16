@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui"
 import { docsAppPath, docsHomePath, docsSectionHome } from "#docs/navigation"
 
 import { prefetchDocsSearch } from "./utils/docs-search"
@@ -27,7 +28,8 @@ const sections = [
   ...(config.start?.links ?? []).filter(link => link.to !== config.base),
 ].filter((link, index, links) => links.findIndex(other => other.to === link.to) === index)
 
-const { open: openSearch } = useContentSearch()
+useDocsKitCss()
+const openSearch = useDocsSearchOpen()
 const reload = () => window.location.reload()
 const prefetchSearch = () => prefetchDocsSearch(config.appBase)
 
@@ -39,7 +41,7 @@ useSeoMeta({
 </script>
 
 <template>
-  <UApp>
+  <div class="vh-docs-root ui-sdk">
     <AppHeader />
 
     <main class="mx-auto flex min-h-[calc(100svh-var(--ui-header-height))] w-full max-w-3xl items-center px-4 py-16 sm:px-6 lg:px-8">
@@ -55,15 +57,18 @@ useSeoMeta({
         </p>
 
         <div class="mt-8 flex flex-wrap gap-2">
-          <UButton v-if="canRetry" icon="i-lucide-refresh-cw" label="Reload page" @click="reload" />
-          <UButton
-            icon="i-lucide-search"
+          <Button variant="solid" v-if="canRetry" label="Reload page" @click="reload">
+            <template #icon><Icon name="i-lucide-refresh-cw" /></template>
+          </Button>
+          <Button
             label="Search the docs"
             variant="outline"
             @click="openSearch = true"
             @pointerenter="prefetchSearch"
             @focus="prefetchSearch"
-          />
+          >
+            <template #icon><Icon name="i-lucide-search" /></template>
+          </Button>
         </div>
 
         <nav class="mt-8 flex flex-wrap gap-x-6 gap-y-3" aria-label="Sections">
@@ -89,5 +94,5 @@ useSeoMeta({
     <ClientOnly>
       <AppSearch />
     </ClientOnly>
-  </UApp>
+  </div>
 </template>

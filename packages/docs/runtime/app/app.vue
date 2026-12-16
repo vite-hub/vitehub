@@ -1,5 +1,4 @@
 <template>
-  <UApp>
     <NuxtLoadingIndicator color="var(--ui-primary)" />
 
     <DocsAppShell>
@@ -7,5 +6,4 @@
         <NuxtPage />
       </NuxtLayout>
     </DocsAppShell>
-  </UApp>
 </template>

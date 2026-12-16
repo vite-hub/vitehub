@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui"
 import type { DocsAppPage, DocsSidebarGroup } from "@vite-hub/docs"
 
 import { docsCatalog, docsHasRail, docsPanelGroupWindow, docsPanelWindow, docsPanelOf, docsPanelSidebarGroups, docsRelatedSections, docsSectionHome, docsSectionPanels, docsSidebarGroup, docsSidebarGroups, docsSidebarSections, normalizeDocsPath } from "#docs/navigation"
@@ -62,7 +63,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
   <nav v-if="panel && section" class="vh-docs-sidebar-nav" :aria-label="`${panel.title} pages`">
     <section class="vh-docs-sidebar-page-group vh-docs-sidebar-site-areas" :aria-label="`${panel.title} overview`">
       <NuxtLink data-focus-inset :to="docsSectionHome(section)" class="vh-docs-sidebar-link vh-docs-sidebar-back">
-        <UIcon name="i-lucide-arrow-left" class="size-4 shrink-0" />
+        <Icon name="i-lucide-arrow-left" class="size-4 shrink-0" />
         <span class="min-w-0">{{ section.title }}</span>
       </NuxtLink>
       <NuxtLink
@@ -71,7 +72,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
         :class="['vh-docs-sidebar-link', { 'is-active': isActive(panel.path) }]"
         :aria-current="isActive(panel.path) ? 'page' : undefined"
       >
-        <UIcon :name="icons.page(panel)" class="size-4 shrink-0" />
+        <Icon :name="icons.page(panel)" class="size-4 shrink-0" />
         <span class="min-w-0">{{ panel.title }}</span>
       </NuxtLink>
     </section>
@@ -85,7 +86,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
         @toggle="toggleGroup(pageGroup, $event)"
       >
         <summary data-focus-inset class="vh-docs-sidebar-page-group-heading">
-          <UIcon name="i-lucide-chevron-down" class="vh-docs-sidebar-fold-icon size-3 shrink-0" />
+          <Icon name="i-lucide-chevron-down" class="vh-docs-sidebar-fold-icon size-3 shrink-0" />
           {{ pageGroup.label }}
           <span class="vh-docs-sidebar-count">{{ pageGroup.pages.length }}</span>
         </summary>
@@ -144,7 +145,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
         :class="['vh-docs-sidebar-link', { 'is-active': isActive(link.to) }]"
         :aria-current="isActive(link.to) ? 'page' : undefined"
       >
-        <UIcon :name="link.icon ?? icons.page({ path: link.to, icon: null })" class="size-4 shrink-0" />
+        <Icon :name="link.icon ?? icons.page({ path: link.to, icon: null })" class="size-4 shrink-0" />
         <span class="min-w-0">{{ link.label }}</span>
       </NuxtLink>
     </section>
@@ -164,11 +165,11 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
           :class="['vh-docs-sidebar-link', { 'is-active': isActive(entry.home.path) }]"
           :aria-current="isActive(entry.home.path) ? 'page' : undefined"
         >
-          <UIcon :name="icons.section(entry.section)" class="size-4 shrink-0" />
+          <Icon :name="icons.section(entry.section)" class="size-4 shrink-0" />
           <span class="min-w-0">{{ entry.section.title }}</span>
         </NuxtLink>
         <h3 v-else class="vh-docs-sidebar-section-title">
-          <UIcon :name="icons.section(entry.section)" class="size-4 shrink-0" />
+          <Icon :name="icons.section(entry.section)" class="size-4 shrink-0" />
           <span class="min-w-0">{{ entry.section.title }}</span>
         </h3>
         <template v-for="pageGroup in entry.groups" :key="pageGroup.label || 'pages'">
@@ -179,7 +180,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
             :open="holdsCurrent(pageGroup)"
           >
             <summary data-focus-inset class="vh-docs-sidebar-page-group-heading is-nested">
-              <UIcon name="i-lucide-chevron-down" class="vh-docs-sidebar-fold-icon size-3 shrink-0" />
+              <Icon name="i-lucide-chevron-down" class="vh-docs-sidebar-fold-icon size-3 shrink-0" />
               {{ pageGroup.label }}
             </summary>
             <NuxtLink
@@ -190,7 +191,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
               :class="['vh-docs-sidebar-link is-nested', { 'is-active': isActive(page.path) }]"
               :aria-current="isActive(page.path) ? 'page' : undefined"
             >
-              <UIcon :name="icons.page(page)" class="size-4 shrink-0" />
+              <Icon :name="icons.page(page)" class="size-4 shrink-0" />
               <span class="min-w-0">{{ page.title }}</span>
             </NuxtLink>
           </details>
@@ -204,7 +205,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
               :class="['vh-docs-sidebar-link is-nested', { 'is-active': isActive(page.path) }]"
               :aria-current="isActive(page.path) ? 'page' : undefined"
             >
-              <UIcon :name="icons.page(page)" class="size-4 shrink-0" />
+              <Icon :name="icons.page(page)" class="size-4 shrink-0" />
               <span class="min-w-0">{{ page.title }}</span>
             </NuxtLink>
           </template>
@@ -218,7 +219,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
         >
           <span class="min-w-0">{{ entryPanel.page.title }}</span>
           <span class="vh-docs-sidebar-count">{{ entryPanel.count }}</span>
-          <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0" />
+          <Icon name="i-lucide-chevron-right" class="size-4 shrink-0" />
         </NuxtLink>
       </template>
     </section>
@@ -232,7 +233,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
         data-focus-inset
         class="vh-docs-sidebar-link"
       >
-        <UIcon :name="icons.section(relatedSection)" class="size-4 shrink-0" />
+        <Icon :name="icons.section(relatedSection)" class="size-4 shrink-0" />
         <span class="min-w-0">{{ relatedSection.title }}</span>
       </NuxtLink>
     </section>
@@ -248,7 +249,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
         :class="['vh-docs-sidebar-link', { 'is-active': isActive(link.to) }]"
         :aria-current="isActive(link.to) ? 'page' : undefined"
       >
-        <UIcon :name="link.icon ?? icons.page({ path: link.to, icon: null })" class="size-4 shrink-0" />
+        <Icon :name="link.icon ?? icons.page({ path: link.to, icon: null })" class="size-4 shrink-0" />
         <span class="min-w-0">{{ link.label }}</span>
       </NuxtLink>
     </section>
@@ -261,7 +262,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
         :open="holdsCurrent(pageGroup)"
       >
         <summary data-focus-inset class="vh-docs-sidebar-page-group-heading">
-          <UIcon name="i-lucide-chevron-down" class="vh-docs-sidebar-fold-icon size-3 shrink-0" />
+          <Icon name="i-lucide-chevron-down" class="vh-docs-sidebar-fold-icon size-3 shrink-0" />
           {{ pageGroup.label }}
         </summary>
         <NuxtLink
@@ -272,7 +273,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
           :class="['vh-docs-sidebar-link is-grouped', { 'is-active': isActive(page.path) }]"
           :aria-current="isActive(page.path) ? 'page' : undefined"
         >
-          <UIcon :name="icons.page(page)" class="size-4 shrink-0" />
+          <Icon :name="icons.page(page)" class="size-4 shrink-0" />
           <span class="min-w-0">{{ page.title }}</span>
         </NuxtLink>
       </details>
@@ -287,7 +288,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
           :class="['vh-docs-sidebar-link is-grouped', { 'is-active': isActive(page.path) }]"
           :aria-current="isActive(page.path) ? 'page' : undefined"
         >
-          <UIcon :name="icons.page(page)" class="size-4 shrink-0" />
+          <Icon :name="icons.page(page)" class="size-4 shrink-0" />
           <span class="min-w-0">{{ page.title }}</span>
         </NuxtLink>
       </section>
@@ -301,7 +302,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
           :class="['vh-docs-sidebar-link', { 'is-active': isActive(page.path) }]"
           :aria-current="isActive(page.path) ? 'page' : undefined"
         >
-          <UIcon :name="icons.page(page)" class="size-4 shrink-0" />
+          <Icon :name="icons.page(page)" class="size-4 shrink-0" />
           <span class="min-w-0">{{ page.title }}</span>
         </NuxtLink>
       </template>
@@ -315,10 +316,10 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
       data-focus-inset
       class="vh-docs-sidebar-link vh-docs-sidebar-panel-link"
     >
-      <UIcon :name="icons.page(entry.page)" class="size-4 shrink-0" />
+      <Icon :name="icons.page(entry.page)" class="size-4 shrink-0" />
       <span class="min-w-0">{{ entry.page.title }}</span>
       <span class="vh-docs-sidebar-count">{{ entry.count }}</span>
-      <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0" />
+      <Icon name="i-lucide-chevron-right" class="size-4 shrink-0" />
     </NuxtLink>
 
     <section v-if="related.length" class="vh-docs-sidebar-related" aria-label="Related products">
@@ -330,7 +331,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
         data-focus-inset
         class="vh-docs-sidebar-link"
       >
-        <UIcon :name="icons.section(relatedSection)" class="size-4 shrink-0" />
+        <Icon :name="icons.section(relatedSection)" class="size-4 shrink-0" />
         <span class="min-w-0">{{ relatedSection.title }}</span>
       </NuxtLink>
     </section>
@@ -347,7 +348,7 @@ function toggleGroup(pageGroup: DocsSidebarGroup<DocsAppPage>, event: Event) {
         data-focus-inset
         class="vh-docs-sidebar-link"
       >
-        <UIcon :name="icons.section(catalogSection)" class="size-4 shrink-0" />
+        <Icon :name="icons.section(catalogSection)" class="size-4 shrink-0" />
         <span class="min-w-0">{{ catalogSection.title }}</span>
       </NuxtLink>
     </section>

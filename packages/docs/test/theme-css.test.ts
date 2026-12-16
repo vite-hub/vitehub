@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
 import postcss from "postcss"
@@ -65,7 +66,7 @@ describe("the design system inside an app", () => {
       tokens.push([rule.selector, condition, declaration.prop, declaration.value])
     })
 
-    const kit = " :where(.vh-docs-workspace, .vh-example-live).ui-sdk"
+    const kit = " :where(.vh-docs-root, .vh-docs-workspace, .vh-example-live).ui-sdk"
     const light = ":root:where(.vh-docs)"
     const dark = `${light}.dark`
     const system = `${light}:not(.light):not(.dark)`
@@ -78,4 +79,22 @@ describe("the design system inside an app", () => {
       [system + kit, "(prefers-color-scheme: dark)", "--popover", "rgb(23 23 23 / 92%)"],
     ])
   })
+})
+
+it("limits kit colors to the docs shell even beside a host kit root", () => {
+  const css = postcss.parse(docsThemeCss(file))
+  const primary: string[] = []
+  css.walkDecls("--primary", (decl) => {
+    if (decl.parent?.type === "rule") primary.push(decl.parent.selector)
+  })
+  expect(primary.length).toBeGreaterThan(0)
+  for (const selector of primary) expect(selector).toContain(".vh-docs-root")
+  expect(css.toString()).not.toContain("--ui-primary:")
+})
+
+it("keeps the docs palette and fonts in the standalone stylesheet", () => {
+  const css = postcss.parse(readFileSync(file, "utf8"))
+  const tokens = new Set<string>()
+  css.walkDecls(decl => { tokens.add(decl.prop) })
+  for (const key of ["--font-sans", "--font-mono", "--foreground", "--background", "--primary", "--vh-focus"]) expect(tokens.has(key)).toBe(true)
 })

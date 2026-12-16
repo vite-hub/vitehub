@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CopyButton } from "@vite-hub/ui";
+import { Button, CopyButton, Icon } from "@vite-hub/ui";
 import { cmsAvailability, cmsTemplateCommand } from "../components/landing/cms-availability";
 import { landingPrimitives } from "../components/landing/content";
 
@@ -45,7 +45,7 @@ const extensions = ([
       <nav class="flex items-center gap-2 text-sm font-medium sm:gap-5">
         <NuxtLink to="/docs/cms" class="inline-flex min-h-11 items-center hover:underline">Docs</NuxtLink>
         <NuxtLink to="/docs/cms/hosts" class="inline-flex min-h-11 items-center hover:underline">Hosting</NuxtLink>
-        <UColorModeButton class="theme-toggle" />
+        <DocsColorModeButton class="theme-toggle" />
       </nav>
     </header>
     <div class="mx-auto px-4 pt-8 text-center sm:pt-12 lg:pt-16 lg:pb-20">
@@ -53,17 +53,21 @@ const extensions = ([
         Edit a page. See it live.
       </h1>
       <p class="mx-auto mt-4 max-w-xl text-sm text-balance sm:text-base">
-        A free, open-source CMS for <span class="whitespace-nowrap"><UIcon name="i-simple-icons-vite" /> Vite</span>
-        and <span class="whitespace-nowrap"><UIcon name="i-simple-icons-nuxt" /> Nuxt</span>.
+        A free, open-source CMS for <span class="whitespace-nowrap"><Icon name="i-simple-icons-vite" /> Vite</span>
+        and <span class="whitespace-nowrap"><Icon name="i-simple-icons-nuxt" /> Nuxt</span>.
         Run it on your own host and publish without rebuilding your site.
       </p>
       <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
-        <UButton v-if="availability !== 'released'" size="xl" variant="outline" class="min-h-12 px-5 text-base" to="#editor" icon="i-lucide-pencil-line">Try the editor</UButton>
+        <Button v-if="availability !== 'released'" size="lg" variant="outline" class="min-h-12 px-5 text-base" to="#editor">
+          <template #icon><Icon name="i-lucide-pencil-line" /></template>
+          Try the editor</Button>
         <div v-else class="flex min-h-12 min-w-0 items-center gap-3 rounded-lg border border-accented bg-default py-2 pr-2 pl-4">
           <code class="min-w-0 text-left text-xs sm:text-base">{{ command }}</code>
           <CopyButton :value="command" aria-label="Copy setup command" />
         </div>
-        <UButton size="xl" class="min-h-12 px-5 text-base" to="#local" trailing-icon="i-lucide-arrow-down">{{ availability === "preview" ? "See the CLI" : "Run it locally" }}</UButton>
+        <Button variant="solid" size="lg" class="min-h-12 px-5 text-base" to="#local">
+          <template #trailing><Icon name="i-lucide-arrow-down" /></template>
+          {{ availability === "preview" ? "See the CLI" : "Run it locally" }}</Button>
       </div>
     </div>
 
@@ -75,7 +79,7 @@ const extensions = ([
         </svg>
         <span class="grid grid-cols-4">
           <span v-for="host in hosts" :key="host.name" class="flex flex-col items-center gap-1.5 text-xs font-medium sm:text-sm">
-            <UIcon :name="host.icon" class="size-6" />{{ host.name }}
+            <Icon :name="host.icon" class="size-6" />{{ host.name }}
           </span>
         </span>
       </NuxtLink>
@@ -88,15 +92,17 @@ const extensions = ([
       <div class="mt-8 grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
         <NuxtLink v-for="item in extensions" :key="item.id" :to="item.to" class="group rounded-xl p-4 hover:bg-muted">
           <span class="flex items-center gap-2 text-sm text-muted">
-            <UIcon :name="item.icon" class="size-5 text-highlighted" /> {{ item.name }}
-            <UIcon name="i-lucide-arrow-up-right" class="ml-auto size-4 group-hover:text-highlighted" />
+            <Icon :name="item.icon" class="size-5 text-highlighted" /> {{ item.name }}
+            <Icon name="i-lucide-arrow-up-right" class="ml-auto size-4 group-hover:text-highlighted" />
           </span>
           <strong class="mt-3 block font-medium">{{ item.title }}</strong>
           <span class="mt-1 block text-sm text-default">{{ item.description }}</span>
         </NuxtLink>
       </div>
       <div class="mt-6 text-center">
-        <UButton data-motion-press to="/#primitives" variant="outline" trailing-icon="i-lucide-arrow-right">Explore all ViteHub primitives</UButton>
+        <Button data-motion-press to="/#primitives" variant="outline">
+          <template #trailing><Icon name="i-lucide-arrow-right" /></template>
+          Explore all ViteHub primitives</Button>
       </div>
       <p class="mx-auto mt-12 max-w-xl text-center text-balance">
         Write in Markdown with <a class="font-medium underline underline-offset-4" href="https://comark.dev">Comark</a>.
@@ -121,7 +127,9 @@ const extensions = ([
         <summary class="cursor-pointer font-medium">Who can publish?</summary>
         <p class="mt-3 max-w-prose">You set the <NuxtLink class="underline" to="/docs/cms/access">editor roles</NuxtLink> in your app. Until you grant access, the hosted Console shows no collections.</p>
       </details>
-      <UButton data-motion-press to="/docs/cms" variant="outline" trailing-icon="i-lucide-arrow-right" class="mt-6">Read the CMS docs</UButton>
+      <Button data-motion-press to="/docs/cms" variant="outline" class="mt-6">
+        <template #trailing><Icon name="i-lucide-arrow-right" /></template>
+        Read the CMS docs</Button>
     </section>
   </div>
 </template>

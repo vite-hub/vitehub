@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon, TabList } from "@vite-hub/ui";
 import { highlightedPreClass } from "~/utils/highlight-plain";
 import { useLandingCode } from "~/utils/landing-code";
 import { agentStory } from "./content";
@@ -71,7 +72,7 @@ function move(index: number, step: number) {
 
       <div class="min-w-0 overflow-hidden rounded-lg border border-default">
         <div class="overflow-x-auto border-b border-default px-2 [scrollbar-width:none]">
-          <UTabs v-model="activeFile" :items="fileItems" :content="false" class="font-mono" aria-label="Files" />
+          <TabList v-model="activeFile" :items="fileItems" class="font-mono" aria-label="Files" />
         </div>
         <div class="flex min-h-8 items-center gap-4 border-b border-default bg-muted px-3.5 font-mono text-xs text-muted">
           <Transition name="agent-swap" mode="out-in">
@@ -79,7 +80,7 @@ function move(index: number, step: number) {
           </Transition>
           <NuxtLink :to="activeNote.doc.to" class="ml-auto inline-flex shrink-0 items-center gap-1.5 transition-colors hover:text-highlighted">
             <span :key="activeNote.doc.label" class="agent-doc-label">{{ activeNote.doc.label }} docs</span>
-            <UIcon name="i-lucide-arrow-right" class="size-3.5" aria-hidden="true" />
+            <Icon name="i-lucide-arrow-right" class="size-3.5" aria-hidden="true" />
           </NuxtLink>
         </div>
         <div id="agent-code" class="agent-code grid bg-muted">

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon, TabList } from "@vite-hub/ui";
 import { features } from "@vite-hub/internal/features";
 import type { FeatureId } from "@vite-hub/internal/features";
 import { isVNode } from "vue";
@@ -129,7 +130,7 @@ function pickHost(value: string | number) {
 
 function revealConfigTab() {
   const row: HTMLElement | undefined = rowTabs.value?.$el;
-  const tab = config.value && row?.querySelector(`[data-path="${CSS.escape(config.value.path)}"]`)?.closest("[data-slot='trigger']");
+  const tab = config.value && row?.querySelector(`[data-path="${CSS.escape(config.value.path)}"]`)?.closest("[data-slot='tabs-tab']");
   if (!row || !tab) return;
   const bounds = row.getBoundingClientRect();
   const box = tab.getBoundingClientRect();
@@ -154,24 +155,24 @@ function pathNote(index: number) {
   <div class="vh-files-frame">
     <div class="vh-files" :class="{ 'has-hosts': config }">
       <!-- Both tab lists render on the server. The container query shows one, so the layout never moves. -->
-      <UTabs ref="rowTabs" v-model="selected" :items="items" :content="false" class="vh-files-tabs is-row items-start font-mono" aria-label="Example files">
+      <TabList ref="rowTabs" v-model="selected" :items="items" class="vh-files-tabs is-row items-start font-mono" aria-label="Example files">
         <template #leading="{ item }">
-          <span class="vh-files-icon" aria-hidden="true"><ProseCodeIcon :filename="item.value" /></span>
+          <span class="vh-files-icon" aria-hidden="true"><DocsFileIcon :path="item.value" /></span>
         </template>
         <template #default="{ item }">
           <span :data-path="item.value"><span v-if="item.folder" class="text-dimmed">{{ item.folder }}</span>{{ item.label }}</span>
           <span v-if="shownRewrite && item.value === config?.path" class="vh-files-changed-dot" aria-hidden="true" />
         </template>
-      </UTabs>
-      <UTabs v-model="selected" :items="items" :content="false" orientation="vertical" class="vh-files-tabs is-column items-start font-mono" aria-label="Example files">
+      </TabList>
+      <TabList v-model="selected" :items="items" orientation="vertical" class="vh-files-tabs is-column items-start font-mono" aria-label="Example files">
         <template #leading="{ item }">
-          <span class="vh-files-icon" aria-hidden="true"><ProseCodeIcon :filename="item.value" /></span>
+          <span class="vh-files-icon" aria-hidden="true"><DocsFileIcon :path="item.value" /></span>
         </template>
         <template #default="{ item }">
           <span><span v-if="item.folder" class="text-dimmed">{{ item.folder }}</span>{{ item.label }}</span>
           <span v-if="shownRewrite && item.value === config?.path" class="vh-files-changed-dot" aria-hidden="true" />
         </template>
-      </UTabs>
+      </TabList>
 
       <div
         v-for="(file, index) in files"
@@ -187,16 +188,16 @@ function pathNote(index: number) {
           <FrameworkSwitch v-if="switchable" />
         </div>
         <div class="vh-files-body" data-code-header>
-          <ProsePre
+          <DocsCodePre
             v-if="shownRewrite && index === config?.index"
             :code="shownRewrite.code"
             language="ts"
-            :class="['language-ts', highlightedPreClass]"
+            :class="`language-ts ${highlightedPreClass}`"
             hide-header
             tabindex="-1"
           >
             <code v-html="shownRewrite.html" />
-          </ProsePre>
+          </DocsCodePre>
           <component :is="file.node" v-else hide-header tabindex="-1" />
         </div>
       </div>
@@ -205,14 +206,14 @@ function pathNote(index: number) {
       <div v-if="config" class="vh-files-hosts">
         <span class="vh-files-hosts-label">Deploy on</span>
         <div class="vh-files-host-tabs">
-          <UTabs :model-value="host" :items="hostItems" :content="false" class="w-max min-w-full" aria-label="Deploy on" @update:model-value="pickHost">
+          <TabList :model-value="host" :items="hostItems" class="w-max min-w-full" aria-label="Deploy on" @update:model-value="pickHost">
             <template #leading="{ item }">
-              <UIcon :name="item.icon" class="size-4 shrink-0" :class="{ 'vh-files-host-unsupported': !item.supported }" :style="{ color: item.color }" />
+              <Icon :name="item.icon" class="size-4 shrink-0" :class="{ 'vh-files-host-unsupported': !item.supported }" :style="{ color: item.color }" />
             </template>
             <template #default="{ item }">
               {{ item.label }}<span v-if="!item.supported" class="sr-only">, not supported</span>
             </template>
-          </UTabs>
+          </TabList>
         </div>
         <p class="vh-files-host-status" aria-live="polite">
           <template v-if="support?.level === 'unsupported'">
@@ -270,12 +271,12 @@ function pathNote(index: number) {
   scrollbar-width: none;
 }
 
-.vh-files-tabs.is-row :deep([data-slot="list"]) {
+.vh-files-tabs.is-row :deep([data-slot="tabs-list"]) {
   width: max-content;
   min-width: 100%;
 }
 
-.vh-files-tabs.is-row :deep([data-slot="trigger"]) {
+.vh-files-tabs.is-row :deep([data-slot="tabs-tab"]) {
   flex: none;
 }
 

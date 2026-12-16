@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const toast = useToast();
+const toast = useDocsToaster();
 const choices = ["Fix the failing test", "Explain the last deploy", "Something else. Talk to a human."];
 </script>
 
@@ -12,7 +12,7 @@ const choices = ["Fix the failing test", "Explain the last deploy", "Something e
       <Bubble v-for="choice in choices" :key="choice" variant="soft" tone="info" align="end">
         <BubbleContent>
           <template #render="{ props }">
-            <button v-bind="props" type="button" @click="toast.add({ title: `You chose: ${choice}` })">{{ choice }}</button>
+            <button v-bind="props" type="button" @click="toast(`You chose: ${choice}`)">{{ choice }}</button>
           </template>
         </BubbleContent>
       </Bubble>

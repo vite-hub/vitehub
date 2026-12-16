@@ -7,7 +7,7 @@ ViteHub looks like the Vercel dashboard and shadcn/ui: Geist, black and white wi
 - `packages/kit/src/styles/tokens.css` (`@vite-hub/kit/styles/tokens.css`): the tokens of every surface, under shadcn/ui names.
 - `packages/kit/src/styles/default.css` and its scoped copy `default.scoped.css`: the ui-sdk style family that the parts of `@vite-hub/ui` and the Console use.
 - `packages/ui/theme-focus-ring.css`: wrapper focus frames, including the row comment field. `@vite-hub/ui/styles.css` includes them.
-- `packages/docs/runtime/theme/vitehub.css` and `packages/docs/src/vitehub-theme.ts`: the theme of `@vite-hub/docs` sites, which still render Nuxt UI. The CSS has the same token values as `tokens.css`, and `vitehubTheme` is their Nuxt UI app config. It sets the default variant, size, radius, and surface of each Nuxt UI component. `packages/kit/test/tokens.test.ts` fails when the two token files disagree.
+- `packages/docs/runtime/theme/vitehub.css` sets the docs typography and kit tokens.
 - A surface adds styles only for parts that no other surface has, such as the docs shell. It never restyles a component that the theme already styles.
 
 ```css
@@ -21,11 +21,11 @@ ViteHub looks like the Vercel dashboard and shadcn/ui: Geist, black and white wi
 ## Rules that apply everywhere
 
 1. **Never style focus.** The theme draws one 2px blue ring (`--vh-focus`) on whatever has keyboard focus, and turns a text field's own frame blue (red when the field has an error). A writing surface without a frame, such as the command palette input or the document editor, shows focus with its caret. Rows in a clipped list get the ring inside; a link row opts in with `data-focus-inset`. Do not add `focus-visible:outline-*`, `focus-visible:ring-*`, `has-focus-visible:*`, or a `:focus` CSS rule. A component that needs a different focus shape is a theme change, not a component change. Why: every hand-made ring we had was a different color, offset, or width, and pages showed five focus styles at once.
-2. **Never write a color.** Use the Nuxt UI tokens through their utilities (`text-muted`, `bg-elevated`, `border-default`) or `var(--ui-*)` and `var(--vh-*)` in CSS. No hex, `rgb()`, `oklch()`, or palette classes such as `text-zinc-500` or `bg-sky-600`. Brand logos are the only exception, and they live in one registry.
-3. **Use a Nuxt UI component before you build one.** `UTabs` for every tab strip, `UButton` for every button, `UBadge` for every pill, `UEmpty` for every empty state. A `<button>` styled by hand, or a `role="tab"` element, is a bug.
+2. **Never write a color.** Use the kit tokens through their utilities (`text-muted`, `bg-elevated`, `border-default`) or `var(--ui-*)` and `var(--vh-*)` in CSS. No hex, `rgb()`, `oklch()`, or palette classes such as `text-zinc-500` or `bg-sky-600`. Brand logos are the only exception, and they live in one registry.
+3. **Use shared controls.** Use `Button`, `TabList`, `Tooltip`, `Icon` and `Empty` from `@vite-hub/ui`. Use UI SDK for other interactive controls and native elements for simple markup.
 4. **Use the defaults.** The theme already picks the variant and the size. Pass `variant`, `size`, or `color` only when the component docs below say to. Do not pass `:ui` to restyle a slot.
 5. **Keep weight still.** Selected and hover states change color, never font weight, so nothing moves.
-6. **Use the platform's overlays.** In Vue, use the ui-sdk overlay (`@ui-sdk/vue/popover`, `menu`, `tooltip`, `dialog`). Surfaces that still render Nuxt UI, such as the Console, keep its overlays (`UPopover`, `UDropdownMenu`, `UTooltip`, `UModal`). In plain-DOM code, such as the page pill or a script in a rendered document, use `popover` with `popovertarget`, `<dialog>` with `showModal()`, and CSS anchor positioning (`position-anchor`, `position-area`, `position-try-fallbacks`). Do not write your own Escape, outside-click, focus-trap, or placement code. Why: the browser closes, layers, and returns focus the same way on every page, and a hand-made overlay gets one of those wrong. The support rules and the known exceptions are in [AGENTS.md](../AGENTS.md#native-first).
+6. **Use platform overlays.** In Vue, use UI SDK for popovers, menus, tooltips and dialogs. In plain DOM code use the native popover, `<dialog>` and anchor positioning.
 
 `test/design-rules.test.ts` fails on a focus class, a focus CSS rule, a color literal, or a hand-made tab strip in any surface. Run it with `vp test run test/design-rules.test.ts`.
 

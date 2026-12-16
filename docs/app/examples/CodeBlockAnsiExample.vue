@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useHighlightedCode } from "@vite-hub/ui";
+import { Icon, useHighlightedCode } from "@vite-hub/ui";
 
 const output = `$ pnpm test
 \x1b[32m✓\x1b[39m server/utils/format.test.ts \x1b[2m(4 tests)\x1b[22m
@@ -18,7 +18,7 @@ const lines = useHighlightedCode(output, "ansi");
   <div class="flex w-full max-w-md flex-col gap-4">
     <CodeBlock>
       <CodeBlockHeader>
-        <CodeBlockTitle><UIcon name="i-lucide-terminal" />Terminal</CodeBlockTitle>
+        <CodeBlockTitle><Icon name="i-lucide-terminal" />Terminal</CodeBlockTitle>
         <CodeBlockActions>
           <CodeBlockCopyButton :value="plain" />
         </CodeBlockActions>

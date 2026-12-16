@@ -1,9 +1,13 @@
+<script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
+</script>
+
 <template>
   <div class="w-full max-w-sm">
     <TraceCollapsible>
       <TraceCollapsibleTrigger>
         <TraceLine>
-          <TraceIcon><UIcon name="i-lucide-terminal" /></TraceIcon>
+          <TraceIcon><Icon name="i-lucide-terminal" /></TraceIcon>
           <TraceTitle>Ran node --version</TraceTitle>
         </TraceLine>
       </TraceCollapsibleTrigger>

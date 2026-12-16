@@ -146,7 +146,7 @@ async function requiredPeerSpecs() {
     ...vercelCatalog,
     "@comark/html": await installedVersion(join(repoRoot, "packages/docs/node_modules/@comark/html/package.json")),
     "@comark/vue": await installedVersion(join(repoRoot, "packages/docs/node_modules/@comark/vue/package.json")),
-    "@nuxt/ui": await installedVersion(join(repoRoot, "packages/docs/node_modules/@nuxt/ui/package.json")),
+    "@nuxt/ui": await installedVersion(join(repoRoot, "test/fixtures/nuxt-ui-host/node_modules/@nuxt/ui/package.json")),
     "@ui-sdk/vue": await installedVersion(join(repoRoot, "packages/agent/node_modules/@ui-sdk/vue/package.json")),
     "@workflow/builders": await installedVersion(join(repoRoot, "packages/workflow/node_modules/@workflow/builders/package.json")),
     ai: await installedVersion(join(repoRoot, "packages/ui/node_modules/ai/package.json")),

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CopyButton } from "@vite-hub/ui";
+import { CopyButton, TabList } from "@vite-hub/ui";
 import { highlightedPreClass, plainLines } from "~/utils/highlight-plain";
 import { demoFinal, demoHosts, demoItems, demoPanes, demoSurfaceLabel, demoTabs, isLandingDemoName, loadLandingDemo } from "~/utils/landing-demo/runtime";
 import type { ChatMessage, DemoPane, DemoTab, ResultRow, SurfaceLine } from "~/utils/landing-demo/runtime";
@@ -123,7 +123,7 @@ const hosts = demoHosts(name, spec);
   <figure class="vh-demo not-prose" :aria-label="spec.summary">
     <div class="vh-demo-frame">
       <div class="vh-demo-head">
-        <UTabs v-model="selectedTab" :items="tabItems" :content="false" class="vh-demo-tabs font-mono" aria-label="Example files" />
+        <TabList v-model="selectedTab" :items="tabItems" class="vh-demo-tabs font-mono" aria-label="Example files" />
         <CopyButton v-if="openPane" :key="openPane.id" :value="openPane.code" size="xs" :aria-label="`Copy ${openPath}`" />
       </div>
       <div class="vh-demo-sub">
@@ -192,7 +192,7 @@ const hosts = demoHosts(name, spec);
                 <div v-for="line in surface.lines" :key="line.id" class="vh-demo-sl vh-demo-option" :class="{ 'is-dim': line.cls === 'dim' }" v-bind="option(line.id)">
                   <span v-if="line.box !== undefined" class="vh-demo-box" :class="{ 'is-on': line.box }" aria-hidden="true" />
                   <span class="vh-demo-sl-text">{{ line.text }}</span>
-                  <UBadge v-if="line.tag" :label="line.tag" class="vh-demo-tag" />
+                  <span data-slot="vh-badge" v-if="line.tag" class="vh-demo-tag">{{ line.tag }}</span>
                 </div>
               </div>
             </div>
@@ -204,7 +204,7 @@ const hosts = demoHosts(name, spec);
         <li v-for="row in hosts" :key="row.host" :class="{ 'is-off': row.status === 'not supported' }">
           <span class="vh-demo-host">{{ row.host }}</span>
           <span class="vh-demo-provider">{{ row.provider }}</span>
-          <UBadge v-if="row.status" :label="row.status" class="vh-demo-host-status" />
+          <span data-slot="vh-badge" v-if="row.status" class="vh-demo-host-status">{{ row.status }}</span>
         </li>
       </ul>
     </div>

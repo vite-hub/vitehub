@@ -1,7 +1,7 @@
 <template>
   <DocsAppShell layout>
-    <UMain>
+    <main>
       <slot />
-    </UMain>
+    </main>
   </DocsAppShell>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
 import {
   useEventListener,
   useMutationObserver,
@@ -234,6 +235,6 @@ onMounted(readIcon);
 <template>
   <canvas ref="canvas" class="size-full" />
   <span ref="source" class="hidden">
-    <UIcon :name="icon" mode="svg" />
+    <Icon :name="icon" mode="svg" />
   </span>
 </template>

@@ -7,7 +7,6 @@
     "build": "NODE_OPTIONS=--max-old-space-size=6144 nuxt build"
   },
   "dependencies": {
-    "@nuxt/ui": "catalog:nuxt",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/auth": "workspace:*",
     "@vite-hub/cms": "workspace:*",

@@ -2,7 +2,7 @@
 import { useHighlightedCode } from "@vite-hub/ui";
 
 const css = `@import "tailwindcss";
-@import "@nuxt/ui";
+@import "@vite-hub/kit/styles/tailwind.css";
 
 :root {
   --ui-radius: 0.375rem;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui"
 import { docsMcpInstallLinks } from "#docs/navigation"
 
 const props = defineProps<{
@@ -16,21 +17,21 @@ const installUrl = computed(() => props.install && mcp ? docsMcpInstallLinks(mcp
 <template>
   <article class="vh-mcp-guide" :aria-label="`${label} setup`">
     <header class="vh-mcp-guide-header">
-      <span class="vh-mcp-guide-logo"><UIcon :name="icon ?? 'i-lucide-plug'" aria-hidden="true" /></span>
+      <span class="vh-mcp-guide-logo"><Icon :name="icon ?? 'i-lucide-plug'" aria-hidden="true" /></span>
       <div class="vh-mcp-guide-title">
         <h3>Add the {{ site.name }} MCP to {{ label }}</h3>
         <p v-if="method">{{ method }}</p>
       </div>
-      <UButton
+      <Button
         v-if="installUrl"
         :to="installUrl"
         external
         size="sm"
         variant="outline"
-        color="neutral"
-        trailing-icon="i-lucide-arrow-up-right"
         :label="`Add to ${label}`"
-      />
+      >
+        <template #trailing><Icon name="i-lucide-arrow-up-right" /></template>
+      </Button>
     </header>
     <div class="vh-mcp-guide-body">
       <slot />

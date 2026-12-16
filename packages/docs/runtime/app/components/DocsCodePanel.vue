@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CopyButton } from "@vite-hub/ui"
+import { Button, CopyButton, Icon } from "@vite-hub/ui"
 import { buildFileTree } from "../utils/file-tree"
 
 const props = defineProps<{
@@ -168,14 +168,13 @@ onBeforeUnmount(() => {
     <nav class="vh-code-panel-tree" aria-label="Files so far">
       <template v-for="row in rows" :key="row.path">
         <div v-if="row.kind === 'folder'" class="vh-code-panel-row is-folder" :style="{ '--depth': row.depth }">
-          <UIcon name="i-lucide-folder-open" class="size-3.5 shrink-0" aria-hidden="true" />
+          <Icon name="i-lucide-folder-open" class="size-3.5 shrink-0" aria-hidden="true" />
           <span>{{ row.name }}</span>
         </div>
-        <UButton
+        <Button
           v-else
           variant="ghost"
           size="xs"
-          icon="i-lucide-file"
           :label="row.name"
           class="vh-code-panel-row is-file"
           :class="{ 'is-active': row.path === selectedPath }"
@@ -183,7 +182,9 @@ onBeforeUnmount(() => {
           :aria-current="row.path === selectedPath ? 'true' : undefined"
           :aria-label="row.path"
           @click="selectFile(row.path)"
-        />
+        >
+          <template #icon><Icon name="i-lucide-file" /></template>
+        </Button>
       </template>
     </nav>
 

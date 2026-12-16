@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AvatarStack, Bubble, BubbleContent, CopyButton, Message, MessageContent, MessageHeader } from "@vite-hub/ui";
+import { AvatarStack, Bubble, BubbleContent, Button, CopyButton, Icon, Message, MessageContent, MessageHeader, TabList } from "@vite-hub/ui";
 import { ring } from "@vite-hub/ui/motion";
 import { Markdown } from "@comark/vue";
 import { parseFrontmatter } from "comark/plugins/frontmatter";
@@ -228,14 +228,14 @@ function applySuggestion() {
   <section id="editor" ref="editor" :inert="!mounted" aria-label="Interactive CMS demo" class="demo relative mx-auto overflow-clip rounded-2xl border border-accented bg-default text-sm shadow-lg">
     <div class="grid md:grid-cols-2 lg:grid-cols-[11rem_minmax(0,1fr)_minmax(0,1.08fr)]">
       <nav aria-label="Pages" data-motion-select class="hidden border-r border-accented bg-muted px-3 py-5 lg:block">
-        <p class="mb-2 flex items-center gap-2 px-1 text-xs font-medium text-default"><UIcon name="i-lucide-folder-open" /> Pages</p>
+        <p class="mb-2 flex items-center gap-2 px-1 text-xs font-medium text-default"><Icon name="i-lucide-folder-open" /> Pages</p>
         <button
           v-for="(entry, index) in entries" :key="entry.slug" type="button" :aria-pressed="selected === index" :data-state="selected === index ? 'active' : 'inactive'" data-motion-press
           class="relative isolate flex w-full cursor-pointer items-center gap-2 rounded-md py-2 pr-1 pl-6 text-sm text-default hover:bg-elevated aria-pressed:font-medium aria-pressed:text-highlighted"
           @click="navigate(index)"
         >
           <span v-if="selected === index" data-motion-indicator class="absolute inset-0 -z-10 rounded-md border-l-2 border-inverted bg-neutral-200 dark:bg-neutral-700" />
-          <UIcon name="i-lucide-file-text" class="size-4" /> {{ entry.slug }}.md
+          <Icon name="i-lucide-file-text" class="size-4" /> {{ entry.slug }}.md
         </button>
       </nav>
 
@@ -251,17 +251,20 @@ function applySuggestion() {
           <span v-if="showing" class="hidden truncate text-xs text-muted xl:block">{{ playing ? action : "Paused" }}</span>
           <div class="ml-auto flex shrink-0 items-center gap-1">
             <AvatarStack :people="writers" size="sm" class="max-[375px]:hidden" />
-            <UButton v-if="mounted && !manual" variant="ghost" size="xs" :icon="playing ? 'i-lucide-pause' : 'i-lucide-play'" @click="togglePlayback">
+            <Button v-if="mounted && !manual" variant="ghost" size="xs" @click="togglePlayback">
+              <template #icon><Icon :name="playing ? 'i-lucide-pause' : 'i-lucide-play'" /></template>
               {{ playing ? "Pause" : frame === timeline.live ? "Replay" : "Play" }}
-            </UButton>
-            <UButton v-if="manual" variant="ghost" size="xs" icon="i-lucide-rotate-ccw" aria-label="Reset demo" title="Reset demo" @click="reset" />
+            </Button>
+            <Button v-if="manual" variant="ghost" size="xs" aria-label="Reset demo" title="Reset demo" @click="reset">
+              <template #icon><Icon name="i-lucide-rotate-ccw" /></template>
+            </Button>
             <div ref="publishButton" class="ml-1 rounded-md">
-              <UButton :disabled="!changed || !draft.title.trim()" aria-describedby="demo-scope" title="Publish in this demo" @click="takeOver(); publish()">Publish</UButton>
+              <Button variant="solid" :disabled="!changed || !draft.title.trim()" aria-describedby="demo-scope" title="Publish in this demo" @click="takeOver(); publish()">Publish</Button>
             </div>
           </div>
         </div>
         <div class="px-5 pt-3 pb-6 sm:px-6" @focusin="takeOver" @input="takeOver">
-          <UTextarea v-model="draft.title" aria-label="Title" variant="none" autoresize :rows="1" maxlength="70" class="w-full" :ui="{ base: 'p-0 text-3xl md:text-3xl font-semibold tracking-tight' }" placeholder="Untitled" />
+          <textarea v-model="draft.title" aria-label="Title" :rows="1" maxlength="70" class="w-full p-0 text-3xl font-semibold tracking-tight" placeholder="Untitled" />
           <div ref="paragraph" class="ui-sdk mt-3 max-h-64 min-h-28 flex-auto overflow-y-auto pe-2 text-base/6" :class="{ playback: !manual, writing: showing && frame >= timeline.edit && frame < timeline.check }">
             <MarkdownEditor v-if="mounted" :key="post.slug" v-model="draft.text" v-slot="{ editor }">
               <button
@@ -291,7 +294,7 @@ function applySuggestion() {
                 <blockquote class="mt-1 truncate border-l-2 border-warning pl-2 text-muted">{{ item.quote }}</blockquote>
                 <p class="mt-1 [overflow-wrap:anywhere]" :class="{ 'text-muted line-through': item.resolved }">{{ item.body }}</p>
               </div>
-              <UButton size="xs" variant="outline" @click="takeOver(); item.resolved = !item.resolved">{{ item.resolved ? "Reopen" : "Resolve" }}</UButton>
+              <Button size="xs" variant="outline" @click="takeOver(); item.resolved = !item.resolved">{{ item.resolved ? "Reopen" : "Resolve" }}</Button>
             </div>
             <p v-if="!post.comments.length" class="mt-4 text-muted">Select text on the live page and click Comment.</p>
           </div>
@@ -303,11 +306,11 @@ function applySuggestion() {
         <div class="flex h-9 items-center gap-2 bg-muted/50 px-3 text-xs text-muted">
           <span class="flex gap-1" aria-hidden="true"><span v-for="dot in 3" :key="dot" class="size-2 rounded-full bg-accented" /></span>
           <span class="flex min-w-0 flex-1 items-center justify-center gap-1.5">
-            <UIcon name="i-lucide-lock" class="size-3 shrink-0 opacity-60" /><span class="truncate">fieldnotes.example/{{ post.slug }}</span>
+            <Icon name="i-lucide-lock" class="size-3 shrink-0 opacity-60" /><span class="truncate">fieldnotes.example/{{ post.slug }}</span>
           </span>
-          <UButton v-if="manual && changed" size="xs" variant="ghost" @click="showPublished = !showPublished">
+          <Button v-if="manual && changed" size="xs" variant="ghost" @click="showPublished = !showPublished">
             {{ showPublished ? "View draft" : "View published" }}
-          </UButton>
+          </Button>
           <span role="status" :class="{ 'sr-only': manual && changed }">{{ !showPublished && changed ? "Preview" : "Live" }}</span>
         </div>
         <nav aria-label="Field Notes" data-motion-select class="flex items-center gap-3 px-4 py-3 text-xs sm:gap-4 sm:px-6">
@@ -354,20 +357,22 @@ function applySuggestion() {
     <div>
       <h2 class="font-serif text-4xl tracking-tight text-balance">Preview a draft on your site.</h2>
       <p class="mt-4 text-pretty">Change the headline, then switch to Published to compare.</p>
-      <UButton data-motion-press to="/docs/content/preview" variant="outline" trailing-icon="i-lucide-arrow-right" class="mt-5">Set up previews</UButton>
+      <Button data-motion-press to="/docs/content/preview" variant="outline" class="mt-5">
+        <template #trailing><Icon name="i-lucide-arrow-right" /></template>
+        Set up previews</Button>
     </div>
     <div class="site">
       <div class="flex items-center justify-between gap-2 px-3 py-2 sm:px-5">
         <span class="font-serif text-lg tracking-tight">Field Notes</span>
-        <UTabs v-model="version" aria-label="Page version" variant="pill" class="shrink-0" :ui="{ indicator: version === 'draft' ? 'bg-amber-200 dark:bg-amber-900' : 'bg-inverted', trigger: version === 'draft' ? 'data-[state=active]:text-amber-950 dark:data-[state=active]:text-amber-100' : '' }" :items="versions" :content="false" size="xs" @update:model-value="takeOver" />
+        <TabList v-model="version" aria-label="Page version" class="shrink-0" :items="versions" size="xs" @update:model-value="takeOver" />
       </div>
       <LandingCmsScene :scene="covers[post[version].cover]!" lazy class="aspect-[3] w-full" />
       <div class="p-5 font-serif sm:p-7">
         <div class="grid text-3xl tracking-tight">
           <h3 class="col-start-1 row-start-1" :class="{ invisible: version === 'draft' }" :inert="version === 'draft'">{{ post.published.title }}</h3>
           <div class="col-start-1 row-start-1 flex items-start gap-2" :class="{ invisible: version === 'published' }" :inert="version === 'published'">
-            <UTextarea id="draft-title" v-model="draft.title" aria-label="Draft headline" variant="none" class="min-w-0 flex-1" :class="{ 'bg-amber-100 dark:bg-amber-900': draft.title !== post.published.title }" :ui="{ base: 'p-0 font-serif text-3xl tracking-tight md:text-3xl' }" :rows="1" autoresize maxlength="70" placeholder="Untitled" @focus="takeOver" />
-            <label for="draft-title" class="cursor-text p-2 text-base text-muted"><UIcon name="i-lucide-pencil-line" /></label>
+            <textarea id="draft-title" v-model="draft.title" aria-label="Draft headline" class="min-w-0 flex-1 p-0 font-serif text-3xl tracking-tight" :class="{ 'bg-amber-100 dark:bg-amber-900': draft.title !== post.published.title }" :rows="1" maxlength="70" placeholder="Untitled" @focus="takeOver" />
+            <label for="draft-title" class="cursor-text p-2 text-base text-muted"><Icon name="i-lucide-pencil-line" /></label>
           </div>
         </div>
         <div class="mt-3 grid text-lg/6">
@@ -387,7 +392,9 @@ function applySuggestion() {
     <div class="md:order-last">
       <h2 class="font-serif text-4xl tracking-tight text-balance">Comment on the published page.</h2>
       <p class="mt-4 text-pretty">Select a phrase and click Comment to leave a note as Mia. Your note appears in the editor.</p>
-      <UButton data-motion-press to="/docs/comments" variant="outline" trailing-icon="i-lucide-arrow-right" class="mt-5">Set up Comments</UButton>
+      <Button data-motion-press to="/docs/comments" variant="outline" class="mt-5">
+        <template #trailing><Icon name="i-lucide-arrow-right" /></template>
+        Set up Comments</Button>
     </div>
     <div class="site">
       <div class="flex items-center justify-between gap-2 px-5 py-3">
@@ -410,13 +417,15 @@ function applySuggestion() {
     <div>
       <h2 class="font-serif text-4xl tracking-tight text-balance">Review an agent’s draft.</h2>
       <p class="mt-4 text-pretty">An agent can call <code>content.save</code> through ViteHub MCP. You decide when to publish.</p>
-      <UButton data-motion-press to="/docs/console/mcp#connect-an-agent" variant="outline" trailing-icon="i-lucide-arrow-right" class="mt-5">Connect an agent</UButton>
+      <Button data-motion-press to="/docs/console/mcp#connect-an-agent" variant="outline" class="mt-5">
+        <template #trailing><Icon name="i-lucide-arrow-right" /></template>
+        Connect an agent</Button>
     </div>
     <div class="site">
-      <UTabs v-model="agent" :items="agents" :content="false" variant="pill" size="sm" class="m-2" aria-label="AI agent" :ui="{ trigger: 'px-2 max-[400px]:text-xs', leadingIcon: 'max-[400px]:hidden' }" />
+      <TabList v-model="agent" :items="agents" class="m-2" aria-label="AI agent" />
       <div class="relative grid">
         <div class="ui-sdk agent-view" :class="{ invisible: agent !== 'ChatGPT' }" :inert="agent !== 'ChatGPT'">
-          <div class="flex items-center gap-2 font-semibold"><UIcon name="i-simple-icons-openai" class="size-5" /> ChatGPT</div>
+          <div class="flex items-center gap-2 font-semibold"><Icon name="i-simple-icons-openai" class="size-5" /> ChatGPT</div>
           <Message align="end" class="mt-6">
             <Bubble align="end" variant="soft" class="max-w-[85%] rounded-3xl bg-elevated">
               <BubbleContent>{{ prompt }}</BubbleContent>
@@ -425,7 +434,7 @@ function applySuggestion() {
           <Message class="mt-6 text-base/6">
             <MessageContent>
               <MessageHeader>
-                <span class="flex items-center gap-1.5 text-xs text-muted"><UIcon name="i-lucide-check" /> ViteHub CMS</span>
+                <span class="flex items-center gap-1.5 text-xs text-muted"><Icon name="i-lucide-check" /> ViteHub CMS</span>
               </MessageHeader>
               <p class="text-base/6">I’d lead with the lighthouse in <code class="rounded bg-elevated px-1 text-sm">crossing.md</code>.</p>
               <p class="text-base/6">{{ suggestion }}</p>
@@ -433,16 +442,16 @@ function applySuggestion() {
           </Message>
         </div>
         <div class="agent-view bg-stone-100 dark:bg-stone-900" :class="{ invisible: agent !== 'Claude' }" :inert="agent !== 'Claude'">
-          <div class="flex items-center gap-2 font-serif text-xl"><UIcon name="i-simple-icons-claude" class="size-6 text-orange-700 dark:text-orange-400" /> Claude</div>
+          <div class="flex items-center gap-2 font-serif text-xl"><Icon name="i-simple-icons-claude" class="size-6 text-orange-700 dark:text-orange-400" /> Claude</div>
           <p class="mt-5 ml-auto max-w-[85%] rounded-xl bg-stone-200 px-4 py-3 text-sm dark:bg-stone-800">{{ prompt }}</p>
           <p class="mt-5 font-serif text-lg">Here’s a new opening for the journal entry.</p>
           <div class="mt-3 overflow-hidden rounded-xl border border-accented bg-default">
-            <div class="flex items-center gap-2 border-b border-default px-4 py-2 text-sm"><UIcon name="i-lucide-file-text" /> crossing.md <span class="ml-auto text-xs text-muted">Suggestion</span></div>
+            <div class="flex items-center gap-2 border-b border-default px-4 py-2 text-sm"><Icon name="i-lucide-file-text" /> crossing.md <span class="ml-auto text-xs text-muted">Suggestion</span></div>
             <p class="p-4 font-serif text-lg/6">{{ suggestion }}</p>
           </div>
         </div>
         <div class="agent-view bg-neutral-950 font-mono text-xs/5 text-neutral-100" :class="{ invisible: agent !== 'MCP' }" :inert="agent !== 'MCP'">
-          <div class="flex items-center gap-2 border-b border-neutral-700 pb-3 text-sm"><UIcon name="i-simple-icons-modelcontextprotocol" class="size-5" /> ViteHub MCP</div>
+          <div class="flex items-center gap-2 border-b border-neutral-700 pb-3 text-sm"><Icon name="i-simple-icons-modelcontextprotocol" class="size-5" /> ViteHub MCP</div>
           <p class="mt-5 text-neutral-300">&gt; {{ prompt }}</p>
           <p class="mt-5">Proposed run_operation <span class="text-sky-300">content.save</span></p>
           <p class="mb-2 text-neutral-400">crossing.md</p>
@@ -455,7 +464,9 @@ function applySuggestion() {
         </div>
       </div>
       <div class="flex items-center justify-between gap-2 border-t border-default p-3 sm:px-6">
-        <UButton data-motion-press to="#editor" variant="outline" trailing-icon="i-lucide-arrow-up" @click="applySuggestion">Apply to draft</UButton>
+        <Button data-motion-press to="#editor" variant="outline" @click="applySuggestion">
+          <template #trailing><Icon name="i-lucide-arrow-up" /></template>
+          Apply to draft</Button>
         <CopyButton :value="suggestion" aria-label="Copy response" title="Copy response" />
       </div>
     </div>
@@ -472,7 +483,9 @@ function applySuggestion() {
         <h2 class="font-serif text-4xl tracking-tight text-balance">Run Field Notes locally.</h2>
         <p class="mt-4 text-pretty">Download the Nuxt site with the posts and covers you published in this tab. Drafts and comments stay here.</p>
         <p v-if="availability === 'checkout'" class="mt-3 text-sm text-muted">Local checkout preview. The npm release lacks the CMS runtime. Link the packages from this checkout before starting the site.</p>
-        <UButton class="mt-5 min-h-11 px-4" size="lg" icon="i-lucide-download" :loading="downloading" :disabled="!mounted" @click="download">Download cms.zip</UButton>
+        <Button variant="solid" class="mt-5 min-h-11 px-4" size="lg" :loading="downloading" :disabled="!mounted" @click="download">
+          <template #icon><Icon name="i-lucide-download" /></template>
+          Download cms.zip</Button>
         <p v-if="downloadFailed" role="alert" class="mt-2 text-sm text-error">The download failed. Your edits are still here. Try again.</p>
         <p v-if="availability === 'checkout'" class="mt-5 text-sm">Place <code>cms.zip</code> in the ViteHub repository root and run this command there.</p>
         <p v-else class="mt-5 text-sm">Run these commands in the folder with <code>cms.zip</code>.</p>

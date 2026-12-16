@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
 const output = `$ node --version
 v24.18.0`;
 
@@ -13,7 +14,7 @@ Error: listen EADDRINUSE: address already in use :::3000
       <TraceCollapsible default-open>
         <TraceCollapsibleTrigger>
           <TraceLine>
-            <TraceIcon><UIcon name="i-lucide-terminal" /></TraceIcon>
+            <TraceIcon><Icon name="i-lucide-terminal" /></TraceIcon>
             <TraceTitle>Ran node --version</TraceTitle>
           </TraceLine>
         </TraceCollapsibleTrigger>
@@ -26,7 +27,7 @@ Error: listen EADDRINUSE: address already in use :::3000
       <TraceCollapsible default-open>
         <TraceCollapsibleTrigger>
           <TraceLine status="error">
-            <TraceIcon><UIcon name="i-lucide-terminal" /></TraceIcon>
+            <TraceIcon><Icon name="i-lucide-terminal" /></TraceIcon>
             <TraceTitle>Failed to run pnpm dev</TraceTitle>
           </TraceLine>
         </TraceCollapsibleTrigger>

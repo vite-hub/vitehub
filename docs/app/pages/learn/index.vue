@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon, Empty } from "@vite-hub/ui";
 import { learnFacts } from "#build/learn-facts.mjs";
 import { buildLearnCatalog, filterQuickstarts, learnMeta } from "~/utils/learn-catalog";
 
@@ -34,7 +35,7 @@ const quickstartCount = computed(() => quickstarts.value.reduce((count, group) =
 
 function clearSearch() {
   search.value = "";
-  searchInput.value?.inputRef?.focus();
+  searchInput.value?.focus();
 }
 </script>
 
@@ -92,14 +93,14 @@ function clearSearch() {
     <section aria-labelledby="learn-quickstarts">
       <header class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 id="learn-quickstarts" class="text-xl font-semibold text-highlighted">Quickstarts</h2>
-        <UInput ref="searchInput" v-model="search" icon="i-lucide-search" placeholder="Search quickstarts" aria-label="Search quickstarts" class="w-full sm:w-64" />
+        <input data-slot="input" type="search" ref="searchInput" v-model="search" placeholder="Search quickstarts" aria-label="Search quickstarts" class="w-full sm:w-64" />
       </header>
       <p class="sr-only" role="status">{{ quickstartCount }} quickstarts match.</p>
 
       <div v-if="quickstarts.length" class="grid gap-x-8 gap-y-6 sm:grid-cols-2">
         <section v-for="group in quickstarts" :key="group.product" :aria-label="group.product" class="border-t border-default pt-4">
           <h3 class="flex items-center gap-2 text-sm font-semibold text-highlighted">
-            <UIcon v-if="group.icon" :name="group.icon" class="size-4 text-muted" aria-hidden="true" />
+            <Icon v-if="group.icon" :name="group.icon" class="size-4 text-muted" aria-hidden="true" />
             {{ group.product }}
           </h3>
           <ul class="mt-1">
@@ -112,12 +113,13 @@ function clearSearch() {
           </ul>
         </section>
       </div>
-      <UEmpty
+      <Empty
         v-else
         title="No matching quickstarts"
         description="Try a primitive name, such as Queue or Blob."
-        :actions="[{ label: 'Clear search', variant: 'outline', onClick: clearSearch }]"
-      />
+      >
+        <template #actions><Button variant="outline" @click="clearSearch">Clear search</Button></template>
+      </Empty>
     </section>
 
     <p id="learn-agents" class="border-t border-default pt-6 text-sm leading-6 text-muted">

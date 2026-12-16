@@ -9,7 +9,7 @@ import { expect, it } from "vitest"
 
 import type { Nitro, PrerenderRoute } from "nitro/types"
 
-it.each([false, true])("sets up a path-mounted Nuxt consumer (Nuxt UI first: %s)", async (uiFirst) => {
+it.each([false, true])("sets up a path-mounted Nuxt consumer (Nuxt Icon first: %s)", async (iconFirst) => {
   const root = await mkdtemp(join(tmpdir(), "docs-consumer-"))
   const moduleUrl = pathToFileURL(join(import.meta.dirname, "../dist/nuxt.js")).href
   const docs = (await import(moduleUrl)).default as never
@@ -23,8 +23,8 @@ it.each([false, true])("sets up a path-mounted Nuxt consumer (Nuxt UI first: %s)
       overrides: {
         dev: false,
         app: { baseURL: "/portal/" },
-        ...uiFirst ? { fonts: { throwOnError: true } } : {},
-        modules: [...uiFirst ? [fileURLToPath(import.meta.resolve("@nuxt/ui"))] : [], [docs, { base: "/docs/", site: { url: "https://docs.example.com" } }]],
+        ...iconFirst ? { fonts: { throwOnError: true } } : {},
+        modules: [...iconFirst ? [fileURLToPath(import.meta.resolve("@nuxt/icon"))] : [], [docs, { base: "/docs/", site: { url: "https://docs.example.com" } }]],
       },
       ready: true,
     })
@@ -57,7 +57,7 @@ it.each([false, true])("sets up a path-mounted Nuxt consumer (Nuxt UI first: %s)
     expect(theme && await readFile(theme, "utf8")).toContain(":focus-visible {\n  outline: 2px solid var(--vh-focus);")
     expect(nuxt.options).toMatchObject({
       fonts: {
-        throwOnError: uiFirst,
+        throwOnError: iconFirst,
         families: expect.arrayContaining([
           { name: "Geist", global: true, weights: ["100 900"], styles: ["normal"], subsets: ["latin"] },
           { name: "Geist Mono", global: true, weights: ["100 900"], styles: ["normal"], subsets: ["latin"] },

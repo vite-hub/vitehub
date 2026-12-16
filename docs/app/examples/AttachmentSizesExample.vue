@@ -1,8 +1,12 @@
+<script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
+</script>
+
 <template>
   <div class="flex w-full max-w-sm flex-col gap-3">
     <Attachment size="md" class="w-full">
       <AttachmentMedia>
-        <UIcon name="i-lucide-file-text" />
+        <Icon name="i-lucide-file-text" />
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle>Default attachment</AttachmentTitle>
@@ -11,7 +15,7 @@
     </Attachment>
     <Attachment size="sm" class="w-full">
       <AttachmentMedia>
-        <UIcon name="i-lucide-file-text" />
+        <Icon name="i-lucide-file-text" />
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle>Small attachment</AttachmentTitle>
@@ -20,7 +24,7 @@
     </Attachment>
     <Attachment size="xs" class="w-full">
       <AttachmentMedia>
-        <UIcon name="i-lucide-file-text" />
+        <Icon name="i-lucide-file-text" />
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle>Extra small attachment</AttachmentTitle>

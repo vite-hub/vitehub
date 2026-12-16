@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { CopyButton } from "@vite-hub/ui"
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/vue/tabs"
+import { CopyButton, Icon } from "@vite-hub/ui"
 import type { VNode } from "vue"
 
 const slots = defineSlots<{ default?: () => VNode[] }>()
 const { mcp, site } = useDocsConfig()
 
 const tabs = [
-  { value: "client", label: "Client", slot: "client" },
-  { value: "prompt", label: "Prompt", slot: "prompt" },
-  { value: "url", label: "MCP URL", slot: "url" },
-  { value: "command", label: "Command", slot: "command" },
+  { value: "client", label: "Client" },
+  { value: "prompt", label: "Prompt" },
+  { value: "url", label: "MCP URL" },
+  { value: "command", label: "Command" },
 ]
 const tab = ref("client")
 
@@ -45,8 +46,11 @@ const command = computed(() => mcp ? `npx add-mcp ${mcp.url} --name ${mcp.name}`
 
 <template>
   <div v-if="mcp" class="vh-mcp not-prose">
-    <UTabs v-model="tab" :items="tabs" class="vh-mcp-tabs" aria-label="Setup method">
-      <template #client>
+    <Tabs v-model:value="tab" class="vh-mcp-tabs">
+      <TabsList aria-label="Setup method">
+        <TabsTab v-for="item in tabs" :key="item.value" :value="item.value">{{ item.label }}</TabsTab>
+      </TabsList>
+      <TabsPanel value="client">
         <div class="vh-mcp-clients" role="group" aria-label="Choose your client">
           <button
             v-for="client in clients"
@@ -56,34 +60,34 @@ const command = computed(() => mcp ? `npx add-mcp ${mcp.url} --name ${mcp.name}`
             :aria-pressed="current === client.label"
             @click="choose(client.label)"
           >
-            <span class="vh-mcp-client-logo"><UIcon :name="client.icon" aria-hidden="true" /></span>
+            <span class="vh-mcp-client-logo"><Icon :name="client.icon" aria-hidden="true" /></span>
             <span class="vh-mcp-client-name">{{ client.label }}</span>
           </button>
         </div>
         <div v-for="client in clients" v-show="current === client.label" :key="client.label">
           <component :is="client.node" />
         </div>
-      </template>
+      </TabsPanel>
 
-      <template #prompt>
+      <TabsPanel value="prompt">
         <p class="vh-mcp-hint">Send this to your agent. It adds the server for you.</p>
         <p class="vh-mcp-prompt">{{ prompt }}</p>
         <CopyButton :value="prompt" label="Copy prompt" variant="solid" size="sm" />
-      </template>
+      </TabsPanel>
 
-      <template #url>
+      <TabsPanel value="url">
         <p class="vh-mcp-hint">Add a Streamable HTTP MCP server named <code>{{ mcp.name }}</code> with this URL.</p>
         <div class="vh-mcp-field">
           <code>{{ mcp.url }}</code>
           <CopyButton :value="mcp.url" label="Copy" size="sm" variant="outline" />
         </div>
-      </template>
+      </TabsPanel>
 
-      <template #command>
+      <TabsPanel value="command">
         <p class="vh-mcp-hint">Run this in your project, then pick the agents to add the server to. Add <code>-g</code> to add it for every project.</p>
         <DocsCodePre :code="command" language="bash" filename="Terminal">{{ command }}</DocsCodePre>
-      </template>
-    </UTabs>
+      </TabsPanel>
+    </Tabs>
   </div>
 </template>
 

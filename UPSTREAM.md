@@ -188,7 +188,6 @@ The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than ever
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
-| `packages/docs/runtime/app/composables/docs-theme.ts` | `withDocsTheme` | [ui#7050](https://github.com/nuxt/ui/pull/7050) (merged 2026-09-29) | The lowest supported `@nuxt/ui` is v5, where `<UTheme>` merges `ui`. The latest release is v4.13.2, and the docs package allows `^4.11.0`. |
 
 ### onmax/comark-ui
 

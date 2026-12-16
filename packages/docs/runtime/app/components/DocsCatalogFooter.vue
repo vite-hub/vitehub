@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui"
 import { docsCatalog, docsSectionHome } from "#docs/navigation"
 
 import type { DocsAppPage, DocsSection } from "@vite-hub/docs"
@@ -33,7 +34,7 @@ function isCurrent(section: DocsSection<DocsAppPage>) {
               :class="{ 'is-current': isCurrent(section) }"
               :aria-current="isCurrent(section) ? 'true' : undefined"
             >
-              <UIcon :name="icons.section(section)" class="mt-[0.1875rem] size-4 shrink-0" />
+              <Icon :name="icons.section(section)" class="mt-[0.1875rem] size-4 shrink-0" />
               <span class="min-w-0">{{ section.title }}</span>
             </NuxtLink>
           </li>

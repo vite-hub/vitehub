@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useFileTree, useFileTreeSelection } from "@vite-hub/ui";
+import { Button, useFileTree, useFileTreeSelection } from "@vite-hub/ui";
 
 const tree = useFileTree({
   paths: [
@@ -36,7 +36,7 @@ function selectOnly(path: string) {
       <ul class="space-y-1 font-mono text-muted">
         <li v-for="path in selectedPaths" :key="path">{{ path }}</li>
       </ul>
-      <UButton label="Select retry.ts" color="neutral" variant="outline" size="xs" @click="selectOnly('src/retry.ts')" />
+      <Button label="Select retry.ts" variant="outline" size="xs" @click="selectOnly('src/retry.ts')" />
     </div>
   </div>
 </template>

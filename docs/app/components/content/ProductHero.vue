@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CopyButton } from "@vite-hub/ui";
+import { Button, CopyButton, Icon } from "@vite-hub/ui";
 
 const props = defineProps<{
   headline: string;
@@ -32,8 +32,10 @@ const serverApi = computed(() => section.value?.pages.find(candidate => candidat
       </div>
 
       <div class="vh-hero-actions">
-        <UButton v-if="getStarted" :to="getStarted.path" label="Get started" trailing-icon="i-lucide-arrow-right" />
-        <UButton v-if="serverApi" :to="serverApi.path" label="Server API" color="neutral" variant="link" />
+        <Button variant="solid" v-if="getStarted" :to="getStarted.path" label="Get started">
+          <template #trailing><Icon name="i-lucide-arrow-right" /></template>
+        </Button>
+        <Button v-if="serverApi" :to="serverApi.path" label="Server API" variant="link" />
       </div>
     </div>
 

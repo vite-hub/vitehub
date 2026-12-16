@@ -100,7 +100,7 @@ describe("landing page", () => {
     const portability = landingComponent("Portability.vue");
     expect(portability).not.toMatch(/:ui=|tokenize|\w-\[|\[[\w-]+:[^\]]+\]/);
     expect(portability).toContain("useLandingCode");
-    expect(portability).toContain("<UBadge");
+    expect(portability).toContain('data-slot="vh-badge"');
     expect(portability).toContain("var(--vh-line-mark)");
     expect(landingComponent("AgentStory.vue")).not.toMatch(/tokenize|:ui=/);
   });

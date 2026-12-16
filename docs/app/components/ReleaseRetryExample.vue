@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@vite-hub/ui";
 const retried = ref(false);
 </script>
 
@@ -21,8 +22,7 @@ const retried = ref(false);
             {{ retried ? 'Sent' : 'Failed' }}
           </td>
           <td class="w-px pl-3">
-            <UButton
-              color="neutral"
+            <Button
               variant="outline"
               :label="retried ? 'Reset' : 'Retry'"
               :aria-label="retried ? 'Reset example' : 'Retry update-stock'"

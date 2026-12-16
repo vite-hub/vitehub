@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useHighlightedCode } from "@vite-hub/ui";
+import { Button, Icon, useHighlightedCode } from "@vite-hub/ui";
 
 const code = `import { streamText } from "ai";
 
@@ -32,28 +32,26 @@ function download(value: string, filename: string) {
   <div class="flex w-full max-w-lg flex-col gap-4">
     <CodeBlock>
       <CodeBlockHeader>
-        <CodeBlockTitle><UIcon name="i-lucide-file-code" />server/api/chat.post.ts</CodeBlockTitle>
+        <CodeBlockTitle><Icon name="i-lucide-file-code" />server/api/chat.post.ts</CodeBlockTitle>
         <CodeBlockActions>
-          <UButton
-            color="neutral"
+          <Button
             variant="ghost"
             size="xs"
-            square
-            icon="i-lucide-text-align-start"
             aria-label="Wrap lines"
             :aria-pressed="wrap"
             class="aria-pressed:text-highlighted"
             @click="wrap = !wrap"
-          />
-          <UButton
-            color="neutral"
+          >
+            <template #icon><Icon name="i-lucide-text-align-start" /></template>
+          </Button>
+          <Button
             variant="ghost"
             size="xs"
-            square
-            icon="i-lucide-download"
             aria-label="Download"
             @click="download(code, 'chat.post.ts')"
-          />
+          >
+            <template #icon><Icon name="i-lucide-download" /></template>
+          </Button>
           <CodeBlockCopyButton :value="code" />
         </CodeBlockActions>
       </CodeBlockHeader>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CopyButton } from "@vite-hub/ui";
+import { Button, CopyButton, Icon } from "@vite-hub/ui";
 import { examples, type Example } from "~/data/examples";
 
 const props = defineProps<{
@@ -26,7 +26,7 @@ const upcoming = computed(() => items.value.filter(example => example.status ===
           <h2 class="text-xl font-semibold text-highlighted">{{ example.name }}</h2>
           <p class="mt-1 max-w-prose text-pretty text-sm leading-6 text-muted">{{ example.description }}</p>
           <div class="mt-4 flex flex-wrap items-center gap-2">
-            <UButton
+            <Button
               :to="example.action.to"
               external
               :target="example.action.kind === 'open' ? undefined : '_blank'"
@@ -36,7 +36,7 @@ const upcoming = computed(() => items.value.filter(example => example.status ===
               :aria-label="`${example.action.label} for ${example.name}`"
               :variant="example.kind === 'template' ? 'outline' : undefined"
             />
-            <UButton
+            <Button
               v-if="example.kind === 'template'"
               :to="'source' in example ? example.source : example.action.to.replace(/\/generate$/, '')"
               target="_blank"
@@ -46,7 +46,7 @@ const upcoming = computed(() => items.value.filter(example => example.status ===
               :aria-label="`View source for ${example.name}`"
               variant="ghost"
             />
-            <UButton
+            <Button
               v-if="example.website"
               :to="example.website"
               target="_blank"
@@ -54,9 +54,10 @@ const upcoming = computed(() => items.value.filter(example => example.status ===
               rel="noopener noreferrer"
               label="Open app"
               :aria-label="`Open app for ${example.name}`"
-              trailing-icon="i-lucide-arrow-up-right"
               variant="ghost"
-            />
+            >
+              <template #trailing><Icon name="i-lucide-arrow-up-right" /></template>
+            </Button>
           </div>
           <div v-if="'command' in example" class="mt-4 flex items-center justify-between gap-2 rounded-md bg-elevated py-1 pr-1 pl-3">
             <code class="font-mono text-xs leading-5 wrap-anywhere">{{ example.command }}</code>
@@ -88,14 +89,14 @@ const upcoming = computed(() => items.value.filter(example => example.status ===
     </details>
 
     <p class="border-t border-default pt-5 text-sm leading-6 text-muted">
-      <ULink
+      <NuxtLink
         to="https://github.com/vite-hub/vitehub/pulls"
         target="_blank"
         rel="noopener noreferrer"
         class="font-medium text-highlighted underline underline-offset-4"
       >
         Open a pull request
-      </ULink>
+      </NuxtLink>
       with your {{ kind }}’s license, source URL, description, ViteHub packages and preview.
     </p>
   </div>

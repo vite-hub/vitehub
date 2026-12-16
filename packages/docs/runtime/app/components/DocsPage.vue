@@ -64,7 +64,7 @@ useDocsSeo({
 </script>
 
 <template>
-  <!-- The layout's UMain is the page's only main landmark. -->
+  <!-- The layout is the page's only main landmark. -->
   <div v-if="workspace" :key="page.path" class="vh-docs-workspace-page">
     <LazyDocsLearn v-if="workspace.layout === 'learn'" :response="response" :data="workspace" />
     <LazyDocsPlayground v-else hydrate-on-idle :response="response" :data="workspace" />
@@ -72,17 +72,17 @@ useDocsSeo({
   </div>
 
   <div v-else-if="isStandalone" class="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6 sm:py-12 lg:px-8" :data-path="page.path">
-    <UPageHeader
+    <DocsPageHeading
       :headline="page.eyebrow ?? undefined"
       :title="page.sourceTitle"
       :description="page.tagline ?? undefined"
       class="!p-0"
     />
 
-    <UPageBody prose class="docs-content !max-w-none !px-0 !pb-0 mt-6">
+    <div class="docs-content mt-8 px-4 sm:px-8 !max-w-none !px-0 !pb-0 mt-6">
       <DocsMarkdown :document="response.document" />
       <DocsPageCredits v-if="response.credits" :credits="response.credits" class="not-prose mt-10" />
-    </UPageBody>
+    </div>
     <DocsBuiltWith class="mt-8" />
   </div>
 

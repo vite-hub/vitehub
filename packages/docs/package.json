@@ -75,7 +75,11 @@
   },
   "dependencies": {
     "@nuxt/fonts": "^1.2.0",
+    "@nuxt/icon": "^2.6.3",
     "@nuxt/kit": "4.6.4",
+    "@nuxtjs/color-mode": "^4.1.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "tailwindcss": "^4.3.5",
     "@takumi-rs/core": "catalog:nuxt",
     "@ui-sdk/core": "0.1.0-beta.25",
     "@ui-sdk/vue": "0.1.0-beta.25",
@@ -108,7 +112,6 @@
   "devDependencies": {
     "@comark/html": "catalog:markdown-ui",
     "@comark/vue": "0.10.1",
-    "@nuxt/ui": "catalog:nuxt",
     "@types/node": "catalog:tooling",
     "@vue/test-utils": "2.6.0",
     "@vite-hub/agent": "workspace:*",
@@ -124,7 +127,6 @@
     "nuxt": "catalog:nuxt",
     "playwright-core": "catalog:browser",
     "publint": "catalog:tooling",
-    "tailwindcss": "^4.3.5",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",
     "vite-plus": "catalog:tooling",
@@ -135,7 +137,6 @@
   "peerDependencies": {
     "@comark/html": "^0.10.0",
     "@comark/vue": "^0.10.0",
-    "@nuxt/ui": "^4.11.0",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/gateways": "workspace:*",
     "comark": "^0.10.0",

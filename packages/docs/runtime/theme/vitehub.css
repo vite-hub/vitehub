@@ -1,12 +1,4 @@
-/*
- * The ViteHub design system for Nuxt UI: the tokens and the global rules of the docs. The module imports it after
- * Tailwind and Nuxt UI and passes `vitehubTheme` (src/vitehub-theme.ts) as the `ui` app config. The Tailwind classes of
- * that app config reach Tailwind through `docs/design.json`, and the focus rules that it shares with the parts come
- * from `@vite-hub/ui/styles.css`.
- *
- * The rules here are unlayered, so they win over the utility classes of Nuxt UI. DESIGN.md in docs/ says when to use
- * which token and component.
- */
+/* Docs fonts, colors and focus rules shared by standalone and embedded sites. */
 
 @theme {
   /* @nuxt/fonts serves Geist on the docs. */
