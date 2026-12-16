@@ -470,7 +470,7 @@ async function readCapped(response: Response): Promise<{ text: string, truncated
 const render = defineOperation({
   description: "Render one page of the site in the app and return its HTML, from the draft or from the published content, so you can check a saved draft without a browser. Give a path such as /blog/hello. A redirect is not followed: `location` says where it goes. The page renders without a user, and the HTML stops at 256 KiB. Draft rendering needs `authorizeDraftRender` and `read-draft` access to every collection.",
   input: v.strictObject({ path: text, ref: v.optional(ref) }),
-  exclude: { cli: "A terminal has no use for the HTML of a page. Read a document with `vitehub content show`." },
+  exclude: { cli: "A terminal has no use for the HTML of a page. Read a document with `vitehub content get`." },
   kind: "read",
   mcp: { catalog: true },
   name: "content.render",

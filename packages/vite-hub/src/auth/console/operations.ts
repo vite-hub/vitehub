@@ -84,11 +84,12 @@ export const authConsoleOperations: readonly AnyOperation[] = [
   defineConsoleOperation({
     cli: { positional: ["mode"] },
     description: "Choose who may sign up: `invite` admits a new person only with a pending invitation, `open` admits anyone that VITEHUB_MEMBERS allows. Existing users keep signing in.",
+    exclude: { mcp: "It changes who may sign up. Use the Console Auth section." },
     input: v.strictObject({ mode: v.picklist(["invite", "open"]) }),
     kind: "write",
-    mcp: false,
     name: authConsoleSignUpOperation,
-    run: async ({ mode }, context) => (await import("./auth.ts")).runAuthConsoleSignUpMode(context, mode),
+    run: async ({ mode }, ctx) => (await import("./auth.ts")).runAuthConsoleSignUpMode(ctx, mode),
+    report: ({ mode }) => mode === "open" ? "Anyone that VITEHUB_MEMBERS allows may sign up." : "A new person needs a pending invitation to sign up.",
     section: "auth",
   }),
   defineConsoleOperation({
