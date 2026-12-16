@@ -396,10 +396,11 @@ export interface ViteHubConsoleDocumentSetup {
   access?: ViteHubConsoleDocumentHint
   /**
    * Live co-editing. `definition` names the Realtime Definition whose rooms are `<collection>/<id>`; the editor joins
-   * the room of a Markdown document instead of taking the edit lease. `unavailable` names why the owner wanted live
+   * the room of a Markdown document instead of taking the edit lease. `signed` allows the Console server to forward
+   * signed requests to the Content room. `unavailable` names why the owner wanted live
    * editing and the host cannot run it, such as a host without a Realtime authority. Absent when live editing is off.
    */
-  live?: { definition: string } | { unavailable: string }
+  live?: { definition: string, signed?: true } | { unavailable: string }
   /**
    * Present when nothing runs scheduled publishes. The editor disables Schedule, and overdue schedules name the fix.
    */

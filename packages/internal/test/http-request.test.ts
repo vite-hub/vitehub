@@ -8,6 +8,7 @@ import {
   executeHttpRequest,
   maximumHttpMaxResponseBytes,
   normalizeHttpRequest,
+  readBoundedHttpBody,
 } from "../src/http-request.ts"
 
 afterEach(() => {
@@ -485,4 +486,10 @@ it("sends a streamed POST body through native Node fetch", async () => {
     server.closeAllConnections()
     await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
   }
+})
+
+it("rejects an oversized clone before its original stream is read", async () => {
+  const request = new Request("https://example.test", { method: "POST", body: "abc" })
+  await expect(readBoundedHttpBody(request.clone(), 2)).resolves.toBeUndefined()
+  await expect(request.text()).resolves.toBe("abc")
 })

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+
+import { readZipFiles } from "@vite-hub/internal/playground";
 import { chromium } from "playwright-core";
+import { parse } from "yaml";
 
 const base = process.env.DOCS_URL ?? "http://127.0.0.1:4870";
 
@@ -31,83 +35,222 @@ test("the homepage draws only the primitive icons in view", async (t) => {
   assert.ok(await last.isVisible());
 });
 
-test("the CMS demo keeps drafts and page comments with their post", async (t) => {
+test("the CMS demo keeps drafts and comments with their page", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const page = await browser.newPage({ reducedMotion: "reduce" });
+  const page = await browser.newPage({ reducedMotion: "reduce", colorScheme: "light" });
   await page.goto(new URL("/cms", base).href);
   const demo = page.locator("#editor:not([inert])");
   const title = demo.getByRole("textbox", { name: "Title" });
   const button = (name) => demo.getByRole("button", { name, exact: true });
 
+  await button("crossing.md").waitFor();
+  assert.equal(await demo.getByText("crossing.md", { exact: true }).filter({ visible: true }).count(), 1);
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.locator("html.dark").waitFor();
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await page.locator("html.light").waitFor();
   const draftTitle = page.locator("#draft-title");
   await draftTitle.fill("A new heading");
   assert.equal(await title.inputValue(), "A new heading");
   assert.equal(await demo.locator("article h2").innerText(), "A new heading");
-  const body = demo.getByRole("textbox", { name: "Post body" });
-  await body.click();
-  await page.keyboard.press("Control+End");
-  await page.keyboard.press("Enter");
+  const body = demo.getByRole("textbox", { name: "Page body" });
+  const original = JSON.parse(await readFile(new URL("../../../templates/nuxt/cms/server/seed.json", import.meta.url), "utf8"));
+  const text = (post) => post.split(/^---$/m)[2].trim();
+  assert.equal(await body.innerText(), text(original["posts/crossing.md"]));
+  await button("Type / to insert a block").click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Page body");
+  assert.equal(await page.getByRole("listbox").count(), 0);
   await page.keyboard.type("/head");
   await page.getByRole("option", { name: "Heading 2" }).waitFor();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
-  await page.keyboard.type("At sea");
-  await demo.locator("article").getByRole("heading", { name: "At sea", level: 2 }).waitFor();
+  await page.keyboard.type("New section");
+  await demo.locator("article").getByRole("heading", { name: "New section", level: 2 }).waitFor();
   await demo.getByRole("radio", { name: "Terns above the cliffs" }).check();
   const article = demo.locator("article");
   await button("View published").click();
   assert.equal(await article.locator("h2").first().innerText(), "The crossing");
   await article.getByRole("img", { name: "A red sail in a breaking wave" }).waitFor();
-  await article.getByRole("heading", { name: "At sea" }).waitFor({ state: "detached" });
+  await article.getByRole("heading", { name: "New section" }).waitFor({ state: "detached" });
+  await article.getByText("Our red sail hung in folds against the mast.").evaluate((text) => {
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+  });
+  await article.getByRole("button", { name: "Comment", exact: true }).click();
+  await article.getByRole("textbox", { name: "Page comment" }).fill("When did we leave?");
+  await button("keeper.md").click();
+  assert.equal(await article.getByRole("textbox", { name: "Page comment" }).count(), 0);
+  await button("crossing.md").click();
+  assert.equal(await article.getByRole("textbox", { name: "Page comment" }).inputValue(), "When did we leave?");
+  await article.getByRole("button", { name: "Comment as Mia" }).click();
+  await demo.getByText("When did we leave?").waitFor();
+  assert.equal(await demo.locator("blockquote").innerText(), "Our red sail hung in folds against the mast.");
+  await button("View published").click();
   await button("View draft").click();
-  await article.getByRole("heading", { name: "At sea" }).waitFor();
+  await article.getByRole("heading", { name: "New section" }).waitFor();
   await article.getByRole("img", { name: "Terns above the cliffs" }).waitFor();
   const drafts = page.locator("#drafts");
+  assert.equal(await drafts.locator("del").innerText(), "The crossing");
+  const height = await drafts.evaluate(section => section.offsetHeight);
+  const titleTop = await draftTitle.evaluate(field => field.getBoundingClientRect().top + scrollY);
   await drafts.getByRole("tab", { name: "Published" }).click();
+  assert.equal(await drafts.evaluate(section => section.offsetHeight), height);
+  assert.equal(await drafts.getByRole("heading", { level: 3 }).evaluate(field => field.getBoundingClientRect().top + scrollY), titleTop);
   assert.equal(await drafts.getByRole("heading", { level: 3 }).innerText(), "The crossing");
   await drafts.getByRole("img", { name: "A red sail in a breaking wave" }).waitFor();
   await drafts.getByRole("tab", { name: "Draft" }).click();
   assert.equal(await draftTitle.inputValue(), "A new heading");
   await drafts.getByRole("img", { name: "Terns above the cliffs" }).waitFor();
   const review = page.locator("#review");
-  assert.equal(await review.locator("blockquote").innerText(), "The crossing");
-  await review.locator("mark").click();
+  assert.equal(await review.locator("mark").innerText(), "The crossing");
+  await review.getByRole("button", { name: "New comment" }).click();
   const comment = review.getByRole("textbox", { name: "Page comment" });
   assert.ok(await comment.evaluate((field) => document.activeElement === field));
   await comment.fill("Could we change this heading?");
+  await button("islands.md").click();
+  assert.equal(await comment.inputValue(), "");
+  await button("crossing.md").click();
+  assert.equal(await comment.inputValue(), "Could we change this heading?");
   await review.getByRole("button", { name: "Comment as Mia" }).click();
   await demo.getByText("Could we change this heading?").waitFor();
   await button("Resolve").first().click();
+  await article.getByRole("button", { name: "Keeper" }).click();
+  assert.equal(await button("keeper.md").getAttribute("aria-pressed"), "true");
+  assert.equal(await title.inputValue(), "The last keeper");
   await button("islands.md").click();
+  assert.equal(await article.getByRole("button", { name: "Islands" }).getAttribute("aria-current"), "page");
   assert.equal(await title.inputValue(), "Bird islands");
   assert.equal(await button("Reopen").count(), 0);
+  await title.fill("The seventh nest");
+  await button("Publish").click();
   await button("crossing.md").click();
   assert.equal(await title.inputValue(), "A new heading");
-  await body.getByRole("heading", { name: "At sea", level: 2 }).waitFor();
+  await body.getByRole("heading", { name: "New section", level: 2 }).waitFor();
   assert.ok(await button("Reopen").isVisible());
   await button("Publish").click();
-  assert.equal(await review.locator("blockquote").innerText(), "A new heading");
+  assert.equal(await review.locator("mark").innerText(), "A new heading");
   const agent = page.locator("#agent");
+  const nextSection = page.locator("#built-on");
+  await nextSection.locator('a[href="/docs/forms"]').waitFor();
+  await nextSection.getByRole("link", { name: "Comark" }).waitFor();
+  const top = await nextSection.evaluate(section => section.offsetTop);
   for (const label of ["Claude", "MCP", "ChatGPT"]) {
     await agent.getByRole("tab", { name: label }).click();
-    await agent.getByText(label === "MCP" ? "ViteHub MCP" : label, { exact: true }).and(agent.locator("div")).waitFor();
+    assert.equal(await nextSection.evaluate(section => section.offsetTop), top);
+    const panel = agent.locator(".agent-view:visible");
+    assert.equal(await panel.count(), 1);
+    await panel.getByText(label === "MCP" ? "ViteHub MCP" : label, { exact: true }).waitFor();
+    assert.match(await panel.innerText(), label === "MCP" ? /run_operation/ : label === "Claude" ? /Suggestion/ : /ViteHub CMS/);
   }
   await agent.getByRole("link", { name: "Apply to draft" }).click();
   await body.getByText(/slipped past the lighthouse/).waitFor();
-  await body.getByRole("heading", { name: "At sea", level: 2 }).waitFor();
+  await body.getByRole("heading", { name: "New section", level: 2 }).waitFor();
   assert.ok(await button("Publish").isEnabled());
   await title.fill("Another draft");
   await button("View published").click();
   assert.equal(await article.locator("h2").first().innerText(), "A new heading");
-  await article.getByRole("heading", { name: "At sea" }).waitFor();
+  await article.getByRole("heading", { name: "New section" }).waitFor();
   await article.getByRole("img", { name: "Terns above the cliffs" }).waitFor();
+  const downloadButton = page.getByRole("button", { name: "Download cms.zip" });
+  const local = page.locator("#local");
+  assert.equal(await local.locator("video").count(), 1);
+  if (await page.getByRole("link", { name: "See the CLI" }).count()) {
+    assert.equal(await downloadButton.count(), 0);
+    assert.doesNotMatch(await page.locator("body").innerText(), /--from cms.zip|npx create-vitehub@/);
+  } else {
+    const setup = await local.innerText();
+    assert.match(setup, /--from cms.zip/);
+    if (setup.includes("Local checkout preview")) {
+      assert.match(setup, /node packages\/create-vitehub\/src\/index.ts/);
+      assert.doesNotMatch(setup, /pnpm install/);
+    } else {
+      assert.match(await page.locator("body").innerText(), /--template cms/);
+      assert.match(setup, /cd journal\s+pnpm install\s+pnpm dev/);
+    }
+    assert.equal(await downloadButton.count(), 1);
+    const pending = page.waitForEvent("download");
+    await downloadButton.click();
+    const download = await pending;
+    assert.equal(download.suggestedFilename(), "cms.zip");
+    const files = await readZipFiles(await readFile(await download.path()));
+    const seed = new TextDecoder().decode(files["cms/server/seed.json"]);
+    assert.doesNotMatch(seed, /Another draft|When did we leave|Could we change this heading|slipped past the lighthouse/);
+    const posts = JSON.parse(seed);
+    for (const path of ["settings.json", "home.md", "pages/about.md"]) assert.equal(posts[path], original[path]);
+    const islands = posts["posts/islands.md"];
+    assert.equal(parse(islands.split(/^---$/m)[1]).title, "The seventh nest");
+    assert.equal(text(islands), text(original["posts/islands.md"]));
+    assert.equal(text(posts["posts/keeper.md"]), text(original["posts/keeper.md"]));
+    const crossing = posts["posts/crossing.md"];
+    assert.ok(text(crossing).startsWith(text(original["posts/crossing.md"])));
+    assert.equal(parse(crossing.split(/^---$/m)[1]).title, "A new heading");
+    assert.match(crossing, /## New section/);
+    assert.match(crossing, /\/images\/cms\/terns.webp/);
+    assert.ok(files["cms/public/images/cms/terns.webp"].length);
+  }
+
   await button("Reset demo").click();
   assert.equal(await title.inputValue(), "The crossing");
-  assert.equal(await review.locator("blockquote").innerText(), "The crossing");
+  assert.equal(await review.locator("mark").innerText(), "The crossing");
   assert.ok(await button("Publish").isDisabled());
 
   await page.setViewportSize({ width: 320, height: 800 });
   assert.ok(await page.locator("header").getByRole("link", { name: "Docs", exact: true }).isVisible());
   assert.ok(await demo.getByText(/stay in this tab/).isVisible());
+});
+
+test("the CMS terminal shows a complete transcript with reduced motion and can replay on demand", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ reducedMotion: "reduce", viewport: { width: 320, height: 720 } });
+  await page.goto(new URL("/cms#local", base).href);
+  await page.locator("#editor:not([inert])").waitFor();
+  const local = page.locator("#local");
+  const terminal = local.locator("figure");
+  assert.equal(await terminal.getByRole("button").count(), 0);
+  assert.match(await terminal.innerText(), /--template cms --yes/);
+  assert.match(await terminal.innerText(), /cd journal && pnpm dev/);
+  assert.match(await terminal.innerText(), /Headline Agent saved “Against the tide” as a draft/);
+  assert.ok(await terminal.getByText("Draft for review").isVisible());
+  assert.ok(await terminal.evaluate(element => element.scrollWidth <= element.clientWidth));
+
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const control = (action) => terminal.getByRole("button", { name: `${action} terminal animation` });
+  await control("Pause").click();
+  assert.ok(await terminal.getByText("Published", { exact: true }).isVisible());
+  await control("Resume").click();
+  await control("Replay").click();
+  await control("Pause").click();
+  assert.ok(await terminal.getByText("Published", { exact: true }).isVisible());
+
+  const video = local.locator("video");
+  assert.ok(await video.isHidden());
+  await local.locator("summary").click();
+  assert.ok(await video.isVisible());
+  assert.equal(await video.locator("track[kind=captions]").count(), 1);
+});
+
+test("the CMS preview highlights only the new words until publication", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1360, height: 840 } });
+  await page.clock.install();
+  await page.goto(new URL("/cms", base).href);
+  const demo = page.locator("#editor:not([inert])");
+  await demo.locator(".ProseMirror").waitFor();
+  await demo.scrollIntoViewIfNeeded();
+  await page.evaluate(() => document.fonts.ready);
+  const mark = demo.locator("article mark");
+  const height = await demo.evaluate(el => el.offsetHeight);
+  await page.clock.runFor(10_000);
+  assert.match(await mark.innerText(), /^We left/);
+  assert.equal(await demo.evaluate(el => el.offsetHeight), height);
+  await page.clock.runFor(6_000);
+  await demo.getByRole("button", { name: "Replay" }).waitFor();
+  assert.equal(await mark.count(), 0);
+  assert.match(await demo.locator("article").innerText(), /We left at six as the tide turned/);
+  assert.equal(await demo.evaluate(el => el.offsetHeight), height);
 });

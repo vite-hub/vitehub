@@ -11,7 +11,7 @@ export interface ConsoleProject {
   app?: { origin: string, base: string }
   /**
    * The Console server forwards the requests, such as `/p/<project>` of an `account` Console. The origin is the page's,
-   * but the app is elsewhere, so its cookies, frames, and WebSockets do not work.
+   * but the app is elsewhere, so the browser cannot use the app cookies or reach its rooms directly.
    */
   remote?: boolean
   /**
@@ -65,12 +65,20 @@ export async function projectFetch(path: string, init: Omit<RequestInit, "creden
   return await fetch(urlOf(active, path), { ...init, credentials: "same-origin", headers: { ...init.headers } })
 }
 
-/**
- * Whether the project is on another origin than the Console page, such as in an `account` Console. Cookies, frames, and
- * WebSockets of the app do not work then, so features that need them show a note instead.
- */
-export function isRemoteProject(): boolean {
+function sameOrigin(): boolean {
   const location: unknown = Reflect.get(globalThis, "location")
   const pageOrigin: unknown = location instanceof Object ? Reflect.get(location, "origin") : undefined
-  return active.remote === true || (active.origin !== "" && active.origin !== pageOrigin)
+  return active.origin === "" || active.origin === pageOrigin
+}
+
+/** Whether the project runs away from the Console page, such as in an `account` Console. */
+export function isRemoteProject(): boolean {
+  return active.remote === true || !sameOrigin()
+}
+
+/** The account Console can forward signed room requests only under its own project mount. */
+export function consoleProjectRoomBase(): string | undefined {
+  if (!active.remote || !sameOrigin() || !/^\/p\/[^/?#\\]+$/.test(active.base)) return
+  if (/^(?:\.|%2e){1,2}$/i.test(active.base.slice(3))) return
+  return active.base
 }

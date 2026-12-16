@@ -1,7 +1,7 @@
 import { backoffDelay, createBrowserEnvironment, randomUUID } from "@vite-hub/internal/browser-environment"
 
 import { failedCommentPreparation } from "./client-files.ts"
-import { replyMessageId } from "./reply-id.ts"
+import { replyKey, replyMessageId } from "./reply-id.ts"
 
 import type { BrowserEnvironment } from "@vite-hub/internal/browser-environment"
 import type {
@@ -60,6 +60,33 @@ export type CommentsOutboxEntry = CommentsOutboxEntryBase & (
   | { kind: "create", input: Omit<CommentCreateInput, "requestId"> }
   | { kind: "reply", input: Omit<CommentReplyInput, "requestId">, subject?: CommentSubject }
 )
+
+/** Index one account's pending threads and replies, including replies to a draft the server already knows. */
+export function indexCommentsOutbox(entries: readonly CommentsOutboxEntry[], options: {
+  accepted: (entry: CommentsOutboxEntry) => string | undefined
+  resolve?: (threadId: string) => string
+  replyIds?: ReadonlyMap<string, string>
+}) {
+  const creates: Array<CommentsOutboxEntry & { kind: "create" }> = []
+  const parents = new Map<string, string>()
+  const replies = new Map<string, Array<{ entry: CommentsOutboxEntry & { kind: "reply" }, messageId?: string }>>()
+  for (const entry of entries) {
+    if (entry.kind !== "create") continue
+    const thread = options.accepted(entry)
+    if (thread) parents.set(entry.id, thread)
+    else creates.push(entry)
+  }
+  for (const entry of entries) {
+    if (entry.kind !== "reply" || options.accepted(entry)) continue
+    const id = options.resolve?.(entry.input.threadId) ?? entry.input.threadId
+    const thread = parents.get(id) ?? id
+    const messageId = options.replyIds?.get(replyKey(thread, entry.requestId))
+    const waiting = replies.get(thread) ?? []
+    waiting.push({ entry, messageId })
+    replies.set(thread, waiting)
+  }
+  return { creates, replies }
+}
 
 /** Where the outbox keeps its entries. The default is IndexedDB, else memory. */
 export interface CommentsOutboxStore {
@@ -340,7 +367,6 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
   const keyOf = (entry: CommentsOutboxEntry): string => entry.kind === "create"
     ? JSON.stringify([entry.kind, entry.input.subject.kind, entry.input.subject.id, entry.requestId])
     : JSON.stringify([entry.kind, entry.input.threadId, entry.requestId])
-  const replyKey = (threadId: string, requestId: string): string => JSON.stringify([threadId, requestId])
   let replyIds = new Map<string, string>()
   let loading: Promise<void> = Promise.resolve()
   let leading: { giveUp: () => void } | undefined
@@ -420,29 +446,19 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
   })
 
   const overlay = (threads: readonly CommentThread[]) => {
-    const replies = new Map<string, CommentsOutboxEntry[]>()
-    for (const entry of entries) {
-      if (entry.kind !== "reply") continue
-      const id = realId(entry.input.threadId)
-      replies.set(id, [...(replies.get(id) ?? []), entry])
-    }
+    const { creates, replies } = indexCommentsOutbox(entries, {
+      accepted: entry => entry.kind === "create" ? sent.get(entry.id)?.id ?? threads.find(thread => matchesCreate(entry, thread))?.id : undefined,
+      resolve: realId,
+      replyIds,
+    })
     const withReplies = (thread: CommentThread): CommentThread => {
       const waiting = replies.get(thread.id)
       if (!waiting) return thread
       const have = new Set(thread.messages.filter(message => message.author.id === account).map(message => message.id))
-      const added = waiting.filter((entry) => {
-        const id = thread.delivery ? undefined : replyIds.get(replyKey(thread.id, entry.requestId))
-        return !(id && have.has(id))
-      }).map(entry => localMessage(entry, thread.id))
+      const added = waiting.filter(({ messageId }) => thread.delivery || !messageId || !have.has(messageId)).map(({ entry }) => localMessage(entry, thread.id))
       return added.length ? { ...thread, messages: [...thread.messages, ...added] } : thread
     }
-    const server = threads.map(withReplies)
-    const local: CommentThread[] = []
-    for (const entry of entries) {
-      if (entry.kind !== "create" || sent.has(entry.id) || threads.some(thread => matchesCreate(entry, thread))) continue
-      local.push(withReplies(localThread(entry)))
-    }
-    return { server, local }
+    return { server: threads.map(withReplies), local: creates.map(entry => withReplies(localThread(entry))) }
   }
   const matchesCreate = (entry: CommentsOutboxEntry & { kind: "create" }, thread: CommentThread): boolean => thread.requestId === entry.requestId
     && thread.author.id === account && thread.subject.kind === entry.input.subject.kind && thread.subject.id === entry.input.subject.id

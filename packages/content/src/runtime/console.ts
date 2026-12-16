@@ -41,8 +41,10 @@ import type { ContentAction, ContentDocumentsRuntime } from "../index.ts"
 type CollectionAction = Exclude<ContentAction, "read">
 import type { AnyContentCollection, ContentDocument, ContentDocumentStatus, ContentDocumentSummary, ContentListOptions, ContentPage } from "../collections-types.ts"
 import type { ContentDocumentSchedule, ContentSchedule } from "../schedules.ts"
-import type { ContentDocumentSessions, ContentSession } from "../sessions.ts"
+import type { ContentSession } from "../sessions.ts"
+import { contentCollectionsRuntimeOf } from "../documents.ts"
 import { contentErrorDiagnostics } from "../error-diagnostics.ts"
+import { markdownUsesPathname, usesPathname } from "./console-references.ts"
 import { titleCase, titleOf } from "../title-case.ts"
 import { contentDefinitionErrorCodes, contentInputErrorCodes } from "../input-errors.ts"
 import { contentLive } from "../live.ts"
@@ -242,88 +244,6 @@ function revisionAction(metadata: Record<string, unknown> | undefined): string {
   return String(action) === action ? action : "change"
 }
 
-function usesPathname(value: unknown, pathnames: ReadonlySet<string>, found: Set<string>): void {
-  if (String(value) === value) {
-    if (pathnames.has(value)) found.add(value)
-    return
-  }
-  if (Array.isArray(value)) {
-    for (const entry of value) usesPathname(entry, pathnames, found)
-    return
-  }
-  if (!isRecord(value)) return
-  for (const entry of Object.values(value)) usesPathname(entry, pathnames, found)
-}
-
-function markdownUsesPathname(body: string, pathname: string): boolean {
-  for (let start = body.indexOf("]("); start !== -1; start = body.indexOf("](", start + 2)) {
-    let labelIndex = start - 1
-    let labelDepth = 0
-    while (labelIndex >= 0) {
-      if (body[labelIndex] === "\\") { labelIndex -= 2; continue }
-      if (body[labelIndex] === "]") { labelDepth++; labelIndex--; continue }
-      if (body[labelIndex] === "[") {
-        if (labelDepth) { labelDepth--; labelIndex--; continue }
-        break
-      }
-      labelIndex--
-    }
-    if (labelIndex < 0) continue
-    let index = start + 2
-    while (/\s/.test(body[index] ?? "")) index++
-    let destination = ""
-    if (body[index] === "<") {
-      index++
-      let closed = false
-      while (index < body.length) {
-        const character = body[index++]
-        if (character === "\\" && index < body.length) { destination += body[index++]; continue }
-        if (character === ">") { closed = true; break }
-        destination += character
-      }
-      if (!closed) continue
-    }
-    else {
-      let depth = 0
-      while (index < body.length) {
-        const character = body[index]
-        if (character === "\\" && index + 1 < body.length) { destination += body[index + 1]; index += 2; continue }
-        if (character === "(") { depth++; destination += character; index++; continue }
-        if (character === ")") {
-          if (!depth) break
-          depth--; destination += character; index++; continue
-        }
-        if (/\s/.test(character) && !depth) break
-        destination += character
-        index++
-      }
-    }
-    const exact = destination === pathname || destination.startsWith(`${pathname}?`) || destination.startsWith(`${pathname}#`)
-    while (/\s/.test(body[index] ?? "")) index++
-    if (body[index] === '"' || body[index] === "'") {
-      const quote = body[index++]
-      while (index < body.length) {
-        if (body[index] === "\\") { index += 2; continue }
-        if (body[index++] === quote) break
-      }
-      while (/\s/.test(body[index] ?? "")) index++
-    }
-    else if (body[index] === "(") {
-      let depth = 0
-      do {
-        const character = body[index++]
-        if (character === "\\") { index++; continue }
-        if (character === "(") depth++
-        else if (character === ")") depth--
-      } while (index < body.length && depth)
-      while (/\s/.test(body[index] ?? "")) index++
-    }
-    if (exact && body[index] === ")") return true
-  }
-  const escaped = pathname.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  return new RegExp(`^\\s*\\[[^\\]]+\\]:\\s*(?:<${escaped}>|${escaped})(?:\\s+(?:["'][^"']*["']|\\([^)]*\\)))?\\s*$`, "m").test(body)
-}
-
 function sessionUser(context: ViteHubConsoleDocumentActionContext): ViteHubConsoleDocumentSessionUser | null {
   const user = context.user
   if (!user) return null
@@ -354,6 +274,7 @@ function sessionsUnavailable(error: unknown): string | undefined {
  */
 export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory = (module) => {
   const content = contentRuntime(module.default)
+  const collectionsRuntime = contentCollectionsRuntimeOf(content)
 
   function canReadDocument(context: ViteHubConsoleDocumentActionContext) {
     return (collection: string, id: string) => content.can({ user: context.user, collection, action: "read-draft", id })
@@ -540,7 +461,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
       if (content.live !== false && content.collections().some(collection => collection.format === "markdown")) {
         const live = contentLive()
         setup.live = live
-          ? { definition: live.definition }
+          ? { definition: live.definition, ...(live.signed ? { signed: live.signed } : {}) }
           : { unavailable: "Live editing needs Realtime on a host with a room authority, such as a Node server or Cloudflare Durable Objects." }
       }
       return setup
@@ -840,14 +761,16 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
           await sessions.release(collection.name, id, { session })
           return presence({ available: true, editing: false, holder: null, sessions: [], now: new Date().toISOString() })
         }
-        const [result, status] = await Promise.all([
+        const [result, currentDigest] = await Promise.all([
           action === "report"
             ? sessions.report(collection.name, id, { session, user: sessionsUser, kind: input.kind ?? "view", input: input.input === true })
             : sessions.acquire(collection.name, id, { session, user: sessionsUser, takeover: action === "takeover" }),
-          collection.status(id),
-        ]) as [ContentDocumentSessions, ContentDocumentStatus | null]
+          collectionsRuntime
+            ? collectionsRuntime.documentDraftDigest(collection.name, id)
+            : collection.status(id).then(status => status?.draft ?? null),
+        ])
         return presence({
-          digest: status?.draft ?? null,
+          digest: currentDigest,
           available: true,
           editing: result.editing,
           holder: result.holder ? sessionView(result.holder, session) : null,
@@ -980,39 +903,73 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
         const found = new Map<string, Map<string, ViteHubConsoleDocumentReference>>(pathnames.map(pathname => [pathname, new Map()]))
         await Promise.all(collections.map(async (collection) => {
           const local = new Map<string, Map<string, ViteHubConsoleDocumentReference>>(pathnames.map(pathname => [pathname, new Map()]))
-          for (const ref of ["draft", "published"] as const) {
-            const add = (pathname: string, item: Pick<ContentDocumentSummary, "data" | "id">) => {
-              const documents = local.get(pathname)!
-              const reference = documents.get(item.id)
-              if (reference) {
-                if (!reference.refs.includes(ref)) reference.refs.push(ref)
-                return
-              }
-              documents.set(item.id, { collection: collection.name, id: item.id, title: titleOf(collection, item.data, item.id), refs: [ref] })
+          const add = (pathname: string, item: Pick<ContentDocumentSummary, "data" | "id">, ref: "draft" | "published") => {
+            const documents = local.get(pathname)!
+            const reference = documents.get(item.id)
+            if (reference) {
+              if (!reference.refs.includes(ref)) reference.refs.push(ref)
+              return
             }
-            let cursor: string | undefined
-            do {
-              const page = await collection.list(cursor ? { ref, limit: referencePageSize, cursor } : { ref, limit: referencePageSize })
-              for (const item of page.items) {
-                const used = new Set<string>()
-                usesPathname(item.data, wanted, used)
-                for (const pathname of used) add(pathname, item)
-              }
-              cursor = page.nextCursor ?? undefined
-            } while (cursor)
-            if (collection.format !== "markdown") continue
-            cursor = undefined
-            do {
-              const page: ContentPage = await collection.list(cursor ? { ref, limit: referencePageSize, cursor } : { ref, limit: referencePageSize })
-              for (const item of page.items) {
-                const document = await collection.get(item.id, { ref })
-                if (!document) continue
+            documents.set(item.id, { collection: collection.name, id: item.id, title: titleOf(collection, item.data, item.id), refs: [ref] })
+          }
+          if (collectionsRuntime) {
+            const [draftIndex, publishedIndex] = await Promise.all([
+              collectionsRuntime.indexedDocuments(collection.name, "draft"),
+              collectionsRuntime.indexedDocuments(collection.name, "published"),
+            ])
+            const sameRevision = draftIndex.revision !== null && draftIndex.revision === publishedIndex.revision
+            const byDigest = new Map<string, Set<string>>()
+            const matchesFor = (item: { digest: string, data: Record<string, unknown>, body: string }) => {
+              const cached = byDigest.get(item.digest)
+              if (cached) return cached
+              const used = new Set<string>()
+              usesPathname(item.data, wanted, used)
+              if (collection.format === "markdown" && item.body) {
                 for (const pathname of pathnames) {
-                  if (markdownUsesPathname(document.body, pathname)) add(pathname, item)
+                  if (!used.has(pathname) && markdownUsesPathname(item.body, pathname)) used.add(pathname)
                 }
               }
-              cursor = page.nextCursor ?? undefined
-            } while (cursor)
+              byDigest.set(item.digest, used)
+              return used
+            }
+            for (const item of draftIndex.items) {
+              for (const pathname of matchesFor(item)) {
+                add(pathname, item, "draft")
+                if (sameRevision) add(pathname, item, "published")
+              }
+            }
+            if (!sameRevision) {
+              for (const item of publishedIndex.items) {
+                for (const pathname of matchesFor(item)) add(pathname, item, "published")
+              }
+            }
+          }
+          else {
+            for (const ref of ["draft", "published"] as const) {
+              let cursor: string | undefined
+              do {
+                const page = await collection.list(cursor ? { ref, limit: referencePageSize, cursor } : { ref, limit: referencePageSize })
+                for (const item of page.items) {
+                  const used = new Set<string>()
+                  usesPathname(item.data, wanted, used)
+                  for (const pathname of used) add(pathname, item, ref)
+                }
+                cursor = page.nextCursor ?? undefined
+              } while (cursor)
+              if (collection.format !== "markdown") continue
+              cursor = undefined
+              do {
+                const page: ContentPage = await collection.list(cursor ? { ref, limit: referencePageSize, cursor } : { ref, limit: referencePageSize })
+                for (const item of page.items) {
+                  const document = await collection.get(item.id, { ref })
+                  if (!document) continue
+                  for (const pathname of pathnames) {
+                    if (markdownUsesPathname(document.body, pathname)) add(pathname, item, ref)
+                  }
+                }
+                cursor = page.nextCursor ?? undefined
+              } while (cursor)
+            }
           }
           const ids = await readableIds(context, collection, [...local.values()].flatMap(documents => [...documents.keys()]))
           for (const [pathname, documents] of local) {

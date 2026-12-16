@@ -1,9 +1,11 @@
 import { agentWithSkills, codexDriver, defineAgent } from "@vite-hub/agent"
+import { skills } from "@vite-hub/agent/capabilities"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "@vite-hub/agent/server"
-import { beforeEach, expect, it } from "vitest"
+import { beforeEach, expect, it, vi } from "vitest"
 
 import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
 import { installConsoleInvocations } from "../src/console/runtime/server/invocations.ts"
+import { skillSource } from "../src/skills.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { installConsoleAgentDefinitions } from "../src/console/runtime/server/agents.ts"
 import { installConsoleEnv } from "../src/console/runtime/server/env.ts"
@@ -69,4 +71,29 @@ it("shows bundled Skills and declared Env through the operation reader", async (
   const sections = await call("sections.list")
   expect(sections.status).toBe(200)
   await expect(operationRpcResponseResult(sections)).resolves.toMatchObject({ ok: true, value: { sections: ["agents", "skills", "env"] } })
+})
+
+it("shows inherited Skill pins without loading private files or exposing Source settings", async () => {
+  const load = vi.fn(async () => { throw new Error("Cannot read the library") })
+  const source = { ...skillSource({ name: "review", revision: "team/review@3", load }), token: "private" }
+  const parent = defineAgent({
+    driver: codexDriver(),
+    runtime: false,
+    workspace: { materialize: "none" },
+    capabilities: [skills({ id: "skills.review", path: ".agents/skills/review", source })],
+  })
+  const invocations = defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+  installConsoleInvocations(projectRoot, invocations)
+  installConsoleAgentDefinitions([
+    { definition: defineAgent({ driver: codexDriver(), runtime: false }), fallbackName: "empty" },
+    { definition: defineAgent({ extends: parent }), fallbackName: "reviewer" },
+  ], { invocations })
+
+  expect(await operationRpcResponseResult(await call("sections.list"))).toMatchObject({ value: { sections: ["agents", "skills"] } })
+  const result = await operationRpcResponseResult(await call("skills.inspect"))
+  expect(result).toEqual({ ok: true, value: {
+    agent: "reviewer", agents: ["empty", "reviewer"], files: [],
+    pins: [{ name: "review", revision: "team/review@3", path: ".agents/skills/review" }],
+  } })
+  expect(load).not.toHaveBeenCalled()
 })

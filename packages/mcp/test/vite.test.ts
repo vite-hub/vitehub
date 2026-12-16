@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
+import { mcpInspector } from "is-mcp-ok/vite"
 import { nitro } from "nitro/vite"
 import ts from "typescript"
 import { resolveConfig } from "vite"
@@ -55,6 +56,47 @@ describe("hubMcp", () => {
     ;(plugin.config as (config: object, env: { command: string, mode: string }) => void)(config, { command, mode: command === "build" ? "production" : "development" })
     return { config, plugin }
   }
+
+  async function devTools(plugin: ReturnType<typeof hubMcp>, plugins: { name: string }[] = []) {
+    const panels: string[] = []
+    const configs: unknown[] = []
+    await plugin.devtools.setup({
+      mode: "dev",
+      viteConfig: { base: "/", plugins: [plugin, ...plugins] },
+      docks: { views: new Set(), register: entry => panels.push(entry.title) },
+      views: { hostStatic() {} },
+      viteServer: {
+        middlewares: {
+          use(_, handler) {
+            handler({}, { setHeader() {}, end: body => configs.push(JSON.parse(body)) })
+          },
+        },
+      },
+    })
+    return { panels, configs }
+  }
+
+  it("opens the app MCP client in Vite DevTools only during development", async () => {
+    const { plugin } = configure(app({}), { auth: false })
+    expect(plugin.devtools.capabilities.build).toBe(false)
+    expect(await devTools(plugin)).toEqual({ panels: ["MCP client"], configs: [{ base: "/", endpoint: "/mcp" }] })
+  })
+
+  it("inspects the protected route under Nitro's resolved base when a public route also exists", async () => {
+    const root = app({ "nitro.config.ts": 'export default { baseURL: "/portal/" }\n' })
+    const plugin = hubMcp({ route: "/api/mcp/", publicRoute: "/mcp" })
+    await resolveConfig({ configFile: false, root, plugins: [plugin, nitro()] }, "serve")
+    expect((await devTools(plugin)).configs).toEqual([{ base: "/", endpoint: "/portal/api/mcp" }])
+    const entry = readFileSync(join(root, ".vitehub/nitro/mcp/handler.ts"), "utf8")
+    expect(entry).toContain('route: "/portal/api/mcp"')
+    expect(entry).toContain("verify: request => verifyMcpRequest(request)")
+  })
+
+  it("leaves the panel to an explicit inspector even when it runs after ViteHub", async () => {
+    const { plugin } = configure(app({}))
+    const inspector = mcpInspector({ endpoint: "/other" })
+    expect(await devTools(plugin, [inspector])).toEqual({ panels: [], configs: [] })
+  })
 
   it.each([
     { command: "build", fromFile: true, preset: "node-cluster", supported: false },

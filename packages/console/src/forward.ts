@@ -73,16 +73,20 @@ export async function forwardProjectRequest(request: Request, target: ForwardTar
     if (value !== null) headers.set(name, value)
   }
 
+  return sendProjectRequest(request, target, upstream, body, headers, send)
+}
+
+export async function sendProjectRequest(request: Request, target: ForwardTarget, upstream: URL, body: ArrayBuffer | undefined, headers: Headers, send: typeof fetch = fetch): Promise<Response> {
   let response: Response
   try {
     response = await send(upstream, { body, headers, method: request.method, redirect: "manual", signal: request.signal })
   }
   catch {
-    return problem(502, "CONSOLE_FORWARD_UNREACHABLE", `The Console could not reach ${base.host}.`)
+    return problem(502, "CONSOLE_FORWARD_UNREACHABLE", `The Console could not reach ${upstream.host}.`)
   }
   if (response.status >= 300 && response.status < 400 && response.status !== 304) return redirectProblem(response, upstream)
   if (target.caller.via === "console" && target.caller.sections && await refusesSignatureFormat(response)) {
-    return problem(502, "CONSOLE_FORWARD_SECTIONS_UNSUPPORTED", `${base.host} refused the call: its vite-hub version does not know the section limits of members.`, "Upgrade vite-hub in the app, or remove this member's section limits for the app in Members.")
+    return problem(502, "CONSOLE_FORWARD_SECTIONS_UNSUPPORTED", `${upstream.host} refused the call: its vite-hub version does not know the section limits of members.`, "Upgrade vite-hub in the app, or remove this member's section limits for the app in Members.")
   }
 
   const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase()

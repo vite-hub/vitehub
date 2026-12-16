@@ -140,6 +140,7 @@ The preset prompt already carries the generic repair rules: it classes findings 
 | `admission` | `{}` | Token budgets, a free-space check, and custom checks that stop model passes ([Limit model passes](#limit-model-passes)). |
 | `status` | `{ comment: true, checkRun: true }` | Where the PR shows the Babysitter's state: the activity comment and a `babysitter` check run on the head ([Status on the pull request](#status-on-the-pull-request)). |
 | `capacity` | Process defaults | Host admission settings: `memory`, `cpu`, and `fallbackConcurrency`. |
+| `webhookPressure` | `false` | Pauses new local passes while slow webhooks coincide with high Linux I/O pressure. |
 | `placement` | None | Runs each pass on this host or in a Sandbox on another host ([Bound local verification](#bound-local-verification)). |
 
 For a token or USD limit per pass, use the Agent's [`budget`](/docs/agents/capabilities/budget). `admission` is a host gate over time windows that can delay a new pass, based on journal usage. You can use both.
@@ -296,6 +297,23 @@ To add capacity beyond one host, set `options.placement`:
 - When no host can take a pass, throw `BabysitterPlacementCapacityError` from `place`. The pull request waits 30 seconds, or the error's `retryAfterMs`, and is claimed again. The wait does not count against its no-progress budget. Any other error from `place` fails the pass.
 
 A configured `sandbox` always takes precedence over placement.
+
+With `webhookPressure: true`, an accepted delivery that took at least 5 seconds triggers a background read of Linux I/O pressure. If `some avg10` is at least 25%, the host pauses new local passes for 30 seconds. Another slow delivery can renew the pause. The host samples at most once every 5 seconds. A low or unavailable sample clears the pause. Running passes and direct merges continue.
+
+During a pause, `admitted(signal, true)` should count the passes already running plus free remote slots. `place({ repository, number, localPaused: true })` should return a remote Sandbox or throw `BabysitterPlacementCapacityError`. A local lease waits without installing dependencies or spending the daily pass budget. Without placement, the host defers new passes until the pause ends.
+
+The host health entry for the Agent includes `webhooks`. It counts local intake successes, duplicates and failures since startup, reports the last I/O sample and pause state, and computes `p99Ms` over the last 1,000 successful intakes. It keeps only timings and counts. Each stage has its own percentile.
+
+| Field | Interval |
+| --- | --- |
+| `route` | From JavaScript route entry through signature verification to local intake. Forwarded deliveries lack this measurement and are excluded from `routeSamples`. |
+| `prepare` | Repository observation and payload parsing. |
+| `transactionWait` | Opening the transaction, including initialization and inbox clock synchronization. |
+| `update` | Looking up the delivery and updating matching pull requests. |
+| `persist` | Recording the delivery and committing. Zero for a duplicate. |
+| `afterCommit` | Checking default branch repairs, waking the scheduler and preparing the response. |
+| `total` | Route entry to prepared intake response, starting at intake for forwarded deliveries. Excludes time before JavaScript handles the request and network time. |
+
 
 Admission only controls when new work starts. To contain provider commands and native tools, set [Sandbox memory limits](/docs/agents/sandboxes). The preset runs focused local tests and lint and leaves full typechecks and builds to hosted CI, unless a maintainer asks for a bounded local reproduction. After a memory-limit failure, shrink the workload or change the budget before you retry.
 

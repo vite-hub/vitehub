@@ -1,7 +1,7 @@
 import { H3 } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createCommentsClient, createMemoryOutboxStore, createRestTransport, type CommentCreateInput, type CommentFiles, type CommentReplyInput, type CommentsOutboxEnvironment, type CommentsOutboxMessage, type CommentsOutboxStore, type CommentsTransport, type CommentUser } from "../src/client.ts"
+import { indexCommentsOutbox, replyKey, createCommentsClient, createMemoryOutboxStore, createRestTransport, type CommentCreateInput, type CommentFiles, type CommentReplyInput, type CommentsOutboxEnvironment, type CommentsOutboxMessage, type CommentsOutboxStore, type CommentsTransport, type CommentUser } from "../src/client.ts"
 import { createCommentsHandler } from "../src/runtime/handler.ts"
 import { createMemoryTransport, type MemoryTransport } from "../src/testing.ts"
 import { createComments } from "./harness.ts"
@@ -1103,4 +1103,18 @@ describe("the comments outbox", () => {
     expect(client.outbox.entries).toEqual([])
     expect(client.threads).toEqual([])
   })
+})
+
+it("moves pending replies to the accepted thread even when the reply precedes its draft", () => {
+  const base = { account: ana.id, status: "pending", createdAt: 1, order: 0 } as const
+  const result = indexCommentsOutbox([
+    { ...base, files: [], kind: "reply", id: "local", requestId: "reply", input: { threadId: "draft", body: "Hi" } },
+    { ...base, files: [], kind: "create", id: "draft", requestId: "create", input: { subject, anchor, body: "Hello" } },
+    { ...base, files: [], kind: "reply", id: "received", requestId: "sent", input: { threadId: "draft", body: "Done" } },
+  ], {
+    accepted: entry => entry.requestId === "reply" ? undefined : "server",
+    replyIds: new Map([[replyKey("server", "reply"), "message"]]),
+  })
+  expect(result.creates).toEqual([])
+  expect(result.replies.get("server")).toMatchObject([{ entry: { id: "local" }, messageId: "message" }])
 })

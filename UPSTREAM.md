@@ -13,6 +13,19 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### Vite+
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/browser/vite.config.ts` | `browser` | Not reported. | A combined `vp pack` build emits `drivers/cdp.d.ts` even when `internal/host-driver` imports the driver before its entry resolves. |
+| `packages/i18n/vite.config.ts` | `i18n` | Not reported. | A combined `vp pack` build emits `runtime.d.ts` even when `index` imports the runtime before its entry resolves. |
+
+### babel/babel
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `test/consumer/packed-app.ts` | `workspaceConfig` | [Babel Core 7.29.20](https://www.npmjs.com/package/@babel/core/v/7.29.20) requires `@babel/helpers@^7.29.20`. | Both packed Nuxt apps can install the matching helpers without the Babel 7 pin. |
+
 ### Vue Router
 
 | File | Symbol | Upstream | Remove when |
@@ -25,6 +38,7 @@ The upstream issue or pull request is still open.
 | --- | --- | --- | --- |
 | `packages/agent/src/internal/channel-simulation.ts` | `createSimulatedChatAdapter` | [webcontainer-core#1169](https://github.com/stackblitz/webcontainer-core/issues/1169) | A WebContainer keeps `AsyncLocalStorage` after the first `await`. Then the `AsyncLocalStorage.snapshot()` in the `initialize` override is not needed. |
 | `packages/auth/src/web-container-cookies.ts` | `withWebContainerCookies` | Not reported. | The WebContainer preview proxy keeps `HttpOnly` `Set-Cookie` headers. Then Auth does not need to clear `HttpOnly`. |
+| `packages/realtime/src/vite.ts` | `hubRealtime.configureServer` | Not reported. | The WebContainer preview proxy omits `Sec-WebSocket-Protocol` when the browser requests no subprotocol. An empty value makes the WebSocket server reject the upgrade. |
 
 ### vercel/chat
 
@@ -93,6 +107,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
+| `packages/content/src/preview.ts` | `defineContentPreviewPlugin` (the H3 fetch wrapper) | Nitro can capture its fetch handler before asynchronous plugins finish in development. | Nitro dispatches preview requests through the final fetch handler installed by plugins on all hosts. |
 | `packages/ui/src/nuxt.ts` | `inlineShikiWasm` | [nitro#5150](https://github.com/nitrojs/nitro/issues/5150) | Nitro stops Vite service environments from resolving the `unwasm` condition without unwasm. |
 | `packages/vite-hub/src/plugins.ts` | `deploymentNitroModule` (the `nitro.options.commands.deploy` assignment) | [nitro#5147](https://github.com/nitrojs/nitro/issues/5147) | `nitro deploy` works when a parent directory has a Wrangler config. |
 | `packages/daemon/src/vite.ts` | `finalizeDaemonWrangler` | Nitro merges inline migrations before migrations from the Wrangler file. | Nitro can append a generated migration after the existing history in the default and named environments. |
@@ -131,6 +146,18 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | `packages/content/src/content-source.ts` | `markdownFrontmatter` (the `parseFrontmatter` call in `read`) | Not reported. Comark 0.10 ignores invalid YAML frontmatter and logs a warning. | The Comark frontmatter plugin can fail on invalid YAML. Then Content does not need to parse the frontmatter a second time. |
 | `packages/content/src/source-paths.ts` | `restoreSlugSegments` | Not reported. `comark-content` 0.7 keeps accents and `&` in derived paths. | `comark-content` derives the same ASCII path segments as `slugify`. |
 | `packages/content/src/content-hub.ts` | `contentHub` (the type assertion) | Not reported. `comark-content` 0.7 types `search`, `query`, and `media` only through plugin markers. | `contentHub` types the methods of the plugins that the instances use. |
+
+### vitest-dev/vitest
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `vitest.shared.ts` | `keepConfigWorkerLimit` | Not reported (Vitest 5.1.2 applies `VITEST_MAX_WORKERS` after the config, so a higher value overrides `fileParallelism: false` and a lower `maxWorkers`, and suites that must run serial run in parallel). | `VITEST_MAX_WORKERS` no longer overrides `fileParallelism: false` or a lower `maxWorkers` in the config. |
+
+### words-with-agents/vite-doctor
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `patches/vite-doctor@0.3.3.patch` | `patchedDependencies` entry for `vite-doctor@0.3.3` in `pnpm-workspace.yaml` | [vite-doctor#999](https://github.com/words-with-agents/vite-doctor/pull/999) | ViteHub moves to a `vite-doctor` release that includes #999. Then remove the patch file and the `patchedDependencies` entry. |
 
 ## Upstream closed, remove after the fix is in the lowest supported version
 

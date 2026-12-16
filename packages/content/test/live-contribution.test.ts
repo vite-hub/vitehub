@@ -31,7 +31,7 @@ describe("contributeContentRealtime", () => {
     const directory = join(root, ".vitehub/nitro/realtime")
     const contribution = await contributeContentRealtime({
       driver: "memory",
-      console: { module: "vite-hub/console/sections", section: "content" },
+      console: { module: "vite-hub/console/sections", section: "content", signed: true },
       contentImport: "vite-hub/content/realtime",
       directory,
       projectRoot: root,
@@ -41,7 +41,7 @@ describe("contributeContentRealtime", () => {
     const definition = await readFile(join(directory, "content.mjs"), "utf8")
     expect(definition).toContain("export default contentRealtime(content, consoleRealtimeAccess(\"content\"))")
     const plugin = await readFile(join(directory, "content-live.mjs"), "utf8")
-    expect(plugin).toContain("installContentLive({ definition: \"content\", refresh: documentId => useRealtime(\"content\").room(documentId).refresh() })")
+    expect(plugin).toContain("installContentLive({ definition: \"content\", signed: true, refresh: documentId => useRealtime(\"content\").room(documentId).refresh() })")
     expect(plugin).not.toContain("cloudflare:workers")
   })
 
@@ -50,7 +50,27 @@ describe("contributeContentRealtime", () => {
     const directory = join(root, ".vitehub/nitro/realtime")
     await contributeContentRealtime({ driver: "cloudflare", contentImport: "vite-hub/content/realtime", directory, projectRoot: root, realtimeImport: "vite-hub/realtime/server" })
     expect(await readFile(join(directory, "content.mjs"), "utf8")).toContain("export default contentRealtime(content)")
-    expect(await readFile(join(directory, "content-live.mjs"), "utf8")).not.toContain("cloudflare:workers")
+    const plugin = await readFile(join(directory, "content-live.mjs"), "utf8")
+    expect(plugin).not.toContain("cloudflare:workers")
+    expect(plugin).not.toContain("signed")
+  })
+
+  it.each([
+    { applicationDefinitions: ["content"], signed: true },
+    { applicationDefinitions: [], signed: false },
+  ])("omits signed access for a custom room or an open Console ($signed)", async ({ applicationDefinitions, signed }) => {
+    const root = await project(`{ ${collections} }`)
+    const directory = join(root, ".vitehub/nitro/realtime")
+    await contributeContentRealtime({
+      applicationDefinitions,
+      console: { module: "vite-hub/console/sections", section: "content", signed },
+      contentImport: "vite-hub/content/realtime",
+      directory,
+      driver: "memory",
+      projectRoot: root,
+      realtimeImport: "vite-hub/realtime/server",
+    })
+    expect(await readFile(join(directory, "content-live.mjs"), "utf8")).not.toContain("signed")
   })
 
   it("contributes nothing with live: false or without collections", async () => {

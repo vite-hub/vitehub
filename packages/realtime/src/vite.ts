@@ -8,6 +8,7 @@ import { VITEHUB_SERVER_DIRS, contributeServerEnv, isProductionBuild, resolveVit
 import { addViteHubRouteBaseModule, viteHubNitroBase, viteHubPageToolsBase, viteHubPageToolsServedBase } from "@vite-hub/internal/build/page-tools"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
+import { isWebContainer } from "@vite-hub/web-container/env"
 import { cloneRecord as record } from "@vite-hub/internal/object"
 
 import { realtimeDeploymentEnv } from "./deployment-env.ts"
@@ -37,6 +38,8 @@ export interface RealtimeContributionContext {
   driver: "cloudflare" | "memory"
   /** `.vitehub/nitro/realtime`, for generated definition files. */
   directory: string
+  /** Names in server/realtime that take precedence over generated definitions. */
+  applicationDefinitions: readonly string[]
   projectRoot: string
   serverDirs?: string[]
 }
@@ -246,6 +249,12 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
         }],
       }),
     },
+    configureServer(server) {
+      if (!isWebContainer()) return
+      server.httpServer?.prependListener("upgrade", ({ headers }) => {
+        if (headers["sec-websocket-protocol"] === "") delete headers["sec-websocket-protocol"]
+      })
+    },
     configEnvironment(name, config) {
       if (name !== "nitro" || !handlerFiles || config.resolve?.noExternal === true) return
       return { resolve: { noExternal: [...realtimeServerYjsPackages] } }
@@ -276,7 +285,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       hasRoomDriver = Boolean(available)
       availableDriver = available
       const contribution = available && options.contribute
-        ? await options.contribute({ driver: available, directory, projectRoot: root, serverDirs })
+        ? await options.contribute({ applicationDefinitions: discovered.map(entry => entry.name), driver: available, directory, projectRoot: root, serverDirs })
         : undefined
       const definitions = [
         ...discovered,

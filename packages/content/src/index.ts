@@ -35,7 +35,7 @@ import type { ContentSourceHeads } from "./source-heads.ts"
 import type { ContentSourceRef } from "./source-refs.ts"
 import type { ContentSnapshotTarget } from "./snapshots.ts"
 import { contentMarkdownPreset } from "./html.ts"
-import { collectionPathsOverlap, contentDocumentUrl, documentsRuntimeOf, isContentCollectionDefinition, parseDocumentFile } from "./documents.ts"
+import { collectionPathsOverlap, contentDocumentUrl, documentsRuntimeOf, isContentCollectionDefinition, parseDocumentFile, registerContentCollectionsRuntime } from "./documents.ts"
 import { assertContentReferenceTargets, contentMissingReferences, contentReferences, contentUsedIn } from "./reference.ts"
 import { contentExtendsRemovedError, contentStoreDefaults } from "./store-options.ts"
 import type { ContentStoreOptions } from "./store-options.ts"
@@ -399,7 +399,7 @@ export type DefineContentOptions<
 }
 
 /** Document operations added by `collections`. */
-export interface ContentDocumentsRuntime<TCollections extends ContentCollections = ContentCollections> {
+export interface ContentDocumentsRuntime<TCollections extends ContentCollections = ContentCollections> extends Pick<ContentCollectionsRuntime, "checkDocuments"> {
   /** Whether the caller has the separate, unrestricted draft render grant. Defaults to false. */
   canRenderDraft(caller: Pick<ContentAuthorizeContext, "user" | "actor">): Promise<boolean>
   /**
@@ -1032,6 +1032,7 @@ export function defineContent<
     },
     collections: () => documentsRuntime ? [...documentsRuntime.collections.values()] : [],
     head: async ref => documentsRuntime ? await documentsRuntime.head(ref) : null,
+    checkDocuments: (name, revision, canRead) => requireDocuments().checkDocuments(name, revision, canRead),
     onChange: (ref, listener) => requireDocuments().events.onChange(ref, listener),
     // SAFETY: Each method forwards its arguments unchanged, so the overloads of ContentSessions hold.
     sessions: {
@@ -1354,6 +1355,7 @@ export function defineContent<
       })
     }
   }
+  if (documentsRuntime) registerContentCollectionsRuntime(runtime, documentsRuntime)
   registerContentPageCatalog(runtime, async site => (await markdownPages(site)).map(page => contentPageSummary(page, site)))
   // SAFETY: The instances install the declared plugin methods and the hub composes built-in methods.
   return runtime as ContentRuntime & Omit<ContentMethods<TPlugins>, "search"> & ContentDocumentsRuntime<TCollections>

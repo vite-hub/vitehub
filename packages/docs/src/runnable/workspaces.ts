@@ -156,12 +156,18 @@ const decodeAssets = [
   `}`,
 ]
 
+interface PageLoaders {
+  initialPreviews?: Record<string, string>
+  render?: string
+  tabs?: ReadonlyArray<{ value: string, label: string, file: string }>
+}
+
 /**
  * The JavaScript of a page module. `render` and the tab components are imports, so the page loads them with its data
  * and Vite bundles them with the app. JSON has no bytes, so the binary files of the examples are base64 in the module,
  * and the module decodes them when it loads.
  */
-export function workspacePageModule(data: DocsPlaygroundData | DocsLearnData, loaders: { render?: string, tabs?: ReadonlyArray<{ value: string, label: string, file: string }> } = {}): string {
+export function workspacePageModule(data: DocsPlaygroundData | DocsLearnData, loaders: PageLoaders = {}): string {
   if (data.layout === "learn") return pageModule(data, loaders)
   const assets: Record<string, Record<string, string>> = {}
   const examples = data.examples.map(({ assets: bytes, ...example }) => {
@@ -171,8 +177,13 @@ export function workspacePageModule(data: DocsPlaygroundData | DocsLearnData, lo
   return pageModule({ ...data, examples }, loaders, Object.keys(assets).length ? [`const assets = ${JSON.stringify(assets)}`, ...decodeAssets] : [])
 }
 
-function pageModule(data: DocsPlaygroundData | DocsLearnData, loaders: { render?: string, tabs?: ReadonlyArray<{ value: string, label: string, file: string }> }, decode: string[] = []): string {
+function pageModule(data: DocsPlaygroundData | DocsLearnData, loaders: PageLoaders, decode: string[] = []): string {
   const lines = [`const data = ${JSON.stringify(data)}`, ...decode]
+  if (loaders.initialPreviews && Object.keys(loaders.initialPreviews).length) {
+    lines.push("if (import.meta.client) data.initialPreviews = {")
+    for (const [id, file] of Object.entries(loaders.initialPreviews)) lines.push(`  ${JSON.stringify(id)}: () => import(${JSON.stringify(file)}),`)
+    lines.push("}")
+  }
   if (loaders.render) lines.push(`data.render = () => import(${JSON.stringify(loaders.render)})`)
   if (loaders.tabs?.length) {
     lines.push(`data.tabs = [`, ...loaders.tabs.map(tab => `  { value: ${JSON.stringify(tab.value)}, label: ${JSON.stringify(tab.label)}, component: () => import(${JSON.stringify(tab.file)}) },`), `]`)

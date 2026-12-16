@@ -32,16 +32,18 @@ Use a new private backup directory outside the volume. The script checks the can
 
 ## How it works
 
-1. A person signs in with GitHub or a passkey. A new account gets a personal team. People can make more teams and invite others.
+1. A person signs in with GitHub or a passkey. A new account gets a personal team. If it has no apps and the person belongs to exactly one other team, the next sign-in opens that team. Choose **Open Personal** in the account menu to return to the empty personal team. Once it has an app, it appears in the team switcher again. People can make more teams and invite others.
 2. An owner or admin of a team links an app with its URL. The Console makes an Ed25519 key pair for the link. It keeps the private key encrypted and shows the public key and the variable that holds it, such as `VITEHUB_CONSOLE_KEY_CONSOLE_3F9A12BC`.
 3. You set that variable on the app and deploy. The app needs `console: true`.
 4. The Console page calls `/p/<project>/_vitehub/rpc` on the Console origin. The Console server checks that the person is a member of the team that owns the project, then signs the call and sends it to the app. The signature covers the exact body bytes and the person who calls: their user id, name, email, team id, and role. The app's `console.authorize` receives them with `via: "console"`. See [Sign Console requests](https://vitehub.dev/docs/console/signed-requests).
 
 Each link has its own variable, so two teams can link the same app, and unlinking one leaves the other.
 
-The project never sees the cookies, `Origin`, or `Authorization` header of the Console page, and the page never sees the private key or the project's cookies. The forward sends only the one Console route of a project, `POST /_vitehub/rpc`. It stops at a redirect, and names Cloudflare Access when Access sent the call to its sign-in page. It refuses a body that is larger than a 9 MiB file as base64, plus 64 KiB.
+The project never sees the cookies, `Origin`, or `Authorization` header of the Console page, and the page never sees the private key or the project's cookies. Operations go to `POST /_vitehub/rpc`. It stops at a redirect, and names Cloudflare Access when Access sent the call to its sign-in page. It refuses a body that is larger than a 9 MiB file as base64, plus 64 KiB.
 
 The forward sends at most 600 calls a minute from one person to one project. Calls from the Console page, an API key, and the ViteHub MCP count together. The next call gets `429` with `CONSOLE_FORWARD_RATE_LIMITED` and a `Retry-After` header, and does not reach the project. The count is in Better Auth's `rate_limit` table, so every server process sees the same count.
+
+For live Content documents, the Console also signs a WebSocket upgrade and an explicit save for one `/_vitehub/realtime/content/<room>`. Only a member on the Console origin can use this route. The app owns the room, the edit lease, and document access. The connection renews after five minutes to check access again. A Console without WebSocket support keeps one editor at a time.
 
 Forwarded responses use a Console-owned sandbox policy, `nosniff`, and attachment disposition. JSON keeps its media type; other bodies use `application/octet-stream`. The client can read JSON and binary data, while project content cannot run as a document or script on the Console origin.
 
@@ -53,6 +55,7 @@ Sign-in uses Better Auth with `authDatabase()`, `organization()`, and `passkey()
 - **Passkeys**: the first passkey makes the account, with the name the person types. The account cannot accept an invitation until it has an email. A signed-in person adds passkeys and, if configured, connects GitHub from the account menu.
 - **Members only**: by default, anyone can sign up. To let in only your company, set `VITEHUB_MEMBERS` (see [Let only members sign in](#let-only-members-sign-in)).
 - **Teams**: every session opens a team. The first sign-in makes a personal team with the person as `owner`. Owners and admins link and unlink projects and invite people. Members open the projects. An invitation is a link to `/invite/<id>` for the recipient's email, valid for 48 hours. The Console sends no email.
+- **Default team**: set `VITEHUB_CONSOLE_DEFAULT_TEAM` to a team ID from `vitehub teams list`. Members open that team when they sign in. On the Console home page, people who sign in with the invited, verified email can accept a pending invitation or choose **Not now**.
 
 When a passkey account has no email, it uses a placeholder on the reserved `passkey.invalid` domain. The Console omits the placeholder from signed app callers, Site access tokens and member sessions, CLI sign-in and `whoami`, and the MCP `whoami` tool. OAuth UserInfo is unchanged.
 
@@ -169,6 +172,7 @@ The contract with an app's page tools loader:
 | `VITEHUB_CONSOLE_SECRET` | The key that encrypts the private keys of the project links, at least 32 characters. Create it with `openssl rand -hex 32`. If it changes, the Console cannot open the keys, and teams must link their projects again. |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | Optional. GitHub sign-in. |
 | `VITEHUB_MEMBERS` | Optional. Who may sign up and sign in, such as `github-org:acme`. Unset lets anyone sign up. See [Let only members sign in](#let-only-members-sign-in). |
+| `VITEHUB_CONSOLE_DEFAULT_TEAM` | Optional. The team ID to open for its members on sign-in. This setting grants no access. |
 | `VITEHUB_CONSOLE_ALLOW_PRIVATE` | `true` lets the Console link private addresses, such as `localhost`, `10.0.0.8`, or `*.internal`, over `https:` or `http:`. Off by default, so a person who links a project cannot make the Console fetch an address in its own network. The check reads the host name: a public name that resolves to a private address passes it. |
 | `VITEHUB_CONSOLE_COMMENTERS` | Optional. The emails, comma-separated, of the people who may comment on the Console's own pages. A signed-in account is not enough. Without it, nobody may. |
 | `VITEHUB_CONSOLE_ENV_VALUES` | Optional. `1` stores env values in this Console. Off by default. The operator can read the stored values. See [Env values](#env-values). |

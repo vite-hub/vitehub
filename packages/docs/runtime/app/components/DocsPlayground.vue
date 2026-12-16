@@ -3,6 +3,7 @@ import { defineAsyncComponent } from "vue"
 import { render, webContainer, Workspace, type WorkspaceExample, type WorkspaceRunner, type WorkspaceSnapshot } from "@vite-hub/ui/workspace"
 import { fetchSnapshot } from "@vite-hub/web-container"
 import { defineConnect, type ConnectConfig } from "@vite-hub/web-container/connect"
+import { useMounted } from "@vueuse/core"
 import { docsAppPath } from "#docs/navigation"
 import { docsFilesFooterKey } from "../composables/headerActions"
 import { docsPlaygroundExampleQuery } from "../utils/docs-playground"
@@ -17,6 +18,7 @@ const { page } = props.response
 const { appBase, site } = useDocsConfig()
 useDocsKitCss()
 
+const initialPreviews = new Map(Object.entries(props.data.initialPreviews ?? {}).map(([id, component]) => [id, defineAsyncComponent(component)]))
 const snapshots = new Map<string, WorkspaceSnapshot>()
 const snapshotOf = new Map<string, string>()
 const examples: WorkspaceExample[] = props.data.examples.map(({ snapshot: prebuilt, snapshotOf: key, ...example }) => {
@@ -32,11 +34,18 @@ const connect = props.data.connect?.length ? defineConnect(connectConfig) : unde
 const load = props.data.render
 const runner: WorkspaceRunner = load
   ? render(async (files, context) => (await load()).default(files, context))
-  : webContainer({ connect, env: props.data.env, port: props.data.port, snapshot: example => snapshots.get(snapshotOf.get(example.id) ?? "") })
+  : webContainer({
+      connect,
+      env: props.data.env,
+      port: props.data.port,
+      initialPreview: example => initialPreviews.get(example.id),
+      snapshot: example => snapshots.get(snapshotOf.get(example.id) ?? ""),
+    })
 const zipPrefix = site.name.toLowerCase().replace(/[^a-z\d]+/g, "-").replace(/^-|-$/g, "")
 const tabs = (props.data.tabs ?? []).map(tab => ({ value: tab.value, label: tab.label, component: defineAsyncComponent(async () => (await tab.component()).default) }))
 const tabItems = tabs.map(({ value, label }) => ({ value, label }))
 
+const mounted = useMounted()
 const example = computed(() => [route.query.example, route.query.template].find((value): value is string => typeof value === "string" && examples.some(example => example.id === value)))
 const open = ref(false)
 const filesFooter = inject(docsFilesFooterKey, shallowRef(null))
@@ -55,7 +64,7 @@ function exampleHref(id: string) {
     <Workspace
       v-model:open="open"
       :examples="examples"
-      :example="example"
+      :example="mounted ? example : undefined"
       :runner="runner"
       :tabs="tabItems"
       :start="(props.data.start ?? examples.length > 1) && !example"

@@ -34,6 +34,8 @@ export interface DocsRunnableOptions {
    * install from npm only.
    */
   pnpmWorkspace?: string
+  /** Bundled Vue previews by fixture directory, relative to fixtures. */
+  initialPreviews?: Record<string, string>
 }
 
 interface NitroConfig {
@@ -75,6 +77,7 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
   const { nuxt, content } = input
   const rootDir = nuxt.options.rootDir
   const fixturesDir = resolve(rootDir, options.fixtures ?? "fixtures")
+  const previews = new Map(Object.entries(options.initialPreviews ?? {}).map(([dir, file]) => [resolve(fixturesDir, dir), resolve(fixturesDir, dir, file)]))
   const pages = workspacePages(content.pages())
   checkWorkspacePageIds(pages)
   for (const page of pages) checkWorkspacePage(page, { rootDir, srcDir: nuxt.options.srcDir, fixturesDir })
@@ -141,7 +144,12 @@ export async function setupDocsRunnable(options: DocsRunnableOptions, input: { n
     if (page.workspace.render) {
       return workspacePageModule({ layout: "playground", examples: pageData, port }, { render: resolve(rootDir, page.workspace.render), tabs })
     }
-    return workspacePageModule({ layout: "playground", examples: pageData, port, connect: page.workspace.connect, env: page.workspace.env, start: page.workspace.start }, { tabs })
+    const initialPreviews: Record<string, string> = {}
+    for (const example of page.workspace.examples ?? []) {
+      const component = previews.get(resolve(rootDir, example.dir))
+      if (component) initialPreviews[example.id] = component
+    }
+    return workspacePageModule({ layout: "playground", examples: pageData, port, connect: page.workspace.connect, env: page.workspace.env, start: page.workspace.start }, { initialPreviews, tabs })
   }
   const playgroundExamples = async (page: WorkspacePage) => page.workspace.render ? renderExamples(page, rootDir) : pageExamples(page, await currentTemplates())
   const projectsDir = resolve(assetsDir, "projects")

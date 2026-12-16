@@ -8,12 +8,11 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { isRealtimeDocumentConflict } from "@vite-hub/realtime"
-import { createBlobDatabaseWorkspaceStore, workspaceHistorySchema } from "@vite-hub/workspace/blob-database"
+import { createBlobDatabaseWorkspaceStore } from "@vite-hub/workspace/blob-database"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
-import { contentSessionsSchema } from "../src/database.ts"
 import { documents, singleton } from "../src/collections.ts"
 import { defineContent } from "../src/index.ts"
 import { contentDocument, contentLiveSession, contentLiveTarget, contentRealtime, installContentLive } from "../src/realtime.ts"
@@ -255,6 +254,8 @@ describe("writes outside the live room", { timeout: 30_000 }, () => {
     expect(refresh).not.toHaveBeenCalled()
     await posts.remove("2026/hello")
     expect(refresh).toHaveBeenCalledWith("posts/2026/hello")
+    await content.collection("about").save({ data: { title: "About" }, body: "Edited by an agent" })
+    expect(refresh).toHaveBeenLastCalledWith("about")
   })
 
   it("keeps saving when the refresh fails, and skips it with live: false", async () => {
@@ -278,7 +279,20 @@ describe("Console setup", { timeout: 30_000 }, () => {
     expect(await actions.setup!({ user: ana })).toEqual({ live: { unavailable: expect.stringContaining("room authority") } })
     installContentLive({ definition: "content", refresh: async () => false })
     expect(await actions.setup!({ user: ana })).toEqual({ live: { definition: "content" } })
+    installContentLive({ definition: "content", signed: true, refresh: async () => false })
+    expect(await actions.setup!({ user: ana })).toEqual({ live: { definition: "content", signed: true } })
     const off = await setup({ live: false })
     expect(await createContentConsoleActions({ default: off.content }).setup!({ user: ana })).toEqual({})
+  })
+
+  it("shares the realtime editor codec across Markdown collections", async () => {
+    const { content } = await setup()
+    const definition = contentRealtime(content)
+    const resolveEditor = definition.editor
+    expect(typeof resolveEditor).toBe("function")
+    if (typeof resolveEditor !== "function") return
+    const postsEditor = await resolveEditor(context("posts/hello"))
+    const aboutEditor = await resolveEditor(context("about"))
+    expect(postsEditor).toBe(aboutEditor)
   })
 })

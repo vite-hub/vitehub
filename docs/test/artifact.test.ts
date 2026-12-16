@@ -1,9 +1,10 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestHarness } from "wrangler";
 
 import { docsUi } from "../../packages/docs/src/theme";
+import { cmsAvailability } from "../app/components/landing/cms-availability";
 import { supportMatrixGroups } from "../app/data/support-matrix";
 
 import type { Unstable_RawConfig } from "wrangler";
@@ -171,6 +172,25 @@ describe("Cloudflare docs artifact", () => {
   it("server-renders the color mode button", async () => {
     const response = await server.fetch("/docs/getting-started", { headers: { accept: "text/html" } });
     expect(await response.text()).toContain(`aria-label="Switch to dark mode"`);
+  });
+
+  it("advertises only a released CMS starter on the public landing page", async () => {
+    const response = await server.fetch("/cms", { headers: { accept: "text/html" } });
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain("walkthrough.mp4");
+    expect(html).not.toContain("Local checkout preview");
+    const archive = resolve(docsRoot, ".output/public/examples/cms.zip");
+    if (cmsAvailability(false) === "preview") {
+      expect(existsSync(archive)).toBe(false);
+      expect(html).toContain("See the CLI");
+      expect(html).toContain("Terminal preview");
+      expect(html).not.toMatch(/Download cms.zip|--from cms.zip|Copy setup command|npx create-vitehub@/);
+    } else {
+      expect(existsSync(archive)).toBe(true);
+      expect(html).toContain("Download cms.zip");
+      expect(html).toContain("--from cms.zip");
+    }
   });
 
   it("server-renders only the Content support row on the CMS landing page", async () => {
