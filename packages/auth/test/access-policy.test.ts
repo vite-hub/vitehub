@@ -8,6 +8,7 @@ import { stateless } from "../src/presets.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 
 import type { AuthAccessPolicy, AuthAccessPolicyContext, AuthDefinition } from "../src/index.ts"
+import { openSignUpRow } from "./open-sign-ups.ts"
 
 const origin = "http://localhost:3000"
 const secret = "vitehub-access-policy-test-secret-4d1c9b7e2a"
@@ -15,7 +16,7 @@ const secret = "vitehub-access-policy-test-secret-4d1c9b7e2a"
 interface MemoryRow { [key: string]: unknown }
 
 function createPolicyAuth(allow: AuthAccessPolicy["allow"], recheck?: AuthAccessPolicy["recheck"], cookieCache = false, bearerAuth = false) {
-  const db: Record<string, MemoryRow[]> = { account: [], session: [], user: [], verification: [] }
+  const db: Record<string, MemoryRow[]> = { account: [], session: [], user: [], verification: [openSignUpRow()] }
   const definition = defineFixedAuth({
     access: { policy: { allow, ...(recheck === undefined ? {} : { recheck }) } },
     database: memoryAdapter(db),

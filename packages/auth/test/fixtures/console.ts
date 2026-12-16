@@ -4,6 +4,7 @@ import { oauthProvider } from "@better-auth/oauth-provider";
 import { expect, vi } from "vitest";
 import { getAuthForDefinition } from "../../src/internal/server.ts";
 import { createAuthConsole } from "../../src/console-runtime.ts";
+import { writeSignUpMode } from "../../src/sign-up-mode.ts";
 import { defineFixedAuth } from "../fixed-auth.ts"
 
 const origin = "http://localhost:3000";
@@ -47,6 +48,7 @@ export async function fixture(options: { admin?: boolean } = {}) {
     baseURL: origin,
   });
   const auth = getAuthForDefinition(definition);
+  await writeSignUpMode(await auth.$context, "open");
   const signup = async (name: string, email: string) => {
     const response = await auth.handler(
       new Request(`${origin}/api/auth/sign-up/email`, {

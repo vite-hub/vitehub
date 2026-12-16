@@ -1,0 +1,105 @@
+/**
+ * Owns the sign-up mode: `invite` lets a new user in only with a pending invitation, `open` lets in anyone that
+ * `VITEHUB_MEMBERS` allows. Callers rely on these rules: the mode gates only user creation, so sessions and the
+ * sign-ins of existing users cost nothing; no stored mode means `invite`; the first non-anonymous user of an empty
+ * database, anonymous users, `VITEHUB_ADMINS`, the admin plugin's `createUser`, and server code outside a request always
+ * get in; a refusal leaves no
+ * user row.
+ */
+import { APIError } from "better-auth/api"
+import { claimStorage } from "./admin-claim.ts"
+import { isAdminEmail } from "./admins.ts"
+import { authErrorDiagnostics } from "./error-diagnostics.ts"
+
+import type { AuthContext, BetterAuthOptions, BetterAuthPlugin } from "better-auth"
+import type { AdminEntry } from "./admins.ts"
+
+/** The id of the Better Auth plugin that gates sign-ups. The Auth Console reads its `options.hasInvitations`. */
+export const signUpModePluginId = "vitehub-sign-up-mode"
+
+/** Who may sign up: `invite` needs an invitation, `open` lets in anyone that `VITEHUB_MEMBERS` allows. */
+export type SignUpMode = "invite" | "open"
+
+/**
+ * The mode lives in one `verification` row, as the admin claim marker does, because that table exists in every app
+ * and a new table would need a schema migration in each of them. No row means `invite`, so only `open` is stored.
+ */
+export const signUpModeIdentifier = "vitehub-sign-up-mode"
+
+export async function readSignUpMode<Options extends BetterAuthOptions>(context: AuthContext<Options>): Promise<SignUpMode> {
+  return (await claimStorage(context).findVerificationValue(signUpModeIdentifier))?.value === "open" ? "open" : "invite"
+}
+
+export async function writeSignUpMode<Options extends BetterAuthOptions>(context: AuthContext<Options>, mode: SignUpMode): Promise<void> {
+  const storage = claimStorage(context)
+  await storage.deleteVerificationByIdentifier(signUpModeIdentifier)
+  if (mode === "open") await storage.createVerificationValue({ identifier: signUpModeIdentifier, value: "open", expiresAt: new Date("9999-12-31T00:00:00Z") })
+}
+
+function refusal(): APIError {
+  const error = authErrorDiagnostics.AUTH_SIGN_UP_INVITATION_REQUIRED()
+  return new APIError("FORBIDDEN", { code: error.code, message: error.why })
+}
+
+/**
+ * Gates user creation by the stored sign-up mode. An invitation is a pending, unexpired `organization()` invitation
+ * for the email that the provider verified. An email that is not verified, such as one from an email and password
+ * sign-up, matches nothing, the same as in `VITEHUB_MEMBERS`. A `VITEHUB_ADMINS` account entry is known only once
+ * the account exists, so that sign-up waits for its account, and Auth deletes the user when the account is not listed.
+ */
+export function createSignUpModePlugin(admins: readonly AdminEntry[], plugins: readonly BetterAuthPlugin[]): BetterAuthPlugin & { options: { hasInvitations: boolean } } {
+  const hasAnonymous = plugins.some(plugin => plugin.id === "anonymous")
+  const hasInvitations = plugins.some(plugin => plugin.id === "organization")
+  const adminEmails = new Set(admins.filter(isAdminEmail).map(entry => entry.email))
+  const adminAccounts = admins.filter(entry => !isAdminEmail(entry))
+  const waiting = new WeakMap<object, Set<string>>()
+
+  const invited = async (context: AuthContext, email: string): Promise<boolean> => {
+    if (!hasInvitations) return false
+    const rows = await context.adapter.findMany<{ expiresAt: Date | string | number }>({
+      model: "invitation",
+      where: [{ field: "email", value: email }, { field: "status", value: "pending" }],
+    })
+    return rows.some(row => new Date(row.expiresAt).getTime() > Date.now())
+  }
+
+  return {
+    id: signUpModePluginId,
+    options: { hasInvitations },
+    init: (context: AuthContext) => ({
+      options: {
+        databaseHooks: {
+          user: {
+            create: {
+              before: async (user, endpoint) => {
+                if (!endpoint || endpoint.path === "/admin/create-user" || Reflect.get(user, "isAnonymous") === true) return
+                if (await readSignUpMode(context) === "open") return
+                const anonymous = hasAnonymous ? await context.internalAdapter.countTotalUsers([{ field: "isAnonymous", value: true }]) : 0
+                if (await context.internalAdapter.countTotalUsers() - anonymous === 0) return
+                const email = user.email.toLowerCase()
+                if (user.emailVerified === true && (adminEmails.has(email) || await invited(context, email))) return
+                if (!adminAccounts.length) throw refusal()
+                const emails = waiting.get(endpoint) ?? new Set<string>()
+                waiting.set(endpoint, emails.add(email))
+              },
+            },
+          },
+          account: {
+            create: {
+              before: async (account, endpoint) => {
+                const emails = endpoint ? waiting.get(endpoint) : undefined
+                if (!endpoint || !emails?.size) return
+                const user = await context.internalAdapter.findUserById(account.userId)
+                const email = user?.email.toLowerCase()
+                if (!user || !email || !emails.delete(email)) return
+                if (adminAccounts.some(entry => "providerId" in entry && entry.providerId === account.providerId && entry.accountId === account.accountId)) return
+                await context.internalAdapter.deleteUser(user.id)
+                throw refusal()
+              },
+            },
+          },
+        },
+      },
+    }),
+  }
+}

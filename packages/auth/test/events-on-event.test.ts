@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from "vitest"
 import { getMigrations } from "better-auth/db/migration"
 import { admin } from "better-auth/plugins"
 import { createDatabaseAuthEventStore, defineAuth } from "../src/index.ts"
-import { createBetterAuthOptions, handleAuthRequest } from "../src/internal/server.ts"
+import { createBetterAuthOptions, getAuthForDefinition, handleAuthRequest } from "../src/internal/server.ts"
+import { openSignUps } from "./open-sign-ups.ts"
 import { eventDatabase } from "./event-helpers.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 import { requestEvent } from "./request-event.ts"
@@ -25,6 +26,7 @@ async function setup(onEvent: NonNullable<AuthEventsConfiguration["onEvent"]>) {
     baseURL: origin,
   })
   await (await getMigrations(createBetterAuthOptions(definition))).runMigrations()
+  await openSignUps(getAuthForDefinition(definition))
   const request = (path: string, body?: object, cookie?: string) => new Request(`${origin}/api/auth/${path}`, {
     method: body ? "POST" : "GET", body: body ? JSON.stringify(body) : undefined,
     headers: { "content-type": "application/json", origin, "user-agent": "Mozilla/5.0 (Macintosh)", ...(cookie ? { cookie } : {}) },

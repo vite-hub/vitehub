@@ -10,6 +10,7 @@ import { adminRoleFilter } from "./last-admin.ts";
 import { adminsPluginId, adminsVariable } from "./admins.ts";
 import { accessPolicyPluginId } from "./access-policy.ts";
 import { membersVariable } from "./members.ts";
+import { readSignUpMode, signUpModePluginId, writeSignUpMode, type SignUpMode } from "./sign-up-mode.ts";
 import { authConsoleActionNames, authConsoleEventGroups } from "./console-types.ts";
 import { parseAuthEventList } from "./events.ts";
 import type { AuthEventCounts, AuthEventListInput, AuthEventStore } from "./events.ts";
@@ -34,6 +35,7 @@ import type {
   AuthConsoleRoles,
   AuthConsoleSession,
   AuthConsoleSessionUser,
+  AuthConsoleSignUps,
   AuthConsoleUser,
   AuthConsoleUserDetail,
   AuthConsoleValue,
@@ -70,6 +72,8 @@ export interface AuthConsole {
     input: AuthConsoleMutation,
     request: Request,
   ): Promise<Result<Response, AuthConsoleErrorCode>>;
+  /** Choose who may sign up. Only an app admin may, and the mode gates only the creation of new users. */
+  setSignUpMode(mode: SignUpMode, request: Request): Promise<Result<{ mode: SignUpMode }, AuthConsoleErrorCode>>;
   /** End the impersonation of the request's app session and restore the administrator's session cookies. */
   stopImpersonating(request: Request): Promise<Result<Response, AuthConsoleErrorCode>>;
   /** The app session of the request's cookies, read from the database, or `null` without one. */
@@ -472,6 +476,18 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
         actions[action] = reason ? disabled(reason) : { enabled: true };
       }),
     );
+    const signUpPlugin = ctx.options.plugins?.find((plugin) => plugin.id === signUpModePluginId);
+    const signUps: AuthConsoleSignUps | undefined = signUpPlugin
+      ? {
+          mode: await readSignUpMode(ctx),
+          invitations: organization,
+          edit: !request
+            ? disabled(noSession ?? "Sign in with an app session to change sign-ups.")
+            : (await permitted(request, permissions.setRole))
+              ? { enabled: true }
+              : disabled("Your app session does not have this Better Auth permission."),
+        }
+      : undefined;
     const fields = describeAuthConsoleFields(ctx.options, policy).map((field) => ({
       ...field,
       edit: field.edit.enabled && !actions.editField.enabled ? actions.editField : field.edit,
@@ -479,6 +495,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     return {
       access: [...(policy.access ?? []), ...membersAccess(ctx.options.plugins), ...adminsAccess(ctx.options.plugins), ...adminClaimAccess(ctx.options.plugins), ...firstAdminAccess(ctx.options.plugins)],
       actions,
+      ...(signUps ? { signUps } : {}),
       fields,
       pages: [
         "overview",
@@ -1078,6 +1095,17 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       { headers },
     );
   }
+  async function changeSignUpMode(mode: SignUpMode, request: Request): Promise<{ mode: SignUpMode }> {
+    if (mode !== "invite" && mode !== "open") throw authConsoleError(400, "Choose invite or open.");
+    const ctx = await context();
+    if (!ctx.options.plugins?.some((plugin) => plugin.id === signUpModePluginId))
+      throw authConsoleError(409, "Auth gates sign-ups only with a stored database.");
+    if (!(await appSession(request))) throw authConsoleError(401, "Sign in with an app session to change sign-ups.");
+    if (!(await permitted(request, permissions.setRole)))
+      throw authConsoleError(403, "Your app session does not have this Better Auth permission.");
+    await writeSignUpMode(ctx, mode);
+    return { mode };
+  }
   async function sessionUser(request: Request): Promise<AuthConsoleSessionUser | null> {
     const current = await appSession(request);
     if (!current) return null;
@@ -1134,6 +1162,8 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
         const acting = await actingRequest(request);
         return await mutate(input, acting, await authorize(input, acting));
       }),
+    setSignUpMode: (mode, request) =>
+      result(async () => changeSignUpMode(mode, await actingRequest(request))),
     stopImpersonating: (request) => result(() => stopImpersonating(request)),
     session: (request) => result(() => sessionUser(request)),
   };
