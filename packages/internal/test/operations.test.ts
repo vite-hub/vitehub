@@ -304,7 +304,7 @@ describe("operations", () => {
   it("rejects a request limit below the default and a key that clashes with a CLI flag", () => {
     expect(() => defineOperation({ ...greet, http: { maxBytes: 1024 } })).toThrowError(/can only raise the limit above 65536 bytes/)
     expect(defineOperation({ ...greet, http: { maxBytes: 128 * 1024 } }).http?.maxBytes).toBe(128 * 1024)
-    for (const key of ["timeout", "json", "yes", "input"]) {
+    for (const key of ["timeout", "json", "yes", "input", "format", "readOnly"]) {
       expect(() => defineOperation({ ...greet, input: v.object({ [key]: v.string() }) as never }), key).toThrowError(new RegExp(`input key "${key}" is a CLI flag`))
     }
     expect(defineOperation({ ...greet, input: v.object({ url: v.string() }) as never }).name).toBe(greet.name)
@@ -316,13 +316,10 @@ describe("operations", () => {
     }
   })
 
-  it("allows a key that names a CLI flag when it is positional or the operation has no CLI command", () => {
-    for (const key of ["timeout", "json", "yes", "input"]) {
-      const input = v.object({ [key]: v.string() }) as never
-      expect(defineOperation({ ...greet, cli: { positional: [key] }, input }), key).toMatchObject({ cli: { positional: [key] } })
-      expect(defineOperation({ ...greet, exclude: { cli: "Agents call it." }, input }), key).toMatchObject({ exclude: { cli: "Agents call it." } })
-    }
-    expect(() => defineOperation({ ...greet, cli: { positional: ["name"] }, input: v.object({ name: v.string(), json: v.string() }) as never })).toThrowError(/input key "json" is a CLI flag.*cli\.positional/)
+  it("allows a key that names a CLI flag only when the operation has no CLI command", () => {
+    const input = v.object({ timeout: v.string() }) as never
+    expect(defineOperation({ ...greet, exclude: { cli: "Agents call it." }, input })).toMatchObject({ exclude: { cli: "Agents call it." } })
+    expect(() => defineOperation({ ...greet, cli: { positional: ["timeout"] }, input })).toThrowError(/input key "timeout" is a CLI flag/)
   })
 
   it("hashes a project root the same with or without a trailing slash", () => {

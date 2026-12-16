@@ -222,12 +222,16 @@ export const setupCommandNames: readonly string[] = ["init", "add", "remove", "s
 /** CLI namespaces owned by built-in commands. */
 export const reservedOperationNamespaces: readonly string[] = ["inspect", "provision", "seed", ...setupCommandNames]
 
-/** Input keys that the generated CLI commands read themselves. */
-export const reservedOperationFlags: readonly string[] = ["input", "json", "timeout", "yes"]
+/** The flags that every generated CLI command reads itself: the global flags of whocalls `createCli`. */
+export const reservedOperationFlags: readonly string[] = ["color", "format", "full", "help", "input", "json", "max-chars", "no-input", "non-interactive", "quiet", "read-only", "timeout", "verbose", "version", "yes"]
 
 function withJsonSchema<Accepts, Value>(schema: StandardSchemaV1<Accepts, Value>): StandardSchemaV1<Accepts, Value> & StandardJSONSchemaV1<Accepts, Value> {
   // SAFETY: `withValibotJsonSchema` adds Standard JSON Schema to a valibot schema, and whocalls rejects any other schema without it.
   return withValibotJsonSchema(schema) as StandardSchemaV1<Accepts, Value> & StandardJSONSchemaV1<Accepts, Value>
+}
+
+function flagName(key: string): string {
+  return key.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase()
 }
 
 type OperationOptions = { flags?: readonly string[] }
@@ -235,8 +239,8 @@ type OperationOptions = { flags?: readonly string[] }
 /**
  * Define one operation: a whocalls operation with the ViteHub fields. The Console, the CLI, MCP, and agent tools call
  * the same definition. Contribute it with `vitehub: { operations: [{ module, export }] }` on a Vite plugin. `flags` are
- * the CLI flags that an input key cannot use; they default to `reservedOperationFlags`. A positional key is not a flag,
- * so it may have one of these names. An operation with `exclude.cli` has no flags.
+ * the CLI flags that an input key cannot use; they default to `reservedOperationFlags`. A positional key also has a
+ * flag, so the rule covers it. An operation with `exclude.cli` has no flags.
  */
 export function defineOperation<const Name extends string, Input, Output, Accepts = Input>(definition: OperationInit<Input, Output, Accepts> & { name: Name }, options?: OperationOptions): OperationDefinition<Input, Output, Name, Accepts>
 /** An operation in `server/operations/<section>/<verb>.ts` takes its name and section from the path. */
@@ -248,10 +252,9 @@ export function defineOperation<Input, Output, Accepts>(definition: OperationIni
   const { output, ...rest } = definition
   const input = withJsonSchema(definition.input)
   const properties = standardJsonSchema(input, "input")?.properties
-  const positional = definition.exclude?.cli === undefined ? definition.cli?.positional ?? [] : undefined
-  const clashes = isObject(properties) && positional ? Object.keys(properties).filter(key => flags.includes(key) && !positional.includes(key)) : []
+  const clashes = isObject(properties) && definition.exclude?.cli === undefined ? Object.keys(properties).filter(key => flags.includes(flagName(key))) : []
   if (clashes.length) {
-    throw invalidDefinition(name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it, add it to \`cli.positional\`, or set \`exclude.cli\`.`)
+    throw invalidDefinition(name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it or set \`exclude.cli\`.`)
   }
   const operation = defineWhocallsOperation<OperationApp>()({ ...rest, name: name ?? "", input, ...(output ? { output: withJsonSchema(output) } : {}) })
   if (name === undefined) return { ...operation, name: undefined }

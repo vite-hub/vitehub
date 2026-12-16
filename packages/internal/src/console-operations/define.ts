@@ -12,7 +12,7 @@
  */
 import * as v from "valibot"
 
-import { defineOperation, invalidDefinition, operationInputJsonSchema } from "../operation-definition.ts"
+import { defineOperation, invalidDefinition, operationInputJsonSchema, reservedOperationFlags } from "../operation-definition.ts"
 import { isRecord } from "../object.ts"
 
 import type { OperationDefinition, OperationInit } from "../operation-definition.ts"
@@ -30,7 +30,7 @@ export const consoleOAuthScopes = {
 export type ConsoleOAuthScope = keyof typeof consoleOAuthScopes
 
 /** The CLI flags of every Console command. */
-export const consoleOperationFlags: readonly string[] = ["console", "input", "json", "timeout", "yes"]
+export const consoleOperationFlags: readonly string[] = ["console", ...reservedOperationFlags]
 
 export type ConsoleOperationDefinition<Name extends string, Input, Output, Accepts = Input> = Omit<OperationInit<Input, Output, Accepts>, "http" | "invoke" | "run" | "scope" | "section" | "user"> & {
   /** `<group>.<verb>`, such as `apps.list`. The Console route is `POST /api/operations/<name>`. */
