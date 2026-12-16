@@ -1,7 +1,7 @@
 import type { FeatureId } from "@vite-hub/internal/features"
 
 /** Sections that the Console UI in `vite-hub` renders with its own components. Owner packages contribute the others. */
-export const consoleBuiltinSectionIds = ["env", "agents", "skills", "usage", "channels", "logs", "blob", "databases", "kv", "cache", "site", "setup"] as const
+export const consoleBuiltinSectionIds = ["env", "agents", "skills", "usage", "channels", "mcp", "logs", "blob", "databases", "kv", "cache", "site", "setup"] as const
 
 /**
  * Sections that are tools, not primitives, so the Overview and App settings do not list them as primitives: Setup, which
@@ -48,6 +48,12 @@ export const consoleSectionDetails: Readonly<Record<ConsoleBuiltinSectionId, Con
     icon: "i-vitehub-channels",
     label: "Channels",
     routeName: "vitehub-console-channels",
+  },
+  mcp: {
+    description: "Connect to this app's MCP server as yourself, then call its tools, resources, and prompts.",
+    icon: "i-vitehub-connections",
+    label: "MCP",
+    routeName: "vitehub-console-mcp",
   },
   blob: {
     description: "Inspect configured Blob stores and object metadata without downloading contents.",
@@ -109,6 +115,7 @@ const consoleSectionGroupBySection: Readonly<Record<string, ConsoleSectionGroupI
   "served-skills": "ai",
   channels: "ai",
   usage: "ai",
+  mcp: "ai",
   webhooks: "runtime",
   workflows: "runtime",
   queues: "runtime",
@@ -194,6 +201,7 @@ export const consolePrimitives: readonly ConsolePrimitive[] = [
   primitive("logs", "Logs", consoleSectionDetails.logs.icon, "logs", "Read structured logs from local capture or an existing backend.", { setup: "logs/configure" }),
   primitive("usage", "Usage", consoleSectionDetails.usage.icon, "console/agents", "Review the token use and cost that Agent Invocations record.", { setup: "agents" }),
   primitive("channels", "Channels", consoleSectionDetails.channels.icon, "channels/conversations", "Read and export the conversations that Agents have in Telegram, Slack, and other Channels.", { setup: "channels/agent-channels" }),
+  primitive("mcp", "MCP", consoleSectionDetails.mcp.icon, "mcp", "Serve your app's tools, prompts, and resources to external Agents over MCP.", { setup: "mcp/get-started" }),
   primitive("content", "Content", "i-vitehub-content", "content", "Edit Markdown documents with validated fields, drafts, publishing, and revision history."),
   primitive("comments", "Comments", "i-vitehub-comments", "comments", "Pin comments to any page of the site, reply, resolve, and edit Content text in place.", { feature: "comments" }),
   primitive("blob", "Blob", consoleSectionDetails.blob.icon, "blob", "Store uploads, generated files, binary objects, and metadata with one object-storage API.", { feature: "blob" }),
@@ -240,6 +248,7 @@ export const consoleSectionShortcutKeys: Readonly<Record<string, string>> = {
   comments: "n",
   usage: "u",
   channels: "v",
+  mcp: "p",
   logs: "l",
   databases: "d",
   kv: "k",
