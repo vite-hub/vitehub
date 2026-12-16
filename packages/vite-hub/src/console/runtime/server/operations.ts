@@ -38,7 +38,7 @@ export function legacyEvent(route: string, method: "GET" | "POST", request: Lega
     "~standard": {
       vendor: "vitehub-console",
       req: new Request(url, { headers: app.request?.headers, ...(method === "POST" ? { method, body } : {}), signal: app.request?.signal }),
-      res: app.response ?? {},
+      res: {},
       runtime: app.env ? { cloudflare: { env: app.env } } : {},
       ...(app.waitUntil ? { waitUntil: app.waitUntil } : {}),
     },

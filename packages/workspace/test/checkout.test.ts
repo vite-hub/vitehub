@@ -80,7 +80,7 @@ async function app(user: OperationUser | null = null, rules?: WorkspaceDefinitio
     expect(String(url)).toBe(`${remote}/_vitehub/rpc`)
     const { input, operation } = operationRpcRequest(init!.body)
     calls.push(operation)
-    if (Buffer.byteLength(String(init!.body)) > (registry.get(operation)?.maxRequestBytes ?? 64 * 1_024)) {
+    if (Buffer.byteLength(String(init!.body)) > (registry.get(operation)?.http?.maxBytes ?? 64 * 1_024)) {
       return operationRpcResponse(init!.body, { ok: false, code: "OPERATION_REQUEST_TOO_LARGE", message: "Operation request exceeds the byte limit.", status: 413 })
     }
     const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user }, caller: "cli" }).then(operationResultOf)

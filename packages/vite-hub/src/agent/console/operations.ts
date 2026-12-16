@@ -20,7 +20,7 @@ const agentsInvoke = defineConsoleOperation({
     prompt: text,
   }),
   kind: "write",
-  maxRequestBytes: consoleOperationRequestBytes["agents.invoke"],
+  http: { maxBytes: consoleOperationRequestBytes["agents.invoke"], status: 202 },
   mcp: { catalog: true },
   name: "agents.invoke",
   run: async ({ agent, agentRoute, ...body }, ctx) => (await import("./agent-invocations.post.ts")).default(legacyEvent(`agents/${agent}/invocations`, "POST", { agent, body, query: { agentRoute } }, ctx)),

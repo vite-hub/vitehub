@@ -138,7 +138,7 @@ const commit = defineWorkspaceOperation<{ delete?: string[], ifHead: string | nu
     ref: v.optional(nonEmpty("The ref cannot be empty.")),
     workspace: name,
   }),
-  maxRequestBytes: workspaceCommitRequestBytes,
+  http: { maxBytes: workspaceCommitRequestBytes },
   mcp: { catalog: true },
   name: "workspace.commit",
   report: (output, input) => `Committed to the ref ${input.ref ?? "main"} of the Workspace ${output.workspace}.`,

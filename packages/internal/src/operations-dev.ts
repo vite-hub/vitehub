@@ -45,7 +45,7 @@ function reject(status: number, message: string): never {
 export function createStandaloneOperationHandler(sources: { operations: unknown, plugin: string }[], root: string): { fetch(request: Request): Promise<Response> } {
   const registry = createOperationRegistry(sources.map(source => ({ ...source, operations: operationsOf(source.operations) })))
   const defaultLimit = 64 * 1_024
-  const maximum = Math.max(defaultLimit, ...registry.operations.map(operation => operation.maxRequestBytes ?? defaultLimit))
+  const maximum = Math.max(defaultLimit, ...registry.operations.map(operation => operation.http?.maxBytes ?? defaultLimit))
   const operations = Object.fromEntries(registry.operations.map(operation => [operation.name, operation]))
   return {
     async fetch(request) {
@@ -83,10 +83,9 @@ export function createStandaloneOperationHandler(sources: { operations: unknown,
         catch { reject(400, "Malformed operation request.") }
         const call = readOperationRpcCall(payload)
         if (!call) reject(400, "Invalid operation request.")
-        if (bytes > (registry.get(call.m)?.maxRequestBytes ?? defaultLimit)) reject(413, "Operation request exceeds the byte limit.")
-        const response: { status?: number } = {}
+        if (bytes > (registry.get(call.m)?.http?.maxBytes ?? defaultLimit)) reject(413, "Operation request exceeds the byte limit.")
         const app: OperationApp = {
-          access: { mode: "local", sections: "all" }, development: true, projectRoot: root, user: null, request, event: request, response,
+          access: { mode: "local", sections: "all" }, development: true, projectRoot: root, user: null, request, event: request,
           env: requestEnv(request), waitUntil: requestWaitUntil(request),
         }
         const reply = await answerOperationRpc(call, {
@@ -99,7 +98,7 @@ export function createStandaloneOperationHandler(sources: { operations: unknown,
           },
           unknown: name => Object.assign(internalErrorDiagnostics.INTERNAL_R0021({ message: `No operation is named ${JSON.stringify(name)}.` }), { status: 404 }),
         })
-        return Response.json(reply, { headers, status: "e" in reply ? reply.e.status : response.status ?? 200 })
+        return Response.json(reply, { headers, status: "e" in reply ? reply.e.status : registry.get(call.m)?.http?.status ?? 200 })
       }
       catch (error) {
         const failure = toOperationFailure(error)

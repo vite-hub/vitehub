@@ -536,7 +536,7 @@ const save = defineOperation({
   }),
   kind: "write",
   mcp: { catalog: true },
-  maxRequestBytes: contentWriteRequestBytes,
+  http: { maxBytes: contentWriteRequestBytes },
   name: "content.save",
   scope: () => "edit",
   run: async (input, ctx): Promise<ContentDevSaveResult> => write(ctx, async () => {
@@ -642,7 +642,7 @@ const publish = defineOperation({
   }),
   kind: "destructive",
   mcp: { catalog: true },
-  maxRequestBytes: contentWriteRequestBytes,
+  http: { maxBytes: contentWriteRequestBytes },
   name: "content.publish",
   readOnlyWhen: input => input.dryRun === true,
   run: async (input, ctx): Promise<ContentDevPublishResult> => attempt(async () => {

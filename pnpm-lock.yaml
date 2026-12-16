@@ -506,8 +506,8 @@ catalogs:
       specifier: 0.1.0
       version: 0.1.0
     whocalls:
-      specifier: ^0.0.1
-      version: 0.0.1
+      specifier: ^0.0.2
+      version: 0.0.2
     zod:
       specifier: ^4.6.7
       version: 4.6.7
@@ -2343,7 +2343,7 @@ importers:
         version: link:../vite-hub
       whocalls:
         specifier: catalog:runtime
-        version: 0.0.1
+        version: 0.0.2
       zod:
         specifier: catalog:runtime
         version: 4.6.7
@@ -3417,7 +3417,7 @@ importers:
         version: 7.8.6
       whocalls:
         specifier: catalog:runtime
-        version: 0.0.1
+        version: 0.0.2
     devDependencies:
       '@babel/types':
         specifier: ^8.1.3
@@ -20461,8 +20461,8 @@ packages:
       h3:
         optional: true
 
-  whocalls@0.0.1:
-    resolution: {integrity: sha512-G7DbYrK/ysHcqTcJ/HlNh63jwzYJms51HZQegjeFTP2VlAo+ak+xqzau13nwoonVWZEZYLL58ablmS790ZQ/6A==}
+  whocalls@0.0.2:
+    resolution: {integrity: sha512-WGLzyP2DI7uMnOZRIR4xtUXQDl0DyhbYHB6rOBdLx3mlZI6GXG339Tu4BDWyquJE7dYFvBPiFtnwdvt3tWEpxA==}
     engines: {node: '>=22.12.0'}
     hasBin: true
 
@@ -49413,7 +49413,7 @@ snapshots:
     optionalDependencies:
       h3: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
 
-  whocalls@0.0.1:
+  whocalls@0.0.2:
     dependencies:
       readerly: 0.2.1
 

@@ -294,8 +294,8 @@ const failureStatus: Readonly<Record<string, number>> = {
 /** A whocalls result in the shape that the Console RPC, the CLI, and agent tools send today. The HTTP adapter of the next step replaces it. */
 export function operationResultOf(result: Result): OperationResult {
   if (result.ok) return { ok: true, value: result.output }
-  const { code, why, fix, docs, status } = result.failure
-  return { ok: false, code, message: why, ...(fix ? { fix } : {}), ...(docs ? { docs } : {}), status: status ?? failureStatus[code] ?? 500 }
+  const { code, why, fix, docs, details, status } = result.failure
+  return { ok: false, code, message: why, ...(fix ? { fix } : {}), ...(docs ? { docs } : {}), ...(details ? { details } : {}), status: status ?? failureStatus[code] ?? 500 }
 }
 
 /** Operation names that other packages call by name, such as the Agent Invocations CLI. */

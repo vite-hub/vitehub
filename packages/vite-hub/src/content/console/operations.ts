@@ -13,7 +13,7 @@ const documentsAction = defineConsoleOperation({
   exclude: { mcp: "The input depends on the action. Use the `content.*` operations." },
   input: v.strictObject({ action: v.picklist(consoleDocumentActionNames), body: v.optional(v.unknown()), section: text }),
   kind: "write",
-  maxRequestBytes: consoleOperationRequestBytes["documents.action"],
+  http: { maxBytes: consoleOperationRequestBytes["documents.action"] },
   readOnlyWhen: ({ action, body }) => action === "session"
     ? typeof body === "object" && body !== null && "action" in body && (body.action === "report" || body.action === "release")
     : consoleDocumentReadActions.has(action),

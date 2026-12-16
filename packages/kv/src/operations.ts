@@ -55,7 +55,7 @@ const set = defineKVOperation<{ key: string, store?: string, ttl?: number, value
   input: v.object({ key, store, ttl: v.optional(v.pipe(v.number(), v.finite(), v.gtValue(0))), value: v.unknown() }),
   kind: "write",
   mcp: { catalog: true },
-  maxRequestBytes: 4 * 1_024 * 1_024,
+  http: { maxBytes: 4 * 1_024 * 1_024 },
   name: "kv.set",
   run: async input => await (await runtime()).runKVOperation("set", input) as KVDevSetResult,
   report: output => output.created ? `Created the key ${output.key} in the store ${output.store}.` : `Updated the key ${output.key} in the store ${output.store}.`,

@@ -40,7 +40,6 @@ interface ConsoleRpcContext {
 
 interface ConsoleOperationContext extends ConsoleRpcContext {
   onClassified?: (classification: OperationCallKind) => void
-  response: { headers?: Headers, status?: number }
 }
 
 const operationTables = new WeakMap<OperationRegistry, Readonly<Record<string, AnyOperation>>>()
@@ -82,7 +81,7 @@ function largeEnvelopePrefix(body: string): { maximumBytes: number, operation: s
   if (!prefix) return undefined
   const operation: unknown = JSON.parse(prefix[1]!)
   if (String(operation) !== operation) return undefined
-  const maximumBytes = consoleOperationRegistry().get(operation)?.maxRequestBytes
+  const maximumBytes = consoleOperationRegistry().get(operation)?.http?.maxBytes
   if (maximumBytes === undefined || maximumBytes <= maximumConsoleRpcRequestBytes) return undefined
   return { maximumBytes, operation, prefix: prefix[0] }
 }
@@ -193,7 +192,6 @@ async function runConsoleOperation(operation: AnyOperation, rawInput: unknown = 
     access,
     ...consoleDevelopmentContext(),
     request,
-    response: context.response,
     // SAFETY: A Console user from the Auth adapter has the id that the operation user needs.
     user: user ? user as OperationUser : null,
     ...(context.env ? { env: context.env } : {}),
@@ -294,14 +292,15 @@ function appendVary(headers: Headers, value: string): void {
 
 /**
  * Answer one birpc call from one checked request, so any host instance can serve any call. The status is the status of
- * the failure, or the success status that the operation set, such as 202.
+ * the failure, or the `http.status` of the operation.
  */
 export async function handleConsoleRpcRequest(request: Request, context: ConsoleRpcContext): Promise<Response> {
-  const response: ConsoleOperationContext["response"] = {}
   let reply: OperationRpcReply
   let readOnly = false
+  let successStatus = 200
   try {
     const call = await readConsoleCall(request, context.access)
+    successStatus = consoleOperationRegistry().get(call.m)?.http?.status ?? 200
     reply = await answerOperationRpc(call, {
       failure: consoleRpcFailure,
       operations: consoleOperationTable(),
@@ -310,7 +309,6 @@ export async function handleConsoleRpcRequest(request: Request, context: Console
         onClassified: (classification) => {
           readOnly = classification.kind === "read" || classification.readOnly === true
         },
-        response,
       }),
       unknown: unknownConsoleOperation,
     })
@@ -320,9 +318,8 @@ export async function handleConsoleRpcRequest(request: Request, context: Console
   }
   const root = context.access.mode === "local" ? installedConsoleProjectRoot() : undefined
   const headers = new Headers(responseHeaders)
-  response.headers?.forEach((value, name) => headers.set(name, value))
   if (root) headers.set(operationRootHeader, projectRootHash(root))
-  const status = "e" in reply ? reply.e.status : response.status ?? 200
+  const status = "e" in reply ? reply.e.status : successStatus
   if (readOnly && !("e" in reply) && status === 200) {
     const valueJson = reply.r === undefined ? "" : JSON.stringify(reply.r)
     const etag = headers.get("etag") ?? await weakEtag(valueJson)

@@ -25,10 +25,6 @@ export function consoleRequestEvent(request: Request): ConsoleRequestEvent {
   return { "~standard": { vendor: "vitehub-console", req: request, res: {} } }
 }
 
-export function setConsoleResponseStatus(event: ConsoleRequestEvent, status: number): void {
-  getStandardContext(event).res.status = status
-}
-
 const maximumConsoleRequestBodyBytes = 64 * 1_024
 
 /**

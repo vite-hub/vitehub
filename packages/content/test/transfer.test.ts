@@ -263,7 +263,7 @@ it("rejects published files that no longer match the source schema instead of om
 it("accepts a thousand publish expectations and rejects oversized transfers before any write", async () => {
   const expectList = Array.from({ length: 1_000 }, (_, i) => ({ collection: "posts", id: String(i), digest: `sha256-${"0".repeat(64)}` }))
   const bytes = Buffer.byteLength(operationRpcBody("content.publish", { expect: expectList, ifHead: null }))
-  expect(registry.get("content.publish")?.maxRequestBytes).toBeGreaterThan(bytes)
+  expect(registry.get("content.publish")?.http?.maxBytes).toBeGreaterThan(bytes)
   const { content, file, run } = await app()
   const documents = [{ collection: "posts", id: "big", text: "é".repeat(600_000) }]
   const payload = { version: 1, content: { documents, revision: "published" }, files: [] }

@@ -594,7 +594,7 @@ const resolve = defineOperation({
   description: "Resolve the comment threads that you handled, each with a reply that says what changed, such as the commit or a link. This is the last step of every thread that you act on, and the person who commented expects it: resolved threads leave their page, open ones stay on it. Pass { threadId, reply } for one thread, or { threads: [{ threadId, reply }] } to resolve every thread that you handled in one call. A thread that you did not change stays open.",
   input: resolveInput,
   kind: "write",
-  maxRequestBytes: 3_200_000,
+  http: { maxBytes: 3_200_000 },
   name: "comments.resolve",
   run: async (input, ctx): Promise<CommentThread | CommentThread[]> => {
     const who = await caller(ctx.app)
@@ -633,7 +633,7 @@ const upload = defineOperation({
   input: uploadInput,
   exclude: { mcp: "A model cannot attach a file. The comments overlay uploads files for a person." },
   kind: "write",
-  maxRequestBytes: Math.ceil(maximumAttachmentBytes / 3) * 4 + 4_096,
+  http: { maxBytes: Math.ceil(maximumAttachmentBytes / 3) * 4 + 4_096 },
   name: "comments.upload",
   run: async (input, ctx): Promise<CommentAttachment> => commentActions.upload(input, await caller(ctx.app)),
   section: "comments",

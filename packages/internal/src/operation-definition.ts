@@ -70,8 +70,6 @@ export interface OperationApp {
    * of Comments.
    */
   event?: unknown
-  /** Operations set a success status here, such as 202 for an accepted call. */
-  response?: { status?: number }
   /**
    * An agent or an MCP client may pass `lease: "override"` to `content.save`, `content.remove`, `content.rename`, and `content.restore`
    * only when the developer allowed it. Defaults to false, so a model cannot take over a document that a person is editing.
@@ -99,7 +97,7 @@ export type OperationCaller = (typeof operationCallers)[number]
 export type OperationSection<Input> = string | false | ((input: Input) => string | undefined)
 
 /** What ViteHub adds to a whocalls operation. */
-export interface OperationFields<Input, Output> {
+export interface OperationFields<Input> {
   /**
    * Console section that grants access, such as `content`. Defaults to the part of `name` before the dot. `false`: any
    * Console user. A function reads the section from the input, for operations that serve several sections. Section ids
@@ -112,9 +110,6 @@ export interface OperationFields<Input, Output> {
    * `:` needs the whole section.
    */
   scope?(input: Input): string | undefined
-  output?: StandardSchemaV1<unknown, Output>
-  /** Largest request body in bytes. It can raise the 64 KiB default but not lower it. */
-  maxRequestBytes?: number
   /** `false`: the operation never reads `ctx.app.user`, so the Console skips the session lookup for it. */
   user?: false
   /**
@@ -124,15 +119,16 @@ export interface OperationFields<Input, Output> {
   invoke?: true
 }
 
-type WhocallsFields<Input, Output, Accepts> = Omit<WhocallsDefinition<OperationApp, Input, Output, Accepts>, "allow" | "input" | "name">
+type WhocallsFields<Input, Output, Accepts> = Omit<WhocallsDefinition<OperationApp, Input, Output, Accepts>, "allow" | "input" | "name" | "output">
 
-/** The definition that `defineOperation` takes. `input` is a Standard Schema; a valibot schema gets its JSON Schema here. */
-export type OperationInit<Input, Output, Accepts = Input> = WhocallsFields<Input, Output, Accepts> & OperationFields<Input, Output> & {
+/** The definition that `defineOperation` takes. `input` and `output` are Standard Schemas; a valibot schema gets its JSON Schema here. `http.maxBytes` can raise the 64 KiB default but not lower it. */
+export type OperationInit<Input, Output, Accepts = Input> = WhocallsFields<Input, Output, Accepts> & OperationFields<Input> & {
   input: StandardSchemaV1<Accepts, Input>
+  output?: StandardSchemaV1<unknown, Output>
 }
 
 /** A defined ViteHub operation: a whocalls operation with the ViteHub fields. `allow` comes from `section` when the registry is built. */
-export type OperationDefinition<Input = unknown, Output = unknown, Name extends string = string, Accepts = Input> = Operation<OperationApp, Input, Output, Name, Accepts> & OperationFields<Input, Output> & {
+export type OperationDefinition<Input = unknown, Output = unknown, Name extends string = string, Accepts = Input> = Operation<OperationApp, Input, Output, Name, Accepts> & OperationFields<Input> & {
   section: OperationSection<Input>
 }
 
@@ -146,7 +142,7 @@ export type AppOperationDefinition<Input = unknown, Output = unknown, Accepts = 
 }
 
 /** An operation of any input and output, as a registry holds it. */
-export type AnyOperation = Operation<OperationApp> & Omit<OperationFields<never, unknown>, "section"> & {
+export type AnyOperation = Operation<OperationApp> & Omit<OperationFields<never>, "section"> & {
   section: string | false | ((input: never) => string | undefined)
 }
 
@@ -170,14 +166,14 @@ export function invalidDefinition(name: unknown, reason: string): Error {
   return internalErrorDiagnostics.INTERNAL_R0020({ message: `[vitehub] Operation ${JSON.stringify(name)} is invalid: ${reason}` })
 }
 
-function checkFields(name: string | undefined, definition: Pick<OperationInit<never, unknown>, "maxRequestBytes" | "scope"> & { section?: unknown }): void {
+function checkFields(name: string | undefined, definition: Pick<OperationInit<never, unknown>, "http" | "scope"> & { section?: unknown }): void {
   if (name !== undefined && !nameFormat.test(name)) throw invalidDefinition(name, "the name must look like `section.verb`, in lower case.")
   const { section } = definition
   if (section !== undefined && section !== false && !(section instanceof Function) && !isSectionId(section)) throw invalidDefinition(name, "section must be a Console section id, a function, or false; section ids cannot contain ':'.")
   if (definition.scope !== undefined && section === false) throw invalidDefinition(name, "scope needs a section id.")
-  const { maxRequestBytes } = definition
-  if (maxRequestBytes !== undefined && (!Number.isInteger(maxRequestBytes) || maxRequestBytes < defaultRequestBytes)) {
-    throw invalidDefinition(name, `maxRequestBytes can only raise the limit above ${defaultRequestBytes} bytes (64 KiB).`)
+  const maxBytes = definition.http?.maxBytes
+  if (maxBytes !== undefined && (!Number.isInteger(maxBytes) || maxBytes < defaultRequestBytes)) {
+    throw invalidDefinition(name, `http.maxBytes can only raise the limit above ${defaultRequestBytes} bytes (64 KiB).`)
   }
 }
 
@@ -189,7 +185,7 @@ export function operationErrorOf(error: unknown): unknown {
   const httpStatus = Number.isInteger(status) && Number(status) >= 400 && Number(status) <= 599 ? Number(status) : undefined
   if (typeof code !== "string" && httpStatus === undefined) return error
   const failure = toOperationFailure(error)
-  return new OperationError({ code: failure.code, why: failure.message, ...(failure.fix ? { fix: failure.fix } : {}), ...(failure.docs ? { docs: failure.docs } : {}), status: failure.status })
+  return new OperationError({ code: failure.code, why: failure.message, ...(failure.fix ? { fix: failure.fix } : {}), ...(failure.docs ? { docs: failure.docs } : {}), ...(failure.details ? { details: failure.details } : {}), status: failure.status })
 }
 
 function text(value: unknown): string | undefined {
@@ -225,6 +221,11 @@ export const reservedOperationNamespaces: readonly string[] = ["inspect", "provi
 /** Input keys that the generated CLI commands read themselves. */
 export const reservedOperationFlags: readonly string[] = ["input", "json", "timeout", "yes"]
 
+function withJsonSchema<Accepts, Value>(schema: StandardSchemaV1<Accepts, Value>): StandardSchemaV1<Accepts, Value> & StandardJSONSchemaV1<Accepts, Value> {
+  // SAFETY: `withValibotJsonSchema` adds Standard JSON Schema to a valibot schema, and whocalls rejects any other schema without it.
+  return withValibotJsonSchema(schema) as StandardSchemaV1<Accepts, Value> & StandardJSONSchemaV1<Accepts, Value>
+}
+
 type OperationOptions = { flags?: readonly string[] }
 
 /**
@@ -240,15 +241,15 @@ export function defineOperation<Input, Output, Accepts>(definition: OperationIni
   const { flags = reservedOperationFlags } = options
   const { name } = definition
   checkFields(name, definition)
-  // SAFETY: `withValibotJsonSchema` adds Standard JSON Schema to a valibot schema, and whocalls rejects any other input without it.
-  const input = withValibotJsonSchema(definition.input) as StandardSchemaV1<Accepts, Input> & StandardJSONSchemaV1<Accepts, Input>
+  const { output, ...rest } = definition
+  const input = withJsonSchema(definition.input)
   const properties = standardJsonSchema(input, "input")?.properties
   const positional = definition.exclude?.cli === undefined ? definition.cli?.positional ?? [] : undefined
   const clashes = isObject(properties) && positional ? Object.keys(properties).filter(key => flags.includes(key) && !positional.includes(key)) : []
   if (clashes.length) {
     throw invalidDefinition(name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it, add it to \`cli.positional\`, or set \`exclude.cli\`.`)
   }
-  const operation = defineWhocallsOperation<OperationApp>()({ ...definition, name: name ?? "", input })
+  const operation = defineWhocallsOperation<OperationApp>()({ ...rest, name: name ?? "", input, ...(output ? { output: withJsonSchema(output) } : {}) })
   if (name === undefined) return { ...operation, name: undefined }
   return { ...operation, name, section: definition.section ?? name.split(".")[0] ?? false }
 }

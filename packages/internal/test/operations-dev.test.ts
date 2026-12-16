@@ -13,7 +13,7 @@ import { operationRpcBody } from "../test-utils/operation-rpc.ts"
 function fixture() {
   const run = vi.fn((input: { text: string }) => input.text)
   const operation = defineOperation({ name: "test.echo", description: "Echo.", input: v.object({ text: v.string() }), kind: "write", mcp: { catalog: true }, report: output => `Echoed ${output}.`, section: "test", run })
-  const large = defineOperation({ ...operation, name: "test.large", maxRequestBytes: 128 * 1024 })
+  const large = defineOperation({ ...operation, name: "test.large", http: { maxBytes: 128 * 1024 } })
   const handler = createStandaloneOperationHandler([{ operations: [operation, large], plugin: "test" }], "/server/project")
   const request = (call: { operation: string, input: unknown }, headers: Record<string, string> = {}, url = "http://localhost/_vitehub/rpc", ip: string | null = "127.0.0.1") => Object.assign(new Request(url, {
     method: "POST", headers: { "content-type": "application/json", "x-vitehub-console": "1", ...headers }, body: operationRpcBody(call.operation, call.input),

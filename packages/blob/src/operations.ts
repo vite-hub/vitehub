@@ -62,7 +62,7 @@ const put = defineBlobOperation<{ contentType?: string, data: string, overwrite?
   input: v.object({ contentType: v.optional(v.string()), data: v.string(), overwrite: v.optional(v.boolean()), pathname, store }),
   kind: "write",
   mcp: { catalog: true },
-  maxRequestBytes: blobPutRequestBytes,
+  http: { maxBytes: blobPutRequestBytes },
   name: "blob.put",
   run: async input => await (await runtime()).runBlobOperation("put", input) as BlobDevPutResult,
   report: (output, input) => output.created ? `Uploaded ${input.pathname}.` : `Replaced ${input.pathname}.`,

@@ -64,7 +64,7 @@ const store = defineOperation({
   description: "Store a large text.",
   input: v.object({ text: v.string() }),
   kind: "write",
-  maxRequestBytes: 1024 * 1024,
+  http: { maxBytes: 1024 * 1024 },
   mcp: { catalog: true },
   name: "test.store",
   run: async ({ text }) => ({ bytes: text.length }),

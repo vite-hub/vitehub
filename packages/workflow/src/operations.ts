@@ -8,7 +8,7 @@ const runtime = () => import("./runtime/operations.ts")
 
 const name = v.pipe(v.string(), v.check(value => value.trim() !== "", "Name a Workflow."))
 const runId = v.pipe(v.string(), v.check(value => value.trim() !== "", "Pass the id of a run."))
-const maxRequestBytes = 1024 * 1024
+const http = { maxBytes: 1024 * 1024 }
 
 function defineWorkflowOperation<Input, Output>(definition: Omit<OperationInit<Input, Output> & { name: string }, "section" | "user">): OperationDefinition<Input, Output> {
   return defineOperation({ ...definition, section: "workflows", user: false })
@@ -24,7 +24,7 @@ const start = defineWorkflowOperation<{ delay?: string, id?: string, payload?: u
   invoke: true,
   kind: "write",
   mcp: { catalog: true },
-  maxRequestBytes,
+  http,
   name: "workflow.start",
   run: async input => (await runtime()).runWorkflowOperation("start", input),
   report: () => "Started the Workflow run.",
@@ -37,7 +37,7 @@ const startBatch = defineWorkflowOperation<{ items: Array<{ delay?: string, id?:
   invoke: true,
   kind: "write",
   mcp: { catalog: true },
-  maxRequestBytes,
+  http,
   name: "workflow.start-batch",
   run: async input => (await runtime()).runWorkflowOperation("start-batch", input),
   report: () => "Started the Workflow runs.",
@@ -121,7 +121,7 @@ const sendEvent = defineWorkflowOperation<{ payload?: unknown, runId: string, ty
   invoke: true,
   kind: "write",
   mcp: { catalog: true },
-  maxRequestBytes,
+  http,
   name: "workflow.send-event",
   run: async input => (await runtime()).runWorkflowOperation("send-event", input),
   report: (_output, input) => `Sent the event ${input.type} to the Workflow run ${input.runId}.`,

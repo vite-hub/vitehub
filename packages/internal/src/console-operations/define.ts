@@ -31,7 +31,7 @@ export type ConsoleOAuthScope = keyof typeof consoleOAuthScopes
 /** The CLI flags of every Console command. */
 export const consoleOperationFlags: readonly string[] = ["console", "input", "json", "timeout", "yes"]
 
-export type ConsoleOperationDefinition<Name extends string, Input, Output> = Omit<OperationInit<Input, Output>, "invoke" | "maxRequestBytes" | "run" | "scope" | "section" | "user"> & {
+export type ConsoleOperationDefinition<Name extends string, Input, Output> = Omit<OperationInit<Input, Output>, "http" | "invoke" | "run" | "scope" | "section" | "user"> & {
   /** `<group>.<verb>`, such as `apps.list`. The Console route is `POST /api/operations/<name>`. */
   name: Name
   /** For a destructive operation: the input key that confirms the call when it is `true`. Defaults to `confirm`. */

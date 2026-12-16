@@ -268,11 +268,9 @@ describe("operations", () => {
     })
     const registry = createOperationRegistry([{ operations: [failing] }])
     expect(await call(registry, "demo.fail", {}, [])).toEqual({
-      code: "DEMO_R0001", fix: "Save a draft first.", message: "Nothing to publish.", ok: false, status: 409,
+      code: "DEMO_R0001", details: { id: 1 }, fix: "Save a draft first.", message: "Nothing to publish.", ok: false, status: 409,
     })
   })
-
-  it.todo("keeps the details of a thrown error, when whocalls reports structured details")
 
   it("fails the build when two operations share a name", () => {
     const other = defineOperation({ ...greet, run: () => "other" })
@@ -303,8 +301,8 @@ describe("operations", () => {
   })
 
   it("rejects a request limit below the default and a key that clashes with a CLI flag", () => {
-    expect(() => defineOperation({ ...greet, maxRequestBytes: 1024 })).toThrowError(/can only raise the limit above 65536 bytes/)
-    expect(defineOperation({ ...greet, maxRequestBytes: 128 * 1024 }).maxRequestBytes).toBe(128 * 1024)
+    expect(() => defineOperation({ ...greet, http: { maxBytes: 1024 } })).toThrowError(/can only raise the limit above 65536 bytes/)
+    expect(defineOperation({ ...greet, http: { maxBytes: 128 * 1024 } }).http?.maxBytes).toBe(128 * 1024)
     for (const key of ["timeout", "json", "yes", "input"]) {
       expect(() => defineOperation({ ...greet, input: v.object({ [key]: v.string() }) as never }), key).toThrowError(new RegExp(`input key "${key}" is a CLI flag`))
     }
