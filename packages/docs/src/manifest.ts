@@ -160,7 +160,14 @@ export async function createDocsManifest(options: DocsManifestOptions): Promise<
 /** Like `createDocsManifest()`, and also returns the Markdown of the pages of Content Sources. */
 export async function readDocsContent(options: DocsManifestOptions): Promise<DocsContentSnapshot> {
   const sources = options.sources ? resolveDocsSources(options.sources, options.rootDir) : [{ dir: options.dir }]
-  const listed = await listDocsContent(createDocsContent(sources, options.rootDir), sources)
+  const content = createDocsContent(sources, options.rootDir)
+  let listed: DocsContentFile[]
+  try {
+    listed = await listDocsContent(content, sources)
+  }
+  finally {
+    await content.dispose()
+  }
   return {
     manifest: docsManifestOf(options, listed),
     files: listed.flatMap(entry => entry.source.source && entry.markdown !== undefined && entry.file.endsWith(".md")

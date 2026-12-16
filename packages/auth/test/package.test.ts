@@ -40,7 +40,6 @@ describe("@vite-hub/auth package contract", () => {
       "aggregateAuthEvents",
       "authMiddleware",
       "can",
-      "canAppointFirstAdmin",
       "checkAuthMember",
       "checkCaller",
       "createAuthHandler",
