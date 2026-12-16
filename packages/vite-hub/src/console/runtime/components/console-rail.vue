@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useShortcut } from "@ui-sdk/vue/shortcuts";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
@@ -135,22 +136,17 @@ const goToRoutes = computed(() => {
   return routes;
 });
 
-function editing(event: KeyboardEvent): boolean {
-  return event.composedPath().some(target => target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable));
+function goToPending(): boolean {
+  return goToStartedAt !== undefined && performance.now() - goToStartedAt <= goToDelay;
 }
 
-function onGoToKeydown(event: KeyboardEvent): void {
-  const startedAt = goToStartedAt;
-  goToStartedAt = undefined;
-  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || editing(event)) return;
-  const key = event.key.toLowerCase();
-  const routeName = startedAt !== undefined && event.timeStamp - startedAt <= goToDelay ? goToRoutes.value[key] : undefined;
-  if (routeName) {
-    event.preventDefault();
-    void open(routeName);
-    return;
-  }
-  if (key === consoleGoToKey) goToStartedAt = event.timeStamp;
+useShortcut(consoleGoToKey, (event) => { goToStartedAt = event.timeStamp });
+useShortcut(() => Object.keys(goToRoutes.value).join(" "), (event) => {
+  void open(goToRoutes.value[event.key.toLowerCase()]!);
+}, { when: goToPending });
+
+function endGoTo(event: KeyboardEvent): void {
+  if (!event.repeat && event.timeStamp !== goToStartedAt) cancelGoTo();
 }
 
 function cancelGoTo(): void {
@@ -177,14 +173,14 @@ function showNavigation(result: ConsoleNavigation): void {
 }
 
 onMounted(() => {
-  window.addEventListener("keydown", onGoToKeydown);
+  window.addEventListener("keydown", endGoTo);
   window.addEventListener("focusin", cancelGoTo);
   window.addEventListener("blur", cancelGoTo);
   unsubscribe = subscribeConsoleNavigation(props.sectionsBase, showNavigation);
   void loadNavigation();
 });
 onBeforeUnmount(() => {
-  window.removeEventListener("keydown", onGoToKeydown);
+  window.removeEventListener("keydown", endGoTo);
   window.removeEventListener("focusin", cancelGoTo);
   window.removeEventListener("blur", cancelGoTo);
   unsubscribe?.();

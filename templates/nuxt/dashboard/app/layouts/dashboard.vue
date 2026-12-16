@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { BookOpenIcon, InboxIcon, KeyRoundIcon, LogOutIcon, NotebookPenIcon, SearchIcon, SettingsIcon, SparklesIcon, UsersIcon } from "@lucide/vue"
+import { useShortcutHint } from "@ui-sdk/vue/shortcuts"
 import { NuxtLink } from "#components"
 import { t } from "vite-hub/i18n"
 import type { AppShellGroup } from "@/components/AppShell.vue"
@@ -31,13 +32,7 @@ const groups = computed<AppShellGroup[]>(() => [
 ])
 const heading = computed(() => groups.value.flatMap(group => group.items).find(item => item.href === route.path)?.title ?? t`Posts`)
 
-function toggle(event: KeyboardEvent) {
-  if (event.key !== "k" || !(event.metaKey || event.ctrlKey)) return
-  event.preventDefault()
-  palette.value = !palette.value
-}
-onMounted(() => window.addEventListener("keydown", toggle))
-onBeforeUnmount(() => window.removeEventListener("keydown", toggle))
+const { text: searchKeys } = useShortcutHint("mod+k")
 
 async function leave() {
   await signOut()
@@ -54,7 +49,7 @@ async function leave() {
       <button type="button" :class="buttonVariants({ variant: 'outline', size: 'sm' })" class="text-muted-foreground max-sm:hidden" @click="palette = true">
         <SearchIcon aria-hidden="true" />
         {{ t`Search` }}
-        <kbd class="ms-2 font-mono text-xs">Ctrl K</kbd>
+        <kbd class="ms-2 font-mono text-xs">{{ searchKeys }}</kbd>
       </button>
       <button type="button" :class="buttonVariants({ variant: 'ghost', size: 'icon-sm' })" class="sm:hidden" :aria-label="t`Search`" @click="palette = true">
         <SearchIcon aria-hidden="true" />
