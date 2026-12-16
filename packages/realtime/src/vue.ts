@@ -74,6 +74,8 @@ export interface UseRealtimeTiptapOptions {
    */
   editor?: Pick<RealtimeEditor, "extensions" | "version">
   enabled?: MaybeRefOrGetter<boolean>
+  /** Sync editors in this page only. No server, Workspace storage or Auth session is used. */
+  local?: boolean
   /** Presence identity. Defaults to the ViteHub Auth session; pass `null` for an anonymous guest. */
   identity?: MaybeRefOrGetter<RealtimeUser | null | undefined>
   /**
@@ -127,9 +129,11 @@ function isRefreshResult(value: unknown): value is { digest: string | null, rese
   return isRecord(value) && (value.digest === null || isString(value.digest)) && typeof value.reseeded === "boolean"
 }
 
+let localChannel: string | undefined
+
 export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGetter<string | undefined>, options: UseRealtimeTiptapOptions = {}) {
   // SAFETY: The ViteHub Auth session user is a Better Auth user record; presence reads only id, name, email, and image.
-  const sessionUser: Ref<Record<string, unknown> | null | undefined> | undefined = options.identity === undefined
+  const sessionUser: Ref<Record<string, unknown> | null | undefined> | undefined = !options.local && options.identity === undefined
     ? useUserSession().user as Ref<Record<string, unknown> | null | undefined>
     : undefined
   const identity = () => options.identity === undefined ? sessionUser?.value : toValue(options.identity)
@@ -169,6 +173,7 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
       refreshControllers.delete(controller)
     }
     connectedDocumentId = undefined
+    if (options.local) provider.value?.awareness.setLocalState(null)
     provider.value?.destroy()
     if (!resetReason) document.value?.destroy()
     provider.value = undefined
@@ -208,7 +213,7 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
     return `${protocol}//${window.location.host}${endpoint}`
   }
 
-  let workspace = typeof window === "undefined" || options.workspaceEvents === false ? undefined : createWorkspaceConnection(serverURL(), (change) => {
+  let workspace = options.local || typeof window === "undefined" || options.workspaceEvents === false ? undefined : createWorkspaceConnection(serverURL(), (change) => {
     workspaceChange.value = change
   })
 
@@ -216,35 +221,38 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
     const nextDocument = markRaw(new Y.Doc())
     const room = id.split("/").map(encodeURIComponent).join("/")
     const version = options.editor?.version
-    const nextProvider = new WebsocketProvider(serverURL(), room, nextDocument, {
-      connect: canConnect,
-      disableBc: true,
+    const url = options.local ? `local:${localChannel ??= crypto.randomUUID()}/${encodeURIComponent(definition)}` : serverURL()
+    const nextProvider = new WebsocketProvider(url, room, nextDocument, {
+      connect: !options.local && canConnect,
+      disableBc: !options.local,
       params: { clientId: String(nextDocument.clientID), ...version === undefined ? {} : { editor: version } },
     })
-    keepRealtimeSocketAlive(nextProvider)
-    nextProvider.messageHandlers[messageRealtimeControl] = (_encoder, decoder) => {
-      if (provider.value !== nextProvider) return
-      // SAFETY: y-websocket passes the lib0 decoder positioned after the message type.
-      const control = decodeRealtimeControlPayload(decoder as decoding.Decoder)
-      if (!control) return
-      if (control.type === "session") {
-        nextProvider.params.epoch = control.epoch
-        readOnlyReason.value = control.access === "read" ? control.reason ?? "access" : null
-        return
+    if (!options.local) {
+      keepRealtimeSocketAlive(nextProvider)
+      nextProvider.messageHandlers[messageRealtimeControl] = (_encoder, decoder) => {
+        if (provider.value !== nextProvider) return
+        // SAFETY: y-websocket passes the lib0 decoder positioned after the message type.
+        const control = decodeRealtimeControlPayload(decoder as decoding.Decoder)
+        if (!control) return
+        if (control.type === "session") {
+          nextProvider.params.epoch = control.epoch
+          readOnlyReason.value = control.access === "read" ? control.reason ?? "access" : null
+          return
+        }
+        reset(id, control.reason, control.epoch)
       }
-      reset(id, control.reason, control.epoch)
+      nextProvider.awareness.off("update", nextProvider._awarenessUpdateHandler)
+      nextProvider.awareness.on("update", ({ added, removed, updated }: { added: number[], removed: number[], updated: number[] }) => {
+        const own = [...added, ...updated, ...removed].filter(client => client === nextDocument.clientID)
+        const socket = nextProvider.ws
+        if (!own.length || !nextProvider.wsconnected || !socket || socket.readyState !== socket.OPEN) return
+        const encoder = encoding.createEncoder()
+        encoding.writeVarUint(encoder, messageAwareness)
+        encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(nextProvider.awareness, own))
+        socket.send(encoding.toUint8Array(encoder))
+      })
+      showPeersAfterReconnect(nextProvider)
     }
-    nextProvider.awareness.off("update", nextProvider._awarenessUpdateHandler)
-    nextProvider.awareness.on("update", ({ added, removed, updated }: { added: number[], removed: number[], updated: number[] }) => {
-      const own = [...added, ...updated, ...removed].filter(client => client === nextDocument.clientID)
-      const socket = nextProvider.ws
-      if (!own.length || !nextProvider.wsconnected || !socket || socket.readyState !== socket.OPEN) return
-      const encoder = encoding.createEncoder()
-      encoding.writeVarUint(encoder, messageAwareness)
-      encoding.writeVarUint8Array(encoder, awarenessProtocol.encodeAwarenessUpdate(nextProvider.awareness, own))
-      socket.send(encoding.toUint8Array(encoder))
-    })
-    showPeersAfterReconnect(nextProvider)
     nextProvider.awareness.setLocalStateField("user", currentPerson(nextDocument.clientID))
     nextProvider.awareness.on("change", () => {
       if (provider.value === nextProvider) updatePeople(nextProvider)
@@ -265,7 +273,11 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
     connectedDocumentId = id
     document.value = nextDocument
     provider.value = nextProvider
-    if (canConnect) status.value = "connecting"
+    if (options.local) {
+      nextProvider.connectBc()
+      synced.value = true
+    }
+    else if (canConnect) status.value = "connecting"
   }
 
   function reset(id: string, reason: RealtimeResetReason, epoch: string) {
@@ -345,7 +357,7 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
   }
 
   async function requestResult<TJson, TData>(action: RealtimeRequestAction, accepts: (data: unknown) => data is TJson, revive: (data: TJson) => TData): Promise<RealtimeRequestResult<TData>> {
-    if (!enabled()) return [realtimeErrorDiagnostics.REALTIME_DISABLED({ action }), undefined]
+    if (options.local || !enabled()) return [realtimeErrorDiagnostics.REALTIME_DISABLED({ action }), undefined]
     const [error, data] = await request(action)
     if (error) return [error, undefined]
     return accepts(data) ? [undefined, revive(data)] : [realtimeErrorDiagnostics.REALTIME_INVALID_RESPONSE({ action }), undefined]
@@ -382,7 +394,7 @@ export function useRealtimeTiptap(definition: string, documentId: MaybeRefOrGett
     if (!active || !id || typeof window === "undefined") return
     connect(id)
   }, { immediate: true })
-  if (!canConnect) onMounted(() => {
+  if (!options.local && !canConnect) onMounted(() => {
     canConnect = true
     const current = provider.value
     if (!current) return

@@ -91,6 +91,7 @@ export default defineNuxtConfig({
     parser: "./modules/vitehub-docs/parser.ts",
     runnable: {
       fixtures: "../fixtures/tutorials",
+      initialPreviews: { "playground-notes": "src/App.vue" },
       start: "/docs/getting-started/installation",
       pnpmWorkspace: "..",
     },

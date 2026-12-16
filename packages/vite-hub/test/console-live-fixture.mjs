@@ -180,10 +180,15 @@ export async function checkLive(t, sessions, app, remote) {
   }
   let socket
   let connections = 0
+  let pongs = 0
   await editor.routeWebSocket(`**${base}/_vitehub/realtime/content/posts/hello*`, ws => {
     connections++
     socket = ws
-    ws.connectToServer()
+    const server = ws.connectToServer()
+    if (remote) server.onMessage(data => {
+      if (data === "pong") pongs++
+      ws.send(data)
+    })
   })
 
   await Promise.all(pages.map(page => page.goto(path)))
@@ -215,6 +220,15 @@ export async function checkLive(t, sessions, app, remote) {
   assert.ok(history.some(revision => revision.ref === "draft" && revision.author?.includes("editor") && revision.author.includes("publisher")))
 
   const before = connections
+  if (remote) {
+    const rich = editor.locator('.tiptap[contenteditable="true"]')
+    await rich.getByText("Morning hike", { exact: true }).click()
+    await editor.keyboard.press("End")
+    const received = pongs
+    await t.waitFor(() => assert.ok(pongs >= received + 3), { interval: 250, timeout: 55_000 })
+    assert.equal(connections, before)
+    assert.equal(await rich.evaluate(node => node === document.activeElement && node.contains(getSelection()?.anchorNode)), true)
+  }
   await socket.close({ code: 1012 })
   await append(publisher, "Intro.", " Start.")
   await editor.locator(".tiptap").getByText("Intro. Start.").waitFor()

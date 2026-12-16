@@ -14,8 +14,10 @@ const props = defineProps<{ availability: ReturnType<typeof cmsAvailability>; co
 useDocsKitCss();
 const mounted = useMounted();
 const editor = useTemplateRef("editor");
+const draftsSection = useTemplateRef("draftsSection");
 const walkthrough = useTemplateRef("walkthrough");
 const visible = useElementVisibility(editor);
+const draftsVisible = useElementVisibility(draftsSection, { rootMargin: "300px 0px" });
 const visibility = useDocumentVisibility();
 const reduced = usePreferredReducedMotion();
 const paragraph = useTemplateRef("paragraph");
@@ -61,9 +63,27 @@ const versions = [{ label: "Draft", value: "draft" }, { label: "Published", valu
 const version = ref<"draft" | "published">("draft");
 const showPublished = ref(false);
 const preview = computed(() => showPublished.value ? post.value.published : draft.value);
-watch(draft, () => {
+watch(() => [draft.value.title, draft.value.text, draft.value.cover], () => {
   showPublished.value = false;
-}, { deep: true });
+});
+const previewText = ref(preview.value.text);
+let previewTimer: ReturnType<typeof setTimeout> | undefined;
+watch(() => [selected.value, showPublished.value, preview.value.text] as const, ([nextSelected, nextPublished, nextText], previous) => {
+  clearTimeout(previewTimer);
+  if (!previous || nextSelected !== previous[0] || nextPublished !== previous[1]) {
+    previewText.value = nextText;
+    return;
+  }
+  previewTimer = setTimeout(() => {
+    previewText.value = nextText;
+  }, 80);
+});
+const draftsText = ref(draft.value.text);
+watch([() => draft.value.text, draftsVisible], ([text, shown]) => {
+  if (shown) draftsText.value = text;
+}, { immediate: true });
+const mcpOpening = computed(() => entries.value[0]!.draft.text.split("\n", 1)[0]);
+onBeforeUnmount(() => clearTimeout(previewTimer));
 
 const commands = props.availability === "checkout" ? "node packages/create-vitehub/src/index.ts journal --from cms.zip --yes" : [
   `${cmsCli} --from cms.zip --yes`,
@@ -319,7 +339,7 @@ function applySuggestion() {
                 </p>
                 <p v-for="paragraphText in paragraphs" :key="paragraphText">{{ paragraphText }}</p>
               </template>
-              <Suspense v-else><Markdown :value="preview.text" /></Suspense>
+              <Suspense v-else><Markdown :value="previewText" /></Suspense>
             </div>
           </LandingCmsFeedback>
         </div>
@@ -330,7 +350,7 @@ function applySuggestion() {
 
   <slot />
 
-  <section id="drafts" :inert="!mounted" class="feature">
+  <section id="drafts" ref="draftsSection" :inert="!mounted" class="feature">
     <div>
       <h2 class="font-serif text-4xl tracking-tight text-balance">Preview a draft on your site.</h2>
       <p class="mt-4 text-pretty">Change the headline, then switch to Published to compare.</p>
@@ -341,7 +361,7 @@ function applySuggestion() {
         <span class="font-serif text-lg tracking-tight">Field Notes</span>
         <UTabs v-model="version" aria-label="Page version" variant="pill" class="shrink-0" :ui="{ indicator: version === 'draft' ? 'bg-amber-200 dark:bg-amber-900' : 'bg-inverted', trigger: version === 'draft' ? 'data-[state=active]:text-amber-950 dark:data-[state=active]:text-amber-100' : '' }" :items="versions" :content="false" size="xs" @update:model-value="takeOver" />
       </div>
-      <LandingCmsScene :scene="covers[post[version].cover]!" class="aspect-[3] w-full" />
+      <LandingCmsScene :scene="covers[post[version].cover]!" lazy class="aspect-[3] w-full" />
       <div class="p-5 font-serif sm:p-7">
         <div class="grid text-3xl tracking-tight">
           <h3 class="col-start-1 row-start-1" :class="{ invisible: version === 'draft' }" :inert="version === 'draft'">{{ post.published.title }}</h3>
@@ -355,7 +375,7 @@ function applySuggestion() {
             <Suspense><Markdown :value="post.published.text" /></Suspense>
           </div>
           <div class="col-start-1 row-start-1 line-clamp-3" :class="{ invisible: version === 'published', 'bg-amber-100 dark:bg-amber-900': draft.text !== post.published.text }" :inert="version === 'published'">
-            <Suspense><Markdown :value="draft.text" /></Suspense>
+            <Suspense><Markdown :value="draftsText" /></Suspense>
           </div>
         </div>
         <p v-if="draft.title !== post.published.title" class="mt-4 font-sans text-xs text-muted" :class="{ invisible: version === 'published' }">Previous headline <del class="bg-error/10 px-1">{{ post.published.title }}</del></p>
@@ -374,7 +394,7 @@ function applySuggestion() {
         <span class="shrink-0 font-serif text-lg tracking-tight">Field Notes</span>
         <span class="truncate text-xs text-muted">fieldnotes.example/{{ post.slug }}</span>
       </div>
-      <LandingCmsScene :scene="covers[post.published.cover]!" class="aspect-[3.6] min-h-40 w-full" />
+      <LandingCmsScene :scene="covers[post.published.cover]!" lazy class="aspect-[3.6] min-h-40 w-full" />
       <div class="p-5 sm:p-7">
         <LandingCmsFeedback :key="post.key" v-model="post.reviewNote" v-slot="{ compose }" :title="post.published.title" example @interact="takeOver" @comment="review">
           <h3 class="font-serif text-3xl tracking-tight"><mark class="bg-warning/20 text-inherit"><button type="button" class="cursor-text text-left select-text" @click="compose">{{ post.published.title }}</button></mark></h3>
@@ -426,7 +446,7 @@ function applySuggestion() {
           <p class="mt-5 text-neutral-300">&gt; {{ prompt }}</p>
           <p class="mt-5">Proposed run_operation <span class="text-sky-300">content.save</span></p>
           <p class="mb-2 text-neutral-400">crossing.md</p>
-          <del class="line-clamp-2 bg-red-950 px-3 py-1 text-red-200 no-underline">- {{ entries[0]!.draft.text.split("\n")[0] }}</del>
+          <del class="line-clamp-2 bg-red-950 px-3 py-1 text-red-200 no-underline">- {{ mcpOpening }}</del>
           <ins class="block bg-emerald-950 px-3 py-1 text-emerald-200 no-underline">+ {{ suggestion }}</ins>
           <p class="mt-4 text-emerald-300">Ready to apply</p>
         </div>
@@ -479,6 +499,7 @@ function applySuggestion() {
 
 <style scoped>
 .feature {
+  contain: style;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
@@ -513,6 +534,7 @@ function applySuggestion() {
 }
 
 .demo {
+  contain: style;
   width: min(94%, 78rem);
 }
 
