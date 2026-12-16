@@ -132,7 +132,7 @@ catalogs:
   # The Nitro versions that ViteHub supports as a peer: the workspace pin and the one that Nuxt 5 nightly uses.
   # A caret on an RC matches only that RC until Nitro 3 is stable, so each supported RC is listed.
   nitro-compat:
-    nitro: 3.0.261102-rc || ^3.0.261103-rc
+    nitro: 3.0.261102-rc || ^3.0.261103-rc || ^3.0.261211-rc
   nuxt:
     "@nuxt/ui": ^4.13.2
     "@takumi-rs/core": 2.22.1
@@ -303,6 +303,8 @@ patchedDependencies:
   # On Cloudflare, the Worker runs first for prerendered pages, so Markdown negotiation works.
   # Remove when nuxt-agent-discovery releases https://github.com/benjamincanac/nuxt-agent-discovery/pull/65.
   nuxt-agent-discovery@0.9.0: patches/nuxt-agent-discovery@0.9.0.patch
+  # Detach extracted HTML strings in linkMap, avoid reading ctx.contents on non-HTML routes, and clear linkMap after prerender:done.
+  nuxt-link-checker@6.0.1: patches/nuxt-link-checker@6.0.1.patch
   # The Vercel node entry redefines `req.socket.remoteAddress` without `configurable`, so the second request on a
   # keep-alive socket throws "Cannot redefine property". Remove it when a Nitro release has
   # https://github.com/nitrojs/nitro/pull/5178.

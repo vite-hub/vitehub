@@ -1,0 +1,68 @@
+diff --git a/dist/module.mjs b/dist/module.mjs
+index dcff0e72fe..3f10f660c4 100644
+--- a/dist/module.mjs
++++ b/dist/module.mjs
+@@ -1578,6 +1578,9 @@ async function generateJsonReport(reports, { storage, storageFilepath }) {
+ const { gray, yellow, dim, red, white } = colors;
+ const linkMap = {};
+ const META_REFRESH_RE = /<meta[^>]+http-equiv=["']?refresh/i;
++function detachString(value) {
++  return value.length ? Buffer.from(value, "utf8").toString("utf8") : "";
++}
+ async function extractPayload(html) {
+   const ast = parse(
+     html.replaceAll("<!--]-->", "").replaceAll("<!--[-->", "").replaceAll("<!---->", "").replaceAll("&amp;>", "&amp;&gt;")
+@@ -1588,17 +1591,17 @@ async function extractPayload(html) {
+   walkSync(ast, (node) => {
+     if (node.type === ELEMENT_NODE && node.name === "title") {
+       if (node.children && node.children.length > 0) {
+-        title.push(node.children[0]?.value || "");
++        title.push(detachString(node.children[0]?.value || ""));
+       }
+     }
+     if (node.type === ELEMENT_NODE && node.attributes?.id) {
+-      ids.push(node.attributes.id);
++      ids.push(detachString(node.attributes.id));
+     }
+     if (node.type === ELEMENT_NODE && node.name === "a") {
+       links.push({
+-        role: node.attributes?.role || "",
+-        link: node.attributes?.href || "",
+-        textContent: getTextContent(node)
++        role: detachString(node.attributes?.role || ""),
++        link: detachString(node.attributes?.href || ""),
++        textContent: detachString(getTextContent(node))
+       });
+     }
+   });
+@@ -1663,8 +1666,10 @@ function prerender(config, version, routeFileMap = {}, nuxt = useNuxt()) {
+     });
+     nitro.hooks.hook("prerender:generate", async (ctx) => {
+       const route = decodeURI(ctx.route);
+-      if (ctx.contents && !ctx.error && ctx.fileName?.endsWith(".html") && !route.endsWith(".html") && pageFilter(route))
+-        linkMap[route] = await extractPayload(ctx.contents);
++      const isHtml = !ctx.error && Boolean(ctx.fileName?.endsWith(".html"));
++      const contents = isHtml ? ctx.contents : void 0;
++      if (contents && !route.endsWith(".html") && pageFilter(route))
++        linkMap[route] = await extractPayload(contents);
+       const response = {
+         status: Number(ctx.error?.statusCode) || 200,
+         statusText: ctx.error?.statusMessage || "",
+@@ -1673,7 +1678,7 @@ function prerender(config, version, routeFileMap = {}, nuxt = useNuxt()) {
+         }
+       };
+       setLinkResponse(route, Promise.resolve(response));
+-      if (ctx.contents && !ctx.error && META_REFRESH_RE.test(ctx.contents))
++      if (contents && META_REFRESH_RE.test(contents))
+         refreshRoutes.set(route, response);
+     });
+     nitro.hooks.hook("prerender:done", async () => {
+@@ -1716,6 +1721,8 @@ function prerender(config, version, routeFileMap = {}, nuxt = useNuxt()) {
+       if (config.debug) {
+         await storage.setItem("debug-link-responses.json", JSON.stringify(await getResolvedLinkResponses()));
+       }
++      for (const key of Object.keys(linkMap)) delete linkMap[key];
++      refreshRoutes.clear();
+       if (errorCount > 0 && config.failOnError) {
+         nitro.logger.error(`Nuxt Link Checker found ${errorCount} errors, failing build.`);
+         nitro.logger.log(gray('You can disable this by setting "linkChecker: { failOnError: false }" in your nuxt.config.'));

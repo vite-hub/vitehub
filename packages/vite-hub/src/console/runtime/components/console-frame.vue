@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ConsoleSectionId } from "../sections";
+import { isConsoleEmbed } from "../client/embed";
 import ConsoleRail from "./console-rail.vue";
 import ConsoleToaster from "./console-toaster.vue";
 import ConsoleDashboardGroup from "./console-dashboard-group.vue";
@@ -8,12 +9,13 @@ defineProps<{
   active?: ConsoleSectionId;
   sectionsBase: string;
 }>();
+const embed = isConsoleEmbed();
 </script>
 
 <template>
   <!-- Local storage keeps the sizes of section sidebars across reloads; the cookie storage needs Nuxt to persist. -->
   <ConsoleDashboardGroup class="vitehub-console" unit="rem" storage-key="vitehub-console-v2">
-    <ConsoleRail :active="active" :sections-base="sectionsBase" />
+    <ConsoleRail v-if="!embed" :active="active" :sections-base="sectionsBase" />
     <!-- Every page has a skip target, including pages without a main landmark or heading. -->
     <span id="vitehub-console-content" class="sr-only" tabindex="-1">Page content</span>
     <slot />

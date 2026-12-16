@@ -48,6 +48,10 @@ export const authErrorDiagnostics = Object.assign(/*#__PURE__*/ defineDiagnostic
       why: "Auth event retention limits must be positive integers.",
       fix: "Pass `retention: { maxAgeMs, maxRecords }` to `createDatabaseAuthEventStore()` with positive whole numbers, or `retention: false` to keep every event.",
     },
+    AUTH_LAST_ADMIN_PROTECTED: {
+      why: "Auth refused the change because this user is the last admin. An app with no admin cannot manage its users or roles.",
+      fix: "Give the admin role to another user first, then change or delete this user. To recover an app with no admin, set `VITEHUB_ADMINS` to an admin account and sign in.",
+    },
     AUTH_PASSWORD_HASH_INVALID: {
       why: "Invalid password hash",
       fix: "The stored password hash is not `<salt>:<key>`. Hash new passwords with `hashPasswordWithNoble()` or the Better Auth hasher, and reset the password of the user whose hash is broken.",

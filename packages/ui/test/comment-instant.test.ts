@@ -143,4 +143,23 @@ describe("instant comments in the layer", () => {
     expect(client.outbox!.entries.find(entry => entry.id === first.id)?.status).toBe("pending");
     expect(puts).toHaveLength(3);
   });
+
+  it("opens a comment sent offline so the writer can reply while it waits", async () => {
+    const { client, wrapper, state } = setup();
+    await flushPromises();
+
+    state().startDraft(target("first"), { point: { x: 40, y: 40 } });
+    await nextTick();
+    await write(wrapper, "It does not load");
+    await flushPromises();
+    const thread = wrapper.get("[data-slot='comment-thread']:not([data-preview])");
+    expect(thread.text()).toContain("It does not load");
+    expect(thread.text()).toContain("Waiting");
+
+    await thread.get("textarea").setValue("Only on the phone");
+    thread.get("form").element.dispatchEvent(new Event("submit", { cancelable: true }));
+    await flushPromises();
+    expect(client.outbox!.entries.map(entry => [entry.kind, entry.input.body])).toEqual([["create", "It does not load"], ["reply", "Only on the phone"]]);
+    expect(wrapper.get("[data-slot='comment-thread']:not([data-preview])").text()).toContain("Only on the phone");
+  });
 });

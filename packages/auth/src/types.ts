@@ -25,6 +25,7 @@ export type AuthReservedOption =
   | "components"
   | "database"
   | "deleteAccount"
+  | "firstUserAdmin"
   | "preset"
   | "route"
   | "runtime"
@@ -196,6 +197,11 @@ export interface AuthViteHubOptions {
    * own rows.
    */
   deleteAccount?: true | AuthDeleteAccountOptions
+  /**
+   * Give the admin role of `admin()` to the first user of an empty Auth database. It stays off when `VITEHUB_ADMINS`,
+   * `VITEHUB_ADMIN_CLAIM`, or `admin({ adminUserIds })` names the admins. Without `admin()`, Auth fails with `AUTH_C0051`.
+   */
+  firstUserAdmin?: true
   /** Opt in to durable auth events with an explicit store. */
   events?: AuthEventsConfiguration | false
   console?: AuthConsoleOptions;
@@ -327,6 +333,7 @@ export type AuthBetterAuthRuntimeOptions<
       | "components"
       | "database"
       | "deleteAccount"
+      | "firstUserAdmin"
       | "preset"
       | "route"
       | "runtime"
@@ -342,6 +349,7 @@ export type AuthBetterAuthRuntimeOptions<
       | "components"
       | "database"
       | "deleteAccount"
+      | "firstUserAdmin"
       | "preset"
       | "route"
       | "runtime"

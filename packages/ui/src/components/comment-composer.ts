@@ -260,6 +260,8 @@ export const CommentComposer = defineComponent({
     const hasContent = () => hasText() || files.value.length > 0;
     const focus = (options?: FocusOptions) => textarea()?.focus(options);
 
+    const pastedReply = ref<string>();
+    const shownValue = () => (props.busy && pastedReply.value === props.modelValue ? "" : props.modelValue);
     const multiline = ref(false);
     const attachButton = () => root.value?.querySelector<HTMLButtonElement>("[data-slot=prompt-input-attach]");
     watch(multiline, async () => {
@@ -273,7 +275,7 @@ export const CommentComposer = defineComponent({
     function measureLines() {
       const field = textarea();
       const group = field?.closest<HTMLElement>("[data-slot=prompt-input-group]");
-      if (props.layout !== "row" || !field || !group || !props.modelValue) {
+      if (props.layout !== "row" || !field || !group || !shownValue()) {
         multiline.value = false;
         return;
       }
@@ -290,7 +292,7 @@ export const CommentComposer = defineComponent({
       multiline.value = text > line * 1.5;
     }
     const lines = typeof ResizeObserver === "function" ? new ResizeObserver(() => measureLines()) : undefined;
-    watch([() => props.modelValue, () => props.layout, () => props.size], measureLines, { flush: "post" });
+    watch([shownValue, () => props.layout, () => props.size], measureLines, { flush: "post" });
 
     async function shake() {
       const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -416,6 +418,9 @@ export const CommentComposer = defineComponent({
       void findPeople(field);
     }
 
+    watch(() => props.busy, (busy) => {
+      if (!busy) pastedReply.value = undefined;
+    });
     function paste(event: ClipboardEvent) {
       const field = textarea();
       const data = event.clipboardData;
@@ -428,7 +433,12 @@ export const CommentComposer = defineComponent({
       event.preventDefault();
       emit("update:modelValue", text);
       void nextTick(() => {
-        if (form.isConnected && field.value === text) form.requestSubmit();
+        if (!form.isConnected || field.value !== text) return;
+        if (props.variant === "reply") pastedReply.value = text;
+        form.requestSubmit();
+        void nextTick(() => {
+          if (!props.busy) pastedReply.value = undefined;
+        });
       });
     }
 
@@ -602,7 +612,7 @@ export const CommentComposer = defineComponent({
                 addFiles(list);
                 return [];
               },
-              modelValue: props.modelValue,
+              modelValue: shownValue(),
               placeholder: props.placeholder ?? placeholders[props.variant],
               submitLabel: props.submitLabel ?? sendLabels[props.variant],
               onSubmit: submit,

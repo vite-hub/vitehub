@@ -12,11 +12,13 @@ import Icon from "./console-icon.vue";
 const open = defineModel<boolean>("open", { required: true });
 
 const teamName = ref("");
+const logo = ref("");
 const busy = ref(false);
 const problem = ref<string>();
 
 watch(open, () => {
   teamName.value = "";
+  logo.value = "";
   problem.value = undefined;
   busy.value = false;
 });
@@ -26,7 +28,7 @@ async function create(): Promise<void> {
   busy.value = true;
   problem.value = undefined;
   try {
-    await createConsoleTeam(teamName.value);
+    await createConsoleTeam(teamName.value, logo.value.trim());
     reloadConsoleAccount();
   }
   catch (error) {
@@ -48,6 +50,10 @@ async function create(): Promise<void> {
           <Field>
             <FieldLabel>Team name</FieldLabel>
             <Input id="vitehub-team-create-name" v-model="teamName" name="team" autocomplete="off" required />
+          </Field>
+          <Field>
+            <FieldLabel>Logo URL (optional)</FieldLabel>
+            <Input v-model="logo" type="url" pattern="https://.*" maxlength="2048" placeholder="https://example.com/logo.png" />
           </Field>
           <p v-if="problem" role="alert" class="text-sm text-error">{{ problem }}</p>
         </form>

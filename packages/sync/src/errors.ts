@@ -77,6 +77,10 @@ export const syncErrors = /*#__PURE__*/ defineErrors({
       why: "The browser lost this unconfirmed write when `clearSync()` dropped it or IndexedDB was deleted, upgraded, or closed. `keepWrites: true` retains queued writes that belong to an account, even after sign-out.",
       fix: "Await required writes before calling `clearSync()` on sign-out. After storage loss, the next full snapshot shows current rows in scope without proving whether a write applied. Retry only if safe or if you verify the write did not apply.",
     },
+    SYNC_DRAFT_CHANGED: {
+      why: "The draft changed or the browser could not save its latest revision.",
+      fix: "Keep the editor open. Check the storage error or compare edits in the other tab before submitting the current revision.",
+    },
     SYNC_LOCAL_CLOSED: {
       why: "An optimistic action changed `local` after it returned, such as after an `await`.",
       fix: "Change `local` before the optimistic function returns, without `await`. The server action does the async work.",

@@ -3,6 +3,12 @@ import type { TextAnchor } from "./client-types.ts"
 
 type Quote = Pick<TextAnchor, "exact" | "prefix" | "suffix">
 
+interface SearchOptions {
+  skip?: string
+  rendered?: boolean
+  fallback?: Element
+}
+
 /** Captures and resolves quotes, including in an isolated frame with its own document. */
 export function createCommentText() {
   function isText(node: Node): node is Text {
@@ -77,7 +83,13 @@ export function createCommentText() {
     return last && offset === total ? { node: last, offset: last.data.length } : undefined
   }
 
-  function capture(element: Element, range: Range, { context = 32, skip, trim }: { context?: number, skip?: string, trim?: boolean } = {}): Quote {
+  function capture(element: Element, range: Range, { context = 32, skip, trim, selectedText, maxLength }: {
+    context?: number
+    skip?: string
+    trim?: boolean
+    selectedText?: string
+    maxLength?: number
+  } = {}): Quote {
     const nodes = textNodes(element, skip)
     let start = textOffset(nodes, range.startContainer, range.startOffset)
     let end = textOffset(nodes, range.endContainer, range.endOffset)
@@ -86,7 +98,10 @@ export function createCommentText() {
       while (start < end && /\s/.test(text[start]!)) start++
       while (end > start && /\s/.test(text[end - 1]!)) end--
     }
-    return { exact: text.slice(start, end), prefix: text.slice(Math.max(0, start - context), start), suffix: text.slice(end, end + context) }
+    const selected = selectedText ?? text.slice(start, end)
+    const exact = selected.slice(0, maxLength)
+    const suffix = (selected.slice(exact.length) + text.slice(end, end + context)).slice(0, context)
+    return { exact, prefix: text.slice(Math.max(0, start - context), start), suffix }
   }
 
   const plain = (value: string) => value.normalize("NFKC").replace(/\s+/g, "")
@@ -129,7 +144,7 @@ export function createCommentText() {
     if (match) return { ...match, start: starts[match.start]!, end: ends[match.start + exact.length - 1]! }
   }
 
-  function locate(element: Element, anchor: Quote, { skip, rendered }: { skip?: string, rendered?: boolean } = {}) {
+  function matchIn(element: Element, anchor: Quote, { skip, rendered }: SearchOptions) {
     const nodes = textNodes(element, skip)
     const match = rendered
       ? renderedMatch(nodes, anchor)
@@ -142,6 +157,16 @@ export function createCommentText() {
     range.setStart(from.node, from.offset)
     range.setEnd(to.node, to.offset)
     return { range, score: match.score, ambiguous: match.ambiguous }
+  }
+
+  function locate(element: Element | null, anchor: Quote, options: SearchOptions = {}) {
+    const local = element ? matchIn(element, anchor, options) : undefined
+    const { fallback, rendered } = options
+    if (!fallback || fallback === element) return local
+    const context = anchor.prefix + anchor.suffix
+    if (local && local.score >= (rendered ? plain(context) : context).length) return local
+    const moved = matchIn(fallback, anchor, options)
+    return moved && (!local || moved.score > local.score) ? moved : local
   }
 
   return { capture, locate }
