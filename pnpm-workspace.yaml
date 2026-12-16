@@ -131,7 +131,7 @@ catalogs:
   # The Nitro versions that ViteHub supports as a peer: the workspace pin and the one that Nuxt 5 nightly uses.
   # A caret on an RC matches only that RC until Nitro 3 is stable, so each supported RC is listed.
   nitro-compat:
-    nitro: 3.0.261102-rc || ^3.0.261103-rc
+    nitro: 3.0.261102-rc || ^3.0.261103-rc || ^3.0.261211-rc
   nuxt:
     "@nuxt/ui": ^4.13.2
     "@takumi-rs/core": 2.22.1
@@ -305,6 +305,9 @@ patchedDependencies:
   # keep-alive socket throws "Cannot redefine property". Remove it when a Nitro release has
   # https://github.com/nitrojs/nitro/pull/5178.
   nitro@3.0.261103-rc: patches/nitro@3.0.261103-rc.patch
+  # Release parsed ASTs, diagnostic Error.stack frames, and per-file lint caches between files during large monorepo
+  # scans. Remove when ViteHub moves to a vite-doctor release with https://github.com/words-with-agents/vite-doctor/pull/999.
+  vite-doctor@0.3.3: patches/vite-doctor@0.3.3.patch
 minimumReleaseAgeExclude:
   - whoacted@0.1.0
   - whoasks@0.1.0

@@ -1,4 +1,5 @@
-import { consoleSignatureHeader, readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
+import { readBoundedHttpBody } from "@vite-hub/internal/http-request"
+import { consoleBodySha256, consoleContentRoute, consoleContentStateBytes, consoleSignatureHeader, readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
 import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { resolvePublicUrl } from "@vite-hub/runtime"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
@@ -61,16 +62,17 @@ export function isConsoleRpcPath(pathname: string): boolean {
  * require a configured public URL. Forwarding headers never supply the deployment identity.
  *
  * A match carries the signed body digest. The RPC route compares it with the bytes that it reads before it runs a call.
- * Signed requests reach only `POST /_vitehub/rpc`.
+ * Only Content room access can opt in to a signed WebSocket handshake or a bounded document save.
  */
-export async function checkConsoleSignature(request: Request, event: ConsoleRequestEvent): Promise<ConsoleSignatureCheck> {
+export async function checkConsoleSignature(request: Request, event: ConsoleRequestEvent, contentRoom = false): Promise<ConsoleSignatureCheck> {
   const keys = readConsolePublicKeys(consoleRequestEnv(event))
   if (!(keys instanceof Map)) {
     logSetupFailure(keys.code, keys.message)
     return { ok: false, response: consoleSignatureRejection(keys.status, keys.code, keys.message) }
   }
   const url = new URL(request.url)
-  if (request.method !== "POST" || !isConsoleRpcPath(url.pathname)) {
+  const live = contentRoom && consoleContentRoute(url, request.method, request.headers)
+  if (!live && (request.method !== "POST" || !isConsoleRpcPath(url.pathname))) {
     return { ok: false, response: consoleSignatureRejection(401, "CONSOLE_SIGNATURE_INVALID", `Signed requests reach only POST ${operationRpcPath}.`) }
   }
   const nodeRequest = "runtime" in request && typeof request.runtime === "object" && request.runtime !== null && "node" in request.runtime
@@ -83,5 +85,14 @@ export async function checkConsoleSignature(request: Request, event: ConsoleRequ
   }
   const verified = await verifyConsoleSignature({ headers: request.headers, keys, method: request.method, origin, url })
   if (!verified.ok) return { ok: false, response: consoleSignatureRejection(verified.status, verified.code, verified.message) }
+  if (live) {
+    if (verified.caller.via !== "console" || verified.caller.surface || !verified.caller.team) {
+      return { ok: false, response: consoleSignatureRejection(401, "CONSOLE_SIGNATURE_INVALID", "Content rooms require a signed Console member.") }
+    }
+    const body = live === "save" ? await readBoundedHttpBody(request.clone(), consoleContentStateBytes) : ""
+    if (body === undefined || verified.bodySha256 !== await consoleBodySha256(body)) {
+      return { ok: false, response: consoleSignatureRejection(401, "CONSOLE_SIGNATURE_BODY", "The Content state does not match the signed body.") }
+    }
+  }
   return verified
 }

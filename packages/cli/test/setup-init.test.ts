@@ -726,6 +726,8 @@ describe("vitehub init", () => {
 
   it.each([
     { dependencies: { nitro: "3.0.261103-rc", nuxt: "^4.7.0" } },
+    { dependencies: { nitro: "3.0.261211-rc", nuxt: "^4.7.0" } },
+    { dependencies: { nitro: "^3.0.261211-rc", nuxt: "^4.7.0" } },
     { dependencies: { nuxt: "^4.7.0" }, devDependencies: { nitro: "^3.0.261103-rc" } },
   ])("adopts a Nuxt 4.7 app that declares nitro without installing nitro again (%j)", async (dependencies) => {
     const manifest = JSON.stringify({ ...dependencies, type: "module" })

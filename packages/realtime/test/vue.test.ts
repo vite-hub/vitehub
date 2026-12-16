@@ -19,6 +19,7 @@ const providers = vi.hoisted(() => [] as Array<{
   syncHandler?: (value: boolean) => void
   awareness: { on: ReturnType<typeof vi.fn>, setLocalStateField: ReturnType<typeof vi.fn> }
   doc: Y.Doc
+  disableBc: boolean
   messageHandlers: Array<(encoder: unknown, decoder: decoding.Decoder) => void>
   params: Record<string, string>
   room: string
@@ -61,9 +62,11 @@ vi.mock("y-websocket", () => ({
     syncHandler?: (value: boolean) => void
     ws = { OPEN: 1, readyState: 1, send: vi.fn() }
     wsconnected = false
+    disableBc: boolean
     params: Record<string, string> = {}
 
-    constructor(public server: string, public room: string, public doc: Y.Doc, options: { params?: Record<string, string> } = {}) {
+    constructor(public server: string, public room: string, public doc: Y.Doc, options: { disableBc?: boolean, params?: Record<string, string> } = {}) {
+      this.disableBc = options.disableBc === true
       this.params = { ...options.params }
       providers.push(this)
     }
@@ -100,6 +103,41 @@ afterEach(() => {
 })
 
 describe("useRealtimeTiptap", () => {
+  it("uses the same app path for document and Workspace sockets", () => {
+    vi.stubGlobal("window", { location: { host: "example.com", protocol: "https:" } })
+    const scope = effectScope()
+    scope.run(() => useRealtimeTiptap("docs", "page.md", { baseURL: "/portal/" }))
+    const server = "wss://example.com/portal/_vitehub/realtime/docs"
+    expect(providers).toMatchObject([
+      { server, disableBc: true, params: { workspace: "events" } },
+      { server, disableBc: true, room: "page.md" },
+    ])
+    scope.stop()
+  })
+
+  it("keeps document requests and reconnects under the selected app without a Workspace socket", async () => {
+    vi.stubGlobal("window", { location: { host: "example.com", protocol: "https:" } })
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json(checkpointResponse))
+      .mockResolvedValueOnce(Response.json({ digest: "saved", reseeded: false }))
+      .mockResolvedValueOnce(Response.json(checkpointResponse))
+    vi.stubGlobal("fetch", fetch)
+    const scope = effectScope()
+    const realtime = scope.run(() => useRealtimeTiptap("docs", "guides/a page.md", { baseURL: "/p/abc", workspaceEvents: false }))!
+    const room = { server: "wss://example.com/p/abc/_vitehub/realtime/docs", room: "guides/a%20page.md", disableBc: true }
+    expect(providers).toMatchObject([room])
+    realtime.workspace.notify({ operation: "update", path: "other.md" })
+    expect(providers[0]!.ws.send).not.toHaveBeenCalled()
+    control(providers[0]!, { type: "reset", epoch: "next", reason: "source-changed" })
+    expect(providers).toMatchObject([room, room])
+    await expect(realtime.save()).resolves.toMatchObject([undefined, { digest: "saved" }])
+    await expect(realtime.refresh()).resolves.toMatchObject([undefined, { reseeded: false }])
+    await expect(realtime.history.checkpoint()).resolves.toEqual([undefined, checkpointResult])
+    const path = "/p/abc/_vitehub/realtime/docs/guides/a%20page.md"
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${path}?document=save`, `${path}?document=refresh`, `${path}?history=checkpoint`])
+    scope.stop()
+  })
+
   it("preserves frontmatter through the Vue editor extensions", () => {
     vi.stubGlobal("window", { location: { host: "example.com", protocol: "https:" } })
     const scope = effectScope()

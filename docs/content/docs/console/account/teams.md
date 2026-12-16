@@ -18,9 +18,9 @@ For update, delete, and leave, pass a team id or slug to target a specific team.
 
 ## Rules
 
-- A slug has lowercase letters, digits, and single hyphens, and is unique in the Console. A slug that starts with `personal-` is for personal teams. Without a slug, `teams.create` makes one from the name.
+- A slug has lowercase letters, digits, and single hyphens, and is unique in the Console. A slug that starts with `personal-` identifies personal teams that older versions created automatically. **Just me** creates a regular team named Personal with a generated slug. Without a slug, `teams.create` makes one from the name.
 - `logoUrl` must be an `https://` URL, such as `https://github.com/<org>.png`. Pass `null` to remove the logo; in the CLI, `--logo-url null`. The operations upload no file.
-- `teams.delete` refuses to delete personal teams or teams with linked apps. Unlink each app first to protect its data. Deleting removes the team's memberships, invitations, and team-bound API keys. Account-wide keys move to another team of their owner if possible. Deletion cannot be undone. MCP grants with only `teams:write` need fresh consent for `teams:delete`.
+- `teams.delete` refuses to delete those older personal teams or teams with linked apps. Unlink each app first to protect its data. Deleting removes the team's memberships, invitations, and team-bound API keys. Account-wide keys move to another team of their owner if possible. Deletion cannot be undone. MCP grants with only `teams:write` need fresh consent for `teams:delete`.
 - `teams.leave` refuses for the last owner of a team. Make another member an owner first, or delete the team.
 - A key that you made in the Console acts only on its own team, so it cannot create, change, delete, or leave a team. Use the key of `vitehub login`, or the MCP.
 - The new team does not become your default team. Pass `--team <slug>` to act on it.

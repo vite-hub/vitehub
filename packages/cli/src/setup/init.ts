@@ -56,6 +56,7 @@ export const initPackages: Readonly<Record<InitFramework, { prod: readonly strin
 }
 
 const nuxtNitroRange = "^3.0.261103-rc"
+const acceptedNuxtNitroRange = "^3.0.261103-rc || ^3.0.261211-rc"
 export const nuxtNitroPackage = `nitro@${nuxtNitroRange}`
 const nuxt47ViteHub = "vite-hub@>=0.5.1 <1"
 
@@ -538,7 +539,7 @@ async function checkNuxtVersion(root: string, scaffolded = false): Promise<{ nee
   const nitroDeclarations = [dependencies.nitro, devDependencies.nitro].filter(spec => spec !== undefined)
   for (const spec of nitroDeclarations) {
     const range = typeof spec === "string" ? validRange(spec.replace(/^npm:nitro@/u, "")) : null
-    if (!range || !minVersion(range) || !range.split("||").every(branch => satisfies(branch, nuxtNitroRange) || subset(branch, nuxtNitroRange))) {
+    if (!range || !minVersion(range) || !range.split("||").every(branch => satisfies(branch, acceptedNuxtNitroRange) || subset(branch, acceptedNuxtNitroRange))) {
       throw setupFailure(cliErrorDiagnostics.SETUP_INIT_NITRO_VERSION({ dir: root, range: nuxtNitroRange, scaffolded }), setupExitCodes.conflict)
     }
   }

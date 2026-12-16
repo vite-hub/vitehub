@@ -277,7 +277,9 @@ function createSessionStore(client: object, app: NuxtApp | undefined, initialRea
   function hold(caller: EffectScope | undefined): void {
     if (!browser || atom || !seeded || state.value.isPending) return
     holders++
-    stopWaking ??= wakeWhenSessionCanChange((Reflect.get(client, OPTIONS) as BetterAuthClientOptions | undefined)?.sessionOptions, state.value.data, () => void follow())
+    stopWaking ??= wakeWhenSessionCanChange((Reflect.get(client, OPTIONS) as BetterAuthClientOptions | undefined)?.sessionOptions, state.value.data, () => {
+      void follow().catch(() => undefined)
+    })
     if (caller) {
       runIn(caller, () => onScopeDispose(() => {
         if (--holders || !stopWaking) return

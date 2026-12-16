@@ -430,12 +430,14 @@ export interface ContentRealtimeContributionOptions {
   directory: string
   projectRoot: string
   serverDirs?: string[]
+  /** Names in server/realtime that take precedence over generated definitions. */
+  applicationDefinitions?: readonly string[]
   /** Module that exports `contentRealtime` and `installContentLive`, such as `vite-hub/content/realtime`. */
   contentImport: string
   /** Module that exports `useRealtime`, such as `vite-hub/realtime/server`. */
   realtimeImport: string
   /** The identity and access of the Console, when the Console edits Content: a module and its `consoleRealtimeAccess` export. */
-  console?: { module: string, section: string }
+  console?: { module: string, section: string, signed?: boolean }
 }
 
 /** The name of the Realtime Definition that serves Content documents. */
@@ -455,6 +457,7 @@ export async function contributeContentRealtime(options: ContentRealtimeContribu
   const definition = join(options.directory, "content.mjs")
   const plugin = join(options.directory, "content-live.mjs")
   const name = JSON.stringify(contentRealtimeDefinitionName)
+  const signed = options.console?.signed && options.console.section === "content" && !options.applicationDefinitions?.includes(contentRealtimeDefinitionName)
   await mkdir(options.directory, { recursive: true })
   await Promise.all([
     writeFile(definition, [
@@ -475,7 +478,7 @@ export async function contributeContentRealtime(options: ContentRealtimeContribu
       `import { useRealtime } from ${JSON.stringify(options.realtimeImport)}`,
       "",
       "export default function viteHubContentLive() {",
-      `  installContentLive({ definition: ${name}, refresh: documentId => useRealtime(${name}).room(documentId).refresh() })`,
+      `  installContentLive({ definition: ${name},${signed ? " signed: true," : ""} refresh: documentId => useRealtime(${name}).room(documentId).refresh() })`,
       "}",
       "",
     ].join("\n")),

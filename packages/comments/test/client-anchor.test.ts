@@ -495,6 +495,29 @@ describe("standalone comment anchors", () => {
     expect(text.capture(block, range).exact).toBe("Available ")
   })
 
+  it("keeps the rest of a shortened rendered quote as context", () => {
+    page("<p>City: New   York City.</p>")
+    const block = document.querySelector("p")!
+    const range = document.createRange()
+    range.setStart(block.firstChild!, 6)
+    range.setEnd(block.firstChild!, 16)
+    const quote = createCommentText().capture(block, range, { selectedText: "New York", maxLength: 4, context: 6, trim: true })
+    expect(quote).toEqual({ exact: "New ", prefix: "City: ", suffix: "York C" })
+  })
+
+  it("looks outside a split paragraph only when allowed and the context is stronger", () => {
+    page("<p>First: New York.</p><p>Second: New  York.</p>")
+    const block = document.querySelector("p")!
+    const quote = { exact: "New York", prefix: "Second: ", suffix: "" }
+    const text = createCommentText()
+    expect(text.locate(block, quote, { rendered: true })?.range.toString()).toBe("New York")
+    const options = { rendered: true, fallback: document.body }
+    expect(text.locate(block, quote, options)?.range.toString()).toBe("New  York")
+    expect(text.locate(null, quote, options)?.range.toString()).toBe("New  York")
+    expect(text.locate(null, quote)).toBeUndefined()
+    expect(text.locate(block, { ...quote, prefix: "Other: " }, options)?.range.toString()).toBe("New York")
+  })
+
   it("scores rendered quotes by context even when one match is literal", () => {
     page("<p>First: New York. Second: New  York.</p>")
     const block = document.querySelector("p")!

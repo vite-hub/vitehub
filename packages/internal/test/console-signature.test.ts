@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   consoleBodySha256,
   consoleCallerHeader,
+  consoleContentRoute,
   consoleSignatureHeader,
   consoleSignedText,
   createConsoleKeyPair,
@@ -150,5 +151,24 @@ describe("Console signatures", () => {
     expect(() => readConsoleSigningKey({ VITEHUB_CONSOLE_PRIVATE_KEY_A: privateKey, VITEHUB_CONSOLE_PRIVATE_KEY_B: privateKey })).toThrow("Set one VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> variable")
     expect(() => readConsoleSigningKey({ VITEHUB_CONSOLE_PRIVATE_KEY_CI: "ab".repeat(32) })).toThrow("43-character private key")
     expect(() => readConsoleSigningKey({ "VITEHUB_CONSOLE_PRIVATE_KEY_ci-key": privateKey })).toThrow("43-character private key")
+  })
+})
+
+describe("signed Content room paths", () => {
+  const room = "https://app.example.test/base/_vitehub/realtime/content/blog/folder/post"
+  const headers = new Headers({ upgrade: "websocket" })
+
+  it("only accepts document sockets and explicit saves below the app mount", () => {
+    expect(consoleContentRoute(new URL("/_vitehub/realtime/content/about?clientId=1", room), "GET", headers)).toBe("connect")
+    expect(consoleContentRoute(new URL(room + "?clientId=42&editor=2&epoch=a"), "GET", headers)).toBe("connect")
+    expect(consoleContentRoute(new URL(room + "?document=save"), "POST", new Headers())).toBe("save")
+    expect(consoleContentRoute(new URL(room + "?document=refresh"), "POST", new Headers())).toBeUndefined()
+    expect(consoleContentRoute(new URL(room + "?clientId=42"), "GET", new Headers())).toBeUndefined()
+  })
+
+  it.each(["content/", "comments/posts/post", "content//post", "content/blog/a%2Fb", "content/blog/post?clientId=3&notices=1", "content/blog/post?clientId=2&clientId=3"])("rejects %s", (path) => {
+    const url = new URL("/_vitehub/realtime/" + path, room)
+    if (!url.search) url.search = "?clientId=1"
+    expect(consoleContentRoute(url, "GET", headers)).toBeUndefined()
   })
 })
