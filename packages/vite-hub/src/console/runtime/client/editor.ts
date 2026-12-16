@@ -1,5 +1,6 @@
 import { DOMSerializer } from "@tiptap/pm/model"
 import { ContentImage } from "@vite-hub/content/editor"
+import { writeComponentProp } from "comark-ui/editor/props"
 import { projectAppUrl } from "./project"
 import type { DOMOutputSpec } from "@tiptap/pm/model"
 import type { ConsoleDocumentComponent } from "../definitions"
@@ -63,25 +64,15 @@ export function consoleEditorComponents(components: readonly ConsoleDocumentComp
   return (components ?? []).filter(component => /^[a-z][a-z0-9-]*$/.test(component.name))
 }
 
-/** Comark keeps bound props under `:name`, as JSON text or a parsed object. `image` and `file` props are strings. */
-export function consoleComponentProp(props: Record<string, unknown>, name: string, type: string): unknown {
-  const plain = Object.hasOwn(props, name)
-  const value = plain ? props[name] : props[`:${name}`]
-  if (typeof value !== "string" || (plain && (type === "string" || type === "image" || type === "file"))) return value
-  try { return JSON.parse(value) }
-  catch { return value }
-}
+export { componentPropName, readComponentProp, writeComponentProp } from "comark-ui/editor/props"
 
-export function consoleComponentWithProp(props: Record<string, unknown>, name: string, value: unknown): Record<string, unknown> {
-  const next = { ...props }
-  delete next[`:${name}`]
-  next[name] = value
-  return next
-}
-
-/** Default attributes of a new component: each prop's declared default. */
+/** Encode defaults like edits, including bindings and typed literals. */
 export function consoleComponentDefaults(component: ConsoleDocumentComponent): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(component.props).flatMap(([name, prop]) => (prop.default === undefined ? [] : [[name, prop.default]])))
+  let props: Record<string, unknown> = {}
+  for (const [name, prop] of Object.entries(component.props)) {
+    if (prop.default !== undefined) props = writeComponentProp(props, name, prop.default) ?? {}
+  }
+  return props
 }
 
 /** The `/` menu: basic blocks, media, then the components of the collection. */

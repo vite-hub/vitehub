@@ -12,6 +12,7 @@ import { resolveAuthMountPath } from "./application-path.ts"
 import { createAdminClaimPlugin, readAdminClaim } from "./admin-claim.ts"
 import { createAdminsPlugin, hasAdminUserIds, readAdmins } from "./admins.ts"
 import { createFirstAdminPlugin } from "./first-admin.ts"
+import { createSignUpModePlugin } from "./sign-up-mode.ts"
 import { createLastAdminPlugin } from "./last-admin.ts"
 import { assertAuthDatabaseIdStrategy, authDatabaseName, authMemoryDatabaseError } from "./database-options.ts"
 import { assertAuthDatabaseNames } from "./database-schema-options.ts"
@@ -172,6 +173,7 @@ function stripViteHubOptions(
   const adminClaimPlugin = adminClaim ? createAdminClaimPlugin(adminClaim, declaredPlugins) : undefined
   const firstAdminPlugin = firstUserAdmin && !admins.length && !adminClaim && !hasAdminUserIds(declaredPlugins) ? createFirstAdminPlugin(declaredPlugins) : undefined
   const lastAdminPlugin = createLastAdminPlugin(declaredPlugins)
+  const signUpModePlugin = storage.database && impersonation ? createSignUpModePlugin(admins, declaredPlugins) : undefined
   const accountDeletion = deleteAccount ? createDeleteAccount(deleteAccount, definition === definitionForApp ? getAuthApp() : undefined) : undefined
   const plugins = [
     ...declaredPlugins,
@@ -181,6 +183,7 @@ function stripViteHubOptions(
     ...(adminClaimPlugin ? [adminClaimPlugin] : []),
     ...(firstAdminPlugin ? [firstAdminPlugin] : []),
     ...(lastAdminPlugin ? [lastAdminPlugin] : []),
+    ...(signUpModePlugin ? [signUpModePlugin] : []),
     ...(policy || membersGate ? [createAccessPolicyPlugin({ policy, members: membersGate })] : []),
   ]
   const databaseHooks = impersonation ? withImpersonationExpiry(rest.databaseHooks) : rest.databaseHooks
@@ -195,7 +198,7 @@ function stripViteHubOptions(
     ...sessionRefresh,
     ...(accountDeletion ? { user: { ...rest.user, deleteUser: accountDeletion.deleteUser } } : {}),
     ...(membersGate ? { socialProviders: withMemberScopes(members, rest.socialProviders) } : {}),
-    ...(adminClaimPlugin || firstAdminPlugin ? { verification: { ...rest.verification, storeInDatabase: true } } : {}),
+    ...(adminClaimPlugin || firstAdminPlugin || signUpModePlugin ? { verification: { ...rest.verification, storeInDatabase: true } } : {}),
     ...(databaseHooks ? { databaseHooks } : {}),
     plugins: [...plugins, ...(eventPlugin ? [eventPlugin] : []), createRequestLogPlugin()],
     logger: withRequestLogger(rest.logger),

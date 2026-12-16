@@ -64,6 +64,10 @@ export const authErrorDiagnostics = Object.assign(/*#__PURE__*/ defineDiagnostic
       why: ({ redirectTo }: { redirectTo: string }) => `\`signOut()\` redirects only to a path of the app, not to ${JSON.stringify(redirectTo)}.`,
       fix: "Pass a path that starts with one `/`, for example `signOut(event, { redirectTo: '/login' })`. A value from the query string can point to another site, so check it against your own pages first.",
     },
+    AUTH_SIGN_UP_INVITATION_REQUIRED: {
+      why: "Sign-ups are invitation only, and no pending invitation matches the verified email of this person.",
+      fix: "Invite the person to a team in the Auth Console, or let an admin choose Anyone for sign-ups in the Auth Console. An invitation counts only when the sign-in provider verified the email. The apps without Better Auth's `organization()` plugin have no invitations, so they need Anyone.",
+    },
 
     // Page guard and component config errors. `defineAuth()`, `hubAuth()`, and the Nuxt module throw them.
     AUTH_AFTER_SIGN_IN_INVALID: {

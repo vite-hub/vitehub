@@ -6,6 +6,7 @@ import { authDatabase } from "../src/database.ts"
 import { defineAuth } from "../src/definition.ts"
 import type { AuthDefinition } from "../src/types.ts"
 import { createAuthForRequest, createAuthHandler, createBetterAuthOptions, handleAuthRequest, resetAuth } from "../src/internal/server.ts"
+import { openSignUps } from "./open-sign-ups.ts"
 import { requestEvent } from "./request-event.ts"
 
 const secret = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -163,6 +164,7 @@ describe("Auth rate limiting", () => {
     const { token } = await response.json() as { token: string }
     expect(await ipOf(token)).toBe(address)
 
+    await openSignUps(createAuthForRequest(definition, signIn()))
     const manualHandler = createAuthHandler(definition)
     const manualResponse = await manualHandler(signUp("manual@example.com", { "x-vitehub-client-address": "203.0.113.52" }), { clientAddress: address })
     expect(manualResponse.status).toBe(200)

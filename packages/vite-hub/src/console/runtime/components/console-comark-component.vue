@@ -1,24 +1,37 @@
 <script setup lang="ts">
 import { NodeViewContent, NodeViewWrapper, nodeViewProps } from "@tiptap/vue-3";
 import { Button } from "@ui-sdk/vue/button";
-import { computed } from "vue";
-import { consoleComponentProp, consoleComponentWithProp } from "../client/editor";
+import { computed, shallowRef } from "vue";
+import { componentPropName, readComponentProp, writeComponentProp } from "../client/editor";
 import { useConsoleMediaPicker } from "../client/media";
 
 import type { PropType } from "vue";
 import type { ConsoleDocumentComponent } from "../definitions";
 import Icon from "./console-icon.vue";
+import ConsoleMenu from "./console-menu.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
 import ConsoleInput from "./console-input.vue";
 import ConsolePopover from "./console-popover.vue";
 import ConsoleSwitch from "./console-switch.vue";
 
-const props = defineProps({ ...nodeViewProps, definition: { type: Object as PropType<ConsoleDocumentComponent>, required: true } });
+const props = defineProps({
+  ...nodeViewProps,
+  actions: { type: Function as PropType<(getPos: () => number | undefined) => ConsoleMenuItem[][]>, required: true },
+  editable: { type: Boolean, required: true },
+  definition: { type: Object as PropType<ConsoleDocumentComponent>, required: true },
+});
 
-const entries = computed(() => Object.entries(props.definition.props).map(([name, prop]) => {
-  const value = consoleComponentProp(props.node.attrs.props ?? {}, name, prop.type);
+const actions = shallowRef<ConsoleMenuItem[][]>([]);
+function toggleActions(open: boolean) {
+  actions.value = open ? props.actions(props.getPos) : [];
+}
+
+const entries = computed(() => Object.entries(props.definition.props).map(([key, prop]) => {
+  const attrs = props.node.attrs.props ?? {};
+  const name = componentPropName(attrs, key, prop.type);
+  const value = readComponentProp(attrs, name, prop.type);
   return { name, store: prop.store, type: prop.type, value: value === undefined ? prop.default : value };
 }));
-const editable = computed(() => props.editor.isEditable);
 const picker = useConsoleMediaPicker();
 
 async function choose(name: string, kind: "file" | "image", store: string | undefined): Promise<void> {
@@ -33,17 +46,18 @@ function display(value: unknown): string {
 }
 
 function update(name: string, type: string, raw: unknown): void {
+  if (!props.editable || !props.editor.isEditable) return;
   let value: unknown = raw;
-  if (type === "number") value = raw === null || raw === undefined || raw === "" ? null : Number(raw);
+  if (type === "number") value = raw === null || raw === undefined || raw === "" ? undefined : Number(raw);
   if (type === "json") {
     try {
-      value = String(raw).trim() ? JSON.parse(String(raw)) : null;
+      value = String(raw).trim() ? JSON.parse(String(raw)) : undefined;
     }
     catch {
       return;
     }
   }
-  props.updateAttributes({ props: consoleComponentWithProp(props.node.attrs.props ?? {}, name, value) });
+  props.updateAttributes({ props: writeComponentProp(props.node.attrs.props ?? {}, name, value) ?? null });
 }
 </script>
 
@@ -142,6 +156,11 @@ function update(name: string, type: string, raw: unknown): void {
         </template>
       </ConsolePopover>
       <span v-if="definition.description" class="ms-auto hidden truncate sm:inline">{{ definition.description }}</span>
+      <ConsoleMenu v-if="editable" :items="actions" :modal="false" :content="{ align: 'end' }" @update:open="toggleActions">
+        <Button class="ms-auto shrink-0 max-sm:size-11" :aria-label="`${definition.label} actions`" data-variant="ghost" data-size="xs" data-square>
+          <Icon name="i-lucide-ellipsis" data-slot="leadingIcon" />
+        </Button>
+      </ConsoleMenu>
     </div>
     <NodeViewContent class="px-4 py-1" />
   </NodeViewWrapper>
