@@ -45,7 +45,8 @@ function refusal(): APIError {
  * Gates user creation by the stored sign-up mode. An invitation is a pending, unexpired `organization()` invitation
  * for the email that the provider verified. An email that is not verified, such as one from an email and password
  * sign-up, matches nothing, the same as in `VITEHUB_MEMBERS`. A `VITEHUB_ADMINS` account entry is known only once
- * the account exists, so that sign-up waits for its account, and Auth deletes the user when the account is not listed.
+ * the account exists, so that sign-up waits for its account, and Auth deletes the user when the account is not listed
+ * or when a session comes first, as in a magic link sign-up, which creates no account.
  */
 export function createSignUpModePlugin(admins: readonly AdminEntry[], plugins: readonly BetterAuthPlugin[]): BetterAuthPlugin & { options: { hasInvitations: boolean } } {
   const hasAnonymous = plugins.some(plugin => plugin.id === "anonymous")
@@ -61,6 +62,16 @@ export function createSignUpModePlugin(admins: readonly AdminEntry[], plugins: r
       where: [{ field: "email", value: email }, { field: "status", value: "pending" }],
     })
     return rows.some(row => new Date(row.expiresAt).getTime() > Date.now())
+  }
+
+  /** Admits or removes a user that waits for a `VITEHUB_ADMINS` account in this endpoint. */
+  const settle = async (context: AuthContext, userId: string, endpoint: object | null | undefined, listed: boolean): Promise<void> => {
+    const emails = endpoint ? waiting.get(endpoint) : undefined
+    if (!emails?.size) return
+    const user = await context.internalAdapter.findUserById(userId)
+    if (!user || !emails.delete(user.email.toLowerCase()) || listed) return
+    await context.internalAdapter.deleteUser(user.id)
+    throw refusal()
   }
 
   return {
@@ -87,14 +98,15 @@ export function createSignUpModePlugin(admins: readonly AdminEntry[], plugins: r
           account: {
             create: {
               before: async (account, endpoint) => {
-                const emails = endpoint ? waiting.get(endpoint) : undefined
-                if (!endpoint || !emails?.size) return
-                const user = await context.internalAdapter.findUserById(account.userId)
-                const email = user?.email.toLowerCase()
-                if (!user || !email || !emails.delete(email)) return
-                if (adminAccounts.some(entry => "providerId" in entry && entry.providerId === account.providerId && entry.accountId === account.accountId)) return
-                await context.internalAdapter.deleteUser(user.id)
-                throw refusal()
+                const listed = adminAccounts.some(entry => "providerId" in entry && entry.providerId === account.providerId && entry.accountId === account.accountId)
+                await settle(context, account.userId, endpoint, listed)
+              },
+            },
+          },
+          session: {
+            create: {
+              before: async (session, endpoint) => {
+                await settle(context, session.userId, endpoint, false)
               },
             },
           },

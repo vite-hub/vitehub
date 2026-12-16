@@ -1,5 +1,5 @@
 import { createAuthEndpoint } from "better-auth/api"
-import { admin, anonymous, organization } from "better-auth/plugins"
+import { admin, anonymous, magicLink, organization } from "better-auth/plugins"
 import type { BetterAuthPlugin } from "better-auth"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -150,6 +150,25 @@ describe("sign-up mode", () => {
     await seed(auth)
     expect((await verifiedSignUpOf(auth, "boss@example.com")).status).toBe(200)
     expect(await exists(auth, "boss@example.com")).toBe(true)
+  })
+
+  it("refuses a sign-up without an account when VITEHUB_ADMINS lists accounts", async () => {
+    vi.stubEnv("VITEHUB_ADMINS", "github:1")
+    const tokens: string[] = []
+    const auth = createAuthForRequest(defineAuth({
+      emailAndPassword: { enabled: true },
+      plugins: [admin(), organization(), magicLink({ sendMagicLink: ({ token }) => void tokens.push(token) })],
+    }), new Request(origin))
+    await signUp(auth, "owner@example.com")
+    await auth.handler(new Request(`${origin}/api/auth/sign-in/magic-link`, {
+      body: JSON.stringify({ email: "stranger@example.com" }),
+      headers: { "content-type": "application/json", origin },
+      method: "POST",
+    }))
+    const response = await auth.handler(new Request(`${origin}/api/auth/magic-link/verify?token=${tokens[0]}&callbackURL=/`, { headers: { origin } }))
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({ code: "AUTH_SIGN_UP_INVITATION_REQUIRED" })
+    expect(await exists(auth, "stranger@example.com")).toBe(false)
   })
 
   it("lets only an app admin change the mode in the Console", async () => {
