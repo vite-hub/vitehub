@@ -104,6 +104,15 @@ describe("account Console with stored reads", () => {
     expect(announcing.mcp).toEqual([{ origin: "https://app.example.com" }])
   })
 
+  it("keeps MCP in the sections that the Console loads when the project answer has no navigation", async () => {
+    const app = server()
+    app.answers.navigation = false
+    app.answers.mcpServer = true
+    const page = await firstVisit(app)
+    await vi.waitFor(() => expect(app.mcp).toHaveLength(1))
+    await vi.waitFor(async () => expect((await page.sections.loadConsoleNavigation("/_vitehub/api/sections"))?.sections).toEqual(["kv", "mcp", "logs"]))
+  })
+
   it("shows a switcher check that finishes after the stored account refreshes", async () => {
     const app = server()
     await firstVisit(app)

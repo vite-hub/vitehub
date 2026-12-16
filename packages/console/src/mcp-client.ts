@@ -518,7 +518,7 @@ async function discoverAppServers(scope: ConsoleMcpScope): Promise<ConsoleMcpCan
 }
 
 async function discoverOriginServer(scope: ConsoleMcpScope, origin: string): Promise<ConsoleMcpCandidate[]> {
-  const app = (await scope.apps()).slice(0, maximumApps).find(candidate => new URL(candidate.url).origin === origin)
+  const app = (await scope.apps()).find(candidate => new URL(candidate.url).origin === origin)
   const resource = app && await discoverAppResource(origin, scope)
   return app && resource ? [candidateOf(app, resource)] : []
 }

@@ -67,7 +67,7 @@ async function submit(): Promise<void> {
       ...(usesSession.value ? {} : method.value === "token" ? { token: token.value.trim() } : another.value ? { prompt: "login" } : {}),
     });
     if (result.authorizationUrl) {
-      if (props.returnToProject) rememberConsoleMcpReturn(result.authorizationUrl);
+      if (props.returnToProject && props.servers.some(candidate => candidate.url === result.connection.url)) rememberConsoleMcpReturn(result.authorizationUrl);
       window.location.assign(result.authorizationUrl);
       return;
     }

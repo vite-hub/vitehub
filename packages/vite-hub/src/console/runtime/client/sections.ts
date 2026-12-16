@@ -91,7 +91,7 @@ export async function loadConsoleNavigation(base: string): Promise<ConsoleNaviga
     request = requestConsole(base)
       .then((value) => {
         navigationErrors.delete(base)
-        const navigation = parseConsoleNavigation(value)
+        const navigation = withMcpSection(parseConsoleNavigation(value))
         navigationValues.set(base, navigation)
         for (const subscriber of navigationSubscribers.get(base) || []) subscriber(navigation)
         return navigation
