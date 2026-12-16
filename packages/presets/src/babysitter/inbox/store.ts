@@ -1047,7 +1047,7 @@ export class PullRequestInbox {
         if (marks) marks.persist = performance.now()
         const result: GitHubInboxDeliveryResult = { accepted: true, queued, updated }
         if (reason) Object.assign(result, { ignored: true, reason })
-        await tx.execute(`INSERT INTO ${t.deliveries} (scope, id, event, received, payload, result) VALUES (?,?,?,?,?,?)`, [this.scope, id, event, this.clock(), JSON.stringify(payload), JSON.stringify(result)])
+        await tx.execute(`INSERT INTO ${t.deliveries} (scope, id, event, received, payload, result) VALUES (?,?,?,?,?,?)`, [this.scope, id, event, this.clock(), reason ? null : JSON.stringify(payload), JSON.stringify(result)])
         return result
       }
       if (!this.repositories.includes(repository)) return await finish('repository not configured')
