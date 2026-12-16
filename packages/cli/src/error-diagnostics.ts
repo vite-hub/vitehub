@@ -249,6 +249,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "Wrangler can create a Container app during a Worker version upload even when binding provisioning is disabled. Nothing was deployed.",
       fix: "Use a preview build without Containers, or deploy to a dedicated non-production Worker without --preview.",
     },
+    SETUP_DEPLOY_PREVIEW_OIDC_BINDINGS: {
+      why: ({ bindings }: { bindings: string }) => `A Worker version with \`federated_credentials\` or \`oidc_tokens\` bindings gets no URL, and the \`previews\` block of the Wrangler config does not declare ${bindings}. Nothing was deployed.`,
+      fix: "Declare each of these bindings by name under `previews` in your Wrangler config and rebuild. Then deploy runs `wrangler preview`. Or deploy to production without --preview.",
+    },
     SETUP_DEPLOY_PREVIEW_RESOURCES: {
       why: ({ targets }: { flags: string, targets: string }) => `The preview could write to production resources. ${targets} Nothing was deployed.`,
       fix: ({ flags }: { flags: string, targets: string }) => `Configure separate targets and rebuild. To accept these writes, add ${flags}.`,
