@@ -1,3 +1,4 @@
+import { openSignUps } from "./open-sign-ups.ts"
 import { getMigrations } from "better-auth/db/migration";
 import { admin, bearer } from "better-auth/plugins";
 import { afterEach, describe, expect, it } from "vitest";
@@ -64,6 +65,7 @@ async function impersonating(setup: Setup = {}) {
   });
   await (await getMigrations(createBetterAuthOptions(definition))).runMigrations();
   const auth = getAuthForDefinition(definition);
+  await openSignUps(auth);
   const request = (path: string, init: { method?: string; cookie?: string; authorization?: string; body?: object } = {}) =>
     auth.handler(
       new Request(`${origin}/api/auth/${path}`, {

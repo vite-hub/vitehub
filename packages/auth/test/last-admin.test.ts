@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import { defineAuth } from "../src/index.ts"
 import { createAuthForRequest, resetAuth } from "../src/internal/server.ts"
+import { openSignUps } from "./open-sign-ups.ts"
 
 const origin = "https://app.example.com"
 
@@ -12,6 +13,7 @@ type Auth = ReturnType<typeof createAuthForRequest>
 
 async function setup(options: { adminUserIds?: string[] } = {}) {
   const auth = createAuthForRequest(defineAuth({ emailAndPassword: { enabled: true }, plugins: [admin({ adminUserIds: options.adminUserIds })] }), new Request(origin))
+  await openSignUps(auth)
   const context = await auth.$context
   const create = async (email: string, role: string) => {
     const response = await auth.api.signUpEmail({ body: { email, name: email, password: "correct-horse-battery" } })

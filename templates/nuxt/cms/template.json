@@ -3,5 +3,5 @@
   "description": "A journal with editable posts, pages, and a local Console.",
   "homeTitle": "Field Notes",
   "adminPath": "/admin",
-  "primitives": ["content", "cms", "database", "blob", "workspace"]
+  "primitives": ["content", "cms", "comments", "database", "blob", "workspace"]
 }

@@ -122,9 +122,13 @@ Set `adminClaim: false` on another Auth Definition to make it ignore the host's 
 
 With a claim code set, Auth sets `verification.storeInDatabase: true`, including when sessions use `secondaryStorage`. Claim markers use only the database, so a secondary-storage outage cannot block reservation recovery. A failed role grant releases the reservation so the code can be tried again.
 
+## Sign-up mode
+
+An admin chooses who may sign up in the Auth Console, under Users. **Invitation only** is the default: a new person needs a pending team invitation (Better Auth `organization()`) for the email that the provider verified. **Anyone** lets in every person that `VITEHUB_MEMBERS` allows. Auth stores the mode in its database. It checks only new users, and the first user of an empty database, anonymous users, and `VITEHUB_ADMINS` always get in. An app without `organization()` has no invitations, so it needs Anyone. Auth gates sign-ups only with a database and `admin()`, because only an admin can change the mode. On upgrade, new sign-ups are refused until an admin picks Anyone.
+
 ## Members
 
-`VITEHUB_MEMBERS` lets only some people sign up and sign in. It is a comma-separated list of entries: `<provider>:<account id>` (such as `github:22072217`), an email, `@<domain>`, or `github-org:<organization>`. Email and domain entries match only an email that the provider verified. An organization entry adds the `read:org` scope to the GitHub provider and checks the membership with `checkGitHubOrgMember()`. The accounts and verified emails in `VITEHUB_ADMINS` and users with the admin role always get in.
+`VITEHUB_MEMBERS` lets only some people sign up and sign in, in both sign-up modes. It is a comma-separated list of entries: `<provider>:<account id>` (such as `github:22072217`), an email, `@<domain>`, or `github-org:<organization>`. Email and domain entries match only an email that the provider verified. An organization entry adds the `read:org` scope to the GitHub provider and checks the membership with `checkGitHubOrgMember()`. The accounts and verified emails in `VITEHUB_ADMINS` and users with the admin role always get in.
 
 Auth refuses to create a user that no entry lets in, and refuses each new session. A refusal answers `403` with `AUTH_NOT_MEMBER`, or an OAuth redirect with `?error=AUTH_NOT_MEMBER`. The list runs in the same plugin as `access.policy`, so a removed person loses a running session within five minutes and their MCP access tokens stop working. It needs stored sessions (`AUTH_MEMBERS_SESSION_STORE_REQUIRED`). An invalid entry fails with `AUTH_MEMBERS_ENTRY_INVALID`. The Auth Console lists the entries in its access notes, with the number of emails in place of the emails.
 

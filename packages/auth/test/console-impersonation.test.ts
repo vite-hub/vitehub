@@ -1,3 +1,4 @@
+import { openSignUps } from "./open-sign-ups.ts"
 import { oauthProvider } from "@better-auth/oauth-provider";
 import type { Result } from "@vite-hub/runtime";
 import { getMigrations } from "better-auth/db/migration";
@@ -80,6 +81,7 @@ async function app(options: { impersonationSessionDuration?: number } = {}) {
   });
   await (await getMigrations(createBetterAuthOptions(definition))).runMigrations();
   const auth = getAuthForDefinition(definition);
+  await openSignUps(auth);
   const request = (path: string, body: object, cookie = "") =>
     auth.handler(
       new Request(`${origin}/api/auth/${path}`, {

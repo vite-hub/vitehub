@@ -26,6 +26,9 @@ export const authConsoleActionOperations = {
   unban: "auth.unban",
 } as const
 
+/** The operation that chooses who may sign up. */
+export const authConsoleSignUpOperation = "auth.set-sign-up-mode"
+
 /** The operations that check a start or a stop of impersonation before the Console signs its token. */
 export const authConsoleImpersonationOperations = {
   start: "auth.impersonate",
