@@ -136,7 +136,7 @@ onBeforeUnmount(() => request?.abort());
         v-else-if="project && !overview?.servers.length"
         section="mcp"
         :docs="`${consoleDocsBase}/console/mcp-client`"
-        icon="i-lucide-plug"
+        icon="ismcpok:logo"
         title="This app announces no MCP server"
         description="The Console finds the MCP server of an app in the OAuth metadata that the app serves at /.well-known/oauth-protected-resource. Connect to another server from the MCP client page."
       />
@@ -144,7 +144,7 @@ onBeforeUnmount(() => request?.abort());
         v-else
         :section="project ? 'mcp' : 'mcp-client'"
         :docs="`${consoleDocsBase}/console/mcp-client`"
-        icon="i-lucide-plug"
+        icon="ismcpok:logo"
         :title="project ? 'Connect to the MCP server of this app' : 'Connect to an MCP server'"
         description="The Console connects from the server as you, with OAuth or a token, and keeps every token on the server. Your connections work in every app. Connect again as other accounts to compare what each one sees."
         :actions="[{ label: 'Connect', icon: 'i-lucide-plus', onClick: () => connect(project ? { server: overview!.servers[0]!.url } : undefined) }]"

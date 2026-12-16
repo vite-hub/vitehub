@@ -1,5 +1,6 @@
-import { addCollection, setCustomIconsLoader } from "@iconify/vue";
+import { addCollection, addIcon, setCustomIconsLoader } from "@iconify/vue";
 import { icons } from "@vite-hub/icons";
+import mcpLogo from "is-mcp-ok/logo.svg";
 import lucideIcons from "virtual:vitehub-console-icons";
 
 let routeIconsPromise: Promise<typeof lucideIcons> | undefined;
@@ -26,4 +27,5 @@ export function deferLucideIcons(): void {
 export function addConsoleIcons(): void {
   addCollection(icons);
   addCollection(lucideIcons);
+  addIcon("ismcpok:logo", { body: `<image href="${mcpLogo}" width="16" height="16"/>` });
 }
