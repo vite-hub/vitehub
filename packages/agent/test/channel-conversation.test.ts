@@ -23,10 +23,10 @@ import { createCloudflareAgentState } from "../src/state/providers/cloudflare.ts
 import { createLibsqlAgentState } from "../src/state/sqlite.ts"
 import { createFakeCloudflareStateNamespace } from "./support/cloudflare-state-namespace.ts"
 
-import { parseOperationInput } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 
 import type { AgentCapabilityDefinition, AgentChatOptions } from "../src/types.ts"
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationApp } from "@vite-hub/internal/operations"
 import type { Adapter, ChatInstance, StateAdapter, WebhookOptions } from "chat"
 
 vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }))
@@ -272,10 +272,9 @@ async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
   }
 }
 
-const adminContext = (overrides: Partial<OperationContext> = {}): OperationContext => ({
+const adminContext = (overrides: Partial<OperationApp> = {}): OperationApp => ({
   access: { mode: "open", sections: "all" },
   request: new Request("http://vitehub.local/_vitehub/rpc"),
-  surface: "console",
   user: null,
   ...overrides,
 })
@@ -292,17 +291,19 @@ type Operations = typeof operations
 type OperationInput<Name extends keyof Operations> = Parameters<Operations[Name]["run"]>[0]
 type OperationRequest<Name extends keyof Operations> = Omit<OperationInput<Name>, "format" | "media"> & Partial<Pick<OperationInput<Name>, Extract<keyof OperationInput<Name>, "format" | "media">>>
 
-function operation<Name extends keyof Operations>(name: Name, overrides: Partial<OperationContext> = {}) {
-  const found = operations[name]
+const registry = createOperationRegistry([{ operations: agentChannelOperations }])
+
+function operation<Name extends keyof Operations>(name: Name, overrides: Partial<OperationApp> = {}, caller: "http" | "agent" = "http") {
   return async (input: OperationRequest<Name>): Promise<Awaited<ReturnType<Operations[Name]["run"]>>> => {
-    const parsed = await parseOperationInput(found, input)
-    return await found.run(parsed as never, adminContext(overrides)) as Awaited<ReturnType<Operations[Name]["run"]>>
+    const result = operationResultOf(await registry.call(name, input, { app: adminContext(overrides), caller }))
+    if (!result.ok) throw Object.assign(new Error(result.message), result)
+    return result.value as Awaited<ReturnType<Operations[Name]["run"]>>
   }
 }
 
 const parseArchive = (text: string) => JSON.parse(text) as ReturnType<typeof channelConversationArchive>
 
-const conversation = (thread = "telegram:456", overrides: Partial<OperationContext> = {}) => operation("channels.conversation", overrides)({ agent: "support", channel: "telegram", thread })
+const conversation = (thread = "telegram:456", overrides: Partial<OperationApp> = {}, caller: "http" | "agent" = "http") => operation("channels.conversation", overrides, caller)({ agent: "support", channel: "telegram", thread })
 const lines = (messages: ReadonlyArray<{ role: string, text: string }>) => messages.map(message => `${message.role}: ${message.text}`)
 
 describe("Channel conversation operations", () => {
@@ -329,7 +330,7 @@ describe("Channel conversation operations", () => {
     const [delivery] = (await operation("channels.deliveries")({ agent: "support", channel: "telegram" })).deliveries
     expect(delivery).toMatchObject({ invocationId: expect.stringMatching(/^sha256_/), sourceId: "2", status: "completed" })
     expect(await answered.invocationStore.get(delivery!.invocationId!)).toMatchObject({ status: "completed" })
-    await expect(operation("channels.deliveries", { conversations: "participant", surface: "agent" })({ agent: "support", channel: "telegram" }))
+    await expect(operation("channels.deliveries", { conversations: "participant" }, "agent")({ agent: "support", channel: "telegram" }))
       .rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN" })
   })
 
@@ -697,12 +698,12 @@ describe("conversation privacy", () => {
     await chat.say(1, "invoker message", { chat: group, from: { id: 456, username: "first" } }, group.id)
     await chat.state.appendToList("chat:support:transcripts:user:telegram:789", { id: "skipped", platformMessageId: "skipped", role: "user", text: "skipped message", threadId: "telegram:-100", timestamp: Date.now(), userKey: "telegram:789" })
     await chat.state.appendToList("chat:support:telegram:transcripts:thread:telegram:-100", "telegram:789")
-    const participant = { actor: { id: "telegram:789" }, conversations: "participant", surface: "agent", user: null } as const
-    await expect(conversation("telegram:-100", participant)).resolves.toMatchObject({ messageCount: 3 })
-    const own = await operation("channels.threads", participant)({ agent: "support", channel: "telegram" })
+    const participant = { actor: { id: "telegram:789" }, conversations: "participant", user: null } as const
+    await expect(conversation("telegram:-100", participant, "agent")).resolves.toMatchObject({ messageCount: 3 })
+    const own = await operation("channels.threads", participant, "agent")({ agent: "support", channel: "telegram" })
     expect(own.threads.map(thread => thread.thread)).toEqual(["telegram:-100"])
     await chat.adapter.deleteHistory("telegram:789")
-    expect((await operation("channels.threads", participant)({ agent: "support", channel: "telegram" })).threads).toEqual([])
+    expect((await operation("channels.threads", participant, "agent")({ agent: "support", channel: "telegram" })).threads).toEqual([])
   })
 
   it("retains parallel replies with the participant that triggered them", async () => {
@@ -804,30 +805,30 @@ describe("conversation privacy", () => {
     const chat = await fixture()
     await chat.say(1, "hello")
     const actor = { id: "telegram:456", kind: "chat" }
-    const agentSurface = (overrides: Partial<OperationContext> = {}): Partial<OperationContext> => ({ actor, surface: "agent", user: null, ...overrides })
-    await expect(conversation("telegram:456", agentSurface())).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", status: 403 })
-    await expect(operation("channels.threads", agentSurface())({ agent: "support", channel: "telegram" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN" })
-    await expect(operation("conversations.export", agentSurface())({ agent: "support", channel: "telegram", thread: "telegram:456" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN" })
-    await expect(conversation("telegram:456", agentSurface({ conversations: "participant" }))).resolves.toMatchObject({ messageCount: 2 })
-    await expect(conversation("telegram:456", agentSurface({ actor: { id: "agent-1", meta: { authUserId: "456" } }, conversations: "participant" }))).resolves.toMatchObject({ messageCount: 2 })
+    const agentSurface = (overrides: Partial<OperationApp> = {}): Partial<OperationApp> => ({ actor, user: null, ...overrides })
+    await expect(conversation("telegram:456", agentSurface(), "agent")).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", status: 403 })
+    await expect(operation("channels.threads", agentSurface(), "agent")({ agent: "support", channel: "telegram" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN" })
+    await expect(operation("conversations.export", agentSurface(), "agent")({ agent: "support", channel: "telegram", thread: "telegram:456" })).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN" })
+    await expect(conversation("telegram:456", agentSurface({ conversations: "participant" }), "agent")).resolves.toMatchObject({ messageCount: 2 })
+    await expect(conversation("telegram:456", agentSurface({ actor: { id: "agent-1", meta: { authUserId: "456" } }, conversations: "participant" }), "agent")).resolves.toMatchObject({ messageCount: 2 })
     await chat.say(3, "other", {}, 789)
-    await expect(conversation("telegram:789", agentSurface({ conversations: "participant" }))).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", message: expect.stringContaining("not a participant") })
-    await expect(conversation("telegram:456", { conversations: "participant", surface: "agent", user: null })).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", message: expect.stringContaining("no identity") })
-    const own = await operation("channels.threads", agentSurface({ conversations: "participant" }))({ agent: "support", channel: "telegram" })
+    await expect(conversation("telegram:789", agentSurface({ conversations: "participant" }), "agent")).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", message: expect.stringContaining("not a participant") })
+    await expect(conversation("telegram:456", { conversations: "participant", user: null }, "agent")).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", message: expect.stringContaining("no identity") })
+    const own = await operation("channels.threads", agentSurface({ conversations: "participant" }), "agent")({ agent: "support", channel: "telegram" })
     expect(own.threads.map(thread => thread.thread)).toEqual(["telegram:456"])
-    const everything = await operation("channels.threads", agentSurface({ conversations: "all" }))({ agent: "support", channel: "telegram" })
+    const everything = await operation("channels.threads", agentSurface({ conversations: "all" }), "agent")({ agent: "support", channel: "telegram" })
     expect(everything.threads).toHaveLength(2)
-    await expect(conversation("telegram:789", agentSurface({ conversations: "all" }))).resolves.toMatchObject({ messageCount: 2 })
+    await expect(conversation("telegram:789", agentSurface({ conversations: "all" }), "agent")).resolves.toMatchObject({ messageCount: 2 })
   })
 
   it("preserves custom transcript identity namespaces in participant authorization", async () => {
     const chat = await fixture({ cache: false, identity: () => "account:verified", window: 2 })
     await chat.say(1, "private question")
     await chat.say(3, "another private question")
-    const participant = { conversations: "participant", surface: "agent", user: null } as const
-    await expect(conversation("telegram:456", { ...participant, actor: { id: "verified" } })).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", status: 403 })
-    await expect(conversation("telegram:456", { ...participant, user: { id: "verified" } })).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", status: 403 })
-    await expect(conversation("telegram:456", { ...participant, actor: { id: "account:verified" } })).resolves.toMatchObject({ messageCount: 4 })
+    const participant = { conversations: "participant", user: null } as const
+    await expect(conversation("telegram:456", { ...participant, actor: { id: "verified" } }, "agent")).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", status: 403 })
+    await expect(conversation("telegram:456", { ...participant, user: { id: "verified" } }, "agent")).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", status: 403 })
+    await expect(conversation("telegram:456", { ...participant, actor: { id: "account:verified" } }, "agent")).resolves.toMatchObject({ messageCount: 4 })
   })
 
   it.each(["deleted", "expired"] as const)("denies indexed participants whose transcripts were %s", async (removed) => {
@@ -837,9 +838,9 @@ describe("conversation privacy", () => {
     if (removed === "deleted") expect((await chat.adapter.deleteHistory("telegram:456")).deleted).toBeGreaterThan(0)
     await chat.say(3, "current participant", { chat: group, from: { id: 789, username: "second" } }, group.id)
     await chat.history("telegram:-100")
-    const participant = { conversations: "participant", surface: "agent", user: null } as const
-    await expect(conversation("telegram:-100", { ...participant, actor: { id: "telegram:456" } })).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", status: 403 })
-    await expect(conversation("telegram:-100", { ...participant, actor: { id: "telegram:789" } })).resolves.toMatchObject({ messageCount: 2 })
+    const participant = { conversations: "participant", user: null } as const
+    await expect(conversation("telegram:-100", { ...participant, actor: { id: "telegram:456" } }, "agent")).rejects.toMatchObject({ code: "AGENT_CHANNELS_FORBIDDEN", status: 403 })
+    await expect(conversation("telegram:-100", { ...participant, actor: { id: "telegram:789" } }, "agent")).resolves.toMatchObject({ messageCount: 2 })
   })
 
   it.each(["libsql", "cloudflare"] as const)("recovers all group participants from %s after provider history and the thread cache expire", async (state) => {
@@ -873,15 +874,15 @@ describe("conversation privacy", () => {
     const chat = await fixture({ cache: false, journalFails: true, window: 0 })
     await chat.say(1, "hello")
     await chat.history("telegram:456")
-    const participant = { conversations: "participant", surface: "agent", user: null } as const
-    await expect(conversation("telegram:456", { ...participant, actor: { id: "telegram:456" } })).resolves.toMatchObject({ messageCount: 2 })
-    await expect(conversation("telegram:456", { ...participant, actor: { id: "agent", meta: { authUserId: "456" } } })).resolves.toMatchObject({ messageCount: 2 })
+    const participant = { conversations: "participant", user: null } as const
+    await expect(conversation("telegram:456", { ...participant, actor: { id: "telegram:456" } }, "agent")).resolves.toMatchObject({ messageCount: 2 })
+    await expect(conversation("telegram:456", { ...participant, actor: { id: "agent", meta: { authUserId: "456" } } }, "agent")).resolves.toMatchObject({ messageCount: 2 })
   })
 
   it("never gives an Agent the media of an export", async () => {
     const chat = await fixture()
     await chat.say(1, "photo", { photo: [{ file_id: "photo-1", file_name: "meal.jpg", file_size: 3 }] })
-    const asAgent = operation("conversations.export", { actor: { id: "telegram:456" }, conversations: "participant", surface: "agent", user: null })
+    const asAgent = operation("conversations.export", { actor: { id: "telegram:456" }, conversations: "participant", user: null }, "agent")
     const exported = await asAgent({ agent: "support", channel: "telegram", format: "json", media: true, thread: "telegram:456" })
     expect(exported.media).toEqual([])
     expect(parseArchive(exported.text).messages[0].attachments[0]).toMatchObject({ name: "meal.jpg", unavailable: true })

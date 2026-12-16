@@ -14,7 +14,7 @@ import { runConversationsExportCli } from "../src/internal/conversations-cli.ts"
 
 import { agentChannelOperations } from "../src/operations.ts"
 
-import type { OperationContext } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 
 const directories: string[] = []
 afterEach(async () => {
@@ -39,12 +39,11 @@ it("prints the fix of a bad conversations export command", async () => {
 })
 
 it("answers a Channel operation failure with its code, status, and fix", async () => {
-  const context: OperationContext = { env: {}, surface: "console" } as OperationContext
-  const list = agentChannelOperations[0]
-  await expect(list.run({}, context)).rejects.toMatchObject({ code: "AGENT_CHANNELS_HOST_UNAVAILABLE", fix: expect.stringContaining("VITEHUB_AGENT_STATE_URL"), status: 503 })
+  const registry = createOperationRegistry([{ operations: agentChannelOperations }])
+  const call = async (name: string, input: object) => operationResultOf(await registry.call(name, input, { app: { access: { mode: "open", sections: "all" }, env: {}, user: null }, caller: "http" }))
+  await expect(call("channels.list", {})).resolves.toMatchObject({ code: "AGENT_CHANNELS_HOST_UNAVAILABLE", fix: expect.stringContaining("VITEHUB_AGENT_STATE_URL"), status: 503 })
   installChannelsConsoleHost({ agents: {}, handlers: {}, options: () => ({}) })
-  const threads = agentChannelOperations[1]
-  await expect(threads.run({ agent: "ghost", channel: "telegram" }, context)).rejects.toMatchObject({ code: "AGENT_CHANNELS_NOT_FOUND", fix: expect.stringContaining("vitehub channels list"), status: 404 })
+  await expect(call("channels.threads", { agent: "ghost", channel: "telegram" })).resolves.toMatchObject({ code: "AGENT_CHANNELS_NOT_FOUND", fix: expect.stringContaining("vitehub channels list"), status: 404 })
 })
 
 it("keeps the status and message of an Agent HTTP error and gives it a fix", async () => {
