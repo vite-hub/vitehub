@@ -2,7 +2,7 @@
 title: WebContainer limits and errors
 description: What a WebContainer cannot run, and the errors that @vite-hub/web-container throws.
 navigation.title: Limits and errors
-navigation.order: 6
+navigation.order: 7
 icon: i-lucide-triangle-alert
 ---
 

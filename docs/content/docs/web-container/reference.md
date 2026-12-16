@@ -2,7 +2,7 @@
 title: WebContainer API reference
 description: Every export of @vite-hub/web-container, with its options and return values.
 navigation.title: API reference
-navigation.order: 5
+navigation.order: 6
 icon: i-lucide-book-open
 ---
 
@@ -118,6 +118,19 @@ Compresses a snapshot with gzip and splits it into parts of at most `partBytes` 
 | `connectEnv(connect, credentials)` | Maps credentials keyed by provider name to the `env` variable of each provider. |
 
 `config` takes `vercel` (`true` or `{ clientId }`), `github` (`true` or `{ app }`), `netlify`, `openai`, and `anthropic` (`true`), and `cloudflare` (`{ relay: "reader" }`). The [provider table](/docs/web-container/configure#describe-connectable-accounts) lists each `env` variable.
+
+## `vite-hub/web-container/gateway`
+
+`createWebContainerGateway(options)` returns `{ fetch(request) }`, the server route that gives the container named connections. See [Give an app a backend](/docs/web-container/backend).
+
+| Option | Description |
+| --- | --- |
+| `connections` | Connections keyed by a lowercase name. Each one is `{ type: "http", url, headers? }`. A header value is a string or a function that returns one. |
+| `authorize(request)` | Returns the request's grant, `{ id, origin, connections, expiresAt }`, or `undefined` to refuse it. |
+| `base` | The path where the gateway answers. Default `/`. |
+| `limits` | `{ sockets, messageBytes }`. Defaults `16` and 1 MiB. |
+
+Options that are not valid throw `WEB_CONTAINER_GATEWAY_OPTIONS_INVALID` when the gateway is created.
 
 ## `@vite-hub/web-container/vue`
 

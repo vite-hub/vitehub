@@ -1007,6 +1007,11 @@
       "import": "./dist/web-container/env.js",
       "default": "./dist/web-container/env.js"
     },
+    "./web-container/gateway": {
+      "types": "./dist/web-container/gateway.d.ts",
+      "import": "./dist/web-container/gateway.js",
+      "default": "./dist/web-container/gateway.js"
+    },
     "./web-container/snapshot": {
       "types": "./dist/web-container/snapshot.d.ts",
       "import": "./dist/web-container/snapshot.js",

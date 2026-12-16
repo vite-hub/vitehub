@@ -26,6 +26,7 @@ pnpm add vite-hub @vite-hub/web-container
 | `vite-hub/web-container/snapshot` | Node, at build time | Prebuild `node_modules` locally or in CI so the container skips `npm install`. |
 | `vite-hub/web-container/env` | Any | Detect code running inside a WebContainer. |
 | `vite-hub/web-container/connect` | Any | Describe the accounts a reader can connect and map them to `env`. |
+| `vite-hub/web-container/gateway` | Server | Give the app named HTTP and WebSocket connections through your server. See [Backend](/docs/web-container/backend). |
 
 Every `vite-hub/web-container/*` path re-exports the matching path from `@vite-hub/web-container`. The Vite plugin and Vue composable have only the `@vite-hub/web-container/vite` and `@vite-hub/web-container/vue` paths.
 

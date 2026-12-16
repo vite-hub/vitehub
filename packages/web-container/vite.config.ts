@@ -6,7 +6,7 @@ export default defineConfig({
   pack: {
     ...packDefaults,
     deps: {
-      neverBundle: ["vite", "vue", "@webcontainer/api", "@msgpack/msgpack"],
+      neverBundle: ["vite", "vue", "@webcontainer/api", "@msgpack/msgpack", "crossws"],
       alwaysBundle: [/^@vite-hub\/internal/],
       onlyBundle: false,
     },
@@ -14,6 +14,7 @@ export default defineConfig({
       "src/index.ts",
       "src/connect.ts",
       "src/env.ts",
+      "src/gateway.ts",
       "src/snapshot.ts",
       "src/vite.ts",
       "src/vue.ts",
