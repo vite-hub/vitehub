@@ -11,7 +11,6 @@ export interface BaseFreshnessReader {
   page(path: string, signal: AbortSignal): Promise<unknown>;
 }
 
-const compareFileLimit = 300;
 const pushMarginMs = 2 * 60_000;
 
 /**
@@ -82,7 +81,7 @@ export async function checksTestedBase(reader: BaseFreshnessReader, snapshot: Sn
  */
 export async function staleBaseOverlap(reader: BaseFreshnessReader, snapshot: Snapshot, live: { head: { sha: string }; base: { ref: string } }, signal: AbortSignal, testedConclusions: ReadonlySet<string> = new Set(["success"])): Promise<string[]> {
   const { repository, number } = snapshot;
-  const fromBase = await reader.page(`repos/${repository}/compare/${encodeURIComponent(live.base.ref)}...${live.head.sha}?per_page=1`, signal);
+  const fromBase = await reader.page(`repos/${repository}/compare/${encodeURIComponent(live.base.ref)}...${live.head.sha}?per_page=1&page=2`, signal);
   if (isRuntimeRecord(fromBase) && fromBase.behind_by === 0) return [];
   const [files, testedBase] = await Promise.all([
     reader.rest(`repos/${repository}/pulls/${number}/files?per_page=100`, signal),
@@ -90,7 +89,7 @@ export async function staleBaseOverlap(reader: BaseFreshnessReader, snapshot: Sn
   ]);
   const changed = new Set(files.flatMap(file => isRuntimeRecord(file) ? [file.filename, file.previous_filename] : []).filter(file => hasRuntimeType(file, "string")));
   if (!testedBase) return [...changed];
-  const compare = await reader.page(`repos/${repository}/compare/${testedBase}...${encodeURIComponent(live.base.ref)}?per_page=100`, signal);
+  const compare = await reader.page(`repos/${repository}/compare/${testedBase}...${encodeURIComponent(live.base.ref)}?per_page=1`, signal);
   if (!isRuntimeRecord(compare) || typeof compare.ahead_by !== "number" || Number(compare.behind_by) > 0) return [...changed];
   if (compare.ahead_by === 0) return [];
   if (!Array.isArray(compare.files) || compare.files.length >= 100) return [...changed];
@@ -112,7 +111,7 @@ export async function baseFixedSinceFailure(reader: BaseFreshnessReader, snapsho
   if (!head || !baseRef) return undefined;
   const testedBase = await checksTestedBase(reader, snapshot, head, baseRef, failed, signal);
   if (!testedBase) return undefined;
-  const compare = await reader.page(`repos/${snapshot.repository}/compare/${testedBase}...${encodeURIComponent(baseRef)}?per_page=${compareFileLimit}`, signal);
+  const compare = await reader.page(`repos/${snapshot.repository}/compare/${testedBase}...${encodeURIComponent(baseRef)}?per_page=1&page=2`, signal);
   if (!isRuntimeRecord(compare) || !hasRuntimeType(compare.ahead_by, "number") || !compare.ahead_by) return undefined;
   const failedSet = new Set([...failed].map(value => value.toLowerCase()));
   const failing = new Set([
