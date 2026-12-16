@@ -442,7 +442,6 @@ function isLockManager(value: unknown): value is { request: (name: string, callb
   return typeof value === "object" && value !== null && "request" in value && typeof value.request === "function"
 }
 
-/** The StackBlitz runtime. `@webcontainer/api` loads when the container boots, not before. */
 const stackBlitzRuntime: WebContainerRuntime = {
   async boot(options) {
     const { WebContainer } = await import("@webcontainer/api")
