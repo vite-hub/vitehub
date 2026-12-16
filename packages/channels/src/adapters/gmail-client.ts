@@ -857,15 +857,17 @@ export async function listGmailMessageIds(
   return { ids: (page.messages || []).map(message => message.id), ...(page.nextPageToken ? { nextPageToken: page.nextPageToken } : {}) }
 }
 
-/** One page of `messageAdded` history since `startHistoryId`. */
-export async function listGmailHistory(client: GmailClient, options: { pageToken?: string, startHistoryId?: string }): Promise<{ historyId: string, ids: string[], nextPageToken?: string }> {
+/** One page of `messageAdded` history since `startHistoryId`. `inboxIds` are the added messages whose history entry already lists `INBOX`. */
+export async function listGmailHistory(client: GmailClient, options: { pageToken?: string, startHistoryId?: string }): Promise<{ historyId: string, ids: string[], inboxIds: string[], nextPageToken?: string }> {
   const page = await gmailRequest(client, historyListSchema, {
     method: "GET", path: "history",
     query: { historyTypes: ["messageAdded"], pageToken: options.pageToken, startHistoryId: options.startHistoryId },
   })
+  const added = (page.history || []).flatMap(entry => entry.messagesAdded || []).map(({ message }) => message)
   return {
     historyId: page.historyId,
-    ids: (page.history || []).flatMap(entry => (entry.messagesAdded || []).map(({ message }) => message.id)),
+    ids: added.map(message => message.id),
+    inboxIds: added.filter(message => message.labelIds?.includes("INBOX")).map(message => message.id),
     ...(page.nextPageToken ? { nextPageToken: page.nextPageToken } : {}),
   }
 }

@@ -98,3 +98,30 @@ At most once an hour for each name, a push removes its mutation ids older than 7
 - The last write wins for each column, in the order that the server applies them. An action reads and writes in two steps, not in one transaction (D1 has no interactive transactions).
 - `where` filters by equal column values, or lists of values, only.
 - Before dropping a scope column or a column in a unique index, drop the table's Sync triggers. For a scope column, also remove it from `where` and `subsets` and delete its row in `vitehub_sync_columns`. Separately, remove SQLite schema dependencies: drop standalone indexes that reference the column, and rebuild the table if a constraint prevents the drop. See the Sync docs.
+
+## Prepare views and send changes from the browser
+
+Install `@vite-hub/sync` and import these composables from `vite-hub/sync/vue`.
+Nuxt also imports them in apps without a Sync table.
+
+- Call `useAdjacentQueries({ items, current, key, queries })` in the list. Return an array of
+  `{ key, load(signal) }` reads for each item. Use your normal query cache in each loader.
+  Call `step(1)` or `step(-1)` to choose the next item and `settle()` when navigation ends.
+  Call `refresh()` after invalidation. Return zero from `concurrency` to pause the reads.
+- Call `useDelivery({ name, account, send })` once when the app starts. Use a unique name
+  per operation schema. Return the signed-in user ID from `account`. Verify this account
+  and deduplicate by the entry ID at the endpoint. A retry can reach it after a lost response.
+  Return `{ sent: true }` on confirmation, `{ retryAfter: milliseconds }` to delay a retry or
+  `{ failed: reason }` for a refusal. Return `{ paused: true }` if authentication has expired.
+  This waits for the account to reopen. A network exception schedules a retry. Each group
+  sends in order. Resolve a failed entry with `retry(id)` or `dismiss(id)`.
+- Call `useDraft(account, key)` in the editor and bind `text` after `ready`. On submit,
+  take `const draft = await editor.snapshot()`, await `sender.enqueue(group, input, draft)`
+  and call `editor.clear(draft)`. Enqueue resolves after IndexedDB commits, before delivery.
+  Leave the text in the editor if storage fails or another editor changed that revision.
+- Use `createLocalCache({ name, account, maxAge, maxBytes, maxEntries })` for JSON that the
+  user can keep offline. Set the age in milliseconds. Remove revoked entries with `remove(key)`
+  and call `clear()` on sign-out.
+
+Tabs share storage within one browser profile and origin. Delivery resumes when a tab runs.
+Clearing site data removes unsent changes. The browser can also evict this storage.

@@ -332,12 +332,16 @@ describe("account Console", () => {
 
   it("offers the default team invitation once after sign-in and keeps explicit destinations", async () => {
     const { module, state } = await account(async () => Response.json(projectGet))
-    const invited = { ...state.account.value, defaultTeamInvitation: { id: "studio", teamName: "Studio" } }
+    const existing = state.account.value
+    const invited = { ...existing, defaultTeamInvitation: { id: "studio", teamName: "Studio" } }
     const boot = { home: "/", navigate: vi.fn(), pageOrigin: "https://console.example.com", pathname: "/", showPath: vi.fn() }
     vi.stubGlobal("fetch", withAccount(() => undefined, async () => Response.json(projectGet)))
     await module.startConsoleAccount(boot)
     expect(module.consoleSignInReturnPath()).toBe("/?welcome")
 
+    vi.stubGlobal("fetch", withAccount(() => existing, async () => Response.json(projectGet)))
+    expect(await module.startConsoleAccount({ ...boot, search: "?welcome" })).toBe("/home")
+    expect(module.useConsoleProjects().gate.value).toEqual({ kind: "home", page: "home" })
     vi.stubGlobal("fetch", withAccount(() => invited, async () => Response.json(projectGet)))
     const gate = () => module.useConsoleProjects().gate.value
     expect(await module.startConsoleAccount({ ...boot, search: "?welcome" })).toBe("/")
@@ -415,7 +419,7 @@ describe("account Console", () => {
     expect(await module.startConsoleAccount({ ...boot, pathname: back.pathname, search: back.search })).toBe("/agents/bot/invocations/abc")
     session = undefined
     await module.startConsoleAccount({ ...boot, search: `?project=${encodeURIComponent(linked.url)}&path=${encodeURIComponent("//evil.example")}` })
-    expect(module.consoleSignInReturnPath()).toBe("/")
+    expect(module.consoleSignInReturnPath()).toBe("/home")
   })
 
   it("signs the browser in to the app of a /_vitehub link and goes back to the page, through a sign-in", async () => {

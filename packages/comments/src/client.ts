@@ -33,6 +33,9 @@ export type {
   DetachedAnchor,
   ResolvedAnchor,
 } from "./client-anchor.ts"
+export { randomUUID as commentRequestId } from "@vite-hub/internal/browser-environment"
+export { commentDelivery, commentNeedsAttention, indexCommentDeliveries, type CommentDeliveryClock } from "./client-delivery.ts"
+export { retryAfterOf } from "./client-files.ts"
 export { commentsErrorDiagnostics } from "./client-errors.ts"
 export { createIndexedDBOutboxStore, createMemoryOutboxStore, indexCommentsOutbox } from "./client-outbox.ts"
 export type { CommentsClientFiles, CommentsOutbox, CommentsOutboxEntry, CommentsOutboxEnvironment, CommentsOutboxMessage, CommentsOutboxOptions, CommentsOutboxStore } from "./client-outbox.ts"
@@ -40,6 +43,8 @@ export { foldName, rankMentionName } from "./fold-name.ts"
 export { appCommentsBase, commentsApiCan } from "./api-can.ts"
 export type { CommentsPageCan } from "./api-can.ts"
 export { commentsGuestUser, onCommentsGuestSaved, readCommentsGuest, saveCommentsGuest } from "./guest.ts"
+export { compareCommentActivity, matchesCommentQuery } from "./operations-core/list-query.ts"
+export { createCommentSubmission } from "./submission.ts"
 export { replyKey, replyMessageId } from "./reply-id.ts"
 export { commentAttachmentUrl, createCommentsRestRequest, createRestTransport } from "./rest-transport.ts"
 export type { CommentsGuest, CommentsRestAnswer, CommentsRestRequest, RestCommentThread, RestTransport, RestTransportOptions } from "./rest-transport.ts"

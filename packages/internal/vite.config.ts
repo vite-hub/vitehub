@@ -66,6 +66,7 @@ export default defineConfig({
       "src/sitemap.ts",
       "src/source-files.ts",
       "src/standard-schema.ts",
+      "src/strings.ts",
       "src/systemd.ts",
       "src/valibot.ts",
       "src/vite-stage.ts",

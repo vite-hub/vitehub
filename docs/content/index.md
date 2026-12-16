@@ -11,7 +11,7 @@ Add databases, KV, uploads, queues, auth, and AI Agents with one API. Deploy Vit
 
 Give your coding agent this prompt.
 
-> Read https://vitehub.dev, then suggest ViteHub primitives for a new project or a migration plan for my existing app. Ask before editing.
+> Read https://vitehub.dev, suggest primitives for a new project or migration steps for my existing app, and show me the plan before editing code.
 
 Or run one command in your project folder.
 

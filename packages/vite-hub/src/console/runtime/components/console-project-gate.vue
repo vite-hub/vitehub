@@ -14,6 +14,7 @@ import ConsoleMenu from "./console-menu.vue";
 import type { ConsoleMenuItem } from "./console-overlay";
 
 const views = inject(consoleAccountViewsKey, {});
+const ConsoleFirstTeam = defineAsyncComponent(() => import("./console-first-team.vue"));
 const ConsoleAccountLink = defineAsyncComponent(() => import("./console-account-link.vue"));
 const ConsoleAccountUnlink = defineAsyncComponent(() => import("./console-account-unlink.vue"));
 const ConsoleAccountShell = views.shell ?? defineAsyncComponent(() => import("./console-account-shell.vue"));
@@ -68,7 +69,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <ConsoleAccountShell v-if="accountShell" />
+  <ConsoleAccountShell v-if="accountShell && projects.account.value?.teams.length" />
 
   <div v-else-if="gate.kind === 'opening' || gate.kind === 'site' || (gate.kind === 'mcp-callback' && !gate.problem)" class="vitehub-console-boot">
     <div class="vitehub-sidebar">
@@ -92,6 +93,8 @@ onMounted(() => {
       <ConsoleMark class="size-6 text-highlighted!" />
 
       <ConsoleAccountSignIn v-if="gate.kind === 'account'" :invitation="gate.invitation" />
+
+      <ConsoleFirstTeam v-else-if="accountShell" />
 
       <template v-else-if="gate.kind === 'site-refused'">
         <div class="grid gap-1.5" role="alert">

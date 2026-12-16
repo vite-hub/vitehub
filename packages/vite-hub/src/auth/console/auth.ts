@@ -1,9 +1,8 @@
-import { isVerifiedConsoleOwner } from "@vite-hub/internal/console-signature";
 import type { AuthConsole, AuthConsoleErrorCode, AuthConsoleHostOptions, AuthConsoleMutation } from "@vite-hub/auth/console-runtime";
 import type { OperationContext } from "@vite-hub/internal/operations";
 import type { Result, ResultError } from "@vite-hub/runtime";
 import { getAuthConsoleForRequest } from "@vite-hub/auth/server";
-import { consoleAccessWrites, consoleImpersonation, consolePerson, readConsoleAccessUser, type ConsoleAccess } from "../../console/runtime/server/access.ts";
+import { consoleImpersonation, consolePerson, readConsoleAccessUser, type ConsoleAccess } from "../../console/runtime/server/access.ts";
 import { consoleRequestError, type ConsoleRequestEvent } from "../../console/runtime/server/request.ts";
 import { getConsoleSections } from "../../console/runtime/server/sections.ts";
 
@@ -34,12 +33,7 @@ async function operationAuthConsole(context: AuthOperationContext): Promise<{ ap
   if (!request) throw consoleRequestError(400, "Auth management needs the request of the call.");
   const host: AuthConsoleHostOptions = { impersonation: consoleImpersonation() };
   const email = consolePerson(access)?.email;
-  if (access.via === "console" && email) {
-    host.actor = { email };
-    if (isVerifiedConsoleOwner(access.team?.role, readConsoleAccessUser(access)?.emailVerified) &&
-        consoleAccessWrites(access, "auth"))
-      host.actor.canAppointFirstAdmin = true;
-  }
+  if (access.via === "console" && email) host.actor = { email };
   const api = getAuthConsoleForRequest(request, isRequestEvent(context.event) ? context.event : undefined, host);
   return { api, request };
 }

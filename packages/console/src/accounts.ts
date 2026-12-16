@@ -143,7 +143,7 @@ export function accountName(context: string | null | undefined): string {
   return name || "ViteHub user"
 }
 
-/** Every account has a personal team, like Executor. The slug is the user id, so it cannot collide. */
+/** Identify personal teams created automatically by earlier versions. */
 export function personalTeam(userId: string): { name: string, slug: string } {
   return { name: "Personal", slug: `${personalTeamSlugPrefix}${userId.toLowerCase()}` }
 }
@@ -153,8 +153,7 @@ function defaultTeamId() {
 }
 
 /** Prefer the configured team for members. Otherwise skip an empty personal team when there is one alternative. */
-export async function sessionTeam(userId: string, context: GenericEndpointContext | null, db: ConsoleDatabase): Promise<string | undefined> {
-  if (!context) return undefined
+export async function sessionTeam(userId: string, db: ConsoleDatabase): Promise<string | undefined> {
   const preferred = defaultTeamId()
   const order = [asc(member.createdAt), asc(organization.id)]
   if (preferred) order.unshift(desc(eq(organization.id, preferred)))
@@ -164,13 +163,7 @@ export async function sessionTeam(userId: string, context: GenericEndpointContex
     .orderBy(...order)
     .limit(3)
   const personal = emptyPersonalTeam(teams)
-  const first = teams.find(team => team.id === preferred || team.id !== personal)
-  if (first) return first.id
-  const adapter = context.context.adapter
-  const now = new Date()
-  const team = await adapter.create<Record<string, unknown>, { id: string }>({ model: "organization", data: { ...personalTeam(userId), createdAt: now } })
-  await adapter.create({ model: "member", data: { organizationId: team.id, userId, role: "owner", createdAt: now } })
-  return team.id
+  return teams.find(team => team.id === preferred || team.id !== personal)?.id
 }
 
 function passkeySignUpClosed(): APIError {

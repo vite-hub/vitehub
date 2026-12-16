@@ -655,9 +655,10 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
   const started = startConsoleProjects({ account, base: "", home: options.home, mode: "account", navigate: options.navigate, pageOrigin: options.pageOrigin, storage })
   if (options.boot === "shell") started.openingView = "shell"
   const welcome = options.pathname === options.home && search === signInSearch
-  if (welcome) address = options.home
   const invitation = welcome ? account?.defaultTeamInvitation?.id : consoleInvitationOf(options.pathname)
-  const page = accountPageOf(options)
+  const showApps = welcome && account && !invitation
+  if (welcome) address = showApps ? appsPath(options.home) : options.home
+  const page = showApps ? "home" : accountPageOf(options)
   consoleInviteRequested.value = Boolean(account && page === "team" && new URLSearchParams(search).get("invite") === "1")
   const returnTo = openPath ? consoleOpenReturnPath(options.home, search)
     : page === "settings" && (options.hash === "#connect-ai" || options.hash === "#vitehub-settings-api-keys") ? `/settings${options.hash}`
@@ -873,7 +874,9 @@ export async function renameAccountProject(id: string, label: string): Promise<v
  * changed, so the next page must not open from the stored one: the stored answers go first.
  */
 export function reloadConsoleAccount(): void {
-  reloadConsolePage(useState().home)
+  const projects = useState()
+  const gate = projects.gate.value
+  reloadConsolePage(gate.kind === "account" && gate.invitation ? appsPath(projects.home) : projects.home)
 }
 
 /** Sign out of the Console, delete the stored answers in every tab, and load the Console again. */
@@ -900,11 +903,15 @@ function stopConsoleReads(): void {
   projectRead = undefined
 }
 
+function appsPath(home: string): string {
+  return `${home.replace(/\/+$/, "")}/home`
+}
+
 /** The page that a completed sign-in opens: the requested Console link or the Console home. */
 export function consoleSignInReturnPath(): string {
   const projects = useState()
   const gate = projects.gate.value
-  return gate.kind === "account" && gate.returnTo ? gate.returnTo : projects.home
+  return gate.kind === "account" && gate.returnTo ? gate.returnTo : appsPath(projects.home)
 }
 
 /** Load the Console after a sign-in on this page, such as with a passkey, at the page that the sign-in opens. */

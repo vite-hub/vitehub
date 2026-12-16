@@ -1,7 +1,7 @@
-import { brotliDecompressSync, gunzipSync } from "node:zlib"
+import zlib, { brotliDecompressSync, gunzipSync } from "node:zlib"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { serveMcp } from "../src/runtime/mcp-server.ts"
+import { matchMcpUriTemplate, serveMcp } from "../src/runtime/mcp-server.ts"
 
 import type { McpServer } from "../src/runtime/mcp-server.ts"
 
@@ -46,6 +46,30 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe("matchMcpUriTemplate", () => {
+  it("reuses the pattern but decodes each URI separately", () => {
+    const template = "docs://café.v1/{org}/{+path}"
+    expect(matchMcpUriTemplate(template, "docs://caf%C3%A9.v1/a%2Fb/file%20one")).toEqual({ org: "a/b", path: "file one" })
+    expect(matchMcpUriTemplate(template, "docs://café.v1//two/three")).toEqual({ org: "", path: "two/three" })
+    expect(matchMcpUriTemplate(template, "docs://caféXv1/a/b")).toBeUndefined()
+    expect(matchMcpUriTemplate(template, "docs://café.v1/a/%ZZ")).toBeUndefined()
+    expect(matchMcpUriTemplate(template, "docs://café.v1/a/")).toEqual({ org: "a", path: "" })
+  })
+
+  it("compiles once until 512 other templates displace the entry", () => {
+    const compile = vi.spyOn(globalThis, "RegExp")
+    const template = "item://{id}"
+    matchMcpUriTemplate(template, "item://one")
+    matchMcpUriTemplate(template, "item://two")
+    expect(compile).toHaveBeenCalledTimes(1)
+    for (let i = 0; i < 512; i++) matchMcpUriTemplate(`item://${i}/{id}`, "item://other")
+    compile.mockClear()
+    const result = matchMcpUriTemplate(template, "item://three")
+    expect(compile).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({ id: "three" })
+  })
+})
+
 describe("serveMcp response compression", () => {
   it("leaves large Worker replies unencoded even when Node zlib is available", async () => {
     vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" })
@@ -60,6 +84,7 @@ describe("serveMcp response compression", () => {
   })
 
   it("compresses JSON replies above 1 KB with brotli when br and gzip are accepted", async () => {
+    const compress = vi.spyOn(zlib, "brotliCompress")
     const plain = await serveMcp(request("tools/call", { name: "read_text" }), server())
     const plainBytes = new Uint8Array(await plain.arrayBuffer())
     expect(plain.headers.get("content-encoding")).toBeNull()
@@ -68,6 +93,7 @@ describe("serveMcp response compression", () => {
 
     const response = await serveMcp(request("tools/call", { name: "read_text" }, "gzip, deflate, br"), server())
     const wireBytes = new Uint8Array(await response.arrayBuffer())
+    expect(compress).toHaveBeenCalledOnce()
     expect(response.headers.get("content-encoding")).toBe("br")
     expect(response.headers.get("vary")).toBe("Accept-Encoding")
     expect(response.headers.get("content-type")).toBe("application/json")
@@ -80,9 +106,11 @@ describe("serveMcp response compression", () => {
   })
 
   it("compresses with gzip when gzip is preferred or br is excluded", async () => {
+    const compress = vi.spyOn(zlib, "gzip")
     for (const header of ["gzip", "x-gzip", "br;q=0, gzip;q=1", "br;q=0.5, gzip;q=0.9"]) {
       const response = await serveMcp(request("tools/call", { name: "read_text" }, header), server())
       const wireBytes = new Uint8Array(await response.arrayBuffer())
+      expect(compress).toHaveBeenCalled()
       expect(response.headers.get("content-encoding"), header).toBe("gzip")
       expect(response.headers.get("vary"), header).toBe("Accept-Encoding")
       expect(JSON.parse(gunzipSync(wireBytes).toString("utf8"))).toEqual({
