@@ -178,6 +178,79 @@ describe("serveSkills", () => {
     })
   })
 
+  it.each([
+    "/.well-known/agent-skills/index.json",
+    "/.well-known/skills/index.json",
+    "/.well-known/agent-skills/release.tar.gz",
+    "/.well-known/agent-skills/release/SKILL.md",
+    "/.well-known/skills/release/references/checklist.md",
+  ])("revalidates %s and changes its tag on publish", async (path) => {
+    let current = release
+    const fetch = (condition?: string) => serveSkills(get(path, { headers: condition ? { "if-none-match": condition } : {} }), () => [current, handoff], { cacheControl: "private" })
+    const response = await fetch()
+    const etag = response!.headers.get("etag")!
+    expect(etag).toBe(`"${sha256(new Uint8Array(await response!.arrayBuffer()))}"`)
+    for (const condition of [etag, `"old", W/${etag}`, "*"]) {
+      const cached = await fetch(condition)
+      expect(cached?.status).toBe(304)
+      expect(cached?.body).toBeNull()
+      for (const header of ["cache-control", "content-security-policy", "x-content-type-options", "etag"]) {
+        expect(cached?.headers.get(header)).toBe(response?.headers.get(header))
+      }
+    }
+
+    current = defineSkill({ "SKILL.md": releaseMd + "Updated", "references/checklist.md": checklist + "Updated" })
+    const updated = await fetch(etag)
+    expect(updated?.status).toBe(200)
+    expect(updated?.headers.get("etag")).not.toBe(etag)
+  })
+
+  it.each(["/.well-known/agent-skills/index.json", "/.well-known/skills/index.json"])("changes the tag of %s when the order changes", async (path) => {
+    let list = [release, handoff]
+    const fetch = (condition?: string) => serveSkills(get(path, { headers: condition ? { "if-none-match": condition } : {} }), () => list)
+    const etag = (await fetch())!.headers.get("etag")!
+    list = [handoff, release]
+    const reordered = await fetch(etag)
+    expect(reordered?.status).toBe(200)
+    expect(reordered?.headers.get("etag")).not.toBe(etag)
+  })
+
+  it("checks catalog digests before loading archives and files", async () => {
+    const archive = "/.well-known/agent-skills/release.tar.gz"
+    const file = "/.well-known/skills/release/SKILL.md"
+    const digest = await skillDigest(release)
+    const catalog = {
+      list: vi.fn(),
+      get: vi.fn(() => release),
+      archive: vi.fn(() => skillArchive(release)),
+      digest: vi.fn(async (name: string, path?: string) => {
+        if (name !== release.name) return
+        if (!path) return digest
+        if (path === "SKILL.md") return sha256(releaseMd)
+      }),
+    }
+    for (const [path, tag, type] of [[archive, digest, "application/gzip"], [file, sha256(releaseMd), "text/markdown; charset=utf-8"]] as const) {
+      const etag = `"${tag}"`
+      const head = await serveSkills(get(path, { method: "HEAD" }), catalog)
+      expect([head?.status, head?.body, head?.headers.get("etag"), head?.headers.get("content-type")]).toEqual([200, null, etag, type])
+      for (const method of ["GET", "HEAD"]) {
+        const cached = await serveSkills(get(path, { method, headers: { "if-none-match": `W/${etag}` } }), catalog)
+        expect([cached?.status, cached?.body, cached?.headers.get("etag")]).toEqual([304, null, etag])
+      }
+    }
+    for (const path of ["/.well-known/agent-skills/hidden.tar.gz", "/.well-known/skills/release/missing.md"]) {
+      expect((await serveSkills(get(path, { headers: { "if-none-match": "*" } }), catalog))?.status).toBe(404)
+    }
+    expect(catalog.get).not.toHaveBeenCalled()
+    expect(catalog.archive).not.toHaveBeenCalled()
+    expect(catalog.list).not.toHaveBeenCalled()
+
+    const download = await serveSkills(get(archive, { headers: { "if-none-match": '"old"' } }), catalog)
+    expect(download?.status).toBe(200)
+    expect(download?.headers.get("etag")).toBe(`"${digest}"`)
+    expect(catalog.archive).toHaveBeenCalledExactlyOnceWith("release")
+  })
+
   it("archives a skill with SKILL.md at the root and the same bytes every time", async () => {
     const entries = await readArchive(await skillArchive(release))
     expect(entries.map(([name, data]) => [name, [...data]])).toEqual([
@@ -317,8 +390,9 @@ describe("serveSkills", () => {
     catalog.archive.mockResolvedValue(undefined)
     expect((await serveSkills(get(path), catalog))?.status).toBe(404)
     expect((await serveSkills(get(archive), catalog))?.status).toBe(404)
-    expect(catalog.get.mock.calls).toEqual([["release"], ["release"], ["release"]])
-    expect(catalog.archive.mock.calls).toEqual([["release"], ["release"]])
+    expect((await serveSkills(get(archive, { method: "HEAD" }), catalog))?.status).toBe(404)
+    expect(catalog.get.mock.calls).toEqual([["release"], ["release"]])
+    expect(catalog.archive.mock.calls).toEqual([["release"], ["release"], ["release"], ["release"]])
     expect(catalog.list).not.toHaveBeenCalled()
   })
 
