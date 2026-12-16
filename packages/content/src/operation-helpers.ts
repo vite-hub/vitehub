@@ -79,7 +79,7 @@ export async function contentRuntime(): Promise<ContentOperationsRuntime> {
 }
 
 export function trusted(ctx: OperationRunContext): boolean {
-  return ctx.caller === "cli" && (ctx.app.access.mode === "local" || ctx.app.access.mode === "open") && ctx.app.development === true
+  return ctx.app.surface === "cli" && (ctx.app.access.mode === "local" || ctx.app.access.mode === "open") && ctx.app.development === true
 }
 
 export interface Guard {
@@ -152,7 +152,7 @@ export function metadata(ctx: OperationRunContext): Record<string, unknown> {
     return String(value) === value && value ? [[key, value]] : []
   }))
   return {
-    source: ctx.caller === "http" ? "console" : ctx.caller,
+    source: ctx.app.surface ?? ctx.caller,
     ...(Object.keys(author).length ? { author } : {}),
     ...(ctx.app.actor?.id ? { agent: { actor: ctx.app.actor.id } } : {}),
   }

@@ -62,7 +62,7 @@ function defineWebhooksOperation<Input, Output>(definition: Omit<OperationInit<I
 
 async function memberCaller(context: OperationRunContext): Promise<MemberCaller | undefined> {
   const { request, user } = context.app
-  if (!user || context.app.access.via === "cli" || context.caller === "cli") return undefined
+  if (!user || context.app.access.via === "cli" || context.app.surface === "cli") return undefined
   if (context.app.access.via !== "console") return { id: user.id }
   const email = user.email?.trim().toLowerCase()
   if (!request || user.emailVerified !== true || !email) return undefined
@@ -85,7 +85,7 @@ function endpointChange(endpoint: MemberEndpoint): MemberEndpointChange {
 
 function personLabel(context: OperationRunContext): string {
   const { user } = context.app
-  if (!user) return context.caller === "cli" ? "the CLI" : "an admin"
+  if (!user) return context.app.surface === "cli" ? "the CLI" : "an admin"
   return [user.name, user.email].find((value): value is string => typeof value === "string" && value.trim() !== "") ?? user.id
 }
 
@@ -343,6 +343,6 @@ const subscriptionDeliveries = defineSubscriptionOperation<{ id: string, limit?:
 
 /**
  * The `webhooks.*` operations. The Console, `vitehub webhooks`, and MCP run them on the app's operation RPC, `POST
- * /_vitehub/rpc`.
+ * /_vitehub/rpc/<operation>`.
  */
 export const webhooksOperations: readonly AnyOperation[] = [list, deliveries, pending, get, test, flush, cancel, redeliver, endpoints, disableEndpoint, enableEndpoint, subscriptionsList, subscriptionCreate, subscriptionUpdate, subscriptionTest, subscriptionActivate, subscriptionPause, subscriptionResume, subscriptionDelete, subscriptionDeliveries]

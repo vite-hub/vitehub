@@ -6,7 +6,7 @@ import { withValibotJsonSchema } from "./valibot.ts"
 import { isRecordOrFunction as isObject } from "./object.ts"
 
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
-import type { Operation, OperationDefinition as WhocallsDefinition, RunContext } from "whocalls"
+import type { Failure, Operation, OperationDefinition as WhocallsDefinition, RunContext } from "whocalls"
 
 /** `read` never changes state. `write` changes state. `destructive` deletes or publishes. */
 export type OperationKind = "read" | "write" | "destructive"
@@ -46,10 +46,15 @@ export interface OperationAccess {
   readonly via?: "console" | "cli"
 }
 
-/** What ViteHub gives each operation as `ctx.app`. The caller (`cli`, `mcp`, `http`, `agent`) is `ctx.caller`. */
+/** What ViteHub gives each operation as `ctx.app`. The caller (`cli`, `mcp`, `http`, `ui`, `agent`) is `ctx.caller`. */
 export interface OperationApp {
   /** The checked Console access of the call. */
   access: OperationAccess
+  /**
+   * The tool behind a call over the app RPC: the Console page, the `vitehub` CLI, or an MCP client of the Console. A
+   * `vitehub` command runs as the `http` caller, so this is the only place that says it came from the CLI.
+   */
+  surface?: "cli" | "console" | "mcp"
   /** The signed-in user, or null. */
   user: OperationUser | null
   /** The Agent Actor when an agent calls on behalf of `user`. */
@@ -184,21 +189,20 @@ export function operationErrorOf(error: unknown): unknown {
   const status: unknown = Reflect.get(error, "status") ?? Reflect.get(error, "statusCode")
   const httpStatus = Number.isInteger(status) && Number(status) >= 400 && Number(status) <= 599 ? Number(status) : undefined
   if (typeof code !== "string" && httpStatus === undefined) return error
-  const failure = toOperationFailure(error)
-  return new OperationError({ code: failure.code, why: failure.message, ...(failure.fix ? { fix: failure.fix } : {}), ...(failure.docs ? { docs: failure.docs } : {}), ...(failure.details ? { details: failure.details } : {}), status: failure.status })
+  return new OperationError(toOperationFailure(error))
 }
 
 function text(value: unknown): string | undefined {
   return String(value) === value && value ? value : undefined
 }
 
-/** Read the shared failure fields from anything an operation throws. */
-export function toOperationFailure(error: unknown): OperationFailure {
+/** The whocalls failure of anything an operation throws, always with an HTTP status. */
+export function toOperationFailure(error: unknown): Failure & { status: number } {
   const value = Object(error)
   const rawStatus: unknown = Reflect.get(value, "status") ?? Reflect.get(value, "statusCode")
   const status = Number.isInteger(rawStatus) && Number(rawStatus) >= 400 && Number(rawStatus) <= 599 ? Number(rawStatus) : 500
-  const message = text(Reflect.get(value, "statusMessage")) ?? (error instanceof Error ? error.message : undefined) ?? "The operation failed."
-  const failure: OperationFailure = { code: text(Reflect.get(value, "code")) ?? (status >= 500 ? "OPERATION_FAILED" : "OPERATION_REJECTED"), message, status }
+  const why = text(Reflect.get(value, "statusMessage")) ?? (error instanceof Error ? error.message : undefined) ?? "The operation failed."
+  const failure: Failure & { status: number } = { code: text(Reflect.get(value, "code")) ?? (status >= 500 ? "OPERATION_FAILED" : "OPERATION_REJECTED"), why, status }
   const fix = text(Reflect.get(value, "fix"))
   const docs = text(Reflect.get(value, "docs"))
   const details: unknown = Reflect.get(value, "details")

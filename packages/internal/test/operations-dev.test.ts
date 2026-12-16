@@ -8,15 +8,14 @@ import { createStandaloneOperationHandler } from "../src/operations-dev.ts"
 import { publishStandaloneOperationServer } from "../src/operations-vite.ts"
 import { findViteHubDevServerUrl, readViteHubDevServerFile } from "../src/cli.ts"
 import { callOperationFromCli, defineOperation, operationExpectedRootsHeader, projectRootHash } from "../src/operations.ts"
-import { operationRpcBody } from "../test-utils/operation-rpc.ts"
 
 function fixture() {
   const run = vi.fn((input: { text: string }) => input.text)
   const operation = defineOperation({ name: "test.echo", description: "Echo.", input: v.object({ text: v.string() }), kind: "write", mcp: { catalog: true }, report: output => `Echoed ${output}.`, section: "test", run })
   const large = defineOperation({ ...operation, name: "test.large", http: { maxBytes: 128 * 1024 } })
   const handler = createStandaloneOperationHandler([{ operations: [operation, large], plugin: "test" }], "/server/project")
-  const request = (call: { operation: string, input: unknown }, headers: Record<string, string> = {}, url = "http://localhost/_vitehub/rpc", ip: string | null = "127.0.0.1") => Object.assign(new Request(url, {
-    method: "POST", headers: { "content-type": "application/json", "x-vitehub-console": "1", ...headers }, body: operationRpcBody(call.operation, call.input),
+  const request = (call: { operation: string, input: unknown }, headers: Record<string, string> = {}, ip: string | null = "127.0.0.1") => Object.assign(new Request(`http://localhost/_vitehub/rpc/${call.operation}`, {
+    method: "POST", headers: { "content-type": "application/json", "x-vitehub-console": "1", ...headers }, body: JSON.stringify(call.input),
   }), ip ? { ip } : {})
   return { handler, run, request }
 }
@@ -31,9 +30,9 @@ describe("local operation RPC", () => {
     const { handler, run } = fixture()
     const fetch: typeof globalThis.fetch = (url, init) => handler.fetch(Object.assign(new Request(url, init), { ip: "127.0.0.1" }))
     const result = await callOperationFromCli({ rootDir: "/client/project", env: {}, url: "http://localhost", fetch }, "test.echo", { text: "deployed" })
-    expect(result).toEqual({ ok: true, value: "deployed" })
+    expect(result).toMatchObject({ ok: true, output: "deployed" })
     const stale = await callOperationFromCli({ rootDir: "/client/project", env: { VITEHUB_DEV_SERVER_URL: "http://localhost" }, fetch }, "test.echo", { text: "wrong project" })
-    expect(stale).toMatchObject({ ok: false, code: "INTERNAL_R0025" })
+    expect(stale).toMatchObject({ ok: false, failure: { code: "INTERNAL_R0025" } })
     expect(run).toHaveBeenCalledTimes(1)
   })
 
@@ -57,7 +56,7 @@ describe("local operation RPC", () => {
   it("refuses a peer without an address, whatever headers it sends", async () => {
     const { handler, run, request } = fixture()
     const forged = { "x-forwarded-for": "127.0.0.1", "x-real-ip": "127.0.0.1" }
-    expect((await handler.fetch(request({ operation: "test.echo", input: { text: "unsafe" } }, forged, undefined, null))).status).toBe(403)
+    expect((await handler.fetch(request({ operation: "test.echo", input: { text: "unsafe" } }, forged, null))).status).toBe(403)
     expect(run).not.toHaveBeenCalled()
   })
 
@@ -73,17 +72,17 @@ describe("local operation RPC", () => {
     const { handler, run, request } = fixture()
     useViteHubDevPeerKey()
     const signed = async (remoteAddress: string, headers: Record<string, string> = {}) => {
-      const req = { headers: { host: "localhost", ...headers }, method: "POST", socket: { remoteAddress }, url: "/_vitehub/rpc" }
+      const req = { headers: { host: "localhost", ...headers }, method: "POST", socket: { remoteAddress }, url: "/_vitehub/rpc/test.echo" }
       await viteHubDevPeerDevHandler({ runtime: { node: { req } } })
       return Object.fromEntries(Object.entries(req.headers).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
     }
     const body = { operation: "test.echo", input: { text: "local" } }
-    expect((await handler.fetch(request(body, await signed("127.0.0.1"), undefined, null))).status).toBe(200)
+    expect((await handler.fetch(request(body, await signed("127.0.0.1"), null))).status).toBe(200)
     expect((await handler.fetch(request(body, await signed("127.0.0.1")))).status).toBe(200)
     expect(run).toHaveBeenCalledTimes(2)
     expect((await handler.fetch(request(body, await signed("192.168.0.38", { [viteHubDevPeerHeader]: "v1.forged" })))).status).toBe(403)
-    expect((await handler.fetch(request(body, await signed("127.0.0.1", { "x-forwarded-for": "203.0.113.9" }), undefined, null))).status).toBe(403)
-    expect((await handler.fetch(request(body, {}, undefined, "127.0.0.1"))).status).toBe(403)
+    expect((await handler.fetch(request(body, await signed("127.0.0.1", { "x-forwarded-for": "203.0.113.9" }), null))).status).toBe(403)
+    expect((await handler.fetch(request(body, {}, "127.0.0.1"))).status).toBe(403)
     expect(run).toHaveBeenCalledTimes(2)
   })
 
@@ -97,20 +96,34 @@ describe("local operation RPC", () => {
     expect((await handler.fetch(request({ operation: "test.large", input: { text: "x".repeat(130 * 1024) } }))).status).toBe(413)
   })
 
-  it.each(["toString", "constructor", "valueOf", "hasOwnProperty", "__proto__", "then", "test.missing"])("refuses the raw birpc call %s as an unknown operation", async (name) => {
+  it.each(["toString", "constructor", "valueOf", "hasOwnProperty", "__proto__", "then", "test.missing"])("refuses %s as an unknown operation", async (name) => {
     const { handler, run, request } = fixture()
     const response = await handler.fetch(request({ operation: name, input: { text: "x" } }))
     expect(response.status).toBe(404)
-    await expect(response.json()).resolves.toEqual({ t: "s", i: "test-call", e: expect.objectContaining({ code: "INTERNAL_R0021", status: 404 }) })
+    await expect(response.json()).resolves.toMatchObject({ ok: false, failure: { code: "WHOCALLS_UNKNOWN_OPERATION", why: expect.stringContaining(`No operation is named ${JSON.stringify(name)}.`) } })
     expect(run).not.toHaveBeenCalled()
   })
 
-  it("answers with one birpc reply, and a failure without the stack", async () => {
+  it("refuses a request without an operation name before running an operation", async () => {
+    const { handler, run } = fixture()
+    const response = await handler.fetch(Object.assign(new Request("http://localhost/_vitehub/rpc", { body: "{}", headers: { "content-type": "application/json", "x-vitehub-console": "1" }, method: "POST" }), { ip: "127.0.0.1" }))
+    expect(response.status).toBe(404)
+    expect(run).not.toHaveBeenCalled()
+  })
+
+  it("answers with a whocalls Result, and a failure without the stack", async () => {
     const { handler, request } = fixture()
-    await expect((await handler.fetch(request({ operation: "test.echo", input: { text: "hi" } }))).json()).resolves.toEqual({ t: "s", i: "test-call", r: "hi" })
+    await expect((await handler.fetch(request({ operation: "test.echo", input: { text: "hi" } }))).json()).resolves.toMatchObject({ ok: true, operation: "test.echo", output: "hi" })
     const failed = await (await handler.fetch(request({ operation: "test.echo", input: { text: 42 } }))).json()
-    expect(failed).toMatchObject({ t: "s", i: "test-call", e: { code: "WHOCALLS_INVALID_INPUT", status: 400 } })
-    expect(Object.keys(failed.e)).not.toContain("stack")
+    expect(failed).toMatchObject({ ok: false, failure: { code: "WHOCALLS_INVALID_INPUT" } })
+    expect(JSON.stringify(failed)).not.toContain("    at ")
+  })
+
+  it("runs a call as the CLI", async () => {
+    const operation = defineOperation({ name: "test.surface", description: "Surface.", input: v.object({}), kind: "read", mcp: { catalog: true }, section: "test", run: (_input, ctx) => ({ caller: ctx.caller, surface: ctx.app.surface }) })
+    const handler = createStandaloneOperationHandler([{ operations: [operation], plugin: "test" }], "/server/project")
+    const response = await handler.fetch(Object.assign(new Request("http://localhost/_vitehub/rpc/test.surface", { body: "{}", headers: { "content-type": "application/json", "x-vitehub-console": "1" }, method: "POST" }), { ip: "127.0.0.1" }))
+    await expect(response.json()).resolves.toMatchObject({ ok: true, output: { caller: "http", surface: "cli" } })
   })
 })
 
@@ -172,7 +185,7 @@ describe("standalone operation installation", () => {
       expect(source).toContain(`import { createStandaloneOperationHandler } from ${JSON.stringify(order === "kv-first" ? kvModule : formsModule)}`)
       expect(source).toMatch(new RegExp(`^import \\* as \\w+ from ${JSON.stringify(formsModule)}$`, "m"))
       const nitro = Reflect.get(config, "nitro") as { handlers: Array<{ handler: string }>, devHandlers: Array<{ handler?: unknown }> }
-      expect(nitro.handlers).toEqual([{ handler, meta: { vitehubOwnAccess: true }, route: "/_vitehub/rpc" }])
+      expect(nitro.handlers).toEqual([{ handler, meta: { vitehubOwnAccess: true }, route: "/_vitehub/rpc/**" }])
       expect(nitro.devHandlers.map(entry => entry.handler)).toEqual([viteHubDevPeerDevHandler])
     }
     finally { await rm(root, { force: true, recursive: true }) }

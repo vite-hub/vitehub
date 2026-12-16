@@ -1,4 +1,4 @@
-import { defineOperation } from "@vite-hub/internal/operations"
+import { defineOperation, operationRpcBase, operationRpcPath } from "@vite-hub/internal/operations"
 import { resolvePublicUrl } from "@vite-hub/runtime"
 import * as v from "valibot"
 
@@ -29,13 +29,11 @@ export interface ConnectionsConsoleItem {
   status: ConnectionStatus
 }
 
-const operationRpcPath = "/_vitehub/rpc"
-
 function callbackUrl(request: OperationApp["request"]): string {
   const origin = request ? resolvePublicUrl({ request }) : undefined
   if (!request || !origin) throw connectionsErrorDiagnostics.CONNECTIONS_ORIGIN_REJECTED({ problem: "origin" })
   const { pathname } = new URL(request.url)
-  const base = pathname.endsWith(operationRpcPath) ? pathname.slice(0, -operationRpcPath.length) : ""
+  const base = operationRpcBase(pathname)?.slice(0, -operationRpcPath.length) ?? ""
   return `${new URL(origin).origin}${base}${CONNECTIONS_ROUTE}/callback`
 }
 

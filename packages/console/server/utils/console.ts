@@ -3,7 +3,7 @@ import { authSqliteSchema } from "vite-hub/auth/schema"
 import { checkAuthMember, withAuthorization } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
 
-import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation-rpc"
+import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { consoleTeamHeader } from "@vite-hub/internal/operations"
 
 import { consoleErrorDiagnostics } from "../../src/error-diagnostics.ts"
@@ -319,7 +319,7 @@ function failureOf(value: unknown, status: number): ProjectOperationFailure {
   }
   const code = field("code")
   const fix = field("fix")
-  return { ...(code ? { code } : {}), message: field("message") ?? `The app answered ${status}.`, ...(fix ? { fix } : {}) }
+  return { ...(code ? { code } : {}), message: field("why") ?? field("message") ?? `The app answered ${status}.`, ...(fix ? { fix } : {}) }
 }
 
 export async function callProjectOperation(caller: ConsoleTeamCaller, id: string, operation: string, input: unknown, options: ConsoleCallOptions = {}): Promise<ProjectOperationResult | undefined> {
@@ -346,14 +346,12 @@ async function signedProjectCall(caller: ConsoleTeamCaller, id: string, operatio
   if (!target) return siteProjectCall(caller, id, operation, input, options)
   const spent = await spentBudgetResult(caller, id)
   if (spent) return spent
-  const outcome = await callOperationRpc(operation, input, async (body) => {
-    const call = new Request("https://console.invalid/", { body, headers: { "content-type": "application/json", "x-vitehub-console": "1" }, method: "POST" })
-    const response = await forwardProjectRequest(call, { caller: consoleCallerOf(caller, options, target.project.id), key: target.key, url: target.project.url }, operationRpcPath)
-    return { body: await response.json().catch(() => undefined), response }
-  })
-  const { body, response } = outcome.answer
-  if (outcome.ok) return { ok: true, status: response.status, value: outcome.value }
-  return { error: failureOf(outcome.error ?? body, response.status), ok: false, status: response.status }
+  const call = new Request("https://console.invalid/", { body: JSON.stringify(input ?? {}), headers: { "content-type": "application/json", "x-vitehub-console": "1" }, method: "POST" })
+  const response = await forwardProjectRequest(call, { caller: consoleCallerOf(caller, options, target.project.id), key: target.key, url: target.project.url }, `${operationRpcPath}/${operation}`)
+  const body: unknown = await response.json().catch(() => undefined)
+  const failure: unknown = body instanceof Object ? Reflect.get(body, "failure") : undefined
+  if (response.ok && body instanceof Object && Reflect.get(body, "ok") === true) return { ok: true, status: response.status, value: Reflect.get(body, "output") }
+  return { error: failureOf(failure ?? body, response.status), ok: false, status: response.status }
 }
 
 export async function checkProject(caller: ConsoleTeamCaller, id: string, options: ConsoleCallOptions = {}): Promise<Response> {

@@ -61,7 +61,7 @@ export function createStandaloneOperationHandler(sources: { operations: unknown,
         const base = operationRpcBase(new URL(request.url).pathname)
         if (!base || request.method !== "POST") reject(404, "Operation RPC endpoint not found.")
         const app: OperationApp = {
-          access: { mode: "local", sections: "all" }, development: true, projectRoot: root, user: null, request, event: request,
+          access: { mode: "local", sections: "all" }, development: true, projectRoot: root, surface: "cli", user: null, request, event: request,
           env: requestEnv(request), waitUntil: requestWaitUntil(request),
         }
         const answer = await createHttpHandler(registry, { base, caller: () => "http", context: () => ({ app }), maxBytes: 64 * 1_024 }).fetch(request)
@@ -69,8 +69,8 @@ export function createStandaloneOperationHandler(sources: { operations: unknown,
         return answer
       }
       catch (error) {
-        const { code, message: why, fix, docs, details, status } = toOperationFailure(error)
-        return Response.json({ ok: false, operation: "", changed: "no", failure: { code, why, ...(fix ? { fix } : {}), ...(docs ? { docs } : {}), ...(details ? { details } : {}), status }, durationMs: 0 }, { headers, status })
+        const failure = toOperationFailure(error)
+        return Response.json({ ok: false, operation: "", changed: "no", failure, durationMs: 0 }, { headers, status: failure.status })
       }
     },
   }

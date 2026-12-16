@@ -47,7 +47,7 @@ async function handle(body: Record<string, unknown>, stores?: readonly KVDevStor
     }
     catch (error) {
       const failure = toOperationFailure(error)
-      return { json: async () => ({ error: { code: failure.code, fix: failure.fix, message: failure.message } }), status: failure.status }
+      return { json: async () => ({ error: { code: failure.code, fix: failure.fix, message: failure.why } }), status: failure.status }
     }
   }
   const result = operationResultOf(await registry.call(`kv.${String(operation)}`, input, { app: { access, user: null }, caller: "cli" }))

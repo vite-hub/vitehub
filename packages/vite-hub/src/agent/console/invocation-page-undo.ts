@@ -40,7 +40,7 @@ export async function undoConsolePageChange(input: { change: string, id: string 
   const page = answer && typeof answer === "object" ? answer : {}
   const restored = !error && "ok" in page && page.ok === true
   const notRestored = "notRestored" in page && Array.isArray(page.notRestored) ? page.notRestored : []
-  const by = ctx.app.user?.id ?? ctx.app.actor?.id ?? ctx.caller
+  const by = ctx.app.user?.id ?? ctx.app.actor?.id ?? ctx.app.surface ?? ctx.caller
   await invocations.appendObservation(input.id, {
     attributes: { "page.change.id": change.id, "page.id": change.page, "page.undo.by": by, "page.undo.restored": restored },
     name: "agent.page.undo",
