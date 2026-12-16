@@ -2923,9 +2923,6 @@ importers:
       nuxt:
         specifier: catalog:nuxt
         version: nuxt-nightly@5.0.0-2611222336-0ed8910(5dfdb2a6698b172007a508e3fe505996)
-      tailwindcss:
-        specifier: ^4.3.5
-        version: 4.3.5
       vite-hub:
         specifier: workspace:*
         version: link:../../vite-hub
@@ -5552,9 +5549,6 @@ importers:
       nuxt:
         specifier: npm:nuxt-nightly@5.0.0-2611222336-0ed8910
         version: nuxt-nightly@5.0.0-2611222336-0ed8910(aa4c430c5fd11535df0bd2889e1cedc9)
-      tailwindcss:
-        specifier: 4.3.5
-        version: 4.3.5
       vite-hub:
         specifier: workspace:*
         version: link:../../packages/vite-hub

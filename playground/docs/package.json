@@ -31,7 +31,6 @@
     "comark": "catalog:markdown-ui",
     "comark-ui": "catalog:markdown-ui",
     "nuxt": "npm:nuxt-nightly@5.0.0-2611222336-0ed8910",
-    "tailwindcss": "4.3.5",
     "vite-hub": "workspace:*",
     "vue": "3.5.46",
     "zod": "4.6.7"
