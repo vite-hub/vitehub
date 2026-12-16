@@ -41,6 +41,13 @@ The upstream issue or pull request is still open.
 | `packages/auth/src/web-container-cookies.ts` | `withWebContainerCookies` | Not reported. | The WebContainer preview proxy keeps `HttpOnly` `Set-Cookie` headers. Then Auth does not need to clear `HttpOnly`. |
 | `packages/realtime/src/vite.ts` | `hubRealtime.configureServer` | Not reported. | The WebContainer preview proxy omits `Sec-WebSocket-Protocol` when the browser requests no subprotocol. An empty value makes the WebSocket server reject the upgrade. |
 
+### Vivari
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/web-container/src/vivari-patch.ts` | `liveBindingPatches` | Not reported yet. | Vivari's ESM loader gives an importer the live value of a binding. Then an import that is still `undefined` when its module links, as in an import cycle, does not need the retry with live bindings. |
+| `packages/web-container/src/vivari-patch.ts`, `packages/web-container/src/vivari.ts` | `cookiePatches`, `cookieShim` | Not reported yet. | A `document.cookie` write in a Vivari preview page reaches the cookie jar of the in-VM server, so the next request carries it, with its path, expiry, and deletion. |
+
 ### vercel/chat
 
 | File | Symbol | Upstream | Remove when |
