@@ -3,7 +3,7 @@ import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { s3BindingCapabilities, s3RoleCapabilities } from "../internal/capability-variants.ts"
 import { importOptionalPeer } from "../internal/optional-peer.ts"
-import { bodyBlob, exchanged, federatedFetch, isPublicUrlRequest, loadFilesSdk, publicObjectUrl, statusError, vercelOidcToken } from "./keyless.ts"
+import { bodyBlob, exchangeFailed, federatedFetch, isPublicUrlRequest, loadFilesSdk, publicObjectUrl, statusError, vercelOidcToken } from "./keyless.ts"
 
 import type { AwsCredentials, CredentialSource } from "@vite-hub/internal/runtime/oidc-exchange"
 import type { Adapter, AdapterUploadOptions, Body, ConditionalUploadResult } from "files-sdk"
@@ -20,7 +20,7 @@ export async function createKeylessS3Adapter(options: S3BlobStoreConfig): Promis
   const { binding, region, roleArn } = options
   if (binding) return await keylessS3Adapter(options, federatedFetch(binding))
   if (roleArn) {
-    return await keylessS3Adapter(options, request => fetch(request), awsWebIdentityCredentials({ durationSeconds: SESSION_SECONDS, region, roleArn, token: vercelOidcToken }))
+    return await keylessS3Adapter(options, request => fetch(request), awsWebIdentityCredentials({ durationSeconds: SESSION_SECONDS, fail: exchangeFailed, region, roleArn, token: vercelOidcToken }))
   }
   return undefined
 }
@@ -38,7 +38,7 @@ async function keylessS3Adapter(options: S3BlobStoreConfig, send: SendRequest, c
   if (credentials) {
     let current: { adapter: S3FetchAdapter, credentials: AwsCredentials } | undefined
     client = async (minLifetime) => {
-      const fresh = await exchanged(credentials, minLifetime)
+      const fresh = await credentials(minLifetime)
       if (current?.credentials !== fresh) {
         const { accessKeyId, secretAccessKey, sessionToken } = fresh
         current = { adapter: s3Fetch({ ...base, accessKeyId, defaultUrlExpiresIn, secretAccessKey, sessionToken }), credentials: fresh }

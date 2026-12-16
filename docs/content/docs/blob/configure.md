@@ -561,6 +561,8 @@ On Cloudflare Workers, add a [`federated_credentials` binding](https://developer
 }
 ```
 
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
@@ -574,9 +576,33 @@ export default defineNuxtConfig({
   },
 })
 ```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      blob: {
+        stores: {
+          default: { driver: 's3', bucket: 'media', region: 'eu-west-1', binding: 'MEDIA_AWS' },
+          archive: { driver: 'gcs', bucket: 'archive', binding: 'MEDIA_GCP' },
+        },
+      },
+    }),
+  ],
+})
+```
+:::
+::
 
 On Vercel, turn on [OIDC Federation](https://vercel.com/docs/oidc) and make the AWS role or the Google Workload Identity provider trust the issuer of your Vercel team. ViteHub exchanges the OIDC token of the Function for credentials, and renews them 5 minutes before they expire.
 
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ['vite-hub/nuxt'],
@@ -595,6 +621,33 @@ export default defineNuxtConfig({
   },
 })
 ```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      blob: {
+        stores: {
+          default: { driver: 's3', bucket: 'media', region: 'eu-west-1', roleArn: 'arn:aws:iam::123456789012:role/media' },
+          archive: {
+            driver: 'gcs',
+            bucket: 'archive',
+            workloadIdentityProvider: 'projects/123456789012/locations/global/workloadIdentityPools/vercel/providers/vercel',
+            serviceAccount: 'blob@app.iam.gserviceaccount.com',
+          },
+        },
+      },
+    }),
+  ],
+})
+```
+:::
+::
 
 These stores use the provider's HTTP API directly and need only the `files-sdk` package, not the AWS or Google SDK. An S3 store needs `region`. A store cannot mix a binding or an identity with `credentials`, `keyFilename`, `endpoint`, or `forcePathStyle`: the build fails with [`BLOB_KEYLESS_OPTIONS_INVALID`](/docs/blob/diagnostics/blob_keyless_options_invalid). ViteHub never falls back to a stored key.
 

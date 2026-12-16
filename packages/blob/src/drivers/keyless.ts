@@ -1,12 +1,10 @@
 import { readEnv } from "@vite-hub/internal/env"
-import { OidcExchangeError } from "@vite-hub/internal/runtime/oidc-exchange"
 import { readVercelRuntimeOidcToken } from "@vite-hub/internal/runtime/vercel-oidc"
 
 import { blobErrorDiagnostics } from "../error-diagnostics.ts"
 import { importOptionalPeer } from "../internal/optional-peer.ts"
 import { getActiveCloudflareBinding } from "../runtime/state.ts"
 
-import type { CredentialSource } from "@vite-hub/internal/runtime/oidc-exchange"
 import type { Body, FilesError } from "files-sdk"
 
 interface FederatedCredentialBinding {
@@ -33,14 +31,8 @@ export async function vercelOidcToken(): Promise<string> {
   return token
 }
 
-export async function exchanged<T>(source: CredentialSource<T>, minLifetime?: number): Promise<T> {
-  try {
-    return await source(minLifetime)
-  }
-  catch (error) {
-    if (error instanceof OidcExchangeError) throw blobErrorDiagnostics.BLOB_OIDC_EXCHANGE_FAILED({ message: error.message })
-    throw error
-  }
+export function exchangeFailed(message: string): Error {
+  return blobErrorDiagnostics.BLOB_OIDC_EXCHANGE_FAILED({ message })
 }
 
 export function statusError(Files: typeof import("files-sdk"), provider: string, status: number): FilesError {

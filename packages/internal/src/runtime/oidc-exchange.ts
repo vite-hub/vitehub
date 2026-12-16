@@ -27,11 +27,13 @@ export interface GoogleAccessToken {
 export type CredentialSource<T> = (minLifetime?: number) => Promise<T>
 
 export interface OidcExchangeOptions {
+  /** Makes the error of a failed exchange, from the caller's diagnostics catalog. */
+  fail: (message: string) => Error
   fetch?: typeof globalThis.fetch
   /** Clock in milliseconds, for tests. */
   now?: () => number
   /** The OIDC identity token. Read for each exchange. */
-  token: () => Promise<string | undefined>
+  token: () => Promise<string>
 }
 
 export interface AwsWebIdentityOptions extends OidcExchangeOptions {
@@ -50,14 +52,6 @@ export interface GoogleWorkloadIdentityOptions extends OidcExchangeOptions {
   serviceAccount?: string
   /** `projects/<NUMBER>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>`. */
   workloadIdentityProvider: string
-}
-
-/** Thrown when an exchange fails. The message holds the host and the status only. */
-export class OidcExchangeError extends Error {
-  override name = "OidcExchangeError"
-  constructor(readonly host: string, readonly status: number | undefined, reason: string) {
-    super(`${reason} (${host}${status === undefined ? "" : `, HTTP ${status}`}).`)
-  }
 }
 
 const RENEW_MARGIN = 5 * 60
@@ -79,24 +73,18 @@ function renewing<T extends { expiresAt: number }>(now: () => number, exchange: 
   }
 }
 
-async function identityToken(options: OidcExchangeOptions, host: string): Promise<string> {
-  const token = await options.token()
-  if (!token) throw new OidcExchangeError(host, undefined, "No OIDC token is available to exchange")
-  return token
-}
-
-async function post(fetch: typeof globalThis.fetch, url: string, init: RequestInit, reason: string): Promise<Response> {
-  const host = new URL(url).host
+async function post({ fail, fetch = globalThis.fetch }: OidcExchangeOptions, url: string, init: RequestInit, reason: string): Promise<Response> {
+  const { host } = new URL(url)
   let response: Response
   try {
     response = await fetch(url, { ...init, method: "POST" })
   }
   catch {
-    throw new OidcExchangeError(host, undefined, reason)
+    throw fail(`${reason} (${host}).`)
   }
   if (!response.ok) {
     await response.body?.cancel()
-    throw new OidcExchangeError(host, response.status, reason)
+    throw fail(`${reason} (${host}, HTTP ${response.status}).`)
   }
   return response
 }
@@ -107,10 +95,8 @@ function xmlField(xml: string, name: string): string | undefined {
 
 /** AWS credentials for a role that trusts the OIDC issuer, renewed before they expire. */
 export function awsWebIdentityCredentials(options: AwsWebIdentityOptions): CredentialSource<AwsCredentials> {
-  const fetch = options.fetch ?? globalThis.fetch
   const now = options.now ?? Date.now
   const url = options.region ? `https://sts.${options.region}.amazonaws.com/` : "https://sts.amazonaws.com/"
-  const host = new URL(url).host
   return renewing(now, async () => {
     const body = new URLSearchParams({
       Action: "AssumeRoleWithWebIdentity",
@@ -118,22 +104,22 @@ export function awsWebIdentityCredentials(options: AwsWebIdentityOptions): Crede
       RoleArn: options.roleArn,
       RoleSessionName: options.sessionName ?? "vitehub",
       Version: "2011-06-15",
-      WebIdentityToken: await identityToken(options, host),
+      WebIdentityToken: await options.token(),
     })
-    const response = await post(fetch, url, { body, headers: { accept: "application/xml" } }, "AWS STS refused the OIDC token")
+    const response = await post(options, url, { body, headers: { accept: "application/xml" } }, "AWS STS refused the OIDC token")
     const xml = await response.text()
     const accessKeyId = xmlField(xml, "AccessKeyId")
     const secretAccessKey = xmlField(xml, "SecretAccessKey")
     const sessionToken = xmlField(xml, "SessionToken")
     const expiresAt = Date.parse(xmlField(xml, "Expiration") ?? "")
     if (!accessKeyId || !secretAccessKey || !sessionToken || Number.isNaN(expiresAt)) {
-      throw new OidcExchangeError(host, response.status, "AWS STS returned no credentials")
+      throw options.fail(`AWS STS returned no credentials (${new URL(url).host}).`)
     }
     return { accessKeyId, expiresAt, secretAccessKey, sessionToken }
   })
 }
 
-async function readGoogleToken(response: Response, host: string, now: number): Promise<GoogleAccessToken> {
+async function readGoogleToken(options: OidcExchangeOptions, response: Response, host: string, now: number): Promise<GoogleAccessToken> {
   const body: unknown = await response.json().catch(() => undefined)
   const record = typeof body === "object" && body !== null ? body : {}
   const accessToken = Reflect.get(record, "access_token") ?? Reflect.get(record, "accessToken")
@@ -141,32 +127,31 @@ async function readGoogleToken(response: Response, host: string, now: number): P
   const expireTime = Reflect.get(record, "expireTime")
   const expiresAt = Number.isFinite(expiresIn) ? now + expiresIn * 1000 : Date.parse(typeof expireTime === "string" ? expireTime : "")
   if (typeof accessToken !== "string" || !accessToken || Number.isNaN(expiresAt)) {
-    throw new OidcExchangeError(host, response.status, "Google returned no access token")
+    throw options.fail(`Google returned no access token (${host}).`)
   }
   return { accessToken, expiresAt }
 }
 
 /** A Google OAuth access token from Workload Identity Federation, renewed before it expires. */
 export function googleWorkloadIdentityToken(options: GoogleWorkloadIdentityOptions): CredentialSource<GoogleAccessToken> {
-  const fetch = options.fetch ?? globalThis.fetch
   const now = options.now ?? Date.now
   const scopes = options.scopes ?? [CLOUD_PLATFORM]
   const stsUrl = "https://sts.googleapis.com/v1/token"
   return renewing(now, async () => {
-    const federated = await readGoogleToken(await post(fetch, stsUrl, {
+    const federated = await readGoogleToken(options, await post(options, stsUrl, {
       body: JSON.stringify({
         audience: `//iam.googleapis.com/${options.workloadIdentityProvider}`,
         grantType: "urn:ietf:params:oauth:grant-type:token-exchange",
         requestedTokenType: "urn:ietf:params:oauth:token-type:access_token",
         scope: scopes.join(" "),
-        subjectToken: await identityToken(options, "sts.googleapis.com"),
+        subjectToken: await options.token(),
         subjectTokenType: "urn:ietf:params:oauth:token-type:jwt",
       }),
       headers: { "content-type": "application/json" },
     }, "Google STS refused the OIDC token"), "sts.googleapis.com", now())
     if (!options.serviceAccount) return federated
     const url = `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${encodeURIComponent(options.serviceAccount)}:generateAccessToken`
-    return await readGoogleToken(await post(fetch, url, {
+    return await readGoogleToken(options, await post(options, url, {
       body: JSON.stringify({ lifetime: "3600s", scope: scopes }),
       headers: { "authorization": `Bearer ${federated.accessToken}`, "content-type": "application/json" },
     }, "Google IAM refused to impersonate the service account"), "iamcredentials.googleapis.com", now())

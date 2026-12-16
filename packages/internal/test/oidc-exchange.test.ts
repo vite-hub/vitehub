@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { awsWebIdentityCredentials, googleWorkloadIdentityToken, OidcExchangeError } from "../src/runtime/oidc-exchange.ts"
+import { awsWebIdentityCredentials, googleWorkloadIdentityToken } from "../src/runtime/oidc-exchange.ts"
+
+const fail = (message: string) => new Error(message)
 
 const stsXml = (key: string, expiration: string) => `<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult><Credentials>
 <AccessKeyId>${key}</AccessKeyId><SecretAccessKey>secret-${key}</SecretAccessKey><SessionToken>session-${key}</SessionToken><Expiration>${expiration}</Expiration>
@@ -14,7 +16,7 @@ function clock(start: number) {
 describe("awsWebIdentityCredentials", () => {
   it("sends the current identity token to the regional STS endpoint", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(stsXml("AKIA1", "2026-01-01T01:00:00Z")))
-    const credentials = awsWebIdentityCredentials({ fetch, now: () => Date.parse("2026-01-01T00:00:00Z"), region: "eu-west-1", roleArn: "arn:aws:iam::1:role/app", token: async () => "oidc-1" })
+    const credentials = awsWebIdentityCredentials({ fail, fetch, now: () => Date.parse("2026-01-01T00:00:00Z"), region: "eu-west-1", roleArn: "arn:aws:iam::1:role/app", token: async () => "oidc-1" })
     await expect(credentials()).resolves.toEqual({ accessKeyId: "AKIA1", expiresAt: Date.parse("2026-01-01T01:00:00Z"), secretAccessKey: "secret-AKIA1", sessionToken: "session-AKIA1" })
     const [url, init] = fetch.mock.calls[0]!
     expect(url).toBe("https://sts.eu-west-1.amazonaws.com/")
@@ -25,12 +27,12 @@ describe("awsWebIdentityCredentials", () => {
   it("keeps credentials until five minutes remain, then renews with a fresh identity token", async () => {
     const time = clock(Date.parse("2026-01-01T00:00:00Z"))
     const tokens = ["oidc-1", "oidc-2"]
-    const token = vi.fn(async () => tokens.shift())
+    const token = vi.fn(async () => tokens.shift()!)
     const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => {
       const key = new URLSearchParams(String(init?.body)).get("WebIdentityToken")!
       return new Response(stsXml(key, new Date(time.now() + 3600_000).toISOString()))
     })
-    const credentials = awsWebIdentityCredentials({ fetch, now: time.now, roleArn: "arn:aws:iam::1:role/app", token })
+    const credentials = awsWebIdentityCredentials({ fail, fetch, now: time.now, roleArn: "arn:aws:iam::1:role/app", token })
     expect((await credentials()).accessKeyId).toBe("oidc-1")
     time.advance(54 * 60)
     expect((await credentials()).accessKeyId).toBe("oidc-1")
@@ -42,7 +44,7 @@ describe("awsWebIdentityCredentials", () => {
   it("renews early when the caller needs a longer lifetime", async () => {
     const time = clock(0)
     const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(stsXml("AKIA", new Date(time.now() + 3600_000).toISOString())))
-    const credentials = awsWebIdentityCredentials({ fetch, now: time.now, roleArn: "arn", token: async () => "oidc" })
+    const credentials = awsWebIdentityCredentials({ fail, fetch, now: time.now, roleArn: "arn", token: async () => "oidc" })
     await credentials()
     time.advance(30 * 60)
     await credentials(10 * 60)
@@ -58,7 +60,7 @@ describe("awsWebIdentityCredentials", () => {
       await gate
       return new Response(stsXml("AKIA", "2999-01-01T00:00:00Z"))
     })
-    const credentials = awsWebIdentityCredentials({ fetch, roleArn: "arn", token: async () => "oidc" })
+    const credentials = awsWebIdentityCredentials({ fail, fetch, roleArn: "arn", token: async () => "oidc" })
     const pending = [credentials(), credentials(), credentials()]
     release()
     const [first, ...rest] = await Promise.all(pending)
@@ -68,18 +70,16 @@ describe("awsWebIdentityCredentials", () => {
 
   it("names the host and status, never the token or the response body", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response("<Error><Message>token oidc-secret is bad</Message></Error>", { status: 403 }))
-    const credentials = awsWebIdentityCredentials({ fetch, roleArn: "arn", token: async () => "oidc-secret" })
+    const credentials = awsWebIdentityCredentials({ fail, fetch, roleArn: "arn", token: async () => "oidc-secret" })
     const error = await credentials().catch((error: unknown) => error)
-    expect(error).toBeInstanceOf(OidcExchangeError)
-    expect(error).toMatchObject({ host: "sts.amazonaws.com", status: 403 })
-    expect(String(error)).not.toMatch(/oidc-secret|bad/)
+    expect(error).toMatchObject({ message: "AWS STS refused the OIDC token (sts.amazonaws.com, HTTP 403)." })
   })
 
   it("fails without an identity token and tries again on the next call", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(stsXml("AKIA", "2999-01-01T00:00:00Z")))
-    const tokens = [undefined, "oidc"]
-    const credentials = awsWebIdentityCredentials({ fetch, roleArn: "arn", token: async () => tokens.shift() })
-    await expect(credentials()).rejects.toThrow("No OIDC token is available to exchange (sts.amazonaws.com).")
+    const token = vi.fn(async () => "oidc").mockRejectedValueOnce(new Error("No token."))
+    const credentials = awsWebIdentityCredentials({ fail, fetch, roleArn: "arn", token })
+    await expect(credentials()).rejects.toThrow("No token.")
     expect(fetch).not.toHaveBeenCalled()
     await expect(credentials()).resolves.toMatchObject({ accessKeyId: "AKIA" })
   })
@@ -90,7 +90,7 @@ describe("googleWorkloadIdentityToken", () => {
 
   it("exchanges the identity token at Google STS", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ access_token: "federated", expires_in: 3599, token_type: "Bearer" }))
-    const token = googleWorkloadIdentityToken({ fetch, now: () => 0, token: async () => "oidc", workloadIdentityProvider: provider })
+    const token = googleWorkloadIdentityToken({ fail, fetch, now: () => 0, token: async () => "oidc", workloadIdentityProvider: provider })
     await expect(token()).resolves.toEqual({ accessToken: "federated", expiresAt: 3599_000 })
     const [url, init] = fetch.mock.calls[0]!
     expect(url).toBe("https://sts.googleapis.com/v1/token")
@@ -108,7 +108,7 @@ describe("googleWorkloadIdentityToken", () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async url => String(url).startsWith("https://sts.")
       ? Response.json({ access_token: "federated", expires_in: 3599 })
       : Response.json({ accessToken: "impersonated", expireTime: "2026-01-01T01:00:00Z" }))
-    const token = googleWorkloadIdentityToken({ fetch, serviceAccount: "blob@app.iam.gserviceaccount.com", token: async () => "oidc", workloadIdentityProvider: provider })
+    const token = googleWorkloadIdentityToken({ fail, fetch, serviceAccount: "blob@app.iam.gserviceaccount.com", token: async () => "oidc", workloadIdentityProvider: provider })
     await expect(token()).resolves.toEqual({ accessToken: "impersonated", expiresAt: Date.parse("2026-01-01T01:00:00Z") })
     const [url, init] = fetch.mock.calls[1]!
     expect(url).toBe("https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/blob%40app.iam.gserviceaccount.com:generateAccessToken")
@@ -124,13 +124,12 @@ describe("googleWorkloadIdentityToken", () => {
       : impersonation === 200
         ? Response.json({ accessToken: "impersonated", expireTime: new Date(time.now() + 3600_000).toISOString() })
         : Response.json({ error: { message: "federated-secret denied" } }, { status: impersonation }))
-    const token = googleWorkloadIdentityToken({ fetch, now: time.now, serviceAccount: "sa@p.iam.gserviceaccount.com", token: async () => "oidc", workloadIdentityProvider: provider })
+    const token = googleWorkloadIdentityToken({ fail, fetch, now: time.now, serviceAccount: "sa@p.iam.gserviceaccount.com", token: async () => "oidc", workloadIdentityProvider: provider })
     await token()
     time.advance(56 * 60)
     impersonation = 403
     const error = await token().catch((error: unknown) => error)
-    expect(error).toMatchObject({ host: "iamcredentials.googleapis.com", status: 403 })
-    expect(String(error)).not.toMatch(/secret|denied/)
+    expect(error).toMatchObject({ message: "Google IAM refused to impersonate the service account (iamcredentials.googleapis.com, HTTP 403)." })
     expect(fetch).toHaveBeenCalledTimes(4)
   })
 })

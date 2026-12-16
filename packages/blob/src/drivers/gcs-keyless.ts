@@ -1,8 +1,9 @@
 import { googleWorkloadIdentityToken } from "@vite-hub/internal/runtime/oidc-exchange"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
+import * as v from "valibot"
 
 import { gcsBindingCapabilities, gcsWorkloadIdentityCapabilities } from "../internal/capability-variants.ts"
-import { bodyBlob, exchanged, federatedFetch, isPublicUrlRequest, loadFilesSdk, publicObjectUrl, statusError, vercelOidcToken } from "./keyless.ts"
+import { bodyBlob, exchangeFailed, federatedFetch, isPublicUrlRequest, loadFilesSdk, publicObjectUrl, statusError, vercelOidcToken } from "./keyless.ts"
 
 import type { Adapter, AdapterUploadOptions, Body, ConditionalUploadResult, FileInfo } from "files-sdk"
 import type { GcsBlobStoreConfig } from "../types.ts"
@@ -11,26 +12,20 @@ import type { SendRequest } from "./keyless.ts"
 const STORAGE = "https://storage.googleapis.com"
 const DEFAULT_CONTENT_TYPE = "application/octet-stream"
 
-interface GcsObject {
-  cacheControl?: string
-  contentType?: string
-  generation: string
-  metadata?: Record<string, string>
-  name: string
-  size: string
-  updated?: string
-}
-
-interface GcsObjectPage {
-  items?: GcsObject[]
-  nextPageToken?: string
-  prefixes?: string[]
-}
-
-interface GcsRewrite {
-  done: boolean
-  rewriteToken?: string
-}
+const gcsObjectSchema = v.object({
+  contentType: v.optional(v.string()),
+  generation: v.string(),
+  metadata: v.optional(v.record(v.string(), v.string())),
+  name: v.string(),
+  size: v.string(),
+  updated: v.optional(v.string()),
+})
+const gcsObjectPageSchema = v.object({
+  items: v.optional(v.array(gcsObjectSchema)),
+  nextPageToken: v.optional(v.string()),
+  prefixes: v.optional(v.array(v.string())),
+})
+const gcsRewriteSchema = v.object({ done: v.boolean(), rewriteToken: v.optional(v.string()) })
 
 interface CallOptions {
   body?: Blob
@@ -39,12 +34,7 @@ interface CallOptions {
   signal?: AbortSignal
 }
 
-async function readJson<T>(response: Response): Promise<T> {
-  // SAFETY: the Cloud Storage JSON API documents the shape of each response that this adapter reads.
-  return await response.json() as T
-}
-
-function fileInfo(object: GcsObject): FileInfo & { etag: string } {
+function fileInfo(object: v.InferOutput<typeof gcsObjectSchema>): FileInfo & { etag: string } {
   const lastModified = object.updated ? Date.parse(object.updated) : Number.NaN
   return {
     contentType: object.contentType || DEFAULT_CONTENT_TYPE,
@@ -68,9 +58,9 @@ export async function createKeylessGcsAdapter(options: GcsBlobStoreConfig): Prom
     send = federatedFetch(binding)
   }
   else if (workloadIdentityProvider) {
-    const source = googleWorkloadIdentityToken({ serviceAccount, token: vercelOidcToken, workloadIdentityProvider })
+    const source = googleWorkloadIdentityToken({ fail: exchangeFailed, serviceAccount, token: vercelOidcToken, workloadIdentityProvider })
     send = async (request) => {
-      const { accessToken } = await exchanged(source)
+      const { accessToken } = await source()
       request.headers.set("authorization", `Bearer ${accessToken}`)
       return await fetch(request)
     }
@@ -116,11 +106,11 @@ export async function createKeylessGcsAdapter(options: GcsBlobStoreConfig): Prom
       query: { ifGenerationMatch: generation, uploadType: "multipart" },
       signal: uploadOptions.signal,
     })
-    return fileInfo(await readJson<GcsObject>(response))
+    return fileInfo(v.parse(gcsObjectSchema, await response.json()))
   }
 
   async function head(key: string, signal?: AbortSignal): Promise<FileInfo> {
-    return fileInfo(await readJson<GcsObject>(await call("GET", objectPath(key), { signal })))
+    return fileInfo(v.parse(gcsObjectSchema, await (await call("GET", objectPath(key), { signal })).json()))
   }
 
   return {
@@ -142,7 +132,7 @@ export async function createKeylessGcsAdapter(options: GcsBlobStoreConfig): Prom
       let rewriteToken: string | undefined
       do {
         const response = await call("POST", `${objectPath(from)}/rewriteTo/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(to)}`, { query: { rewriteToken }, signal: copyOptions?.signal })
-        const rewrite = await readJson<GcsRewrite>(response)
+        const rewrite = v.parse(gcsRewriteSchema, await response.json())
         rewriteToken = rewrite.done ? undefined : rewrite.rewriteToken
       } while (rewriteToken)
     },
@@ -189,7 +179,7 @@ export async function createKeylessGcsAdapter(options: GcsBlobStoreConfig): Prom
         },
         signal: listOptions?.signal,
       })
-      const page = await readJson<GcsObjectPage>(response)
+      const page = v.parse(gcsObjectPageSchema, await response.json())
       return {
         cursor: page.nextPageToken,
         items: (page.items ?? []).map(fileInfo),
