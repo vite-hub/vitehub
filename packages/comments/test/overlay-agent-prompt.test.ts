@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { installViteHubSiteVisitor } from "@vite-hub/internal/runtime/page-tools"
 
 import { commentsAgentPrompt, commentsPagePrompt } from "../src/client.ts"
 import { commentsRoleAllows, defineCommentSubject } from "../src/operations-core/define.ts"
 import { commentsOperations } from "../src/operations-core/operations.ts"
 import { actionButton, commentsButton, openList, pageTools, serveComments, startOverlay } from "./overlay-harness.ts"
+import { outcome } from "./harness.ts"
 
 import type { ViteHubSiteVisitor } from "@vite-hub/internal/runtime/page-tools"
 import type { DefineCommentsOptions } from "../src/types.ts"
@@ -92,10 +93,10 @@ describe("Copy prompt on a thread", () => {
     const writeText = clipboard()
     const tools = await site(member, 1, { authorize: ({ user, action }) => commentsRoleAllows(user, action) })
     const registry = createOperationRegistry([{ operations: commentsOperations }])
-    expect(operationResultOf(await registry.call("comments.get", { threadId: tools.ids[0] }, { app: {
+    expect(outcome(await registry.call("comments.get", { threadId: tools.ids[0] }, { app: {
       access: { mode: "auth", sections: "all" },
       user: { id: member.id, name: member.name, email: "ada@example.com" },
-    }, caller: "http" }))).toEqual({ ok: true, value: null })
+    }, caller: "http" }))).toEqual({ ok: true, output: null })
     const actions = await openedThread(tools)
     actions.querySelector<HTMLButtonElement>('button[data-action="copy-prompt"]')!.click()
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce())
@@ -215,10 +216,10 @@ describe("Copy prompt in the pill", () => {
     const threads = await Promise.all(selected.map(threadId => registry.call("comments.get", { threadId }, { app: {
       access: { mode: "auth", sections: "all" },
       user: { id: member.id, name: member.name, email: "ada@example.com" },
-    }, caller: "http" }).then(operationResultOf)))
+    }, caller: "http" }).then(outcome)))
     expect(threads).toEqual(expect.arrayContaining([
-      { ok: true, value: expect.objectContaining({ id: ids[0], messages: [expect.objectContaining({ body: "Fix 0" }), expect.objectContaining({ body: "Also on a tablet" })] }) },
-      { ok: true, value: expect.objectContaining({ id: ids[1], messages: [expect.objectContaining({ body: "Fix 1" })] }) },
+      { ok: true, output: expect.objectContaining({ id: ids[0], messages: [expect.objectContaining({ body: "Fix 0" }), expect.objectContaining({ body: "Also on a tablet" })] }) },
+      { ok: true, output: expect.objectContaining({ id: ids[1], messages: [expect.objectContaining({ body: "Fix 1" })] }) },
     ]))
     await vi.waitFor(() => expect(pagePrompt(bar)?.textContent).toBe("Copied"))
   })

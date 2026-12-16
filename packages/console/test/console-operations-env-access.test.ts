@@ -30,15 +30,15 @@ const roles = ["comments-read", "comments-write"].map(id => ({ id, label: id }))
 const clients: ReturnType<typeof createClient>[] = []
 
 function stubApp(deniedSurface?: "cli" | "mcp") {
-  vi.stubGlobal("fetch", vi.fn(async (_target: Request | string | URL, init?: RequestInit) => {
-    const body: unknown = JSON.parse(init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : String(init?.body ?? "{}"))
-    const { operation } = operationRpcRequest(body)
+  vi.stubGlobal("fetch", vi.fn(async (target: Request | string | URL, init?: RequestInit) => {
+    const body = init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : String(init?.body ?? "")
+    const { operation } = operationRpcRequest(target, body)
     const headers = new Headers(init?.headers)
     const caller: unknown = JSON.parse(Buffer.from(headers.get("x-vitehub-caller") ?? "", "base64url").toString())
     if (deniedSurface && operation === "site.access" && caller instanceof Object && Reflect.get(caller, "surface") === deniedSurface) {
-      return operationRpcResponse(body, { code: "CONSOLE_ACCESS_DENIED", message: "This surface is not allowed.", ok: false, status: 403 })
+      return operationRpcResponse(target, { failure: { code: "CONSOLE_ACCESS_DENIED", status: 403, why: "This surface is not allowed." }, ok: false })
     }
-    return operationRpcResponse(body, { ok: true, value: operation === "project.get" ? { reference: [] } : { write: true, roles } })
+    return operationRpcResponse(target, { ok: true, output: operation === "project.get" ? { reference: [] } : { write: true, roles } })
   }))
 }
 

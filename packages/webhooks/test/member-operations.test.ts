@@ -4,13 +4,14 @@ import { createClient } from "@libsql/client"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry, failureStatus } from "@vite-hub/internal/operations"
 
 import { createDrizzleWebhookEndpointStore, createDrizzleWebhookStore, webhooksTables } from "../src/database.ts"
 import { createMemberEndpoint, sendToMemberEndpoint } from "../src/index.ts"
 import { webhooksOperations } from "../src/operations.ts"
 import { installWebhooks } from "../src/runtime.ts"
 
+import type { Result } from "@vite-hub/internal/operations"
 import type { Client } from "@libsql/client"
 import type { Server } from "node:http"
 import type { OperationApp, OperationCaller } from "@vite-hub/internal/operations"
@@ -42,15 +43,18 @@ const consoleNamedLikeAna: OperationApp = actor("http", { access: { ...access, v
 const tomInApp: OperationApp = actor("mcp", { access, user: { id: "user_tom", name: "Tom Becker" } })
 const cli: OperationApp = actor("cli", { access: { ...access, via: "cli" }, user: null })
 
-async function call<T = unknown>(context: OperationApp, name: string, input: unknown = {}) {
-  const result = await registry.call(name, input, { app: context, caller: callers.get(context) ?? "http" }).then(operationResultOf)
-  return result as { ok: true, value: T } | { ok: false, code: string, status: number }
+function withStatus(result: Result): Result {
+  return result.ok ? result : { ...result, failure: { ...result.failure, status: result.failure.status ?? failureStatus(result.failure.code) } }
+}
+
+async function call(context: OperationApp, name: string, input: unknown = {}): Promise<Result> {
+  return withStatus(await registry.call(name, input, { app: context, caller: callers.get(context) ?? "http" }))
 }
 
 async function value<T>(context: OperationApp, name: string, input: unknown = {}): Promise<T> {
-  const result = await call<T>(context, name, input)
+  const result = await call(context, name, input)
   if (!result.ok) throw new Error(`${name} failed: ${JSON.stringify(result)}`)
-  return result.value
+  return result.output as T
 }
 
 const outputs: unknown[] = []
@@ -138,7 +142,7 @@ describe("member endpoints in the Console operations", () => {
     expect(history.map(row => row.id).sort()).toEqual([first.id, second.id].sort())
     const oldHistory = await value<Array<{ id: string }>>(admin, "webhooks.deliveries", { owner: "user_tom", webhook: `@${old.id}` })
     expect(oldHistory.map(row => row.id)).toEqual([first.id])
-    expect(await call(tomInApp, "webhooks.redeliver", { id: first.id })).toMatchObject({ ok: false, code: "WEBHOOKS_ENDPOINT_NOT_FOUND" })
+    expect(await call(tomInApp, "webhooks.redeliver", { id: first.id })).toMatchObject({ failure: { code: "WEBHOOKS_ENDPOINT_NOT_FOUND" }, ok: false })
   })
 
   it("lists and manages endpoints beyond the default page", async () => {
@@ -162,7 +166,7 @@ describe("member endpoints in the Console operations", () => {
     const unverified = { ...anaInConsole, user: { id: "console_ana", email: "ana@example.com" } }
     const mine = async (caller: OperationApp) => (await value<Array<{ mine: boolean }>>(caller, "webhooks.endpoints"))[0]?.mine
     expect(await mine(unverified)).toBe(false)
-    expect(await call(unverified, "webhooks.redeliver", { id: sent.id })).toMatchObject({ ok: false, code: "WEBHOOKS_DELIVERY_NOT_OWNER" })
+    expect(await call(unverified, "webhooks.redeliver", { id: sent.id })).toMatchObject({ failure: { code: "WEBHOOKS_DELIVERY_NOT_OWNER" }, ok: false })
     expect(await mine(anaInConsole)).toBe(true)
 
     verifiedUsers.delete("ana@example.com")
@@ -171,7 +175,7 @@ describe("member endpoints in the Console operations", () => {
     verifiedUsers.set("ana@example.com", "user_someone_else")
     expect(await mine(anaInConsole)).toBe(false)
     for (const operation of ["webhooks.redeliver", "webhooks.flush"]) {
-      expect(await call(anaInConsole, operation, { id: sent.id })).toMatchObject({ ok: false, code: "WEBHOOKS_DELIVERY_NOT_OWNER", status: 403 })
+      expect(await call(anaInConsole, operation, { id: sent.id })).toMatchObject({ failure: { code: "WEBHOOKS_DELIVERY_NOT_OWNER", status: 403 }, ok: false })
     }
     expect(received).toHaveLength(1)
     const updated = { ...anaInConsole, user: { id: "console_ana", email: "new@example.com", emailVerified: true } }
@@ -226,7 +230,7 @@ describe("member endpoints in the Console operations", () => {
     expect(received).toHaveLength(2)
 
     for (const [caller, id] of [[admin, tomSend.id], [cli, tomSend.id], [anaInConsole, tomSend.id], [consoleNamedLikeAna, anaSend.id], [tomInApp, anaSend.id]] as const) {
-      expect(await call(caller, "webhooks.redeliver", { id })).toMatchObject({ ok: false, code: "WEBHOOKS_DELIVERY_NOT_OWNER", status: 403 })
+      expect(await call(caller, "webhooks.redeliver", { id })).toMatchObject({ failure: { code: "WEBHOOKS_DELIVERY_NOT_OWNER", status: 403 }, ok: false })
     }
     expect(received).toHaveLength(2)
 
@@ -243,7 +247,7 @@ describe("member endpoints in the Console operations", () => {
 
     expect(leakFree(await value(admin, "webhooks.disable-endpoint", { id: ana.id }))).toEqual({ id: ana.id, owner: "user_ana", disabledAt: expect.any(Number), disabledBy: "Admin" })
     expect(await sendToMemberEndpoint("user_ana", { threads: ["thr_2"] }, { event: "comments.send", key: "thr_2" })).toMatchObject([{ code: "WEBHOOKS_ENDPOINT_DISABLED" }, undefined])
-    expect(await call(anaInConsole, "webhooks.redeliver", { id: first.id })).toMatchObject({ ok: false, code: "WEBHOOKS_ENDPOINT_DISABLED", status: 409 })
+    expect(await call(anaInConsole, "webhooks.redeliver", { id: first.id })).toMatchObject({ failure: { code: "WEBHOOKS_ENDPOINT_DISABLED", status: 409 }, ok: false })
     expect(received).toHaveLength(1)
     const [row] = leakFree(await value<Array<{ disabledAt: number | null, disabledBy: string | null }>>(admin, "webhooks.endpoints"))
     expect(row).toMatchObject({ disabledAt: expect.any(Number), disabledBy: "Admin" })
@@ -251,7 +255,7 @@ describe("member endpoints in the Console operations", () => {
     expect(leakFree(await value(admin, "webhooks.enable-endpoint", { id: ana.id }))).toEqual({ id: ana.id, owner: "user_ana", disabledAt: null, disabledBy: null })
     expect((await send("user_ana", "thr_2")).status).toBe("sent")
     expect(received).toHaveLength(2)
-    expect(await call(admin, "webhooks.disable-endpoint", { id: "whe_missing" })).toMatchObject({ ok: false, code: "WEBHOOKS_ENDPOINT_NOT_FOUND", status: 404 })
+    expect(await call(admin, "webhooks.disable-endpoint", { id: "whe_missing" })).toMatchObject({ failure: { code: "WEBHOOKS_ENDPOINT_NOT_FOUND", status: 404 }, ok: false })
   })
 
   it("lets a read-only grant list the endpoints and nothing else", async () => {
@@ -259,7 +263,7 @@ describe("member endpoints in the Console operations", () => {
     const reader: OperationApp = actor("mcp", { access: { mode: "token", sections: ["webhooks:read"], via: "console" }, user: admin.user })
     expect(await call(reader, "webhooks.endpoints")).toMatchObject({ ok: true })
     for (const name of ["webhooks.disable-endpoint", "webhooks.enable-endpoint"]) {
-      expect(await call(reader, name, { id: ana.id })).toMatchObject({ ok: false, code: "WHOCALLS_NOT_ALLOWED", status: 403 })
+      expect(await call(reader, name, { id: ana.id })).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED", status: 403 }, ok: false })
     }
   })
 })

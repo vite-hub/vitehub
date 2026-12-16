@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest"
 
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 
 import { apiKey } from "../src/api-key.ts"
 import { bluesky } from "../src/bluesky.ts"
@@ -20,7 +20,7 @@ const app = "https://agents.example.com"
 function consoleCall(user = "u1"): OperationApp {
   return {
     access: { mode: "token", sections: "all" },
-    request: new Request(`${app}/portal/_vitehub/rpc`, { method: "POST" }),
+    request: new Request(`${app}/portal/_vitehub/rpc/connections.connect`, { method: "POST" }),
     user: { id: user },
   }
 }
@@ -29,9 +29,9 @@ const registry = createOperationRegistry([{ operations: connectionsOperations }]
 
 function operation(name: string) {
   return async (input: unknown, app: OperationApp) => {
-    const result = operationResultOf(await registry.call(name, input, { app, caller: "http" }))
-    if (!result.ok) throw new Error(`${result.code}: ${result.message}`)
-    return result.value
+    const result = await registry.call(name, input, { app, caller: "http" })
+    if (!result.ok) throw new Error(`${result.failure.code}: ${result.failure.why}`)
+    return result.output
   }
 }
 
