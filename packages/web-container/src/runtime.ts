@@ -28,22 +28,3 @@ export interface WebContainerRuntimeContainer {
 export interface WebContainerRuntime {
   boot: (options: { coep: "credentialless" | "require-corp", workdirName?: string }) => Promise<WebContainerRuntimeContainer>
 }
-
-/** The StackBlitz runtime. `@webcontainer/api` loads when the container boots, not before. */
-export const stackBlitzRuntime: WebContainerRuntime = {
-  async boot(options) {
-    const { WebContainer } = await import("@webcontainer/api")
-    const container = await WebContainer.boot(options)
-    return {
-      fs: container.fs,
-      mount: async tree => await container.mount(tree),
-      mountSnapshot: async snapshot => await container.mount(snapshot),
-      setPreviewScript: async script => await container.setPreviewScript(script),
-      spawn: async (...args) => await container.spawn(...args),
-      export: async (path, exportOptions) => await container.export(path, { ...exportOptions, format: "binary" }),
-      onServerReady: listener => container.on("server-ready", listener),
-      onError: listener => container.on("error", listener),
-      teardown: () => container.teardown(),
-    }
-  },
-}

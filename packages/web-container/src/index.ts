@@ -4,7 +4,6 @@ import { defineDiagnostics } from "nostics"
 
 import { webContainerErrorDiagnostics } from "./error-diagnostics.ts"
 import { restoreLinksScript, snapshotLinksFile } from "./links.ts"
-import { stackBlitzRuntime } from "./runtime.ts"
 import type { WebContainerRuntime, WebContainerRuntimeContainer, WebContainerRuntimeProcess } from "./runtime.ts"
 
 export type { FileSystemAPI, FileSystemTree } from "@webcontainer/api"
@@ -454,6 +453,25 @@ async function withSnapshotCacheLock(name: string, update: () => Promise<void>):
 
 function isLockManager(value: unknown): value is { request: (name: string, callback: () => Promise<void>) => Promise<void> } {
   return typeof value === "object" && value !== null && "request" in value && typeof value.request === "function"
+}
+
+/** The StackBlitz runtime. `@webcontainer/api` loads when the container boots, not before. */
+const stackBlitzRuntime: WebContainerRuntime = {
+  async boot(options) {
+    const { WebContainer } = await import("@webcontainer/api")
+    const container = await WebContainer.boot(options)
+    return {
+      fs: container.fs,
+      mount: async tree => await container.mount(tree),
+      mountSnapshot: async snapshot => await container.mount(snapshot),
+      setPreviewScript: async script => await container.setPreviewScript(script),
+      spawn: async (...args) => await container.spawn(...args),
+      export: async (path, exportOptions) => await container.export(path, { ...exportOptions, format: "binary" }),
+      onServerReady: listener => container.on("server-ready", listener),
+      onError: listener => container.on("error", listener),
+      teardown: () => container.teardown(),
+    }
+  },
 }
 
 /**
