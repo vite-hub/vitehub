@@ -188,10 +188,11 @@ async function reusePackFiles(sourceGit: string, previousGit: string, metadata: 
       || (candidate.dev === wanted.dev && candidate.ino === wanted.ino)
     ) continue
     const left = await open(sourceFile, constants.O_RDONLY | constants.O_NOFOLLOW)
-    const right = await open(previousFile, constants.O_RDONLY | constants.O_NOFOLLOW).catch(async (error: unknown) => {
+    const right = await open(previousFile, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => undefined)
+    if (!right) {
       await left.close()
-      throw error
-    })
+      continue
+    }
     try {
       const fdStat = await right.stat()
       if (

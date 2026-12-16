@@ -90,6 +90,14 @@ it('copies again a pack the previous pass changed without changing its size', as
   await exec('git', ['fsck', '--connectivity-only'], { cwd: target })
 })
 
+it('copies again a pack the previous pass made unreadable', async () => {
+  const { target, sourcePack, targetPack, pack, prepare } = await fixture()
+  await chmod(join(targetPack, pack), 0o000)
+  expect(await prepare()).toEqual({ reused: true, reason: 'warm' })
+  await expectFreshPacks(sourcePack, targetPack)
+  await exec('git', ['fsck', '--connectivity-only'], { cwd: target })
+})
+
 it('never moves a symlinked or hard-linked pack, or packs behind a symlinked directory', async () => {
   const { root, target, sourcePack, targetPack, pack, prepare } = await fixture()
   const outside = join(root, 'outside')
