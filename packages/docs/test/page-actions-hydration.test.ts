@@ -7,6 +7,7 @@ import { runInNewContext } from "node:vm"
 
 import * as menu from "@ui-sdk/vue/menu"
 import { Button, CopyButton, Icon, useCopy } from "@vite-hub/ui"
+import * as vueuse from "@vueuse/core"
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { afterEach, expect, it, vi } from "vitest"
 import * as vue from "vue"
@@ -73,6 +74,7 @@ const Menu = evaluate(menuScript.content, {
   vue,
   "@ui-sdk/vue/menu": menu,
   "@vite-hub/ui": { Icon, useCopy },
+  "@vueuse/core": vueuse,
   "#docs/navigation": navigation,
 }, {
   useDocsConfig,
