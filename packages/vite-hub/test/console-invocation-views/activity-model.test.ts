@@ -147,6 +147,30 @@ describe("Invocation activity model", () => {
       expect(activities.map(invocationActivityTitle)).toEqual(["Workspace materialized", "Reacted with eyes"]);
       expect(activities[0]?.status).toBe("completed");
     });
+
+    it("keeps running workspace entry preparation updated with live progress details", () => {
+      const step = "vitehub.workspace.prepare.entries";
+      const running = invocationActivities(invocation([
+        event("vitehub.workspace.prepare.entries.start", { "step.id": step, "vitehub.activity.kind": "preparation", "vitehub.activity.title": "Resolving workspace entries" }),
+        event("vitehub.workspace.prepare.entries.progress", { "step.id": step, "vitehub.activity.detail": "0 directories · 0 entries · 5.0s listing", "vitehub.activity.kind": "preparation", "vitehub.activity.title": "Resolving workspace entries", "workspace.preparation.directories": 0, "workspace.preparation.entries": 0, "workspace.preparation.listingMs": 5_000 }),
+      ], { status: "running" }));
+      expect(running[0]).toMatchObject({
+        kind: "preparation",
+        preview: "0 directories · 0 entries · 5.0s listing",
+        status: "running",
+      });
+
+      const finished = invocationActivities(invocation([
+        event("vitehub.workspace.prepare.entries.start", { "step.id": step, "vitehub.activity.kind": "preparation", "vitehub.activity.title": "Resolving workspace entries" }),
+        event("vitehub.workspace.prepare.entries.progress", { "step.id": step, "vitehub.activity.detail": "0 directories · 0 entries · 5.0s listing", "vitehub.activity.kind": "preparation", "vitehub.activity.title": "Resolving workspace entries" }),
+        event("vitehub.workspace.prepare.entries.finish", { "step.id": step, "vitehub.activity.detail": "12 directories · 92 entries · 2m 38s listing", "vitehub.activity.kind": "preparation", "vitehub.activity.title": "Resolving workspace entries" }),
+      ], { status: "running" }));
+      expect(finished[0]).toMatchObject({
+        kind: "preparation",
+        preview: "12 directories · 92 entries · 2m 38s listing",
+        status: "completed",
+      });
+    });
   });
 
   describe("status and timing", () => {

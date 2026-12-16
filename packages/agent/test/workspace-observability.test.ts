@@ -101,4 +101,69 @@ describe("Workspace setup observability", () => {
       status: "started",
     })).resolves.toBeUndefined()
   })
+
+  it("records live directory, entry, and listing time metrics during workspace entry resolution", async () => {
+    const traceLog = createTraceEventLog({ content: "content" })
+    const observer = createWorkspaceSetupObservers({ traceLog, workspace: "docs" }).preparation
+
+    await observer({
+      data: { paths: null },
+      id: "workspace.prepare.entries",
+      label: "Resolving workspace entries",
+      status: "started",
+    })
+    await observer({
+      data: { directories: 0, entries: 0, listingMs: 5_000, paths: null },
+      durationMs: 5_000,
+      id: "workspace.prepare.entries",
+      label: "Resolving workspace entries",
+      status: "updating",
+    })
+    await observer({
+      data: { directories: 1, entries: 1, listingMs: 420, paths: null },
+      durationMs: 420,
+      id: "workspace.prepare.entries",
+      label: "Resolving workspace entries",
+      status: "updating",
+    })
+    await observer({
+      data: { directories: 12, entries: 92, listingMs: 157_700, paths: null },
+      durationMs: 157_800,
+      id: "workspace.prepare.entries",
+      label: "Resolving workspace entries",
+      status: "completed",
+    })
+
+    expect(traceLog.entries().map(event => event.name)).toEqual([
+      "vitehub.workspace.prepare.entries.start",
+      "vitehub.workspace.prepare.entries.progress",
+      "vitehub.workspace.prepare.entries.progress",
+      "vitehub.workspace.prepare.entries.finish",
+    ])
+    expect(traceLog.entries()[1]).toMatchObject({
+      attributes: {
+        "step.id": "vitehub.workspace.prepare.entries",
+        "vitehub.activity.detail": "0 directories · 0 entries · 5.0s listing",
+        "workspace.preparation.directories": 0,
+        "workspace.preparation.durationMs": 5_000,
+        "workspace.preparation.entries": 0,
+        "workspace.preparation.listingMs": 5_000,
+        "workspace.preparation.status": "updating",
+      },
+      type: "lifecycle",
+    })
+    expect(traceLog.entries()[2]?.attributes?.["vitehub.activity.detail"]).toBe("1 directory · 1 entry · 420ms listing")
+    expect(traceLog.entries()[3]).toMatchObject({
+      attributes: {
+        "step.id": "vitehub.workspace.prepare.entries",
+        "vitehub.activity.detail": "12 directories · 92 entries · 2m 38s listing",
+        "workspace.preparation.directories": 12,
+        "workspace.preparation.durationMs": 157_800,
+        "workspace.preparation.entries": 92,
+        "workspace.preparation.listingMs": 157_700,
+        "workspace.preparation.status": "completed",
+      },
+      type: "lifecycle",
+    })
+  })
 })

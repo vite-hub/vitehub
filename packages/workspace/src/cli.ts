@@ -127,9 +127,19 @@ function writeWorkspaceDevProgress(context: WorkspaceCliContext, event: Workspac
     return
   }
   if (event.status === "updating") {
+    const directories = workspaceDevDataNumber(event, "directories")
+    const entries = workspaceDevDataNumber(event, "entries")
     const files = workspaceDevDataNumber(event, "files")
     const bytes = workspaceDevDataNumber(event, "bytes")
-    const detail = files === undefined ? "" : `: ${files} file${files === 1 ? "" : "s"}${bytes === undefined ? "" : `, ${bytes} bytes`}`
+    const listingMs = workspaceDevDataNumber(event, "listingMs")
+    const parts = [
+      directories === undefined ? undefined : `${directories} ${directories === 1 ? "directory" : "directories"}`,
+      entries === undefined ? undefined : `${entries} ${entries === 1 ? "entry" : "entries"}`,
+      files === undefined ? undefined : `${files} file${files === 1 ? "" : "s"}`,
+      bytes === undefined ? undefined : `${bytes} bytes`,
+      listingMs === undefined ? undefined : `${formatDurationMs(listingMs)} listing`,
+    ].filter((part): part is string => Boolean(part))
+    const detail = parts.length ? `: ${parts.join(", ")}` : ""
     context.stderr.write(`[workspace] ${event.label}${detail}\n`)
     return
   }
