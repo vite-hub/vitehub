@@ -14,7 +14,7 @@ Use this guide for an app that already has `nitro()` in `vite.config.ts` and a `
 Add ViteHub to this Nitro app with `vitehub()` before `nitro()` in `vite.config.ts`, keep `nitro.config.ts`, and check that `GET /api/health` answers. Follow https://vitehub.dev/docs/frameworks/nitro#quick-start
 ::
 
-The app must run Nitro 3 with Vite. ViteHub supports `nitro` `3.0.261102-rc` and `^3.0.261103-rc`.
+The app must run Nitro 3 with Vite. ViteHub supports `nitro` `3.0.261102-rc`, `^3.0.261103-rc`, and `^3.0.261211-rc`.
 
 ### 1. Install
 
