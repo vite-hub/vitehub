@@ -135,6 +135,18 @@ describe("operations capability", () => {
     expect(parses).toBe(2)
   })
 
+  it("keeps two calls that share one input object read-only", async () => {
+    let parses = 0
+    const normalized = defineOperation({
+      description: "Normalize a dry run.", input: v.object({ dryRun: v.pipe(v.boolean(), v.transform(() => ++parses <= 2)) }),
+      kind: "destructive", mcp: { catalog: true }, report: () => "The demo operation finished.", name: "demo.normalized", readOnlyWhen: input => input.dryRun, run: input => input, section: "demo",
+    })
+    const resolved = applyAgentToolPolicies(await tools(operations({ include: ["demo.normalized"], registry: createOperationRegistry([{ operations: [normalized] }]) })))!
+    const input = { dryRun: true }
+    const results = await Promise.all([resolved.demo_normalized!.execute!(input, {}), resolved.demo_normalized!.execute!(input, {})])
+    expect(results).toMatchObject([{ error: { code: "WHOCALLS_READ_ONLY" }, ok: false }, { error: { code: "WHOCALLS_READ_ONLY" }, ok: false }])
+  })
+
   it("returns invalid nested input as a coded result before evaluating readOnlyWhen", async () => {
     const nested = defineOperation({
       description: "Validate a dry run.", input: v.object({ options: v.object({ dryRun: v.boolean() }) }),

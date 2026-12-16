@@ -116,7 +116,7 @@ async function operationTools(context: AgentCapabilityContext, options: { approv
             user,
           },
           caller: "agent",
-          ...(unapproved.delete(input) ? { readOnly: true } : {}),
+          ...(unapproved.has(input) ? { readOnly: true } : {}),
         }))
         if (result.ok) return result.value
         if (result.status < 500) return { error: { code: result.code, ...(result.details ? { details: result.details } : {}), ...(result.fix ? { fix: result.fix } : {}), message: result.message }, ok: false as const }
