@@ -778,7 +778,7 @@ describe("framework package contract", () => {
     expect(consoleRail).toContain("open('vitehub-console')");
     expect(consoleRail).toContain("subscribeConsoleNavigation(props.sectionsBase");
     expect(consoleRail).not.toContain("@nuxt/ui");
-    expect(consoleRail).toContain('window.addEventListener("keydown", onGoToKeydown)');
+    expect(consoleRail).toContain("useShortcut(consoleGoToKey");
     expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-usage.vue`)).toBe(
       true,
     );

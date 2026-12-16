@@ -19,6 +19,7 @@ The upstream issue or pull request is still open.
 | --- | --- | --- | --- |
 | `packages/browser/vite.config.ts` | `browser` | Not reported. | A combined `vp pack` build emits `drivers/cdp.d.ts` even when `internal/host-driver` imports the driver before its entry resolves. |
 | `packages/i18n/vite.config.ts` | `i18n` | Not reported. | A combined `vp pack` build emits `runtime.d.ts` even when `index` imports the runtime before its entry resolves. |
+| `patches/@voidzero-dev__vite-plus-core@8.4.2000.patch` | `createGeneratePlugin` (`isEntry`) | Not reported. | The dts plugin of `vp pack` emits the declaration file of every entry, also when another entry imports it before Rolldown resolves the entry. |
 
 ### babel/babel
 
@@ -159,6 +160,12 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `vitest.shared.ts` | `keepConfigWorkerLimit` | Not reported (Vitest 5.1.2 applies `VITEST_MAX_WORKERS` after the config, so a higher value overrides `fileParallelism: false` and a lower `maxWorkers`, and suites that must run serial run in parallel). | `VITEST_MAX_WORKERS` no longer overrides `fileParallelism: false` or a lower `maxWorkers` in the config. |
+
+### vercel-labs/ui
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/vite-hub/src/console/runtime/components/console-rail.vue` | `goToPending`, `endGoTo`, `cancelGoTo` | [ui#2259](https://github.com/vercel-labs/ui/pull/2259) adds key sequences such as `g then i`. | The lowest supported `@ui-sdk/vue` runs key sequences. Then register each "Go to" chord as one shortcut. |
 
 ### words-with-agents/vite-doctor
 
