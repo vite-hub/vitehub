@@ -2,13 +2,14 @@
 defineProps<{
   scene: { background: string; foreground: string; alt: string };
   hero?: boolean;
+  lazy?: boolean;
 }>();
 </script>
 
 <template>
   <div class="scene overflow-hidden" data-motion="none">
-    <img :src="`/images/cms/${scene.background}.webp`" :alt="hero ? '' : scene.alt" :fetchpriority="hero ? 'high' : 'auto'" />
-    <img :src="`/images/cms/${scene.foreground}.webp`" alt="" :class="scene.foreground" />
+    <img :src="`/images/cms/${scene.background}.webp`" :alt="hero ? '' : scene.alt" :loading="lazy ? 'lazy' : 'eager'" :decoding="lazy ? 'async' : 'auto'" :fetchpriority="hero ? 'high' : 'auto'" />
+    <img :src="`/images/cms/${scene.foreground}.webp`" alt="" :class="scene.foreground" :loading="lazy ? 'lazy' : 'eager'" :decoding="lazy ? 'async' : 'auto'" :fetchpriority="hero ? 'high' : 'auto'" />
   </div>
 </template>
 

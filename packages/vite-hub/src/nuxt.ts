@@ -1576,6 +1576,7 @@ const viteHubNuxtModule: ViteHubNuxtModule = async function viteHubNuxtModule(in
     await addDevicePlugin(nuxt, projectRoot, { version: options.device?.version, auth: Boolean(effectiveAuth) && options.device?.account !== false })
   }
   if (options.webContainer) await addWebContainerBoundaryPlugin(nuxt, projectRoot, options.webContainer.routes)
+  if (isPackageInstalled("@vite-hub/sync")) addNuxtVueImports(nuxt, "vite-hub/sync/vue", ["useAdjacentQueries", "useDelivery", "useDraft", "createLocalCache"])
   if (isPackageInstalled("@vite-hub/sync") && hasSyncDirectory(projectRoot, resolveNuxtServerDirs(nuxt.options))) {
     addNuxtVueImports(nuxt, "vite-hub/sync/vue", ["useSync"])
     addNuxtVueImports(nuxt, "vite-hub/sync/client", ["clearSync"])

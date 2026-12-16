@@ -5,7 +5,7 @@ import { useEventListener } from "@vueuse/core";
 import { computed, onMounted, ref, shallowRef } from "vue";
 
 import type { ConsoleMcpConnection } from "../client/account";
-import { listConsoleMcpConnections, revokeConsoleMcpConnection } from "../client/account";
+import { consoleAgentPrompt, listConsoleMcpConnections, revokeConsoleMcpConnection } from "../client/account";
 import { useConsoleProjects } from "../client/project-session";
 import { useConsoleToast } from "../client/toast";
 import ConsoleCopyPrompt from "./console-copy-prompt.vue";
@@ -16,7 +16,7 @@ import Icon from "./console-icon.vue";
 
 const toast = useConsoleToast();
 const mcpUrl = `${useConsoleProjects().pageOrigin}/mcp/account`;
-const prompt = `Add the vitehub HTTP MCP server at ${mcpUrl}. Let me sign in with OAuth, then run whoami.`;
+const prompt = consoleAgentPrompt(mcpUrl);
 const adding = ref(false);
 const connections = shallowRef<ConsoleMcpConnection[]>();
 const loadProblem = ref(false);

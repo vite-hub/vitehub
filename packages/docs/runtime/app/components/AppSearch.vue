@@ -2,7 +2,7 @@
 import { Empty } from "@vite-hub/ui"
 import { useOnline } from "@vueuse/core"
 import { defineShortcuts } from "#imports"
-import { docsSectionForPath, docsSectionHome } from "#docs/navigation"
+import { createDocsPageSearch, docsSectionForPath, docsSectionHome } from "#docs/navigation"
 
 import { loadDocsSearch, type DocsSearch } from "../utils/docs-search"
 
@@ -25,6 +25,7 @@ const navigation = computed(() => results.value.map(({ id }) => {
 
 const status = ref<"idle" | "loading" | "ready" | "error">("idle")
 let rank: DocsSearch | undefined
+const pages = computed(() => createDocsPageSearch(manifest))
 const { open } = useContentSearch()
 const hasOpened = ref(open.value)
 const inputId = useId()
@@ -68,7 +69,7 @@ defineShortcuts({
 })
 
 async function search(query: string, options?: { limit?: number }) {
-  results.value = rank?.(query, options?.limit ?? 30) ?? []
+  results.value = (rank ?? pages.value)(query, options?.limit ?? 30)
   return results.value
 }
 
@@ -95,7 +96,7 @@ function searchPath(prefix: string) {
       label: searchTerm ? 'sr-only' : '',
       empty: 'py-0',
       modal: status === 'error' && searchTerm ? 'vh-search-failed' : '',
-      content: status === 'error' && searchTerm ? 'hidden' : 'order-last',
+      content: status === 'error' && searchTerm && !results.length ? 'hidden' : 'order-last',
       footer: 'p-0',
       item: 'data-highlighted:not-data-disabled:before:bg-elevated',
     }"
@@ -137,11 +138,11 @@ function searchPath(prefix: string) {
     <template v-if="status === 'error'" #footer>
       <Empty
         tone="error"
-        :title="online ? 'Search unavailable' : 'You’re offline'"
+        :title="!online ? 'You’re offline' : searchTerm && results.length ? 'Showing page matches only' : 'Search unavailable'"
         :description="!online ? 'Search will retry when you reconnect.' : !searchTerm ? 'You can still browse the sections below.' : undefined"
       >
         <template #actions>
-          <UButton variant="outline" icon="i-lucide-refresh-cw" class="pointer-coarse:min-h-11" @click="retry">Retry search</UButton>
+          <UButton variant="outline" class="pointer-coarse:min-h-11" @click="retry">Retry search</UButton>
           <UButton v-if="searchTerm" variant="ghost" class="pointer-coarse:min-h-11" @click="browse">Browse sections</UButton>
         </template>
       </Empty>

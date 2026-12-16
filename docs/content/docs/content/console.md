@@ -80,7 +80,7 @@ An invalid field still saves, so you lose nothing. The editor shows each message
 
 ## Editing together
 
-The Console shows who has a document open, and gives one tab at a time the [edit lease](/docs/content/editing-together). It needs `contentSessionsSchema` in the Workspace history Database. [Live editing](/docs/content/editing-together#live-editing) with Realtime needed the Console that the app served, which is removed.
+The Console shows who has a document open. With [live editing](/docs/content/editing-together#live-editing), people can edit a saved Markdown draft together. An account Console connects each person to the app through a signed WebSocket. Both the Console and the app must support it. If the room is unavailable, the Console gives one tab at a time the [edit lease](/docs/content/editing-together). Both modes need `contentSessionsSchema` in the Workspace history Database.
 
 - **Avatars.** The header shows up to three people, then `+N`. Hover one for `Ana · Editing` or `Ana · Viewing`. List rows show one small avatar, such as `Ana is editing`. The dashboard lists them under **Open now**.
 - **First edit.** Opening does not lock a document. The first keystroke claims the lease, and the edit stays on screen meanwhile. Saving starts once this tab holds it.
@@ -95,11 +95,19 @@ The editor reports every 15 seconds, or 60 while hidden. After 15 minutes withou
 
 ## Preview the page
 
-When the Console and your app share an origin, select **Preview the page** in the editor header. It opens a side preview with **Draft** and **Published** views. In **Draft**, click a field marked with [`contentField()`](/docs/content/server-api#field-addresses) to select it in the editor. The collection needs a `url` on the app origin.
+Select **Preview the page** in the editor header. It opens a side preview with **Draft** and **Published** views. The collection needs a `url` on the app origin.
 
-A Console that shows an app on another origin, such as an `account` Console, has no side preview. Select **Open the preview in a new tab** in the editor header instead. This opens the document's page on your app with its saved draft. The rest of the page shows published content. Wait for the draft to save before you open the preview.
+When the Console and your app share an origin, click a field marked with [`contentField()`](/docs/content/server-api#field-addresses) in the **Draft** view to select it in the editor. You can also edit text fields in place.
+
+A Console that shows an app on another origin, such as an `account` Console or a Console at `https://console.example.com` for an app at `https://www.example.com`, shows the same side preview. The app lets its own Console, and only that origin, post the draft into the frame. The Console cannot read a page of another origin, so the preview does not select fields, edit text in place, or follow the address of the page. It shows the page and the **Draft** and **Published** views, and a page that does not load in 20 seconds shows an error with **Retry**.
+
+The browser sends the cookies of your app in the frame only when the Console and the app are on the same site, such as `console.example.com` and `www.example.com`. When they are on different sites, the frame has no cookies. A page behind [Site access](/docs/console/site-access) then shows its sign-in page, not the document. Open the page in a new tab in that case. A page that sets `X-Frame-Options` or its own `frame-ancestors` policy without the Console origin does not show in the frame either.
+
+Select **Open the preview in a new tab** in the editor header to open the document's page on your app with its saved draft. The rest of the page shows published content. Wait for the draft to save before you open the preview.
 
 The new-tab button also needs `url` on the collection. The Console asks your app first, and the app checks that you may read the document. Then the Console opens the page with a [signed `preview` token](/docs/console/site-access#impersonation-and-content-preview). Your app renders the draft with the [preview frame](/docs/content/preview) of `server/content.ts`.
+
+Keep the preview tab visible. It checks the saved draft every three seconds and reloads the page when the draft changes. A public tab still shows the published document. After publication, reload that tab or [listen for Content changes](/docs/content/server-api#refresh-an-open-page) and refresh the page data.
 
 The editor does not show either preview button for a new document or a translation.
 

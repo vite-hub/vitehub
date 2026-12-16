@@ -222,6 +222,15 @@ describe("workspace CLI", () => {
               type: "progress",
             },
             {
+              event: {
+                data: { directories: 3, entries: 12, listingMs: 5_000 },
+                id: "workspace.prepare.entries",
+                label: "Resolving workspace entries",
+                status: "updating",
+              },
+              type: "progress",
+            },
+            {
               result: {
                 args: ["README.md"],
                 command: "cat",
@@ -264,6 +273,7 @@ describe("workspace CLI", () => {
       expect(stderr.output()).toContain("[workspace] command started; first run may materialize sources.\n")
       expect(stderr.output()).toContain("[workspace] Materializing workspace sources...\n")
       expect(stderr.output()).toContain("[workspace] Materializing source docs: 1 file, 12 bytes\n")
+      expect(stderr.output()).toContain("[workspace] Resolving workspace entries: 3 directories, 12 entries, 5.0s listing\n")
       expect(stderr.output()).toContain("[workspace] command completed")
       expect(stdout.output()).toBe("ok\n")
       const [get, post] = fetchWorkspaceDev.mock.calls

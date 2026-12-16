@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import StarterKit from "@tiptap/starter-kit";
 import { blobUpload, MarkdownEditor } from "../src/markdown-editor.ts";
-import { EditorToolbar, useMarkdownEditor } from "../src/editor.ts";
+import { EditorDragHandle, EditorSuggestionMenu, EditorToolbar, editorHandlersKey, useMarkdownEditor, type EditorHandlers } from "../src/editor.ts";
 
 interface Handler { execute: (editor: Editor) => { run: () => unknown }, isDisabled?: () => boolean }
 interface Item { kind?: string, label?: string }
@@ -72,6 +72,154 @@ it("renders icons on toolbar actions and menu triggers alongside formatting togg
     expect(link).toHaveBeenCalledOnce();
   } finally {
     toolbar.unmount();
+    editor.destroy();
+  }
+});
+
+it("skips bubble toolbar handler checks while hidden and renders controls when shown", async () => {
+  const editor = new Editor({ extensions: [StarterKit], content: "<p>Hello world</p>" });
+  const isActive = vi.fn(() => false);
+  const canExecute = vi.fn(() => true);
+  const customHandlers = ref<EditorHandlers>({
+    bold: { canExecute, execute: instance => instance.chain(), isActive },
+  });
+  let showMenu: (() => void) | undefined;
+  let hideMenu: (() => void) | undefined;
+  const toolbar = mount(EditorToolbar, {
+    attachTo: document.body,
+    global: { provide: { [editorHandlersKey]: customHandlers } },
+    props: {
+      editor,
+      items: [{ "aria-label": "Bold", icon: "i-lucide-bold", kind: "bold" }],
+      layout: "bubble",
+      options: {
+        onShow: () => { showMenu?.(); },
+        onHide: () => { hideMenu?.(); },
+      },
+      shouldShow: ({ state }) => !state.selection.empty,
+      updateDelay: 0,
+    },
+  });
+  try {
+    await flushPromises();
+    editor.commands.insertContent(" typing");
+    await flushPromises();
+    expect(isActive).not.toHaveBeenCalled();
+    expect(canExecute).not.toHaveBeenCalled();
+
+    const shown = new Promise<void>(resolve => { showMenu = resolve; });
+    editor.commands.setTextSelection({ from: 1, to: 6 });
+    await shown;
+    await flushPromises();
+    expect(isActive).toHaveBeenCalled();
+    expect(canExecute).toHaveBeenCalled();
+
+    const callsWhileVisible = canExecute.mock.calls.length;
+    const hidden = new Promise<void>(resolve => { hideMenu = resolve; });
+    editor.commands.setTextSelection(1);
+    await hidden;
+    await flushPromises();
+    editor.commands.insertContent(" more");
+    await flushPromises();
+    expect(canExecute.mock.calls.length).toBe(callsWhileVisible);
+  } finally {
+    toolbar.unmount();
+    editor.destroy();
+  }
+});
+
+it("filters ASCII and accented suggestion items accurately", async () => {
+  const editor = new Editor({ extensions: [StarterKit], content: "<p></p>" });
+  let onQueryChange: ((q: string) => void) | undefined;
+  const TriggerMenuStub = defineComponent({
+    props: { onQueryChange: Function },
+    setup(stubProps, { slots }) {
+      onQueryChange = query => stubProps.onQueryChange?.(query);
+      return () => h("div", slots.default?.());
+    },
+  });
+  const Pass = defineComponent({ setup: (_, { slots }) => () => h("div", slots.default?.()) });
+  const ItemStub = defineComponent({
+    props: { label: String },
+    setup: stubProps => () => h("span", { "data-item": stubProps.label }),
+  });
+  const wrapper = mount(EditorSuggestionMenu, {
+    global: {
+      stubs: {
+        TriggerMenu: TriggerMenuStub,
+        TriggerMenuContent: Pass,
+        TriggerMenuGroup: Pass,
+        TriggerMenuItem: ItemStub,
+        TriggerMenuList: Pass,
+        TriggerMenuStatus: Pass,
+      },
+    },
+    props: {
+      editor,
+      items: [
+        { kind: "paragraph", label: "Image" },
+        { kind: "paragraph", label: "Résumé" },
+        { kind: "paragraph", label: "Café note" },
+        { kind: "paragraph", label: "Callout box" },
+        { kind: "paragraph", label: "Code block" },
+      ],
+    },
+  });
+  try {
+    const search = new Intl.Collator(undefined, { sensitivity: "base", usage: "search" });
+    onQueryChange?.("image");
+    await flushPromises();
+    expect(wrapper.findAll("[data-item]").map(node => node.attributes("data-item"))).toEqual(search.compare("Image", "image") === 0 ? ["Image"] : []);
+
+    onQueryChange?.("cafe");
+    await flushPromises();
+    expect(wrapper.findAll("[data-item]").map(node => node.attributes("data-item"))).toEqual(["Café note"]);
+
+    onQueryChange?.("codeblock");
+    await flushPromises();
+    expect(wrapper.findAll("[data-item]").map(node => node.attributes("data-item"))).toEqual(["Code block"]);
+  } finally {
+    wrapper.unmount();
+    editor.destroy();
+  }
+});
+
+it("skips drag handle node serialization on hover unless a hover listener is bound", async () => {
+  const editor = new Editor({ extensions: [StarterKit], content: "<p>First block</p>" });
+  let triggerNodeChange: ((payload: { pos: number }) => void) | undefined;
+  const HandleStub = defineComponent({
+    props: { onNodeChange: Function },
+    setup(stubProps, { slots }) {
+      triggerNodeChange = payload => stubProps.onNodeChange?.(payload);
+      return () => h("div", slots.default?.());
+    },
+  });
+  const nodeAtSpy = vi.spyOn(editor.state.doc, "nodeAt");
+  const withoutHover = mount(EditorDragHandle, {
+    global: { stubs: { DragHandleVue: HandleStub } },
+    props: { editor },
+  });
+  try {
+    expect(triggerNodeChange).toBeTypeOf("function");
+    triggerNodeChange!({ pos: 0 });
+    expect(nodeAtSpy).not.toHaveBeenCalled();
+  } finally {
+    withoutHover.unmount();
+  }
+
+  triggerNodeChange = undefined;
+  const onHover = vi.fn();
+  const withHover = mount(EditorDragHandle, {
+    global: { stubs: { DragHandleVue: HandleStub } },
+    props: { editor, onHover },
+  });
+  try {
+    expect(triggerNodeChange).toBeTypeOf("function");
+    triggerNodeChange!({ pos: 0 });
+    expect(nodeAtSpy).toHaveBeenCalledWith(0);
+    expect(onHover).toHaveBeenCalledWith(expect.objectContaining({ pos: 0 }));
+  } finally {
+    withHover.unmount();
     editor.destroy();
   }
 });

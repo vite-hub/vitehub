@@ -13,6 +13,13 @@ The tables list the state on 2026-12-10.
 
 The upstream issue or pull request is still open.
 
+### Vite+
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/browser/vite.config.ts` | `browser` | Not reported. | A combined `vp pack` build emits `drivers/cdp.d.ts` even when `internal/host-driver` imports the driver before its entry resolves. |
+| `packages/i18n/vite.config.ts` | `i18n` | Not reported. | A combined `vp pack` build emits `runtime.d.ts` even when `index` imports the runtime before its entry resolves. |
+
 ### babel/babel
 
 | File | Symbol | Upstream | Remove when |
@@ -31,6 +38,7 @@ The upstream issue or pull request is still open.
 | --- | --- | --- | --- |
 | `packages/agent/src/internal/channel-simulation.ts` | `createSimulatedChatAdapter` | [webcontainer-core#1169](https://github.com/stackblitz/webcontainer-core/issues/1169) | A WebContainer keeps `AsyncLocalStorage` after the first `await`. Then the `AsyncLocalStorage.snapshot()` in the `initialize` override is not needed. |
 | `packages/auth/src/web-container-cookies.ts` | `withWebContainerCookies` | Not reported. | The WebContainer preview proxy keeps `HttpOnly` `Set-Cookie` headers. Then Auth does not need to clear `HttpOnly`. |
+| `packages/realtime/src/vite.ts` | `hubRealtime.configureServer` | Not reported. | The WebContainer preview proxy omits `Sec-WebSocket-Protocol` when the browser requests no subprotocol. An empty value makes the WebSocket server reject the upgrade. |
 
 ### vercel/chat
 
@@ -139,11 +147,23 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | `packages/content/src/source-paths.ts` | `restoreSlugSegments` | Not reported. `comark-content` 0.7 keeps accents and `&` in derived paths. | `comark-content` derives the same ASCII path segments as `slugify`. |
 | `packages/content/src/content-hub.ts` | `contentHub` (the type assertion) | Not reported. `comark-content` 0.7 types `search`, `query`, and `media` only through plugin markers. | `contentHub` types the methods of the plugins that the instances use. |
 
+### harlan-zw/nuxt-link-checker
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `patches/nuxt-link-checker@6.0.1.patch` | `extractPayload` and `prerender` | Not reported. `nuxt-link-checker` 6.0.1 stores sliced substrings of full prerendered HTML pages in `linkMap`, reads `ctx.contents` on non-HTML routes, and keeps `linkMap` alive after `prerender:done`. | `nuxt-link-checker` stops retaining full HTML strings in `linkMap` and clears `linkMap` after `prerender:done`. |
+
 ### vitest-dev/vitest
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `vitest.shared.ts` | `keepConfigWorkerLimit` | Not reported (Vitest 5.1.2 applies `VITEST_MAX_WORKERS` after the config, so a higher value overrides `fileParallelism: false` and a lower `maxWorkers`, and suites that must run serial run in parallel). | `VITEST_MAX_WORKERS` no longer overrides `fileParallelism: false` or a lower `maxWorkers` in the config. |
+
+### words-with-agents/vite-doctor
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `patches/vite-doctor@0.3.3.patch` | `patchedDependencies` entry for `vite-doctor@0.3.3` in `pnpm-workspace.yaml` | [vite-doctor#999](https://github.com/words-with-agents/vite-doctor/pull/999) | ViteHub moves to a `vite-doctor` release that includes #999. Then remove the patch file and the `patchedDependencies` entry. |
 
 ## Upstream closed, remove after the fix is in the lowest supported version
 
@@ -151,7 +171,7 @@ The upstream work is finished or replaced. Check the lowest supported version of
 
 ### nitrojs/nitro
 
-The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than every merge here, so none of these fixes is released. The repository requires `^3.0.261103-rc`, and `nitro-compat` allows `3.0.261102-rc`.
+`v3.0.261211-rc` includes these fixes, while `nitro-compat` still allows `3.0.261102-rc` and `^3.0.261103-rc`.
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |

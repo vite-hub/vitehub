@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/vue/button";
 import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { consoleDiagnostic } from "../diagnostics";
+import { isConsoleEmbed, tellConsoleEmbedParent } from "../client/embed";
 
 import { consoleErrorMessage, consoleListQueryFor, createConsoleDocumentsClient } from "../client/documents";
 import { provideConsoleMediaPicker } from "../client/media";
@@ -54,6 +55,7 @@ const props = defineProps<{
 
 const route = useRoute();
 const router = useRouter();
+const embed = isConsoleEmbed();
 const section = computed(() => props.details.id);
 const client = computed(() => createConsoleDocumentsClient(props.documentsBase, section.value));
 const collections = ref<ConsoleDocumentCollection[]>([]);
@@ -257,6 +259,11 @@ async function loadOverview(): Promise<void> {
   }
 }
 
+function onEditorChanged(): void {
+  changes.value++;
+  tellConsoleEmbedParent("saved");
+}
+
 function reload(): void {
   clearDocumentData();
   void loadCollections();
@@ -289,7 +296,7 @@ onBeforeUnmount(() => {
 
 <template>
     <ConsoleDashboardSidebar
-      v-if="!setup?.sourceHeadsOnly"
+      v-if="!setup?.sourceHeadsOnly && !embed"
       id="console-navigation"
       v-model:open="sidebarOpen"
       v-model:collapsed="sidebarCollapsed"
@@ -423,6 +430,7 @@ onBeforeUnmount(() => {
     </ConsoleDashboardSidebar>
 
     <ConsoleSearch
+      v-if="!embed"
       :agents-base="agentsBase"
       :definitions-base="definitionsBase"
       :kv-base="kvBase"
@@ -432,8 +440,16 @@ onBeforeUnmount(() => {
     />
 
     <ConsoleDashboardPanel :id="`${section}-documents`">
+      <ConsoleEmpty
+        v-if="embed && !loading && !(collection && editorDocumentId)"
+        class="min-h-0 flex-1"
+        variant="naked"
+        icon="i-lucide-file-question"
+        title="No document here"
+        description="This window shows one document. Open the Console to see the rest."
+      />
       <ConsoleDocumentDashboard
-        v-if="page?.view.kind === 'document-dashboard'"
+        v-else-if="page?.view.kind === 'document-dashboard'"
         :client="client"
         :collections="collections"
         :error="overviewError ?? error"
@@ -487,7 +503,7 @@ onBeforeUnmount(() => {
           :parent="collection.kind === 'singleton' && settingsPage ? { label: settingsPage.label, to: pageRoute(settingsPage) } : undefined"
           :changes="changes"
           :setup="setup"
-          @changed="changes++"
+          @changed="onEditorChanged"
         />
       </template>
       <template v-else-if="collection">

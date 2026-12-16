@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { consoleMediaFileUrl, consoleMediaUrl } from "../src/console/runtime/client/media-library.ts"
-import { consoleProject, projectFetch, resolveProjectUrl, setConsoleProject } from "../src/console/runtime/client/project.ts"
+import { consoleAppOrigin, consoleProject, projectFetch, resolveProjectUrl, setConsoleProject } from "../src/console/runtime/client/project.ts"
+import { consoleLiveDefinition } from "../src/console/runtime/client/presence.ts"
+import { parseConsoleDocumentSetup } from "../src/console/runtime/definitions.ts"
 import { requestConsoleOperation } from "../src/console/runtime/client/request.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { operationRpcFetch } from "../../internal/test-utils/operation-rpc.ts"
@@ -29,6 +31,14 @@ describe("Console project transport", () => {
     expect(init?.headers).toEqual({ "content-type": "application/json", [consoleRpcHeader]: "1" })
   })
 
+  it("names the origin of the app pages for the page preview", () => {
+    expect(consoleAppOrigin("https://console.test")).toBe("https://console.test")
+    setConsoleProject({ origin: "https://www.test", base: "" })
+    expect(consoleAppOrigin("https://console.test")).toBe("https://www.test")
+    setConsoleProject({ origin: "", base: "/p/site", remote: true, app: { origin: "https://www.test", base: "" } })
+    expect(consoleAppOrigin("https://console.test")).toBe("https://www.test")
+  })
+
   it("keeps the application mount of the page", async () => {
     vi.stubGlobal("fetch", operationRpcFetch(fetchMock))
     setConsoleProject({ origin: "", base: "/portal" })
@@ -36,6 +46,28 @@ describe("Console project transport", () => {
     await projectFetch("/_vitehub/rpc", { method: "POST", body: "{}" })
 
     expect(fetchMock.mock.calls[0]![0]).toBe("/portal/_vitehub/rpc")
+  })
+
+  it("uses only the signed Content room through the account project mount", () => {
+    const live = (definition: string, signed?: unknown) => consoleLiveDefinition(parseConsoleDocumentSetup({ live: { definition, signed } }))
+    expect(live("custom")).toEqual({ definition: "custom" })
+    expect(live("content", true)).toEqual({ definition: "content" })
+
+    setConsoleProject({ origin: "", base: "/p/site", remote: true })
+    expect(live("content", true)).toEqual({ definition: "content", baseURL: "/p/site" })
+    expect(live("content")).toBeUndefined()
+    expect(live("content", "true")).toBeUndefined()
+    expect(live("custom", true)).toBeUndefined()
+
+    setConsoleProject({ origin: "https://app.example.com", base: "/p/site", remote: true })
+    expect(live("content", true)).toBeUndefined()
+    vi.stubGlobal("location", { origin: "https://app.example.com" })
+    expect(live("content", true)).toEqual({ definition: "content", baseURL: "/p/site" })
+  })
+
+  it.each(["/p", "/p/", "/portal", "/p/site/other", "/p/site?x", "/p/site#x", "/p/site\\other", "/p/.", "/p/..", "/p/%2e."])("keeps live editing off an invalid account mount %s", (base) => {
+    setConsoleProject({ origin: "", base, remote: true })
+    expect(consoleLiveDefinition({ live: { definition: "content", signed: true } })).toBeUndefined()
   })
 
   it("builds absolute URLs of a remote project and sends no authorization header", async () => {

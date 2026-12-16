@@ -158,11 +158,7 @@ onBeforeUnmount(() => { catalogRequest?.abort(); fileRequest?.abort(); });
           fix="Make the Agent a folder with an `agent.ts` entry, and add a `skills` folder beside it."
           :docs="consoleEmptyDocs('skills')"
         />
-        <section v-else-if="pins.length && selectedAgent" aria-labelledby="pinned-skills" class="overflow-y-auto border-b border-default" :class="{ 'max-h-1/3 shrink-0': paths.length }">
-          <div class="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 bg-default px-4 py-3 text-xs">
-            <h2 id="pinned-skills" class="font-medium text-highlighted">Pinned Skills</h2>
-            <span v-if="pins.some(pin => pin.choices?.length)" class="text-muted">Changes apply to new Workspaces.</span>
-          </div>
+        <section v-else-if="pins.length && selectedAgent" aria-label="Pinned Skills" class="overflow-y-auto border-b border-default" :class="{ 'max-h-1/3 shrink-0': paths.length }">
           <ul class="divide-y divide-default">
             <ConsoleSkillPin
               v-for="pin in pins"

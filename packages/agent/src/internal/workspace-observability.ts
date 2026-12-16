@@ -24,13 +24,32 @@ function readableBytes(bytes: number | undefined): string | undefined {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
+function readableDuration(durationMs: number | undefined): string | undefined {
+  if (durationMs === undefined || !Number.isFinite(durationMs) || durationMs < 0) return
+  if (durationMs < 1_000) return `${Math.round(durationMs)}ms`
+  if (durationMs < 60_000) return `${(durationMs / 1_000).toFixed(1)}s`
+  const seconds = Math.round(durationMs / 1_000)
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+}
+
 function detail(parts: Array<string | undefined>): string | undefined {
   const values = parts.filter((part): part is string => Boolean(part))
   return values.length ? values.join(" · ") : undefined
 }
 
+function countDetail(count: number | undefined, singular: string, plural: string): string | undefined {
+  return count === undefined ? undefined : `${count} ${count === 1 ? singular : plural}`
+}
+
 function filesDetail(files: number | undefined): string | undefined {
-  return files === undefined ? undefined : `${files} file${files === 1 ? "" : "s"}`
+  return countDetail(files, "file", "files")
+}
+
+function listingDetail(listingMs: number | undefined): string | undefined {
+  const duration = readableDuration(listingMs)
+  return duration ? `${duration} listing` : undefined
 }
 
 function revisionAttributes(revision: WorkspaceMaterializeSourcesProgressEvent["revision"]) {
@@ -125,21 +144,34 @@ export function createWorkspaceSetupObservers(options: WorkspaceSetupObserversOp
     },
     async preparation(event) {
       const bytes = typeof event.data?.bytes === "number" ? event.data.bytes : undefined
+      const directories = typeof event.data?.directories === "number" ? event.data.directories : undefined
+      const entries = typeof event.data?.entries === "number" ? event.data.entries : undefined
       const files = typeof event.data?.files === "number" ? event.data.files : undefined
+      const listingMs = typeof event.data?.listingMs === "number" ? event.data.listingMs : undefined
       const revision = typeof event.data?.revision === "string" ? event.data.revision : undefined
       const stepId = `vitehub.${event.id}`
       await append(options.traceLog, correlatedEvent(options, {
         attributes: {
           "error.message": event.error,
           "step.id": stepId,
-          "vitehub.activity.detail": detail([filesDetail(files), readableBytes(bytes), revision]),
+          "vitehub.activity.detail": detail([
+            countDetail(directories, "directory", "directories"),
+            countDetail(entries, "entry", "entries"),
+            filesDetail(files),
+            readableBytes(bytes),
+            listingDetail(listingMs),
+            revision,
+          ]),
           "vitehub.activity.kind": "preparation",
           "vitehub.activity.title": event.label,
           "vitehub.inspect.target": "workspace",
           "workspace.name": options.workspace,
           "workspace.preparation.bytes": bytes,
+          "workspace.preparation.directories": directories,
           "workspace.preparation.durationMs": event.durationMs,
+          "workspace.preparation.entries": entries,
           "workspace.preparation.files": files,
+          "workspace.preparation.listingMs": listingMs,
           "workspace.preparation.revision": revision,
           "workspace.preparation.status": event.status,
         },

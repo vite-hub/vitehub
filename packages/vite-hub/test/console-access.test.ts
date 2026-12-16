@@ -19,6 +19,7 @@ import { installViteHubConsoleOperations } from "./support/console-operations.ts
 import { hostManagedAuthorize } from "./support/console-authorize.ts"
 import { handleConsoleRpcRequest as handleGuardedRpcRequest } from "./support/console-rpc.ts"
 
+import { signConsoleRequest, type ConsoleCaller } from "@vite-hub/internal/console-signature"
 import { VITEHUB_NITRO_CONFIG_CONTEXT } from "@vite-hub/internal/build/vite"
 
 import type { ResolvedAuthViteConfig } from "@vite-hub/auth"
@@ -550,6 +551,55 @@ describe("Realtime rooms from Console access", () => {
       await expect(content.identify({ event: cli })).resolves.toBeNull()
       await expect(content.authorize({ event: cli, mode: "read" })).resolves.toBe(false)
       await expect(content.user({ event: cli })).resolves.toBeNull()
+    }
+    finally {
+      signer.restore()
+    }
+  })
+
+  it("binds signed sockets to the app, document, person, and section limits", async () => {
+    const signer = await signedConsoleAccess()
+    try {
+      const room = "https://app.example.com/base/_vitehub/realtime/content/blog/post?clientId=1"
+      const member = { via: "console", team: { id: "team" }, user: { id: "ada" } } as const
+      async function connect(caller: ConsoleCaller, url = room) {
+        const signed = await signConsoleRequest({ body: "", caller, key: signer.key, method: "GET", url: room })
+        return requestEvent(new Request(url, { headers: { ...signed, upgrade: "websocket" } }))
+      }
+      const content = consoleRealtimeAccess("content")
+      const editor = await connect({ ...member, sections: ["content:edit"] })
+      await expect(content.identify({ event: editor })).resolves.toEqual({ id: "ada" })
+      await expect(content.authorize({ event: editor, mode: "write" })).resolves.toBe(true)
+      const reader = await connect({ ...member, sections: ["content:read"] })
+      await expect(content.authorize({ event: reader, mode: "read" })).resolves.toBe(true)
+      await expect(content.authorize({ event: reader, mode: "write" })).resolves.toBe(false)
+      await expect(consoleRealtimeAccess("comments").identify({ event: editor })).resolves.toBeNull()
+      await expect(content.identify({ event: await connect(member, room.replace("post", "page")) })).resolves.toBeNull()
+      await expect(content.identify({ event: await connect(member, room.replace("app.", "other.")) })).resolves.toBeNull()
+      for (const caller of [{ via: "cli" }, { ...member, surface: "mcp" }, { ...member, sections: ["kv"] }] satisfies ConsoleCaller[]) {
+        await expect(content.identify({ event: await connect(caller) })).resolves.toBeNull()
+      }
+      installConsoleAccess({ mode: "token", authorize: () => false })
+      await expect(content.identify({ event: await connect(member) })).resolves.toBeNull()
+    }
+    finally {
+      signer.restore()
+    }
+  })
+
+  it("checks a signed binary save before Realtime reads the same state", async () => {
+    const signer = await signedConsoleAccess()
+    try {
+      const url = "https://app.example.com/_vitehub/realtime/content/posts/hello?document=save"
+      const body = Uint8Array.of(0, 0xFE, 1)
+      const caller = { via: "console", user: { id: "ada" }, team: { id: "team" } } as const
+      const headers = await signConsoleRequest({ body, caller, key: signer.key, method: "POST", url })
+      const content = consoleRealtimeAccess("content")
+      const request = new Request(url, { method: "POST", headers, body })
+      await expect(content.authorize({ event: requestEvent(request), mode: "write" })).resolves.toBe(true)
+      expect(new Uint8Array(await request.arrayBuffer())).toEqual(body)
+      const changed = new Request(url, { method: "POST", headers, body: "edited" })
+      await expect(content.authorize({ event: requestEvent(changed), mode: "write" })).resolves.toBe(false)
     }
     finally {
       signer.restore()

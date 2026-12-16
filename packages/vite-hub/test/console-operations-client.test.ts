@@ -53,10 +53,10 @@ describe("team calls", () => {
       "teams.create": answer(200, { ok: true, value: { team: { id: "team_new" } } }),
       "/api/auth/organization/set-active": answer(200, { id: "team_new" }),
     })
-    await createConsoleTeam(" Personal  Notes ")
+    await createConsoleTeam(" Personal  Notes ", "https://example.com/logo.png")
     await createConsoleTeam("Documentation for Platform Work and Hosts")
     expect(calls).toEqual([
-      { body: { name: "Personal Notes" }, name: "teams.create" },
+      { body: { name: "Personal Notes", logoUrl: "https://example.com/logo.png" }, name: "teams.create" },
       { body: { organizationId: "team_new" }, name: "/api/auth/organization/set-active" },
       { body: { name: "Documentation for Platform Work and Hosts" }, name: "teams.create" },
       { body: { organizationId: "team_new" }, name: "/api/auth/organization/set-active" },

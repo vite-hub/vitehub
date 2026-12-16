@@ -406,6 +406,20 @@ describe("Vue Auth composables", () => {
     expect(betterAuth.calls).toEqual([["useSession"]])
   })
 
+  it("keeps the session and retries when connectivity drops while loading the client on reconnect", async () => {
+    const browser = stubBrowser()
+    setSessionSeedResolver(() => signedIn)
+    const session = useUserSession(createAuthClient())
+    betterAuth.failures = 1
+    browser.window.dispatchEvent(new Event("online"))
+    await settle()
+    expect(betterAuth.failures).toBe(0)
+    expect(session.user.value).toEqual(signedIn.user)
+    browser.window.dispatchEvent(new Event("online"))
+    await settle()
+    expect(betterAuth.calls).toEqual([["useSession"]])
+  })
+
   it("stops waiting when the last component that waits unmounts", async () => {
     const { page } = stubBrowser()
     setSessionSeedResolver(() => signedIn)

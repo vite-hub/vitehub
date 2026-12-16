@@ -329,6 +329,7 @@ export default defineNuxtConfig({
 | `fixtures` | `fixtures` | The folder of the apps, relative to the app root. |
 | `start` | None | The URL of a docs page whose code blocks give a file before the step that writes it, such as an Installation page. Without it, that file does not exist before its step. |
 | `pnpmWorkspace` | None | The folder of `pnpm-workspace.yaml`, relative to the app root. Set it when fixtures use `catalog:` or `workspace:` specifiers: the build rewrites them to npm versions, and packs the workspace packages that a fixture uses into its snapshot. The packages are the folders that its `packages` patterns match, as pnpm finds them. |
+| `initialPreviews` | None | A map from fixture directory to Vue component path within that fixture, such as `{ "playground-notes": "src/App.vue" }`. Only use trusted files. The docs app loads the component on the client while the unedited example starts. |
 
 The build writes one module that app pages import, and does not add pages:
 
@@ -500,7 +501,7 @@ Product landing components become plain Markdown, with the hero tagline, hosts, 
 
 Every page gets its title, description, canonical link, Open Graph and Twitter tags, Schema.org (`WebSite`, `WebPage`, `TechArticle`, and a breadcrumb), and a share image, from its frontmatter and the `site` options. [Nuxt SEO](https://nuxtseo.com) does the work: `nuxt-site-config` takes `site`, `nuxt-schema-org` writes the graph, and `nuxt-og-image` renders each image while the build prerenders, so the server carries no renderer and a Worker stays small. The default image shows the site, the section, the page title, and the description. A page sets `seo.image` to share a file of its own. For another design, add `components/OgImage/Docs.takumi.vue` with the props `title`, `description`, `site`, `section`, `logo`, and `host`, and set `ogImage: { component: "Docs" }`. An app page, such as a playground, calls `useDocsSeo({ title, description })` to get the same tags and image.
 
-Search indexes every page by heading. `⌘K` opens it. Page titles rank first, then headings, then text, and a typo still finds the page. A production page loads the index from `/api/_docs/search.json` when a reader hovers or focuses a search button, or when the dialog first opens. With Save-Data on, and in development, the index loads only when the dialog first opens. `::agent-only` content is not indexed.
+Search shows matching pages from the navigation while the full index loads. In development the server checks the Markdown on each request and only parses pages that changed. `⌘K` opens it. Page titles rank first, then headings, then text, and a typo still finds the page. A production page loads the index from `/api/_docs/search.json` when a reader hovers or focuses a search button, or when the dialog first opens. With Save-Data on, and in development, the index loads only when the dialog first opens. `::agent-only` content is not indexed.
 
 ## Comments
 

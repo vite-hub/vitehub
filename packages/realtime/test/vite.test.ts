@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events"
 import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
@@ -21,6 +22,26 @@ afterEach(async () => {
 })
 
 describe("hubRealtime", () => {
+  it("drops the empty WebContainer protocol header before the WebSocket server reads it", async () => {
+    const { hubRealtime } = await import("../src/vite.ts")
+    const { configureServer } = hubRealtime({ driver: "memory" })
+    if (typeof configureServer !== "function") throw new TypeError("Expected a Vite server hook.")
+    const httpServer = new EventEmitter()
+    Object.assign(process.versions, { webcontainer: "1.0" })
+    try {
+      Reflect.apply(configureServer, null, [{ httpServer }])
+    }
+    finally {
+      Reflect.deleteProperty(process.versions, "webcontainer")
+    }
+    const empty = { "sec-websocket-protocol": "" }
+    const vite = { "sec-websocket-protocol": "vite-hmr" }
+    httpServer.emit("upgrade", { headers: empty })
+    httpServer.emit("upgrade", { headers: vite })
+    expect(empty).toEqual({})
+    expect(vite).toEqual({ "sec-websocket-protocol": "vite-hmr" })
+  })
+
   it.each([
     { base: "/", nitro: {}, route: "/_vitehub/realtime/**", served: "" },
     { base: "/portal/", nitro: {}, route: "/_vitehub/realtime/**", served: "/portal" },
@@ -617,7 +638,7 @@ describe("hubRealtime", () => {
     const hook = plugin.config as unknown as (config: Record<string, unknown>, environment: { command: string }) => Promise<void>
     await hook(config, { command })
 
-    expect(contexts).toEqual([{ directory: join(root, ".vitehub/nitro/realtime"), driver, projectRoot: root, serverDirs: undefined }])
+    expect(contexts).toEqual([{ applicationDefinitions: [], directory: join(root, ".vitehub/nitro/realtime"), driver, projectRoot: root, serverDirs: undefined }])
     const registry = await import("node:fs/promises").then(fs => fs.readFile(join(root, ".vitehub/nitro/realtime/registry.mjs"), "utf8"))
     expect(registry).toContain("content.mjs")
     const types = await import("node:fs/promises").then(fs => fs.readFile(join(root, ".vitehub/realtime.d.ts"), "utf8"))
@@ -657,7 +678,10 @@ describe("hubRealtime", () => {
     await mkdir(join(root, "server/realtime"), { recursive: true })
     await writeFile(join(root, "server/realtime/content.ts"), "export default {}\n")
     const { hubRealtime } = await import("../src/vite.ts")
-    const plugin = hubRealtime({ driver: "memory", contribute: () => ({ definitions: [{ handler: join(root, "generated.mjs"), name: "content" }] }) })
+    const plugin = hubRealtime({ driver: "memory", contribute: (context) => {
+      expect(context.applicationDefinitions).toEqual(["content"])
+      return { definitions: [{ handler: join(root, "generated.mjs"), name: "content" }] }
+    } })
     const hook = plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>
     await hook({ root })
     const registry = await import("node:fs/promises").then(fs => fs.readFile(join(root, ".vitehub/nitro/realtime/registry.mjs"), "utf8"))

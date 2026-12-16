@@ -4,8 +4,8 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { build } from "esbuild"
-import { afterEach, expect, it, vi } from "vitest"
+import { build, stop } from "esbuild"
+import { afterAll, afterEach, expect, it, vi } from "vitest"
 import { createWorld, setWorld } from "workflow/runtime"
 
 import { generateWorkflowProviderOutputs } from "../src/internal/vite-build.ts"
@@ -20,6 +20,10 @@ const roots: string[] = []
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { force: true, recursive: true })))
+})
+
+afterAll(async () => {
+  await stop()
 })
 
 async function createApp(files: Record<string, string>): Promise<string> {
