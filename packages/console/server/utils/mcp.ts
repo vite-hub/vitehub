@@ -34,7 +34,7 @@ export async function mcpTeamCaller(caller: McpToolCaller | undefined, team?: st
   return consoleOperationMember(mcpIdentity(caller), team).catch(toolErrorOf)
 }
 
-export function consoleMcpTool<Name extends string, Input, Output>(operation: ConsoleOperation<Name, Input, Output>) {
+export function consoleMcpTool<Name extends string, Input, Output, Accepts>(operation: ConsoleOperation<Name, Input, Output, Accepts>) {
   const { description, idempotent, input, kind, mcp, name, oauthScope, openWorld } = operation
   if (!mcp || !("tool" in mcp)) throw new Error(`${name} has no MCP tool: ${operation.exclude?.mcp ?? ""}`)
   return defineMcpTool({

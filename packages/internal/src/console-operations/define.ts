@@ -31,7 +31,7 @@ export type ConsoleOAuthScope = keyof typeof consoleOAuthScopes
 /** The CLI flags of every Console command. */
 export const consoleOperationFlags: readonly string[] = ["console", "input", "json", "timeout", "yes"]
 
-export type ConsoleOperationDefinition<Name extends string, Input, Output> = Omit<OperationInit<Input, Output>, "http" | "invoke" | "run" | "scope" | "section" | "user"> & {
+export type ConsoleOperationDefinition<Name extends string, Input, Output, Accepts = Input> = Omit<OperationInit<Input, Output, Accepts>, "http" | "invoke" | "run" | "scope" | "section" | "user"> & {
   /** `<group>.<verb>`, such as `apps.list`. The Console route is `POST /api/operations/<name>`. */
   name: Name
   /** For a destructive operation: the input key that confirms the call when it is `true`. Defaults to `confirm`. */
@@ -41,7 +41,7 @@ export type ConsoleOperationDefinition<Name extends string, Input, Output> = Omi
 }
 
 /** A checked Console account operation. It runs only in the Console, so its `run` throws. */
-export type ConsoleOperation<Name extends string = string, Input = unknown, Output = unknown> = OperationDefinition<Input, Output, Name> & Pick<ConsoleOperationDefinition<Name, Input, Output>, "confirm" | "oauthScope"> & {
+export type ConsoleOperation<Name extends string = string, Input = unknown, Output = unknown, Accepts = Input> = OperationDefinition<Input, Output, Name, Accepts> & Pick<ConsoleOperationDefinition<Name, Input, Output>, "confirm" | "oauthScope"> & {
   section: false
 }
 
@@ -61,13 +61,13 @@ export const confirmInput = v.pipe(v.literal(true), v.description("The caller as
  * It defines the entry with `defineOperation()` and checks the rules of the module contract.
  */
 export function defineConsoleOperation<Output>() {
-  return <const Name extends string, Input>(definition: ConsoleOperationDefinition<Name, Input, Output>): ConsoleOperation<Name, Input, Output> => {
+  return <const Name extends string, Input, Accepts>(definition: ConsoleOperationDefinition<Name, Input, Output, Accepts>): ConsoleOperation<Name, Input, Output, Accepts> => {
     const { name } = definition
     if (definition.confirm !== undefined && definition.kind !== "destructive") throw invalidDefinition(name, "only a destructive operation names a confirm key.")
     const run = (): never => {
       throw invalidDefinition(name, "a Console account operation runs only in the Console.")
     }
-    const operation: ConsoleOperation<Name, Input, Output> = { ...defineOperation({ ...definition, run, section: false }, { flags: consoleOperationFlags }), section: false }
+    const operation: ConsoleOperation<Name, Input, Output, Accepts> = { ...defineOperation({ ...definition, run, section: false }, { flags: consoleOperationFlags }), section: false }
     const confirm = consoleOperationConfirmKey(operation)
     const properties = operationInputJsonSchema(operation).properties
     if (confirm && !(isRecord(properties) && confirm in properties)) throw invalidDefinition(name, `the input has no ${JSON.stringify(confirm)} key to confirm the call.`)
