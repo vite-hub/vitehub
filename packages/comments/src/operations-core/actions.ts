@@ -20,7 +20,11 @@ const actions = defineActions({
   "message.deleted": {},
 })
 
-export type CommentActionEvent = Action<keyof typeof actions> & { threadId: string }
+export type CommentActionEvent = Action<keyof typeof actions> & {
+  threadId: string
+  /** The affected message, including the first message of a new thread. */
+  messageId?: string
+}
 
 export interface CommentWriter {
   by: CommentUser
@@ -46,14 +50,14 @@ export async function reportAction(onAction: CommentActionHook | undefined, chan
   const by = personOf(writer.by)
   try {
     const event = actions[action]({
-      at, subject: messageId ?? threadId,
+      at, subject: action === "thread.created" ? threadId : messageId ?? threadId,
       principal: { id: by.id, ...(by.name && { name: by.name }), ...(by.guest && { kind: "guest" }) },
       ...(actor && {
         client: actor.via ?? actor.id,
         agent: { harness: actor.name ?? actor.id, ...(actor.model && { model: actor.model }), ...(session && !by.guest && { session }) },
       }),
     })
-    await onAction({ ...event, threadId })
+    await onAction({ ...event, threadId, ...(messageId && { messageId }) })
   }
   catch (error) {
     logFailure({ field: "comments", fields: { hook: "onAction", thread: threadId }, message: "Comments onAction failed", error }, () => globalThis.console.error("[vitehub] Comments onAction failed:", error))

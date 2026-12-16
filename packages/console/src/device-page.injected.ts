@@ -94,7 +94,15 @@ async function review(code) {
   if (answer.status !== "pending") return finish("This code was used", "Run vitehub login again for a new code.");
   const account = await fetch("/api/account", { credentials: "same-origin" }).then(response => response.ok ? response.json() : null).catch(() => null);
   const teams = account && Array.isArray(account.teams) ? account.teams : [];
-  if (!teams.length) throw new Error("Your account has no team. Open the Console first.");
+  if (!teams.length) {
+    heading.textContent = "Join or create a team";
+    text.textContent = "Open your invitation or create a team in the Console. Then return here to approve the CLI.";
+    form.hidden = true;
+    buttons.replaceChildren();
+    button("Open Console", () => { window.open("/home", "_blank", "noopener"); }, true);
+    button("Check again", () => review(code));
+    return;
+  }
   const select = $("#team");
   select.replaceChildren(...teams.map(team => new Option(team.name, team.id, false, team.id === account.teamId)));
   select.hidden = teams.length < 2;

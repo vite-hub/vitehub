@@ -1,3 +1,4 @@
+import { detachString } from "@vite-hub/internal/strings"
 import { ELEMENT_NODE, parse, walkSync } from "ultrahtml"
 
 import { docsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -77,18 +78,20 @@ export function readDocsSeoPage(path: string, html: string, origin: string): Doc
   const links = new Set<string>()
   for (const match of body.matchAll(/<a\b[^>]*>/gi)) {
     const link = appPath(attribute(match[0], "href"), path, origin)
-    if (link) links.add(link)
+    if (link) links.add(detachString(link))
   }
+  const canonicalPath = canonical === undefined ? null : appPath(canonical, path, origin) ?? canonical
+  const twitterCard = meta("twitter:card")?.trim() || null
   return {
     path,
-    title: decode(head.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "").trim(),
-    description: (meta("description") ?? "").trim(),
-    canonical: canonical === undefined ? null : appPath(canonical, path, origin) ?? canonical,
+    title: detachString(decode(head.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "").trim()),
+    description: detachString((meta("description") ?? "").trim()),
+    canonical: canonicalPath === null ? null : detachString(canonicalPath),
     noindex: /\bnoindex\b/i.test(meta("robots") ?? ""),
     redirect: meta("refresh") !== undefined,
-    bytes: new TextEncoder().encode(html).byteLength,
+    bytes: Buffer.byteLength(html),
     openGraphMissing: docsOpenGraphTags.filter(tag => !openGraph.has(tag)),
-    twitterCard: meta("twitter:card")?.trim() || null,
+    twitterCard: twitterCard === null ? null : detachString(twitterCard),
     h1: levels.filter(level => level === 1).length,
     headingSkip: skip > 0 ? `h${levels[skip - 1]} → h${levels[skip]}` : null,
     words: text.split(/\s+/).filter(Boolean).length,

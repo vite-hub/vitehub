@@ -240,6 +240,38 @@ describe("hubMcp", () => {
     expect((await inspectors[2]?.list())?.[0]?.fields).toContainEqual({ label: "Public route", value: "/mcp/public (resources with access: \"public\")" })
   })
 
+  it("serves a Markdown file in server/mcp/prompts as a prompt, with the frontmatter as its title, description, and access", async () => {
+    const root = app({
+      "server/mcp/prompts/design.md": "---\ntitle: Design system\ndescription: >-\n  Style charts\n  and slides.\naccess: public\n---\n\nFollow the \"design\" guide.\n",
+      "server/mcp/prompts/plain.md": "Summarize the week.\n",
+      "server/mcp/prompts/review.ts": tool,
+      "server/mcp/tools/add.ts": tool,
+    })
+    const { plugin } = configure(root)
+    const entry = readFileSync(join(root, ".vitehub/nitro/mcp/handler.ts"), "utf8")
+    expect(entry).toContain("const prompt0 = { title: \"Design system\", description: \"Style charts and slides.\", access: \"public\", handler: () => \"Follow the \\\"design\\\" guide.\" }")
+    expect(entry).toContain("const prompt1 = { handler: () => \"Summarize the week.\" }")
+    expect(entry).toContain("  prompts: { \"design\": prompt0, \"plain\": prompt1, \"review\": prompt2 },")
+    const inspect = plugin.vitehub.inspect as () => ViteHubInspectionContributor
+    expect((await inspect().definitions?.[1]?.list())?.map(prompt => prompt.file)).toEqual(["server/mcp/prompts/design.md", "server/mcp/prompts/plain.md", "server/mcp/prompts/review.ts"])
+  })
+
+  it.each([
+    ["an unknown frontmatter field", "---\narguments: [id]\n---\nText\n"],
+    ["a title that is not text", "---\ntitle: [a]\n---\nText\n"],
+    ["an access other than public", "---\naccess: private\n---\nText\n"],
+    ["a frontmatter that is not YAML", "---\ntitle: \"a\n---\nText\n"],
+    ["no text", "---\ntitle: Empty\n---\n"],
+  ])("fails the build for a Markdown prompt with %s", (_, markdown) => {
+    const root = app({ "server/mcp/prompts/design.md": markdown, "server/mcp/tools/add.ts": tool })
+    expect(() => configure(root)).toThrow(expect.objectContaining({ name: "MCP_PROMPT_MARKDOWN_INVALID", message: expect.stringContaining("server/mcp/prompts/design.md") }))
+  })
+
+  it("fails the build when a Markdown prompt and a prompt module have the same name", () => {
+    const root = app({ "server/mcp/prompts/review.md": "Text\n", "server/mcp/prompts/review.ts": tool, "server/mcp/tools/add.ts": tool })
+    expect(() => configure(root)).toThrow(/Duplicate MCP prompt name "review"/)
+  })
+
   it("passes the hooks of server/mcp.ts and types caller with what resolveCaller returns", () => {
     const root = app({
       "server/mcp.ts": "import { defineMcpHooks } from \"@vite-hub/mcp\"\n\nexport default defineMcpHooks({ resolveCaller: () => ({ teamId: \"t1\" }) })\n",

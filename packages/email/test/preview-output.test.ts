@@ -57,7 +57,7 @@ it.each([["serve", false], ["serve", undefined], ["build", false], ["build", und
         import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
         import { emailOperations } from ${JSON.stringify(resolve("src/operations.ts"))}
         const registry = createOperationRegistry([{ operations: emailOperations }])
-        const context = { access: { mode: "app", sections: ["email"] }, surface: "console", user: null }
+        const context = { access: { mode: "app", sections: ["email"] }, user: null }
         const outbox = await Promise.all([
           registry.call("email.outbox-list", {}, { app: context, caller: "http" }).then(operationResultOf),
           registry.call("email.outbox-show", { id: "outbox-1" }, { app: context, caller: "http" }).then(operationResultOf),

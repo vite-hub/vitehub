@@ -71,6 +71,11 @@ function sameOrigin(): boolean {
   return active.origin === "" || active.origin === pageOrigin
 }
 
+/** The origin of the pages of the app, such as `https://www.example.com`. It is the Console page origin when the app runs there. */
+export function consoleAppOrigin(pageOrigin: string): string {
+  return (active.app ?? active).origin || pageOrigin
+}
+
 /** Whether the project runs away from the Console page, such as in an `account` Console. */
 export function isRemoteProject(): boolean {
   return active.remote === true || !sameOrigin()

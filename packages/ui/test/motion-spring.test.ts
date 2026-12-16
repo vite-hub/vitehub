@@ -101,6 +101,29 @@ describe("createSpring", () => {
     expect(max).toBeLessThanOrEqual(1);
   });
 
+  it.each([
+    [1, 0.4, 0.005],
+    [111, 0.4, 0.35],
+    [500, 0.45, 0.35],
+  ] as const)("settles a glide of %s in under %ss with a final step under %s", (target, seconds, maxStep) => {
+    const values: number[] = [];
+    const spring = createSpring(0, value => values.push(value), springs.glide);
+    spring.to(target);
+    const frames = framesUntilIdle();
+    expect(frames / 60).toBeLessThan(seconds);
+    expect(values.at(-1)).toBe(target);
+    expect(Math.abs(target - values.at(-2)!)).toBeLessThan(maxStep);
+  });
+
+  it("keeps its tolerance when retargeted near rest while still moving", () => {
+    const spring = createSpring(0, () => {}, springs.glide);
+    spring.to(111);
+    tick(16);
+    spring.to(111.1);
+    expect(framesUntilIdle()).toBeLessThan(10);
+    expect(spring.value).toBe(111.1);
+  });
+
   it("asks for frames only while a spring moves", () => {
     const spring = createSpring(0, () => {});
     expect(queue).toHaveLength(0);

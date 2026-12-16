@@ -72,6 +72,20 @@ function emptyPersonalTeam(teams: { id: string, emptyPersonal: boolean }[]) {
   return teams.length === 2 ? teams.find(team => team.emptyPersonal)?.id : undefined
 }
 
+export function defaultTeamInvitation(db: ConsoleDatabase, teamId: string, user: { email?: unknown, emailVerified?: unknown }) {
+  const email = String(user.email ?? "").toLowerCase()
+  if (!email || user.emailVerified !== true || isPasskeyEmail(email) || isGitHubInvitationEmail(email)) return []
+  return db.select({ id: invitation.id, teamName: organization.name }).from(invitation)
+    .innerJoin(organization, eq(organization.id, invitation.organizationId))
+    .where(and(
+      eq(invitation.organizationId, teamId),
+      sql`lower(${invitation.email}) = ${email}`,
+      eq(invitation.status, "pending"),
+      gt(invitation.expiresAt, new Date()),
+    ))
+    .orderBy(asc(invitation.createdAt), asc(invitation.id)).limit(1)
+}
+
 /**
  * The account of a signed-in person: their teams, their roles in the session's team, and its projects. The caller
  * checked the session once and passes its user. The reads run in parallel.
@@ -101,17 +115,7 @@ export async function readConsoleAccount(
       .where(eq(member.userId, user.id))
       .orderBy(asc(member.createdAt), asc(organization.id)),
     sessionTeam ? listConsoleProjects(db, sessionTeam) : [],
-    preferred && preferred !== sessionTeam && user.emailVerified === true && !isPasskeyEmail(email) && !isGitHubInvitationEmail(email)
-      ? db.select({ id: invitation.id, teamName: organization.name }).from(invitation)
-        .innerJoin(organization, eq(organization.id, invitation.organizationId))
-        .where(and(
-          eq(invitation.organizationId, preferred),
-          sql`lower(${invitation.email}) = ${email.toLowerCase()}`,
-          eq(invitation.status, "pending"),
-          gt(invitation.expiresAt, new Date()),
-        ))
-        .orderBy(asc(invitation.createdAt), asc(invitation.id)).limit(1)
-      : [],
+    preferred && preferred !== sessionTeam ? defaultTeamInvitation(db, preferred, user) : [],
   ])
   const active = memberships.find(team => team.id === sessionTeam)
   const personal = emptyPersonalTeam(memberships)
@@ -141,18 +145,17 @@ export function accountName(context: string | null | undefined): string {
   return name || "ViteHub user"
 }
 
-/** Every account has a personal team, like Executor. The slug is the user id, so it cannot collide. */
+/** Identify personal teams created automatically by earlier versions. */
 export function personalTeam(userId: string): { name: string, slug: string } {
   return { name: "Personal", slug: `${personalTeamSlugPrefix}${userId.toLowerCase()}` }
 }
 
-function defaultTeamId() {
+export function defaultTeamId() {
   return readConsoleRuntimeEnv("VITEHUB_CONSOLE_DEFAULT_TEAM")?.trim()
 }
 
 /** Prefer the configured team for members. Otherwise skip an empty personal team when there is one alternative. */
-export async function sessionTeam(userId: string, context: GenericEndpointContext | null, db: ConsoleDatabase): Promise<string | undefined> {
-  if (!context) return undefined
+export async function sessionTeam(userId: string, db: ConsoleDatabase): Promise<string | undefined> {
   const preferred = defaultTeamId()
   const order = [asc(member.createdAt), asc(organization.id)]
   if (preferred) order.unshift(desc(eq(organization.id, preferred)))
@@ -162,13 +165,7 @@ export async function sessionTeam(userId: string, context: GenericEndpointContex
     .orderBy(...order)
     .limit(3)
   const personal = emptyPersonalTeam(teams)
-  const first = teams.find(team => team.id === preferred || team.id !== personal)
-  if (first) return first.id
-  const adapter = context.context.adapter
-  const now = new Date()
-  const team = await adapter.create<Record<string, unknown>, { id: string }>({ model: "organization", data: { ...personalTeam(userId), createdAt: now } })
-  await adapter.create({ model: "member", data: { organizationId: team.id, userId, role: "owner", createdAt: now } })
-  return team.id
+  return teams.find(team => team.id === preferred || team.id !== personal)?.id
 }
 
 function passkeySignUpClosed(): APIError {

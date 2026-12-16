@@ -30,7 +30,7 @@ import type { GitHubHost } from "../github/index.ts";
 import { PullRequestInbox, normalizePullRequest, type Claim, type Snapshot } from "./inbox/store.ts";
 import { matchesBabysitterPullRequestFilter } from "./pull-request-filter.ts";
 import { snapshotPrompt, assertPromptFits } from "./inbox/snapshot-prompt.ts";
-import { snapshotPullRequest, createClaimStopCheck, claimStopReason } from "./inbox/claim-state.ts";
+import { snapshotPullRequest, createClaimStopCheck, claimStopReason, claimStateOf } from "./inbox/claim-state.ts";
 import { hydrateSnapshot, readHeadChecks, reconcileOneSnapshot, readForgePullRequestThreads, detectChangedPullRequests, probeChangedSnapshots, type ReadGraphql } from "./inbox/snapshot-sync.ts";
 import type { PullRequestInboxStorage } from "./inbox/storage.ts";
 import { actionLocation, hydrateFailedCiEvidence, newestCheckRun } from "./inbox/ci-evidence.ts";
@@ -920,7 +920,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       polling = false;
     const check = createClaimStopCheck(
       claim,
-      () => pullRequestInbox.get(claim.snapshot.repository, claim.snapshot.number),
+      () => pullRequestInbox.claimState(claim.snapshot.repository, claim.snapshot.number),
       createProviderHeadReader(providerDirectory, pushedHead),
       () => pullRequestInbox.now(),
     );
@@ -2597,7 +2597,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 if (current.sourcePushOverflow || current.sourcePushHeads?.some(head => !verifiedPushHeads.has(head)) || current.sourcePushHead !== inboxClaim.snapshot.sourcePushHead && !verifiedPushHeads.has(current.sourcePushHead ?? "")) {
                   throw new DOMException("Pull request source branch changed before synchronize.", "AbortError");
                 }
-                const stopped = claimStopReason(inboxClaim, current, observedHead && pendingInboxHeads.has(observedHead) ? observedHead : pushedHead, pullRequestInbox.now());
+                const stopped = claimStopReason(inboxClaim, claimStateOf(current), observedHead && pendingInboxHeads.has(observedHead) ? observedHead : pushedHead, pullRequestInbox.now());
                 if (stopped) throw new DOMException(stopped, "AbortError");
                 if (pushedHead && observedHead === pushedHead) {
                   pendingInboxHeads.clear(); pendingInboxHeads.add(pushedHead);

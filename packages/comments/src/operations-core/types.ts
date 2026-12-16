@@ -224,6 +224,8 @@ export interface CommentDelivery {
   /** `pending` while it waits or goes out, `failed` when the server refused it. */
   status: "pending" | "failed"
   requestId: string
+  /** Start of the current attempt in Unix milliseconds. Absent while the draft waits in line. */
+  sendingSince?: number
   /** The files that go with it, to show before the server stores them. */
   files: Blob[]
   /** Why the last try did not go out. A `pending` message with an error waits to try again. */

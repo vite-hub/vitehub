@@ -9,6 +9,7 @@ import { isRuntimeRecord } from '../../internal/runtime-type.ts'
 import { createNodeSqliteInboxStorage, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage } from './storage.ts'
 import type { AgentRunActivity } from '@vite-hub/agent'
 import { isBabysitterCheckRun } from '../check-run.ts'
+import type { ClaimState } from './claim-state.ts'
 import { isStatusDeliveryCurrent, statusProjectionText, statusAcknowledgementSchema, statusDeliverySchema, statusOutboxPrefix, statusSentPrefix, statusWriterPrefix, statusTargetKey, workerBlockerPrefix, type StatusDelivery } from './status-delivery.ts'
 
 import type { GitHubPullRequestFilter, GitHubPullRequestFilterContext } from '@vite-hub/agent/channels'
@@ -303,6 +304,7 @@ export class PullRequestInbox {
     this.tables = { pullRequests: `${prefix}pull_requests`, deliveries: `${prefix}deliveries`, meta: `${prefix}meta`, schemaVersion: `${prefix}schema_version` }
   }
   async close(): Promise<void> { if (this.ownsStorage) await this.storage.close?.() }
+  private readonly stored = new WeakMap<Snapshot, { value: string; summary: string }>()
   private async init(): Promise<void> {
     this.ready ??= this.storage.transaction(async tx => {
       const t = this.tables
@@ -415,8 +417,12 @@ export class PullRequestInbox {
     return snapshot
   }
   private async getIn(tx: PullRequestInboxExecutor, repository: string, number: number): Promise<Snapshot | undefined> {
-    const [row] = await tx.execute(`SELECT value FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
-    return row ? this.cleanSnapshot(parseSnapshot(JSON.parse(stringValue(row.value)))) : undefined
+    const [row] = await tx.execute(`SELECT value, summary FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
+    if (!row) return undefined
+    const value = stringValue(row.value)
+    const snapshot = this.cleanSnapshot(parseSnapshot(JSON.parse(value)))
+    this.stored.set(snapshot, { value, summary: stringValue(row.summary) })
+    return snapshot
   }
   /** A snapshot for a queue-wide scan. An invalid row is reported and skipped. */
   private async getRowIn(tx: PullRequestInboxExecutor, row: PullRequestInboxRow): Promise<Snapshot | undefined> {
@@ -427,6 +433,15 @@ export class PullRequestInbox {
   async get(repository: string, number: number): Promise<Snapshot | undefined> {
     await this.init()
     return await this.getIn({ execute: (statement, args) => this.storage.execute(statement, args) }, repository, number)
+  }
+  /** Reads only the indexed columns `claimStopReason` needs, with no snapshot parse. */
+  async claimState(repository: string, number: number): Promise<ClaimState | undefined> {
+    await this.init()
+    const [row] = await this.storage.execute(`SELECT lease, lease_until, status, state, head_sha FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
+    if (!row) return undefined
+    const status = stringValue(row.status)
+    if (status !== 'ready' && status !== 'working' && status !== 'waiting' && status !== 'terminal') return undefined
+    return { lease: row.lease === null ? null : stringValue(row.lease), leaseUntil: Number(row.lease_until), status, state: row.state === null ? undefined : stringValue(row.state), headSha: row.head_sha === null ? undefined : stringValue(row.head_sha) }
   }
   async all(): Promise<Snapshot[]> {
     if (!this.repositories.length) return []
@@ -464,15 +479,18 @@ export class PullRequestInbox {
     if (!s.lease) delete s.prospectivePush
     this.compactTerminal(s)
     const head = s.pr?.head?.sha
+    const value = JSON.stringify(s), summary = JSON.stringify(summaryOf(s))
+    const stored = this.stored.get(s)
     const leaseHeads = s.lease ? [...new Set([...s.sourcePushHeads ?? [], ...s.prospectivePush?.token === s.lease ? s.prospectivePush.heads : []])] : undefined
-    await tx.execute(`INSERT OR REPLACE INTO ${this.tables.pullRequests} (scope, repository, number, value, summary, status, generation, handled,
+    if (stored?.value !== value || stored.summary !== summary) await tx.execute(`INSERT OR REPLACE INTO ${this.tables.pullRequests} (scope, repository, number, value, summary, status, generation, handled,
       dirty_at, next_at, lease, lease_until, waiting, progress_blocked, state, head_sha, head_ref, base_ref, wait_head, lease_heads)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
-      this.scope, s.repository, s.number, JSON.stringify(s), JSON.stringify(summaryOf(s)), s.status, s.generation, s.handled,
+      this.scope, s.repository, s.number, value, summary, s.status, s.generation, s.handled,
       s.dirtyAt, s.nextAt, s.lease, s.leaseUntil, s.wait ? 1 : 0, s.progressBudget?.exhausted && s.progressBudget.head === head ? 1 : 0,
       s.pr?.state === undefined ? null : String(s.pr.state).toLowerCase(), head ?? null, s.pr?.head?.ref ?? null, s.pr?.base?.ref ?? null,
       s.wait?.headSha ?? null, leaseHeads ? JSON.stringify(leaseHeads) : null,
     ])
+    this.stored.set(s, { value, summary })
     if (s.pr?.state === 'closed') await this.retireFoldIn(tx, s.repository, s.number)
     if (this.activityAuthors.size && (s.status === 'terminal' || reopened || resumed || readySuperseded)) {
       const target = statusTargetKey(s)
@@ -1038,7 +1056,7 @@ export class PullRequestInbox {
         if (marks) marks.persist = performance.now()
         const result: GitHubInboxDeliveryResult = { accepted: true, queued, updated }
         if (reason) Object.assign(result, { ignored: true, reason })
-        await tx.execute(`INSERT INTO ${t.deliveries} (scope, id, event, received, payload, result) VALUES (?,?,?,?,?,?)`, [this.scope, id, event, this.clock(), JSON.stringify(payload), JSON.stringify(result)])
+        await tx.execute(`INSERT INTO ${t.deliveries} (scope, id, event, received, payload, result) VALUES (?,?,?,?,?,?)`, [this.scope, id, event, this.clock(), reason ? null : JSON.stringify(payload), JSON.stringify(result)])
         return result
       }
       if (!this.repositories.includes(repository)) return await finish('repository not configured')

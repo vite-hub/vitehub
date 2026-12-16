@@ -100,9 +100,10 @@ export interface CommentsRuntime {
 
 /** Runs the hooks that follow a change of a thread: the pull request sync and the notice to its open pages. */
 export async function threadChanged(runtime: CommentsRuntime, thread: CommentThread, action: CommentActionEvent["action"], writer?: CommentWriter, messageId?: string): Promise<void> {
+  const changedAt = action === "thread.resolved" ? thread.resolvedAt ?? thread.updatedAt : thread.updatedAt
   await reportAction(runtime.definition.onAction, {
     threadId: thread.id, action, writer, messageId,
-    at: action === "thread.deleted" ? Date.now() : thread.updatedAt,
+    at: action === "thread.deleted" ? Date.now() : changedAt,
   })
   runtime.forge?.changed(thread.id)
   await runtime.changed?.(thread).catch(() => undefined)
@@ -407,7 +408,7 @@ export async function createThread(runtime: CommentsRuntime, input: CreateThread
   })
   if (created.id !== threadId) return retried(created, input, options.canRead)
   await announce(runtime, created, created.messages[0], mentioned, mentioned, { comment: true, ...(options.request ? { request: options.request } : {}), ...(options.waitUntil ? { waitUntil: options.waitUntil } : {}) })
-  await threadChanged(runtime, created, "thread.created", options.writer)
+  await threadChanged(runtime, created, "thread.created", options.writer, created.messages[0]?.id)
   return created
 }
 

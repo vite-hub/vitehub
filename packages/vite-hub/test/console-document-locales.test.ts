@@ -189,11 +189,11 @@ describe("Editing a translation", () => {
     wrapper.unmount()
   })
 
-  it.each(["", "https://app.example.com"])("keeps preview controls on the source locale, and only for a same-origin project, for project origin %j", async (origin) => {
+  it.each(["", "https://app.example.com"])("keeps preview controls on the source locale only, for project origin %j", async (origin) => {
     setConsoleProject({ origin, base: "" })
     const original = mountEditor(source)
     await flushPromises()
-    expect(original.wrapper.find("button[aria-label='Preview the page']").exists()).toBe(!origin)
+    expect(original.wrapper.find("button[aria-label='Preview the page']").exists()).toBe(true)
     expect(original.wrapper.find("button[aria-label='Preview: open in the app']").exists()).toBe(false)
     original.wrapper.unmount()
 

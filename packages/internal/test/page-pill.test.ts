@@ -326,6 +326,17 @@ describe("pill while the page asks for the mark", () => {
     mark.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId: 1 }))
     controller.abort()
     expect(storedViteHubPageDock(storage.dock)).toEqual({ edge: "bottom", at: 72.2 })
+    expect(shown(element)).toEqual(["bottom", "72.2", false])
+  })
+
+  it("keeps a dock on the bottom edge where the person put it, and opens flat there", () => {
+    localStorage.setItem(storage.dock, JSON.stringify({ edge: "bottom", at: 30 }))
+    const { element, mark, places } = mount({ markOnly })
+    expect(shown(element)).toEqual(["bottom", "30", true])
+    mark.click()
+    expect(shown(element)).toEqual(["bottom", "30", false])
+    expect(element.shadowRoot!.querySelector("[role=toolbar]")!.getAttribute("aria-orientation")).toBe("horizontal")
+    expect(places.at(-1)).toMatchObject({ edge: "bottom", at: 30, collapsed: false })
   })
 
   it("keeps a dock on another edge where the person put it", () => {

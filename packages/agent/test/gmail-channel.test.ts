@@ -586,14 +586,56 @@ describe("gmail() Channel", () => {
         },
       })
       expect(delivered).toEqual(["inbox", "unknown", "restored"])
-      expect(client.mock.calls.filter(([request]) => request.query?.format === "minimal").map(([request]) => request.path)).toEqual(messages.map(message => `messages/${message.id}`))
-      expect(client.mock.calls.filter(([request]) => request.query?.format === "full").map(([request]) => request.path)).toEqual([
-        "messages/inbox", "messages/unknown", "messages/restored",
-      ])
+      const paths = (format: string) => client.mock.calls.filter(([request]) => request.query?.format === format).map(([request]) => request.path).sort()
+      expect(paths("minimal")).toEqual(["messages/empty", "messages/restored", "messages/sent", "messages/unknown"])
+      expect(paths("full")).toEqual(["messages/archived", "messages/inbox", "messages/restored", "messages/unknown"])
       expect(await storedCursor(state)).toBe("200")
     } finally {
       await state.disconnect()
     }
+  })
+
+  it("reads each history-confirmed Inbox message with one request, and still skips one archived before the full read", async () => {
+    const state = createLibsqlAgentState({ url: ":memory:" })
+    await state.connect()
+    try {
+      await state.set("mail:mailbox", { historyId: "100" })
+      const delivered: string[] = []
+      const client = vi.fn<GmailClient>(async request => {
+        if (request.path === "history") return { historyId: "200", history: [{ messagesAdded: [
+          { message: { id: "a", labelIds: ["INBOX"] } }, { message: { id: "b", labelIds: ["INBOX"] } }, { message: { id: "gone", labelIds: ["INBOX"] } },
+        ] }] }
+        if (request.path === "messages/gone") return { ...apiMessage("gone", "Archived since history"), labelIds: [] }
+        return apiMessage(request.path.replace("messages/", ""), "Inbox")
+      })
+      await syncGmailMailbox({ bodyLimit: 1000, client, notificationHistoryId: "200", state: { keyPrefix: "mail:", state },
+        dispatch: async batch => {
+          delivered.push(...batch.map(message => message.id))
+          return { failed: 0, items: [], nextCursor: null, processed: batch.length, skipped: 0 }
+        },
+      })
+      expect(delivered.sort()).toEqual(["a", "b"])
+      expect(client.mock.calls.filter(([request]) => request.path.startsWith("messages/")).map(([request]) => request.query?.format)).toEqual(["full", "full", "full"])
+      expect(await storedCursor(state)).toBe("200")
+    } finally { await state.disconnect() }
+  })
+
+  it("keeps the metadata check for pending IDs loaded from state", async () => {
+    const state = createLibsqlAgentState({ url: ":memory:" })
+    await state.connect()
+    try {
+      const progress = { historyId: "200", mode: "history", pageLoaded: true, done: false, pendingIds: ["m1"], retryIds: [], attempts: {} }
+      await state.set("mail:mailbox", { historyId: "100", progress })
+      const client = vi.fn<GmailClient>(async request => {
+        if (request.path === "history") return { historyId: "200" }
+        if (request.query?.format === "minimal") return { labelIds: ["INBOX"] }
+        return apiMessage("m1", "Pending")
+      })
+      const dispatch = vi.fn(async () => ({ failed: 0, items: [], nextCursor: null, processed: 1, skipped: 0 }))
+      await syncGmailMailbox({ bodyLimit: 1000, client, dispatch, notificationHistoryId: "200", state: { keyPrefix: "mail:", state } })
+      expect(dispatch).toHaveBeenCalledTimes(1)
+      expect(client.mock.calls.filter(([request]) => request.path === "messages/m1").map(([request]) => request.query?.format)).toEqual(["minimal", "full"])
+    } finally { await state.disconnect() }
   })
 
   it("rechecks Inbox after a label change between metadata and body fetch", async () => {

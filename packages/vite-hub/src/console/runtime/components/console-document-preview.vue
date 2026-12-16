@@ -44,6 +44,7 @@ interface Frame {
 }
 
 const renderDelay = 350;
+const loadTimeout = 20_000;
 const frames = ref<Frame[]>([]);
 const shown = ref<number>();
 const address = ref(props.url.pathname);
@@ -53,6 +54,7 @@ const frameStack = ref<HTMLElement>();
 let frameCount = 0;
 let generation = 0;
 let renderTimer: ReturnType<typeof setTimeout> | undefined;
+let loadTimer: ReturnType<typeof setTimeout> | undefined;
 let token: { document: string, value: ConsoleDocumentPreview } | undefined;
 let editing: HTMLElement | undefined;
 let renderPending = false;
@@ -95,6 +97,14 @@ async function render(): Promise<void> {
   }
   const key = ++frameCount;
   const name = frameName(key);
+  clearTimeout(loadTimer);
+  if (props.url.origin !== window.location.origin) {
+    loadTimer = setTimeout(() => {
+      if (run !== generation) return;
+      loading.value = false;
+      failure.value = "The page did not load in the preview. The site may not allow this Console to show it. Open it in a new tab instead.";
+    }, loadTimeout);
+  }
   frames.value = [...frames.value.filter(frame => frame.key === shown.value), form ? { key, name } : { key, name, src: consolePreviewPublishedUrl(props.url) }];
   if (!form) return;
   await nextTick();
@@ -146,6 +156,7 @@ function onFrameLoad(frame: Frame, event: Event): void {
   }
   const previous = frameStack.value?.querySelector<HTMLIFrameElement>(`iframe[name="${frameName(shown.value ?? -1)}"]`);
   const scroll = previous ? frameDocument(previous)?.defaultView?.scrollY : undefined;
+  clearTimeout(loadTimer);
   shown.value = frame.key;
   loading.value = false;
   frames.value = frames.value.filter(entry => entry.key === frame.key);
@@ -305,6 +316,7 @@ watch(() => props.highlight, () => applyHighlight());
 onBeforeUnmount(() => {
   generation++;
   clearTimeout(renderTimer);
+  clearTimeout(loadTimer);
 });
 </script>
 
