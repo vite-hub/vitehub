@@ -46,7 +46,7 @@ import {
   groupConsoleFieldIssues,
   humanizeConsoleFieldIssues,
 } from "../client/schema-form";
-import { consoleLiveBodyMatches, useConsoleLiveDocument } from "../client/live";
+import { useLazyConsoleLiveDocument } from "../client/live-lazy";
 import { consoleMarkdownFieldsKey, splitConsoleFrontmatter, type ConsoleMarkdownFieldEditor } from "../client/markdown-fields";
 import { contentDraftShareUrl } from "@vite-hub/content/client";
 import { isRemoteProject, projectAppUrl, resolveProjectUrl } from "../client/project";
@@ -85,7 +85,8 @@ import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleAlert from "./console-alert.vue";
 import ConsoleTabs from "./console-tabs.vue";
 
-const ConsoleMarkdownEditor = defineAsyncComponent(() => import("./console-markdown-editor.vue").then(module => module.default));
+const loadMarkdownEditor = () => import("./console-markdown-editor.vue");
+const ConsoleMarkdownEditor = defineAsyncComponent(() => loadMarkdownEditor().then(module => module.default));
 
 const props = defineProps<{
   changes: number;
@@ -113,6 +114,9 @@ const toast = useConsoleToast();
 const creating = computed(() => props.documentId === undefined);
 const single = computed(() => props.collection.kind === "singleton");
 const hasBody = computed(() => consoleDocumentHasBody(props.collection));
+watch(hasBody, (body) => {
+  if (body) void loadMarkdownEditor().catch(error => console.error(error));
+}, { immediate: true });
 const fields = computed(() => describeConsoleSchemaFields(props.collection.schema));
 const noun = computed(() => consoleSingularLabel(props.collection));
 const titleField = computed(() => (single.value ? undefined : fields.value.find(field => field.name === props.collection.titleField && field.kind === "string")));
@@ -285,7 +289,7 @@ const liveRoom = computed(() => {
   return single.value ? props.collection.name : `${props.collection.name}/${props.documentId}`;
 });
 const live = liveDefinition
-  ? useConsoleLiveDocument({
+  ? useLazyConsoleLiveDocument({
       ...liveDefinition,
       room: () => liveRoom.value,
       user: () => sessionPresence.value?.user,
@@ -928,7 +932,7 @@ async function reviewForPublish(): Promise<ConsoleDocumentPublishExpectation | u
     if (errorCount.value || saveError.value) return;
     const saved = base.value;
     if (!saved || reviewed?.digest !== saved.digest || (source && sourceDigest !== saved.digest)
-      || data !== stableConsoleJSON(compact(saved.data)) || body == null || !(await consoleLiveBodyMatches(body, saved.body))) {
+      || data !== stableConsoleJSON(compact(saved.data)) || body == null || !(await (await import("../client/live")).consoleLiveBodyMatches(body, saved.body))) {
       if (source) await loadStoredFile();
       toast.error("The draft changed. Review it and try again.");
       return;

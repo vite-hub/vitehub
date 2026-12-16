@@ -166,7 +166,7 @@ The upstream work is finished or replaced. Check the lowest supported version of
 
 ### nitrojs/nitro
 
-The latest Nitro release is `v3.0.261103-rc` (2026-11-03). It is older than every merge here, so none of these fixes is released. The repository requires `^3.0.261103-rc`, and `nitro-compat` allows `3.0.261102-rc`.
+`v3.0.261211-rc` includes these fixes, while `nitro-compat` still allows `3.0.261102-rc` and `^3.0.261103-rc`.
 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |

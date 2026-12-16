@@ -5477,6 +5477,8 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
     ])
   })
 
+  const localSyncImports = ["useAdjacentQueries", "useDelivery", "useDraft", "createLocalCache"].map(name => ({ from: "vite-hub/sync/vue", name }))
+
   it("auto-imports Agent Vue clients only when Agent Definitions are enabled", async () => {
     const { nuxt, vueImports } = createNuxt()
 
@@ -5497,6 +5499,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       { from: "vite-hub/device", name: "setDeviceAccount" },
       { from: "vite-hub/device", name: "clearDevice" },
       { from: "vite-hub/device", name: "inspectDevice" },
+      ...localSyncImports,
     ])
   })
 
@@ -5546,10 +5549,11 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       { from: "vite-hub/device", name: "setDeviceAccount" },
       { from: "vite-hub/device", name: "clearDevice" },
       { from: "vite-hub/device", name: "inspectDevice" },
+      ...localSyncImports,
       { from: "vite-hub/blob/vue", name: "useMultipartUpload" },
       { from: "vite-hub/blob/vue", name: "useUpload" },
     ])
-    expect(await withoutBlob.vueImports()).toEqual([{ from: "vite-hub/source/client", name: "useCollection" }, { from: "vite-hub/choices/vue", name: "useChoices" }, { from: "vite-hub/compress/vue", name: "useUrlState" }, { from: "vite-hub/forms/vue", name: "useFormAction" }, { from: "vite-hub/forms/formisch", name: "useFormSubmit" }, { from: "vite-hub/device/vue", name: "useStoredData" }, { from: "vite-hub/device/vue", name: "useStoredFetch" }, { from: "vite-hub/device", name: "setDeviceAccount" }, { from: "vite-hub/device", name: "clearDevice" }, { from: "vite-hub/device", name: "inspectDevice" }])
+    expect(await withoutBlob.vueImports()).toEqual([{ from: "vite-hub/source/client", name: "useCollection" }, { from: "vite-hub/choices/vue", name: "useChoices" }, { from: "vite-hub/compress/vue", name: "useUrlState" }, { from: "vite-hub/forms/vue", name: "useFormAction" }, { from: "vite-hub/forms/formisch", name: "useFormSubmit" }, { from: "vite-hub/device/vue", name: "useStoredData" }, { from: "vite-hub/device/vue", name: "useStoredFetch" }, { from: "vite-hub/device", name: "setDeviceAccount" }, { from: "vite-hub/device", name: "clearDevice" }, { from: "vite-hub/device", name: "inspectDevice" }, ...localSyncImports])
   })
 
   describe("WebContainer", () => {
@@ -5747,6 +5751,7 @@ export default defineConnection({ provider: apiKey({ origins: ["https://api.exam
       expect(await withSync.vueImports()).toContainEqual({ from: "vite-hub/sync/vue", name: "useSync" })
       expect(await withSync.vueImports()).toContainEqual({ from: "vite-hub/sync/client", name: "clearSync" })
       expect(await withoutSync.vueImports()).not.toContainEqual({ from: "vite-hub/sync/vue", name: "useSync" })
+      expect(await withoutSync.vueImports()).toContainEqual({ from: "vite-hub/sync/vue", name: "useDelivery" })
       expect(withSync.nuxt.options.plugins).not.toContainEqual({
         src: resolve(root, ".vitehub/sync/nuxt-sign-out.mjs"),
         mode: "client",

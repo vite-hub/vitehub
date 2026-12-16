@@ -1,7 +1,7 @@
 import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api"
-import { createSessionStore, expireCookie } from "better-auth/cookies"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { authCloudflareEnv } from "./request.ts"
+import { refreshSessionRole } from "./session-cookie-refresh.ts"
 
 import type { ViteHubContext } from "@vite-hub/runtime"
 
@@ -63,9 +63,16 @@ function formatAdminEntry(entry: AdminEntry): string {
   return isAdminEmail(entry) ? entry.email : `${entry.providerId}:${entry.accountId}`
 }
 
-function adminOption(admin: BetterAuthPlugin, name: string): unknown {
+export function adminOption(admin: BetterAuthPlugin, name: string): unknown {
   const options: unknown = Reflect.get(admin, "options")
   return options !== null && typeof options === "object" ? Reflect.get(options, name) : undefined
+}
+
+/** True when `admin({ adminUserIds })` names admins, who have the admin power without the role. */
+export function hasAdminUserIds(plugins: readonly BetterAuthPlugin[]): boolean {
+  const admin = plugins.find(plugin => plugin.id === "admin")
+  const ids = admin && adminOption(admin, "adminUserIds")
+  return Array.isArray(ids) && ids.length > 0
 }
 
 /** The role to give, the first of `admin({ adminRoles })`, and the default role that it replaces. */
@@ -128,14 +135,7 @@ export function createAdminsPlugin(admins: readonly AdminEntry[], plugins: reado
           if (verifiedUserId && verifiedListed(await ctx.context.internalAdapter.findUserById(verifiedUserId))) {
             await grantAdminRole(ctx.context, verifiedUserId, grant)
           }
-          if (!session || !ctx.context.options.session?.cookieCache?.enabled) return
-          const user = await ctx.context.internalAdapter.findUserById(session.user.id)
-          if (!user || Reflect.get(user, "role") === Reflect.get(session.user, "role")) return
-          Reflect.set(session.user, "role", Reflect.get(user, "role"))
-          const cookie = ctx.context.authCookies.sessionData
-          expireCookie(ctx, cookie)
-          const store = createSessionStore(cookie.name, cookie.attributes, ctx)
-          store.setCookies(store.clean())
+          if (session) await refreshSessionRole(ctx, session)
         }),
       }],
     },

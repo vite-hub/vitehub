@@ -311,6 +311,35 @@ describe("Agent Channel delivery journal", () => {
     error.mockRestore()
   })
 
+  it("does not renew a journal lock it took less than 10 seconds ago", async () => {
+    const info = vi.spyOn(console, "info").mockImplementation(() => undefined)
+    const state = stateAdapter()
+    const extendLock = vi.spyOn(state, "extendLock")
+    const delivery = await openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "fresh-lock" })
+    await delivery.event({ type: "completed" })
+
+    expect(extendLock).not.toHaveBeenCalled()
+    info.mockRestore()
+  })
+
+  it("stops a journal write when a store slower than 10 seconds lost the lock", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    const state = stateAdapter()
+    const now = vi.spyOn(Date, "now")
+    const getList = state.getList.bind(state)
+    state.getList = async <T>(key: string) => {
+      now.mockReturnValue(Date.now() + 11_000)
+      return await getList<T>(key)
+    }
+    state.extendLock = async () => false
+
+    await expect(openAgentChannelDelivery(state, { agentName: "support", provider: "github", scope: "webhook:support", sourceId: "slow-store" }))
+      .rejects.toThrow("Lost ownership of the Agent Channel delivery journal lock.")
+    expect(await getList("deliveries:index")).toEqual([])
+    now.mockRestore()
+    error.mockRestore()
+  })
+
   it("preserves committed journal success when lock cleanup fails", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const info = vi.spyOn(console, "info").mockImplementation(() => undefined)

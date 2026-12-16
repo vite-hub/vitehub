@@ -7,6 +7,7 @@ import { tmpdir } from "node:os"
 import { isAbsolute, join, relative, resolve } from "node:path"
 
 import { describe, expect, it } from "vitest"
+import { parseAllDocuments } from "yaml"
 
 import { filesSdkDriverPeers } from "../../packages/blob/src/internal/files-sdk-peers.ts"
 import { packedWorkspacePackages } from "../../packages/internal/test-utils/published-types.ts"
@@ -248,6 +249,53 @@ export default defineEval({
       const build = await run("pnpm", ["exec", "nuxt", "build"], nuxtApp, { ...process.env, CI: "1", NO_COLOR: "1", NUXT_TELEMETRY_DISABLED: "1" })
       expect(`${build.stdout}${build.stderr}`, "Nuxt must not report module imports that require Nitro 2 compatibility").not.toContain("B9003")
       await expectNotFound(nuxtApp)
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  }, 900_000)
+
+  it("serves vite-hub/server routes on Nitro 3.0.261211-rc with strict peer checks", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vite-hub-nitro-261211-consumer-"))
+    const packDir = join(root, "packs")
+    const route = `
+      import { defineHandler, HTTPError } from "vite-hub/server"
+
+      export default defineHandler((event) => {
+        throw new HTTPError({ status: 404, message: \`Note \${event.context.params?.id} not found\` })
+      })
+    `
+
+    try {
+      await mkdir(packDir, { recursive: true })
+      const specs = await packWorkspacePackages(packDir, new Set(["vite-hub"]))
+      const viteApp = join(root, "vite")
+      await mkdir(join(viteApp, "server/api/notes"), { recursive: true })
+      await Promise.all([
+        writeFile(join(viteApp, "vite.config.ts"), "import { defineConfig } from \"vite\"\nimport { vitehub } from \"vite-hub\"\n\nexport default defineConfig({ plugins: [vitehub()] })\n"),
+        writeFile(join(viteApp, "server/api/notes/[id].get.ts"), route),
+        writeFile(join(viteApp, "package.json"), JSON.stringify({
+          dependencies: { nitro: "3.0.261211-rc", vite: "8.3.5", "vite-hub": specs["vite-hub"] },
+          private: true,
+          type: "module",
+        })),
+        writeFile(join(viteApp, "pnpm-workspace.yaml"), workspaceConfig(specs)),
+      ])
+      await installApp(viteApp, "--strict-peer-dependencies")
+      const lockfile = parseAllDocuments(await readFile(join(viteApp, "pnpm-lock.yaml"), "utf8")).at(-1)?.toJS() as { snapshots?: Record<string, unknown> } | undefined
+      const snapshots = Object.keys(lockfile?.snapshots ?? {})
+      const nitroVersions = [...new Set(snapshots.filter(key => key.startsWith("nitro@")).map(key => key.split("(")[0]))]
+      const h3Versions = [...new Set(snapshots.filter(key => key.startsWith("h3@")).map(key => key.split("(")[0]))]
+      expect(nitroVersions).toEqual(["nitro@3.0.261211-rc"])
+      expect(h3Versions).toHaveLength(1)
+      expect(h3Versions[0]).toMatch(/^h3@2\.[1-9]\d*\./)
+      await run("pnpm", ["exec", "vite", "build"], viteApp)
+      expect(existsSync(join(viteApp, "node_modules/h3")), "the app must not install h3").toBe(false)
+      await withNodeServer(join(viteApp, ".output/server/index.mjs"), viteApp, async (origin) => {
+        const response = await fetch(`${origin}/api/notes/42`)
+        expect(response.status).toBe(404)
+        expect(await response.text()).toContain("Note 42 not found")
+      })
     }
     finally {
       await rm(root, { recursive: true, force: true })

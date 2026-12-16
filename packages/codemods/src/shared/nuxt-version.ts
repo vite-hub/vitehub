@@ -9,6 +9,7 @@ export const nuxtNightlyRange = "npm:nuxt-nightly@5x"
 
 /** The `nitro` range that `vite-hub` accepts. With `nitro` in package.json, Nuxt 4.7 builds the server with Nitro 3. */
 export const nitroRange = "^3.0.261103-rc"
+const acceptedNitroRange = "^3.0.261103-rc || ^3.0.261211-rc"
 
 const firstNitro3Nuxt = "4.7.0"
 const firstNuxt5 = "5.0.0-0"
@@ -57,7 +58,7 @@ function fitsNitro3(version: string): boolean | undefined {
   if (!range) return
   return range.split("||").every((clause) => {
     const exact = parse(clause.trim())
-    return exact ? satisfies(exact, nitroRange) : subset(clause, nitroRange)
+    return exact ? satisfies(exact, acceptedNitroRange) : subset(clause, acceptedNitroRange)
   })
 }
 
