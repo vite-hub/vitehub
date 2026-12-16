@@ -260,13 +260,17 @@ describe("webhooks operations through the RPC", () => {
   })
 })
 
+function output<T = unknown>(run: { stdout: string }): T {
+  return (JSON.parse(run.stdout) as { output: T }).output
+}
+
 describe("vitehub webhooks", () => {
   it("lists the webhooks as JSON, also as the default command", async () => {
     const listed = await cli(["webhooks", "list"])
     expect(listed).toMatchObject({ code: 0, stderr: "" })
-    expect(JSON.parse(listed.stdout).map((webhook: { name: string }) => webhook.name)).toEqual(["digest", "now", "unset"])
+    expect(output<Array<{ name: string }>>(listed).map((webhook) => webhook.name)).toEqual(["digest", "now", "unset"])
     expect(listed.stdout).not.toContain(token)
-    expect(JSON.parse((await cli(["webhooks"])).stdout)).toEqual(JSON.parse(listed.stdout))
+    expect(output(await cli(["webhooks"]))).toEqual(output(listed))
     const help = await cli(["webhooks", "--help"])
     for (const command of ["cancel", "deliveries", "flush", "get", "list", "pending", "redeliver", "test"]) expect(help.stdout).toContain(command)
   })
@@ -274,7 +278,7 @@ describe("vitehub webhooks", () => {
   it("tests a webhook with a JSON body, then lists, shows, and redelivers the delivery", async () => {
     const tested = await cli(["webhooks", "test", "now", "--body", "{\"hello\":\"world\"}"])
     expect(tested).toMatchObject({ code: 0, stderr: "" })
-    const { id } = JSON.parse(tested.stdout) as { id: string }
+    const { id } = output<{ id: string }>(tested)
     await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 5_000 })
     expect(JSON.parse(received[0]!.body)).toEqual({ hello: "world" })
     expect(received[0]!.headers["x-vitehub-event"]).toBe("webhooks.test")
@@ -282,14 +286,14 @@ describe("vitehub webhooks", () => {
 
     const deliveries = await cli(["webhooks", "deliveries", "--webhook", "now", "--state", "sent", "--limit", "1"])
     expect(deliveries.code).toBe(0)
-    expect(JSON.parse(deliveries.stdout)).toEqual([expect.objectContaining({ id, webhook: "now", state: "sent", event: "webhooks.test" })])
+    expect(output(deliveries)).toEqual([expect.objectContaining({ id, webhook: "now", state: "sent", event: "webhooks.test" })])
 
     const shown = await cli(["webhooks", "get", id])
-    expect(JSON.parse(shown.stdout)).toMatchObject({ id, body: { hello: "world" }, lastStatus: 200 })
+    expect(output(shown)).toMatchObject({ id, body: { hello: "world" }, lastStatus: 200 })
 
     const redelivered = await cli(["webhooks", "redeliver", id])
     expect(redelivered.code).toBe(0)
-    const again = JSON.parse(redelivered.stdout) as { id: string }
+    const again = output<{ id: string }>(redelivered)
     await vi.waitFor(() => expect(received).toHaveLength(2), { timeout: 5_000 })
     expect(received[1]!.headers["x-vitehub-delivery"]).toBe(again.id)
   })
@@ -299,27 +303,27 @@ describe("vitehub webhooks", () => {
     const [, second] = await sendWebhook("digest", { n: 2 }, { event: "forms.submit", key: "cli-cancel" })
     const pending = await cli(["webhooks", "pending", "--webhook", "digest"])
     expect(pending.code).toBe(0)
-    expect(JSON.parse(pending.stdout).map((entry: { id: string }) => entry.id).sort()).toEqual([first!.id, second!.id].sort())
+    expect(output<Array<{ id: string }>>(pending).map((entry) => entry.id).sort()).toEqual([first!.id, second!.id].sort())
 
     const flushed = await cli(["webhooks", "flush", first!.id])
     expect(flushed.code).toBe(0)
-    expect(JSON.parse(flushed.stdout)).toMatchObject({ id: first!.id })
+    expect(output(flushed)).toMatchObject({ id: first!.id })
     await vi.waitFor(() => expect(received).toHaveLength(1), { timeout: 5_000 })
     expect(JSON.parse(received[0]!.body)).toEqual({ n: 1 })
 
     const cancelled = await cli(["webhooks", "cancel", second!.id])
     expect(cancelled.code).toBe(0)
-    expect(JSON.parse(cancelled.stdout)).toMatchObject({ id: second!.id, state: "cancelled" })
-    expect(JSON.parse((await cli(["webhooks", "pending", "--webhook", "digest"])).stdout)).toEqual([])
+    expect(output(cancelled)).toMatchObject({ id: second!.id, state: "cancelled" })
+    expect(output(await cli(["webhooks", "pending", "--webhook", "digest"]))).toEqual([])
   })
 
   it("exits with 1 and the code for a failed call", async () => {
     const missing = await cli(["webhooks", "flush", "whd_missing"])
     expect(missing.code).toBe(1)
-    expect(missing.stderr).toContain("WEBHOOKS_DELIVERY_NOT_FOUND")
+    expect(JSON.parse(missing.stdout)).toMatchObject({ ok: false, failure: { code: "WEBHOOKS_DELIVERY_NOT_FOUND" } })
     const json = await cli(["webhooks", "test", "unset", "--json"])
     expect(json.code).toBe(1)
-    expect(JSON.parse(json.stdout)).toMatchObject({ error: { code: "WEBHOOKS_URL_UNSET" } })
+    expect(JSON.parse(json.stdout)).toMatchObject({ ok: false, failure: { code: "WEBHOOKS_URL_UNSET" } })
   })
 })
 
