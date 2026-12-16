@@ -599,7 +599,8 @@
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs",
     "resolve-pkg-maps": "^1.0.0",
-    "semver": "^7.8.6"
+    "semver": "^7.8.6",
+    "whocalls": "catalog:runtime"
   },
   "devDependencies": {
     "@babel/types": "^8.1.3",
