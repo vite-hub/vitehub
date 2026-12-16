@@ -1,6 +1,7 @@
 import "#vitehub/console/app"
 import { consoleBodySha256 } from "@vite-hub/internal/console-signature"
 import { assertOperationConfirmation, assertOperationConfirmed, assertOperationProject, isPromptFreeMcpWrite, operationAccessAllows, operationCall, operationConfirmationHeader, operationRootHeader, operationRpcBase, operationSection, operationSurfaceHeader, projectRootHash } from "@vite-hub/internal/operations"
+import { isRecord } from "@vite-hub/internal/object"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { createHttpHandler } from "@vite-hub/internal/operation-rpc"
 
@@ -113,7 +114,8 @@ async function checkedRequest(request: Request, operation: AnyOperation | undefi
       await check(bytes)
     },
   }))
-  return new Request(request, { body, duplex: "half" })
+  // `new Request(request)` throws on the request object of the Node server, which is not a native Request.
+  return new Request(request.url, { body, duplex: "half", headers: request.headers, method: request.method, signal: request.signal })
 }
 
 async function answerConsoleRpc(request: Request, context: ConsoleRpcContext): Promise<{ result: Result, status: number }> {
@@ -271,7 +273,31 @@ const guardedRpc = withConsoleAccess((event, access) => {
   return handleConsoleRpcRequest(req, { access, cloudflare: Boolean(runtime?.cloudflare), env: runtime?.cloudflare?.env, event, waitUntil })
 }, { anySection: true })
 
+const gatedRoute = consoleRoute(guardedRpc)
+
+/** The access and signature gates answer flat diagnostics, as on every Console route. An operation caller reads a `Result`. */
+async function rejectionResult(request: Request, response: Response): Promise<Response> {
+  if (response.ok || !response.headers.get("content-type")?.includes("json")) return response
+  const body: unknown = await response.clone().json()
+  if (!isRecord(body) || typeof body.code !== "string" || typeof body.message !== "string") return response
+  const { code, docs, fix, message: why } = body
+  const { pathname } = new URL(request.url)
+  const base = operationRpcBase(pathname)
+  const result: Result = {
+    changed: "no",
+    durationMs: 0,
+    failure: { code, why, ...(typeof fix === "string" ? { fix } : {}), ...(typeof docs === "string" ? { docs } : {}), status: response.status },
+    ok: false,
+    operation: base ? pathname.slice(base.length + 1) : "",
+  }
+  const headers = new Headers(response.headers)
+  headers.delete("content-length")
+  return Response.json(result, { headers, status: response.status })
+}
+
 /** `<base>/_vitehub/rpc/<operation>`: one Console operation for each signed `POST`. Each operation checks its own section. */
-const consoleRpcRoute: ConsoleRoute = consoleRoute(guardedRpc)
+const consoleRpcRoute: ConsoleRoute = {
+  fetch: async request => await rejectionResult(request, await gatedRoute.fetch(request)),
+}
 
 export default consoleRpcRoute

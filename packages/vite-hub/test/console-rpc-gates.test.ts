@@ -56,6 +56,18 @@ afterEach(() => {
 })
 
 describe("Console RPC gates", () => {
+  it("answers a refused signature as a Result that keeps its code", async () => {
+    install("token")
+    const url = "https://app.example.com/_vitehub/rpc/test.whoami"
+    const signed = await signedCall(url, "{}")
+    const missing = await send(new Request(url, { body: "{}", headers, method: "POST" }))
+    expect(missing.status).toBe(401)
+    expect(missing.headers.get("www-authenticate")).toContain("VitehubSignature")
+    expect(await missing.json()).toMatchObject({ changed: "no", failure: { code: "CONSOLE_SIGNATURE_MISSING", status: 401 }, ok: false, operation: "test.whoami" })
+    const malformed = await send(new Request(url, { body: "{}", headers: { ...signed, "x-vitehub-signature": "nope" }, method: "POST" }))
+    expect(await malformed.json()).toMatchObject({ failure: { code: "CONSOLE_SIGNATURE_INVALID", why: "The `x-vitehub-signature` header is malformed." }, ok: false })
+  })
+
   it("accepts a same-origin call behind a TLS proxy, whose Origin is not the origin of the request URL", async () => {
     install("open")
     const response = await send(new Request("http://vitehub.local/_vitehub/rpc/test.whoami", { body: "{}", headers: { ...headers, origin: "https://app.example", "sec-fetch-site": "same-origin" }, method: "POST" }))
@@ -89,7 +101,7 @@ describe("Console RPC gates", () => {
     const signed = await signedCall("https://app.example.com/_vitehub/rpc/test.whoami", body)
     const response = await send(new Request("https://app.example.com/_vitehub/rpc/test.drop", { body, headers: signed, method: "POST" }))
     expect(response.status).toBe(401)
-    await expect(response.json()).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_INVALID", ok: false })
+    await expect(response.json()).resolves.toMatchObject({ failure: { code: "CONSOLE_SIGNATURE_INVALID" }, ok: false })
     expect(dropped).not.toHaveBeenCalled()
   })
 
