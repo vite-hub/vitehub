@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 
 import { createFakeGitHub, gitBlobSha, textSha } from "./fake-github.ts"
 import { localCheckoutStatus } from "../src/checkout.ts"
@@ -58,7 +58,7 @@ function app(options: { refs?: GitHubWorkspaceRefs, user?: OperationUser | null 
     expect(String(url)).toBe(`${remote}/_vitehub/rpc`)
     const { input, operation } = operationRpcRequest(init!.body)
     calls.push(operation)
-    const result = await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, surface: "cli", user: options.user ?? null })
+    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: options.user ?? null }, caller: "cli" }).then(operationResultOf)
     return operationRpcResponse(init!.body, result)
   }
   const edit = async (changes: { put?: Record<string, string | Uint8Array>, delete?: string[] }, ref = "main") => {
@@ -438,7 +438,7 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
     expect(commit.message.endsWith(`Vitehub-Metadata: ${JSON.stringify({ source: "cli", author: { id: "user-1", name: "Ana", email: "ana@example.com" } })}`)).toBe(true)
     const revision = await server.history.head()
     expect(revision!.metadata).toMatchObject({ source: "cli", author: "Ana", authorEmail: "ana@example.com" })
-    const listed = await runOperation(registry, "workspace.history", { workspace: "content", ref: "main", limit: 1 }, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
+    const listed = await registry.call("workspace.history", { workspace: "content", ref: "main", limit: 1 }, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" }).then(operationResultOf)
     expect(listed).toMatchObject({ ok: true, value: { revisions: [{ author: "Ana", id: revision!.id }] } })
   })
 })
