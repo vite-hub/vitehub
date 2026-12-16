@@ -1,5 +1,4 @@
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api"
-import { createSessionStore, expireCookie } from "better-auth/cookies"
 import { createInternalAdapter } from "better-auth/db"
 
 import { adminClaimHash, adminClaimVariable } from "./admin-claim-code.ts"
@@ -7,6 +6,7 @@ import { adminRoleGrant, grantAdminRole, type AdminRoleGrant } from "./admins.ts
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { authCloudflareEnv } from "./request.ts"
 import { getAuthRuntimeState } from "./runtime-state.ts"
+import { refreshSessionCookie } from "./session-cookie-refresh.ts"
 
 import type { ViteHubContext } from "@vite-hub/runtime"
 import type { AuthContext, BetterAuthOptions, BetterAuthPlugin, DBAdapter } from "better-auth"
@@ -105,12 +105,7 @@ export function createAdminClaimPlugin(hash: string, plugins: readonly BetterAut
         if (typeof code !== "string" || await adminClaimHash(code) !== hash) throw new APIError("FORBIDDEN", { message: "The claim code is wrong." })
         const userId = ctx.context.session.user.id
         if (!await claimAdminOnce(ctx.context, hash, userId, grant)) throw new APIError("CONFLICT", { message: "The claim code was already used. Run `vitehub auth claim` for a new code." })
-        if (ctx.context.options.session?.cookieCache?.enabled) {
-          const cookie = ctx.context.authCookies.sessionData
-          expireCookie(ctx, cookie)
-          const store = createSessionStore(cookie.name, cookie.attributes, ctx)
-          store.setCookies(store.clean())
-        }
+        if (ctx.context.options.session?.cookieCache?.enabled) refreshSessionCookie(ctx)
         return ctx.json({ role: grant.role })
       }),
     },

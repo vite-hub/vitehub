@@ -5,6 +5,8 @@ import { defineGrant } from "@vite-hub/runtime/internal/grant";
 import { userAgentDevice } from "@vite-hub/internal/runtime/user-agent";
 import { adminClaimPluginId, adminClaimUsed, claimAdminOnce } from "./admin-claim.ts";
 import { adminClaimVariable } from "./admin-claim-code.ts";
+import { firstAdminPluginId } from "./first-admin.ts";
+import { adminRoleFilter } from "./last-admin.ts";
 import { adminRoleGrant, adminsPluginId, adminsVariable } from "./admins.ts";
 import { accessPolicyPluginId } from "./access-policy.ts";
 import { membersVariable } from "./members.ts";
@@ -133,14 +135,6 @@ function adminPlugin(options: BetterAuthOptions) {
     userIds: strings(settings.adminUserIds),
   };
 }
-function adminRoleFilter(roles: string[]): Where[] {
-  return roles.flatMap((role) => [
-    { field: "role", value: role, connector: "OR" },
-    { field: "role", value: `${role},`, operator: "starts_with", connector: "OR" },
-    { field: "role", value: `,${role}`, operator: "ends_with", connector: "OR" },
-    { field: "role", value: `,${role},`, operator: "contains", connector: "OR" },
-  ]);
-}
 const isAdmin = (admin: ReturnType<typeof adminPlugin>, id: string, role: string): boolean =>
   (role || string(admin.settings.defaultRole) || "user")
     .split(",")
@@ -260,6 +254,12 @@ function adminsAccess(plugins: BetterAuthOptions["plugins"]): string[] {
   const emails = admins.filter((entry) => typeof entry === "string" && entry.includes("@")).length;
   const listed = [...admins.filter((entry) => typeof entry === "string" && !entry.includes("@")), ...(emails ? [`${emails} verified ${emails === 1 ? "email" : "emails"}`] : [])];
   return [`${adminsVariable} gives the ${role} role to ${listed.join(", ")} on sign-in.`];
+}
+
+function firstAdminAccess(plugins: BetterAuthOptions["plugins"]): string[] {
+  const options: unknown = plugins?.find((plugin) => plugin.id === firstAdminPluginId)?.options;
+  const role: unknown = options && typeof options === "object" ? Reflect.get(options, "role") : undefined;
+  return typeof role === "string" ? [`firstUserAdmin gives the ${role} role to the first user of an empty database.`] : [];
 }
 
 function membersAccess(plugins: BetterAuthOptions["plugins"]): string[] {
@@ -494,7 +494,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     }));
     return {
       firstAdminRole: request ? await firstAdminRole() : undefined,
-      access: [...(policy.access ?? []), ...membersAccess(ctx.options.plugins), ...adminsAccess(ctx.options.plugins), ...adminClaimAccess(ctx.options.plugins)],
+      access: [...(policy.access ?? []), ...membersAccess(ctx.options.plugins), ...adminsAccess(ctx.options.plugins), ...adminClaimAccess(ctx.options.plugins), ...firstAdminAccess(ctx.options.plugins)],
       actions,
       fields,
       pages: [
