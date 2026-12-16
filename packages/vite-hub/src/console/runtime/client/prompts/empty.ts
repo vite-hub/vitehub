@@ -10,23 +10,23 @@ interface ConsoleAsk {
 const ask = (task: string, page: string): ConsoleAsk => ({ docs: `${consoleDocsBase}/${page}`, task })
 
 export const consoleEmptyAsks = {
-  logs: ask("Turn on ViteHub Logs in this app: set `logs: true` to capture events in development, or set `logs.source` to a server module that reads its log backend.", "logs/configure#turn-on-logs"),
-  webhooks: ask("Add a webhook to this app: create `server/webhooks/<name>.ts` that default-exports `defineWebhook({ url, secret })`.", "webhooks/get-started#define-the-webhook"),
-  skills: ask("Bundle a Skill with an Agent of this app: make the Agent a folder with an `agent.ts` entry, and put `skills/<name>/SKILL.md` next to it.", "agents/capabilities/skills#bundle-skills-with-one-agent"),
-  channels: ask("Add a Channel, such as Slack or Telegram, to an Agent of this app.", "channels/agent-channels#add-a-channel"),
-  singletons: ask("Add a singleton to the Content of this app, such as `settings: singleton({ path: 'settings.json', fields })` in `server/content.ts`.", "content/configure#singletons-and-data-files"),
-  env: ask("Declare a Server Env value in this app under `env.server` in its ViteHub config.", "env/get-started#declare-the-value"),
+  logs: ask("Enable ViteHub Logs in this app.", "logs/configure#turn-on-logs"),
+  webhooks: ask("Add a webhook to this app.", "webhooks/get-started#define-the-webhook"),
+  skills: ask("Bundle a skill with one of this app’s agents.", "agents/capabilities/skills#bundle-skills-with-one-agent"),
+  channels: ask("Connect a channel to an agent in this app.", "channels/agent-channels#add-a-channel"),
+  singletons: ask("Add a Content singleton to this app.", "content/configure#singletons-and-data-files"),
+  env: ask("Declare a server environment variable in this app.", "env/get-started#declare-the-value"),
 } satisfies Record<string, ConsoleAsk>
 
 export type ConsoleEmptyState = keyof typeof consoleEmptyAsks
 
 const definitionAsks: Partial<Record<string, ConsoleAsk>> = {
-  queues: ask("Add a ViteHub Queue to this app: create `server/queues/<name>.ts` that default-exports `defineQueue()`.", "queue/get-started#define-the-job"),
-  "rate-limits": ask("Protect a route of this app with `requireRateLimit()` from ViteHub Rate Limit.", "rate-limit/get-started#protect-one-route"),
-  workflows: ask("Add a ViteHub Workflow to this app: create `server/workflows/<name>.ts` that exports `defineWorkflow({ async run(event, step) { ... } })`, with each durable part in `step.do(name, fn)`.", "workflow/get-started#define-the-workflow"),
-  workspaces: ask("Add a ViteHub Workspace to this app: create `server/workspaces/<name>.ts` that default-exports `defineWorkspace()`.", "workspace/get-started#define-the-workspace"),
-  schedules: ask("Add a ViteHub Schedule to this app: create `server/schedules/<name>.ts` that default-exports `defineSchedule({ cron, run })`.", "schedule/get-started#write-the-schedule"),
-  "sandbox-tasks": ask("Add a ViteHub Sandbox Task to this app: create the package project `server/sandbox-tasks/<name>`.", "sandbox/tasks#define-a-task"),
+  queues: ask("Add a ViteHub Queue to this app.", "queue/get-started#define-the-job"),
+  "rate-limits": ask("Protect a route with ViteHub Rate Limit.", "rate-limit/get-started#protect-one-route"),
+  workflows: ask("Add a durable ViteHub Workflow to this app.", "workflow/get-started#define-the-workflow"),
+  workspaces: ask("Add a ViteHub Workspace to this app.", "workspace/get-started#define-the-workspace"),
+  schedules: ask("Schedule a job in this app with ViteHub.", "schedule/get-started#write-the-schedule"),
+  "sandbox-tasks": ask("Add a ViteHub Sandbox Task to this app.", "sandbox/tasks#define-a-task"),
 }
 
 export const consoleDefinitionSections = Object.keys(definitionAsks)
@@ -61,8 +61,8 @@ export function consoleLoginCommand(origin: string): string {
 export function consoleLoginPrompt(origin: string): string {
   return agentPrompt({
     task: origin === hostedConsoleOrigin
-      ? "Run `vitehub login` to sign the ViteHub CLI in to my ViteHub Console, and show me the code it prints so I can approve it."
-      : "Ask me for the URL of my ViteHub Console, run `vitehub login --console <url>` with it, and show me the code it prints so I can approve it.",
+      ? "Run `vitehub login` and show me the approval code."
+      : "Ask for my Console URL, run `vitehub login --console <url>` and show me the approval code.",
     docs: loginDocs,
   })
 }
@@ -76,17 +76,17 @@ export function consoleEnvPullCommand(project: string, stage: string, origin: st
 }
 
 export function consoleEnvPullPrompt(): string {
-  return agentPrompt({ task: "Ask me for the project ID, stage and Console URL from the manual command, then run `vitehub env pull --from console --project <id> --stage <stage> --console <url>` in the app folder to write `.env.<stage>`.", docs: pullDocs })
+  return agentPrompt({ task: "Ask me for the project ID, stage and Console URL from the manual command, then pull the values into this app’s `.env.<stage>`.", docs: pullDocs })
 }
 
 export function consoleEnvPushPrompt(command: string): string {
-  const prompt = agentPrompt({ task: `Confirm the inspected app's deployment stage with me, then run \`${command}\` with that stage to set only the missing env values.`, docs: pushDocs })
+  const prompt = agentPrompt({ task: `Confirm the deployment stage with me, then run \`${command}\` for that stage.`, docs: pushDocs })
   if (!agentPromptProblems(prompt).length) return prompt
-  return agentPrompt({ task: "Ask me for the scoped Env push command and confirm the inspected app's deployment stage before running it with that stage and only the listed missing names.", docs: pushDocs })
+  return agentPrompt({ task: "Ask for the Env push command and confirm the stage before setting only the listed names.", docs: pushDocs })
 }
 
 export function consoleUpdatePrompt(): string {
-  return agentPrompt({ task: "Update the ViteHub packages of this app with `vitehub update`, then deploy it.", docs: updateDocs })
+  return agentPrompt({ task: "Run `vitehub update` and deploy this app.", docs: updateDocs })
 }
 
 export const promptSamples: Record<string, readonly (readonly unknown[])[]> = {

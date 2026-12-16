@@ -3676,6 +3676,9 @@ importers:
       valibot:
         specifier: catalog:runtime
         version: 1.6.0(typescript@6.0.3)
+      yaml:
+        specifier: catalog:tooling
+        version: 2.9.1
     devDependencies:
       '@ai-sdk/mcp':
         specifier: catalog:ai

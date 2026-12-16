@@ -25,7 +25,7 @@ export interface CommentsAgentPromptInput {
   /** The page of the threads. */
   url: string
   threads: readonly CommentsAgentPromptThread[]
-  /** Without it, the prompt has no ViteHub MCP steps and asks the agent to report the fixes. */
+  /** Supply only when the agent can read the selected threads. Otherwise, the prompt includes their contents. */
   agent?: CommentsAgentAccess
 }
 
@@ -53,23 +53,18 @@ function details(threads: readonly CommentsAgentPromptThread[]): string[] {
   })
 }
 
-function steps(agent: CommentsAgentAccess | undefined, threads: readonly CommentsAgentPromptThread[]): string[] {
-  if (!agent) return ["When you are done, tell me what you changed."]
-  const { mcp, project, resolve } = agent
-  const ids = threads.map(thread => thread.id)
-  const app = project.name ? `"${project.name}" (${project.url})` : project.url
-  return [
-    `If you have access to the ViteHub MCP (${mcp}), use list_apps to verify team ${project.teamId} and app ${app} (id: ${project.id}). If either differs, ask me to check the app and team. Only after both match, call read_operation with the app id, operation "comments.get", and input { threadId } for each ID in ${JSON.stringify(ids)}.`,
-    resolve
-      ? "When the fix is live, use run_operation with the app id, operation \"comments.resolve\", and input { threadId, reply }. Say what you changed in the reply. Without MCP access, report the fixes to me."
-      : "Report the fixes to me without resolving the threads.",
-  ]
-}
-
-/** The full text, location, replies and files of the selected threads, with MCP steps when available. */
+/** Use thread references when the agent can read them. Always include available file links. */
 export function commentsAgentPrompt({ url, threads, agent }: CommentsAgentPromptInput): string {
   const page = new URL(url).href
   const one = threads.length === 1
-  const heading = one ? `Fix this comment on ${page}` : `Fix these ${threads.length} comments on ${page}`
-  return [heading, ...details(threads), steps(agent, threads).join("\n")].join(one ? "\n" : "\n\n")
+  if (agent) {
+    const { project, resolve } = agent
+    const ids = threads.map(thread => thread.id).join(", ")
+    const target = `${new URL(agent.mcp).host}, team ${project.teamId}, app ${project.id}`
+    const finish = resolve ? "Reply and resolve only once the fix is live." : "Report the changes and leave the threads open."
+    const files = threads.flatMap(thread => thread.files?.length ? [`Files for ${thread.id}: ${thread.files.join(" ")}`] : [])
+    return [`Fix ViteHub ${one ? "comment" : "comments"} ${ids} on ${page} (${target}). ${finish}`, ...files].join("\n")
+  }
+  const heading = `Fix ${one ? "this comment" : `these ${threads.length} comments`} on ${page} and summarize the changes.`
+  return [heading, ...details(threads)].join(one ? "\n" : "\n\n")
 }

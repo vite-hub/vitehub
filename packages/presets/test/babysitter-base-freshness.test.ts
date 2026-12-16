@@ -35,7 +35,7 @@ function reader(responses: { files?: string[][]; compare?: { ahead: number; file
         { timestamp: "2026-10-18T09:58:00Z", after: tested },
       ];
       if (path.includes("/compare/")) {
-        return responses.compare && { ahead_by: responses.compare.ahead, files: responses.compare.files?.map(file => typeof file === "string" ? { filename: file } : file) };
+        return responses.compare && { ahead_by: responses.compare.ahead, files: path.includes("page=2") ? undefined : responses.compare.files?.map(file => typeof file === "string" ? { filename: file } : file) };
       }
       return undefined;
     },
@@ -66,13 +66,13 @@ describe("Babysitter base freshness", () => {
       },
     };
     expect(await staleBaseOverlap(read, fork, live, signal)).toEqual(activityAvailable ? [] : ["src/a.ts"]);
-    expect(base.paths.includes(`repos/acme/app/compare/${tested}...main?per_page=100`)).toBe(activityAvailable);
+    expect(base.paths.includes(`repos/acme/app/compare/${tested}...main?per_page=1`)).toBe(activityAvailable);
   });
 
   it("returns the files that both the PR and the base changed after the checks ran", async () => {
     const read = reader({ files: [["src/a.ts", null as unknown as string], ["src/b.ts", "src/old-b.ts"]], compare: { ahead: 2, files: ["src/old-b.ts", "README.md", null] } });
     expect(await staleBaseOverlap(read, snapshot(), live, signal)).toEqual(["src/old-b.ts"]);
-    expect(read.paths).toContain(`repos/acme/app/compare/${tested}...main?per_page=100`);
+    expect(read.paths).toContain(`repos/acme/app/compare/${tested}...main?per_page=1`);
   });
 
   it("finds no overlap when the base did not move", async () => {
@@ -82,7 +82,7 @@ describe("Babysitter base freshness", () => {
   it("finds no overlap when the head already contains the base tip", async () => {
     const read = reader({ files: [["src/a.ts"]] });
     const originalPage = read.page;
-    read.page = async (path, requestSignal) => path === `repos/acme/app/compare/main...${head}?per_page=1` ? { ahead_by: 1, behind_by: 0 } : originalPage(path, requestSignal);
+    read.page = async (path, requestSignal) => path === `repos/acme/app/compare/main...${head}?per_page=1&page=2` ? { ahead_by: 1, behind_by: 0 } : originalPage(path, requestSignal);
     const noRun = snapshot();
     noRun.checks["check_run:1"]!.html_url = "https://example.test/external";
     expect(await staleBaseOverlap(read, noRun, live, signal)).toEqual([]);
@@ -106,6 +106,15 @@ describe("Babysitter base freshness", () => {
     };
     expect(await staleBaseOverlap(read, snapshot(), live, signal)).toEqual(["src/a.ts"]);
     expect(read.paths.some((path) => path.includes("/activity?"))).toBe(false);
+  });
+
+  it("asks GitHub for the smallest compare page that holds the fields it reads", async () => {
+    const overlap = reader({ files: [["src/a.ts"]], compare: { ahead: 1, files: ["src/a.ts"] } });
+    expect(await staleBaseOverlap(overlap, snapshot(), live, signal)).toEqual(["src/a.ts"]);
+    expect(overlap.paths.filter(path => path.includes("/compare/"))).toEqual([`repos/acme/app/compare/main...${head}?per_page=1&page=2`, `repos/acme/app/compare/${tested}...main?per_page=1`]);
+    const fixed = reader({ compare: { ahead: 3, files: ["src/a.ts"] } });
+    expect(await baseFixedSinceFailure(fixed, snapshot("failure"), failedConclusions, signal)).toBe(3);
+    expect(fixed.paths.filter(path => path.includes("/compare/"))).toEqual([`repos/acme/app/compare/${tested}...main?per_page=1&page=2`]);
   });
 
   it("retests failed checks only after the base moved and passes again", async () => {

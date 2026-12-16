@@ -11,9 +11,11 @@ vi.mock("@vite-hub/ui", () => import("../../ui/src/agent-prompt.ts"))
 
 it("leaves registration to the Console team that opened the prompt", () => {
   const prompt = consoleLinkPrompt()
+  expect(prompt).toContain("show me how to deploy through my host")
+  expect(prompt).toContain("I can link the URL to this team myself")
   expect(prompt).toContain("do not deploy or link the app yourself")
   expect(prompt).toContain("without `vitehub deploy`")
-  expect(prompt).toContain("ask me to enter the deployed URL in this Console team")
+  expect(prompt).toContain("#link-from-the-console")
 })
 
 it("pins Env pull to the selected project, stage and Console", () => {
@@ -24,7 +26,7 @@ it("pins Env pull to the selected project, stage and Console", () => {
 
 it("asks for the deployment stage without prescribing a redeploy", () => {
   const prompt = consoleEnvPushPrompt("vitehub env push --host vercel --stage <stage> --only APP_KEY")
-  expect(prompt).toContain("Confirm the inspected app's deployment stage")
+  expect(prompt).toContain("Confirm the deployment stage")
   expect(prompt).toContain("--only APP_KEY")
   expect(prompt).not.toContain("vitehub deploy")
 })
@@ -74,6 +76,13 @@ describe("Console prompts", () => {
       expect(prompt).toContain("only if off")
       expect(prompt).toContain("keep existing options")
       expect(prompt).toContain("linked origin on Node")
+    }
+  })
+
+  it("leaves setup examples in the linked guide", () => {
+    for (const { prompt } of prompts.filter(({ label }) => label.startsWith("empty.ts consoleDefinitionsPrompt") || label.startsWith("empty.ts consoleEmptyPrompt"))) {
+      expect(prompt.split(". Follow ")[0]!.length).toBeLessThan(80)
+      expect(prompt).not.toContain("<name>")
     }
   })
 
