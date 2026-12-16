@@ -6,7 +6,7 @@
  */
 import { computed, effectScope, onScopeDispose, shallowRef, watch } from "vue"
 
-import type { EffectScope } from "vue"
+import type { ComputedRef, EffectScope } from "vue"
 import type { ConsoleLiveDocument, ConsoleLivePerson, ConsoleLiveReset, useConsoleLiveDocument } from "./live"
 
 export type { ConsoleLiveDocument, ConsoleLivePerson, ConsoleLiveReset }
@@ -15,11 +15,28 @@ export type ConsoleLiveDocumentOptions = Parameters<typeof useConsoleLiveDocumen
 
 type ConsoleLiveModule = { useConsoleLiveDocument: typeof useConsoleLiveDocument }
 
+/** The room state before `./live` loads, then the live document's own values. */
+export interface LazyConsoleLiveDocument {
+  document: ComputedRef<ConsoleLiveDocument["document"]["value"] | undefined>
+  provider: ComputedRef<ConsoleLiveDocument["provider"]["value"] | undefined>
+  fields: ComputedRef<Record<string, unknown> | undefined>
+  writeFields: (next: Record<string, unknown>) => void
+  others: ComputedRef<ConsoleLivePerson[]>
+  focus: (field: string | undefined) => void
+  ready: ComputedRef<boolean>
+  status: ComputedRef<ConsoleLiveDocument["status"]["value"]>
+  readOnlyReason: ComputedRef<ConsoleLiveDocument["readOnlyReason"]["value"]>
+  saveStatus: ComputedRef<ConsoleLiveDocument["saveStatus"]["value"] | undefined>
+  issues: ComputedRef<ConsoleLiveDocument["issues"]["value"]>
+  save: () => Promise<string | null>
+  identity: ComputedRef<ConsoleLiveDocument["identity"]["value"]>
+}
+
 /** Lazy wrapper around `useConsoleLiveDocument` that only imports `./live` when `options.room()` becomes defined. */
 export function useLazyConsoleLiveDocument(
   options: ConsoleLiveDocumentOptions,
   loadModule: () => Promise<ConsoleLiveModule> = () => import("./live"),
-) {
+): LazyConsoleLiveDocument {
   const inner = shallowRef<ConsoleLiveDocument>()
   let loading: Promise<void> | undefined
   let disposed = false
@@ -59,9 +76,9 @@ export function useLazyConsoleLiveDocument(
     document: computed(() => inner.value?.document.value),
     provider: computed(() => inner.value?.provider.value),
     fields: computed(() => inner.value?.fields.value),
-    writeFields: (next: Record<string, unknown>) => inner.value?.writeFields(next),
+    writeFields: (next: Record<string, unknown>): void => inner.value?.writeFields(next),
     others: computed<ConsoleLivePerson[]>(() => inner.value?.others.value ?? []),
-    focus: (field: string | undefined) => inner.value?.focus(field),
+    focus: (field: string | undefined): void => inner.value?.focus(field),
     ready: computed(() => inner.value?.ready.value ?? false),
     status: computed(() => inner.value?.status.value ?? "connecting"),
     readOnlyReason: computed(() => inner.value?.readOnlyReason.value ?? null),
