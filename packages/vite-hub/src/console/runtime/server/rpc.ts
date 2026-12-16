@@ -278,7 +278,7 @@ const gatedRoute = consoleRoute(guardedRpc)
 /** The access and signature gates answer flat diagnostics, as on every Console route. An operation caller reads a `Result`. */
 async function rejectionResult(request: Request, response: Response): Promise<Response> {
   if (response.ok || !response.headers.get("content-type")?.includes("json")) return response
-  const body: unknown = await response.clone().json()
+  const body: unknown = await response.clone().json().catch(() => undefined)
   if (!isRecord(body) || typeof body.code !== "string" || typeof body.message !== "string") return response
   const { code, docs, fix, message: why } = body
   const { pathname } = new URL(request.url)
