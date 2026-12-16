@@ -50,13 +50,11 @@ export function uiMessageStreamFromResponse(response: Response & { body: Readabl
   const streamBody = hostReadableStream(normalized.body)
   const decoder = new TextDecoder()
   const separator = /\r?\n\r?\n/
-  // Chunks without a frame separator stay unjoined, so a large frame is copied once, not once per chunk.
   const pending: string[] = []
   let pendingLength = 0
   let tail = ""
   const enqueueFrames = (controller: TransformStreamDefaultController<unknown>, text: string, flush: boolean) => {
     if (!flush && pendingLength > 0) {
-      // A separator split across chunks needs at most the last 3 pending characters re-scanned.
       if (!separator.test(tail + text.slice(0, 3)) && !separator.test(text)) {
         pending.push(text)
         pendingLength += text.length

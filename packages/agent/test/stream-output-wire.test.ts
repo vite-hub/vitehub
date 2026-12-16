@@ -273,7 +273,6 @@ describe("Agent SSE wire compaction", () => {
       snapshots.push([...out])
       return snapshots
     }
-    // Frames must be emitted as soon as their separator arrives, not just eventually.
     async function actual(chunks: Uint8Array[]): Promise<unknown[][]> {
       let controller!: ReadableStreamDefaultController<Uint8Array>
       const body = new ReadableStream<Uint8Array>({ start(c) { controller = c } })
