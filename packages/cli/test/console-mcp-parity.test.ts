@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 
-import { consoleOperations, defineConsoleOperation, teamsList } from "@vite-hub/internal/console-operations"
+import { consoleOperations } from "@vite-hub/internal/console-operations"
 import { setupCommandNames } from "@vite-hub/internal/operation-definition"
+import { commandOf } from "@vite-hub/internal/operations"
 import { describe, expect, it } from "vitest"
 
 import { discoverMcpTools } from "../../mcp/src/vite.ts"
@@ -22,24 +23,26 @@ const mcpOnly: Record<string, string> = {
 
 const consoleRoot = fileURLToPath(new URL("../../console/", import.meta.url))
 const tools = discoverMcpTools({ rootDir: consoleRoot }).map(tool => tool.name).sort()
-const cliPaths = consoleOperations.flatMap(({ cli, name }) => cli ? [[name, cli.default && cli.command === cli.namespace ? [cli.namespace] : [cli.namespace, cli.command]] as const] : [])
+const cliPaths = consoleOperations.flatMap((operation) => {
+  if (operation.exclude?.cli !== undefined) return []
+  const [namespace = "", command] = commandOf(operation)
+  return [[operation.name, operation.cli?.default && command === namespace ? [namespace] : [namespace, command]] as const]
+})
 const cliCommands: Record<string, Array<string | undefined>> = {}
 for (const [, [namespace, command]] of cliPaths) (cliCommands[namespace] ??= []).push(command)
 
 describe("the Console account operations, the Console MCP, and the CLI", () => {
   it("has one MCP tool for each operation, and a reason for each other tool", () => {
-    const contract = consoleOperations.flatMap(({ mcp }) => mcp ? [mcp.name] : [])
+    const contract = consoleOperations.flatMap(({ mcp }) => mcp && "tool" in mcp ? [mcp.tool] : [])
     expect(tools).toEqual([...contract, ...Object.keys(mcpOnly)].sort())
     expect(new Set(consoleOperations.map(({ name }) => name)).size).toBe(consoleOperations.length)
   })
 
   it("has a reason for each operation without an MCP tool or a CLI command", () => {
     for (const operation of consoleOperations) {
-      if (!operation.mcp || !operation.cli) expect(operation.reason, operation.name).toBeTruthy()
+      if (!operation.mcp) expect(operation.exclude?.mcp, operation.name).toBeTruthy()
+      for (const reason of Object.values(operation.exclude ?? {})) expect(reason, operation.name).toMatch(/\w+ \w+/)
     }
-    expect(() => defineConsoleOperation()({ ...teamsList, cli: false })).toThrow(/need a reason/)
-    expect(() => defineConsoleOperation()({ ...teamsList, mcp: false })).toThrow(/need a reason/)
-    expect(defineConsoleOperation()({ ...teamsList, cli: false, reason: "It needs a browser." }).cli).toBe(false)
   })
 
   it("runs each CLI namespace before the project config loads", () => {
@@ -65,7 +68,7 @@ describe("the Console account operations, the Console MCP, and the CLI", () => {
       if ("operation" in mapping) {
         const operation = consoleOperations.find(({ name }) => name === mapping.operation)
         expect(operation, action).toBeDefined()
-        if (!operation?.mcp || !operation.cli) expect(operation?.reason, action).toBeTruthy()
+        if (!operation?.mcp) expect(operation?.exclude?.mcp, action).toBeTruthy()
       }
       else expect(mapping.uiOnly.trim(), action).toMatch(/\w+ \w+/)
     }
@@ -77,7 +80,10 @@ describe("the Console account operations, the Console MCP, and the CLI", () => {
     const rows = [...section.matchAll(/^\| `([^`]+)` \| (.+) \|$/gm)].map(([, name, reason]) => [name!, reason!] as const)
     const expected = [
       ...Object.entries(consoleUiActions).flatMap(([action, mapping]) => "uiOnly" in mapping ? [[action, mapping.uiOnly] as const] : []),
-      ...consoleOperations.flatMap(({ mcp, cli, name, reason }) => !mcp || !cli ? [[name, `${[!mcp && "MCP", !cli && "CLI"].filter(Boolean).join(" and ")}: ${reason}`] as const] : []),
+      ...consoleOperations.flatMap(({ exclude, name }) => {
+        const reason = exclude?.mcp ?? exclude?.cli
+        return reason ? [[name, `${[exclude?.mcp && "MCP", exclude?.cli && "CLI"].filter(Boolean).join(" and ")}: ${reason}`] as const] : []
+      }),
     ]
     expect(rows).toEqual(expected)
   })

@@ -8,7 +8,7 @@ import * as v from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { type ViteHubCliContext, writeViteHubDevServerFile } from "@vite-hub/internal/cli"
 import { consoleBodySha256, createConsoleKeyPair, readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
-import { type AnyOperation, callOperationFromCli, createOperationRegistry, defineOperation, operationExpectedRootsHeader, operationRootHeader, projectRootHash, runOperation } from "@vite-hub/internal/operations"
+import { type AnyOperation, callOperationFromCli, createOperationRegistry, defineOperation, operationExpectedRootsHeader, operationRootHeader, operationResultOf, projectRootHash } from "@vite-hub/internal/operations"
 
 import { runViteHubCli } from "../src/index.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
@@ -20,6 +20,7 @@ const list = defineOperation({
   description: "List the reports of a team.",
   input: v.strictObject({ dryRun: v.optional(v.boolean()), limit: v.optional(v.number()), tags: v.optional(v.array(v.string())), team: v.string() }),
   kind: "read",
+  mcp: { catalog: true },
   name: "reports.list",
   run: ({ limit, team }) => ({ limit: limit ?? null, team }),
   section: "reports",
@@ -30,8 +31,10 @@ const remove = defineOperation({
   description: "Delete one report.",
   input: v.strictObject({ dryRun: v.optional(v.boolean()), id: v.string() }),
   kind: "destructive",
+  mcp: { catalog: true },
   name: "reports.delete",
   readOnlyWhen: input => input.dryRun === true,
+  report: ({ id }) => `Deleted report ${id}.`,
   run: ({ id }) => ({ id }),
   section: "reports",
 })
@@ -48,6 +51,7 @@ const rich = defineOperation({
     scores: v.optional(v.array(v.number())),
   }),
   kind: "read",
+  mcp: { catalog: true },
   name: "reports.rich",
   run: input => input,
   section: "reports",
@@ -57,7 +61,9 @@ const failing = defineOperation({
   description: "Always fails.",
   input: v.strictObject({}),
   kind: "write",
+  mcp: { catalog: true },
   name: "reports.fail",
+  report: () => "Wrote the report.",
   run: () => {
     throw Object.assign(new Error("No report exists."), { code: "REPORTS_R0001", fix: "Create a report first.", status: 404 })
   },
@@ -69,6 +75,7 @@ const digest = defineOperation({
   description: "Read the digest.",
   input: v.strictObject({ window: v.optional(v.string()) }),
   kind: "read",
+  mcp: { catalog: true },
   name: "digest.get",
   run: ({ window }) => ({ window: window ?? "day" }),
   section: "digest",
@@ -79,7 +86,9 @@ const trigger = defineOperation({
   description: "Run a trigger now.",
   input: v.strictObject({ name: v.string() }),
   kind: "write",
+  mcp: { catalog: true },
   name: "triggers.run",
+  report: ({ run }) => `Ran the trigger ${run.name}.`,
   run: ({ name }) => ({ run: { id: "r1", name } }),
   section: "triggers",
 })
@@ -104,7 +113,7 @@ function server(origin = "http://localhost:5173", headers: Record<string, string
     expect(String(url)).toBe(`${origin}/_vitehub/rpc`)
     expect(new Headers(init?.headers).get("x-vitehub-console")).toBe("1")
     expect(new Headers(init?.headers).get("x-vitehub-surface")).toBe("cli")
-    const result = await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
+    const result = operationResultOf(await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "http" }))
     return operationRpcResponse(init?.body, result, { headers, status: result.ok ? 200 : result.status })
   })
 }
@@ -158,7 +167,7 @@ describe("generated operation commands", () => {
   })
 
   it("skips the default CLI deadline for a long-running operation", async () => {
-    const slow = defineOperation({ cli: { longRunning: true, positional: ["name"] }, description: "Run a job.", input: v.strictObject({ name: v.string() }), kind: "write", name: "jobs.run", run: ({ name }) => ({ name }), section: "jobs" })
+    const slow = defineOperation({ cli: { positional: ["name"] }, longRunning: true, description: "Run a job.", input: v.strictObject({ name: v.string() }), kind: "write", mcp: { catalog: true }, name: "jobs.run", report: ({ name }) => `Ran the job ${name}.`, run: ({ name }) => ({ name }), section: "jobs" })
     const timeout = vi.spyOn(AbortSignal, "timeout")
     try {
       expect((await run(["jobs", "run", "nightly"], { operations: [slow], fetch: server(undefined, {}, [slow]) })).code).toBe(0)
@@ -182,10 +191,11 @@ describe("generated operation commands", () => {
   ])("handles $code from agent usage on a remote app", async ({ code, retry, status }) => {
     const url = "https://app.example.test"
     const usage = defineOperation({
-      cli: { command: "usage", namespace: "agent" },
+      cli: { command: ["agent", "usage"] },
       description: "Read Agent usage.",
       input: v.strictObject({ search: v.string() }),
       kind: "read",
+      mcp: { catalog: true },
       name: "invocations.usage",
       run: input => input,
       section: "usage",
@@ -207,10 +217,11 @@ describe("generated operation commands", () => {
 
   it.each(["", "hello", "hello\n", "héllo 🌍\r\nworld"])("writes formatted file content verbatim: %j", async (content) => {
     const show = defineOperation({
-      cli: { format: (output: { content: string }) => output.content, namespace: "workspace" },
+      cli: { format: (output: { content: string }) => output.content },
       description: "Read a file for redirection.",
       input: v.strictObject({}),
       kind: "read",
+      mcp: { catalog: true },
       name: "workspace.get",
       run: () => ({ content }),
       section: "workspaces",
@@ -236,8 +247,8 @@ describe("generated operation commands", () => {
   })
 
   describe("an input named url", () => {
-    const submit = defineOperation({ description: "Submit a site.", input: v.strictObject({ url: v.string() }), kind: "write", name: "scans.submit", run: ({ url }) => ({ url }), section: "scans" })
-    const fetchPage = defineOperation({ cli: { positional: ["url"] }, description: "Fetch a page.", input: v.strictObject({ url: v.string() }), kind: "read", name: "pages.fetch", run: ({ url }) => ({ url }), section: "pages" })
+    const submit = defineOperation({ description: "Submit a site.", input: v.strictObject({ url: v.string() }), kind: "write", mcp: { catalog: true }, name: "scans.submit", report: ({ url }) => `Submitted ${url}.`, run: ({ url }) => ({ url }), section: "scans" })
+    const fetchPage = defineOperation({ cli: { positional: ["url"] }, description: "Fetch a page.", input: v.strictObject({ url: v.string() }), kind: "read", mcp: { catalog: true }, name: "pages.fetch", run: ({ url }) => ({ url }), section: "pages" })
 
     it("takes --url after the command name as the input", async () => {
       const result = await run(["scans", "submit", "--url", "https://site.example"], { fetch: server("http://localhost:5173", {}, [submit]), operations: [submit] })
@@ -252,7 +263,7 @@ describe("generated operation commands", () => {
     })
 
     it("accepts repeated --url input flags for a list", async () => {
-      const batch = defineOperation({ description: "Submit sites.", input: v.strictObject({ url: v.array(v.string()) }), kind: "write", name: "scans.batch", run: input => input, section: "scans" })
+      const batch = defineOperation({ description: "Submit sites.", input: v.strictObject({ url: v.array(v.string()) }), kind: "write", mcp: { catalog: true }, name: "scans.batch", report: ({ url }) => `Submitted ${url.length} sites.`, run: input => input, section: "scans" })
       const result = await run(["--url", "https://app.example.com", "scans", "batch", "--url", "https://one.example", "--url", "https://two.example"], { fetch: server("https://app.example.com", {}, [batch]), operations: [batch] })
       expect(result.code, result.stderr).toBe(0)
       expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: ["https://one.example", "https://two.example"] }, operation: "scans.batch" })
@@ -304,7 +315,7 @@ describe("generated operation commands", () => {
   })
 
   it("leaves out a leading optional positional when the arguments fill only the required ones", async () => {
-    const deliveries = defineOperation({ cli: { positional: ["agent", "channel"] }, description: "List the deliveries.", input: v.strictObject({ agent: v.optional(v.string()), channel: v.string() }), kind: "read", name: "channels.deliveries", run: input => input, section: "channels" })
+    const deliveries = defineOperation({ cli: { positional: ["agent", "channel"] }, description: "List the deliveries.", input: v.strictObject({ agent: v.optional(v.string()), channel: v.string() }), kind: "read", mcp: { catalog: true }, name: "channels.deliveries", run: input => input, section: "channels" })
     const operations = [deliveries]
     const options = { fetch: server("http://localhost:5173", {}, operations), operations }
 
@@ -333,8 +344,8 @@ describe("generated operation commands", () => {
   })
 
   it("groups commands with a space under one feature", async () => {
-    const jobsList = defineOperation({ cli: { command: "jobs list", namespace: "work" }, description: "List the jobs.", input: v.strictObject({ state: v.optional(v.string()) }), kind: "read", name: "work.jobs-list", run: ({ state }) => ({ jobs: [], state: state ?? null }), section: "work" })
-    const jobsClear = defineOperation({ cli: { command: "jobs clear", namespace: "work" }, description: "Remove the jobs.", input: v.strictObject({}), kind: "destructive", name: "work.jobs-clear", run: () => ({ cleared: 2 }), section: "work" })
+    const jobsList = defineOperation({ cli: { command: ["work", "jobs", "list"] }, description: "List the jobs.", input: v.strictObject({ state: v.optional(v.string()) }), kind: "read", mcp: { catalog: true }, name: "work.jobs-list", run: ({ state }) => ({ jobs: [], state: state ?? null }), section: "work" })
+    const jobsClear = defineOperation({ cli: { command: ["work", "jobs", "clear"] }, description: "Remove the jobs.", input: v.strictObject({}), kind: "destructive", mcp: { catalog: true }, name: "work.jobs-clear", report: ({ cleared }) => `Removed ${cleared} jobs.`, run: () => ({ cleared: 2 }), section: "work" })
     const operations = [jobsList, jobsClear]
     const options = { fetch: server("http://localhost:5173", {}, operations), operations }
 
@@ -394,10 +405,10 @@ describe("generated operation commands", () => {
 
   it("reports missing nested input before calling readOnlyWhen", async () => {
     const readOnlyWhen = vi.fn((input: { options: { dryRun: boolean } }) => input.options.dryRun)
-    const operation = defineOperation({ description: "Validate nested input.", kind: "destructive", section: "reports", name: "reports.nested", input: v.object({ options: v.object({ dryRun: v.boolean() }) }), readOnlyWhen, run: input => input })
+    const operation = defineOperation({ description: "Validate nested input.", kind: "destructive", mcp: { catalog: true }, section: "reports", name: "reports.nested", input: v.object({ options: v.object({ dryRun: v.boolean() }) }), readOnlyWhen, report: () => "Validated the input.", run: input => input })
     const result = await run(["reports", "nested", "--json"], { operations: [operation] })
     expect(result.code).toBe(1)
-    expect(JSON.parse(result.stdout).error.code).toBe("INTERNAL_R0022")
+    expect(JSON.parse(result.stdout).error.code).toBe("WHOCALLS_INVALID_INPUT")
     expect(readOnlyWhen).not.toHaveBeenCalled()
     expect(result.fetch).not.toHaveBeenCalled()
   })
@@ -406,10 +417,12 @@ describe("generated operation commands", () => {
     const operation = defineOperation({
       description: "Normalize input before confirmation.",
       kind: "destructive",
+      mcp: { catalog: true },
       section: "reports",
       name: "reports.normalized",
       input: v.object({ options: v.optional(v.object({ dryRun: v.pipe(v.boolean(), v.transform(value => !value)) }), { dryRun: false }) }),
       readOnlyWhen: input => input.options.dryRun,
+      report: () => "Normalized the input.",
       run: input => input,
     })
     const fetch = server("http://localhost:5173", {}, [operation])
@@ -420,7 +433,7 @@ describe("generated operation commands", () => {
   })
 
   it.each(["inspect", "provision", "seed"])("diagnoses a generated command in the reserved %s namespace", async namespace => {
-    const operation = defineOperation({ ...list, name: "reports.custom", cli: { namespace } })
+    const operation = defineOperation({ ...list, name: "reports.custom", cli: { command: [namespace, "custom"] } })
     await expect(run([namespace, "custom"], { operations: [operation] })).rejects.toMatchObject({ code: "INTERNAL_R0020", message: expect.stringContaining("reserved") })
   })
 
@@ -485,7 +498,7 @@ describe("generated operation commands", () => {
         expect(String(url)).toBe(`${console}/p/a1b2c3d4-0/_vitehub/rpc`)
         expect(new Headers(init?.headers).has("x-vitehub-signature")).toBe(false)
         const { input, operation } = operationRpcRequest(init?.body)
-        const result = await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
+        const result = operationResultOf(await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "http" }))
         return operationRpcResponse(init?.body, result, { status: result.ok ? 200 : result.status })
       })
     }
@@ -504,7 +517,7 @@ describe("generated operation commands", () => {
     })
 
     it("keeps the Console discovery deadline for a long-running operation", async () => {
-      const operations = [{ ...list, cli: { ...list.cli, longRunning: true } }]
+      const operations = [{ ...list, longRunning: true }]
       const timeout = vi.spyOn(AbortSignal, "timeout")
       try {
         const args = ["reports", "list", "acme", "--url", app.url]
@@ -926,8 +939,8 @@ describe("generated operation commands", () => {
   })
 
   it("fails to load when two operations are the same command", async () => {
-    const clash = defineOperation({ ...list, name: "reports.other", cli: { command: "list" } })
-    await expect(run(["reports"], { operations: [list, clash] })).rejects.toMatchObject({ code: "INTERNAL_B0049" })
+    const clash = defineOperation({ ...list, name: "reports.other", cli: { command: ["reports", "list"] } })
+    await expect(run(["reports"], { operations: [list, clash] })).rejects.toMatchObject({ name: "OperationDefinitionError", operation: "reports.other" })
   })
 
   it("lists the operations as a Definition kind", async () => {
@@ -966,6 +979,7 @@ describe("operation modules", () => {
     "  description: 'List the reports of a team.',",
     "  section: 'reports',",
     "  kind: 'read',",
+    "  mcp: { catalog: true },",
     "  input: v.object({ team: v.string() }),",
     "  run: ({ team }) => listReports(team),",
     "})",
@@ -1041,6 +1055,7 @@ describe("operation modules", () => {
         "  description: 'Read the weekly digest.',",
         "  section: 'digest',",
         "  kind: 'read',",
+        "  mcp: { catalog: true },",
         "  input: v.object({}),",
         "  run: () => ({ title: 'Weekly digest' }),",
         "})",
