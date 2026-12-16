@@ -65,7 +65,6 @@ export function consoleOperationRegistry(): OperationRegistry {
   return builtin
 }
 
-/** Why the app has no operation `name`: it runs app code while `console.invoke` is off, or its feature is off. */
 function unknownConsoleOperation(name: string): { fix: string, why: string } {
   if (isHeldBackConsoleOperation(name)) return { fix: "Set `console: { invoke: true }` in `vitehub()`, then build and deploy the app again.", why: `\`${name}\` runs app code, so the app has it only when \`console.invoke\` is on.` }
   const featureFix = consoleFeatureFix(name)

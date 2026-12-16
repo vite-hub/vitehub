@@ -124,19 +124,19 @@ describe("Forms in a built Nitro 3 app", () => {
         const result = await runCli(root, app(), ["forms", ...args, "--url", url, "--json"])
         expect(result.stderr).toBe("")
         expect(result.exitCode).toBe(0)
-        return JSON.parse(result.stdout) as unknown
+        return (JSON.parse(result.stdout) as { output: unknown }).output
       }
       expect(await cli("mark", id, "spam")).toMatchObject({ id, status: "spam" })
       expect(await cli("get", id)).toMatchObject({ id, form: "contact", status: "spam", data: { email: "ada@example.com", message: "Hello" } })
       expect(await cli("list", "--status", "spam", "--form", "contact")).toEqual([expect.objectContaining({ id })])
       expect(await cli("--status", "open")).toEqual([])
       const table = await runCli(root, app(), ["forms", "list", "--url", url])
-      expect(table.stdout.split("\n")[0]).toMatch(/^ID +FORM +STATUS +SENT AT +TEXT$/)
+      expect(table.stdout).toMatch(/^ID +FORM +STATUS +SENT AT +TEXT$/m)
       expect(table.stdout).toContain(`${id}  contact  spam`)
-      expect((await runCli(root, app(), ["forms", "mark", id, "done", "--url", url])).stdout).toBe(`Marked ${id} done.\n`)
+      expect((await runCli(root, app(), ["forms", "mark", id, "done", "--url", url])).stdout).toMatch(new RegExp(`Marked ${id} done\\.\\n+changed: yes\\n`))
       const wrong = await runCli(root, app(), ["forms", "mark", id, "closed", "--url", url])
-      expect(wrong.exitCode).toBe(1)
-      expect(wrong.stderr).toContain("status")
+      expect(wrong.exitCode).toBe(2)
+      expect(wrong.stdout + wrong.stderr).toContain("--status")
     }
     finally {
       await server.close()

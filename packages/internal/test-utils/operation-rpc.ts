@@ -5,7 +5,7 @@ import { operationRpcBase } from "../src/operation-rpc-path.ts"
 export type OperationRpcTestResult = { ok: true, output: unknown, message?: string } | { ok: false, failure: Failure }
 
 function operationOf(url: string | URL | Request): string {
-  const { pathname } = new URL(url instanceof Request ? url.url : url)
+  const { pathname } = new URL(url instanceof Request ? url.url : url, "http://localhost")
   const base = operationRpcBase(pathname)
   if (!base) throw new TypeError(`Not an operation RPC URL: ${String(url)}`)
   return pathname.slice(base.length + 1)

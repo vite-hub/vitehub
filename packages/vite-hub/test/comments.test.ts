@@ -279,7 +279,7 @@ describe("comments in the CLI, the Console, and the browser transport", () => {
       stdout: { write: (chunk: string | Uint8Array) => { output += String(chunk); return true } },
     })
     expect(code, errors || output).toBe(0)
-    const result: unknown = JSON.parse(output)
+    const result = (JSON.parse(output) as { output: unknown }).output
     if (command === "list") expect(result).toEqual([thread])
     else if (command === "get") expect(result).toEqual(thread)
     else expect(result).toMatchObject({ id: thread.id, status: "resolved" })
