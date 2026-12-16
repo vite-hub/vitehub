@@ -189,10 +189,7 @@ describe("serveSkills", () => {
     const fetch = (condition?: string) => serveSkills(get(path, { headers: condition ? { "if-none-match": condition } : {} }), () => [current, handoff], { cacheControl: "private" })
     const response = await fetch()
     const etag = response!.headers.get("etag")!
-    const digest = path.endsWith("index.json")
-      ? sha256(`handoff:${await skillDigest(handoff)}\nrelease:${await skillDigest(release)}`)
-      : sha256(new Uint8Array(await response!.arrayBuffer()))
-    expect(etag).toBe(`"${digest}"`)
+    expect(etag).toBe(`"${sha256(new Uint8Array(await response!.arrayBuffer()))}"`)
     for (const condition of [etag, `"old", W/${etag}`, "*"]) {
       const cached = await fetch(condition)
       expect(cached?.status).toBe(304)
@@ -206,6 +203,16 @@ describe("serveSkills", () => {
     const updated = await fetch(etag)
     expect(updated?.status).toBe(200)
     expect(updated?.headers.get("etag")).not.toBe(etag)
+  })
+
+  it.each(["/.well-known/agent-skills/index.json", "/.well-known/skills/index.json"])("changes the tag of %s when the order changes", async (path) => {
+    let list = [release, handoff]
+    const fetch = (condition?: string) => serveSkills(get(path, { headers: condition ? { "if-none-match": condition } : {} }), () => list)
+    const etag = (await fetch())!.headers.get("etag")!
+    list = [handoff, release]
+    const reordered = await fetch(etag)
+    expect(reordered?.status).toBe(200)
+    expect(reordered?.headers.get("etag")).not.toBe(etag)
   })
 
   it("checks catalog digests before loading archives and files", async () => {

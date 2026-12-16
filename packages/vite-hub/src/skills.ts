@@ -458,10 +458,6 @@ export async function serveSkills(request: Request, skills: SkillList | SkillCat
           files: skill.files.map(file => file.path),
           name: skill.name,
         })))
-    const versions = list.map(({ name, digest }) => `${name}:${digest}`).sort().join("\n")
-    const digest = await sha256(encoder.encode(versions))
-    const cached = respond(digest, "application/json")
-    if (cached) return cached
     const root = `${base}${discoveryV2}`
     const index = v2
       ? {
@@ -482,7 +478,8 @@ export async function serveSkills(request: Request, skills: SkillList | SkillCat
             version: digest.slice("sha256:".length, "sha256:".length + 12),
           })),
         }
-    return respond(digest, "application/json", `${JSON.stringify(index, null, 2)}\n`)
+    const body = `${JSON.stringify(index, null, 2)}\n`
+    return respond(await sha256(encoder.encode(body)), "application/json", body)
   }
 
   const archive = v2 ? /^([^/]+)\.tar\.gz$/.exec(path)?.[1] : undefined
