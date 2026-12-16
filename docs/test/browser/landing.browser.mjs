@@ -89,7 +89,7 @@ test("the CMS demo keeps drafts and comments with their page", async (t) => {
   assert.equal(await article.getByRole("textbox", { name: "Page comment" }).inputValue(), "When did we leave?");
   await article.getByRole("button", { name: "Comment as Mia" }).click();
   await demo.getByText("When did we leave?").waitFor();
-  await page.getByText("This demo shows the note below the draft.", { exact: false }).waitFor();
+  await page.getByText("The demo adds it to the comment thread under the draft in the editor.", { exact: false }).waitFor();
   assert.equal(await demo.locator("blockquote").innerText(), "Our red sail hung in folds against the mast.");
   await button("View published").click();
   await button("View draft").click();
