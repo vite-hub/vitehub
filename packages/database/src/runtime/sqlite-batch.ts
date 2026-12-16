@@ -1,3 +1,5 @@
+import { sql } from "drizzle-orm"
+
 import { runBatchWithCommitHooks } from "./after-commit.ts"
 
 import type { AnyRelations } from "drizzle-orm"
@@ -12,10 +14,26 @@ type SyncQuery = { prepare(): { execute(): { sync(): unknown } } }
 export function runSqliteBatch<T extends SqliteQueries>(db: SyncDatabase, queries: readonly [...T]): Promise<SqliteBatchResult<T>>
 export async function runSqliteBatch(db: SyncDatabase, queries: SqliteQueries): Promise<unknown[]> {
   if (!queries.length) return []
-  return runBatchWithCommitHooks(queries, () => db.transaction(tx => queries.map((query) => {
-    const bound: SyncQuery = Object.create(query, { session: { value: tx._.session } })
-    return bound.prepare().execute().sync()
-  })))
+  return runBatchWithCommitHooks(queries, () => {
+    db.run(sql`begin`)
+    try {
+      const results = queries.map((query) => {
+        const bound: SyncQuery = Object.create(query, { session: { value: db._.session } })
+        return bound.prepare().execute().sync()
+      })
+      db.run(sql`commit`)
+      return results
+    }
+    catch (error) {
+      try {
+        db.run(sql`rollback`)
+      }
+      catch {
+        // SQLite can end the transaction itself on some errors. The statement error is the one to report.
+      }
+      throw error
+    }
+  })
 }
 
 export function withSqliteBatch<TDatabase extends SyncDatabase>(db: TDatabase) {

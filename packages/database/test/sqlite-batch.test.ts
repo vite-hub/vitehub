@@ -72,13 +72,27 @@ describe("withSqliteBatch()", () => {
     expect(committed).toEqual(["second"])
   })
 
+  it("rejects a batch inside an open transaction and leaves the outer rollback in charge", async () => {
+    const db = open()
+    const hook = vi.fn()
+    let pending: Promise<unknown> | undefined
+    expect(() => db.transaction((tx) => {
+      pending = withSqliteBatch(tx).batch([afterBatchCommit(tx.insert(notes).values(note), hook)])
+      tx.insert(notes).values({ id: 2, title: "outer" }).run()
+      tx.rollback()
+    })).toThrow()
+    await expect(pending).rejects.toThrow()
+    expect(db.select().from(notes).all()).toEqual([])
+    expect(hook).not.toHaveBeenCalled()
+  })
+
   it("skips the transaction for an empty list", async () => {
     const db = open()
-    const transaction = vi.spyOn(db, "transaction")
+    const run = vi.spyOn(db, "run")
     const queries: BatchItem<"sqlite">[] = []
     const results = await db.batch(queries)
     expectTypeOf(results).toEqualTypeOf<unknown[]>()
     expect(results).toEqual([])
-    expect(transaction).not.toHaveBeenCalled()
+    expect(run).not.toHaveBeenCalled()
   })
 })

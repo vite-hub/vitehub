@@ -110,7 +110,7 @@ change must compare and update shared state without an interactive transaction.
 
 For a plain Drizzle database from `drizzle-orm/node-sqlite` or `drizzle-orm/better-sqlite3`, use `withSqliteBatch` from `@vite-hub/database`.
 It adds `batch()` to the same database. Pass query builders such as `db.insert(notes).values(note)` and `db.select().from(notes)`.
-On these drivers, `db.run()`, `db.all()`, and `db.get()` execute immediately. The databases from `useDatabase()` already have `batch()`.
+On these drivers, `db.run()`, `db.all()`, and `db.get()` execute immediately. The batch opens its own transaction, so it rejects inside an open transaction. The databases from `useDatabase()` already have `batch()`.
 
 ```ts
 import { withSqliteBatch } from "@vite-hub/database"
