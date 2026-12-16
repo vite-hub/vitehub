@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 import { H3 } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -10,7 +10,7 @@ import { installCommentsRuntime } from "../src/operations-core/server.ts"
 import { createCommentsHandler } from "../src/runtime/handler.ts"
 import { ada, createDatabase, grace } from "./harness.ts"
 
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationApp } from "@vite-hub/internal/operations"
 import type { DefineCommentsOptions } from "../src/types.ts"
 import type { InstallCommentsOptions } from "../src/install.ts"
 
@@ -28,8 +28,8 @@ async function setup(options: DefineCommentsOptions = {}, install: Partial<Insta
   return comments
 }
 
-function call(name: string, input: unknown, context: Partial<OperationContext> = {}) {
-  return runOperation(registry, name, input, { access: { mode: "auth", sections: "all" }, surface: "console", user: ada, ...context })
+function call(name: string, input: unknown, context: Partial<OperationApp> = {}) {
+  return registry.call(name, input, { app: { access: { mode: "auth", sections: "all" }, user: ada, ...context }, caller: "http" }).then(operationResultOf)
 }
 
 describe("attachments", () => {

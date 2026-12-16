@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createClient } from "@libsql/client"
-import { createOperationRegistry, operationInputJsonSchema, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationInputJsonSchema, operationResultOf } from "@vite-hub/internal/operations"
 import { drizzle } from "drizzle-orm/libsql"
 import { H3Event } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -17,7 +17,7 @@ import { createMemoryTransport } from "../src/testing.ts"
 import { commentsTables } from "../src/tables.ts"
 import { operationRpcBody, operationRpcRequest, operationRpcResponse, operationRpcResult } from "../../internal/test-utils/operation-rpc.ts"
 
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationApp } from "@vite-hub/internal/operations"
 import type { Comments } from "../src/index.ts"
 import type { CommentsDatabase } from "../src/operations-core/store.ts"
 import type { CommentsIdentifyContext, CommentsPeople, CommentsUser } from "../src/types.ts"
@@ -153,13 +153,12 @@ function setup(comments: Comments, users?: CommentsPeople) {
   return store
 }
 
-function call(name: string, value: unknown, user: OperationContext["user"] = member) {
-  return runOperation(registry, name, value, {
+function call(name: string, value: unknown, user: OperationApp["user"] = member) {
+  return registry.call(name, value, { app: {
     access: { mode: "auth", sections: "all" },
-    surface: "console",
     user,
     waitUntil: task => { pending.push(task) },
-  })
+  }, caller: "http" }).then(operationResultOf)
 }
 
 async function create(user = member, value: CommentCreateInput = input): Promise<CommentThread> {
@@ -201,7 +200,7 @@ function minute(time: number): string {
 
 function threadsText(result: Awaited<ReturnType<typeof call>>): string {
   const format = registry.get("comments.threads")?.mcp
-  if (!format || !format.format || !result.ok) throw new TypeError("Expected the MCP format of comments.threads and a result.")
+  if (!format || !("format" in format) || !format.format || !result.ok) throw new TypeError("Expected the MCP format of comments.threads and a result.")
   return (format.format as (output: unknown) => string)(result.value)
 }
 
@@ -273,8 +272,8 @@ it("does not grant a production app user access through the documented policy ba
   const comments = defineComments({ identify: () => viewer, authorize })
   installCommentsRuntime({ definition: comments.options, store, development: false, identify: async () => viewer })
   const request = new Request("http://site.test/_vitehub/rpc")
-  const context = { access: { mode: "auth", sections: "all" }, surface: "console", user: member, request, event: new H3Event(request) } satisfies OperationContext
-  expect(await runOperation(registry, "comments.list", {}, context)).toEqual({ ok: true, value: [] })
+  const context = { access: { mode: "auth", sections: "all" }, user: member, request, event: new H3Event(request) } satisfies OperationApp
+  expect(await registry.call("comments.list", {}, { app: context, caller: "http" }).then(operationResultOf)).toEqual({ ok: true, value: [] })
   expect(authorize).toHaveBeenCalledWith(expect.objectContaining({ user: viewer, action: "read", console: true, development: false, thread: expect.objectContaining({ id: thread.id }) }))
 })
 
@@ -432,10 +431,10 @@ it.each([
   ["all", true], [["comments"], true], [["comments:read"], false],
 ] as const)("reports session write access for %j grants", async (sections, canWrite) => {
   setup(defineComments({ authorize: () => true }))
-  const result = await runOperation(registry, "comments.session", { subject: page }, {
+  const result = await registry.call("comments.session", { subject: page }, { app: {
     access: { mode: "auth", sections }, user: member,
-    development: false, surface: "console", request: new Request("https://example.com/"),
-  })
+    development: false, request: new Request("https://example.com/"),
+  }, caller: "http" }).then(operationResultOf)
   expect(result).toMatchObject({ ok: true, value: { canRead: true, canWrite } })
 })
 
@@ -448,7 +447,7 @@ it("returns only the public session identity", async () => {
 describe("guest rate limit", () => {
   function asGuest(name: string, value: unknown, address = "203.0.113.9") {
     const request = Object.assign(new Request("https://example.com/", { headers: { "x-vitehub-comments-guest-id": "visitor", "x-vitehub-comments-guest-name": "Visitor" } }), { ip: address })
-    return runOperation(registry, name, value, { access: { mode: "auth", sections: "all" }, surface: "console", user: null, request })
+    return registry.call(name, value, { app: { access: { mode: "auth", sections: "all" }, user: null, request }, caller: "http" }).then(operationResultOf)
   }
 
   it("refuses the write after the limit of a guest address with COMMENTS_GUEST_RATE_LIMITED", async () => {
@@ -640,10 +639,10 @@ it("does not grant resolve or delete from write permission and respects operatio
     capabilities: { reply: true, resolve: false, deleteThread: false, edit: [], delete: [] },
   } })
   installCommentsRuntime({ definition: defineComments({ authorize: () => true }).options, store })
-  const result = await runOperation(registry, "comments.session", { threadId: thread.id }, {
+  const result = await registry.call("comments.session", { threadId: thread.id }, { app: {
     access: { mode: "auth", sections: ["comments:read"] }, user: admin,
-    development: false, surface: "console", request: new Request("https://example.com/"),
-  })
+    development: false, request: new Request("https://example.com/"),
+  }, caller: "http" }).then(operationResultOf)
   expect(result).toMatchObject({ ok: true, value: { capabilities: { reply: false, resolve: false, deleteThread: false, edit: [], delete: [] } } })
   expect(await call("comments.session", { threadId: thread.id }, admin)).toMatchObject({ ok: true, value: { capabilities: { deleteThread: true, delete: [thread.messages[0]!.id], edit: [thread.messages[0]!.id] } } })
 })
@@ -686,11 +685,11 @@ it("passes the verified Console caller to identify only for signed Console opera
   const request = new Request("https://site.test/_vitehub/rpc")
   const user = { ...member, emailVerified: true }
   const access = { mode: "token", sections: "all", user } as const
-  const context = { surface: "mcp", user, request, event: new H3Event(request) } as const
-  const result = await runOperation(registry, "comments.create", input, { ...context, access: { ...access, via: "console" } })
+  const context = { user, request, event: new H3Event(request) } as const
+  const result = await registry.call("comments.create", input, { app: { ...context, access: { ...access, via: "console" } }, caller: "http" }).then(operationResultOf)
   expect(result).toMatchObject({ ok: true, value: { author: { id: "site-access:ana" } } })
   expect(identify.mock.calls[0]?.[0].consoleUser).toEqual({ id: member.id, name: member.name, email: member.email, emailVerified: true })
-  await runOperation(registry, "comments.list", {}, { ...context, access: { ...access, via: "cli" } })
+  await registry.call("comments.list", {}, { app: { ...context, access: { ...access, via: "cli" } }, caller: "http" }).then(operationResultOf)
   expect(identify.mock.calls[1]?.[0].consoleUser).toBeUndefined()
 })
 
@@ -706,27 +705,26 @@ it("gives authorize the user that identify builds for the request, not the Conso
   })
   installComments(comments, { database: drizzle({ client }) as unknown as CommentsDatabase })
   const request = new Request("http://site.test/_vitehub/rpc", { headers: { "x-person": "admin" } })
-  const context = { access: { mode: "auth", sections: "all" }, surface: "console", user: { id: "admin", name: "Admin" }, request, event: new H3Event(request) } satisfies OperationContext
-  const created = await runOperation(registry, "comments.create", input, context)
+  const context = { access: { mode: "auth", sections: "all" }, user: { id: "admin", name: "Admin" }, request, event: new H3Event(request) } satisfies OperationApp
+  const created = await registry.call("comments.create", input, { app: context, caller: "http" }).then(operationResultOf)
   expect(created).toMatchObject({ ok: true, value: { author: { id: "admin", name: "Admin" } } })
-  expect(await runOperation(registry, "comments.list", {}, context)).toMatchObject({ ok: true, value: [{ id: (created as { value: CommentThread }).value.id }] })
+  expect(await registry.call("comments.list", {}, { app: context, caller: "http" }).then(operationResultOf)).toMatchObject({ ok: true, value: [{ id: (created as { value: CommentThread }).value.id }] })
   expect(seen.length).toBeGreaterThan(0)
   expect(seen.every(user => user?.identity?.role === "admin")).toBe(true)
 
   const { event: _event, request: _request, ...agent } = context
-  expect(await runOperation(registry, "comments.list", {}, { ...agent, surface: "agent" })).toEqual({ ok: true, value: [] })
+  expect(await registry.call("comments.list", {}, { app: agent, caller: "agent" }).then(operationResultOf)).toEqual({ ok: true, value: [] })
   expect(seen.at(-1)).toBeNull()
 })
 
 it("keeps the connected client and the declared harness separate without forwarding arbitrary metadata", async () => {
   const onAction = vi.fn()
   setup(defineComments({ authorize: ({ actor }) => actor?.name === "Gateway", onAction }))
-  const result = await runOperation(registry, "comments.create", input, {
+  const result = await registry.call("comments.create", input, { app: {
     access: { mode: "auth", sections: "all" },
     actor: { id: "client", label: "Gateway", meta: { harness: "Codex", model: "example", session: { thread: "t3-thread://v2/env/private" } } },
-    surface: "mcp",
     user: member,
-  })
+  }, caller: "mcp" }).then(operationResultOf)
   const actor = { id: "client", name: "Codex", model: "example", via: "Gateway" }
   expect(result).toMatchObject({ ok: true, value: { author: { id: member.id }, actor, messages: [{ actor }] } })
   expect(JSON.stringify(result)).not.toContain("private")
@@ -738,13 +736,12 @@ it("keeps the connected client and the declared harness separate without forward
 
 describe("comments.resolve", () => {
   function agentCall(name: string, value: unknown) {
-    return runOperation(registry, name, value, {
+    return registry.call(name, value, { app: {
       access: { mode: "auth", sections: "all" },
       actor: { id: "claude", label: "Claude" },
-      surface: "mcp",
       user: member,
       waitUntil: task => { pending.push(task) },
-    })
+    }, caller: "mcp" }).then(operationResultOf)
   }
 
   it("resolves one thread with a reply that says what changed, and keeps one reply on a retry", async () => {
