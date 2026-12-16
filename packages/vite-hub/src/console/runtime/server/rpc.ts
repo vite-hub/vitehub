@@ -113,7 +113,6 @@ async function checkedRequest(request: Request, operation: AnyOperation | undefi
       await check(bytes)
     },
   }))
-  // `new Request(request)` throws on the request object of the Node server, which is not a native Request.
   return new Request(request.url, { body, duplex: "half", headers: request.headers, method: request.method, signal: request.signal })
 }
 
@@ -274,7 +273,6 @@ const guardedRpc = withConsoleAccess((event, access) => {
 
 const gatedRoute = consoleRoute(guardedRpc)
 
-/** The access and signature gates answer flat diagnostics, as on every Console route. An operation caller reads a `Result`. */
 async function rejectionResult(request: Request, response: Response): Promise<Response> {
   if (response.ok || !response.headers.get("content-type")?.includes("json")) return response
   const body: unknown = await response.clone().json().catch(() => undefined)

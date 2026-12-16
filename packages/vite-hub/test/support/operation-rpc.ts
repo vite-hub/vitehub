@@ -9,7 +9,6 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined
 }
 
-/** The whocalls routes of the account Console server, which serve `POST <base>/<operation>` outside the app RPC. */
 const consoleServerRpcBases = ["/api/mcp-client"]
 
 function rpcBase(pathname: string): string | undefined {
