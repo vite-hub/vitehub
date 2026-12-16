@@ -8,7 +8,6 @@ const post = (inbox: PullRequestInbox, id: string, event: string, payload: objec
 const activity = (body: string) => ({ action: 'edited', issue: { number: 7, pull_request: {} }, comment: { id: 99, user: { login: 'bot[bot]', type: 'Bot' }, body: `<!-- vitehub-agent-activity: --> ${body}` } })
 const human = (body: string) => ({ action: 'edited', issue: { number: 7, pull_request: {} }, comment: { id: 5, user: { login: 'human', type: 'User' }, body } })
 
-/** Counts the statements that write to each table. */
 function counted() {
   const base = createNodeSqliteInboxStorage(':memory:')
   const writes: string[] = []

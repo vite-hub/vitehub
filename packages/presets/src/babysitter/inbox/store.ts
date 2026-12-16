@@ -472,7 +472,6 @@ export class PullRequestInbox {
     const value = JSON.stringify(s), summary = JSON.stringify(summaryOf(s))
     const stored = this.stored.get(s)
     const leaseHeads = s.lease ? [...new Set([...s.sourcePushHeads ?? [], ...s.prospectivePush?.token === s.lease ? s.prospectivePush.heads : []])] : undefined
-    // Every column is a pure projection of `s`, so identical value and summary strings mean an identical row.
     if (stored?.value !== value || stored.summary !== summary) await tx.execute(`INSERT OR REPLACE INTO ${this.tables.pullRequests} (scope, repository, number, value, summary, status, generation, handled,
       dirty_at, next_at, lease, lease_until, waiting, progress_blocked, state, head_sha, head_ref, base_ref, wait_head, lease_heads)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
