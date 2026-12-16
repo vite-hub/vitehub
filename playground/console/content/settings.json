@@ -1,0 +1,15 @@
+{
+  "title": "Harbor Notes",
+  "description": "Field notes for people who plan small boat trips.",
+  "social": ["https://example.com/harbor-notes"],
+  "logo": { "src": "/logo.svg", "alt": "Harbor Notes" },
+  "navigation": [
+    { "label": "Blog", "to": "/blog", "menu": "product" },
+    { "label": "Docs", "to": "/docs/getting-started", "menu": "product" },
+    { "label": "About", "to": "/about", "menu": "company" }
+  ],
+  "footer": [
+    { "title": "Read", "links": [{ "label": "Blog", "to": "/blog" }, { "label": "Docs", "to": "/docs/getting-started" }] },
+    { "title": "Company", "links": [{ "label": "About", "to": "/about" }, { "label": "Contact", "to": "/contact" }] }
+  ]
+}
