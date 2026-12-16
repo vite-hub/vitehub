@@ -286,7 +286,6 @@ async function syncMailboxOnce(sync: GmailMailboxSync, lease: MailboxLease, noti
     })
     return retry
   }
-  // IDs the history page already lists under INBOX, so they skip the minimal label check. Not persisted: resumed pending IDs are checked.
   let historyInboxIds = new Set<string>()
   const dispatchMessageIds = async (ids: readonly string[], retrying = false): Promise<boolean> => {
     for (let start = 0; start < ids.length; start += messageFetchConcurrency) {

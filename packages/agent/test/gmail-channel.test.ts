@@ -587,7 +587,6 @@ describe("gmail() Channel", () => {
       })
       expect(delivered).toEqual(["inbox", "unknown", "restored"])
       const paths = (format: string) => client.mock.calls.filter(([request]) => request.query?.format === format).map(([request]) => request.path).sort()
-      // History already lists INBOX for "inbox" and "archived", so they skip the minimal check; the rest keep it.
       expect(paths("minimal")).toEqual(["messages/empty", "messages/restored", "messages/sent", "messages/unknown"])
       expect(paths("full")).toEqual(["messages/archived", "messages/inbox", "messages/restored", "messages/unknown"])
       expect(await storedCursor(state)).toBe("200")
