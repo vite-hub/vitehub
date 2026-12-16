@@ -48,7 +48,7 @@ async function seed(content: ContentDocumentsRuntime) {
     const globsOfOneLocale = collection.paths.length / locales.length
     for (const [index, pattern] of collection.paths.entries()) {
       const locale = locales[Math.floor(index / globsOfOneLocale)]
-      for await (const path of glob(pattern, { cwd: files })) {
+      for (const path of (await Array.fromAsync(glob(pattern, { cwd: files }))).toSorted()) {
         const parsed = parseDocumentFile(await readFile(join(files, path), "utf8"), collection.format)
         if ("issues" in parsed) throw new Error(`${path} is not a valid ${collection.format} document.`)
         await collection.save(documentId(collection, pattern, path), { body: parsed.body, data: parsed.frontmatter }, locale ? { locale } : {})
