@@ -225,7 +225,9 @@ import { Button, Icon } from "vite-hub/ui";
 
 Put a leading icon in the `icon` slot and a trailing icon in `trailing`. The button sizes both. Give an icon-only button an `aria-label`. A tooltip can add a hint to the button on focus or hover.
 
-### Props
+### Reference
+
+#### Props
 
 | Prop | Use |
 | --- | --- |
