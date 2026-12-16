@@ -12,9 +12,9 @@ import { appUrlError, findViteHubDevServerUrl } from "@vite-hub/internal/cli"
 import { callOperation, operationCliPath } from "@vite-hub/internal/operations"
 import { createCli } from "whocalls/cli"
 
+import { throughConsole } from "./console-route.ts"
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
 import { failureOf, operationIo, operationRegistry, refused } from "./operation-registry.ts"
-import { throughConsole } from "./operations.ts"
 
 import type { ViteHubCliCommandNamespace, ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { AnyOperation } from "@vite-hub/internal/operations"

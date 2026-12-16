@@ -419,7 +419,7 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
     const [{ collectViteHubCliContribution, withStdoutOnStderr }, { resolve }, { loadCliOperations }] = await Promise.all([
       import("@vite-hub/internal/cli"),
       import("pathe"),
-      import("./operations.ts"),
+      import("./load-operations.ts"),
     ])
     return await withStdoutOnStderr(async () => {
       const loadConfig = options.loadConfig || ((root, command, mode) => loadViteConfig(root, command, mode, envMetadataOnly))
@@ -476,7 +476,7 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   }
   const runtimeNamespace = options.runtimeNamespaces?.find(namespace => namespace.name === args[0] && !builtinNames.has(namespace.name))
   const consoleRoute: ViteHubCliContext["consoleRoute"] = async (url, signal) => {
-    const { throughConsole } = await import("./operations.ts")
+    const { throughConsole } = await import("./console-route.ts")
     return await throughConsole(url, { cwd, env, ...(options.fetch ? { fetch: options.fetch } : {}), stderr }, signal)
   }
   if (runtimeNamespace) return await runNamespace(runtimeNamespace, routing, { consoleRoute, cwd, env, rootDir: cwd, spawn, stderr, stdout })
@@ -488,13 +488,11 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   }
 
   const writeRuntimeFeatureHelp = async () => {
-    const [first, ...others] = runtimeGroups
+    const [first] = runtimeGroups
     if (!first || !isHelpFlag(args[1])) return false
-    const { mergeOperationNamespaces } = await import("./operations.ts")
-    const [namespace] = mergeOperationNamespaces([first], others)
     const features: ViteHubCliCommandNamespace["features"] = []
-    for (const feature of namespace!.features) {
-      if (await featureEnabled(first.name, feature.name)) features.push(feature)
+    for (const feature of runtimeGroups.flatMap(namespace => namespace.features)) {
+      if (!features.some(({ name }) => name === feature.name) && await featureEnabled(first.name, feature.name)) features.push(feature)
     }
     if (!features.length) return false
     writeNamespaceHelp({ ...first, features }, stdout)
@@ -608,17 +606,16 @@ export async function runViteHubCli(options: RunViteHubCliOptions = {}): Promise
   return await runNamespace(namespace, routing, context)
 }
 
-async function runNamespace(namespace: ViteHubCliCommandNamespace, { args, commandArgs, commandRoutedArgs, routedArgs }: ReturnType<typeof resolveViteHubCliArgs>, context: ViteHubCliContext): Promise<number> {
+async function runNamespace(namespace: ViteHubCliCommandNamespace, { args, commandArgs }: ReturnType<typeof resolveViteHubCliArgs>, context: ViteHubCliContext): Promise<number> {
   const { stderr, stdout } = context
-  const defaultContext = { ...context, routedArgs: commandRoutedArgs }
   const featureName = args[1]
   const defaultFeature = namespace.defaultFeature ? namespace.features.find(item => item.name === namespace.defaultFeature) : undefined
-  if (defaultFeature?.name === namespace.name && namespace.features.length === 1) return await defaultFeature.run(commandArgs, defaultContext) ?? 0
+  if (defaultFeature?.name === namespace.name && namespace.features.length === 1) return await defaultFeature.run(commandArgs, context) ?? 0
   if (featureName === "-h" || featureName === "--help") {
     writeNamespaceHelp(namespace, stdout)
     return 0
   }
-  if (defaultFeature && (!featureName || featureName.startsWith("-") || !namespace.features.some(item => item.name === featureName))) return await defaultFeature.run(commandArgs, defaultContext) ?? 0
+  if (defaultFeature && (!featureName || featureName.startsWith("-") || !namespace.features.some(item => item.name === featureName))) return await defaultFeature.run(commandArgs, context) ?? 0
   if (!featureName) {
     writeNamespaceHelp(namespace, stdout)
     return 0
@@ -631,7 +628,7 @@ async function runNamespace(namespace: ViteHubCliCommandNamespace, { args, comma
     return 1
   }
 
-  const result = await feature.run(args.slice(2), { ...context, routedArgs })
+  const result = await feature.run(args.slice(2), context)
   return result ?? 0
 }
 
