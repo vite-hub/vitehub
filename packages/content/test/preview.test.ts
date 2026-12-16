@@ -752,19 +752,32 @@ describe("content preview", { timeout: 30_000 }, () => {
     }
   })
 
-  it("keeps refusing other origins when no frame origin is trusted", async () => {
+  it("trusts only the Console of the app by default, and no other origin with an empty list", async () => {
+    vi.stubEnv("VITEHUB_CONSOLE_URL", "https://console.example.com")
     const { content } = await setup()
-    const app = new H3().get("/blog/hello", () => "page")
-    const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
-    defineContentPreviewPlugin(content)(nitroApp)
+    const plugin = (options?: Parameters<typeof defineContentPreviewPlugin>[1]) => {
+      const app = new H3().get("/blog/hello", () => "page")
+      const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
+      defineContentPreviewPlugin(content, options)(nitroApp)
+      return nitroApp
+    }
     const { token } = await content.preview.sign({ collection: "posts", id: "hello" })
-    const post = (headers: Record<string, string>) => nitroApp.fetch(new Request(`https://site.test/blog/hello?${contentPreviewFrameParameter}`, {
+    const post = (nitroApp: ReturnType<typeof plugin>, headers: Record<string, string>) => nitroApp.fetch(new Request(`https://site.test/blog/hello?${contentPreviewFrameParameter}`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
       body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token }) }),
     }))
-    expect((await post({ "sec-fetch-site": "cross-site", origin: "https://console.test" })).status).toBe(403)
-    const same = await post({ "sec-fetch-site": "same-origin", origin: "https://site.test" })
+
+    const linked = plugin()
+    const trusted = await post(linked, { "sec-fetch-site": "same-site", origin: "https://console.example.com" })
+    expect(trusted.status).toBe(200)
+    expect(trusted.headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://console.example.com")
+    expect((await post(linked, { "sec-fetch-site": "cross-site", origin: "https://console.test" })).status).toBe(403)
+    expect((await post(linked, { "sec-fetch-site": "cross-site", origin: "https://console.vitehub.dev" })).status).toBe(403)
+
+    const closed = plugin({ trustedFrameOrigins: [] })
+    expect((await post(closed, { "sec-fetch-site": "same-site", origin: "https://console.example.com" })).status).toBe(403)
+    const same = await post(closed, { "sec-fetch-site": "same-origin", origin: "https://site.test" })
     expect(same.status).toBe(200)
     expect(same.headers.get("content-security-policy")).toBeNull()
   })

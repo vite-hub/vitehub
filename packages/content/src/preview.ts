@@ -1,4 +1,5 @@
 import { addCacheBypass } from "@vite-hub/internal/runtime/cache-bypass"
+import { configuredConsoleOrigin } from "@vite-hub/runtime/internal/console"
 import { defineGrant } from "@vite-hub/runtime/internal/grant"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
@@ -788,9 +789,10 @@ export interface ContentPreviewPluginOptions {
   /**
    * Origins, such as `https://console.example.com`, that may post a preview frame form from another origin. Each must
    * equal the `Origin` of the post. The list can be a function that runs for each frame post, so it can read the
-   * runtime environment. Without it, only the page origin may post. A trusted origin still needs a valid frame token,
-   * and the answer gets `Content-Security-Policy: frame-ancestors 'self' <origin>` unless the page sets its own
-   * `frame-ancestors`.
+   * runtime environment. Default: the origin of the ViteHub Console of the app, from `vitehub({ console: { url } })`,
+   * `VITEHUB_CONSOLE_URL`, or the hosted Console. A list replaces the default, and an empty list lets only the page
+   * origin post. A trusted origin still needs a valid frame token, and the answer gets
+   * `Content-Security-Policy: frame-ancestors 'self' <origin>` unless the page sets its own `frame-ancestors`.
    */
   trustedFrameOrigins?: readonly string[] | (() => readonly string[])
 }
@@ -840,8 +842,8 @@ function hasPreviewCookie(event: ContentPreviewEvent): boolean {
  * stored draft. The page runs as a GET request without the parameter. Collection `get()` and `list()` without `ref` or
  * `revision` read that one document as a draft; every other read is published. Nothing is stored, and the response is
  * `private, no-store`. A form from another site, without a valid frame token, or with a document that the token does
- * not sign gets 403. `trustedFrameOrigins` adds the origins whose form is not "from another site", such as a Console on
- * another origin; see {@link ContentPreviewPluginOptions}. A preview cookie token is not a frame token, and a frame
+ * not sign gets 403. `trustedFrameOrigins`, by default the ViteHub Console of the app, adds the origins whose form is
+ * not "from another site", such as a Console on another origin; see {@link ContentPreviewPluginOptions}. A preview cookie token is not a frame token, and a frame
  * token is not a cookie token. A redirect of the page to the same origin becomes a `307` with the frame parameter, so the browser posts the same form there with
  * its own cookies for that URL and sets the cookies of the redirect itself. A redirect to another origin, or past five,
  * gets an error page, so the form never leaves the origin.
@@ -945,8 +947,8 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
           return scoped(request, () => call(request))
         }
         return (async () => {
-          const trusted = options.trustedFrameOrigins
-          const { blocked, origin: ancestor } = frameSource({ origin: readHeader(request.headers, "origin"), site: readHeader(request.headers, "sec-fetch-site") }, url.origin, trusted instanceof Function ? trusted() : trusted ?? [])
+          const trusted = options.trustedFrameOrigins ?? (() => [configuredConsoleOrigin()])
+          const { blocked, origin: ancestor } = frameSource({ origin: readHeader(request.headers, "origin"), site: readHeader(request.headers, "sec-fetch-site") }, url.origin, trusted instanceof Function ? trusted() : trusted)
           if (blocked) discardRequestBody(request)
           const body = blocked ? undefined : await readRequestBody(request)
           const page = framePageUrl(url)
