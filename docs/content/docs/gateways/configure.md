@@ -212,6 +212,36 @@ const { text } = await generateText({ model, prompt: 'Hello' })
 - The emulator rejects hosted tools, such as web search.
 - It does not serve the CLI Drivers. It has no Codex URL, so `codexDriver({ gateway: emulate() })` is a type error, because the emulator rejects the `custom` tools that the Codex CLI sends. To run a Codex Agent without tools on the emulator, set `VITEHUB_MODELS=emulate`, and ViteHub sets up Codex for it. Read [Run on the AI emulator](/docs/agents/agent-drivers#run-on-the-ai-emulator). Claude Code cannot use it either, because the emulator rejects its `system` turns. Its URL is there only for AI SDK `messages` models.
 
+## Cloudflare federated credentials
+
+On Cloudflare Workers, `anthropic()` and `openai()` can call the provider through a [`federated_credentials` binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/federated-credentials/). Cloudflare signs in to the provider for each request, so the Worker holds no API key. The binding is in open beta.
+
+Add the binding to the Wrangler config of your project. ViteHub does not write it:
+
+```jsonc [wrangler.jsonc]
+{
+  "federated_credentials": [{
+    "binding": "CLAUDE",
+    "provider": "anthropic",
+    "organization_id": "<organization-id>",
+    "federation_rule_id": "<federation-rule-id>"
+  }]
+}
+```
+
+Then pass its name:
+
+```ts [server/api/answer.ts]
+import { anthropic } from 'vite-hub/gateways'
+import { languageModel } from 'vite-hub/gateways/ai-sdk'
+
+const model = languageModel(anthropic({ binding: 'CLAUDE' }), 'claude-opus-5-5')
+```
+
+- `binding` replaces `apiKey` and `headers`, and `languageModel()` then takes no `fetch`.
+- It serves AI SDK models only. The Codex and Claude Code Drivers run a separate process that cannot use a binding.
+- The binding exists only in a deployed Worker. Elsewhere the request fails with `GATEWAYS_BINDING_MISSING`, and no API key variable is read. Use an API key for local development.
+
 ## Cloudflare AI Gateway
 
 `cloudflare()` sends AI SDK model requests through a Cloudflare AI Gateway, which logs each request and applies its caching and rate limits. It uses the gateway's [OpenAI-compatible endpoint](https://developers.cloudflare.com/ai-gateway/usage/chat-completion/), `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat/chat/completions`, which supports only `api: 'chat'` (ViteHub rejects `api: 'responses'`). Model IDs are `{provider}/{model}`, such as `openai/gpt-5` or `workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast`.

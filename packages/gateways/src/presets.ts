@@ -1,6 +1,6 @@
 import { isRecord } from "@vite-hub/internal/object"
 import { cloudflareJevBaseURL, askJev } from "./jev.ts"
-import { aiGatewayAsks, aiGatewayModelCredentials, aiGatewayOpenAIChat, aiGatewayOptionalCredentials, aiGatewayResponsesRoute, aiGatewaySdkOnly, aiGatewayStructuredOutputs, normalizeAiGateway, resolveAiGatewaySecret } from "./definition.ts"
+import { aiGatewayAsks, aiGatewayBinding, aiGatewayModelCredentials, aiGatewayOpenAIChat, aiGatewayOptionalCredentials, aiGatewayResponsesRoute, aiGatewaySdkOnly, aiGatewayStructuredOutputs, normalizeAiGateway, resolveAiGatewaySecret } from "./definition.ts"
 import { gatewayDiagnostics } from "./diagnostics.ts"
 import { aiGatewayVendorNames, readAiGatewayEnv } from "./env.ts"
 
@@ -16,6 +16,17 @@ export interface AiGatewayPresetOptions {
   apiKey?: AiGatewayApiKey
   /** Extra request headers, such as `cloudflareAccess()`. */
   headers?: Record<string, AiGatewaySecret>
+}
+
+/** Options for `openai()` and `anthropic()` through a Cloudflare `federated_credentials` binding. */
+export interface AiGatewayBindingOptions {
+  /**
+   * Name of a `federated_credentials` binding in the Wrangler config. `languageModel()` sends requests through it, and
+   * Cloudflare authenticates them, so the Worker holds no key. It works only in a deployed Worker, and serves no Driver.
+   */
+  binding: string
+  apiKey?: never
+  headers?: never
 }
 
 /** Options for a gateway that you host. */
@@ -203,6 +214,7 @@ function unsupportedAsk(name: string): AiGatewayAsk {
 }
 
 interface AiGatewayExtras {
+  binding?: string
   route?: AskRouteResolver
   optional?: AiGatewayOptionalCredentials
   modelApis?: readonly AiGatewayCapabilities["apis"][]
@@ -213,10 +225,11 @@ interface AiGatewayExtras {
   structuredOutputs?: true
 }
 
-function createAiGateway(definition: AiGatewayDefinition, { route, optional, modelApis, modelCredentials, openAIChat, responsesRoute, sdkOnly, structuredOutputs }: AiGatewayExtras = {}): AiGateway {
+function createAiGateway(definition: AiGatewayDefinition, { binding, route, optional, modelApis, modelCredentials, openAIChat, responsesRoute, sdkOnly, structuredOutputs }: AiGatewayExtras = {}): AiGateway {
   const routes = normalizeAiGateway(route ? Object.defineProperty({ ...definition }, aiGatewayAsks, { value: true }) : definition)
   const gateway: AiGateway = { ...routes }
   if (modelApis) Object.defineProperty(gateway, "modelApis", { value: Object.freeze([...modelApis]) })
+  if (binding !== undefined) Object.defineProperty(gateway, aiGatewayBinding, { value: binding })
   if (openAIChat) Object.defineProperty(gateway, aiGatewayOpenAIChat, { value: true })
   if (optional) Object.defineProperty(gateway, aiGatewayOptionalCredentials, { value: Object.freeze({ ...optional, headers: Object.freeze([...optional.headers]) }) })
   if (modelCredentials) Object.defineProperty(gateway, aiGatewayModelCredentials, { value: modelCredentials })
@@ -252,6 +265,15 @@ export type AiModelGateway<TRoutes extends AiGatewayRoute> = AiGateway<{ ask: fa
 function modelGateway<TRoutes extends AiGatewayRoute>(definition: AiRoutedGatewayDefinition<TRoutes>, extras?: Omit<AiGatewayExtras, "route">): AiModelGateway<TRoutes> {
   // SAFETY: Without an ask route, createAiGateway attaches the diagnostic that the type rejects. The baseURL has the TRoutes keys, and normalizeAiGateway keeps them.
   return createAiGateway(definition, extras) as AiModelGateway<TRoutes>
+}
+
+function providerGateway<TRoutes extends AiGatewayRoute>(definition: AiRoutedGatewayDefinition<TRoutes>, options: AiGatewayPresetOptions | AiGatewayBindingOptions | undefined, extras?: Pick<AiGatewayExtras, "openAIChat">): AiModelGateway<TRoutes> {
+  if (!options || !("binding" in options)) return modelGateway(preset(definition, options), extras)
+  const { binding, ...rest } = options
+  if (typeof binding !== "string" || !binding || Object.keys(rest).length) {
+    throw gatewayDiagnostics.GATEWAYS_R0001({ message: `[vitehub] ${definition.name}({ binding }) needs the name of a Cloudflare binding and takes no other option.` })
+  }
+  return modelGateway({ ...definition, apiKey: "cloudflare-binding" }, { ...extras, binding, sdkOnly: true })
 }
 
 /**
@@ -386,20 +408,22 @@ export function vercel(options?: VercelGatewayOptions): AiGateway<{ ask: true, r
 
 /**
  * The OpenAI API with an API key. Serves Codex and AI SDK models. Reads `OPENAI_API_KEY`. Its AI SDK models use
- * `@ai-sdk/openai` for both `chat` and `responses`.
+ * `@ai-sdk/openai` for both `chat` and `responses`. With `binding`, a Cloudflare binding supplies the credential.
  */
-export function openai(options?: AiGatewayPresetOptions): AiModelGateway<"codex" | "openai-compatible"> {
-  const definition = preset({
+export function openai(options?: AiGatewayPresetOptions | AiGatewayBindingOptions): AiModelGateway<"codex" | "openai-compatible"> {
+  return providerGateway({
     name: "openai",
     baseURL: { "codex": "https://api.openai.com/v1", "openai-compatible": "https://api.openai.com/v1" },
     apiKey: apiKeyFromEnv("openai"),
-  }, options)
-  return modelGateway(definition, { openAIChat: true })
+  }, options, { openAIChat: true })
 }
 
-/** The Anthropic API with an API key. Serves Claude Code and AI SDK models. Reads `ANTHROPIC_API_KEY`. */
-export function anthropic(options?: AiGatewayPresetOptions): AiModelGateway<"claude-code"> {
-  return modelGateway<"claude-code">(preset({ name: "anthropic", baseURL: { "claude-code": "https://api.anthropic.com" }, apiKey: apiKeyFromEnv("anthropic"), auth: "x-api-key" }, options))
+/**
+ * The Anthropic API with an API key. Serves Claude Code and AI SDK models. Reads `ANTHROPIC_API_KEY`. With `binding`,
+ * a Cloudflare binding supplies the credential.
+ */
+export function anthropic(options?: AiGatewayPresetOptions | AiGatewayBindingOptions): AiModelGateway<"claude-code"> {
+  return providerGateway<"claude-code">({ name: "anthropic", baseURL: { "claude-code": "https://api.anthropic.com" }, apiKey: apiKeyFromEnv("anthropic"), auth: "x-api-key" }, options)
 }
 
 /** Options for a provider with an international and a China platform. */

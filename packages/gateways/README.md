@@ -237,6 +237,10 @@ const { text } = await generateText({ model, prompt: 'Hello' })
 - The emulator rejects hosted tools, such as web search.
 - It does not serve the CLI Drivers. It has no Codex URL, so `codexDriver({ gateway: emulate() })` is a type error, because the emulator rejects the `custom` tools that the Codex CLI sends. To run a Codex Agent without tools on the emulator, set `VITEHUB_MODELS=emulate`, and ViteHub sets up Codex for it. Read [Run on the AI emulator](https://vitehub.dev/docs/agents/agent-drivers#run-on-the-ai-emulator). Claude Code cannot use it either, because the emulator rejects its `system` turns. Its URL is there only for AI SDK `messages` models.
 
+## Cloudflare federated credentials
+
+On Cloudflare Workers, `anthropic({ binding: "CLAUDE" })` and `openai({ binding: "OPENAI" })` send AI SDK model requests through a [`federated_credentials` binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/federated-credentials/) of your Wrangler config. Cloudflare authenticates each request, so the Worker holds no API key. The binding exists only in a deployed Worker and serves no Driver. A missing binding fails with `GATEWAYS_BINDING_MISSING`.
+
 ## Cloudflare AI Gateway
 
 `cloudflare()` sends AI SDK model requests to the [OpenAI-compatible endpoint](https://developers.cloudflare.com/ai-gateway/usage/chat-completion/) of a Cloudflare AI Gateway: `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat/chat/completions`. This endpoint supports only `api: 'chat'`; `api: 'responses'` is rejected. Model IDs are `{provider}/{model}`, such as `openai/gpt-5` or `workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast`.
