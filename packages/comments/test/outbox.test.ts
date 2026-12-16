@@ -1,7 +1,7 @@
 import { H3 } from "h3"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { indexCommentsOutbox, replyKey, createCommentsClient, createMemoryOutboxStore, createRestTransport, type CommentCreateInput, type CommentFiles, type CommentReplyInput, type CommentsOutboxEnvironment, type CommentsOutboxMessage, type CommentsOutboxStore, type CommentsTransport, type CommentUser } from "../src/client.ts"
+import { commentNeedsAttention, indexCommentDeliveries, indexCommentsOutbox, replyKey, createCommentsClient, createMemoryOutboxStore, createRestTransport, type CommentCreateInput, type CommentFiles, type CommentReplyInput, type CommentsOutboxEnvironment, type CommentsOutboxMessage, type CommentsOutboxStore, type CommentsTransport, type CommentUser } from "../src/client.ts"
 import { createCommentsHandler } from "../src/runtime/handler.ts"
 import { createMemoryTransport, type MemoryTransport } from "../src/testing.ts"
 import { createComments } from "./harness.ts"
@@ -107,11 +107,11 @@ function createServer() {
   return { memory, transport, plan, creates, replies }
 }
 
-function setup(options: { store?: CommentsOutboxStore, browser?: ReturnType<typeof createBrowser>, server?: ReturnType<typeof createServer>, account?: string, transport?: CommentsTransport } = {}) {
+function setup(options: { quotaScope?: "entry", store?: CommentsOutboxStore, browser?: ReturnType<typeof createBrowser>, server?: ReturnType<typeof createServer>, account?: string, transport?: CommentsTransport } = {}) {
   const browser = options.browser ?? createBrowser()
   const server = options.server ?? createServer()
   const store = options.store ?? createMemoryOutboxStore()
-  const client = createCommentsClient({ transport: options.transport ?? server.transport, user: ana, query: { page: "/pricing" }, outbox: { account: options.account ?? ana.id, store, environment: browser.tab() } })
+  const client = createCommentsClient({ transport: options.transport ?? server.transport, user: ana, query: { page: "/pricing" }, outbox: { account: options.account ?? ana.id, store, environment: browser.tab(), quotaScope: options.quotaScope } })
   const stop = client.start()
   stops.push(stop)
   return { browser, server, store, client, stop }
@@ -495,6 +495,44 @@ describe("the comments outbox", () => {
     await client.outbox.retry()
     await vi.waitFor(() => expect(client.outbox.entries).toHaveLength(0))
     expect(server.creates).toHaveLength(2)
+  })
+
+  it.each([false, true])("isolates a quota failure and its replies, including a previous hold (reload: %s)", async (reload) => {
+    const first = setup(reload ? {} : { quotaScope: "entry" })
+    const { server } = first
+    server.plan.push(failure(402))
+    const parent = await first.client.create({ subject, anchor, body: "Over quota" })
+    await vi.waitFor(() => expect(first.client.outbox.entries[0]?.error?.status).toBe(402))
+    if (reload) first.stop()
+    const { client } = reload ? setup({ ...first, quotaScope: "entry" }) : first
+    await client.reply({ threadId: parent.id, body: "Wait for the parent" })
+    await client.create({ subject: { ...subject, id: "/other" }, anchor, body: "Still allowed" })
+    await vi.waitFor(() => expect(server.memory.threads).toHaveLength(1))
+    expect(client.outbox.failures[0]).toMatchObject({ id: parent.id, held: false })
+    expect(server.replies).toHaveLength(0)
+    server.plan.push(failure(401))
+    await client.outbox.retry(parent.id)
+    await vi.waitFor(() => expect(client.outbox.entries[0]?.held).toBe(true))
+    await client.outbox.retry()
+    await vi.waitFor(() => expect(client.outbox.entries).toHaveLength(0))
+    expect(server.replies).toHaveLength(1)
+  })
+
+  it("counts a stalled attempt once and leaves the rest of the queue waiting", async () => {
+    const { client, server } = setup()
+    const save = Promise.withResolvers<void>()
+    server.plan.push(save.promise)
+    const thread = await client.create({ subject, anchor, body: "Slow" })
+    await client.create({ subject, anchor, body: "Waiting" })
+    await vi.waitFor(() => expect(client.outbox.entries[0]?.status).toBe("sending"))
+    const clock = { online: true, now: Date.now() + 5001 }
+    const { entries } = client.outbox
+    expect(entries.map(entry => commentNeedsAttention(entry, clock))).toEqual([true, false])
+    expect(indexCommentDeliveries(client.threads, entries, clock)).toEqual({
+      count: 1, reasonByThread: new Map([[thread.id, thread.id]]), unlisted: [],
+    })
+    save.resolve()
+    await vi.waitFor(() => expect(client.outbox.entries).toHaveLength(0))
   })
 
   it("backs off from 1 s on a server error", async () => {

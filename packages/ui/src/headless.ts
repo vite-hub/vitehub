@@ -1,3 +1,4 @@
+export { createAttachmentList, type PendingAttachment } from "./composables/attachments.ts";
 export { default as MessageScroller } from "../registry/chat/MessageScroller.vue";
 export { default as MessageScrollerButton } from "../registry/chat/MessageScrollerButton.vue";
 export { default as MessageScrollerContent } from "../registry/chat/MessageScrollerContent.vue";

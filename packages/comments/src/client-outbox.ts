@@ -1,12 +1,12 @@
 import { backoffDelay, createBrowserEnvironment, randomUUID } from "@vite-hub/internal/browser-environment"
 
+import { commentDelivery, deliveryError, outcomeOf } from "./client-delivery.ts"
 import { failedCommentPreparation } from "./client-files.ts"
 import { replyKey, replyMessageId } from "./reply-id.ts"
 
 import type { BrowserEnvironment } from "@vite-hub/internal/browser-environment"
 import type {
   CommentCreateInput,
-  CommentDelivery,
   CommentDeliveryError,
   CommentFiles,
   CommentMessage,
@@ -35,6 +35,7 @@ interface CommentsOutboxEntryBase {
   status: "pending" | "sending" | "failed"
   error?: CommentDeliveryError
   uncertain?: boolean
+  sendingSince?: number
   claim?: string
   attempts?: number
   retryAt?: number
@@ -106,6 +107,8 @@ export interface CommentsOutboxOptions {
   account: string
   /** Separates destinations on the same origin, such as two Comments APIs. Entries of another namespace never send. */
   namespace?: string
+  /** A 402 holds the account by default. Use `entry` if each destination has a separate quota. */
+  quotaScope?: "account" | "entry"
   /** Default: the `vitehub-comments` IndexedDB database, else memory with `persisted: false`. */
   store?: CommentsOutboxStore
   /** Default: the browser. */
@@ -313,28 +316,6 @@ function indexedDBOutboxStore(name: string): CommentsOutboxStore {
   }
 }
 
-function deliveryError(error: unknown): CommentDeliveryError & { retryAfter?: number } {
-  const field = (name: string): unknown => error && typeof error === "object" ? Reflect.get(error, name) : undefined
-  const status = field("status")
-  const code = field("code")
-  const why = field("why") ?? field("message")
-  const fix = field("fix")
-  const retryAfter = field("retryAfter")
-  return {
-    status: typeof status === "number" ? status : 0,
-    why: typeof why === "string" && why ? why : String(error),
-    ...(typeof code === "string" ? { code } : {}),
-    ...(typeof fix === "string" ? { fix } : {}),
-    ...(typeof retryAfter === "number" && retryAfter >= 0 ? { retryAfter } : {}),
-  }
-}
-
-function outcomeOf(status: number): "wait" | "hold" | "fail" {
-  if (status === 401 || status === 402) return "hold"
-  if (status === 408 || status === 429) return "wait"
-  return status >= 400 && status < 500 ? "fail" : "wait"
-}
-
 /** The outbox of one client. */
 export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutboxHost): CommentsOutboxEngine {
   const { account, namespace } = options
@@ -376,6 +357,8 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
   let stopped = false
   let cancelWait: (() => void) | undefined
 
+  const quotaEntry = (entry: CommentsOutboxEntry): CommentsOutboxEntry =>
+    options.quotaScope === "entry" && entry.held && entry.error?.status === 402 ? { ...entry, status: "failed", held: false } : entry
   const post = (message: CommentsOutboxMessage): void => environment.post(message)
   const reload = (): Promise<void> => loading = loading.catch(() => undefined).then(async () => {
     const landed = [...unsaved].flatMap(([id, local]) => local.saved ? [id] : [])
@@ -390,7 +373,7 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
       }))
     }
     replyIds = ids
-    stored = pending
+    stored = pending.map(quotaEntry)
     for (const id of landed) unsaved.delete(id)
     merge()
   })
@@ -429,12 +412,6 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
     return sent.get(id)?.id ?? id
   }
 
-  const delivery = (entry: CommentsOutboxEntry): CommentDelivery => ({
-    status: entry.status === "failed" ? "failed" : "pending",
-    requestId: entry.requestId,
-    files: entry.files,
-    ...(entry.error ? { error: entry.error } : {}),
-  })
   const author = (): CommentUser => host.user?.id === account ? host.user : { id: account }
   const localMessage = (entry: CommentsOutboxEntry, threadId: string): CommentMessage => ({
     id: entry.id,
@@ -444,7 +421,7 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
     mentions: entry.input.mentions ?? [],
     attachments: entry.input.attachments ?? [],
     createdAt: entry.createdAt,
-    delivery: delivery(entry),
+    delivery: commentDelivery(entry),
   })
 
   const overlay = (threads: readonly CommentThread[]) => {
@@ -480,7 +457,7 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
       createdAt: entry.createdAt,
       updatedAt: entry.createdAt,
       requestId: entry.requestId,
-      delivery: delivery(entry),
+      delivery: commentDelivery(entry),
     }
   }
 
@@ -502,7 +479,15 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
     }, ms)
   }
 
-  const update = <T>(change: (drafts: Map<string, CommentsOutboxEntry>) => T): Promise<T> => store.update(storeKey, change)
+  const update = <T>(change: (drafts: Map<string, CommentsOutboxEntry>) => T): Promise<T> => store.update(storeKey, (drafts) => {
+    if (options.quotaScope === "entry") {
+      for (const [id, entry] of drafts) {
+        const nextEntry = quotaEntry(entry)
+        if (nextEntry !== entry) drafts.set(id, nextEntry)
+      }
+    }
+    return change(drafts)
+  })
   const send = async (entry: CommentsOutboxEntry): Promise<void> => {
     const withClaim = <T>(change: (current: CommentsOutboxEntry, drafts: Map<string, CommentsOutboxEntry>) => T) => update((drafts) => {
       const current = drafts.get(entry.id)
@@ -542,11 +527,12 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
       const preparation = failedCommentPreparation.get(outbox)
       const beforeWrite = preparation !== undefined && Object.is(preparation.cause, cause)
       const { retryAfter, ...error } = deliveryError(cause)
-      const outcome = outcomeOf(error.status)
+      const outcome = outcomeOf(error.status, options.quotaScope)
       const attempts = entry.attempts ?? 0
       const saved = await withClaim((current, drafts) => drafts.set(entry.id, {
         ...current,
         status: outcome === "fail" ? "failed" : "pending",
+        sendingSince: undefined,
         uncertain: entry.uncertain || (writing && !beforeWrite && outcome === "wait" && error.status !== 429),
         held: outcome === "hold",
         retryAt: outcome === "wait" ? Date.now() + Math.max(1, retryAfter ?? backoffDelay(attempts, environment.random())) : undefined,
@@ -587,7 +573,7 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
         if (entry.awaitingFiles) return { files: entry.id }
         const delay = (entry.retryAt ?? 0) - Date.now()
         if (delay > 0) return { delay }
-        const claimed = { ...entry, claim, status: "sending" as const, uncertain: entry.uncertain || entry.status === "sending" }
+        const claimed = { ...entry, claim, sendingSince: Date.now(), status: "sending" as const, uncertain: entry.uncertain || entry.status === "sending" }
         drafts.set(entry.id, claimed)
         return { claimed }
       })

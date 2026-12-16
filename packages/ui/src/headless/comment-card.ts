@@ -30,17 +30,15 @@ export function commentPlaceholder(context: PlaceholderContext) {
   return context.area ? "Comment on this area" : "Comment on this spot";
 }
 
-function containsLink(text: string) {
-  return /\b(?:[a-z][a-z\d+.-]*:\/\/|www\.|mailto:|tel:|sms:)\S/i.test(text)
-    || /\[[^\]\n]*\]\s*(?:\([^\n)]*\)|\[[^\]\n]*\])|<[^<>\s@]+@[^<>\s@]+>/u.test(text)
-    || find(text, "url").length > 0;
-}
-
-/** Text that can send a comment immediately. Links and pictures stay in the draft. */
-export function commentPasteBody(data: DataTransfer) {
+/** Text that can send immediately. A standalone frame can pass its own Linkify function. */
+export function commentPasteBody(data: DataTransfer, findUrls = find) {
   const text = data.getData("text/plain");
-  if (!text.trim() || data.files.length || data.getData("text/uri-list") || containsLink(text)) return;
+  if (data.files.length || !text.trim() || data.getData("text/uri-list")) return;
   if (/<(?:a\s[^>]*\bhref\s*=|img\b)/i.test(data.getData("text/html"))) return;
+  if (/\b(?:[a-z][a-z\d+.-]*:\/\/|www\.|mailto:|tel:|sms:)\S/i.test(text)) return;
+  if (/\[[^\]\n]*\]\s*(?:\([^\n)]*\)|\[[^\]\n]*\])|<[^<>\s@]+@[^<>\s@]+>/u.test(text)) return;
+  const explicitPathPrefix = /(?:^|[\s("'\x60[{<])\.{1,2}\/[^\s"'\x60()[\]{}<>,;]*$/u;
+  if (findUrls(text, "url").some(({ start }) => !explicitPathPrefix.test(text.slice(0, start)))) return;
   return text;
 }
 

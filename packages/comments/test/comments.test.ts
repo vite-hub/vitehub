@@ -15,7 +15,7 @@ describe("defineComments", () => {
     await comments.create(input)
     const [, reply] = await comments.reply(thread!.id, { author: grace, body: "Fixed" })
     await comments.edit(reply!.id, { body: "Fixed now" }, { by: grace, actor, session })
-    await comments.resolve(thread!.id, { by: ada })
+    const [, resolved] = await comments.resolve(thread!.id, { by: ada })
     await comments.reopen(thread!.id, { by: grace })
     expect(JSON.stringify(await comments.get(thread!.id))).not.toContain("private")
     await comments.removeMessage(reply!.id, { by: ada })
@@ -30,8 +30,10 @@ describe("defineComments", () => {
       ["message.deleted", ada.id, undefined],
       ["thread.deleted", grace.id, undefined],
     ])
-    expect(events[0]).toMatchObject({ at: thread!.createdAt, subject: thread!.id })
+    expect(events[0]).toMatchObject({ at: thread!.createdAt, subject: thread!.id, messageId: thread!.messages[0]!.id })
+    expect(events[1]).toMatchObject({ subject: reply!.id, messageId: reply!.id })
     expect(events[2]).toMatchObject({ threadId: thread!.id, subject: reply!.id })
+    expect(events[3]?.at).toBe(resolved!.resolvedAt)
   })
 
   it("starts a thread on a page, replies, resolves, and reopens", async () => {
