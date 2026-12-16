@@ -3,7 +3,7 @@ import { internalErrorDiagnostics } from "./error-diagnostics.ts"
 import { isRecordOrFunction as isObject } from "./object.ts"
 import { operationRpcPath } from "./operation-rpc-path.ts"
 
-import { hasOperationDefinition, invalidDefinition, isOperation, isSectionId, nameOperationFromPath, operationCallers, reservedOperationNamespaces } from "./operation-definition.ts"
+import { hasOperationDefinition, invalidDefinition, isOperation, isSectionId, nameOperationFromPath, operationCallers, operationErrorOf, reservedOperationNamespaces } from "./operation-definition.ts"
 import type { AnyOperation, OperationAccess, OperationActor, OperationApp, OperationKind, OperationResult, OperationUser } from "./operation-definition.ts"
 import { createRegistry } from "whocalls"
 import type { CallContext, Registry, Result, Verdict } from "whocalls"
@@ -120,6 +120,7 @@ export function commandOf(operation: Pick<AnyOperation, "cli" | "name">): string
 /**
  * Build the whocalls registry. Each operation gets its Console section access as `allow`. A name that two plugins
  * contribute fails with `INTERNAL_B0048`, a reserved CLI namespace with `INTERNAL_R0020`; whocalls checks the rest.
+ * The registry turns thrown errors into an `OperationError`, since each built package has its own copy of that class.
  */
 export function createOperationRegistry(sources: Iterable<{ operations: readonly AnyOperation[], plugin?: string }>): OperationRegistry {
   const byName = new Map<string, { operation: AnyOperation, plugin?: string }>()
@@ -141,7 +142,18 @@ export function createOperationRegistry(sources: Iterable<{ operations: readonly
       throw invalidDefinition(operation.name, `the CLI namespace ${JSON.stringify(namespace)} is reserved for built-in commands. Set cli.command to other words.`)
     }
   }
-  return createRegistry(operations.map(operation => ({ ...operation, allow: sectionAllow(operation) })), { name: "vitehub", version: packageJson.version, callers: [...operationCallers] })
+  return createRegistry(operations.map(operation => ({ ...operation, allow: sectionAllow(operation), run: registryRun(operation) })), { name: "vitehub", version: packageJson.version, callers: [...operationCallers] })
+}
+
+function registryRun(operation: AnyOperation): AnyOperation["run"] {
+  return async (input, ctx) => {
+    try {
+      return await operation.run(input, ctx)
+    }
+    catch (error) {
+      throw operationErrorOf(error)
+    }
+  }
 }
 
 function sectionAllow(operation: AnyOperation): (ctx: CallContext<OperationApp>, input?: unknown) => Verdict {

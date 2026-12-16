@@ -85,6 +85,14 @@ describe("operations", () => {
     expect(result.ok === false && result.message).toContain("name")
   })
 
+  it("maps a thrown error in the registry, not in the definition that another bundle holds", async () => {
+    const error = Object.assign(new Error("The store is full."), { code: "DEMO_FULL", fix: "Delete a row.", status: 409 })
+    const failing = defineOperation({ ...greet, run: () => Promise.reject(error) })
+    const registry = createOperationRegistry([{ operations: [failing] }])
+    expect(await call(registry, "demo.greet", { name: "Ada" }, "all")).toMatchObject({ code: "DEMO_FULL", fix: "Delete a row.", message: "The store is full.", ok: false, status: 409 })
+    await expect(failing.run({ name: "Ada" }, { app: app("all"), call: registry.call, caller: "http", signal: new AbortController().signal })).rejects.toBe(error)
+  })
+
   it("denies a call outside the section of the access", async () => {
     const registry = createOperationRegistry([{ operations: [greet] }])
     expect(await call(registry, "demo.greet", { name: "Ada" }, ["other"])).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false, status: 403 })

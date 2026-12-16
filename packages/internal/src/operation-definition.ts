@@ -248,20 +248,7 @@ export function defineOperation<Input, Output, Accepts>(definition: OperationIni
   if (clashes.length) {
     throw invalidDefinition(name, `the input key ${clashes.map(key => JSON.stringify(key)).join(", ")} is a CLI flag of every command (${flags.join(", ")}). Rename it, add it to \`cli.positional\`, or set \`exclude.cli\`.`)
   }
-  const run = definition.run
-  const operation = defineWhocallsOperation<OperationApp>()({
-    ...definition,
-    name: name ?? "",
-    input,
-    async run(value: Input, ctx: OperationRunContext): Promise<Output> {
-      try {
-        return await run(value, ctx)
-      }
-      catch (error) {
-        throw operationErrorOf(error)
-      }
-    },
-  })
+  const operation = defineWhocallsOperation<OperationApp>()({ ...definition, name: name ?? "", input })
   if (name === undefined) return { ...operation, name: undefined }
   return { ...operation, name, section: definition.section ?? name.split(".")[0] ?? false }
 }
