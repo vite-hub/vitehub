@@ -25,7 +25,7 @@ useHead(() => contentHead(article.value, {
     <aside v-if="dev && article.collection === 'posts'" class="mt-10 border-t border-default pt-5 font-sans text-sm leading-6 text-muted">
       <a href="?vitehub" class="text-default underline">Enable comments</a>, press C and click the headline.
       Comment <code>Title: Your new headline</code> to ask the Agent for a draft.
-      <a :href="base + '_vitehub/console/content/posts/' + encodeURIComponent(article.id)" class="text-default underline">Review in Console</a>
+      <a :href="base + '_vitehub/console/content/posts/' + article.id.split('/').map(encodeURIComponent).join('/')" class="text-default underline">Review in Console</a>
     </aside>
     <NuxtLink to="/" class="mt-10 inline-block font-sans text-sm hover:underline">← All posts</NuxtLink>
   </article>
