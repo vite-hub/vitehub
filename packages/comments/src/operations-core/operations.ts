@@ -98,7 +98,7 @@ const resolveEntry = v.strictObject({ threadId: id, reply: v.optional(resolveRep
 const resolveInput = v.union([
   resolveEntry,
   v.strictObject({ threads: v.pipe(v.array(resolveEntry), v.minLength(1), v.maxLength(maximumResolvedThreads), v.check(entries => new Set(entries.map(entry => entry.threadId)).size === entries.length, "List each thread only once.")) }),
-])
+], "comments.resolve takes { threadId, reply? } or { threads }")
 
 async function digest(value: string): Promise<string> {
   const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)))
@@ -266,7 +266,7 @@ const listInput = v.strictObject({
   subject: v.optional(subject),
   subjectKind: v.optional(subjectKind),
 })
-const getInput = v.union([v.strictObject({ threadId: id }), v.strictObject({ n: v.pipe(v.number(), v.integer(), v.minValue(1)), scope: v.pipe(v.string(), v.minLength(1), v.maxLength(200)) })])
+const getInput = v.union([v.strictObject({ threadId: id }), v.strictObject({ n: v.pipe(v.number(), v.integer(), v.minValue(1)), scope: v.pipe(v.string(), v.minLength(1), v.maxLength(200)) })], "comments.get takes { threadId } or { n, scope }")
 const createInput = v.strictObject({ anchor, attachments, body: text, mentions, metadata, requestId: v.optional(requestIdSchema), revision: v.optional(revision), subject })
 const replyInput = v.strictObject({ attachments, body: text, mentions, requestId: v.optional(requestIdSchema), threadId: id })
 const editInput = v.strictObject({ body: text, mentions, messageId: id, threadId: id })
