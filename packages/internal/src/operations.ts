@@ -420,11 +420,12 @@ export async function callOperation(target: OperationTarget, name: string, input
       return failed(name, result.changed, { code: error.code, fix: error.fix, status: 409, why: error.message })
     }
     if (result.ok) return result
-    const status = result.failure.status ?? answer?.status ?? 500
     if (result.failure.code === "WHOCALLS_BAD_RESPONSE") {
+      const status = answer?.status ?? 502
       if (status === 401 || (status >= 300 && status < 400)) return unreachable(name, `${origin} asked for authentication (HTTP ${status}).`, 401)
       return unreachable(name, `${origin} did not answer as a ViteHub app (HTTP ${status}). ${status === 404 && !target.roots?.length ? "A production build answers ViteHub operations only when `vitehub()` sets `console`. Set it, deploy again, and pass the origin of that app." : "Pass the origin of an app that runs ViteHub."}`, status)
     }
+    const status = result.failure.status ?? answer?.status ?? 500
     const failure = { ...result.failure, status }
     if (target.roots?.length && status === 401) failure.fix = `Pass --url ${base.href.slice(0, -1)} to send credentials. A command sends none to the dev server that it finds. ${failure.fix ?? operationCredentialHint}`
     if ((status === 401 || status === 403) && !target.authorization && !hasCredentials(env) && !failure.fix) failure.fix = target.roots?.length ? `Pass --url <origin> to send deployment credentials. ${operationCredentialHint}` : operationCredentialHint
