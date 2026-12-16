@@ -88,7 +88,7 @@ A preview frame renders a document's page through your routes with the on-screen
 posts: documents({ path: 'posts/**/*.md', url: '/blog/:id', fields: { title: z.string() } }),
 ```
 
-A frame form must come from the origin of the page or from the origin of the Console that your app links to: `vitehub({ console: { url } })`, `VITEHUB_CONSOLE_URL`, or the hosted Console. So a Console on another origin can post the form. To change the trusted origins, pass `trustedFrameOrigins` to `defineContentPreviewPlugin()`: a list of origins, or a function that returns one. An empty list trusts only the page origin. The form still needs a valid frame token. The answer to a trusted origin gets `Content-Security-Policy: frame-ancestors 'self' <origin>`, unless the page sets its own `frame-ancestors` policy.
+A frame form must come from the origin of the page or from the origin of the Console that your app links to: `vitehub({ console: { url } })`, `VITEHUB_CONSOLE_URL`, or the hosted Console. So a Console on another origin can post the form. To change the trusted origins, pass `trustedFrameOrigins` to `defineContentPreviewPlugin()`: a list of origins, or a function that returns one. An empty list trusts only the page origin. The form still needs a valid frame token. The answer to a trusted origin gets `Content-Security-Policy: frame-ancestors 'self' <origin>`, unless the page sets its own `frame-ancestors` policy or `X-Frame-Options`.
 
 ```ts [server/routes/blog/[...id].get.ts] fragment
 const post = await content.collection('posts').get(id) // the document on screen in a preview frame

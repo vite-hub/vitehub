@@ -13,9 +13,12 @@ export function frameSource(request: { origin?: string, site?: string }, pageOri
 
 /**
  * The `Content-Security-Policy` value to add so `origin` can frame an answer, or undefined when the page sets its own
- * `frame-ancestors`. A policy of the page stays as the page set it.
+ * `frame-ancestors` or `X-Frame-Options`. Browsers ignore `X-Frame-Options` when a policy has `frame-ancestors`, so
+ * adding one would lift it. A policy of the page stays as the page set it.
  */
-export function frameAncestorsPolicy(existing: string | null, origin: string): string | undefined {
+export function frameAncestorsPolicy(headers: Headers, origin: string): string | undefined {
+  if (headers.has("x-frame-options")) return
+  const existing = headers.get("content-security-policy")
   if (existing !== null && /(?:^|[;,])\s*frame-ancestors[\s;]/i.test(`${existing};`)) return
   return `frame-ancestors 'self' ${origin}`
 }
@@ -57,7 +60,7 @@ export function privateResponse<TResult>(result: TResult): TResult {
 
 export function allowFrameAncestor<TResult>(result: TResult, origin: string): TResult {
   return editHeaders(result, (headers) => {
-    const policy = frameAncestorsPolicy(headers.get("content-security-policy"), origin)
+    const policy = frameAncestorsPolicy(headers, origin)
     if (policy) headers.append("content-security-policy", policy)
   })
 }

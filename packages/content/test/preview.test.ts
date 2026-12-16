@@ -711,6 +711,7 @@ describe("content preview", { timeout: 30_000 }, () => {
       .get("/blog/hello", () => "page")
       .get("/blog/own", () => new Response("page", { headers: { "content-security-policy": "default-src 'self'; frame-ancestors 'none'" } }))
       .get("/blog/script", () => new Response("page", { headers: { "content-security-policy": "default-src 'self'" } }))
+      .get("/blog/framed", () => new Response("page", { headers: { "x-frame-options": "SAMEORIGIN" } }))
       .get("/blog/moved", () => Response.redirect("https://site.test/blog/hello"))
     const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
     defineContentPreviewPlugin(content, { trustedFrameOrigins: () => ["https://console.test", "http://localhost:5173"] })(nitroApp)
@@ -730,6 +731,10 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect((await post({ "sec-fetch-site": "same-site", origin: "http://localhost:5173" })).headers.get("content-security-policy")).toBe("frame-ancestors 'self' http://localhost:5173")
     expect((await post({ "sec-fetch-site": "cross-site", origin: "https://console.test" }, "/blog/script")).headers.get("content-security-policy")).toBe("default-src 'self', frame-ancestors 'self' https://console.test")
     expect((await post({ "sec-fetch-site": "cross-site", origin: "https://console.test" }, "/blog/own")).headers.get("content-security-policy")).toBe("default-src 'self'; frame-ancestors 'none'")
+    const framed = await post({ "sec-fetch-site": "cross-site", origin: "https://console.test" }, "/blog/framed")
+    expect(framed.status).toBe(200)
+    expect(framed.headers.get("x-frame-options")).toBe("SAMEORIGIN")
+    expect(framed.headers.get("content-security-policy")).toBeNull()
     const redirect = await post({ "sec-fetch-site": "cross-site", origin: "https://console.test" }, "/blog/moved")
     expect(redirect.status).toBe(307)
     expect(redirect.headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://console.test")

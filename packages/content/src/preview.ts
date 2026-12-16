@@ -792,7 +792,8 @@ export interface ContentPreviewPluginOptions {
    * runtime environment. Default: the origin of the ViteHub Console of the app, from `vitehub({ console: { url } })`,
    * `VITEHUB_CONSOLE_URL`, or the hosted Console. A list replaces the default, and an empty list lets only the page
    * origin post. A trusted origin still needs a valid frame token, and the answer gets
-   * `Content-Security-Policy: frame-ancestors 'self' <origin>` unless the page sets its own `frame-ancestors`.
+   * `Content-Security-Policy: frame-ancestors 'self' <origin>` unless the page sets its own `frame-ancestors` or
+   * `X-Frame-Options`.
    */
   trustedFrameOrigins?: readonly string[] | (() => readonly string[])
 }
