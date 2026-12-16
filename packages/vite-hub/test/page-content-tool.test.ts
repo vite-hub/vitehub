@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { contentDraftCheckEvent, contentDraftSessionKey } from "@vite-hub/internal/runtime/page-tools-shared"
+import { contentDraftCheckEvent, contentDraftHoldAttribute, contentDraftSessionKey } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import start from "../src/page/content.ts"
 
@@ -95,6 +95,45 @@ describe("the Draft action of the Content tool", () => {
     start(context().value, script)
     await vi.advanceTimersByTimeAsync(6000)
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it("holds its checks while the editor window is open, and checks at once when the window asks", async () => {
+    vi.useFakeTimers()
+    const search = "?vitehub-content-preview="
+    sessionStorage.setItem(contentDraftSessionKey, JSON.stringify({ token: "frame-token", etag: "first", collection: "posts", id: "hello" }))
+    const fetch = vi.fn(async () => new Response(null, { status: 304 }))
+    vi.stubGlobal("fetch", fetch)
+    document.documentElement.setAttribute(contentDraftHoldAttribute, "")
+    try {
+      open(search)
+      start(context().value, script)
+      await vi.advanceTimersByTimeAsync(9000)
+      expect(fetch).not.toHaveBeenCalled()
+      document.documentElement.removeAttribute(contentDraftHoldAttribute)
+      dispatchEvent(new Event(contentDraftCheckEvent))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetch).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(fetch).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      document.documentElement.removeAttribute(contentDraftHoldAttribute)
+    }
+  })
+
+  it("checks again by itself when the hold ends without the event", async () => {
+    vi.useFakeTimers()
+    sessionStorage.setItem(contentDraftSessionKey, JSON.stringify({ token: "frame-token", etag: "first", collection: "posts", id: "hello" }))
+    const fetch = vi.fn(async () => new Response(null, { status: 304 }))
+    vi.stubGlobal("fetch", fetch)
+    document.documentElement.setAttribute(contentDraftHoldAttribute, "")
+    open("?vitehub-content-preview=")
+    start(context().value, script)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(fetch).not.toHaveBeenCalled()
+    document.documentElement.removeAttribute(contentDraftHoldAttribute)
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(fetch).toHaveBeenCalledOnce()
   })
 
   it("stops its checks when the tool stops", async () => {
