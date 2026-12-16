@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, operationCliPath, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 
 import { defineSchedule } from "../src/index.ts"
 import { scheduleOperations } from "../src/operations.ts"
@@ -17,7 +17,7 @@ const now = new Date("2026-05-23T08:15:00.000Z")
 const registry = createOperationRegistry([{ operations: scheduleOperations }])
 
 async function call(name: string, input: unknown, access: OperationAccess = { mode: "local", sections: "all" }) {
-  return await runOperation(registry, `schedule.${name}`, input, { access, surface: "cli", user: null })
+  return await registry.call(`schedule.${name}`, input, { app: { access, user: null }, caller: "cli" }).then(operationResultOf)
 }
 
 function scheduleListFormatter(): (output: unknown) => string {
@@ -49,18 +49,18 @@ describe("schedule operations", () => {
   })
 
   it("are the `vitehub schedule` commands of the Schedules section", () => {
-    expect(scheduleOperations.map(operation => [operation.name, operation.kind, operation.section, operationCliPath(operation)])).toEqual([
-      ["schedule.runs", "read", "schedules", { command: "runs list", namespace: "schedule" }],
-      ["schedule.attempts", "read", "schedules", { command: "runs get", namespace: "schedule" }],
-      ["schedule.run", "write", "schedules", { command: "run", namespace: "schedule" }],
-      ["schedule.list", "read", "schedules", { command: "list", namespace: "schedule" }],
-      ["schedule.start", "write", "schedules", { command: "start", namespace: "schedule" }],
-      ["schedule.cancel", "destructive", "schedules", { command: "cancel", namespace: "schedule" }],
+    expect(scheduleOperations.map(operation => [operation.name, operation.kind, operation.section, operation.cli?.command ?? operation.name.split(".")])).toEqual([
+      ["schedule.runs", "read", "schedules", ["schedule", "runs", "list"]],
+      ["schedule.attempts", "read", "schedules", ["schedule", "runs", "get"]],
+      ["schedule.run", "write", "schedules", ["schedule", "run"]],
+      ["schedule.list", "read", "schedules", ["schedule", "list"]],
+      ["schedule.start", "write", "schedules", ["schedule", "start"]],
+      ["schedule.cancel", "destructive", "schedules", ["schedule", "cancel"]],
     ])
   })
 
   it("skips the default CLI deadline only for `vitehub schedule run`", () => {
-    expect(scheduleOperations.filter(operation => operation.cli && operation.cli.longRunning).map(operation => operation.name)).toEqual(["schedule.run"])
+    expect(scheduleOperations.filter(operation => operation.longRunning).map(operation => operation.name)).toEqual(["schedule.run"])
   })
 
   it("lets only run and start reach app code", () => {
