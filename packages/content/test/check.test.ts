@@ -305,7 +305,7 @@ describe("content.sources.advance() with the check", { timeout: 30_000 }, () => 
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const app = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const { input, operation } = operationRpcRequest(url, init?.body)
-      const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" })
+      const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
       return operationRpcResponse(url, result)
     })
 
@@ -406,7 +406,7 @@ describe("content check on collections", { timeout: 30_000 }, () => {
     return vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const { input, operation } = operationRpcRequest(url, init?.body)
       const access = { mode: deployed ? "user" : "local", sections: "all" } as const
-      return operationRpcResponse(url, await registry.call(operation, input, { app: { access, development: !deployed, user: null }, caller: "cli" }))
+      return operationRpcResponse(url, await registry.call(operation, input, { app: { access, development: !deployed, user: null, surface: "cli" }, caller: "http" }))
     })
   }
 

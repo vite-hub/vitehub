@@ -68,7 +68,7 @@ const tabA = "tab-ana-0001"
 const tabB = "tab-ben-0001"
 
 const post = (title: string, body = "") => `---\ntitle: ${title}\n---\n${body}`
-const cli = { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" } as const
+const cli = { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" } as const
 
 async function rejection(promise: Promise<unknown>) {
   try {
@@ -336,7 +336,7 @@ describe("Content sessions", { timeout: 30_000 }, () => {
     expect(error).toMatchObject({ code: "CONTENT_LEASE_HELD", message: "[vitehub] Ana is editing Content document \"posts/hello\". Nothing was saved.", fix: expect.stringContaining("--override-lease") })
     expect(commits).toHaveLength(1)
     expect((await openWorkspaceFiles(workspace as never).history.head({ ref: "draft" }))!.id).toBe(head.id)
-    const agent = { ...cli, caller: "agent" as const }
+    const agent = { app: { access: cli.app.access, user: null }, caller: "agent" as const }
     await expect(registry.call("workspace.commit", { workspace, ref: "draft", ifHead: head.id, lease: "override", put: { "posts/hello.md": { content: post("Agent"), encoding: "utf8" } } }, agent))
       .resolves.toMatchObject({ failure: { code: "WORKSPACE_FORBIDDEN", status: 403 }, ok: false })
 

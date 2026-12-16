@@ -54,7 +54,7 @@ function cli(content: unknown, surface: "cli" | "http" = "cli") {
   cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const { input, operation } = operationRpcRequest(url, init?.body)
-    return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: surface === "cli" ? "local" : "open", sections: "all" }, development: true, user: null }, caller: surface }))
+    return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: surface === "cli" ? "local" : "open", sections: "all" }, development: true, ...(surface === "cli" ? { surface } : {}), user: null }, caller: "http" }))
   })
   return async (...args: string[]) => {
     let stdout = ""

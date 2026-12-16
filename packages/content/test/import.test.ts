@@ -44,7 +44,7 @@ async function setup(files: Record<string, string>) {
   cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const { input, operation } = operationRpcRequest(url, init?.body)
-    return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" }))
+    return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" }))
   })
   const run = async (...args: string[]) => {
     let stdout = ""

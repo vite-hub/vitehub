@@ -95,7 +95,7 @@ function devServer(content: unknown) {
   cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
   return vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const { input, operation } = operationRpcRequest(url, init?.body)
-    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" })
+    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
     return operationRpcResponse(url, result)
   })
 }
@@ -129,7 +129,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     await expect(save({ ...input, ifDigest: first.digest })).resolves.toMatchObject({ ok: true })
     await expect(save({ ...input, ifDigest: first.digest })).resolves.toMatchObject({ failure: { status: 409 }, ok: false })
     await expect(save({ ...input, id: "new", ifDigest: null })).resolves.toMatchObject({ ok: true })
-    await expect(registry.call("content.save", input, { ...context, caller: "cli" })).resolves.toMatchObject({ ok: true })
+    await expect(registry.call("content.save", input, { ...context, app: { ...context.app, surface: "cli" as const }, caller: "http" as const })).resolves.toMatchObject({ ok: true })
   })
 
   it.each([
@@ -144,7 +144,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
       await writeFile(file, "---\ntitle: Fresh\n---\n")
     })
     const { run } = cli(content, { editor })
-    const template = await createOperationRegistry([{ operations: contentOperations }]).call("content.show", { collection: "pages", id, create: true }, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" })
+    const template = await createOperationRegistry([{ operations: contentOperations }]).call("content.show", { collection: "pages", id, create: true }, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
     expect(template).toMatchObject({ ok: true, output: { path, digest: null, ref: "draft" } })
     expect((await run("edit", "pages", id)).code).toBe(0)
     expect(editor).toHaveBeenCalledOnce()
@@ -1001,13 +1001,13 @@ describe("Content operations", () => {
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     vi.stubEnv("NODE_ENV", "development")
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    expect(await registry.call("content.list", { collection: "posts" }, { app: { access: { mode: "open", sections: "all" }, user: null }, caller: "cli" })).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN" }, ok: false })
+    expect(await registry.call("content.list", { collection: "posts" }, { app: { access: { mode: "open", sections: "all" }, user: null, surface: "cli" }, caller: "http" })).toMatchObject({ failure: { code: "CONTENT_FORBIDDEN" }, ok: false })
   })
 
   it("rejects a publish that does not pin the digests of a dry run", async () => {
     const { content } = await setup()
     const registry = createOperationRegistry([{ operations: contentOperations }])
-    const run = (input: unknown) => registry.call("content.publish", input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" })
+    const run = (input: unknown) => registry.call("content.publish", input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     for (const input of [
@@ -1303,7 +1303,7 @@ describe("hubContent", () => {
     const generated = await import(pathToFileURL(entry!.module).href) as { contentOperations: typeof contentOperations }
     const registry = createOperationRegistry([{ operations: generated.contentOperations }])
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const context = { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" } as const
+    const context = { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" } as const
     expect(await registry.call("content.collections", {}, context)).toMatchObject({ ok: true, output: { collections: [] } })
     expect(await registry.call("content.sitemap", {}, context)).toMatchObject({ ok: true, output: { entries: [{ collection: "guides", id: "guides/start" }] } })
   })
@@ -1370,7 +1370,7 @@ describe("Content operations in a development server and for Agents", () => {
   }
 
   const text = "---\ntitle: Hello\n---\n\nHi\n"
-  const cli = (mode: string, development = false) => ({ app: { access: { mode, sections: "all" as const }, development, user: null }, caller: "cli" as const })
+  const cli = (mode: string, development = false) => ({ app: { access: { mode, sections: "all" as const }, development, user: null, surface: "cli" as const }, caller: "http" as const })
 
   it("trusts the CLI without a user only in a development server, with local or open access", async () => {
     const run = await operationsOn(await policed())

@@ -91,7 +91,7 @@ it("plans and pins localized rename pairs by locale", async () => {
   const moved = await posts.get("after", { ref: "draft", locale: "es" })
   expect(moved?.digest).not.toBe(spanish.digest)
   const registry = createOperationRegistry([{ operations: contentOperations }])
-  const run = (input: object) => registry.call("content.publish", input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" })
+  const run = (input: object) => registry.call("content.publish", input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
 
   const partial = await run({ collection: "posts", ids: ["after"], dryRun: true })
   expect(partial).toMatchObject({ ok: true, output: { documents: [{ id: "after", locale: "en" }, { id: "after", locale: "es" }] } })
@@ -134,7 +134,7 @@ it.each([[undefined, 409], [412, 412]])("reports a custom Store conflict with st
   vi.stubGlobal(Symbol.for("vitehub.content.module"), async () => ({ default: content }))
 
   const registry = createOperationRegistry([{ operations: contentOperations }])
-  const result = await registry.call("content.publish", { expect: [{ collection: "posts", id: "hello", digest }] }, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" })
+  const result = await registry.call("content.publish", { expect: [{ collection: "posts", id: "hello", digest }] }, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
   expect(result).toMatchObject({ failure: { code: "WORKSPACE_CONFLICT", status: expected }, ok: false })
 })
 
@@ -157,7 +157,7 @@ it("reads the schema of a collection only with draft read access", async () => {
   Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
   cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
   const registry = createOperationRegistry([{ operations: contentOperations }])
-  const context = { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" } as const
+  const context = { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" } as const
 
   await expect(registry.call("content.schema", { collection: "posts" }, context)).resolves.toMatchObject({
     ok: true,

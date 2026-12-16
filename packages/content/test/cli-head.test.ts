@@ -70,7 +70,7 @@ function app(sources: Record<string, ReturnType<typeof github>> = { docs: github
   cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
   const server = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const { input, operation } = operationRpcRequest(url, init?.body)
-    const result = await registry.call(operation, input, { app: { access, development: true, user: null }, caller: "cli" })
+    const result = await registry.call(operation, input, { app: { access, development: true, user: null, surface: "cli" }, caller: "http" })
     return operationRpcResponse(url, result)
   })
   const run = async (...args: string[]) => {

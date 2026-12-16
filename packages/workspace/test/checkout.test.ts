@@ -84,7 +84,7 @@ async function app(user: OperationUser | null = null, rules?: WorkspaceDefinitio
     if (Buffer.byteLength(String(init!.body)) > limit) {
       return operationRpcResponse(url, { failure: { code: "WHOCALLS_BODY_TOO_LARGE", fix: "Send a smaller input.", why: `The request body is larger than ${limit} bytes.` }, ok: false })
     }
-    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user }, caller: "cli" })
+    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user, surface: "cli" }, caller: "http" })
     return operationRpcResponse(url, result)
   }
   const edit = async (changes: { put?: Record<string, string | Uint8Array>, delete?: string[] }) => {
@@ -530,7 +530,7 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect((await local.run("push")).code).toBe(0)
     expect(written).toEqual(["draft docs/en/guide.md"])
 
-    const listed = await registry.call("workspace.stale", { ref: "draft", workspace: "content" }, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" })
+    const listed = await registry.call("workspace.stale", { ref: "draft", workspace: "content" }, { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" })
     const sourceDigest = lineageDigest(new TextEncoder().encode(edited))
     expect(listed).toMatchObject({ ok: true, output: { ref: "draft", stale: [{ derivedFrom: { digest: translated, path: "docs/en/guide.md" }, path: "docs/es/guide.md", reason: "changed", sourceDigest }] } })
 
@@ -635,7 +635,7 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     } } } })
     const local = await project(async (url, init) => {
       const { operation, input } = operationRpcRequest(url, init!.body)
-      const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" })
+      const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" })
       return operationRpcResponse(url, result, { status: 200 })
     }, "fork-attributes")
     expect((await local.run("pull", "content", "--dir", "content", "--ref", "draft", "--url", remote)).code).toBe(0)
@@ -734,7 +734,7 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect(pushed.value[0].revision).toBeTruthy()
     const revision = await remoteApp.history.head({ ref: "draft" })
     expect(revision!.metadata).toEqual({ author: { email: "ana@example.com", id: "user-1", name: "Ana" }, source: "cli" })
-    const listed = await registry.call("workspace.history", { workspace: "content", ref: "draft", limit: 1 }, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" })
+    const listed = await registry.call("workspace.history", { workspace: "content", ref: "draft", limit: 1 }, { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" })
     expect(listed).toMatchObject({ ok: true, output: { revisions: [{ author: "Ana", id: revision!.id }] } })
 
     resetWorkspaceRegistry()
@@ -778,7 +778,7 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect((await remoteApp.history.head({ ref: "draft" }))!.id).toBe(head!.id)
     expect(commits[0]).toEqual({ message: "Push 3 files", metadata: { source: "cli" }, paths: ["posts/free.md", "posts/held-2.md", "posts/held.md"] })
     expect(Object.isFrozen(commits[0]!.metadata) && Object.isFrozen(commits[0]!.paths)).toBe(true)
-    const failure = await registry.call("workspace.commit", { workspace: "content", ref: "draft", ifHead: head!.id, put: { "posts/held.md": { content: "x", encoding: "utf8" } } }, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" })
+    const failure = await registry.call("workspace.commit", { workspace: "content", ref: "draft", ifHead: head!.id, put: { "posts/held.md": { content: "x", encoding: "utf8" } } }, { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" })
     expect(failure).toEqual(expect.objectContaining({ failure: { code: "TEST_LEASE_HELD", why: "Ana is editing posts/held.md. Nothing was saved.", fix: "Wait for Ana, or pass --override-lease.", details: { paths: ["posts/held.md"] }, status: 409 }, ok: false }))
 
     const pushed = await local.json("push", "--override-lease")

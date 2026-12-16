@@ -58,7 +58,7 @@ function app(options: { refs?: GitHubWorkspaceRefs, user?: OperationUser | null 
     const { input, operation } = operationRpcRequest(url, init!.body)
     expect(String(url)).toBe(`${remote}/_vitehub/rpc/${operation}`)
     calls.push(operation)
-    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: options.user ?? null }, caller: "cli" })
+    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: options.user ?? null, surface: "cli" }, caller: "http" })
     return operationRpcResponse(url, result)
   }
   const edit = async (changes: { put?: Record<string, string | Uint8Array>, delete?: string[] }, ref = "main") => {
@@ -438,7 +438,7 @@ describe("workspace checkout on the GitHub Store", { timeout: 60_000 }, () => {
     expect(commit.message.endsWith(`Vitehub-Metadata: ${JSON.stringify({ source: "cli", author: { id: "user-1", name: "Ana", email: "ana@example.com" } })}`)).toBe(true)
     const revision = await server.history.head()
     expect(revision!.metadata).toMatchObject({ source: "cli", author: "Ana", authorEmail: "ana@example.com" })
-    const listed = await registry.call("workspace.history", { workspace: "content", ref: "main", limit: 1 }, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" })
+    const listed = await registry.call("workspace.history", { workspace: "content", ref: "main", limit: 1 }, { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" })
     expect(listed).toMatchObject({ ok: true, output: { revisions: [{ author: "Ana", id: revision!.id }] } })
   })
 })

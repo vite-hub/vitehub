@@ -246,7 +246,7 @@ describe("vitehub content previews comment", { timeout: 30_000 }, () => {
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
     const server = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const { input, operation } = operationRpcRequest(url, init?.body)
-      const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" })
+      const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
       return operationRpcResponse(url, result)
     })
     return async (...args: string[]) => {

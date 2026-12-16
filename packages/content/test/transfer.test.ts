@@ -61,9 +61,9 @@ async function app(beforeCall?: (operation: string) => Promise<void>, workspaceN
       const member = String(url) === `https://console.example.com/p/site/_vitehub/rpc/${operation}` && headers.get("authorization") === "Bearer example" && headers.get(consoleTeamHeader) === "editors"
       const user = member ? { id: "editor" } : null
       if (user) bindConsoleContentAccess(user, "write")
-      return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: "token", sections, via: member ? "console" : "cli" }, user }, caller: "cli" }))
+      return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: "token", sections, via: member ? "console" : "cli" }, user, surface: "cli" }, caller: "http" }))
     }
-    return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null }, caller: "cli" }))
+    return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" }))
   })
   const run = async (...args: string[]) => {
     let stdout = ""

@@ -69,7 +69,7 @@ async function app() {
   const registry = createOperationRegistry([{ operations: workspaceOperations }])
   const fetch = async (url: string | URL | Request, init?: RequestInit) => {
     const { input, operation } = operationRpcRequest(url, init!.body)
-    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" })
+    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" })
     return operationRpcResponse(url, result)
   }
   const edit = async (put: Record<string, string>) => {
