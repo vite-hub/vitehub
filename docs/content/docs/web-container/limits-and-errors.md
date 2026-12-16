@@ -29,4 +29,4 @@ One container failed with this error after two full ViteHub installs. Use one co
 
 ### A second `run("dev")` rejects
 
-Only one `dev` run may be active, also while it spawns. Another call rejects with [`WEB_CONTAINER_DEV_RUNNING`](/docs/web-container/diagnostics/web_container_dev_running). Call `kill()` on the first run and await its `exit` before you start it again.
+Only one `dev` run, or run with `preview: true`, may be active, also while it spawns. Another call rejects with [`WEB_CONTAINER_DEV_RUNNING`](/docs/web-container/diagnostics/web_container_dev_running). Call `kill()` on the first run and await its `exit` before you start it again.

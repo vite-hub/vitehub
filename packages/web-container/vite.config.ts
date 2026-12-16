@@ -6,7 +6,7 @@ export default defineConfig({
   pack: {
     ...packDefaults,
     deps: {
-      neverBundle: ["vite", "vue", "@webcontainer/api", "@msgpack/msgpack"],
+      neverBundle: ["vite", "vue", "@webcontainer/api", "@msgpack/msgpack", "modern-tar"],
       alwaysBundle: [/^@vite-hub\/internal/],
       onlyBundle: false,
     },

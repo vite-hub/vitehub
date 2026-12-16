@@ -4,6 +4,10 @@ export const webContainerErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
   docsBase: "https://vitehub.dev/docs/web-container/diagnostics",
   codes: {
     // Named errors.
+    WEB_CONTAINER_ARCHIVE_FAILED: {
+      why: ({ status, url }: { status: number, url: string }) => `Archive ${url} returned ${status}.`,
+      fix: "Check that the host serves the URL whose response you pass to `unpackArchive()`. A retry helps only for a temporary server error.",
+    },
     WEB_CONTAINER_CONNECT_PROVIDER_UNKNOWN: {
       why: ({ choices, name }: { choices: string, name: string }) => `Unknown connect provider "${name}". Use one of: ${choices}.`,
       fix: "Pass only the provider names that the message lists as keys of `defineConnect()`.",
@@ -13,10 +17,12 @@ export const webContainerErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Call `kill()` on the running `run(\"dev\")` result and await its `exit` before you call `run(\"dev\")` again.",
     },
     WEB_CONTAINER_FILE_PATH_INVALID: {
-      why: ({ part, path, reason }: { part?: string, path: string, reason: "invalid" | "through-file" | "replaces-directory" }) => reason === "through-file"
+      why: ({ part, path, reason }: { part?: string, path: string, reason: "invalid" | "through-file" | "replaces-directory" | "outside-root" }) => reason === "outside-root"
+        ? `The archive entry ${path} leaves the root of the container.`
+        : reason === "through-file"
         ? `WebContainer path ${path} goes through the file ${part}.`
         : reason === "replaces-directory" ? `WebContainer path ${path} replaces the directory ${part}.` : `Invalid WebContainer file path: ${path}`,
-      fix: "Give each key of `files` a relative path to a file, such as `server/index.js`, without `..`, a leading `/`, or a path that is also a file or folder of another key.",
+      fix: "Give each key of `files` a relative path to a file, such as `server/index.js`, without `..`, a leading `/`, or a path that is also a file or folder of another key. Pack an archive without absolute paths, `..`, or links to other places.",
     },
     WEB_CONTAINER_ROUTES_MISSING: {
       why: "`webContainer` needs at least one route, such as \"/playground/**\".",

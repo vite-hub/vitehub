@@ -71,6 +71,7 @@
   "dependencies": {
     "@msgpack/msgpack": "catalog:browser",
     "@webcontainer/api": "catalog:browser",
+    "modern-tar": "catalog:browser",
     "nostics": "catalog:runtime",
     "valibot": "catalog:runtime"
   },

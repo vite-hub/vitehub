@@ -18,7 +18,7 @@ Boots a WebContainer, mounts the snapshot and the files, and resolves with a con
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `files` | `Record<string, string \| Uint8Array>` | | Files to write into the working directory, keyed by a relative path such as `server/index.js`. |
+| `files` | `Record<string, string \| Uint8Array \| { symlink: string }>` | | Files to write into the working directory, keyed by a relative path such as `server/index.js`. `{ symlink }` makes a symbolic link to a path relative to the folder of the link. |
 | `snapshot` | `Uint8Array \| ArrayBuffer`, or a promise of one | | A binary snapshot from `container.export()`, `fetchSnapshot()`, or `createNodeModulesSnapshot()`. Mounted before `files`. A promise loads while the container boots. |
 | `coep` | `"credentialless" \| "require-corp"` | `"credentialless"` | The Cross-Origin-Embedder-Policy of the page. |
 | `workdirName` | `string` | | Folder name of the working directory. |
@@ -50,10 +50,11 @@ Boots a WebContainer, mounts the snapshot and the files, and resolves with a con
 | `env` | `Record<string, string>` | Environment variables for this process only. `PORT` defaults to the `port` of `bootWebContainer()`. |
 | `cwd` | `string` | Working directory, relative to the container root. |
 | `signal` | `AbortSignal` | Kills the process when aborted. |
+| `preview` | `boolean` | Treat the process as the server to preview, as `"dev"` does. The status goes to `starting`, then to `ready` when the server on `PORT` listens. Only one `dev` or `preview` run may be active. |
 
 The run has `output` (a `ReadableStream<string>` that you read once), `exit` (resolves with the exit code), `text()` (the last 65,536 characters of output after exit), `write(input)` (writes to stdin), and `kill()`.
 
-For `"dev"` runs, `run.previewReady` resolves with `{ url, port }` when that run's preview port is ready. It rejects if the process exits, the container reports an error, or you tear down the container before the preview is ready. Use the new run's `previewReady` after a restart: `container.preview.ready` settles only once per container. For other commands, `run.previewReady` is `undefined`.
+For `"dev"` runs and runs with `preview: true`, `run.previewReady` resolves with `{ url, port }` when that run's preview port is ready. It rejects if the process exits, the container reports an error, or you tear down the container before the preview is ready. Use the new run's `previewReady` after a restart: `container.preview.ready` settles only once per container. For other commands, `run.previewReady` is `undefined`.
 
 ### `checkWebContainerSupport()`
 
@@ -67,6 +68,10 @@ Downloads the parts that `packSnapshot()` wrote, joins them in order, and inflat
 | --- | --- | --- |
 | `cache` | `string` | A Cache Storage name. Parts found there are not downloaded again. Parts of other URLs in this cache are deleted. |
 | `sha256` | `string` | The SHA-256 of the joined parts, in hex. A snapshot that differs is rejected, and none of its parts is cached. |
+
+### `unpackArchive(data)`
+
+Reads a tar or tar.gz archive into `files` for `bootWebContainer({ files })`. `data` is a `Response`, an `ArrayBuffer`, or a `Uint8Array`. Works in the browser. Symlinks stay symlinks, and empty directories are left out. Throws `WEB_CONTAINER_FILE_PATH_INVALID` for an entry with an absolute path or `..`, and for a link that points outside the archive, and `WEB_CONTAINER_ARCHIVE_FAILED` for a response that isn't OK.
 
 ### `toFileSystemTree(files)`
 

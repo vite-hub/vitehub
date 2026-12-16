@@ -6,6 +6,7 @@ import { toFileSystemTree } from "../src/index.ts"
 import { packSnapshot } from "../src/snapshot.ts"
 
 const codes = [
+  "WEB_CONTAINER_ARCHIVE_FAILED",
   "WEB_CONTAINER_CONNECT_PROVIDER_UNKNOWN",
   "WEB_CONTAINER_DEV_RUNNING",
   "WEB_CONTAINER_FILE_PATH_INVALID",
