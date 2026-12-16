@@ -82,7 +82,8 @@ export function withOperationNamespaces(written: readonly ViteHubCliCommandNames
     const { command, namespace: name } = operationCliPath(operation)
     let namespace = merged.find(item => item.name === name)
     if (!namespace) merged.push(namespace = { description: `Run the ${name} operations of the app.`, features: [], name })
-    if (!namespace.features.some(feature => feature.name === command)) namespace.features.push({ description: operation.description, name: command, run })
+    const owned = written.find(item => item.name === name)?.features.some(feature => feature.name === command.split(" ")[0])
+    if (!owned) namespace.features.push({ description: operation.description, name: command, run })
     if (operation.cli?.default) namespace.defaultFeature ??= command
   }
   return merged

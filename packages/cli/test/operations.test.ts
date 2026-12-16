@@ -296,6 +296,8 @@ describe("generated operation commands", () => {
     expect((await run(["reports", "delete", "r1"], { namespaces })).fetch).not.toHaveBeenCalled()
     expect(written).toHaveBeenCalledOnce()
     expect((await run(["reports", "list", "acme"], { namespaces })).output).toEqual({ limit: null, team: "acme" })
+    const grouped = defineOperation({ ...list, cli: { command: ["reports", "edit", "again"] }, description: "Out of reach.", name: "reports.edit-again" })
+    expect((await run(["reports", "--help"], { namespaces, operations: [grouped] })).stdout).not.toContain("Out of reach.")
     const unknown = await run(["reports", "nope"], { namespaces })
     expect(unknown.code).toBe(1)
     expect(unknown.stderr).toContain("Edit a report.")
