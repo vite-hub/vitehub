@@ -35,11 +35,13 @@ import { consoleAccountViewsKey } from "./account-views";
 import { browserConsoleChunkHost, consoleProjectChunkHref, installConsoleRouterChunkRecovery } from "./chunk-recovery";
 import { consoleAppearanceKey, consoleDarkSchemeQuery, startConsoleAppearance } from "./appearance";
 import { addConsoleIcons, deferLucideIcons } from "./icons";
+import { isConsoleEmbed, startConsoleEmbed } from "./embed";
 import { loadConsolePageTools } from "./page-tools";
 import { consoleMcpClientPath, consoleProjectReady, finishConsoleMcpSignIn, openConsoleProject, openConsoleSite, startConsoleAccount, startConsoleProjects, useConsoleProjects } from "./project-session";
 import { memoryProjectStorage } from "./projects";
 import { consolePendingSectionRoute, consoleSectionsPath, createConsoleSectionLoader, isConsoleSectionRevoked, loadConsoleNavigation, resolveConsoleSectionDeepLink, subscribeConsoleNavigation } from "./sections";
 
+startConsoleEmbed(window.location.search, window.parent === window ? undefined : window.parent);
 const pageMode = document.querySelector('meta[name="vitehub-console-mode"]')?.getAttribute("content");
 const account = import.meta.env.MODE !== "console-local" && pageMode === "account";
 const hostBase = account ? "" : consoleMountBase(window.location.pathname);
@@ -507,7 +509,7 @@ if (deferSignInMotion) {
 }
 if (openedAtOnce) await Promise.race([router.isReady().catch(() => undefined), new Promise(resolve => setTimeout(resolve, 1_000))]);
 app.mount("#app");
-if (account) void loadConsolePageTools(consoleBase, { search: window.location.search, cookie: document.cookie });
+if (account && !isConsoleEmbed()) void loadConsolePageTools(consoleBase, { search: window.location.search, cookie: document.cookie });
 
 if (window.parent !== window) {
   window.addEventListener("keydown", event => {

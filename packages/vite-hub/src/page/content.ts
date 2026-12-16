@@ -1,5 +1,5 @@
 import { contentPreviewFrameParameter } from "@vite-hub/content/client"
-import { contentDraftSessionKey, contentPageToolId, viteHubPageToolsQuery, viteHubPillButtonStyles, viteHubPillNoticeColor } from "@vite-hub/internal/runtime/page-tools-shared"
+import { contentDraftCheckEvent, contentDraftHoldAttribute, contentDraftSessionKey, contentPageToolId, viteHubPageToolsQuery, viteHubPillButtonStyles, viteHubPillNoticeColor } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import { consoleScriptSource } from "./console-link.ts"
 import { asksForPublished, contentDraftUrl, contentPageView, contentPublishedUrl, readContentDraftCheck, readContentDraftSession } from "./content-view.ts"
@@ -97,6 +97,10 @@ function watchDraft(session: ContentDraftSession, reopen: string): void {
   const check = async () => {
     timer = undefined
     if (running || document.hidden) return
+    if (document.documentElement.hasAttribute(contentDraftHoldAttribute)) {
+      timer = setTimeout(check, checkInterval)
+      return
+    }
     running = true
     const response = await fetch(location.href, {
       method: "POST",
@@ -121,6 +125,11 @@ function watchDraft(session: ContentDraftSession, reopen: string): void {
   }
   document.addEventListener("visibilitychange", () => {
     if (document.hidden || timer !== undefined || running) return
+    void check()
+  })
+  addEventListener(contentDraftCheckEvent, () => {
+    if (running) return
+    clearTimeout(timer)
     void check()
   })
   timer = setTimeout(check, checkInterval)

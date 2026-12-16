@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isConsoleEmbed } from "../client/embed";
 import { consoleTimeOfDay } from "../client/format";
 import { today } from "@internationalized/date";
 import { Button } from "@ui-sdk/vue/button";
@@ -526,7 +527,7 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value));
 }
 
-const back = computed(() => props.parent ?? (single.value ? undefined : { label: props.collection.label, to: listRoute() }));
+const back = computed(() => (isConsoleEmbed() ? undefined : props.parent ?? (single.value ? undefined : { label: props.collection.label, to: listRoute() })));
 
 function listRoute() {
   return { name: route.name ?? undefined, params: { collection: props.collection.name, document: [] }, query: consoleListQueryFor(props.collection.name) };

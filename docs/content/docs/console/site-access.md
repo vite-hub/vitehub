@@ -107,6 +107,16 @@ The pill shows only when the page has a hint: `?vitehub` in the URL, the `vitehu
 
 When you set `vitehub({ publicUrl })`, a build shows the pill only on that origin. Another hostname of the same deployment, such as a domain that serves user uploads, gets no pill, and `/_vitehub` and the page tools route answer `404` there. Other ViteHub routes, such as `/_vitehub/rpc`, Realtime, Channels, and webhooks, answer on every hostname. A `localhost` or `127.0.0.1` host and a development server always get the pill.
 
+### Edit this page
+
+When the page shows a Content document, the menu of the pill also has **Edit this page**. It opens the editor of that document in a window on the page. The window has no rail and no project switcher, and its header has **Open in new tab** for the full Console editor. **Open in the Console** stays.
+
+The window uses the Console session of the person. The Console never shows a sign-in form in the window. When the person has no session, or the Console cannot open the editor, the pill closes the window and opens the Console in a new tab. The same happens when the Console says nothing in 10 seconds, for example when the browser blocks the Console cookies in the frame. The Console cookies use `SameSite=Lax`, so the window works only when the app and the Console are on the same site, such as `www.example.com` and `console.example.com`. An app on another site, such as one that uses `https://console.vitehub.dev`, always gets the new tab.
+
+The Console answers with `frame-ancestors` for the editor only: the response of `/open?embed=editor` for a project of your account, and only for the origin of that project's URL. Every other Console response keeps `frame-ancestors 'none'`. The page needs a `frame-src` that allows the Console origin when its Content Security Policy sets one.
+
+The page follows a save in the Draft view: the Content tool holds its checks while the window is open, then checks once when the window closes. It does not switch the Published view to Draft. Published shows the published text until the person switches the view.
+
 ### Content Security Policy
 
 ::copy-prompt

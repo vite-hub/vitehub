@@ -156,7 +156,7 @@ The Console serves the Console tool of the page tools pill (`page-tool.js`) and 
 The contract with an app's page tools loader:
 
 - The app reads its Site access cookie at `<base>/_vitehub/page/tools`. Only members get the `console` role. The Console limits signed Comments roles to the member’s sections and the app’s policy. A member can use Comments without permission to manage guest invites. Site cookies last up to 12 hours. Hosted Comments checks access on each request.
-- The `script` of the Console tool is `<console origin>/page/<vite-hub version>/page-tool.js?base=<app base>`. The tool reads the app base from `base` and opens the Console that served it. It adds the item **Open in the Console** to the menu of the pill and draws no button in the bar.
+- The `script` of the Console tool is `<console origin>/page/<vite-hub version>/page-tool.js?base=<app base>`. The tool reads the app base from `base` and opens the Console that served it. It adds the item **Open in the Console** to the menu of the pill and draws no button in the bar. When the page shows a document, it also adds **Edit this page**, which opens `/open?embed=editor` of the Console in a window of the pill. Only that response may be framed, by the origin of the registered project URL (`src/editor-embed.ts`).
 - The menu of the pill, with the person who is signed in, is `<console origin>/page/<vite-hub version>/account.js`. Its default export is `mountViteHubPageAccount` from `@vite-hub/internal/runtime/page-account`.
 - An app with a Content Security Policy adds the Console origin to `script-src`, for example `script-src 'self' https://console.vitehub.dev`. A policy with `'strict-dynamic'` ignores origins, so the app must then serve the same files itself.
 
