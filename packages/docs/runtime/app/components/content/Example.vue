@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui"
 import examples from "#docs/examples"
 
 const props = defineProps<{
@@ -36,11 +37,11 @@ function onKeydown(event: KeyboardEvent) {
     <div class="vh-example-bar">
       <p v-if="$slots.title" class="vh-example-title"><slot name="title" /></p>
       <a v-if="play" :href="play" class="vh-example-play">
-        <UIcon name="i-lucide-flask-conical" class="size-3.5" />
+        <Icon name="i-lucide-flask-conical" class="size-3.5" />
         Playground
       </a>
       <button v-if="live && reset" type="button" class="vh-example-play" @click="mounts++">
-        <UIcon name="i-lucide-rotate-ccw" class="size-3.5" />
+        <Icon name="i-lucide-rotate-ccw" class="size-3.5" />
         Reset
       </button>
       <div class="vh-seg" role="radiogroup" aria-label="View" @keydown="onKeydown">

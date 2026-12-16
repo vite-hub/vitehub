@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@vite-hub/ui";
 import type { ConnectionStatusValue, SyncStatusValue } from "@vite-hub/ui";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 
@@ -80,9 +81,9 @@ onBeforeUnmount(() => {
       </p>
     </article>
     <footer class="flex gap-2 border-t border-default px-4 py-2.5">
-      <UButton color="neutral" :disabled="!synced || saving || status !== 'connected'" label="Save" size="xs" @click="save" />
-      <UButton v-if="status === 'connected'" color="neutral" label="Drop the connection" size="xs" variant="outline" @click="drop" />
-      <UButton v-else-if="synced" color="neutral" label="Reconnect" size="xs" variant="outline" @click="reconnect" />
+      <Button variant="solid" :disabled="!synced || saving || status !== 'connected'" label="Save" size="xs" @click="save" />
+      <Button v-if="status === 'connected'" label="Drop the connection" size="xs" variant="outline" @click="drop" />
+      <Button v-else-if="synced" label="Reconnect" size="xs" variant="outline" @click="reconnect" />
     </footer>
   </div>
 </template>

@@ -48,7 +48,7 @@ defineProps<{ name: string; preview: ExamplePreview }>();
       </div>
     </div>
     <figcaption class="mt-2 text-xs text-muted">
-      <ULink
+      <NuxtLink
         v-if="preview.kind === 'screenshot'"
         :to="preview.source"
         :aria-label="`Image source for ${name}`"
@@ -57,7 +57,7 @@ defineProps<{ name: string; preview: ExamplePreview }>();
         class="inline-flex items-center underline underline-offset-2 pointer-coarse:min-h-11"
       >
         Image source
-      </ULink>
+      </NuxtLink>
       <template v-else>Mockup with sample data</template>
     </figcaption>
   </figure>

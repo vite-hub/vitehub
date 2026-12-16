@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui";
 const open = ref(false);
 </script>
 
@@ -7,7 +8,7 @@ const open = ref(false);
     <TraceCollapsible default-open>
       <TraceCollapsibleTrigger>
         <TraceLine>
-          <TraceIcon><UIcon name="i-lucide-terminal" /></TraceIcon>
+          <TraceIcon><Icon name="i-lucide-terminal" /></TraceIcon>
           <TraceTitle>Ran node --version</TraceTitle>
         </TraceLine>
       </TraceCollapsibleTrigger>
@@ -20,7 +21,7 @@ const open = ref(false);
     <TraceCollapsible v-model:open="open">
       <TraceCollapsibleTrigger>
         <TraceLine>
-          <TraceIcon><UIcon name="i-lucide-terminal" /></TraceIcon>
+          <TraceIcon><Icon name="i-lucide-terminal" /></TraceIcon>
           <TraceTitle>Ran pnpm --version</TraceTitle>
         </TraceLine>
       </TraceCollapsibleTrigger>
@@ -30,8 +31,8 @@ const open = ref(false);
         </CodeBlock>
       </TraceCollapsibleContent>
     </TraceCollapsible>
-    <UButton color="neutral" variant="outline" size="sm" @click="open = !open">
+    <Button variant="outline" size="sm" @click="open = !open">
       {{ open ? "Hide" : "Show" }} the pnpm output
-    </UButton>
+    </Button>
   </div>
 </template>

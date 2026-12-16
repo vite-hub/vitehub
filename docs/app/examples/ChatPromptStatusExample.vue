@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@vite-hub/ui";
 import type { ChatStatus } from "ai";
 import { ref } from "vue";
 
@@ -11,11 +12,10 @@ const lastEvent = ref("");
 <template>
   <div class="space-y-3">
     <div class="flex flex-wrap gap-1" role="group" aria-label="Chat status">
-      <UButton
+      <Button
         v-for="value in statuses"
         :key="value"
         :label="value"
-        color="neutral"
         size="xs"
         :variant="status === value ? 'solid' : 'outline'"
         :aria-pressed="status === value"

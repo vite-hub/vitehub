@@ -392,13 +392,13 @@ describe("docs examples", () => {
   })
 
   it("gives a named example the highlighted source of its Vue file", async () => {
-    const withExamples = createDocsParser({ examples: { ButtonExample: "<template>\n  <UButton label=\"Save\" />\n</template>\n" } })
+    const withExamples = createDocsParser({ examples: { ButtonExample: "<template>\n  <DemoButton label=\"Save\" />\n</template>\n" } })
     const { nodes } = await withExamples("::example{name=\"ButtonExample\"}\n::")
     const pre = find(nodes, "pre")
 
     expect(find(nodes, "example")?.[1]).toMatchObject({ name: "ButtonExample" })
     expect(pre?.[1]).toMatchObject({ language: "vue" })
-    expect(JSON.stringify(pre)).toContain("UButton")
+    expect(JSON.stringify(pre)).toContain("DemoButton")
   })
 
   it("keeps a named example whole when its source has a code fence", async () => {

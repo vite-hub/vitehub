@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useHighlightedCode } from "@vite-hub/ui";
+import { Button, Icon, useHighlightedCode } from "@vite-hub/ui";
 
 const code = `<script setup lang="ts">
 import { Chat } from "@ai-sdk/vue";
@@ -22,8 +22,8 @@ function send() {
       </template>
     </div>
     <form @submit.prevent="send">
-      <UInput v-model="input" />
-      <UButton type="submit" :disabled="chat.status !== 'ready'">Send</UButton>
+      <input data-slot="input" aria-label="Message" v-model="input" />
+      <Button variant="solid" type="submit" :disabled="chat.status !== 'ready'">Send</Button>
     </form>
   </div>
 </template>`;
@@ -48,17 +48,16 @@ const id = useId();
         </CodeBlockLine>
       </CodeBlockContent>
       <CodeBlockFooter class="justify-center">
-        <UButton
-          color="neutral"
+        <Button
           variant="ghost"
           size="xs"
-          :icon="expanded ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
           :aria-expanded="expanded"
           :aria-controls="id"
           @click="expanded = !expanded"
         >
+          <template #icon><Icon :name="expanded ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" /></template>
           {{ expanded ? "Show less" : "Show more" }}
-        </UButton>
+        </Button>
       </CodeBlockFooter>
     </CodeBlock>
   </div>

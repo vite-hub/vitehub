@@ -21987,6 +21987,71 @@
       "ruleId": "vue/template/prefer-use-template-ref",
       "file": "packages/vite-hub/src/console/runtime/components/console-session-inspector.vue",
       "fingerprint": "8cb13b72e2b7ae6ee257879e042daa43e6c58600ef0b1b91b850dcb142188bad"
+    },
+    {
+      "ruleId": "design-system/no-arbitrary-values",
+      "file": "packages/docs/runtime/app/components/AppHeader.vue",
+      "fingerprint": "5f75cc8e8a74f4b6604af01377e8b9308cb135da43c0e06445f0ea819d59f355"
+    },
+    {
+      "ruleId": "design-system/no-arbitrary-values",
+      "file": "packages/docs/runtime/app/components/DocsCatalogFooter.vue",
+      "fingerprint": "6d5d9f005169199821ef723aaf47675eeae87c3cff41ee286826e8fe575293c1"
+    },
+    {
+      "ruleId": "design-system/no-arbitrary-values",
+      "file": "packages/docs/runtime/app/components/DocsOutline.vue",
+      "fingerprint": "cda3a2d9c2f9e90616d782fd2407ed53bd08995caaaaaff8d4fa57dd6694770e"
+    },
+    {
+      "ruleId": "design-system/no-arbitrary-values",
+      "file": "packages/docs/runtime/app/components/DocsPageHeading.vue",
+      "fingerprint": "1da8440a7ad159b6b72bceed4b06877e57b906559c37922de49ee942fa74f40f"
+    },
+    {
+      "ruleId": "design-system/no-arbitrary-values",
+      "file": "packages/docs/runtime/app/components/DocsPageHeading.vue",
+      "fingerprint": "2663d19dd6f8e1ebb28ea3a0511f224447bc8a61ecc3298cd71adf04698449aa"
+    },
+    {
+      "ruleId": "design-system/no-arbitrary-values",
+      "file": "packages/docs/runtime/app/components/DocsPageHeading.vue",
+      "fingerprint": "2dbf961b79e6f3c005f130f7b8b4a32bf5048fc9f62b19b202f255aa04e84e33"
+    },
+    {
+      "ruleId": "design-system/no-arbitrary-values",
+      "file": "packages/docs/runtime/app/components/DocsPageHeading.vue",
+      "fingerprint": "4a378b2fbe2574cb560225a39d90e7953b82d081ed80022d1fe78f6745332fb2"
+    },
+    {
+      "ruleId": "design-system/no-arbitrary-values",
+      "file": "packages/docs/runtime/app/components/DocsPageHeading.vue",
+      "fingerprint": "8cbfc6b3acaee77603a7e7fbb875b88c26f7738c3a98aedd25b3a28ef73c9fde"
+    },
+    {
+      "ruleId": "design-system/no-arbitrary-values",
+      "file": "packages/docs/runtime/app/components/DocsPageHeading.vue",
+      "fingerprint": "983d8d3e4fa97d08346502b7221a12a495d0a47ee390d86ed7e1993e4fcf3338"
+    },
+    {
+      "ruleId": "design-system/no-arbitrary-values",
+      "file": "packages/docs/runtime/app/components/DocsPageHeading.vue",
+      "fingerprint": "bef14785ed31d62e5b508d23fca7b36423790804ab31325a0f221d5abc188239"
+    },
+    {
+      "ruleId": "design-system/no-arbitrary-values",
+      "file": "packages/docs/runtime/app/components/DocsPageHeading.vue",
+      "fingerprint": "c826bc97cec627a260d6808e4482ce45716acbe688170cb4107a49d9f98da0a9"
+    },
+    {
+      "ruleId": "design-system/no-arbitrary-values",
+      "file": "packages/docs/runtime/app/layouts/docs.vue",
+      "fingerprint": "9f0272b931ef40f2b122cf8ca9e64a4ccee88596ebf94df80a3ec9ca2c98957a"
+    },
+    {
+      "ruleId": "design-system/no-inline-styles",
+      "file": "packages/docs/runtime/app/assistant/DocsAssistantPanel.vue",
+      "fingerprint": "0b98810a01f0645eb8135648b52e4ade95940858a663959c39beaaf6c5ab49ca"
     }
   ]
 }

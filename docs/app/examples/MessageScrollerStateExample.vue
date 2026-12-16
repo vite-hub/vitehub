@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui";
 import {
   MessageScroller,
   MessageScrollerContent,
@@ -40,15 +41,15 @@ const messages = [
         <span role="status">
           {{ !isScrollable ? "All messages fit" : atEnd ? "At the latest message" : "Reading earlier messages" }}
         </span>
-        <UButton
+        <Button
           label="Jump to latest"
-          icon="i-lucide-arrow-down"
           :disabled="atEnd"
-          color="neutral"
           variant="outline"
           size="xs"
           @click="scrollToEnd()"
-        />
+        >
+          <template #icon><Icon name="i-lucide-arrow-down" /></template>
+        </Button>
       </div>
     </MessageScroller>
   </div>

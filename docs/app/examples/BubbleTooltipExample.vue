@@ -1,3 +1,7 @@
+<script setup lang="ts">
+import { Button, Icon, Tooltip } from "@vite-hub/ui";
+</script>
+
 <template>
   <div class="flex w-full max-w-sm flex-col gap-4 py-4">
     <Bubble variant="soft">
@@ -6,16 +10,15 @@
     <Bubble align="end">
       <BubbleContent>Yes, I removed it from the registry.</BubbleContent>
       <BubbleReactions>
-        <UTooltip text="Read on Jan 5, 2026 at 4:32 PM">
-          <UButton
-            color="neutral"
+        <Tooltip text="Read on Jan 5, 2026 at 4:32 PM">
+          <Button
             variant="ghost"
             size="xs"
-            square
-            icon="i-lucide-check"
             aria-label="Read on Jan 5, 2026 at 4:32 PM"
-          />
-        </UTooltip>
+          >
+            <template #icon><Icon name="i-lucide-check" /></template>
+          </Button>
+        </Tooltip>
       </BubbleReactions>
     </Bubble>
   </div>

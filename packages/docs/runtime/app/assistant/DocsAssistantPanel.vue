@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { createReusableTemplate, useEventListener, usePreferredReducedMotion } from "@vueuse/core"
-import { CopyButton } from "@vite-hub/ui"
+import { Dialog, DialogBackdrop, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/vue/dialog"
+import { createReusableTemplate, useEventListener } from "@vueuse/core"
+import { Button, CopyButton, Icon } from "@vite-hub/ui"
 import { computed, nextTick, onScopeDispose, ref, useId, watch, watchEffect } from "vue"
 
 import { useChat } from "vite-hub/agent/vue"
@@ -22,7 +23,6 @@ const chat = useChat({ name: props.agent })
 const draft = ref("")
 const problem = computed(() => chat.error.value ? docsAssistantProblem(chat.error.value, window.location.origin) : undefined)
 const requestBody = () => ({ body: { page: route.path, appBase } })
-const reducedMotion = usePreferredReducedMotion()
 const headingId = useId()
 const [DefineBody, ReuseBody] = createReusableTemplate()
 
@@ -93,7 +93,7 @@ function readViewport() {
 }
 readViewport()
 useEventListener(window.visualViewport, ["resize", "scroll"], readViewport)
-const sheetStyle = computed(() => viewport.value ? { top: `${viewport.value.top}px`, bottom: "auto", height: `${viewport.value.height}px` } : undefined)
+const sheetStyle = computed(() => viewport.value ? { "--vh-sheet-top": `${viewport.value.top}px`, "--vh-sheet-bottom": "auto", "--vh-sheet-height": `${viewport.value.height}px` } : undefined)
 
 const heading = ref<HTMLElement>()
 const composer = ref<HTMLTextAreaElement>()
@@ -128,15 +128,6 @@ watch(open, async (value) => {
   target?.focus()
 }, { immediate: true })
 
-const sheetContent = computed(() => ({
-  style: sheetStyle.value,
-  onOpenAutoFocus: (event: Event) => {
-    event.preventDefault()
-    focusInside()
-  },
-  onCloseAutoFocus: (event: Event) => event.preventDefault(),
-}))
-
 function closeOnEscape(event: KeyboardEvent) {
   if (event.isComposing) return
   event.preventDefault()
@@ -165,16 +156,19 @@ async function restart() {
         <h2 :id="headingId" ref="heading" tabindex="-1" class="flex-1 text-sm font-medium text-highlighted">
           Ask the docs
         </h2>
-        <UButton
-          icon="i-lucide-square-pen"
+        <Button
           variant="ghost"
           size="xs"
           class="justify-center pointer-coarse:size-11"
           aria-label="New chat"
           :disabled="!chat.messages.value.length"
           @click="restart"
-        />
-        <UButton icon="i-lucide-x" variant="ghost" size="xs" class="justify-center pointer-coarse:size-11" aria-label="Close" @click="toggle(false)" />
+        >
+          <template #icon><Icon name="i-lucide-square-pen" /></template>
+        </Button>
+        <Button variant="ghost" size="xs" class="justify-center pointer-coarse:size-11" aria-label="Close" @click="toggle(false)">
+          <template #icon><Icon name="i-lucide-x" /></template>
+        </Button>
       </header>
       <Chat v-if="chat.messages.value.length" :messages="chat.messages.value" :status="chat.status.value" class="min-h-0 flex-1" />
       <p v-else class="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 text-sm text-muted">
@@ -241,19 +235,14 @@ async function restart() {
     />
     <ReuseBody />
   </aside>
-  <USlideover
-    v-else
-    v-model:open="open"
-    title="Ask the docs"
-    description="Answers come from these docs."
-    :transition="reducedMotion !== 'reduce'"
-    :content="sheetContent"
-    :ui="{ content: 'max-w-none pb-[env(safe-area-inset-bottom)] sm:max-w-[26rem]' }"
-  >
-    <template #content>
+  <Dialog v-else v-model:open="open">
+    <DialogBackdrop />
+    <DialogContent class="vh-docs-sheet" :style="sheetStyle">
+      <DialogTitle class="sr-only">Ask the docs</DialogTitle>
+      <DialogDescription class="sr-only">Answers come from these docs.</DialogDescription>
       <ReuseBody />
-    </template>
-  </USlideover>
+    </DialogContent>
+  </Dialog>
 </template>
 
 <style scoped>

@@ -2,7 +2,7 @@
   <div class="flex w-full max-w-sm flex-col gap-6 py-4">
     <Message align="end">
       <MessageAvatar>
-        <UAvatar text="ME" alt="You" />
+        <span data-slot="avatar" aria-label="You">ME</span>
       </MessageAvatar>
       <MessageContent>
         <Bubble>
@@ -12,7 +12,7 @@
     </Message>
     <Message>
       <MessageAvatar>
-        <UAvatar src="/vitehub-mark.png" alt="Reviewer" />
+        <img class="size-8 rounded-full" src="/vitehub-mark.png" alt="Reviewer" />
       </MessageAvatar>
       <MessageContent>
         <Bubble variant="soft">
@@ -22,7 +22,7 @@
     </Message>
     <Message align="end">
       <MessageAvatar>
-        <UAvatar text="ME" alt="You" />
+        <span data-slot="avatar" aria-label="You">ME</span>
       </MessageAvatar>
       <MessageContent>
         <Bubble>
@@ -33,7 +33,7 @@
     </Message>
     <Message>
       <MessageAvatar>
-        <UAvatar src="/vitehub-mark.png" alt="Reviewer" />
+        <img class="size-8 rounded-full" src="/vitehub-mark.png" alt="Reviewer" />
       </MessageAvatar>
       <MessageContent>
         <BubbleGroup>

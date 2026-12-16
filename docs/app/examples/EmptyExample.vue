@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Empty } from "@vite-hub/ui";
 import { ref } from "vue";
 
 const failed = ref(true);
@@ -11,7 +12,7 @@ const failed = ref(true);
     :description="failed ? 'Retry to search for “report”.' : 'Try a shorter name or check the spelling.'"
   >
     <template #actions>
-      <UButton variant="outline" @click="failed = !failed">{{ failed ? "Retry search" : "Show failure again" }}</UButton>
+      <Button variant="outline" @click="failed = !failed">{{ failed ? "Retry search" : "Show failure again" }}</Button>
     </template>
   </Empty>
 </template>

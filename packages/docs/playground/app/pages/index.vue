@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui"
 import { useUserSession } from "vite-hub/auth/vue"
 
 import type { DocsPageResponse } from "@vite-hub/docs"
@@ -36,7 +37,7 @@ useSeoMeta({ title: page.value.sourceTitle, ogTitle: page.value.sourceTitle, des
         >
           <span class="font-mono text-highlighted">{{ latest ? `v${latest.version}` : "Changelog" }}</span>
           <span v-if="latest" class="truncate">{{ latest.title }}</span>
-          <UIcon name="i-lucide-arrow-right" class="size-3" aria-hidden="true" />
+          <Icon name="i-lucide-arrow-right" class="size-3" aria-hidden="true" />
         </NuxtLink>
 
         <h1 class="mt-6 text-balance text-[40px] font-semibold leading-[1.08] tracking-[-0.035em] text-highlighted sm:text-[56px]">
@@ -47,12 +48,12 @@ useSeoMeta({ title: page.value.sourceTitle, ogTitle: page.value.sourceTitle, des
         </p>
 
         <div class="mt-8 flex flex-wrap items-center gap-3">
-          <UButton to="/docs/getting-started" size="lg" color="neutral" trailing-icon="i-lucide-arrow-right" label="Get started" />
+          <Button to="/docs/getting-started" size="lg" color="neutral" trailing-icon="i-lucide-arrow-right" label="Get started" />
           <ClientOnly>
-            <UButton v-if="loggedIn" to="https://console.vitehub.dev" external size="lg" color="neutral" variant="outline" icon="i-lucide-panels-top-left" label="Open the Console" />
-            <UButton v-else to="/docs/this-site" size="lg" color="neutral" variant="outline" icon="i-lucide-pencil-ruler" label="Edit this site" />
+            <Button v-if="loggedIn" to="https://console.vitehub.dev" external size="lg" color="neutral" variant="outline" icon="i-lucide-panels-top-left" label="Open the Console" />
+            <Button v-else to="/docs/this-site" size="lg" color="neutral" variant="outline" icon="i-lucide-pencil-ruler" label="Edit this site" />
             <template #fallback>
-              <UButton to="/docs/this-site" size="lg" color="neutral" variant="outline" icon="i-lucide-pencil-ruler" label="Edit this site" />
+              <Button to="/docs/this-site" size="lg" color="neutral" variant="outline" icon="i-lucide-pencil-ruler" label="Edit this site" />
             </template>
           </ClientOnly>
         </div>
@@ -60,7 +61,7 @@ useSeoMeta({ title: page.value.sourceTitle, ogTitle: page.value.sourceTitle, des
         <div class="mt-8 flex h-10 max-w-sm items-center border border-default bg-muted/40 pl-3 font-mono text-sm">
           <span class="select-none text-dimmed" aria-hidden="true">$</span>
           <code class="ml-2 min-w-0 flex-1 truncate text-highlighted">{{ install }}</code>
-          <UButton
+          <Button
             :icon="copied ? 'i-lucide-check' : 'i-lucide-copy'"
             color="neutral"
             variant="ghost"
@@ -75,9 +76,9 @@ useSeoMeta({ title: page.value.sourceTitle, ogTitle: page.value.sourceTitle, des
       <LumenIllustration name="hero" eager alt="A folder of large photos goes into the Lumen machine on a conveyor and comes out as smaller images, next to a laptop that runs lumen, the config file, and a CI status tower." />
     </section>
 
-    <UPageBody prose class="docs-content !mt-0 !px-0 !pb-0 pt-2">
+    <div class="docs-content !mt-0 !px-0 !pb-0 pt-2">
       <DocsMarkdown :document="data!.document" :components="{ pre: resolveComponent('DocsCodePre') }" />
-    </UPageBody>
+    </div>
 
     <section class="mt-16" aria-labelledby="landing-blog">
       <div class="flex items-baseline justify-between gap-4 border-b border-default pb-3">

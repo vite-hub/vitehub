@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
 import { useDocumentVisibility, useElementVisibility, useMounted, usePreferredReducedMotion, useRafFn } from "@vueuse/core";
 import { cmsTemplateCommand } from "./cms-availability";
 
@@ -51,10 +52,10 @@ const transcript = computed(() => lines.map(line => {
 <template>
   <figure ref="terminal" class="overflow-clip rounded-2xl border border-accented bg-neutral-950 text-neutral-50">
     <figcaption class="flex min-h-13 items-center gap-2 border-b border-white/15 px-4 text-sm sm:px-6">
-      <UIcon name="i-lucide-terminal" class="size-4" />
+      <Icon name="i-lucide-terminal" class="size-4" />
       {{ released ? "Terminal" : "Terminal preview" }}
       <button v-if="mounted && motion !== 'reduce'" type="button" class="ml-auto -mr-2 inline-flex min-h-11 cursor-pointer items-center gap-1.5 px-2 text-xs text-neutral-300 hover:text-white" :aria-label="`${action} terminal animation`" @click="toggle">
-        <UIcon :name="finished ? 'i-lucide-rotate-ccw' : paused ? 'i-lucide-play' : 'i-lucide-pause'" class="size-3.5" />
+        <Icon :name="finished ? 'i-lucide-rotate-ccw' : paused ? 'i-lucide-play' : 'i-lucide-pause'" class="size-3.5" />
         {{ action }}
       </button>
     </figcaption>

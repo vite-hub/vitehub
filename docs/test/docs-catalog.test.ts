@@ -156,11 +156,9 @@ describe("docs catalog host filter", () => {
 
   it("keeps DocsCatalog compliant with ViteHub design defaults", () => {
     const source = readFileSync(resolve(docsRoot, "app/components/content/DocsCatalog.vue"), "utf8");
-    expect(source).toContain("<UTabs");
-    expect(source).toContain(':content="false"');
-    expect(source).toContain("<UBadge");
-    expect(source).toContain('<UBadge v-if="tile.support.experimental" label="Experimental"');
-    expect(source).toContain('<UBadge v-if="tile.support.needsConfig" label="Needs config"');
+    expect(source).toContain("<TabList");
+    expect(source).toContain('data-slot="vh-badge" v-if="tile.support.experimental">Experimental</span>');
+    expect(source).toContain('data-slot="vh-badge" v-if="tile.support.needsConfig">Needs config</span>');
     expect(source).not.toContain(":ui=");
     expect(source).not.toMatch(/<button\b/);
     expect(source).not.toMatch(/text-\[(?:[0-9]|1[01])px\]/);

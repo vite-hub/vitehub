@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui";
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -71,17 +72,17 @@ onBeforeUnmount(() => clearInterval(interval));
         </MessageScrollerContent>
       </MessageScrollerViewport>
       <MessageScrollerButton aria-label="Follow output">
-        <UIcon name="i-lucide-arrow-down" />
+        <Icon name="i-lucide-arrow-down" />
       </MessageScrollerButton>
     </MessageScroller>
-    <UButton
+    <Button
       :label="running ? 'Running' : 'Run pnpm build'"
       :disabled="running"
-      icon="i-lucide-play"
-      color="neutral"
       variant="outline"
       class="self-start"
       @click="run"
-    />
+    >
+      <template #icon><Icon name="i-lucide-play" /></template>
+    </Button>
   </div>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
 import {
   supportLevels,
   supportMatrixGroups,
@@ -119,14 +120,14 @@ function describe(cell: SupportMatrixCell) {
   <slot v-if="props.mode === 'static'" />
   <div v-else class="not-prose my-8">
     <div v-if="!scoped && total > 1" class="mb-6 flex flex-wrap items-center gap-x-6 gap-y-3">
-      <UInput
+      <input data-slot="input" type="search"
         v-model="filter"
-        icon="i-lucide-search"
+
         placeholder="Filter primitives or providers"
         aria-label="Filter primitives or providers"
         class="w-full sm:w-72"
       />
-      <USwitch v-model="differing" label="Only rows that differ" size="sm" />
+      <label class="inline-flex items-center gap-2 text-sm"><input v-model="differing" type="checkbox" role="switch" />Only rows that differ</label>
     </div>
     <p class="sr-only" role="status">{{ status }}</p>
 
@@ -149,7 +150,7 @@ function describe(cell: SupportMatrixCell) {
         <summary
           class="inline-flex cursor-pointer list-none items-center gap-1.5 hover:text-highlighted [&::-webkit-details-marker]:hidden"
         >
-          <UIcon name="i-lucide-chevron-right" class="size-3.5 group-open:rotate-90" />
+          <Icon name="i-lucide-chevron-right" class="size-3.5 group-open:rotate-90" />
           What the statuses mean
         </summary>
         <dl
@@ -213,7 +214,7 @@ function describe(cell: SupportMatrixCell) {
                 >
                   {{ host.label }}
                 </span>
-                <UIcon :name="host.icon" class="size-4" aria-hidden="true" />
+                <Icon :name="host.icon" class="size-4" aria-hidden="true" />
               </component>
             </th>
           </tr>
@@ -316,7 +317,7 @@ function describe(cell: SupportMatrixCell) {
         aria-hidden="true"
       >
         <div class="flex items-center gap-2 text-highlighted">
-          <UIcon :name="hosts[tip.column]!.icon" class="size-3.5" />
+          <Icon :name="hosts[tip.column]!.icon" class="size-3.5" />
           <span class="font-medium">{{ hosts[tip.column]!.label }}</span>
         </div>
         <div class="mt-1 font-mono text-muted">{{ tip.row.label }}</div>

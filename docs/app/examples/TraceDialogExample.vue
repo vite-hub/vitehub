@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "@ui-sdk/vue/dialog";
+import { Icon } from "@vite-hub/ui";
 const results = [
   { title: "Caching route rules | nuxt.com", url: "https://nuxt.com/docs/guide/concepts/rendering#route-rules" },
   { title: "Storage layer | nitro.build", url: "https://nitro.build/guide/storage" },
@@ -8,28 +10,32 @@ const results = [
 
 <template>
   <Trace class="w-full max-w-sm">
-    <UModal title="Searched the web for cache keys" description="Three results were used in the response.">
-      <button type="button">
+    <Dialog>
+      <DialogTrigger>
         <TraceLine>
-          <TraceIcon><UIcon name="i-lucide-globe" /></TraceIcon>
+          <TraceIcon><Icon name="i-lucide-globe" /></TraceIcon>
           <TraceTitle>Searched the web for cache keys</TraceTitle>
-          <TraceIcon><UIcon name="i-lucide-chevron-right" /></TraceIcon>
+          <TraceIcon><Icon name="i-lucide-chevron-right" /></TraceIcon>
         </TraceLine>
-      </button>
-      <template #body>
+      </DialogTrigger>
+      <DialogBackdrop />
+      <DialogContent>
+        <DialogTitle>Searched the web for cache keys</DialogTitle>
+        <DialogDescription>Three results were used in the response.</DialogDescription>
+        <DialogClose aria-label="Close"><Icon name="i-lucide-x" /></DialogClose>
         <Trace>
           <a v-for="result in results" :key="result.url" :href="result.url" target="_blank" rel="noreferrer">
             <TraceLine>
-              <TraceIcon><UIcon name="i-lucide-globe" /></TraceIcon>
+              <TraceIcon><Icon name="i-lucide-globe" /></TraceIcon>
               <TraceTitle>
                 {{ result.title }}
                 <span class="sr-only"> (opens in a new tab)</span>
               </TraceTitle>
-              <TraceIcon><UIcon name="i-lucide-arrow-up-right" /></TraceIcon>
+              <TraceIcon><Icon name="i-lucide-arrow-up-right" /></TraceIcon>
             </TraceLine>
           </a>
         </Trace>
-      </template>
-    </UModal>
+      </DialogContent>
+    </Dialog>
   </Trace>
 </template>

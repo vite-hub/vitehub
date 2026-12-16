@@ -27,7 +27,6 @@
     "@comark/html": "catalog:markdown-ui",
     "@comark/vue": "0.10.1",
     "@nuxt/icon": "^2.6.3",
-    "@nuxt/ui": "catalog:nuxt",
     "@ui-sdk/core": "0.1.0-beta.25",
     "@ui-sdk/vue": "0.1.0-beta.25",
     "@vite-hub/agent": "workspace:*",

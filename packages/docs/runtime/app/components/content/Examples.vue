@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { TabList } from "@vite-hub/ui"
 import type { VNode } from "vue"
 
 const slots = useSlots()
@@ -14,7 +15,7 @@ watch(active, (at) => opened.value.add(at))
 
 <template>
   <div class="vh-examples">
-    <UTabs v-model="active" :items="tabs" :content="false" class="vh-examples-tabs" aria-label="Examples" />
+    <TabList v-model="active" :items="tabs" class="vh-examples-tabs" aria-label="Examples" />
     <div
       v-for="(item, at) in items"
       v-show="at === active"

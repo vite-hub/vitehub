@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { prefetchDocsSearch } from "../utils/docs-search"
+import { Icon, Tooltip } from "@vite-hub/ui"
 
-const { appBase, site } = useDocsConfig()
-const prefetchSearch = () => prefetchDocsSearch(appBase)
+const { site } = useDocsConfig()
 const brandLink = useDocsBrandLink()
 const brandLabel = site.badge ? `${site.name} ${site.badge.label}` : site.name
 const { toggle, focusMounted } = useDocsSidebarToggle()
@@ -11,27 +10,20 @@ onMounted(focusMounted)
 
 <template>
   <nav class="vh-docs-strip" :aria-label="`${site.name} navigation`">
-    <UTooltip :text="brandLabel" :content="{ side: 'right', sideOffset: 6 }" :delay-duration="150">
+    <Tooltip :text="brandLabel" :content="{ side: 'right', sideOffset: 6 }" :delay="150">
       <NuxtLink v-bind="brandLink" class="vh-docs-strip-brand" data-focus-inset :aria-label="brandLabel">
         <DocsBrandMark v-if="site.logo" />
         <span v-else class="vh-docs-strip-initial">{{ site.name.charAt(0) }}</span>
       </NuxtLink>
-    </UTooltip>
-    <UTooltip text="Show navigation" :content="{ side: 'right', sideOffset: 6 }" :delay-duration="150" ignore-non-keyboard-focus>
+    </Tooltip>
+    <Tooltip text="Show navigation" :content="{ side: 'right', sideOffset: 6 }" :delay="150">
       <button :id="docsSidebarToggleIds.show" type="button" class="vh-docs-strip-button" data-focus-inset aria-label="Show navigation" @click="toggle(true)">
-        <UIcon name="i-lucide-panel-left-open" class="size-4" />
+        <Icon name="i-lucide-panel-left-open" class="size-4" />
       </button>
-    </UTooltip>
-    <UContentSearchButton
-      collapsed
-      label="Search docs"
-      :tooltip="{ content: { side: 'right', sideOffset: 6 }, delayDuration: 150 }"
-      class="vh-docs-strip-button"
-      data-focus-inset
-      :ui="{ base: 'h-10 w-full justify-center rounded-none border-0 border-b border-default bg-transparent text-dimmed hover:bg-elevated/50 hover:text-highlighted' }"
-      @pointerenter="prefetchSearch"
-      @focus="prefetchSearch"
-    />
+    </Tooltip>
+    <Tooltip text="Search docs" :content="{ side: 'right', sideOffset: 6 }" :delay="150">
+      <DocsSearchButton collapsed class="vh-docs-strip-button h-10 w-full justify-center rounded-none border-b border-default text-dimmed hover:text-highlighted" data-focus-inset />
+    </Tooltip>
     <DocsAsideFooter stacked class="mt-auto" />
   </nav>
 </template>

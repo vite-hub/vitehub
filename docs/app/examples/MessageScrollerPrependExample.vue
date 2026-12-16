@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui";
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -53,17 +54,17 @@ function loadEarlier() {
         </MessageScrollerContent>
       </MessageScrollerViewport>
       <MessageScrollerButton>
-        <UIcon name="i-lucide-arrow-down" />
+        <Icon name="i-lucide-arrow-down" />
       </MessageScrollerButton>
     </MessageScroller>
-    <UButton
+    <Button
       :label="hasEarlier ? 'Load earlier messages' : 'No earlier messages'"
       :disabled="!hasEarlier"
-      icon="i-lucide-history"
-      color="neutral"
       variant="outline"
       class="self-start"
       @click="loadEarlier"
-    />
+    >
+      <template #icon><Icon name="i-lucide-history" /></template>
+    </Button>
   </div>
 </template>

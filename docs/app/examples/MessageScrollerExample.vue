@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -46,7 +47,7 @@ const messages = [
         </MessageScrollerContent>
       </MessageScrollerViewport>
       <MessageScrollerButton>
-        <UIcon name="i-lucide-arrow-down" />
+        <Icon name="i-lucide-arrow-down" />
       </MessageScrollerButton>
     </MessageScroller>
   </div>

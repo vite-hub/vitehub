@@ -23,12 +23,10 @@ import type { Codemod, CodemodContext, CodemodResult, FileEdit, FollowUp } from 
 const layerName = "docus"
 const docsModule = "@vite-hub/docs/nuxt"
 const docsPeers = {
-  "@comark/html": "^0.9.0",
-  "@comark/vue": "^0.9.0",
-  "@nuxt/ui": "^4.11.0",
-  "comark": "^0.9.0",
-  "comark-ui": "^0.12.0",
-  "tailwindcss": "^4.1.0",
+  "@comark/html": "^0.10.0",
+  "@comark/vue": "^0.10.0",
+  "comark": "^0.10.0",
+  "comark-ui": "^0.15.4 || ^0.16.0",
 } satisfies Record<string, string>
 const guide = "https://vitehub.dev/docs/docs-site"
 

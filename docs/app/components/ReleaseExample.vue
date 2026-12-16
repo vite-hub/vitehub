@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useHighlightedCode } from "@vite-hub/ui";
+import { Icon, useHighlightedCode } from "@vite-hub/ui";
 import type { ReleaseRecord } from "#vitehub-releases";
 
 const { example } = defineProps<{ example: NonNullable<ReleaseRecord["example"]> }>();
@@ -15,7 +15,7 @@ const lines = useHighlightedCode(() => example.code, () => example.language);
       <CodeBlock>
         <CodeBlockHeader>
           <CodeBlockTitle>
-            <UIcon :name="example.language === 'ts' ? 'i-lucide-file-code' : 'i-lucide-terminal'" />
+            <Icon :name="example.language === 'ts' ? 'i-lucide-file-code' : 'i-lucide-terminal'" />
             {{ example.language === 'ts' ? 'TypeScript' : 'Terminal' }}
           </CodeBlockTitle>
           <CodeBlockActions>

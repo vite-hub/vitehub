@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@vite-hub/ui";
 import type { DeviceFrameSize } from "@vite-hub/ui";
 
 const size = ref<DeviceFrameSize>({ on: true, id: "iphone", width: 393, height: 852, zoom: null });
@@ -19,10 +20,9 @@ const size = ref<DeviceFrameSize>({ on: true, id: "iphone", width: 393, height: 
         </div>
       </div>
     </DeviceFrame>
-    <UButton
+    <Button
       v-if="!size.on"
       class="m-3 self-start"
-      color="neutral"
       label="Device mode"
       size="xs"
       variant="outline"

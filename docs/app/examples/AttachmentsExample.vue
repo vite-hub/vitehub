@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useAgentAttachments } from "@vite-hub/ui";
+import { Button, Icon, useAgentAttachments } from "@vite-hub/ui";
 import { ref } from "vue";
 
 const input = ref<HTMLInputElement | null>(null);
@@ -31,29 +31,31 @@ async function send() {
   <div class="mx-auto max-w-xl space-y-3">
     <input ref="input" v-bind="attachments.inputProps.value" class="sr-only" tabindex="-1" @change="onChange">
     <div class="flex flex-wrap gap-2">
-      <UButton label="Add files" icon="i-lucide-paperclip" color="neutral" variant="outline" size="sm" @click="input?.click()" />
-      <UButton
+      <Button label="Add files" variant="outline" size="sm" @click="input?.click()">
+        <template #icon><Icon name="i-lucide-paperclip" /></template>
+      </Button>
+      <Button variant="solid"
         label="Send"
-        icon="i-lucide-arrow-up"
-        color="neutral"
         size="sm"
         :disabled="attachments.files.value.length === 0"
         @click="send"
-      />
+      >
+        <template #icon><Icon name="i-lucide-arrow-up" /></template>
+      </Button>
     </div>
     <ul v-if="attachments.files.value.length" class="divide-y divide-default rounded-md border border-default bg-default">
       <li v-for="item in attachments.files.value" :key="item.id" class="flex items-center gap-3 p-2 text-sm">
         <img v-if="item.previewUrl" :src="item.previewUrl" alt="" class="size-8 rounded object-cover">
-        <UIcon v-else name="i-lucide-file-text" class="size-8 text-muted" aria-hidden="true" />
+        <Icon v-else name="i-lucide-file-text" class="size-8 text-muted" aria-hidden="true" />
         <span class="min-w-0 flex-1 truncate">{{ item.file.name }}</span>
-        <UButton
-          icon="i-lucide-x"
+        <Button
           :aria-label="`Remove ${item.file.name}`"
-          color="neutral"
           variant="ghost"
           size="xs"
           @click="attachments.remove(item.id)"
-        />
+        >
+          <template #icon><Icon name="i-lucide-x" /></template>
+        </Button>
       </li>
     </ul>
     <p v-else class="text-sm text-muted">Up to 3 images or text files, 1 MB each. Nothing is uploaded.</p>

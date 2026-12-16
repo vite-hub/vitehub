@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon, Tooltip } from "@vite-hub/ui"
 import { PrimitiveRail, PrimitiveRailGroup, PrimitiveRailItem, resolvePrimitiveIconName } from "#docs/primitive-rail"
 import { NuxtLink } from "#components"
 import { docsPanelOf, docsRailEntries, docsRailTarget, docsStartPage, normalizeDocsPath } from "#docs/navigation"
@@ -18,7 +19,7 @@ defineProps<{
 const { appBase, categories, railExclude, groups: docsGroups, site, start } = useDocsConfig()
 const prefetchSearch = () => prefetchDocsSearch(appBase)
 const { toggle: toggleSidebar, focusMounted } = useDocsSidebarToggle()
-const search = reactive(useContentSearch())
+const searchOpen = useDocsSearchOpen()
 onMounted(focusMounted)
 const currentSection = useDocsSection()
 const icons = useDocsIcons()
@@ -86,13 +87,11 @@ onBeforeUnmount(() => {
     <!-- Like the header brand, it opens the home page. -->
     <template v-if="brand || toggle" #header="{ expanded }">
       <div v-if="brand" class="vh-docs-rail-brand-row">
-        <DocsRailTooltip
+        <Tooltip
           :text="staticBadge?.tooltip || brandLabel"
           :content="{ side: 'right', sideOffset: 6 }"
-          :delay-duration="150"
-          :suspended="(expanded || (labeled && !!site.badge?.to)) && !staticBadge?.tooltip"
-          ignore-non-keyboard-focus
-          :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
+          :delay="150"
+          :disabled="(expanded || (labeled && !!site.badge?.to)) && !staticBadge?.tooltip"
         >
           <PrimitiveRailItem :as="NuxtLink" v-bind="brandLink" :label="brandLabel" class="vh-docs-rail-brand">
             <DocsBrandMark v-if="site.logo" />
@@ -102,23 +101,21 @@ onBeforeUnmount(() => {
               <span v-if="staticBadge" class="vh-docs-rail-brand-badge">{{ staticBadge.label }}</span>
             </template>
           </PrimitiveRailItem>
-        </DocsRailTooltip>
-        <UTooltip
+        </Tooltip>
+        <Tooltip
           v-if="site.badge?.to && (expanded || labeled)"
           :text="site.badge.tooltip ?? undefined"
           :disabled="!site.badge.tooltip"
           :content="{ side: 'right', sideOffset: 6 }"
-          :delay-duration="150"
-          ignore-non-keyboard-focus
-          :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
+          :delay="150"
         >
           <NuxtLink :to="site.badge.to" class="vh-docs-rail-brand-badge vh-docs-rail-brand-badge-link" data-focus-inset>
             {{ site.badge.label }}
           </NuxtLink>
-        </UTooltip>
+        </Tooltip>
       </div>
       <!-- The open and collapsed sidebars put this button in the same place, so the pointer can toggle in place. -->
-      <DocsRailTooltip v-if="toggle" :text="toggle === 'show' ? 'Show navigation' : 'Hide navigation'" :content="{ side: 'right', sideOffset: 6 }" :delay-duration="150" :suspended="expanded" ignore-non-keyboard-focus>
+      <Tooltip v-if="toggle" :text="toggle === 'show' ? 'Show navigation' : 'Hide navigation'" :content="{ side: 'right', sideOffset: 6 }" :delay="150" :disabled="expanded">
         <PrimitiveRailItem
           :id="docsSidebarToggleIds[toggle]"
           as="button"
@@ -126,24 +123,24 @@ onBeforeUnmount(() => {
           :label="toggle === 'show' ? 'Show navigation' : 'Hide navigation'"
           @click="toggleSidebar(toggle === 'show')"
         >
-          <UIcon :name="toggle === 'show' ? 'i-lucide-panel-left-open' : 'i-lucide-panel-left-close'" class="size-4" />
+          <Icon :name="toggle === 'show' ? 'i-lucide-panel-left-open' : 'i-lucide-panel-left-close'" class="size-4" />
         </PrimitiveRailItem>
-      </DocsRailTooltip>
-      <DocsRailTooltip v-if="toggle === 'show'" text="Search docs" :content="{ side: 'right', sideOffset: 6 }" :delay-duration="150" :suspended="expanded">
-        <PrimitiveRailItem as="button" type="button" label="Search docs" @click="search.open = true" @pointerenter="prefetchSearch" @focus="prefetchSearch">
-          <UIcon name="i-lucide-search" class="size-4" />
+      </Tooltip>
+      <Tooltip v-if="toggle === 'show'" text="Search docs" :content="{ side: 'right', sideOffset: 6 }" :delay="150" :disabled="expanded">
+        <PrimitiveRailItem as="button" type="button" label="Search docs" @click="searchOpen = true" @pointerenter="prefetchSearch" @focus="prefetchSearch">
+          <Icon name="i-lucide-search" class="size-4" />
         </PrimitiveRailItem>
-      </DocsRailTooltip>
+      </Tooltip>
     </template>
     <template #default="{ expanded }">
       <PrimitiveRailGroup v-for="(items, index) in groups" :key="index">
-        <DocsRailTooltip
+        <Tooltip
           v-for="{ entry, icon, railIcon } in items"
           :key="entry.sections[0]!.id"
           :text="entry.title"
           :content="{ side: 'right', sideOffset: 6 }"
-          :delay-duration="150"
-          :suspended="expanded || !!labeled"
+          :delay="150"
+          :disabled="expanded || !!labeled"
         >
           <PrimitiveRailItem
             v-if="railIcon"
@@ -155,9 +152,9 @@ onBeforeUnmount(() => {
             :label="entry.title"
           />
           <PrimitiveRailItem v-else :as="NuxtLink" :to="target(entry)" :current="isCurrentEntry(entry)" :aria-current="ariaCurrent(entry)" :label="entry.title">
-            <UIcon :name="icon" class="size-4" />
+            <Icon :name="icon" class="size-4" />
           </PrimitiveRailItem>
-        </DocsRailTooltip>
+        </Tooltip>
       </PrimitiveRailGroup>
     </template>
     <template v-if="toggle === 'show'" #footer>

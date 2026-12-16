@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
 import type { AgentToolInspection } from "@vite-hub/ui";
 import { ref } from "vue";
 
@@ -44,7 +45,7 @@ const calls = { search_meals: 3, log_meal: 1 };
       @select="selected = $event.tool.name"
     >
       <template #icon="{ icon }">
-        <UIcon :name="icon" />
+        <Icon :name="icon" />
       </template>
     </ToolList>
     <p class="font-mono text-xs text-muted">select: {{ selected || "none" }}</p>

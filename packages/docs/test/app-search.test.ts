@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { runInNewContext } from "node:vm"
 
-import { Empty } from "@vite-hub/ui"
+import * as command from "@ui-sdk/vue/command"
+import { Button, Empty, Icon } from "@vite-hub/ui"
 import { flushPromises, mount } from "@vue/test-utils"
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { describe, expect, it, vi } from "vitest"
@@ -14,17 +15,14 @@ import * as navigation from "../src/navigation.ts"
 
 import type { DocsSearchSection } from "../src/types.ts"
 
-interface ShortcutEntry {
-  usingInput?: boolean | string
-  handler: () => void
-}
-
-interface SearchStubProps {
-  shortcut?: string
-  searchStatus?: string
-  navigation: unknown[]
-  search: (query: string, options?: { limit?: number }) => Promise<DocsSearchSection[]>
-}
+const Dialog = vue.defineComponent({
+  props: { open: Boolean },
+  setup: (props, { slots }) => () => props.open && slots.default?.(),
+})
+const NuxtLink = vue.defineComponent({
+  props: { to: String },
+  setup: (props, { slots }) => () => vue.h("a", { href: props.to }, slots.default?.()),
+})
 
 const searchUtilPath = resolve(import.meta.dirname, "../runtime/app/utils/docs-search.ts")
 const appSearchPath = resolve(import.meta.dirname, "../runtime/app/components/AppSearch.vue")
@@ -43,11 +41,7 @@ function createHarness(options: { appBase?: string, dev?: boolean, saveData?: bo
   const open = vue.ref(false)
   const online = vue.ref(true)
   const onNuxtReady = vi.fn()
-  const shortcuts: Record<string, ShortcutEntry> = {}
-  const defineShortcuts = vi.fn((config: Record<string, ShortcutEntry>) => {
-    Object.assign(shortcuts, config)
-    return () => {}
-  })
+  const useDocsShortcut = vi.fn()
   const nav = { connection: options.saveData ? { saveData: true } : { saveData: false } }
 
   const utilCode = transpileModule(searchUtilSource.replaceAll("import.meta.dev", String(dev)), {
@@ -91,68 +85,24 @@ function createHarness(options: { appBase?: string, dev?: boolean, saveData?: bo
       ],
     }),
     useDocsIcons: () => ({ section: () => "i-lucide-database", page: () => "i-lucide-file" }),
-    useContentSearch: () => ({ open }),
+    useDocsSearchOpen: () => open,
+    useDocsShortcut,
     onNuxtReady,
     require: (id: string) => {
       if (id === "vue") return vue
-      if (id === "@vite-hub/ui") return { Empty }
+      if (id === "@vite-hub/ui") return { Button, Empty, Icon }
       if (id === "@vueuse/core") return { useOnline: () => online }
-      if (id === "#imports") return { defineShortcuts }
+      if (id === "@ui-sdk/vue/command") return command
+      if (id === "@ui-sdk/vue/dialog") return { Dialog, DialogContent: "div", DialogTitle: "h2", DialogBackdrop: "div" }
       if (id === "#docs/navigation") return navigation
       if (id === "../utils/docs-search") return utilExports
       throw new Error(`Unexpected AppSearch import: ${id}`)
     },
   })
 
-  let capturedProps: SearchStubProps | undefined
-  const LazyUContentSearch = vue.defineComponent({
-    name: "LazyUContentSearch",
-    props: {
-      searchTerm: { type: String, default: "" },
-      input: { type: Object, default: () => ({}) },
-      shortcut: { type: String, default: undefined },
-      links: { type: Array, default: () => [] },
-      navigation: { type: Array, default: () => [] },
-      search: { type: Function as vue.PropType<SearchStubProps["search"]>, required: true },
-      searchStatus: { type: String, default: "idle" },
-      searchDelay: { type: Number, default: 0 },
-      fuse: { type: Object, default: () => ({}) },
-    },
-    emits: ["update:searchTerm"],
-    setup(props, { emit, slots }) {
-      capturedProps = props
-      const results = vue.shallowRef<DocsSearchSection[]>([])
-      vue.watch([() => props.searchTerm, () => props.searchStatus === "ready"], async ([term]) => {
-        results.value = term ? await props.search(term) : []
-      })
-      return () => vue.h("div", { "data-test": "content-search", "data-status": props.searchStatus, "data-shortcut": props.shortcut }, [
-        vue.h("input", {
-          ...props.input,
-          value: props.searchTerm,
-          onInput: (event: Event) => emit("update:searchTerm", (event.target as HTMLInputElement).value),
-        }),
-        slots.close?.(),
-        results.value.length ? results.value.map(result => {
-          const item = { label: result.title, prefix: result.titles.join(" > ") + " >", description: result.content }
-          return vue.h("a", { href: result.id }, [
-            slots["item-label"]?.({ item }),
-            vue.h("span", slots["item-description"]?.({ item })),
-          ])
-        }) : slots.empty?.({ searchTerm: props.searchTerm }),
-        slots.footer?.(),
-      ])
-    },
-  })
-
   const wrapper = mount(componentExports.default!, {
     attachTo: document.body,
-    global: {
-      components: {
-        LazyUContentSearch,
-        UButton: vue.defineComponent({ setup: (_, { slots }) => () => vue.h("button", slots.default?.()) }),
-      },
-      stubs: { UIcon: true, UKbd: true },
-    },
+    global: { components: { NuxtLink } },
   })
 
   return {
@@ -161,46 +111,40 @@ function createHarness(options: { appBase?: string, dev?: boolean, saveData?: bo
     online,
     fetchMock,
     onNuxtReady,
-    defineShortcuts,
-    shortcuts,
+    useDocsShortcut,
     prefetchDocsSearch: utilExports.prefetchDocsSearch!,
-    getCapturedProps: () => capturedProps,
   }
 }
 
 describe("AppSearch lazy loading and shortcut", () => {
-  it("does not fetch the search index or mount LazyUContentSearch on cold page load", async () => {
+  it("does not fetch the search index or mount the dialog on cold page load", async () => {
     const harness = createHarness()
     try {
       await flushPromises()
       expect(harness.onNuxtReady).not.toHaveBeenCalled()
       expect(harness.fetchMock).not.toHaveBeenCalled()
-      expect(harness.wrapper.find('[data-test="content-search"]').exists()).toBe(false)
+      expect(harness.wrapper.find("input").exists()).toBe(false)
     }
     finally {
       harness.wrapper.unmount()
     }
   })
 
-  it("registers meta_k before mounting, disables duplicate modal shortcut, and loads search on first trigger", async () => {
+  it("registers the shortcut once and loads search on first trigger", async () => {
     const harness = createHarness()
     try {
-      expect(harness.defineShortcuts).toHaveBeenCalledOnce()
-      expect(harness.shortcuts.meta_k?.usingInput).toBe(true)
+      expect(harness.useDocsShortcut).toHaveBeenCalledOnce()
+      expect(harness.useDocsShortcut).toHaveBeenCalledWith("k", expect.any(Function))
 
-      harness.shortcuts.meta_k!.handler()
+      harness.useDocsShortcut.mock.calls[0]![1]()
       await flushPromises()
 
       expect(harness.open.value).toBe(true)
       expect(harness.fetchMock).toHaveBeenCalledExactlyOnceWith("/api/_docs/search.json")
-      const modal = harness.wrapper.find('[data-test="content-search"]')
-      expect(modal.exists()).toBe(true)
-      expect(modal.attributes("data-shortcut")).toBe("")
-      expect(modal.attributes("data-status")).toBe("ready")
-      const results = await harness.getCapturedProps()!.search("kv", { limit: 10 })
-      expect(results[0]?.id).toBe("/docs/kv")
+      await harness.wrapper.get("input").setValue("kv")
+      expect(harness.wrapper.get("a").attributes("href")).toBe("/docs/kv")
 
-      harness.shortcuts.meta_k!.handler()
+      harness.useDocsShortcut.mock.calls[0]![1]()
       await flushPromises()
       expect(harness.open.value).toBe(false)
       expect(harness.fetchMock).toHaveBeenCalledOnce()
@@ -216,9 +160,9 @@ describe("AppSearch lazy loading and shortcut", () => {
       harness.open.value = true
       await flushPromises()
 
-      expect(harness.wrapper.find('[data-test="content-search"]').exists()).toBe(true)
+      expect(harness.wrapper.find("input").exists()).toBe(true)
       expect(harness.fetchMock).toHaveBeenCalledExactlyOnceWith("/portal/api/_docs/search.json")
-      expect(harness.getCapturedProps()?.searchStatus).toBe("ready")
+      expect(harness.wrapper.find('[role="status"]').exists()).toBe(false)
     }
     finally {
       harness.wrapper.unmount()
@@ -254,14 +198,14 @@ describe("AppSearch lazy loading and shortcut", () => {
       harness.prefetchDocsSearch("/")
       harness.prefetchDocsSearch("/")
       expect(harness.fetchMock).toHaveBeenCalledExactlyOnceWith("/api/_docs/search.json")
-      expect(harness.wrapper.find('[data-test="content-search"]').exists()).toBe(false)
+      expect(harness.wrapper.find("input").exists()).toBe(false)
 
       harness.open.value = true
       await flushPromises()
 
       expect(harness.fetchMock).toHaveBeenCalledOnce()
-      expect(harness.wrapper.find('[data-test="content-search"]').exists()).toBe(true)
-      expect(harness.getCapturedProps()?.searchStatus).toBe("ready")
+      expect(harness.wrapper.find("input").exists()).toBe(true)
+      expect(harness.wrapper.find('[role="status"]').exists()).toBe(false)
     }
     finally {
       harness.wrapper.unmount()
@@ -279,7 +223,7 @@ describe("AppSearch lazy loading and shortcut", () => {
         harness.open.value = true
         await flushPromises()
         expect(harness.fetchMock).toHaveBeenCalledExactlyOnceWith("/api/_docs/search.json")
-        expect(harness.getCapturedProps()?.searchStatus).toBe("ready")
+        expect(harness.wrapper.find('[role="status"]').exists()).toBe(false)
       }
       finally {
         harness.wrapper.unmount()
@@ -304,7 +248,7 @@ describe("AppSearch lazy loading and shortcut", () => {
       harness.open.value = true
       await flushPromises()
       expect(harness.fetchMock).toHaveBeenCalledTimes(2)
-      expect(harness.getCapturedProps()?.searchStatus).toBe("ready")
+      expect(harness.wrapper.find('[role="status"]').exists()).toBe(false)
     }
     finally {
       harness.wrapper.unmount()
@@ -313,7 +257,7 @@ describe("AppSearch lazy loading and shortcut", () => {
 
   it("shows the latest query's match in an unopened panel when the index arrives", async () => {
     const index = Promise.withResolvers<DocsSearchSection[]>()
-    const { wrapper, open, fetchMock, getCapturedProps } = createHarness({ fetchImpl: () => index.promise })
+    const { wrapper, open, fetchMock } = createHarness({ fetchImpl: () => index.promise })
     try {
       open.value = true
       await vue.nextTick()
@@ -326,7 +270,7 @@ describe("AppSearch lazy loading and shortcut", () => {
       index.resolve([...sampleSections, { id: path, title: "KV_INVALID_CURSOR", titles: ["KV"], level: 2, content: "", panel: true }])
       await flushPromises()
       expect(wrapper.get("a").attributes("href")).toBe(path)
-      expect(getCapturedProps()?.navigation).toContainEqual(expect.objectContaining({ path, title: "KV" }))
+      expect(wrapper.get("a").text()).toContain("KV_INVALID_CURSORKV")
       expect(fetchMock).toHaveBeenCalledOnce()
     }
     finally {
@@ -342,7 +286,8 @@ describe("AppSearch lazy loading and shortcut", () => {
       const input = wrapper.get('input[aria-label="Search docs"]')
       await input.setValue("queue")
       await flushPromises()
-      expect(wrapper.get("a").findAll("span").map(span => span.text())).toEqual(["Queue", "Docs"])
+      expect(wrapper.get(".vh-search-title").text()).toBe("Queue")
+      expect(wrapper.get("a").text()).toContain("Docs")
       const query = "missing".repeat(50)
       await input.setValue(query)
       await flushPromises()
@@ -367,7 +312,7 @@ describe("AppSearch lazy loading and shortcut", () => {
       await flushPromises()
       expect(wrapper.get('[role="alert"]').text()).toContain("Showing page matches only")
       expect(wrapper.get("a").attributes("href")).toBe("/docs/kv")
-      const retry = wrapper.get<HTMLButtonElement>('[data-slot="empty-content"] button')
+      const retry = wrapper.get<HTMLButtonElement>('[role="alert"] button')
       expect(retry.text()).toBe("Retry search")
       retry.element.focus()
       await retry.trigger("click")

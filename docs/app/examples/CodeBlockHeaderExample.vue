@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
 const command = "pnpm add ai @ai-sdk/vue zod";
 
 const output = `$ ${command}
@@ -11,7 +12,7 @@ Done in 2.8s using pnpm v10.18.0`;
   <div class="flex w-full max-w-md flex-col gap-4">
     <CodeBlock>
       <CodeBlockHeader>
-        <CodeBlockTitle><UIcon name="i-lucide-terminal" />Terminal</CodeBlockTitle>
+        <CodeBlockTitle><Icon name="i-lucide-terminal" />Terminal</CodeBlockTitle>
         <CodeBlockActions>
           <CodeBlockCopyButton :value="command" />
         </CodeBlockActions>

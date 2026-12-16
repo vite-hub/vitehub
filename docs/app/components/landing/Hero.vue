@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui";
 import { homeHero } from "./content";
 </script>
 
@@ -15,8 +16,10 @@ import { homeHero } from "./content";
         </p>
         <LandingInstallCommand class="mt-1" />
         <div class="flex flex-wrap items-center gap-4 lg:mt-auto">
-          <UButton :to="homeHero.start.to" :label="homeHero.start.label" trailing-icon="i-lucide-arrow-right" />
-          <UButton :to="homeHero.docs.to" :label="homeHero.docs.label" color="neutral" variant="outline" />
+          <Button variant="solid" :to="homeHero.start.to" :label="homeHero.start.label">
+            <template #trailing><Icon name="i-lucide-arrow-right" /></template>
+          </Button>
+          <Button :to="homeHero.docs.to" :label="homeHero.docs.label" variant="outline" />
           <NuxtLink
             :to="homeHero.nuxthub.to"
             class="text-highlighted underline decoration-(--ui-border-accented) underline-offset-[3px] transition-colors hover:decoration-current"

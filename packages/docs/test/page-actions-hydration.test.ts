@@ -5,15 +5,15 @@ import { createRequire } from "node:module"
 import { dirname, resolve } from "node:path"
 import { runInNewContext } from "node:vm"
 
-import type { DropdownMenuItem } from "@nuxt/ui"
-import { CopyButton, useCopy } from "@vite-hub/ui"
+import * as menu from "@ui-sdk/vue/menu"
+import { Button, CopyButton, Icon, useCopy } from "@vite-hub/ui"
+import * as vueuse from "@vueuse/core"
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { afterEach, expect, it, vi } from "vitest"
 import * as vue from "vue"
 import { compileScript, parse } from "vue/compiler-sfc"
 import { renderToString } from "vue/server-renderer"
 
-import { resolveDocsTheme } from "../runtime/app/utils/docs-theme.ts"
 import * as navigation from "../src/navigation.ts"
 import type { DocsPublicConfig } from "../src/nuxt.ts"
 
@@ -48,12 +48,13 @@ const fetchMarkdown = vi.fn()
 const addToast = vi.fn()
 const Header = evaluate(source, {
   vue,
-  "@vite-hub/ui": { CopyButton, useCopy },
+  "@vite-hub/ui": { Button, CopyButton },
   "#docs/navigation": navigation,
 }, {
   $fetch: fetchMarkdown,
   useRoute: () => ({ path: "/docs/page" }),
-  useToast: () => ({ add: addToast }),
+  useDocsToaster: () => ({ error: addToast }),
+  window,
   useDocsManifest: () => ({ sections: [{ pages: [{ path: "/docs/page" }] }] }),
   useDocsConfig,
 }).default as vue.Component
@@ -67,51 +68,27 @@ const { createLazyIdleComponent } = evaluate(lazyRuntime.replaceAll("import.meta
 }) as { createLazyIdleComponent: (id: string, loader: () => Promise<vue.Component>) => vue.Component }
 
 const menuMounted = vi.fn()
-const { DropdownMenu } = createRequire(import.meta.resolve("@nuxt/ui"))("reka-ui/namespaced") as {
-  DropdownMenu: Record<"Root" | "Trigger" | "Content" | "Item" | "Sub" | "SubTrigger" | "SubContent", vue.Component>
-}
-
-function renderItem(item: DropdownMenuItem): vue.VNode {
-  if (item.children) {
-    return vue.h(DropdownMenu.Sub, () => [
-      vue.h(DropdownMenu.SubTrigger, { as: "button" }, () => item.label),
-      vue.h(DropdownMenu.SubContent, item.content, () => item.children?.flat().map(renderItem)),
-    ])
-  }
-  return vue.h(DropdownMenu.Item, {
-    as: item.to ? "a" : "button", href: item.to, target: item.target, onSelect: item.onSelect,
-  }, () => item.label)
-}
-
-const Menu = vue.defineComponent({
-  inheritAttrs: false,
-  props: { open: Boolean, items: { type: Array as vue.PropType<DropdownMenuItem[][]>, required: true } },
-  emits: ["update:open"],
-  setup(props, { slots, emit }) {
-    vue.onMounted(menuMounted)
-    return () => vue.h(DropdownMenu.Root, {
-      open: props.open,
-      "onUpdate:open": (open: boolean) => emit("update:open", open),
-    }, () => [
-      vue.h(DropdownMenu.Trigger, { asChild: true }, slots.default),
-      vue.h(DropdownMenu.Content, () => props.items.flat().map(renderItem)),
-    ])
-  },
-})
+const menuPath = resolve(import.meta.dirname, "../runtime/app/components/DocsPageMenu.vue")
+const menuScript = compileScript(parse(readFileSync(menuPath, "utf8"), { filename: menuPath }).descriptor, { id: "page-menu", inlineTemplate: true })
+const Menu = evaluate(menuScript.content, {
+  vue,
+  "@ui-sdk/vue/menu": menu,
+  "@vite-hub/ui": { Icon, useCopy },
+  "@vueuse/core": vueuse,
+  "#docs/navigation": navigation,
+}, {
+  useDocsConfig,
+  useDocsToaster: () => ({ error: addToast, success: addToast }),
+}).default as vue.Component
 
 function app(loader: () => Promise<vue.Component>) {
-  const app = vue.createSSRApp(Header)
-    .component("UFieldGroup", vue.defineComponent({ setup: (_, { attrs, slots }) => () => vue.h("div", attrs, slots.default?.()) }))
-    .component("UButton", vue.defineComponent({ setup: (_, { attrs, slots }) => () => vue.h("button", attrs, slots.default?.()) }))
-    .component("LazyUDropdownMenu", createLazyIdleComponent("test-menu", loader))
-  app.config.globalProperties.withDocsTheme = evaluate(
-    readFileSync(resolve(import.meta.dirname, "../runtime/app/composables/docs-theme.ts"), "utf8"),
-    {
-      "#docs/theme": { __esModule: true, default: { ui: {}, props: {} } },
-      "../utils/docs-theme": { resolveDocsTheme },
-    },
-  ).withDocsTheme
-  return app
+  return vue.createSSRApp(Header)
+    .component("NuxtLink", vue.defineComponent({
+      props: { to: String },
+      setup: (props, { slots }) => () => vue.h("a", { href: props.to }, slots.default?.()),
+    }))
+    .component("LazyDocsPageMenu", createLazyIdleComponent("test-menu", loader))
+    .mixin({ mounted() { if (this.$options.__name === "DocsPageMenu") menuMounted() } })
 }
 
 const cleanups: Array<() => void> = []
@@ -135,7 +112,7 @@ async function mount(mcp: DocsPublicConfig["mcp"] = false) {
   client.mount(container)
   cleanups.push(() => { client.unmount(); container.remove() })
   await vi.waitFor(() => expect(idleCallbacks).toHaveLength(1))
-  const items = () => [...container.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  const items = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
   return { container, chunk, load, items, trigger: container.querySelector<HTMLButtonElement>('[aria-label="More page actions"]')! }
 }
 
@@ -146,11 +123,11 @@ it.each(["click", "touch", "Enter", " ", "ArrowDown"])("preserves the first %s b
     ? new PointerEvent("click", { pointerType: activation === "touch" ? "touch" : "mouse", bubbles: true, cancelable: true })
     : new KeyboardEvent("keydown", { key: activation, bubbles: true, cancelable: true }))
   await vi.waitFor(() => expect(load).toHaveBeenCalledOnce())
-  expect(container.querySelector('[role="menu"]')).toBeNull()
+  expect(document.querySelector('[role="menu"]')).toBeNull()
   chunk.resolve(Menu)
-  await vi.waitFor(() => expect(container.querySelector('[role="menu"]')).not.toBeNull())
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
   container.querySelector<HTMLButtonElement>('[aria-label="More page actions"]')!.click()
-  await vi.waitFor(() => expect(container.querySelector('[role="menu"]')).toBeNull())
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull())
 })
 
 it("opens MCP setup with the keyboard and returns focus to the parent item", async () => {
@@ -163,14 +140,14 @@ it("opens MCP setup with the keyboard and returns focus to the parent item", asy
     "View as Markdown", "Copy Markdown URL", "Open in ChatGPT", "Open in Claude", "Set up MCP",
   ]))
   const links = (menu: Element) => [...menu.querySelectorAll("a")].map(link => link.getAttribute("href"))
-  expect(links(container)).toEqual([page.markdownPath, page.chatGptUrl, page.claudeUrl])
+  expect(links(document.body)).toEqual([page.markdownPath, page.chatGptUrl, page.claudeUrl])
   const setup = items().at(-1)!
   press("End")
   await vi.waitFor(() => expect(document.activeElement).toBe(setup))
   press("ArrowRight")
-  await vi.waitFor(() => expect(container.querySelectorAll('[role="menu"]')[1]?.contains(document.activeElement)).toBe(true))
+  await vi.waitFor(() => expect(document.querySelectorAll('[role="menu"]')[1]?.contains(document.activeElement)).toBe(true))
   const install = navigation.docsMcpInstallLinks(server)
-  expect(links(container.querySelectorAll('[role="menu"]')[1]!)).toEqual([install.cursor, install.vscode, server.guide])
+  expect(links(document.querySelectorAll('[role="menu"]')[1]!)).toEqual([install.cursor, install.vscode, server.guide])
   press("Home")
   await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Copy MCP server URL"))
   press("ArrowLeft")
@@ -190,29 +167,29 @@ it("opens MCP setup on tap and omits the guide when none is configured", async (
     "Copy MCP server URL", "Add to Cursor", "Add to VS Code",
   ]))
   tap(items()[5]!)
-  await vi.waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ title: "MCP server URL copied" })))
+  await vi.waitFor(() => expect(addToast).toHaveBeenCalledWith("MCP server URL copied"))
   expect(await navigator.clipboard.readText()).toBe(server.url)
 })
 
 it("preserves a click while the idle-started chunk is still loading", async () => {
-  const { container, chunk, load, trigger } = await mount()
+  const { chunk, load, trigger } = await mount()
   idleCallbacks[0]!()
   await vi.waitFor(() => expect(load).toHaveBeenCalledOnce())
   trigger.click()
   await vue.nextTick()
   chunk.resolve(Menu)
-  await vi.waitFor(() => expect(container.querySelector('[role="menu"]')).not.toBeNull())
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
 })
 
 it("leaves a fully hydrated menu closed until its trigger is activated", async () => {
-  const { container, chunk, load, trigger } = await mount()
+  const { chunk, load, trigger } = await mount()
   idleCallbacks[0]!()
   await vi.waitFor(() => expect(load).toHaveBeenCalledOnce())
   chunk.resolve(Menu)
   await vi.waitFor(() => expect(menuMounted).toHaveBeenCalledOnce())
-  expect(container.querySelector('[role="menu"]')).toBeNull()
+  expect(document.querySelector('[role="menu"]')).toBeNull()
   trigger.click()
-  await vi.waitFor(() => expect(container.querySelector('[role="menu"]')).not.toBeNull())
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
 })
 
 it("copies the local page without loading the menu", async () => {
@@ -231,8 +208,8 @@ it("offers the local Markdown when the clipboard blocks Copy page", async () => 
   fetchMarkdown.mockResolvedValueOnce("# Page")
   vi.spyOn(navigator.clipboard, "write").mockRejectedValue(new Error("Blocked"))
   container.querySelector<HTMLButtonElement>('[aria-label="Copy page as Markdown"]')!.click()
-  await vi.waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.objectContaining({
-    actions: [expect.objectContaining({ label: "View as Markdown", to: page.markdownPath, external: true })],
+  await vi.waitFor(() => expect(addToast).toHaveBeenCalledWith("Could not copy the page", expect.objectContaining({
+    action: expect.objectContaining({ label: "View as Markdown", onAction: expect.any(Function) }),
   })))
 })
 
@@ -243,6 +220,6 @@ it("keeps the canonical URL available for manual copy when the clipboard is bloc
   chunk.resolve(Menu)
   await vi.waitFor(() => expect(items()).toHaveLength(4))
   items().find(item => item.textContent === "Copy Markdown URL")!.click()
-  await vi.waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ description: page.markdownUrl, duration: 0 })))
+  await vi.waitFor(() => expect(addToast).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ description: page.markdownUrl, duration: Infinity })))
   expect(write).toHaveBeenCalledWith(page.markdownUrl)
 })

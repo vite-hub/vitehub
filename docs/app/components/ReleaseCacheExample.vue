@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button } from "@vite-hub/ui";
 import { notModified } from "vite-hub/compress";
 
 const etag = '"v1"';
@@ -15,8 +16,7 @@ const response = computed(() => {
   <div class="mx-auto max-w-md rounded-xl border border-default bg-default p-4 shadow-sm sm:p-5">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <code class="text-sm text-highlighted">GET /products</code>
-      <UButton
-        color="neutral"
+      <Button
         variant="outline"
         :label="cached ? 'Reset example' : 'Request again'"
         @click="cached = !cached"

@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import { Icon, Tooltip } from "@vite-hub/ui"
 import { docsSidebarGroup } from "#docs/navigation"
 
-import { prefetchDocsSearch } from "../utils/docs-search"
 
 const props = defineProps<{
   brand?: boolean
@@ -10,8 +10,7 @@ const props = defineProps<{
   collapsible?: boolean
 }>()
 
-const { appBase, groups, site } = useDocsConfig()
-const prefetchSearch = () => prefetchDocsSearch(appBase)
+const { groups, site } = useDocsConfig()
 const brandLink = useDocsBrandLink()
 const manifest = useDocsManifest()
 const section = useDocsSection()
@@ -29,52 +28,36 @@ onMounted(focusMounted)
       <DocsBrandMark />
       <span>{{ site.name }}</span>
     </NuxtLink>
-    <UTooltip
+    <Tooltip
       :text="site.badge.tooltip ?? undefined"
       :disabled="!site.badge.tooltip"
       :content="{ side: 'right', sideOffset: 8 }"
-      ignore-non-keyboard-focus
-      :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
     >
       <NuxtLink :to="site.badge.to" class="vh-docs-panel-brand-badge vh-docs-panel-brand-badge-link" data-focus-inset>
         {{ site.badge.label }}
       </NuxtLink>
-    </UTooltip>
+    </Tooltip>
   </div>
-  <UTooltip
+  <Tooltip
     v-else-if="brand"
     :text="site.badge?.tooltip ?? undefined"
     :disabled="!site.badge?.tooltip"
     :content="{ side: 'right', sideOffset: 8 }"
-    ignore-non-keyboard-focus
-    :ui="{ content: 'h-auto max-w-64 whitespace-normal px-3 py-2 text-left leading-5' }"
   >
     <NuxtLink v-bind="brandLink" class="vh-docs-panel-brand" data-focus-inset :aria-label="site.badge ? `${site.name} ${site.badge.label}` : site.name">
       <DocsBrandMark />
       <span>{{ site.name }}</span>
       <span v-if="site.badge" class="vh-docs-panel-brand-badge">{{ site.badge.label }}</span>
     </NuxtLink>
-  </UTooltip>
+  </Tooltip>
   <!-- The collapse button sits where the collapsed strip has its open button, so the pointer can toggle in place. -->
   <div v-if="search" class="vh-docs-panel-search-row">
-    <UTooltip v-if="collapsible" text="Hide navigation" :content="{ side: 'right', sideOffset: 6 }" :delay-duration="150" ignore-non-keyboard-focus>
+    <Tooltip v-if="collapsible" text="Hide navigation" :content="{ side: 'right', sideOffset: 6 }" :delay="150">
       <button :id="docsSidebarToggleIds.hide" type="button" class="vh-docs-panel-collapse" data-focus-inset aria-label="Hide navigation" @click="toggle(false)">
-        <UIcon name="i-lucide-panel-left-close" class="size-4" />
+        <Icon name="i-lucide-panel-left-close" class="size-4" />
       </button>
-    </UTooltip>
-    <UContentSearchButton
-      :collapsed="false"
-      label="Search docs"
-      :kbds="['meta', 'K']"
-      class="vh-docs-panel-search"
-      :ui="{
-        base: 'h-10 w-full rounded-none border-0 bg-transparent px-4 text-muted hover:bg-elevated/50 hover:text-highlighted',
-        // Touch screens have no keyboard shortcut to show.
-        trailing: 'ms-auto flex items-center gap-0.5 pointer-coarse:hidden',
-      }"
-      @pointerenter="prefetchSearch"
-      @focus="prefetchSearch"
-    />
+    </Tooltip>
+    <DocsSearchButton class="vh-docs-panel-search h-10 w-full justify-start rounded-none px-4 text-muted hover:text-highlighted" />
   </div>
   <p v-if="heading" class="vh-docs-panel-title">{{ heading }}</p>
 </template>

@@ -42,7 +42,7 @@ export function docsThemeCss(file: string): string {
       if (node.type === "decl") node.value = node.value.replace(/var\((--[\w-]+)\)/g, (match, name: string) => values.get(name) ?? match)
     })
     if (kitTokens.length) {
-      const selector = rule.selectors.map(root => `${root} :where(.vh-docs-workspace, .vh-example-live).ui-sdk`).join(", ")
+      const selector = rule.selectors.map(root => `${root} :where(.vh-docs-root, .vh-docs-workspace, .vh-example-live).ui-sdk`).join(", ")
       rule.before(postcss.rule({ selector, nodes: kitTokens }))
     }
   })

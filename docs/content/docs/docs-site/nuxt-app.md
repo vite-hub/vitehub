@@ -1,6 +1,6 @@
 ---
 title: Add docs to a Nuxt app
-description: Add a /docs section to the Nuxt app that you have. The app keeps its pages, its app.vue, its layouts, and its Nuxt UI theme.
+description: Add a /docs section to the Nuxt app that you have. The app keeps its pages, its app.vue, its layouts, and its theme.
 layout: tutorial
 codePanel: true
 navigation.title: Add to a Nuxt app
@@ -10,7 +10,7 @@ icon: i-lucide-square-plus
 
 Add docs to Acme, a Nuxt app that has a home page and a pricing page. At the end, `/docs` is a docs site with navigation, search, and Markdown copies for coding agents. `/` and `/pricing` are the same as before.
 
-You need a Nuxt 4.7 app with the `nitro` package and ViteHub 0.5.1 or newer, or a Nuxt 5 app, with Nuxt UI 4.11 or newer and Tailwind CSS. See [Install the module](/docs/frameworks/nuxt#install-the-module). For a site that is only docs, start with [Build your first docs site](/docs/docs-site/get-started).
+You need a Nuxt 4.7 app with the `nitro` package and ViteHub 0.5.1 or newer, or a Nuxt 5 app. See [Install the module](/docs/frameworks/nuxt#install-the-module). For a site that is only docs, start with [Build your first docs site](/docs/docs-site/get-started).
 
 ::tutorial-step{title="Install the module"}
 ## Install the module
@@ -19,12 +19,11 @@ You need a Nuxt 4.7 app with the `nitro` package and ViteHub 0.5.1 or newer, or 
 pnpm add vite-hub @vite-hub/docs
 ```
 
-Add it after Nuxt UI, and give the docs a name:
+Register the module and give the docs a name.
 
 ```ts [nuxt.config.ts]
 export default defineNuxtConfig({
-  modules: ['@nuxt/ui', 'vite-hub/docs/nuxt'],
-  css: ['~/assets/main.css'],
+  modules: ['vite-hub/docs/nuxt'],
   docs: {
     site: { name: 'Acme', url: 'https://acme.dev' },
   },
@@ -38,19 +37,17 @@ export default defineNuxtConfig({
 ::tutorial-step{title="Check app.vue"}
 ## Check `app.vue`
 
-The app keeps its own `app.vue`. The docs pages render through Nuxt layouts and use Nuxt UI overlays, so `app.vue` wraps `<NuxtPage />` in `<UApp>` and `<NuxtLayout>`:
+The app keeps its own `app.vue`. Wrap `<NuxtPage />` in `<NuxtLayout>` to render the docs navigation.
 
 ```vue [app/app.vue]
 <template>
-  <UApp>
-    <NuxtLayout>
-      <NuxtPage />
-    </NuxtLayout>
-  </UApp>
+  <NuxtLayout>
+    <NuxtPage />
+  </NuxtLayout>
 </template>
 ```
 
-When one of the two is missing, the development server prints a warning that names it.
+The development server warns when the layout is missing. Keep any providers your own pages use.
 
 ::
 
@@ -127,7 +124,7 @@ The module adds the docs and leaves the rest of the app as it is:
 | --- | --- | --- |
 | Routes | A catch-all page at `/docs/**`. | Unchanged. A static page, such as `pages/docs/faq.vue`, wins over the docs page. `pages/[...slug].vue` keeps every path outside `/docs`. |
 | `app.vue`, layouts, error page | The `docs` and `docs-article` layouts draw the docs header, sidebar, and search. | Unchanged. A missing docs page shows the app's error page. |
-| Design | The docs design. Its CSS applies below the `vh-docs` class, which the docs layouts set on `<html>`. Nuxt UI's `<UTheme>` gives the docs components their classes. | Unchanged. `app.config.ts` stays as written. The docs pages use the app's Nuxt UI colors. |
+| Design | The docs design. Its CSS applies below the `vh-docs` class, which the docs layouts set on `<html>`. | Unchanged. `app.config.ts` stays as written. |
 | Head | Title template, canonical link, and share tags. | Unchanged. |
 | Prerender | Every docs page. | Not crawled. |
 
@@ -137,7 +134,7 @@ To serve the docs at another prefix, rename the folder and set `base`: `content/
 
 ## Use without ViteHub
 
-Install any missing peer dependencies before configuring the module: `@nuxt/ui`, `tailwindcss`, `comark`, `@comark/vue`, `@comark/html`, and `comark-ui`. On Nuxt 4.7, install `nitro` too.
+Before configuring the module, install any missing peers from `comark`, `@comark/vue`, `@comark/html`, and `comark-ui`. On Nuxt 4.7, install `nitro` too.
 
 The module also works in a Nuxt app without `vite-hub`. Install `@vite-hub/docs` and add `@vite-hub/docs/nuxt` to `modules`:
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui";
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -30,11 +31,10 @@ const turns = [
   <div class="flex w-full max-w-md flex-col gap-4">
     <MessageScroller v-slot="{ scrollToMessage }" class="h-80 rounded-md border border-default">
       <nav aria-label="Turns" class="flex gap-1 border-b border-default p-2">
-        <UButton
+        <Button
           v-for="turn in turns"
           :key="turn.id"
           :label="turn.label"
-          color="neutral"
           variant="ghost"
           size="xs"
           @click="scrollToMessage(turn.id, { block: 'nearest' })"
@@ -54,7 +54,7 @@ const turns = [
         </MessageScrollerContent>
       </MessageScrollerViewport>
       <MessageScrollerButton>
-        <UIcon name="i-lucide-arrow-down" />
+        <Icon name="i-lucide-arrow-down" />
       </MessageScrollerButton>
     </MessageScroller>
   </div>

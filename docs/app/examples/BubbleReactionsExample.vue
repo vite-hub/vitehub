@@ -1,5 +1,6 @@
 <script setup lang="ts">
-const toast = useToast();
+import { Button } from "@vite-hub/ui";
+const toast = useDocsToaster();
 </script>
 
 <template>
@@ -29,9 +30,9 @@ const toast = useToast();
     <Bubble variant="destructive">
       <BubbleContent>Can I run rm -rf node_modules?</BubbleContent>
       <BubbleReactions>
-        <UButton color="neutral" variant="ghost" size="xs" @click="toast.add({ title: 'Running rm -rf node_modules' })">
+        <Button variant="ghost" size="xs" @click="toast('Running rm -rf node_modules')">
           Yes, run it
-        </UButton>
+        </Button>
       </BubbleReactions>
     </Bubble>
   </div>

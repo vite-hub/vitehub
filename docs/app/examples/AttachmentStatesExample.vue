@@ -1,8 +1,12 @@
+<script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
+</script>
+
 <template>
   <div class="flex w-full max-w-sm flex-col gap-2">
     <Attachment status="idle" class="w-full">
       <AttachmentMedia>
-        <UIcon name="i-lucide-clock" />
+        <Icon name="i-lucide-clock" />
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle>selected-file.pdf</AttachmentTitle>
@@ -14,7 +18,7 @@
     </Attachment>
     <Attachment status="uploading" class="w-full">
       <AttachmentMedia>
-        <UIcon name="i-lucide-circle-dashed" />
+        <Icon name="i-lucide-circle-dashed" />
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle>design-system.zip</AttachmentTitle>
@@ -26,7 +30,7 @@
     </Attachment>
     <Attachment status="processing" class="w-full">
       <AttachmentMedia>
-        <UIcon name="i-lucide-file-text" />
+        <Icon name="i-lucide-file-text" />
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle>market-research.pdf</AttachmentTitle>
@@ -38,20 +42,20 @@
     </Attachment>
     <Attachment status="error" class="w-full">
       <AttachmentMedia>
-        <UIcon name="i-lucide-file-x" />
+        <Icon name="i-lucide-file-x" />
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle>financial-model.xlsx</AttachmentTitle>
         <AttachmentDescription>Upload failed. Try again.</AttachmentDescription>
       </AttachmentContent>
       <AttachmentActions>
-        <AttachmentAction label="Retry the upload of financial-model.xlsx"><UIcon name="i-lucide-rotate-cw" /></AttachmentAction>
+        <AttachmentAction label="Retry the upload of financial-model.xlsx"><Icon name="i-lucide-rotate-cw" /></AttachmentAction>
         <AttachmentAction label="Remove financial-model.xlsx" />
       </AttachmentActions>
     </Attachment>
     <Attachment status="done" class="w-full">
       <AttachmentMedia>
-        <UIcon name="i-lucide-check" />
+        <Icon name="i-lucide-check" />
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle>uploaded-report.pdf</AttachmentTitle>

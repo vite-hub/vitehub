@@ -296,7 +296,7 @@ function tocOf(document: { meta: object }): DocsTocLink[] {
 
 const searchIgnore = ["agent-only", "example-preview", "typeset-styles"]
 
-/** Split a page into one search entry per h2 and h3, like Nuxt UI's content search expects. */
+/** Split a page into one search entry per h2 and h3. */
 export function docsSearchSections(path: string, title: string, nodes: ComarkNode[]): DocsSearchSection[] {
   return contentSearchSections({ path, title, nodes }, { ignore: searchIgnore })
 }

@@ -3,7 +3,6 @@ import { resolve, sep } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestHarness } from "wrangler";
 
-import { docsUi } from "../../packages/docs/src/theme";
 import { cmsAvailability } from "../app/components/landing/cms-availability";
 import { supportMatrixGroups } from "../app/data/support-matrix";
 
@@ -227,7 +226,7 @@ describe("Cloudflare docs artifact", () => {
     const response = await server.fetch("/docs/getting-started", { headers: { accept: "text/html" } });
     const html = await response.text();
     const content = html.slice(html.indexOf(`class="comark-content"`), html.indexOf(`class="vh-product-footer`));
-    expect(content).toMatch(/<a href="\/docs\/[^"]+" class="[^"]*underline/);
+    expect(content).toMatch(/<a href="\/docs\/[^"]+"/);
   });
 
   it.each([
@@ -315,16 +314,5 @@ describe("Cloudflare docs artifact", () => {
     const response = await server.fetch(`${path}/?source=artifact`, { redirect: "manual" });
     expect(response.status).toBe(301);
     expect(response.headers.get("location")).toBe(`${path}?source=artifact`);
-  });
-
-  it("builds the CSS of every class in the docs design", () => {
-    const cssDir = resolve(docsRoot, ".output/public/_nuxt");
-    const css = readdirSync(cssDir).filter(file => file.endsWith(".css")).map(file => readFileSync(resolve(cssDir, file), "utf8")).join("\n");
-    const strings = (value: unknown): string[] => typeof value === "string"
-      ? value.split(/\s+/)
-      : value && typeof value === "object" ? Object.values(value).flatMap(strings) : [];
-    const classes = new Set(strings(docsUi("ViteHub")).filter(name => /[-:[]/.test(name) && !name.startsWith("i-")));
-    const selector = (name: string) => `.${name.replace(/[^\w-]/g, character => `\\${character}`)}`;
-    expect([...classes].filter(name => !css.includes(selector(name)))).toEqual([]);
   });
 });

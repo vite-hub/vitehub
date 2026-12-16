@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { CopyButton, useCopy } from "@vite-hub/ui"
-import { docsMarkdownLinks, docsMcpInstallLinks, findDocsPage } from "#docs/navigation"
+import { Button, CopyButton, Icon } from "@vite-hub/ui"
+import { docsMarkdownLinks, findDocsPage } from "#docs/navigation"
 
 const route = useRoute()
-const toast = useToast()
-const { copy } = useCopy()
+const toast = useDocsToaster()
 const manifest = useDocsManifest()
-const { mcp, site, appBase } = useDocsConfig()
+const { site, appBase } = useDocsConfig()
 const links = computed(() => findDocsPage(manifest, route.path) ? docsMarkdownLinks(site, route.path, appBase) : null)
 const menuOpen = ref(false)
 const menuHydrated = ref(false)
@@ -23,78 +22,23 @@ function openPendingMenu(event: MouseEvent | KeyboardEvent) {
   menuOpen.value = true
 }
 
-async function copyUrl(url: string, title: string) {
-  if (await copy(url)) {
-    toast.add({ title, icon: "i-lucide-check" })
-    return
-  }
-  toast.add({
-    title: "Copy failed. Select the URL below.",
-    icon: "i-lucide-circle-alert",
-    description: url,
-    ui: { description: "mt-2 cursor-text select-all rounded-md bg-elevated px-2 py-1.5 font-mono text-xs text-default wrap-anywhere" },
-    duration: 0,
-    color: "error",
-  })
-}
-
 const pageMarkdown = () => $fetch<string>(links.value?.markdownPath ?? "", { responseType: "text" })
-const viewMarkdown = computed(() => ({
-  label: "View as Markdown",
-  icon: "i-simple-icons-markdown",
-  to: links.value?.markdownPath,
-  target: "_blank",
-  external: true,
-}))
 
 function copyPageFailed() {
-  toast.add({
-    title: "Could not copy the page",
-    icon: "i-lucide-circle-alert",
+  const path = links.value?.markdownPath
+  if (!path) return
+  toast.error("Could not copy the page", {
     description: "Open the Markdown to copy the text.",
-    actions: [{ ...viewMarkdown.value, color: "neutral", variant: "outline", size: "sm", class: "min-h-10 pointer-coarse:min-h-11" }],
-    duration: 0,
-    color: "error",
+    action: { label: "View as Markdown", onAction: () => { window.open(path, "_blank", "noopener") } },
+    duration: Infinity,
   })
 }
-
-function mcpMenu(server: { name: string, url: string, guide: string | null }) {
-  const install = docsMcpInstallLinks(server)
-  return {
-    label: "Set up MCP",
-    icon: "i-lucide-plug",
-    content: { collisionPadding: 8, sideOffset: 6 },
-    children: [
-      { label: "Copy MCP server URL", icon: "i-lucide-link", onSelect: () => copyUrl(server.url, "MCP server URL copied") },
-      { label: "Add to Cursor", icon: "i-simple-icons-cursor", to: install.cursor, external: true },
-      { label: "Add to VS Code", icon: "i-simple-icons-visualstudiocode", to: install.vscode, external: true },
-      ...server.guide ? [{ label: "Set up other AI tools", icon: "i-lucide-book-open", to: server.guide }] : [],
-    ],
-  }
-}
-
-const items = computed(() => {
-  const page = links.value
-  if (!page) return []
-
-  return [
-    [
-      viewMarkdown.value,
-      { label: "Copy Markdown URL", icon: "i-lucide-link", onSelect: () => copyUrl(page.markdownUrl, "Markdown URL copied") },
-    ],
-    [
-      { label: "Open in ChatGPT", icon: "i-simple-icons-openai", to: page.chatGptUrl, target: "_blank" },
-      { label: "Open in Claude", icon: "i-simple-icons-anthropic", to: page.claudeUrl, target: "_blank" },
-    ],
-    ...mcp ? [[mcpMenu(mcp)]] : [],
-  ]
-})
 </script>
 
 <template>
   <!-- `contents` keeps the group a direct flex item of the page header. -->
   <div v-if="links" class="contents">
-    <UFieldGroup data-field-group size="sm" @click.capture="openPendingMenu" @keydown.capture="openPendingMenu">
+    <div data-field-group class="inline-flex" @click.capture="openPendingMenu" @keydown.capture="openPendingMenu">
       <CopyButton
         :value="pageMarkdown"
         label="Copy page"
@@ -104,32 +48,23 @@ const items = computed(() => {
         @error="copyPageFailed"
       />
 
-      <!-- The menu and its Reka parts load once the page is idle, so they stay out of the JS that every page waits for. -->
-      <LazyUDropdownMenu
+      <LazyDocsPageMenu
+        v-slot="trigger"
         v-model:open="menuOpen"
         hydrate-on-idle
-        size="md"
-        :items="items"
-        :content="{ align: 'end', side: 'bottom', sideOffset: 8 }"
-        :ui="withDocsTheme('dropdownMenu', {
-          content: 'w-46 sm:w-56',
-          item: 'min-h-10 items-center gap-2 px-2 text-[0.8125rem] sm:gap-2.5 sm:px-2.5 pointer-coarse:min-h-11',
-          itemLeadingIcon: 'size-4 text-muted',
-          itemLabel: 'flex items-center gap-1.5 whitespace-normal',
-          itemTrailing: 'empty:hidden',
-          itemLabelExternalIcon: 'ms-auto size-3.5 shrink-0 text-muted',
-          itemTrailingIcon: 'size-3.5 text-muted',
-        })"
+        :links="links"
         @hydrated="menuHydrated = true"
       >
-        <UButton
-          icon="i-lucide-chevron-down"
+        <Button
+          v-bind="trigger"
           variant="outline"
           aria-label="More page actions"
           class="vh-page-action vh-page-action-more size-8 justify-center data-[state=open]:bg-elevated"
-        />
-      </LazyUDropdownMenu>
-    </UFieldGroup>
+        >
+          <template #icon><Icon name="i-lucide-chevron-down" /></template>
+        </Button>
+      </LazyDocsPageMenu>
+    </div>
   </div>
 </template>
 

@@ -1,3 +1,7 @@
+<script setup lang="ts">
+import { Icon } from "@vite-hub/ui";
+</script>
+
 <template>
   <div class="w-full max-w-sm">
     <TraceCollapsible default-open>
@@ -11,30 +15,30 @@
           <TraceCollapsible>
             <TraceCollapsibleTrigger>
               <TraceLine>
-                <TraceIcon><UIcon name="i-lucide-search" /></TraceIcon>
+                <TraceIcon><Icon name="i-lucide-search" /></TraceIcon>
                 <TraceTitle>Searched for the checkout build log</TraceTitle>
               </TraceLine>
             </TraceCollapsibleTrigger>
             <TraceCollapsibleContent class="flex flex-wrap gap-1.5">
-              <UBadge color="neutral" variant="soft">
+              <span data-slot="vh-badge">
                 dash.cloudflare.com
-              </UBadge>
-              <UBadge color="neutral" variant="soft">
+              </span>
+              <span data-slot="vh-badge">
                 github.com
-              </UBadge>
+              </span>
             </TraceCollapsibleContent>
           </TraceCollapsible>
           <a href="#chain-of-thought">
             <TraceLine>
-              <TraceIcon><UIcon name="i-lucide-file-text" /></TraceIcon>
+              <TraceIcon><Icon name="i-lucide-file-text" /></TraceIcon>
               <TraceTitle>Read the last twelve deploys</TraceTitle>
-              <TraceIcon><UIcon name="i-lucide-chevron-right" /></TraceIcon>
+              <TraceIcon><Icon name="i-lucide-chevron-right" /></TraceIcon>
             </TraceLine>
           </a>
           <TraceCollapsible>
             <TraceCollapsibleTrigger>
               <TraceLine status="running">
-                <TraceIcon><UIcon name="i-lucide-search" /></TraceIcon>
+                <TraceIcon><Icon name="i-lucide-search" /></TraceIcon>
                 <TraceTitle>Searching for the cache key</TraceTitle>
               </TraceLine>
             </TraceCollapsibleTrigger>

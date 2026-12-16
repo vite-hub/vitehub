@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui";
 const output = `$ pnpm lint
 app/components/MessageList.vue
   18:22  error    'messages' is possibly 'undefined'. Add a guard before you call map  @typescript-eslint/no-unsafe-call
@@ -22,28 +23,26 @@ function download(value: string, filename: string) {
   <div class="flex w-full max-w-md flex-col gap-4">
     <CodeBlock>
       <CodeBlockHeader>
-        <CodeBlockTitle><UIcon name="i-lucide-terminal" />Terminal</CodeBlockTitle>
+        <CodeBlockTitle><Icon name="i-lucide-terminal" />Terminal</CodeBlockTitle>
         <CodeBlockActions>
-          <UButton
-            color="neutral"
+          <Button
             variant="ghost"
             size="xs"
-            square
-            icon="i-lucide-text-align-start"
             aria-label="Wrap lines"
             :aria-pressed="wrap"
             class="aria-pressed:text-highlighted"
             @click="wrap = !wrap"
-          />
-          <UButton
-            color="neutral"
+          >
+            <template #icon><Icon name="i-lucide-text-align-start" /></template>
+          </Button>
+          <Button
             variant="ghost"
             size="xs"
-            square
-            icon="i-lucide-download"
             aria-label="Download"
             @click="download(output, 'lint.log')"
-          />
+          >
+            <template #icon><Icon name="i-lucide-download" /></template>
+          </Button>
           <CodeBlockCopyButton :value="output" />
         </CodeBlockActions>
       </CodeBlockHeader>

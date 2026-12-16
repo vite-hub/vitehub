@@ -12,7 +12,6 @@
     "@comark/vue": "0.10.1",
     "@iconify-json/lucide": "1.2.158",
     "@iconify-json/ph": "1.2.2",
-    "@nuxt/ui": "4.13.0",
     "@vite-hub/agent": "workspace:*",
     "@vite-hub/blob": "workspace:*",
     "@vite-hub/cms": "workspace:*",
@@ -32,7 +31,6 @@
     "comark": "catalog:markdown-ui",
     "comark-ui": "catalog:markdown-ui",
     "nuxt": "npm:nuxt-nightly@5.0.0-2611222336-0ed8910",
-    "tailwindcss": "4.3.5",
     "vite-hub": "workspace:*",
     "vue": "3.5.46",
     "zod": "4.6.7"

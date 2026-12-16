@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Button, Icon } from "@vite-hub/ui";
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -77,13 +78,12 @@ onBeforeUnmount(() => clearTimeout(timer));
   <div class="flex w-full max-w-md flex-col gap-4">
     <div class="flex items-center gap-2 text-sm">
       <span class="text-muted">Anchor</span>
-      <UButton
+      <Button
         v-for="role in ['user', 'assistant'] as const"
         :key="role"
         :label="role === 'user' ? 'User' : 'Assistant'"
         :variant="anchorRole === role ? 'solid' : 'outline'"
         :aria-pressed="anchorRole === role"
-        color="neutral"
         size="xs"
         @click="anchorRole = role"
       />
@@ -109,17 +109,17 @@ onBeforeUnmount(() => clearTimeout(timer));
         </MessageScrollerContent>
       </MessageScrollerViewport>
       <MessageScrollerButton>
-        <UIcon name="i-lucide-arrow-down" />
+        <Icon name="i-lucide-arrow-down" />
       </MessageScrollerButton>
     </MessageScroller>
-    <UButton
+    <Button
       :label="replying ? 'Replying' : 'Send next message'"
       :disabled="replying || nextTurn >= turns.length"
-      icon="i-lucide-send-horizontal"
-      color="neutral"
       variant="outline"
       class="self-start"
       @click="send"
-    />
+    >
+      <template #icon><Icon name="i-lucide-send-horizontal" /></template>
+    </Button>
   </div>
 </template>

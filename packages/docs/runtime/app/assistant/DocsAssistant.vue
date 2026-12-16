@@ -1,7 +1,7 @@
 <script setup lang="ts">
+import { Button, Icon, Tooltip } from "@vite-hub/ui"
 import { onMounted, ref, watch } from "vue"
 
-import { defineShortcuts } from "#imports"
 
 import { useDocsAssistant } from "../composables/useDocsAssistant"
 
@@ -16,17 +16,16 @@ onMounted(() => {
   if (/Macintosh;/.test(navigator.userAgent)) shortcut.value = "Meta+I"
 })
 
-defineShortcuts({ meta_i: { usingInput: true, handler: () => agent.value && toggle() } })
+useDocsShortcut("i", () => agent.value && toggle())
 </script>
 
 <template>
   <template v-if="agent">
     <!-- The same pill as the ViteHub page tools. It stays in the page, so closing the panel can return focus to it. -->
     <div class="vh-assistant-launcher" :class="{ 'is-open': open }">
-      <UTooltip text="Ask the docs" :kbds="['meta', 'i']" :content="{ side: 'top', sideOffset: 8 }">
-        <UButton
+      <Tooltip text="Ask the docs" :content="{ side: 'top', sideOffset: 8 }">
+        <Button
           id="docs-assistant-trigger"
-          icon="i-lucide-message-circle"
           label="Ask"
           variant="ghost"
           class="vh-assistant-launcher__button"
@@ -34,8 +33,10 @@ defineShortcuts({ meta_i: { usingInput: true, handler: () => agent.value && togg
           :aria-expanded="open"
           :aria-keyshortcuts="shortcut"
           @click="toggle()"
-        />
-      </UTooltip>
+        >
+          <template #icon><Icon name="i-lucide-message-circle" /></template>
+        </Button>
+      </Tooltip>
     </div>
     <ClientOnly>
       <DocsAssistantPanel v-if="mounted" :agent="agent" />
