@@ -42,8 +42,10 @@ function editInWindow({ createWindow, bar, signal }: Pick<ViteHubPageToolContext
   const fullLink = () => consolePageLink(location.origin, base, contentFields(), consoleOrigin)
   const root = document.documentElement
   let edited = false
+  let shown = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const release = () => {
+    shown = false
     clearTimeout(timer)
     root.removeAttribute(contentDraftHoldAttribute)
     if (edited) dispatchEvent(new Event(contentDraftCheckEvent))
@@ -73,7 +75,7 @@ function editInWindow({ createWindow, bar, signal }: Pick<ViteHubPageToolContext
     pageWindow.body.replaceChildren(notice)
   }
   addEventListener("message", (message) => {
-    if (message.source !== frame.contentWindow) return
+    if (!shown || message.source !== frame.contentWindow) return
     const event = readConsoleEmbedMessage(message, consoleOrigin)
     if (event === "ready") clearTimeout(timer)
     else if (event === "unavailable") giveWay()
@@ -87,6 +89,7 @@ function editInWindow({ createWindow, bar, signal }: Pick<ViteHubPageToolContext
     frame.src = embed
     clearTimeout(timer)
     timer = setTimeout(giveWay, frameReadyTimeout)
+    shown = true
     root.setAttribute(contentDraftHoldAttribute, "")
     pageWindow.show()
   }

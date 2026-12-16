@@ -118,6 +118,19 @@ it("opens the Console in a new tab when the frame says it is unavailable, and ig
   expect(body.querySelector("iframe")).toBeNull()
 })
 
+it("opens no tab when the frame answers after the person closed the window", () => {
+  const open = vi.spyOn(window, "open").mockReturnValue(null)
+  userActivation(true)
+  const { body, createWindow, edit, pageWindow } = editor()
+  edit.press()
+  const frame = body.querySelector("iframe")!
+  createWindow.mock.lastCall![0].onHide!()
+  say(frame.contentWindow, "https://console.vitehub.dev", "unavailable")
+  expect(open).not.toHaveBeenCalled()
+  expect(pageWindow.hide).not.toHaveBeenCalled()
+  expect(body.querySelector("iframe")).toBe(frame)
+})
+
 it("keeps the window with a link when the browser would block the new tab", () => {
   const open = vi.spyOn(window, "open").mockReturnValue(null)
   userActivation(false)
