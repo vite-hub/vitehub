@@ -250,67 +250,67 @@ onBeforeUnmount(() => {
       </template>
     </ConsolePageHeader>
 
-    <main class="min-h-0 flex-1 overflow-auto">
-      <div v-if="linkError || sessionsError" class="vitehub-console-page !pb-0">
-        <ConsoleState compact :error="linkError?.cause ?? sessionsError" :title="linkError?.title ?? 'Couldn’t load site browsers'" />
-      </div>
-      <ConsoleState v-if="error" :error="error" title="Couldn't load site access" :retry="load" />
-      <div v-else-if="loading" class="vitehub-console-page grid gap-3" aria-busy="true">
-        <div data-slot="skeleton" aria-hidden="true" class="h-5 w-40" />
-        <div v-for="index in 3" :key="index" data-slot="skeleton" aria-hidden="true" class="h-14 w-full" />
-      </div>
-      <div v-else class="vitehub-console-page grid gap-8">
-        <p class="text-pretty text-[13px] text-muted">
-          Browsers that the Console signed in to this site.
-        </p>
-
-        <section v-for="group in sessionsError ? [] : [{ id: 'members', title: 'Members', rows: members }, { id: 'guests', title: 'Guests', rows: guests }]" :key="group.id" :aria-labelledby="`site-${group.id}`" class="grid gap-2">
-          <h2 :id="`site-${group.id}`" class="flex items-baseline gap-2 text-[13px] font-semibold text-highlighted">
-            {{ group.title }}
-            <span class="font-normal tabular-nums text-dimmed">{{ group.rows.length }}</span>
-          </h2>
-          <ul v-if="group.rows.length" class="divide-y divide-default rounded-lg border border-default">
-            <li v-for="pass in group.rows" :key="pass.id" class="flex min-w-0 items-center gap-3 px-3 py-2.5">
-              <ConsoleAvatar :src="pass.person.image" :alt="pass.person.name" :text="consoleInitials(pass.person.name)" size="sm" />
-              <span class="grid min-w-0 flex-1">
-                <span class="truncate text-[13px] font-medium text-highlighted">{{ pass.person.name }}</span>
-                <span class="text-pretty text-xs text-dimmed">{{ pass.device }}<template v-if="pass.kind === 'guest'"> · {{ grantSummary(pass.kind, pass.grants, grants) }}</template><span class="whitespace-nowrap sm:hidden"> · {{ lastUsed(pass, true) }}</span></span>
-              </span>
-              <ConsoleTooltip :text="`Signed in ${consoleDateTime(pass.createdAt)}`">
-                <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">Used {{ lastUsed(pass) }}</span>
-              </ConsoleTooltip>
-              <Button :aria-label="`Revoke ${pass.person.name} on ${pass.device}`" data-variant="ghost" data-size="xs" @click="askRevoke({ kind: 'session', session: pass })"><span data-slot="label">Revoke</span></Button>
-            </li>
-          </ul>
-          <p v-else class="px-3 py-4 text-center text-sm text-pretty text-muted">
-            <template v-if="group.id === 'members'">
-              No member browsers yet. Open the site<span class="pointer-coarse:hidden">, or link a phone</span>.
-            </template>
-            <template v-else>
-              No guests yet. Invite someone to comment on the site.
-            </template>
+    <div class="min-h-0 flex-1 overflow-auto">
+      <main class="vitehub-console-page">
+        <ConsoleState v-if="linkError || sessionsError" class="mb-4 sm:mb-6" compact :error="linkError?.cause ?? sessionsError" :title="linkError?.title ?? 'Couldn’t load site browsers'" />
+        <ConsoleState v-if="error" :error="error" title="Couldn't load site access" :retry="load" />
+        <div v-else-if="loading" class="grid gap-3" aria-busy="true">
+          <div data-slot="skeleton" aria-hidden="true" class="h-5 w-40" />
+          <div v-for="index in 3" :key="index" data-slot="skeleton" aria-hidden="true" class="h-14 w-full" />
+        </div>
+        <div v-else class="grid gap-8">
+          <p class="text-pretty text-[13px] text-muted">
+            Browsers that the Console signed in to this site.
           </p>
-        </section>
 
-        <section v-if="invites.length" aria-labelledby="site-invites" class="grid gap-2">
-          <h2 id="site-invites" class="flex items-baseline gap-2 text-[13px] font-semibold text-highlighted">
-            Pending invites
-            <span class="font-normal tabular-nums text-dimmed">{{ invites.length }}</span>
-          </h2>
-          <ul class="divide-y divide-default rounded-lg border border-default">
-            <li v-for="item in invites" :key="item.id" class="flex min-w-0 items-center gap-3 px-3 py-2.5">
-              <span class="grid size-7 shrink-0 place-items-center rounded-full bg-elevated text-muted"><Icon name="i-lucide-link" class="size-3.5" aria-hidden="true" /></span>
-              <span class="grid min-w-0 flex-1">
-                <span class="truncate text-[13px] font-medium text-highlighted">{{ item.name }}</span>
-                <span class="text-pretty text-xs text-dimmed">{{ grantSummary("guest", item.grants, grants) }}<span class="whitespace-nowrap sm:hidden"> · {{ expiresIn(item.expiresAt) }}</span></span>
-              </span>
-              <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">{{ expiresIn(item.expiresAt) }}</span>
-              <Button :aria-label="`Revoke the invite for ${item.name}`" data-variant="ghost" data-size="xs" @click="askRevoke({ kind: 'invite', invite: item })"><span data-slot="label">Revoke</span></Button>
-            </li>
-          </ul>
-        </section>
-      </div>
-    </main>
+          <section v-for="group in sessionsError ? [] : [{ id: 'members', title: 'Members', rows: members }, { id: 'guests', title: 'Guests', rows: guests }]" :key="group.id" :aria-labelledby="`site-${group.id}`" class="grid gap-2">
+            <h2 :id="`site-${group.id}`" class="flex items-baseline gap-2 text-[13px] font-semibold text-highlighted">
+              {{ group.title }}
+              <span class="font-normal tabular-nums text-dimmed">{{ group.rows.length }}</span>
+            </h2>
+            <ul v-if="group.rows.length" class="divide-y divide-default rounded-lg border border-default">
+              <li v-for="pass in group.rows" :key="pass.id" class="flex min-w-0 items-center gap-3 px-3 py-2.5">
+                <ConsoleAvatar :src="pass.person.image" :alt="pass.person.name" :text="consoleInitials(pass.person.name)" size="sm" />
+                <span class="grid min-w-0 flex-1">
+                  <span class="truncate text-[13px] font-medium text-highlighted">{{ pass.person.name }}</span>
+                  <span class="text-pretty text-xs text-dimmed">{{ pass.device }}<template v-if="pass.kind === 'guest'"> · {{ grantSummary(pass.kind, pass.grants, grants) }}</template><span class="whitespace-nowrap sm:hidden"> · {{ lastUsed(pass, true) }}</span></span>
+                </span>
+                <ConsoleTooltip :text="`Signed in ${consoleDateTime(pass.createdAt)}`">
+                  <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">Used {{ lastUsed(pass) }}</span>
+                </ConsoleTooltip>
+                <Button :aria-label="`Revoke ${pass.person.name} on ${pass.device}`" data-variant="outline" data-size="xs" @click="askRevoke({ kind: 'session', session: pass })"><span data-slot="label">Revoke</span></Button>
+              </li>
+            </ul>
+            <p v-else class="px-3 py-4 text-center text-sm text-pretty text-muted">
+              <template v-if="group.id === 'members'">
+                No member browsers yet. Open the site<span class="pointer-coarse:hidden">, or link a phone</span>.
+              </template>
+              <template v-else>
+                No guests yet. Invite someone to comment on the site.
+              </template>
+            </p>
+          </section>
+
+          <section v-if="invites.length" aria-labelledby="site-invites" class="grid gap-2">
+            <h2 id="site-invites" class="flex items-baseline gap-2 text-[13px] font-semibold text-highlighted">
+              Pending invites
+              <span class="font-normal tabular-nums text-dimmed">{{ invites.length }}</span>
+            </h2>
+            <ul class="divide-y divide-default rounded-lg border border-default">
+              <li v-for="item in invites" :key="item.id" class="flex min-w-0 items-center gap-3 px-3 py-2.5">
+                <span class="grid size-7 shrink-0 place-items-center rounded-full bg-elevated text-muted"><Icon name="i-lucide-link" class="size-3.5" aria-hidden="true" /></span>
+                <span class="grid min-w-0 flex-1">
+                  <span class="truncate text-[13px] font-medium text-highlighted">{{ item.name }}</span>
+                  <span class="text-pretty text-xs text-dimmed">{{ grantSummary("guest", item.grants, grants) }}<span class="whitespace-nowrap sm:hidden"> · {{ expiresIn(item.expiresAt) }}</span></span>
+                </span>
+                <span class="shrink-0 text-xs tabular-nums text-dimmed max-sm:hidden">{{ expiresIn(item.expiresAt) }}</span>
+                <Button :aria-label="`Revoke the invite for ${item.name}`" data-variant="outline" data-size="xs" @click="askRevoke({ kind: 'invite', invite: item })"><span data-slot="label">Revoke</span></Button>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </main>
+    </div>
   </ConsoleDashboardPanel>
 
   <ConsoleDialog v-model:open="inviteOpen" :title="invited ? `Invite for ${invited.name}` : 'Invite'" :description="invited ? undefined : 'They get the page tools you pick on the site. They never see the Console.'">

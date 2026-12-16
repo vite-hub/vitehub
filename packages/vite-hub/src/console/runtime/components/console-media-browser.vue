@@ -536,7 +536,7 @@ defineExpose({
       </div>
     </ConsolePageToolbar>
 
-    <div class="flex min-h-0 flex-1 flex-col overflow-y-auto" :class="mode === 'page' ? 'p-4' : 'p-3'">
+    <div class="flex min-h-0 flex-1 flex-col overflow-y-auto" :class="mode === 'page' ? 'px-4 pt-(--vh-console-page-top) pb-4' : 'p-3'">
       <ConsoleState v-if="error" :error="error" :compact="mode === 'picker'" title="Could not load files" :retry="() => load()" />
       <div v-else-if="loading && !items.length && !folders.length" class="vitehub-media-grid" aria-busy="true">
         <div v-for="index in 12" :key="index" data-slot="skeleton" aria-hidden="true" class="aspect-square rounded-md" />

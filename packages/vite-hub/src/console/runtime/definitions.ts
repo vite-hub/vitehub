@@ -61,6 +61,7 @@ export interface ConsoleOperationColumn {
   format?: "datetime" | "excerpt" | "status" | "switch"
   key: string
   label: string
+  secondary?: string
   /** The tone of each value of a `status` column. */
   tones?: Readonly<Record<string, ConsoleOperationTone>>
   /** The operation that a `switch` column calls, and its input keys as dot paths of the item. */
@@ -93,6 +94,7 @@ export interface ConsoleSpecDetail {
 
 /** Mirrors `ViteHubConsoleOperationView`. */
 export interface ConsoleOperationView {
+  actionCommand?: string
   actions?: readonly ConsoleOperationAction[]
   columns: readonly ConsoleOperationColumn[]
   detail?: { kind: "comment-thread" } | ConsoleSpecDetail
@@ -296,6 +298,7 @@ function parseConsoleOperationView(view: Record<string, unknown>, section: strin
       key: column.key,
       label: column.label,
       ...(format ? { format } : {}),
+      ...(text(column.secondary) ? { secondary: column.secondary } : {}),
       ...(tones ? { tones: Object.fromEntries(Object.entries(tones).filter((entry): entry is [string, ConsoleOperationTone] => operationTones.has(String(entry[1])))) } : {}),
       ...(format === "switch" && text(toggle?.operation) ? { switch: { input: Object.fromEntries(toggleInput), operation: toggle.operation } } : {}),
     }]
@@ -340,6 +343,7 @@ function parseConsoleOperationView(view: Record<string, unknown>, section: strin
       ? { pagination: { limit: pagination.limit, cursor: Object.fromEntries(cursorPaths) } }
       : {}),
     ...(filters.length ? { filters } : {}),
+    ...(text(view.actionCommand) ? { actionCommand: view.actionCommand } : {}),
     ...(actions.length ? { actions } : {}),
     ...(detail ? { detail } : {}),
     ...(text(link?.template) ? { link: { template: link.template, ...(text(link.label) ? { label: link.label } : {}), ...(text(when?.path) && text(when.equals) ? { when: { equals: when.equals, path: when.path } } : {}) } } : {}),

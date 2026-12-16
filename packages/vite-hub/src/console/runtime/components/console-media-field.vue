@@ -204,7 +204,7 @@ const meta = computed(() => {
       <span data-slot="label">{{ uploading ? `Uploading ${uploading} ${Math.round(progress * 100)}%` : disabled ? 'Empty' : dragging ? 'Drop to upload' : kind === 'image' ? 'Choose, drop or paste an image…' : 'Choose, drop or paste a file…' }}</span>
     </Button>
     <div v-else class="grid gap-1 py-1">
-      <div class="group flex min-w-0 items-center gap-2.5 rounded-md px-2.5 py-1 hover:bg-elevated/50">
+      <div class="flex min-w-0 items-center gap-2.5 rounded-md px-2.5 py-1 hover:bg-elevated/50">
         <span class="vitehub-media-field__thumb" :style="{ '--thumb-color': details?.color }">
           <img v-if="details?.thumbnail && kind === 'image'" :src="details.thumbnail" :alt class="vitehub-media-field__image size-full object-cover" :style="{ '--focal': consoleFocalCropPosition(details.focal, details, 1) }">
           <Icon v-else :name="missing ? 'i-lucide-triangle-alert' : kind === 'image' ? 'i-lucide-image' : 'i-lucide-file'" class="size-4" :class="missing ? 'text-warning' : 'text-dimmed'" aria-hidden="true" />
@@ -213,8 +213,8 @@ const meta = computed(() => {
           <span class="truncate text-sm text-highlighted" :title="reference.pathname">{{ name }}</span>
           <span class="truncate text-xs tabular-nums" :class="missing ? 'text-warning' : 'text-dimmed'">{{ meta }}</span>
         </span>
-        <span v-if="!disabled" class="flex shrink-0 gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
-          <Button :id="inputId" data-variant="ghost" data-size="xs" :disabled="choosing" :aria-busy="choosing || undefined" @click="choose"><Icon v-if="choosing" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Replace</span></Button>
+        <span v-if="!disabled" class="flex shrink-0 gap-1.5">
+          <Button :id="inputId" data-variant="outline" data-size="xs" :disabled="choosing" :aria-busy="choosing || undefined" @click="choose"><Icon v-if="choosing" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Replace</span></Button>
           <Button :aria-label="`Remove ${label.toLowerCase()}`" data-variant="ghost" data-size="xs" data-square @click="remove"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
         </span>
       </div>

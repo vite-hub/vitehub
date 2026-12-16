@@ -196,7 +196,7 @@ async function stopImpersonating() {
               <div class="flex items-center justify-between gap-2">
                 <span>{{ item.value }}</span
                 ><Button
-                  data-variant="ghost"
+                  data-variant="outline"
                   data-size="xs"
                   :disabled="!description.actions.setRole.enabled"
                   @click="act('setRole')"
@@ -218,7 +218,7 @@ async function stopImpersonating() {
                 ><Button
                   v-if="!item.field.computed"
                   :aria-label="`Edit ${item.label}`"
-                  data-variant="ghost"
+                  data-variant="outline"
                   data-size="xs"
                   :disabled="!item.field.edit.enabled"
                   @click="act('editField', undefined, item.field)"
@@ -245,7 +245,7 @@ async function stopImpersonating() {
               </div>
               <Button
                 :title="description.actions.revokeSession.reason"
-                data-variant="ghost"
+                data-variant="outline"
                 data-size="xs"
                 :disabled="!description.actions.revokeSession.enabled"
                 @click="act('revokeSession', session.id)"
@@ -307,7 +307,7 @@ async function stopImpersonating() {
                 <p class="break-words text-xs text-muted">{{ client.scopes.join(", ") }}</p>
               </div>
               <Button
-                data-variant="ghost"
+                data-variant="outline"
                 data-size="xs"
                 :disabled="!description.actions.revokeConsent.enabled"
                 @click="act('revokeConsent', client.id)"
@@ -367,8 +367,7 @@ async function stopImpersonating() {
         <ConsoleSection :level="3" title="Actions" class="p-4">
           <div v-for="item in actions" :key="item.id">
             <Button
-              data-variant="ghost"
-              :data-color="item.id === 'remove' ? 'error' : 'neutral'"
+              data-variant="outline"
               data-size="sm"
               :disabled="!description.actions[item.id].enabled"
               @click="act(item.id)"

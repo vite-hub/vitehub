@@ -3,10 +3,10 @@ import { Button } from "@ui-sdk/vue/button";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import type { ConsoleContributedSection, ConsoleOperationAction, ConsoleOperationView } from "../definitions";
-import { Status } from "@vite-hub/ui";
+import { CopyButton, Status } from "@vite-hub/ui";
 
 import { useViewerTrust } from "../client/plugin-view";
-import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationLink, operationStatus, operationSwitchCall, operationTime, operationValue } from "../client/operation-view";
+import { loadOperationItems, operationActionCall, operationActionQuestion, operationActions, operationActionUrl, operationCell, operationCellTitle, operationLink, operationSecondary, operationStatus, operationSwitchCall, operationTime, operationValue } from "../client/operation-view";
 import { commentsPageVisitUrl } from "../client/comment-on-site";
 import { consoleSiteAccessProject } from "../client/site-access";
 import { isConsoleSectionReadOnly } from "../client/read-only";
@@ -21,6 +21,7 @@ import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePageToolbar from "./console-page-toolbar.vue";
+import ConsolePopover from "./console-popover.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSearch from "./console-search.vue";
 import ConsoleState from "./console-state.vue";
@@ -59,7 +60,8 @@ const visibleItems = computed(() => {
     const value = String(operationValue(item, column.key) ?? "").toLowerCase();
     return value.includes(query)
       || value.replaceAll(/\s+/g, " ").includes(query)
-      || operationCell(item, column).toLowerCase().includes(query);
+      || operationCell(item, column).toLowerCase().includes(query)
+      || operationSecondary(item, column).toLowerCase().includes(query);
   }));
 });
 
@@ -105,7 +107,8 @@ async function flip(item: Record<string, unknown>, column: ConsoleOperationView[
 const acting = ref(new Set<string>());
 const asking = ref<{ action: ConsoleOperationAction, item: Record<string, unknown> }>();
 const askOpen = computed({ get: () => Boolean(asking.value), set: (open) => { if (!open) asking.value = undefined; } });
-const hasActions = computed(() => Boolean(view.value.actions?.length));
+const hasActions = computed(() => Boolean(view.value.actions?.length || view.value.actionCommand));
+const inlineFilter = computed(() => hasActions.value && !filters.value.length);
 
 function ask(item: Record<string, unknown>, action: ConsoleOperationAction): void {
   if (action.confirm) asking.value = { action, item };
@@ -163,6 +166,11 @@ const threadPages = computed(() => detail.value?.kind === "comment-thread"
   ? items.value.flatMap(item => operationValue(item, "subject.kind") === "page" ? [String(operationValue(item, "subject.id"))] : [])
   : []);
 
+function actionCommand(item: unknown): string {
+  const path = view.value.actionCommand;
+  return path ? String(operationValue(item, path) ?? "") : "";
+}
+
 function itemLink(item: unknown): string | undefined {
   const href = operationLink(item, view.value);
   return href && detail.value?.kind === "comment-thread" ? commentsPageVisitUrl(href, consoleSiteAccessProject()) : href;
@@ -191,13 +199,24 @@ onBeforeUnmount(() => controller?.abort());
       <template #header>
         <ConsolePageHeader :title="details.label" :toggle="false">
           <template #right>
+            <ConsoleInput
+              v-if="inlineFilter"
+              v-model="search"
+              type="search"
+              class="sm:w-48 [&_[data-console=input-leading]]:pointer-events-none"
+              variant="ghost"
+              :class="search ? 'w-32' : 'w-11 max-sm:focus-within:w-32'"
+              icon="i-lucide-search"
+              placeholder="Filter…"
+              :aria-label="`Filter ${details.label}`"
+            />
             <ConsoleTooltip text="Refresh">
               <Button aria-label="Refresh" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="refreshItems"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
             </ConsoleTooltip>
             <ConsoleCommentOnSite v-if="detail?.kind === 'comment-thread'" :pages="threadPages" size="xs" />
           </template>
         </ConsolePageHeader>
-        <ConsolePageToolbar>
+        <ConsolePageToolbar v-if="!inlineFilter">
           <template v-if="filters.length" #tabs>
             <ConsoleTabs
               :model-value="activeFilter?.id"
@@ -248,29 +267,36 @@ onBeforeUnmount(() => controller?.abort());
               </li>
             </ol>
           </div>
-          <!-- A phone scrolls the table sideways instead of wrapping every cell to one word per line. -->
-          <div v-else class="-mx-4 overflow-x-auto px-4">
-            <table class="w-full min-w-xl text-left text-sm">
-              <thead class="text-xs text-muted">
+          <div v-else class="@container -mx-4 overflow-x-auto px-4">
+            <table class="w-full text-left text-sm" :class="hasActions ? '@max-2xl:block' : 'min-w-xl'">
+              <thead class="text-xs text-muted" :class="{ '@max-2xl:sr-only': hasActions }">
                 <tr>
                   <th v-for="column in view.columns" :key="column.key" class="px-2 py-1.5 font-medium">{{ column.label }}</th>
                   <th v-if="hasActions && !readOnly" class="px-2 py-1.5"><span class="sr-only">Actions</span></th>
                   <th v-if="view.link" class="w-10 px-2 py-1.5"><span class="sr-only">{{ view.link.label ?? "Open" }}</span></th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody :class="{ '@max-2xl:block': hasActions }">
                 <tr
                   v-for="item in visibleItems"
                   :key="itemId(item)"
                   class="border-t border-default"
-                  :class="detail ? 'relative hover:bg-elevated' : undefined"
+                  :class="{ 'relative hover:bg-elevated': detail, '@max-2xl:flex @max-2xl:flex-wrap @max-2xl:items-center @max-2xl:gap-x-2 @max-2xl:py-3 @max-2xl:first:border-t-0 @max-2xl:first:pt-1': hasActions }"
                 >
                   <td
                     v-for="column in view.columns"
                     :key="column.key"
-                    class="px-2 py-2 align-top break-words"
-                    :title="operationCellTitle(item, column)"
-                    :class="{ 'whitespace-nowrap text-muted tabular-nums': column.format === 'datetime', 'whitespace-nowrap': column.format === 'status' }"
+                    class="px-2 py-2"
+                    :title="operationCellTitle(item, column, hasActions)"
+                    :class="[
+                      hasActions ? 'align-middle wrap-anywhere @2xl:h-13 @max-2xl:p-0' : 'align-top break-words',
+                      hasActions && {
+                        '@max-2xl:order-1 @max-2xl:ml-auto': column.format === 'status',
+                        '@2xl:w-3/10 @2xl:max-w-0 @max-2xl:order-2 @max-2xl:w-full': column.format === 'excerpt',
+                        '@max-2xl:order-3 @max-2xl:mt-1': column.format === 'datetime',
+                      },
+                      { 'whitespace-nowrap text-muted tabular-nums': column.format === 'datetime', 'whitespace-nowrap': column.format === 'status' },
+                    ]"
                   >
                     <!-- Above the row button, so a flip does not open the item. The first column names the row. -->
                     <ConsoleSwitch
@@ -289,17 +315,28 @@ onBeforeUnmount(() => controller?.abort());
                     >
                       <Status v-if="column.format === 'status' && operationStatus(item, column)" :tone="operationStatus(item, column)!.tone" :label="operationStatus(item, column)!.label" />
                       <span v-else-if="column.format === 'datetime' && operationTime(item, column)" class="relative"><ConsoleRelativeTime :value="operationTime(item, column)!" /></span>
+                      <span v-else-if="hasActions && column.format === 'excerpt'" class="block truncate">{{ operationCell(item, column) }}</span>
                       <template v-else>{{ operationCell(item, column) }}</template>
                     </component>
+                    <span v-if="column.secondary" class="block text-xs text-muted empty:hidden">{{ operationSecondary(item, column) }}</span>
                   </td>
-                  <td v-if="hasActions && !readOnly" class="px-2 py-1 text-right align-top whitespace-nowrap">
+                  <td v-if="hasActions && !readOnly" class="space-x-1.5 px-2 py-1 text-right whitespace-nowrap @2xl:w-px @max-2xl:order-4 @max-2xl:mt-1 @max-2xl:ml-auto @max-2xl:p-0">
+                    <ConsolePopover v-if="actionCommand(item)" align="end" content-class="flex max-w-(--available-width) items-center gap-2 p-3">
+                      <Button class="relative" data-variant="outline" data-size="xs" :aria-label="`CLI command for ${operationCell(item, view.columns[0]!)}`">
+                        <span data-slot="label">CLI command</span>
+                      </Button>
+                      <template #content>
+                        <code class="max-w-md text-xs whitespace-pre-wrap wrap-anywhere">{{ actionCommand(item) }}</code>
+                        <CopyButton :value="actionCommand(item)" size="xs" aria-label="Copy command" @error="toast.error('Select the command and copy it manually.')" />
+                      </template>
+                    </ConsolePopover>
                     <!-- Above the row button, so an action does not open the item. -->
                     <Button
                       v-for="action in operationActions(item, view)"
                       :key="action.label"
                       class="relative"
                       :aria-label="`${action.label} ${operationCell(item, view.columns[0]!)}`"
-                      data-variant="ghost"
+                      data-variant="outline"
                       data-size="xs"
                       :disabled="acting.has(itemId(item))"
                       @click="ask(item, action)"
@@ -330,7 +367,7 @@ onBeforeUnmount(() => controller?.abort());
             </table>
           </div>
           <!-- The notice sits at the bottom of the pane while the list loads and when it is short, so it does not move. -->
-          <p class="mt-auto pt-4 text-xs text-muted"><ConsoleCodeText :text="view.notice" /></p>
+          <p v-if="view.notice" class="mt-auto pt-4 text-xs text-muted"><ConsoleCodeText :text="view.notice" /></p>
         </div>
       </template>
     </ConsoleDashboardPanel>

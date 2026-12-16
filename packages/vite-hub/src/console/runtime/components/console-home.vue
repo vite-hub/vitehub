@@ -302,9 +302,9 @@ onBeforeUnmount(() => {
                       <a
                         v-if="compareUrl"
                         data-slot="button"
-                        class="ms-auto -me-2 font-sans"
+                        class="ms-auto font-sans"
                         title="Compare the live commit with the default branch on GitHub"
-                        data-variant="ghost"
+                        data-variant="outline"
                         data-size="xs"
                         :href="compareUrl"
                         target="_blank"
@@ -333,7 +333,7 @@ onBeforeUnmount(() => {
                     <li v-if="recentSessions.error.value" class="vitehub-console__overview-row">
                       <Icon name="i-lucide-cloud-off" class="vitehub-console__overview-icon" />
                       <span class="vitehub-console__overview-description">Could not load recent sessions.</span>
-                      <Button class="ms-auto" data-variant="ghost" data-size="xs" @click="loadRecentSessions"><span data-slot="label">Try again</span></Button>
+                      <Button class="ms-auto" data-variant="outline" data-size="xs" @click="loadRecentSessions"><span data-slot="label">Try again</span></Button>
                     </li>
                     <li v-for="session in sessionItems" :key="session.id">
                       <button

@@ -36,20 +36,20 @@ const methodLabel = (method: string) =>
 
 <template>
   <div class="min-h-0 flex-1 overflow-y-auto">
-    <div class="w-full max-w-[78rem] sm:p-2">
-    <ConsoleStatGrid :items="metrics" size="lg" :columns="5" label="Auth totals" class="p-4" />
-    <p v-if="!description.storage.enabled" class="px-4 pt-3 text-xs text-muted">
+    <div class="vitehub-console-page">
+    <ConsoleStatGrid :items="metrics" size="lg" :columns="5" label="Auth totals" class="pb-4" />
+    <p v-if="!description.storage.enabled" class="pt-3 text-xs text-muted">
       {{ description.storage.reason }}
     </p>
-    <ConsoleAuthEventSetup v-if="!data.recent.enabled" />
+    <ConsoleAuthEventSetup v-if="!data.recent.enabled" class="py-4" />
     <template v-else>
-      <p class="px-4 pt-3 text-xs text-muted">
+      <p class="pt-3 text-xs text-muted">
         Active users completed a recorded sign-in. Sessions created at sign-up count. Counts cover
         retained events.
       </p>
       <div
         v-if="data.analytics"
-        class="grid gap-6 p-4 lg:grid-cols-[minmax(0,2fr)_minmax(12rem,1fr)]"
+        class="grid gap-6 py-4 lg:grid-cols-[minmax(0,2fr)_minmax(12rem,1fr)]"
       >
         <ConsoleAuthChart :analytics="data.analytics" />
         <ConsoleSection title="Sign-in methods" description="Last 30 days">
@@ -73,7 +73,7 @@ const methodLabel = (method: string) =>
           </ul>
         </ConsoleSection>
       </div>
-      <ConsoleSection title="Recent activity" class="px-4 pt-4">
+      <ConsoleSection title="Recent activity" class="pt-4">
         <template #actions>
           <RouterLink
             data-slot="button"
@@ -92,7 +92,7 @@ const methodLabel = (method: string) =>
     </template>
     <p
       v-if="data.activeSessions === null && description.storage.enabled"
-      class="p-4 text-xs text-muted"
+      class="py-4 text-xs text-muted"
     >
       Active sessions are unavailable because this app stores sessions only in secondary storage.
     </p>

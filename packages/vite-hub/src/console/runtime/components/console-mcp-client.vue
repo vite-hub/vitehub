@@ -128,7 +128,7 @@ onBeforeUnmount(() => request?.abort());
     </McpClient>
     <div v-else class="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <ConsoleState v-if="error" :error title="Couldn't load MCP connections" :retry="load" />
-      <div v-else-if="loading && !overview" class="mx-auto grid w-full max-w-xl gap-3 p-6" aria-busy="true">
+      <div v-else-if="loading && !overview" class="mx-auto grid w-full max-w-xl gap-3 px-6 pt-(--vh-console-page-top) pb-6" aria-busy="true">
         <div data-slot="skeleton" aria-hidden="true" class="h-6 w-56" />
         <div data-slot="skeleton" aria-hidden="true" class="h-16 w-full" />
       </div>

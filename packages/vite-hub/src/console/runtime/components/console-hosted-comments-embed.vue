@@ -103,11 +103,11 @@ function opened(event: Event): void {
       <ul v-if="access" class="mt-3 divide-y divide-default">
         <li v-for="item in access.invites" :key="item.id" class="flex items-center justify-between gap-2 py-2 text-sm">
           <span>{{ item.name }} · Open invite · {{ grantSummary("guest", item.grants, access.grants) }}</span>
-          <Button v-if="manage" :aria-label="`Revoke the invite for ${item.name}`" data-variant="ghost" data-size="xs" :disabled="busy" @click="run(() => revokeHostedCommentsAccess(projectId, 'invites', item.id))"><span data-slot="label">Revoke</span></Button>
+          <Button v-if="manage" :aria-label="`Revoke the invite for ${item.name}`" data-variant="outline" data-size="xs" :disabled="busy" @click="run(() => revokeHostedCommentsAccess(projectId, 'invites', item.id))"><span data-slot="label">Revoke</span></Button>
         </li>
         <li v-for="item in access.sessions" :key="item.id" class="flex items-center justify-between gap-2 py-2 text-sm">
           <span>{{ item.person.name }} · {{ item.device }} · {{ grantSummary("guest", item.grants, access.grants) }}</span>
-          <Button v-if="manage" :aria-label="`Revoke access for ${item.person.name}`" data-variant="ghost" data-size="xs" :disabled="busy" @click="run(() => revokeHostedCommentsAccess(projectId, 'sessions', item.id))"><span data-slot="label">Revoke</span></Button>
+          <Button v-if="manage" :aria-label="`Revoke access for ${item.person.name}`" data-variant="outline" data-size="xs" :disabled="busy" @click="run(() => revokeHostedCommentsAccess(projectId, 'sessions', item.id))"><span data-slot="label">Revoke</span></Button>
         </li>
       </ul>
     </details>

@@ -234,15 +234,15 @@ function name(app: ConsoleAccountProject): string {
               </td>
               <td>
                 <span class="vitehub-apps__actions">
-                  <span v-if="!phone" class="vitehub-apps__hover">
+                  <template v-if="!phone">
                     <ConsoleTooltip v-if="commentsOf(row)" :text="commentLabel(row)">
                       <a data-slot="button" data-size="sm" data-variant="ghost" :href="commentsOf(row)?.url" target="_blank" rel="noreferrer" :aria-label="commentLabel(row)">
                         <Icon name="i-lucide-message-square-plus" data-slot="leadingIcon" />
                         <span v-if="commentsOf(row)?.open" class="vitehub-apps__count">{{ commentsOf(row)?.open }}</span>
                       </a>
                     </ConsoleTooltip>
-                    <a data-slot="button" data-size="sm" data-variant="ghost" :href="row.visit" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
-                  </span>
+                    <a data-slot="button" data-size="sm" data-variant="outline" :href="row.visit" target="_blank" rel="noopener" :aria-label="`Visit ${row.identity.host}`"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /><span data-slot="label">Visit</span></a>
+                  </template>
                   <ConsoleMenu :items="appActions(row)" :content="{ align: 'end' }">
                     <Button data-variant="ghost" data-size="sm" class="justify-center pointer-coarse:size-11" :aria-label="`More actions for ${row.identity.name}`"><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
                   </ConsoleMenu>
@@ -424,22 +424,5 @@ a.vitehub-account-list__row:hover {
 .vitehub-apps__count {
   color: var(--muted-foreground);
   font-variant-numeric: tabular-nums;
-}
-
-/* Comment and Visit show on the row that the pointer or the focus is on. A touch screen always shows them. */
-@media (hover: hover) and (pointer: fine) {
-  .vitehub-apps__hover {
-    opacity: 0;
-  }
-
-  .vitehub-apps tbody tr:is(:hover, :focus-within) .vitehub-apps__hover,
-  .vitehub-apps__hover:has([data-open]) {
-    opacity: 1;
-  }
-}
-
-.vitehub-apps__hover {
-  display: inline-flex;
-  gap: 0.25rem;
 }
 </style>
