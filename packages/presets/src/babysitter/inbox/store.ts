@@ -9,6 +9,7 @@ import { isRuntimeRecord } from '../../internal/runtime-type.ts'
 import { createNodeSqliteInboxStorage, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage } from './storage.ts'
 import type { AgentRunActivity } from '@vite-hub/agent'
 import { isBabysitterCheckRun } from '../check-run.ts'
+import type { ClaimState } from './claim-state.ts'
 import { isStatusDeliveryCurrent, statusProjectionText, statusAcknowledgementSchema, statusDeliverySchema, statusOutboxPrefix, statusSentPrefix, statusWriterPrefix, statusTargetKey, workerBlockerPrefix, type StatusDelivery } from './status-delivery.ts'
 
 import type { GitHubPullRequestFilter, GitHubPullRequestFilterContext } from '@vite-hub/agent/channels'
@@ -427,6 +428,13 @@ export class PullRequestInbox {
   async get(repository: string, number: number): Promise<Snapshot | undefined> {
     await this.init()
     return await this.getIn({ execute: (statement, args) => this.storage.execute(statement, args) }, repository, number)
+  }
+  /** Reads only the indexed columns `claimStopReason` needs, with no snapshot parse. */
+  async claimState(repository: string, number: number): Promise<ClaimState | undefined> {
+    await this.init()
+    const [row] = await this.storage.execute(`SELECT lease, lease_until, status, state, head_sha FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, repository, number])
+    if (!row) return undefined
+    return { lease: row.lease === null ? null : stringValue(row.lease), leaseUntil: Number(row.lease_until), status: stringValue(row.status) as Snapshot['status'], state: row.state === null ? undefined : stringValue(row.state), headSha: row.head_sha === null ? undefined : stringValue(row.head_sha) }
   }
   async all(): Promise<Snapshot[]> {
     if (!this.repositories.length) return []
