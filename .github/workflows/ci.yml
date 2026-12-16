@@ -163,7 +163,7 @@ jobs:
           version: 1.31.1
           advanced-security: false
           annotations: true
-      - uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+      - uses: docker://mirror.gcr.io/rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
         with:
           args: -color
 
@@ -256,6 +256,13 @@ jobs:
             --source-sha "$GITHUB_SHA"
       - name: Install Chromium
         run: pnpm exec playwright-core install --with-deps --only-shell chromium
+      # The Nuxt primitives test runs a Sandbox Task in this image on the Node host. Docker Hub rate-limits
+      # GitHub-hosted runners, so CI pulls its images from Google's mirror, which serves the same digests.
+      - &sandbox-task-image
+        name: Pull the Sandbox Task image
+        run: |
+          docker pull --quiet mirror.gcr.io/library/node:24-bookworm
+          docker tag mirror.gcr.io/library/node:24-bookworm node:24-bookworm
       - name: Test no-hoist consumers against exact release tarballs
         env:
           VITEHUB_RELEASE_MANIFEST: ${{ github.workspace }}/.release/npm/release-manifest.json
@@ -523,7 +530,7 @@ jobs:
     timeout-minutes: 30
     services:
       postgres:
-        image: postgres:17
+        image: mirror.gcr.io/library/postgres:17
         env:
           POSTGRES_PASSWORD: vitehub
         ports:
@@ -534,7 +541,7 @@ jobs:
           --health-timeout 5s
           --health-retries 30
       redis:
-        image: redis:8
+        image: mirror.gcr.io/library/redis:8
         ports:
           - 6379:6379
         options: >-
@@ -547,7 +554,7 @@ jobs:
         ports:
           - 8080:8080
       srh:
-        image: hiett/serverless-redis-http@sha256:65128347949bca511e448fd7238780d624573d74c22b79155a7563db19e9b678 # 0.0.10
+        image: mirror.gcr.io/hiett/serverless-redis-http@sha256:65128347949bca511e448fd7238780d624573d74c22b79155a7563db19e9b678 # 0.0.10
         env:
           SRH_MODE: env
           SRH_TOKEN: local-srh-token
@@ -569,7 +576,7 @@ jobs:
       - name: Start MinIO
         if: ${{ steps.find.outputs.found == 'true' }}
         run: |
-          docker run -d --name minio --user 0:0 -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e server /data
+          docker run -d --name minio --user 0:0 -p 127.0.0.1:9000:9000 -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin mirror.gcr.io/chainguard/minio@sha256:3afa53f93cbc0f3301d3d0fb455a66462b0195f0010d587c2f589dcec0a6627e server /data
           for _ in $(seq 1 30); do
             curl -fsS http://127.0.0.1:9000/minio/health/ready && exit 0
             sleep 2
@@ -705,9 +712,7 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup
       - uses: ./.github/actions/setup-deno
-      # The Nuxt primitives test runs a Sandbox Task in this image on the Node host.
-      - name: Pull the Sandbox Task image
-        run: docker pull --quiet node:24-bookworm
+      - *sandbox-task-image
       - name: Install Chromium
         run: pnpm exec playwright-core install --only-shell chromium
       - run: vp run test:consumer --shard=${{ matrix.shard }}
@@ -742,9 +747,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - uses: ./.github/actions/setup
-      # The Nuxt primitives test runs a Sandbox Task in this image on the Node host.
-      - name: Pull the Sandbox Task image
-        run: docker pull --quiet node:24-bookworm
+      - *sandbox-task-image
       - name: Install Chromium
         run: pnpm exec playwright-core install --only-shell chromium
       - run: vp run test:consumer -t Nuxt
@@ -1571,11 +1574,11 @@ jobs:
     timeout-minutes: 60
     services:
       redis:
-        image: redis:8-alpine
+        image: mirror.gcr.io/library/redis:8-alpine
         ports:
           - 6379:6379
       srh:
-        image: hiett/serverless-redis-http@sha256:65128347949bca511e448fd7238780d624573d74c22b79155a7563db19e9b678 # 0.0.10
+        image: mirror.gcr.io/hiett/serverless-redis-http@sha256:65128347949bca511e448fd7238780d624573d74c22b79155a7563db19e9b678 # 0.0.10
         env:
           SRH_MODE: env
           SRH_TOKEN: local-srh-token
