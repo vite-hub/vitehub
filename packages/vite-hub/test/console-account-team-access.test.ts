@@ -10,19 +10,19 @@ import Team from "../src/console/runtime/components/console-account-team.vue"
 
 const sent: { name: string, input: unknown }[] = []
 const account = useConsoleProjects().account
-const access = { projectIds: ["p1"], projectSections: { p1: ["comments:read"] } }
+const access = { access: "apps", projectIds: ["p1"], projectSections: { p1: ["comments:read"] } }
 const invitation = { id: "i1", invitee: "grace@example.com", status: "pending", role: "member", expiresAt: new Date(Date.now() + 86_400_000 * 3).toISOString(), link: "https://console.example.com/invite/i1", ...access }
 const responses: Record<string, unknown> = {
   "members.list": { members: [
-    { id: "m1", role: "owner", userId: "u1", name: "Ada", email: "ada@example.com", projectIds: null },
+    { id: "m1", role: "owner", userId: "u1", name: "Ada", email: "ada@example.com", access: "write", projectIds: null },
     { id: "m2", role: "member", userId: "u2", name: "Bob", email: "bob@example.com", ...access },
-    { id: "m3", role: "member", userId: "u3", name: "Cy", email: "cy@example.com", projectIds: null },
+    { id: "m3", role: "member", userId: "u3", name: "Cy", email: "cy@example.com", access: "read", projectIds: null },
   ] },
   "invitations.list": { invitations: [invitation] },
   "invitations.create": { created: false, invitation },
   "invitations.resend": { invitation },
   "apps.check": { linked: true, status: 200, answer: { sections: ["comments", "site"] } },
-  "members.update": { member: { projectIds: [] } },
+  "members.update": { member: { access: "apps", projectIds: [] } },
 }
 
 function inputs(operation: string) {
@@ -71,7 +71,7 @@ describe("Members page app access", () => {
     const wrapper = await render()
     const row = (name: string) => wrapper.findAll("li").find(item => item.text().includes(name))!.text()
     expect(row("Bob")).toContain("Docs · Section limits")
-    expect(row("Cy")).toContain("All apps")
+    expect(row("Cy")).toContain("All apps · Read")
     expect(row("Ada")).not.toContain("apps")
     expect(wrapper.text()).toContain("member · Docs · Section limits · Expires")
     expect(wrapper.find("[aria-label='Edit the apps and sections of Bob']").exists()).toBe(true)
@@ -91,7 +91,7 @@ describe("Members page app access", () => {
     expect(inputs("members.update")).toEqual([{ id: "m3", role: "admin", team: "t1" }])
   })
 
-  it("asks for app access before creating a member link and starts with no apps", async () => {
+  it("asks for app access before creating a member link and starts with read access to every app", async () => {
     const wrapper = await render()
     const submit = () => wrapper.get("form[novalidate]").trigger("submit")
     await wrapper.get("#vitehub-team-invite-email").setValue("new@example.com")
@@ -101,10 +101,10 @@ describe("Members page app access", () => {
     expect(inputs("invitations.create")).toEqual([])
     document.querySelector<HTMLButtonElement>('button[form="vitehub-member-access"]')!.click()
     await flushPromises()
-    expect(wrapper.get("#vitehub-team-invite-access-value").text()).toBe("No apps")
+    expect(wrapper.get("#vitehub-team-invite-access-value").text()).toBe("All apps · Read")
     await submit()
     await flushPromises()
-    expect(inputs("invitations.create")).toEqual([{ email: "new@example.com", role: "member", team: "t1", projectIds: [], projectSections: {} }])
+    expect(inputs("invitations.create")).toEqual([{ email: "new@example.com", role: "member", team: "t1", access: "read" }])
   })
 
   it("renews by id even if the pending invite expires after the form shows Keep current", async ({ onTestFinished }) => {
@@ -147,6 +147,21 @@ describe("Members page app access", () => {
     save?.click()
     await flushPromises()
     expect(inputs("members.update")).toEqual([{ id: "m2", team: "t1", projectIds: [], projectSections: {} }])
+  })
+
+  it("gives a member who reads every app write access to every app through members.update", async () => {
+    const wrapper = await render()
+    await wrapper.get("[aria-label='Edit the apps and sections of Cy']").trigger("click")
+    await flushPromises()
+    const scope = wrapper.findAllComponents(ConsoleRadioGroup).find(group => group.vm.$attrs["aria-label"] === "Apps")!
+    expect(scope.vm.$.props.modelValue).toBe("read")
+    scope.vm.$emit("update:modelValue", "write")
+    await flushPromises()
+    const save = [...document.body.querySelectorAll("button")].find(button => button.textContent?.trim() === "Save access")
+    expect(save?.disabled).toBe(false)
+    save?.click()
+    await flushPromises()
+    expect(inputs("members.update")).toEqual([{ id: "m3", team: "t1", access: "write" }])
   })
 
   it("loads the new team and drops the invite access and open dialogs when the team changes", async () => {

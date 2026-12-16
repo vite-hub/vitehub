@@ -18,7 +18,8 @@ const access = defineModel<ConsoleMemberAccess>({ required: true });
 const base = useId();
 const reported = shallowReactive(new Map<string, { report?: ConsoleAccessReport, problem?: string, loading?: boolean }>());
 const scopes = [
-  { label: "All apps", value: "all", description: "Includes apps linked later." },
+  { label: "Read all apps", value: "read", description: "Sees every app and section, and changes nothing." },
+  { label: "Write all apps", value: "write", description: "Changes every app, also apps linked later." },
   { label: "Selected apps", value: "some", description: "Leave all unchecked to block app access." },
 ];
 const appModes = [
@@ -37,9 +38,9 @@ const sectionModes = contentModes.filter(mode => mode.value !== "edit");
 const listed = computed(() => accessApps(props.apps, access.value));
 const problem = computed(() => accessProblem(access.value, listed.value));
 const scope = computed({
-  get: () => access.value.projectIds ? "some" : "all",
+  get: () => access.value.projectIds ? "some" : access.value.write ? "write" : "read",
   set: (value: string) => {
-    access.value = value === "all" ? { projectIds: null, projectSections: {} } : { projectIds: access.value.projectIds ?? [], projectSections: access.value.projectSections };
+    access.value = value === "some" ? { projectIds: access.value.projectIds ?? [], projectSections: access.value.projectSections } : { projectIds: null, projectSections: {}, ...(value === "write" ? { write: true } : {}) };
   },
 });
 
@@ -53,7 +54,7 @@ function sectionsWithout(id: string): Record<string, string[]> {
 
 function toggle(id: string, on: boolean): void {
   const ids = access.value.projectIds ?? [];
-  access.value = on ? { projectIds: [...new Set([...ids, id])], projectSections: access.value.projectSections } : { projectIds: ids.filter(item => item !== id), projectSections: sectionsWithout(id) };
+  access.value = on ? { ...access.value, projectIds: [...new Set([...ids, id])] } : { ...access.value, projectIds: ids.filter(item => item !== id), projectSections: sectionsWithout(id) };
 }
 
 function appMode(id: string): string {
@@ -62,7 +63,7 @@ function appMode(id: string): string {
 
 function setAppMode(app: ConsoleAccessApp, value: string): void {
   const rest = sectionsWithout(app.id);
-  access.value = { projectIds: access.value.projectIds, projectSections: value === "pick" ? { ...rest, [app.id]: access.value.projectSections[app.id] ?? [] } : rest };
+  access.value = { ...access.value, projectSections: value === "pick" ? { ...rest, [app.id]: access.value.projectSections[app.id] ?? [] } : rest };
   if (value === "pick") void load(app);
 }
 
@@ -83,7 +84,7 @@ function setSection(app: ConsoleAccessApp, section: string, value: string): void
   if (!mode) return;
   const id = app.id;
   const list = access.value.projectSections[id] ?? [];
-  access.value = { projectIds: access.value.projectIds, projectSections: { ...access.value.projectSections, [id]: withSectionMode(list, section, mode) } };
+  access.value = { ...access.value, projectSections: { ...access.value.projectSections, [id]: withSectionMode(list, section, mode) } };
 }
 
 async function load(app: ConsoleAccessApp): Promise<void> {
@@ -118,7 +119,7 @@ watch(() => props.apps, () => {
 
 <template>
   <div class="grid gap-4">
-    <ConsoleRadioGroup v-model="scope" :items="scopes" variant="card" orientation="horizontal" fieldset-class="grid gap-2 sm:grid-cols-2" item-class="items-start" aria-label="Apps" :disabled="disabled" />
+    <ConsoleRadioGroup v-model="scope" :items="scopes" variant="card" orientation="horizontal" fieldset-class="grid gap-2 sm:grid-cols-3" item-class="items-start" aria-label="Apps" :disabled="disabled" />
 
     <fieldset v-if="access.projectIds" class="grid gap-2" :disabled="disabled">
       <legend class="vitehub-account-label mb-1.5">Apps</legend>

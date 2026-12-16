@@ -322,11 +322,12 @@ describe("signed Content room requests", () => {
     }
   })
 
-  it("does not forward a room outside a member's sections or save with read access", async () => {
+  it("does not forward a room outside a member's sections or save with read access or a read-only caller", async () => {
     const member = { via: "console", team: { id: "team-1" }, user: { id: "user-1" } } as const
     const save = new Request(origin + path + "?document=save", { method: "POST", body, headers: { origin } })
     const room = new Request(origin + path + "?clientId=42", { headers: { origin, upgrade: "websocket" } })
     await expect(forwardContentRoom(save, { ...target, caller: { ...member, sections: ["content:read"] } })).resolves.toMatchObject({ status: 403 })
+    await expect(forwardContentRoom(save, { ...target, caller: { ...member, readOnly: true } })).resolves.toMatchObject({ status: 403 })
     await expect(forwardContentRoom(room, { ...target, caller: { ...member, sections: ["kv"] } })).resolves.toMatchObject({ status: 403 })
   })
 

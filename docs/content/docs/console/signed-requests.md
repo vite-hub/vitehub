@@ -83,7 +83,7 @@ Without `--url`, a command calls its project's dev server unsigned. A dev server
 | Header | Value |
 | --- | --- |
 | `x-vitehub-signature` | `key=<NAME>, t=<seconds>, origin=<app origin>, body=<SHA-256>, v1=<signature>`, or `v2=<signature>` for a caller with `sections` |
-| `x-vitehub-caller` | Base64url JSON of the caller: `{"via":"cli"}`, or `{"via":"console","user":{...},"team":{...}}` from the Console. For forwarded CLI or MCP calls the Console adds `"surface":"cli"` or `"surface":"mcp"` and `"confirmed":true` after the person agrees to a destructive call. The MCP also adds `"readOnly":true` for `read_operation`. For a member with [section limits](#section-limits) the Console adds `"sections":[...]`. Older apps that do not recognize the signed surface refuse the call. |
+| `x-vitehub-caller` | Base64url JSON of the caller: `{"via":"cli"}`, or `{"via":"console","user":{...},"team":{...}}` from the Console. For forwarded CLI or MCP calls the Console adds `"surface":"cli"` or `"surface":"mcp"` and `"confirmed":true` after the person agrees to a destructive call. The MCP also adds `"readOnly":true` for `read_operation`, and the Console adds it on each call of a [read-only member](#read-only-callers). For a member with [section limits](#section-limits) the Console adds `"sections":[...]`. Older apps that do not recognize the signed surface refuse the call. |
 
 The signature is Ed25519 over these lines, joined with a line feed:
 
@@ -122,3 +122,15 @@ When a team member has [section limits](/docs/console/account/members#section-li
 The app keeps only the sections that both its `console.authorize` and the caller give, and makes a section read-only when either side only reads it. When nothing is left, it answers `403 CONSOLE_ACCESS_DENIED`. The limits never add a section that the app does not give.
 
 An app on a `vite-hub` version without section limits does not know `v2=` and answers `401 CONSOLE_SIGNATURE_INVALID`, so it never runs the call with more sections than the member has. Update the app to give access to members with limits.
+
+## Read-only callers
+
+A team member with the role `member` and no app grant only reads. See [App access](/docs/console/account/members#app-access). The Console signs each call of this member, from a page, the CLI, an API key, or MCP, with `"readOnly":true`. The app runs reads and dry runs, and answers `403 CONSOLE_ACCESS_DENIED` for each write or destructive operation. `consoleAccessWrites()` is `false` for each section, so the Console hides the write controls, the same as for `"<section>:read"`. Content rooms bind the member to read.
+
+An app on an older `vite-hub` acts as follows:
+
+- From `vite-hub` 0.2.0, the app refuses each write of the member with `403`. An app without this change still shows the write controls to the member, but each write fails. Update the app to hide them.
+- Before 0.2.0, the app does not know `readOnly` and refuses the signed caller. The member cannot open the app. Update the app.
+- The Console itself refuses live Content saves, Site access changes, Site visits, and Comments changes of the member, for each app version.
+
+Owners, admins, and members with write access do not get `readOnly`, so older apps treat them as before.

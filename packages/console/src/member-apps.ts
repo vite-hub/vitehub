@@ -1,40 +1,64 @@
 /*
- * The apps that a member of a team may reach. A team member with no row reaches every app of the team. A row limits
- * the member to the apps in `project_ids`, and an empty list is no app. The row counts only while the roles of the
- * person are exactly `member`: owners and admins always reach every app, so a limited person never manages the team.
- * A new app is not in any list, so a limited member does not see it until an owner or admin adds it.
+ * The apps that a member of a team may reach, and whether they may change them. A team member with no row reads every
+ * app and every section of the team and changes nothing. A row with `write_every_app` writes every app of the team, also
+ * apps linked later. Another row limits the member to the apps in `project_ids`, and an empty list is no app. The row
+ * counts only while the roles of the person are exactly `member`: owners and admins always write every app, so a
+ * limited person never manages the team. A new app is not in any list, so a limited member does not see it until an
+ * owner or admin adds it.
  * `project_sections` limits the Console sections of the member in some apps of the list, by app id. It only takes
  * sections away inside what each app gives, and an app without an entry keeps the app's sections. Only apps in the list
  * keep an entry: removing an app from the list, or the list itself, removes its sections.
  * This module does not check who may change a list; the `members.update` operation does.
  */
 import { and, eq, inArray, sql } from "drizzle-orm"
-import { primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core"
 
 import { readOnlySectionSuffix } from "@vite-hub/internal/operations"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
-import type { ConsoleProjectSections } from "@vite-hub/internal/console-operations"
+import type { ConsoleMemberAccess, ConsoleProjectSections } from "@vite-hub/internal/console-operations"
 import type { SQL, SQLWrapper } from "drizzle-orm"
 import type { ConsoleDatabase } from "./projects.ts"
 
 const { member } = authSqliteSchema
 
-/** One row for each member of a team who reaches only some apps of the team. */
+/**
+ * One row for each member of a team who reaches only some apps of the team, or who writes every app. A row with
+ * `writeEveryApp` keeps an empty `projectIds`, so a Console that does not know the column gives that member no app.
+ */
 export const consoleMemberApps = sqliteTable("console_member_apps", {
   memberId: text("member_id").notNull().references(() => member.id, { onDelete: "cascade" }),
   projectIds: text("project_ids", { mode: "json" }).$type<string[]>().notNull(),
   projectSections: text("project_sections", { mode: "json" }).$type<ConsoleProjectSections>(),
+  writeEveryApp: integer("write_every_app", { mode: "boolean" }),
 }, table => [primaryKey({ columns: [table.memberId] })])
+
+/** The stored row of a member, or empty fields when the member has no row. */
+export interface MemberAppRow {
+  projectIds?: string[] | null
+  projectSections?: ConsoleProjectSections | null
+  writeEveryApp?: boolean | null
+}
+
+/** The policy of a person in a team. `projectIds` `null` is every app, and `projectSections` `null` is no section limit. */
+export interface MemberAppPolicy {
+  access: ConsoleMemberAccess
+  projectIds: string[] | null
+  projectSections: ConsoleProjectSections | null
+  /** The person only reads: a plain member without a row. */
+  readOnly: boolean
+}
 
 /** `true` when the roles are exactly `member`, the only roles that an app list limits. */
 export function isPlainMember(roles: readonly string[]): boolean {
   return roles.length === 1 && roles[0] === "member"
 }
 
-/** The app list that applies to a person with these roles and this stored list. `null` is every app. */
-export function memberAppsFor(roles: readonly string[], projectIds: string[] | null | undefined): string[] | null {
-  return isPlainMember(roles) ? projectIds ?? null : null
+/** The policy of a person with these roles and this stored row. Owners and admins always write every app. */
+export function memberPolicyFor(roles: readonly string[], row: MemberAppRow | null | undefined): MemberAppPolicy {
+  if (!isPlainMember(roles) || row?.writeEveryApp) return { access: "write", projectIds: null, projectSections: null, readOnly: false }
+  if (!row?.projectIds) return { access: "read", projectIds: null, projectSections: null, readOnly: true }
+  return { access: "apps", projectIds: row.projectIds, projectSections: projectSectionsIn(row.projectSections, row.projectIds), readOnly: false }
 }
 
 /** The section limits of the apps in `projectIds`, each list without repeats. `null` when no app in the list has limits. */
@@ -54,9 +78,10 @@ export function sectionModeIn(sections: readonly string[] | null | undefined, se
   return sections.includes(section) ? "write" : undefined
 }
 
-/** The section limits that apply to a person with these roles and this stored row. `null` is no limit. */
-export function memberSectionsFor(roles: readonly string[], projectIds: string[] | null | undefined, sections: ConsoleProjectSections | null | undefined): ConsoleProjectSections | null {
-  return projectSectionsIn(sections, memberAppsFor(roles, projectIds))
+/** What a person gives in `section` of one app: the mode of its section list, and only `"read"` for a read-only person. */
+export function memberSectionMode(policy: { readOnly?: boolean, projectSections?: Readonly<ConsoleProjectSections> | null }, projectId: string, section: string): "read" | "write" | undefined {
+  const mode = sectionModeIn(policy.projectSections?.[projectId], section)
+  return mode && policy.readOnly ? "read" : mode
 }
 
 /** The apps that both lists allow. `null` in a list is every app. */
@@ -65,33 +90,34 @@ export function bothProjectLists(first: readonly string[] | null, second: readon
   return first.filter(id => second.includes(id))
 }
 
-/** The app list and section limits of a person in a team: `null` for every app and no limit, also when they are no member. */
-export async function memberAppPolicy(db: ConsoleDatabase, teamId: string, userId: string): Promise<{ projectIds: string[] | null, projectSections: ConsoleProjectSections | null }> {
-  const [row] = await db.select({ role: member.role, projectIds: consoleMemberApps.projectIds, projectSections: consoleMemberApps.projectSections }).from(member)
+/** The columns of the member row that {@link memberPolicyFor} reads, for a query that joins `console_member_apps`. */
+export const memberAppColumns = { projectIds: consoleMemberApps.projectIds, projectSections: consoleMemberApps.projectSections, writeEveryApp: consoleMemberApps.writeEveryApp }
+
+/** The policy of a person in a team, or `undefined` when they are no member. */
+export async function memberAppPolicy(db: ConsoleDatabase, teamId: string, userId: string): Promise<MemberAppPolicy | undefined> {
+  const [row] = await db.select({ role: member.role, ...memberAppColumns }).from(member)
     .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
     .where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
-  if (!row) return { projectIds: null, projectSections: null }
-  const roles = row.role.split(",").map(role => role.trim())
-  return { projectIds: memberAppsFor(roles, row.projectIds), projectSections: memberSectionsFor(roles, row.projectIds, row.projectSections) }
+  return row && memberPolicyFor(row.role.split(",").map(role => role.trim()), row)
 }
 
 /** The app list of a person in a team: `null` for every app, also when they are no member. */
 export async function memberAppIds(db: ConsoleDatabase, teamId: string, userId: string): Promise<string[] | null> {
-  return (await memberAppPolicy(db, teamId, userId)).projectIds
+  return (await memberAppPolicy(db, teamId, userId))?.projectIds ?? null
 }
 
 /**
- * Store the app list of a person in a team, with the section limits of its apps. `null` removes the list and its
- * limits, so the person reaches every app again with the sections that each app gives.
+ * Store the access of a person in a team. A list of apps keeps the section limits of its apps. `"read"` removes the row,
+ * so the person reads every app. `"write"` writes every app.
  */
-export async function setMemberApps(db: ConsoleDatabase, memberId: string, projectIds: readonly string[] | null, projectSections?: Readonly<ConsoleProjectSections> | null): Promise<void> {
-  if (!projectIds) {
+export async function setMemberApps(db: ConsoleDatabase, memberId: string, projectIds: readonly string[] | "read" | "write", projectSections?: Readonly<ConsoleProjectSections> | null): Promise<void> {
+  if (projectIds === "read") {
     await db.delete(consoleMemberApps).where(eq(consoleMemberApps.memberId, memberId))
     return
   }
-  const ids = [...new Set(projectIds)]
-  const values = { memberId, projectIds: ids, projectSections: projectSectionsIn(projectSections, ids) }
-  await db.insert(consoleMemberApps).values(values).onConflictDoUpdate({ target: consoleMemberApps.memberId, set: { projectIds: values.projectIds, projectSections: values.projectSections } })
+  const ids = projectIds === "write" ? [] : [...new Set(projectIds)]
+  const values = { memberId, projectIds: ids, projectSections: projectIds === "write" ? null : projectSectionsIn(projectSections, ids), writeEveryApp: projectIds === "write" ? true : null }
+  await db.insert(consoleMemberApps).values(values).onConflictDoUpdate({ target: consoleMemberApps.memberId, set: { projectIds: values.projectIds, projectSections: values.projectSections, writeEveryApp: values.writeEveryApp } })
 }
 
 /**
@@ -113,6 +139,6 @@ export async function removeMemberApp(db: ConsoleDatabase, teamId: string, proje
 export function memberReaches(projectId: SQLWrapper | string): SQL {
   const owner = eq(consoleMemberApps.memberId, member.id)
   return sql`(trim(${member.role}) <> 'member'
-    or not exists (select 1 from ${consoleMemberApps} where ${owner})
+    or not exists (select 1 from ${consoleMemberApps} where ${owner} and coalesce(${consoleMemberApps.writeEveryApp}, 0) = 0)
     or exists (select 1 from ${consoleMemberApps}, json_each(${consoleMemberApps.projectIds}) where ${owner} and json_each.value = ${projectId}))`
 }

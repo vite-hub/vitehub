@@ -37,7 +37,7 @@ async function operationAuthConsole(context: AuthOperationContext): Promise<{ ap
   if (access.via === "console" && email) {
     host.actor = { email };
     if (isVerifiedConsoleOwner(access.team?.role, readConsoleAccessUser(access)?.emailVerified) &&
-        !access.readOnly && consoleAccessWrites(access, "auth"))
+        consoleAccessWrites(access, "auth"))
       host.actor.canAppointFirstAdmin = true;
   }
   const api = getAuthConsoleForRequest(request, isRequestEvent(context.event) ? context.event : undefined, host);
