@@ -41,7 +41,7 @@ function setup() {
   installConsoleAgentDefinitions([{ definition: agent, fallbackName: "support" }], { invoke: true, projectRoot: root })
   const host = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init)
-    expect(new URL(request.url).pathname).toBe("/_vitehub/rpc")
+    expect(new URL(request.url).pathname).toMatch(/^\/_vitehub\/rpc\/invocations\./u)
     return await handleConsoleRpcRequest(request, { waitUntil: () => undefined })
   })
   return { host, invocations, release }

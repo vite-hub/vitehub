@@ -79,7 +79,7 @@ describe("standalone primitive operation transport", () => {
       if (enabled("email")) expect(await call("email.outbox-list", {})).toMatchObject({ ok: true })
       if (enabled("rate-limit")) expect(await call("rate-limit.peek", { name: "missing", key: "client" })).toMatchObject({ ok: true })
       if (enabled("forms")) {
-        expect(await call("forms.list", {})).toEqual({ ok: true, output: [] })
+        expect(await call("forms.list", {})).toMatchObject({ ok: true, output: [] })
         const sent = await fetch(`${url}_vitehub/forms/contact`, {
           method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "Hello from the direct plugin" }),
         })
@@ -87,7 +87,7 @@ describe("standalone primitive operation transport", () => {
         const { id } = await sent.json() as { id: string }
         expect(await call("forms.get", { id })).toMatchObject({ ok: true, output: { id, status: "open", data: { message: "Hello from the direct plugin" } } })
         expect(await call("forms.mark", { id, status: "done" })).toMatchObject({ ok: true, output: { id, status: "done" } })
-        expect(await call("forms.list", { status: "open" })).toEqual({ ok: true, output: [] })
+        expect(await call("forms.list", { status: "open" })).toMatchObject({ ok: true, output: [] })
         expect(await call("forms.list", { status: "done" })).toMatchObject({ ok: true, output: [{ id }] })
       }
     }

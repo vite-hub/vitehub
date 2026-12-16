@@ -643,7 +643,7 @@ export default { plugins: [hubBlob({ driver: "fs" }), hubEnv({ server: {} }), ni
         authorization: undefined,
         signature: expect.stringContaining("key=CI"),
         body: { input: { id: "ainv_1" }, operation: "invocations.cancel" },
-        url: "/_vitehub/rpc",
+        url: "/_vitehub/rpc/invocations.cancel",
       }]);
     }
     finally {
