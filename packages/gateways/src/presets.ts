@@ -3,11 +3,13 @@ import { cloudflareJevBaseURL, askJev } from "./jev.ts"
 import { aiGatewayAsks, aiGatewayBinding, aiGatewayModelCredentials, aiGatewayOpenAIChat, aiGatewayOptionalCredentials, aiGatewayResponsesRoute, aiGatewaySdkOnly, aiGatewayStructuredOutputs, normalizeAiGateway, resolveAiGatewaySecret } from "./definition.ts"
 import { gatewayDiagnostics } from "./diagnostics.ts"
 import { aiGatewayVendorNames, readAiGatewayEnv } from "./env.ts"
+import { anthropicFederationKey, openaiFederationKey } from "./federation.ts"
 
 import type { AskQuestions } from "./ask.ts"
 import type { AiGatewayEnvFieldName, AiGatewayEnvPreset } from "./env.ts"
 import type { JevRequestContext, JevRoute } from "./jev.ts"
 import type { AiGatewayModelCredentialsResolver, AiGatewayOptionalCredentials } from "./definition.ts"
+import type { AnthropicFederation, OpenAIFederation } from "./federation.ts"
 import type { AiGateway, AiGatewayCapabilities, AiGatewayAsk, AiGatewayAskResult, AiGatewayContext, AiGatewayDefinition, AiGatewayRoute, AiGatewayApiKey, AiGatewaySealedSecret, AiGatewaySecret, AiGatewayUsage, AiGatewayValue } from "./types.ts"
 
 /** Options shared by every gateway preset. */
@@ -26,6 +28,19 @@ export interface AiGatewayBindingOptions {
    */
   binding: string
   apiKey?: never
+  federation?: never
+  headers?: never
+}
+
+/** Options for `openai()` and `anthropic()` with workload identity federation. */
+export interface AiGatewayFederationOptions<TFederation extends AnthropicFederation | OpenAIFederation> {
+  /**
+   * The provider IDs of a federation rule. Each request exchanges an OIDC identity token for a short-lived access token,
+   * so the app holds no key. The gateway keeps the access token until shortly before it expires.
+   */
+  federation: TFederation
+  apiKey?: never
+  binding?: never
   headers?: never
 }
 
@@ -267,7 +282,17 @@ function modelGateway<TRoutes extends AiGatewayRoute>(definition: AiRoutedGatewa
   return createAiGateway(definition, extras) as AiModelGateway<TRoutes>
 }
 
-function providerGateway<TRoutes extends AiGatewayRoute>(definition: AiRoutedGatewayDefinition<TRoutes>, options: AiGatewayPresetOptions | AiGatewayBindingOptions | undefined, extras?: Pick<AiGatewayExtras, "openAIChat">): AiModelGateway<TRoutes> {
+function providerGateway<TRoutes extends AiGatewayRoute, TFederation extends AnthropicFederation | OpenAIFederation>(
+  definition: AiRoutedGatewayDefinition<TRoutes>,
+  options: AiGatewayPresetOptions | AiGatewayBindingOptions | AiGatewayFederationOptions<TFederation> | undefined,
+  federationKey: (federation: TFederation) => AiGatewaySecret,
+  extras?: Pick<AiGatewayExtras, "openAIChat">,
+): AiModelGateway<TRoutes> {
+  if (options && "federation" in options) {
+    const { federation, ...rest } = options
+    if (!federation || Object.keys(rest).length) throw gatewayDiagnostics.GATEWAYS_R0001({ message: `[vitehub] ${definition.name}({ federation }) needs the federation IDs and takes no other option.` })
+    return modelGateway({ ...definition, apiKey: federationKey(federation), auth: "bearer" }, extras)
+  }
   if (!options || !("binding" in options)) return modelGateway(preset(definition, options), extras)
   const { binding, ...rest } = options
   if (typeof binding !== "string" || !binding || Object.keys(rest).length) {
@@ -408,22 +433,23 @@ export function vercel(options?: VercelGatewayOptions): AiGateway<{ ask: true, r
 
 /**
  * The OpenAI API with an API key. Serves Codex and AI SDK models. Reads `OPENAI_API_KEY`. Its AI SDK models use
- * `@ai-sdk/openai` for both `chat` and `responses`. With `binding`, a Cloudflare binding supplies the credential.
+ * `@ai-sdk/openai` for both `chat` and `responses`. With `binding`, a Cloudflare binding supplies the credential. With
+ * `federation`, an OIDC identity token is exchanged for an access token.
  */
-export function openai(options?: AiGatewayPresetOptions | AiGatewayBindingOptions): AiModelGateway<"codex" | "openai-compatible"> {
+export function openai(options?: AiGatewayPresetOptions | AiGatewayBindingOptions | AiGatewayFederationOptions<OpenAIFederation>): AiModelGateway<"codex" | "openai-compatible"> {
   return providerGateway({
     name: "openai",
     baseURL: { "codex": "https://api.openai.com/v1", "openai-compatible": "https://api.openai.com/v1" },
     apiKey: apiKeyFromEnv("openai"),
-  }, options, { openAIChat: true })
+  }, options, openaiFederationKey, { openAIChat: true })
 }
 
 /**
  * The Anthropic API with an API key. Serves Claude Code and AI SDK models. Reads `ANTHROPIC_API_KEY`. With `binding`,
- * a Cloudflare binding supplies the credential.
+ * a Cloudflare binding supplies the credential. With `federation`, an OIDC identity token is exchanged for an access token.
  */
-export function anthropic(options?: AiGatewayPresetOptions | AiGatewayBindingOptions): AiModelGateway<"claude-code"> {
-  return providerGateway<"claude-code">({ name: "anthropic", baseURL: { "claude-code": "https://api.anthropic.com" }, apiKey: apiKeyFromEnv("anthropic"), auth: "x-api-key" }, options)
+export function anthropic(options?: AiGatewayPresetOptions | AiGatewayBindingOptions | AiGatewayFederationOptions<AnthropicFederation>): AiModelGateway<"claude-code"> {
+  return providerGateway<"claude-code", AnthropicFederation>({ name: "anthropic", baseURL: { "claude-code": "https://api.anthropic.com" }, apiKey: apiKeyFromEnv("anthropic"), auth: "x-api-key" }, options, anthropicFederationKey)
 }
 
 /** Options for a provider with an international and a China platform. */

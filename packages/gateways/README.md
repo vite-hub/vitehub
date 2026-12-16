@@ -241,6 +241,10 @@ const { text } = await generateText({ model, prompt: 'Hello' })
 
 On Cloudflare Workers, `anthropic({ binding: "CLAUDE" })` and `openai({ binding: "OPENAI" })` send AI SDK model requests through a [`federated_credentials` binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/federated-credentials/) of your Wrangler config. Cloudflare authenticates each request, so the Worker holds no API key. The binding exists only in a deployed Worker and serves no Driver. A missing binding fails with `GATEWAYS_BINDING_MISSING`.
 
+## Workload identity federation
+
+`anthropic({ federation: { organizationId, federationRuleId } })` and `openai({ federation: { identityProviderId, serviceAccountId } })` exchange an OIDC identity token for a short-lived access token, so the app stores no provider key. They serve AI SDK models and the Claude Code and Codex Drivers. On Vercel the token comes from the running Function. Elsewhere pass `identityToken`, such as `() => env.OPENAI_OIDC.getToken()` for a Cloudflare `oidc_tokens` binding. The gateway keeps the access token until shortly before it expires. A Driver run that lasts longer than the token lifetime fails. Read [Workload identity federation](https://vitehub.dev/docs/gateways/configure#workload-identity-federation).
+
 ## Cloudflare AI Gateway
 
 `cloudflare()` sends AI SDK model requests to the [OpenAI-compatible endpoint](https://developers.cloudflare.com/ai-gateway/usage/chat-completion/) of a Cloudflare AI Gateway: `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat/chat/completions`. This endpoint supports only `api: 'chat'`; `api: 'responses'` is rejected. Model IDs are `{provider}/{model}`, such as `openai/gpt-5` or `workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast`.
