@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { isConsoleEmbed, startConsoleEmbed, tellConsoleEmbedParent } from "../src/console/runtime/client/embed.ts"
+import { consoleEmbedAllows, isConsoleEmbed, startConsoleEmbed, tellConsoleEmbedParent } from "../src/console/runtime/client/embed.ts"
 
 function frameParent() {
   const sent: [unknown, string][] = []
@@ -32,6 +32,15 @@ describe("the Console editor embed", () => {
     tellConsoleEmbedParent("ready")
     expect(isConsoleEmbed()).toBe(true)
     expect(parent.sent).toEqual([])
+  })
+
+  it("lets the embed show document editor paths only", () => {
+    startConsoleEmbed(query("https://app.example.com"), frameParent())
+    expect(consoleEmbedAllows("/content/posts/hello")).toBe(true)
+    expect(consoleEmbedAllows("/content/posts/other")).toBe(true)
+    for (const path of ["/", "/env", "/content", "/content/-/settings", "/agents/bot", "/app-settings/danger"]) expect(consoleEmbedAllows(path), path).toBe(false)
+    startConsoleEmbed(query("https://app.example.com"), undefined)
+    expect(consoleEmbedAllows("/env")).toBe(true)
   })
 
   it("is not the embed in a tab or without the embed query", () => {

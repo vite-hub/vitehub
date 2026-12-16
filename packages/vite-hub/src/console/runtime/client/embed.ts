@@ -8,7 +8,7 @@
  * rest of the Console. The embed tells its parent with `postMessage` to the origin of `project` only, the one origin
  * that the server allowed to frame the page. It never sends document data, and it has no sign-in of its own.
  */
-import { consoleEditorEmbedQuery, consoleEmbedMessage } from "@vite-hub/runtime/internal/console"
+import { consoleEditorEmbedQuery, consoleEmbedMessage, isConsoleEditorEmbedPath } from "@vite-hub/runtime/internal/console"
 
 import type { ConsoleEmbedEvent } from "@vite-hub/runtime/internal/console"
 
@@ -37,6 +37,15 @@ export function startConsoleEmbed(search: string, frameParent: ConsoleEmbedParen
 /** Whether this page is the editor embed. */
 export function isConsoleEmbed(): boolean {
   return embed
+}
+
+/**
+ * Whether the page may show the Console path `path`, such as the target of a router navigation. The embed shows document
+ * editor paths only (`isConsoleEditorEmbedPath()`), so a link, a shortcut, or a redirect in the frame cannot open another
+ * section. A page that is not the embed may show any path.
+ */
+export function consoleEmbedAllows(path: string): boolean {
+  return !embed || isConsoleEditorEmbedPath(path)
 }
 
 /** Tells the page that frames the embed what happened. */

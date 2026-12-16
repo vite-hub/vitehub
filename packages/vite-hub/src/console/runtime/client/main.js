@@ -35,7 +35,7 @@ import { consoleAccountViewsKey } from "./account-views";
 import { browserConsoleChunkHost, consoleProjectChunkHref, installConsoleRouterChunkRecovery } from "./chunk-recovery";
 import { consoleAppearanceKey, consoleDarkSchemeQuery, startConsoleAppearance } from "./appearance";
 import { addConsoleIcons, deferLucideIcons } from "./icons";
-import { isConsoleEmbed, startConsoleEmbed } from "./embed";
+import { consoleEmbedAllows, isConsoleEmbed, startConsoleEmbed } from "./embed";
 import { loadConsolePageTools } from "./page-tools";
 import { consoleMcpClientPath, consoleProjectReady, finishConsoleMcpSignIn, openConsoleProject, openConsoleSite, startConsoleAccount, startConsoleProjects, useConsoleProjects } from "./project-session";
 import { memoryProjectStorage } from "./projects";
@@ -460,6 +460,7 @@ watch(() => projects.gate.value.kind, (_kind, previous) => {
   if (previous === "ready") cancelChunkRecovery();
 }, { flush: "sync" });
 
+router.beforeEach(to => consoleEmbedAllows(to.path));
 router.beforeEach(async (to) => {
   await consoleProjectReady();
   return resolveConsoleSectionDeepLink(router, to, async () => {
