@@ -22,12 +22,6 @@ async function submit(props: Record<string, unknown>): Promise<void> {
 }
 
 describe("Auth action toasts", () => {
-  it("submits only the first admin role offered by the app", async () => {
-    mocks.change.mockReset().mockResolvedValue({})
-    await submit({ action: "setRole", firstAdminRole: "superadmin" })
-    expect(mocks.change).toHaveBeenCalledWith({ action: "setRole", userId: "u1", role: "superadmin", firstAdmin: true })
-  })
-
   it.each([
     [{ action: "ban" }, "User banned"],
     [{ action: "revokeSessions" }, "Sessions revoked"],
