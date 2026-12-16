@@ -147,9 +147,9 @@ export function createOperationRegistry(sources: Iterable<{ operations: readonly
 function sectionAllow(operation: AnyOperation): (ctx: CallContext<OperationApp>, input?: unknown) => Verdict {
   return (ctx, input) => {
     const { access } = ctx.app
-    if (input === undefined) return operationListed(access, operation) ? true : { needs: operationAccessDenial(operation.name, operationSection(operation, undefined)).fix }
+    if (input === undefined) return operationListed(access, operation) ? true : operationAccessDenial(operation.name, operationSection(operation, undefined))
     const section = operationSection(operation, input)
-    if (!operationAccessAllows(access, section)) return { needs: operationAccessDenial(operation.name, section).fix }
+    if (!operationAccessAllows(access, section)) return operationAccessDenial(operation.name, section)
     if (!operationAccessAllows(access, section, operationCall(operation, input))) return { needs: `the ${JSON.stringify(section)} section without ":read" in console.authorize, since ${operation.name} is a ${operation.kind} operation` }
     return true
   }
@@ -234,13 +234,18 @@ export function operationListed(access: OperationAccess, operation: Pick<AnyOper
  * Why the access refuses a call to a section, with the `console.authorize` grant that would allow it. A scoped section,
  * such as `"blob:default"`, names the scope and the whole section.
  */
-export function operationAccessDenial(operationName: string, section: string | false | undefined): { fix: string, message: string } {
-  if (!section) return { fix: "Check the input of the call.", message: `The input of ${operationName} names no section that this access can check.` }
+export function operationAccessDenial(operationName: string, section: string | false | undefined): { fix: string, message: string, needs: string } {
+  if (!section) return { fix: "Check the input of the call.", message: `The input of ${operationName} names no section that this access can check.`, needs: "an input that names a section this access can check" }
   const separator = section.indexOf(":")
-  if (separator === -1) return { fix: `Return ${JSON.stringify(section)} in the sections of console.authorize.`, message: `This access does not include the ${JSON.stringify(section)} section, which ${operationName} needs.` }
+  if (separator === -1) {
+    const needs = `${JSON.stringify(section)} in the sections of console.authorize`
+    return { fix: `Return ${needs}.`, message: `This access does not include the ${JSON.stringify(section)} section, which ${operationName} needs.`, needs }
+  }
   const parent = section.slice(0, separator)
+  const needs = `${JSON.stringify(section)} (only this scope) or ${JSON.stringify(parent)} (every scope) in the sections of console.authorize`
   return {
-    fix: `Return ${JSON.stringify(section)} (only this scope) or ${JSON.stringify(parent)} (every scope) in the sections of console.authorize.`,
+    fix: `Return ${needs}.`,
+    needs,
     message: `This access does not include ${JSON.stringify(section)}. ${operationName} needs it for the ${JSON.stringify(section.slice(separator + 1))} scope of the ${JSON.stringify(parent)} section.`,
   }
 }

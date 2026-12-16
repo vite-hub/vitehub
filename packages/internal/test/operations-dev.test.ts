@@ -12,7 +12,7 @@ import { operationRpcBody } from "../test-utils/operation-rpc.ts"
 
 function fixture() {
   const run = vi.fn((input: { text: string }) => input.text)
-  const operation = defineOperation({ name: "test.echo", description: "Echo.", input: v.object({ text: v.string() }), kind: "write", section: "test", run })
+  const operation = defineOperation({ name: "test.echo", description: "Echo.", input: v.object({ text: v.string() }), kind: "write", mcp: { catalog: true }, report: output => `Echoed ${output}.`, section: "test", run })
   const large = defineOperation({ ...operation, name: "test.large", maxRequestBytes: 128 * 1024 })
   const handler = createStandaloneOperationHandler([{ operations: [operation, large], plugin: "test" }], "/server/project")
   const request = (call: { operation: string, input: unknown }, headers: Record<string, string> = {}, url = "http://localhost/_vitehub/rpc", ip: string | null = "127.0.0.1") => Object.assign(new Request(url, {
@@ -109,7 +109,7 @@ describe("local operation RPC", () => {
     const { handler, request } = fixture()
     await expect((await handler.fetch(request({ operation: "test.echo", input: { text: "hi" } }))).json()).resolves.toEqual({ t: "s", i: "test-call", r: "hi" })
     const failed = await (await handler.fetch(request({ operation: "test.echo", input: { text: 42 } }))).json()
-    expect(failed).toMatchObject({ t: "s", i: "test-call", e: { code: "INTERNAL_R0022", status: 400 } })
+    expect(failed).toMatchObject({ t: "s", i: "test-call", e: { code: "WHOCALLS_INVALID_INPUT", status: 400 } })
     expect(Object.keys(failed.e)).not.toContain("stack")
   })
 })
