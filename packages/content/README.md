@@ -28,7 +28,7 @@ Content plugins, such as `json()`, `media()`, or `sqlite-full-text-search`, go i
 evaluated when the content runtime is created and can be changed by rebuilding
 or recreating that runtime.
 
-Content uses the app's `comark`, `@comark/html`, and `comark-ui` (0.12 or later), so the app and Content parse and render with one copy. pnpm and npm install them with Content. Install `comark` yourself when you import a parse plugin directly:
+Content uses the app's `comark`, `@comark/html` and `comark-ui` packages to parse and render pages. pnpm and npm install them with Content. Install `comark` yourself when you import a parse plugin directly:
 
 ```sh
 pnpm add comark
@@ -325,7 +325,9 @@ The HTML is sanitized, so it is safe for `v-html` and `innerHTML` with Markdown 
 
 Frontmatter stays out of the body: the Comark UI properties box shows only where a document writes `::properties`.
 
-Content bundles Comark UI's parser and editor implementation. The Tiptap packages of `@vite-hub/content/editor` are optional peers: an app that edits Content installs `@tiptap/core`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/extension-image`, `@tiptap/extension-list`, and `@tiptap/extension-table`. In Node, the editor import gives `CONTENT_EDITOR_PACKAGES_MISSING` if an editor package is missing. A bundler can report the missing package at build time instead.
+Content bundles the Comark UI editor so Rich and Live apply the same loss check even with an older page renderer. Use Source for shared link definitions such as `[trail]: /walk`. Inline links and component references stay editable in Rich.
+
+The Tiptap packages of `@vite-hub/content/editor` are optional peers. An app that edits Content installs `@tiptap/core`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/extension-image`, `@tiptap/extension-list`, and `@tiptap/extension-table`. In Node, the editor import gives `CONTENT_EDITOR_PACKAGES_MISSING` if an editor package is missing. A bundler can report the missing package at build time instead.
 
 Content leaves Vue to the UI package. Nuxt UI supplies the application's theme tokens; Nuxt UI Prose components are not needed. The preset's file include plugin stays off. Content leaves badge and chip images as URLs instead of downloading them during parsing. Icons and diagrams use Comark UI's default resolvers; override their plugins in `markdown.plugins` for an offline or private renderer.
 

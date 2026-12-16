@@ -264,9 +264,9 @@ catalogs:
 overrides:
   # Bundle the inspector from https://github.com/words-with-agents/is-mcp-ok/pull/56 until it ships on npm.
   "@vite-hub/mcp>is-mcp-ok": https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@755239c
-  # Keep the preview out of published manifests until https://github.com/onmax/comark-ui/pull/564 ships.
-  comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@b56fef2
-  comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@b56fef2
+  # Keep the preview out of published manifests until https://github.com/onmax/comark-ui/pull/569 ships.
+  comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@ecb78af
+  comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@ecb78af
   # micromark 4.0.3 parses block quotes and nested lists in quadratic time.
   # Remove when micromark releases a fix (https://github.com/micromark/micromark/issues/246).
   "mdast-util-from-markdown>micromark": 4.0.2

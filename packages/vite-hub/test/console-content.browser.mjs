@@ -1076,7 +1076,7 @@ test("A Markdown field on a JSON singleton saves the formatted text and reloads 
 });
 
 test("A Markdown field can edit source the rich editor cannot preserve", { timeout: 120_000 }, async () => {
-  const original = "* Main hours\n\n+ Holiday hours\n";
+  const original = "[Main hours][hours] and [Holiday hours][hours]\n\n[hours]: /hours\n";
   await withMarkdownSettings({ hours: original }, async (page, controls) => {
     const hours = page.locator("textarea#field-hours");
     await hours.waitFor();

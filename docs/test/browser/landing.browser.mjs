@@ -82,6 +82,8 @@ test("the CMS demo keeps drafts and comments with their page", async (t) => {
   const button = (name) => demo.getByRole("button", { name, exact: true });
 
   await button("crossing.md").waitFor();
+  assert.equal(await page.getByRole("link", { name: "Register your own components" }).getAttribute("href"), "/docs/cms/markdown-components");
+  await page.getByText("Let editors write drafts and publishers release them.").waitFor();
   assert.equal(await demo.getByText("crossing.md", { exact: true }).filter({ visible: true }).count(), 1);
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await page.locator("html.dark").waitFor();
