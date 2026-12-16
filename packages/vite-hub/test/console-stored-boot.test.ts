@@ -28,11 +28,16 @@ afterEach(() => {
 })
 
 function server() {
-  const answers = { account: ada as ConsoleAccount | undefined, sections: ["kv", "logs"], projectStatus: 200, projectCode: "CONSOLE_ACCESS_DENIED", hold: false, holdAccount: false, navigation: true }
+  const answers = { account: ada as ConsoleAccount | undefined, sections: ["kv", "logs"], projectStatus: 200, projectCode: "CONSOLE_ACCESS_DENIED", hold: false, holdAccount: false, navigation: true, mcpServer: false }
   const sent: string[] = []
+  const mcp: unknown[] = []
   const held: (() => void)[] = []
   const fetch = vi.fn(operationRpcFetch(async (url: string, init: RequestInit) => {
     const call = url === "/api/account" ? "account" : `${operationRpcRequest(init.body).operation} ${url}`
+    if (call === "mcp-client.list /api/mcp-client") {
+      mcp.push(operationRpcRequest(init.body).input)
+      return Response.json({ ok: true, value: { connections: [], servers: answers.mcpServer ? [{ label: "Shop", url: "https://app.example.com/mcp" }] : [] } })
+    }
     sent.push(call)
     const account = answers.account
     if (answers.hold || (answers.holdAccount && call === "account")) await new Promise<void>(resolve => held.push(resolve))
@@ -45,6 +50,7 @@ function server() {
   return {
     answers,
     fetch,
+    mcp,
     sent,
     release: () => {
       answers.hold = false
@@ -85,6 +91,19 @@ async function firstVisit(app: ReturnType<typeof server>) {
 }
 
 describe("account Console with stored reads", () => {
+  it("asks once for the MCP server of the app, and lists MCP only when the app announces one", async () => {
+    const quiet = server()
+    const none = await firstVisit(quiet)
+    await vi.waitFor(() => expect(quiet.mcp).toEqual([{ origin: "https://app.example.com" }]))
+    expect((await none.sections.loadConsoleNavigation("/_vitehub/api/sections"))?.sections).toEqual(["kv", "logs"])
+
+    const announcing = server()
+    announcing.answers.mcpServer = true
+    const page = await firstVisit(announcing)
+    await vi.waitFor(async () => expect((await page.sections.loadConsoleNavigation("/_vitehub/api/sections"))?.sections).toEqual(["kv", "mcp", "logs"]))
+    expect(announcing.mcp).toEqual([{ origin: "https://app.example.com" }])
+  })
+
   it("shows a switcher check that finishes after the stored account refreshes", async () => {
     const app = server()
     await firstVisit(app)

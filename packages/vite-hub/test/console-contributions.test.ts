@@ -139,11 +139,12 @@ describe("Console primitive catalog", () => {
     }
   })
 
-  it("treats setup and site as Console tools, and the MCP client as no section of an app", () => {
-    expect(isConsoleToolSection("mcp-client")).toBe(false)
+  it("treats setup and site as Console tools, and MCP as a primitive that the Console adds when the app announces a server", () => {
+    expect(isConsoleToolSection("mcp")).toBe(false)
     expect(isConsoleToolSection("setup")).toBe(true)
     expect(isConsoleToolSection("site")).toBe(true)
     expect(isConsoleToolSection("env")).toBe(false)
+    expect(consolePrimitives.map(entry => entry.id)).toContain("mcp")
     expect(consolePrimitives.map(entry => entry.id)).not.toContain("mcp-client")
   })
 

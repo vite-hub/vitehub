@@ -11,6 +11,14 @@ Use **MCP client** to run tools, get prompts and read resources and skill files.
 
 You do not set anything in the app. Open the [ViteHub Console](/docs/console) and select **MCP client** in the account sidebar. The page belongs to you, not to one app, so the same connections show in every app. The app needs no `@modelcontextprotocol/sdk` and no `console` option for it.
 
+## MCP inside an app
+
+When an app announces an MCP server, its sidebar and its Overview also list **MCP**. This page is the same client, with the server of this app already chosen. It shows your connections to that server and no other. When you have none, **Connect** opens the sign-in for that server, so you do not type its URL.
+
+The connections stay yours: a connection that you make here also shows on the **MCP client** page, and one that you make there shows here. The sign-in returns to the page where you started it. Anyone who can open the app sees **MCP**, because the connection and its credentials belong to the person, not to the app. [Section limits](/docs/console/account/members) of a member do not apply to it.
+
+The Console decides that an app has an MCP server from the same metadata as the suggestions below. An app with `mcp: { auth: false }` serves no `/.well-known/oauth-protected-resource`, so **MCP** does not show for it. Connect to its URL from the **MCP client** page.
+
 The page suggests the servers that the apps of your active team announce in their [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) metadata at `/.well-known/oauth-protected-resource`, such as an app's own [`/mcp`](/docs/mcp). The Console checks at most 20 apps of the team. To connect to another server, enter its full URL, such as `https://example.com/mcp`. URLs, OAuth endpoints and redirects must use HTTPS.
 
 ## Inspect a connection

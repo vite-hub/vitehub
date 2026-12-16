@@ -19,6 +19,7 @@ const ConsoleHome = () => import("../components/console-home.vue");
 const ConsoleLogs = () => import("../components/console-logs.vue");
 const ConsoleKv = () => import("../components/console-kv.vue");
 const ConsoleSite = () => import("../components/console-site.vue");
+const ConsoleMcpClient = () => import("../components/console-mcp-client.vue");
 const ConsoleSkills = () => import("../components/console-skills.vue");
 const ConsoleSetup = () => import("../components/console-setup.vue");
 const ConsoleWebhooks = () => import("../components/console-webhooks.vue");
@@ -118,6 +119,13 @@ const router = createRouter({
     consolePendingSectionRoute,
     { component: ConsoleLogs, name: "vitehub-console-logs", path: "/logs", meta: { consoleSection: "logs", title: "Logs · ViteHub Console" }, props: { logsBase: "/_vitehub/api/logs", sectionsBase } },
     { component: ConsoleEnv, name: "vitehub-console-env", path: "/env", meta: { consoleSection: "env", title: "Env · ViteHub Console" }, props: { agentsBase: "/_vitehub/api/agents", definitionsBase: "/_vitehub/api/definitions", kvBase: "/_vitehub/api/kv", envBase: "/_vitehub/api/env", searchBase: "/_vitehub/api/search", sectionsBase } },
+    {
+      component: ConsoleMcpClient,
+      name: "vitehub-console-mcp",
+      path: "/mcp",
+      meta: { consoleSection: "mcp", title: "MCP · ViteHub Console" },
+      props: { project: true },
+    },
     {
       component: ConsoleHome,
       name: "vitehub-console",
@@ -473,7 +481,7 @@ router.afterEach((to, _from, failure) => {
   void loadSections().then((installed) => {
     if (
       installed &&
-      !installed.includes(section) &&
+      isConsoleSectionRevoked(section, { sections: installed }) &&
       router.currentRoute.value.fullPath === to.fullPath
     ) {
       void router.replace({ name: "vitehub-console" });

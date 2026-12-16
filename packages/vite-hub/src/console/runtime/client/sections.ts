@@ -3,7 +3,7 @@ import type { ConsoleSectionDetails, ConsoleSectionId } from "../sections"
 import type { RouteLocationNormalized, RouteLocationRaw, RouteRecordRaw, Router } from "vue-router"
 
 import { parseConsoleContributedSection } from "../definitions"
-import { consoleSectionDetails, consoleSectionRouteName, isConsoleBuiltinSectionId, isConsoleSectionId } from "../sections"
+import { consoleSectionDetails, consoleSectionRouteName, insertConsoleSection, isConsoleBuiltinSectionId, isConsoleSectionId } from "../sections"
 import { requestConsole } from "./request"
 
 export interface ConsoleNavigation {
@@ -67,6 +67,24 @@ export function resolveConsoleSectionDetails(
     : undefined
 }
 
+let mcpAnnounced = false
+
+function withMcpSection(navigation: ConsoleNavigation): ConsoleNavigation {
+  return mcpAnnounced && !navigation.sections.includes("mcp") ? { ...navigation, sections: insertConsoleSection(navigation.sections, "mcp") } : navigation
+}
+
+/**
+ * Show the MCP section in the navigation of `base`, and in every later answer, or stop. The app does not list it: the
+ * Console server learns from the app's OAuth protected resource metadata that the app serves an MCP server.
+ */
+export function setConsoleMcpSection(base: string, announced: boolean): void {
+  mcpAnnounced = announced
+  const known = navigationValues.get(base)
+  if (!known) return
+  const sections = announced ? known.sections : known.sections.filter(section => section !== "mcp")
+  seedConsoleNavigation(base, { ...known, sections })
+}
+
 export async function loadConsoleNavigation(base: string): Promise<ConsoleNavigation | undefined> {
   let request = navigationRequests.get(base)
   if (!request) {
@@ -93,7 +111,8 @@ export async function loadConsoleNavigation(base: string): Promise<ConsoleNaviga
  * `sections.list` call. A newer answer, such as the answer of this visit after a stored one, replaces it, and the
  * subscribers get it when it changed.
  */
-export function seedConsoleNavigation(base: string, navigation: ConsoleNavigation): void {
+export function seedConsoleNavigation(base: string, answer: ConsoleNavigation): void {
+  const navigation = withMcpSection(answer)
   const known = navigationValues.get(base)
   navigationErrors.delete(base)
   navigationRequests.set(base, Promise.resolve(navigation))
@@ -112,9 +131,12 @@ export function reloadConsoleNavigation(base: string): void {
   void loadConsoleNavigation(base)
 }
 
-/** Whether a route shows a section that the navigation does not have, such as one that the access lost. */
+/**
+ * Whether a route shows a section that the navigation does not have, such as one that the access lost. The MCP page
+ * says by itself that the app serves no MCP server, so a link to it works before the Console knows that.
+ */
 export function isConsoleSectionRevoked(section: unknown, navigation: Pick<ConsoleNavigation, "sections">): boolean {
-  return isConsoleSectionId(section) && !navigation.sections.includes(section)
+  return isConsoleSectionId(section) && section !== "mcp" && !navigation.sections.includes(section)
 }
 
 /** Why the last navigation request of `base` failed, such as a 401 when no one is signed in. */

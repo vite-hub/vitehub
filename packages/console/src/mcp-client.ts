@@ -502,23 +502,36 @@ async function discoverAppResource(origin: string, scope: ConsoleMcpScope): Prom
   return resource
 }
 
+function candidateOf(app: ConsoleMcpApp, resource: AppResource): ConsoleMcpCandidate {
+  return { label: resource.name ?? app.label ?? new URL(app.url).host, url: resource.url, ...(resource.authorizationServer ? { authorizationServer: resource.authorizationServer } : {}) }
+}
+
 async function discoverAppServers(scope: ConsoleMcpScope): Promise<ConsoleMcpCandidate[]> {
   const apps = (await scope.apps()).slice(0, maximumApps)
   const resources = await Promise.all(apps.map(app => discoverAppResource(new URL(app.url).origin, scope)))
   const servers = new Map<string, ConsoleMcpCandidate>()
   resources.forEach((resource, index) => {
     if (!resource || servers.has(resource.url)) return
-    servers.set(resource.url, { label: resource.name ?? apps[index]!.label ?? new URL(apps[index]!.url).host, url: resource.url, ...(resource.authorizationServer ? { authorizationServer: resource.authorizationServer } : {}) })
+    servers.set(resource.url, candidateOf(apps[index]!, resource))
   })
   return [...servers.values()]
 }
 
-/** The connections of the caller, and the MCP servers that the apps of the caller's active team announce. */
-export async function listConsoleMcp(scope: ConsoleMcpScope): Promise<ConsoleMcpOverview> {
-  return {
-    connections: (await owned(scope)).map(describe),
-    servers: await discoverAppServers(scope),
-  }
+async function discoverOriginServer(scope: ConsoleMcpScope, origin: string): Promise<ConsoleMcpCandidate[]> {
+  const app = (await scope.apps()).slice(0, maximumApps).find(candidate => new URL(candidate.url).origin === origin)
+  const resource = app && await discoverAppResource(origin, scope)
+  return app && resource ? [candidateOf(app, resource)] : []
+}
+
+/**
+ * The connections of the caller, and the MCP servers that the apps of the caller's active team announce. With `origin`,
+ * only the server of the app on that origin, and the connections to it: the project page of that app reads this.
+ */
+export async function listConsoleMcp(scope: ConsoleMcpScope, input: { origin?: string | undefined } = {}): Promise<ConsoleMcpOverview> {
+  const connections = (await owned(scope)).map(describe)
+  if (input.origin === undefined) return { connections, servers: await discoverAppServers(scope) }
+  const servers = await discoverOriginServer(scope, input.origin)
+  return { connections: connections.filter(connection => servers.some(server => server.url === connection.url)), servers }
 }
 
 function signInScope(discovery: OAuthDiscoveryState, requested: string | undefined): string | undefined {

@@ -303,6 +303,20 @@ describe("Console MCP client", () => {
     expect(listed.servers).toEqual([expect.objectContaining({ label: "Fixture", url: `${origin}/mcp` })])
   })
 
+  it("lists only the server of one app, and the connections to it, when the call names the app origin", async () => {
+    const { db } = await database()
+    const apps = [{ label: "Portal", url: `${origin}/` }, { label: "Other", url: "https://other.example.com/" }]
+    const scope = scopeOf(db, { apps: async () => apps })
+    await call(scope, "mcp-client.connect", { server: `${origin}/mcp`, token: "pasted-token" })
+    await call(scope, "mcp-client.connect", { server: `${origin}/session-mcp`, token: "pasted-token" })
+    const listed = valueOf(await call(scope, "mcp-client.list", { origin }))
+    expect(listed.servers).toEqual([expect.objectContaining({ label: "Fixture", url: `${origin}/mcp` })])
+    expect(Array.from(Object(listed.connections), item => Object(item).url)).toEqual([`${origin}/mcp`])
+    expect(valueOf(await call(scope, "mcp-client.list", { origin: "https://other.example.com" }))).toMatchObject({ connections: [], servers: [] })
+    expect(valueOf(await call(scope, "mcp-client.list", { origin: "https://unknown.example.com" }))).toMatchObject({ connections: [], servers: [] })
+    expect(valueOf(await call(scope, "mcp-client.list", { origin: "" }))).toMatchObject({ connections: [], servers: [] })
+  })
+
   it("keeps the connections of a person across apps and hides them from another person", async () => {
     const { db } = await database()
     const first = Object(valueOf(await call(scopeOf(db, { apps: async () => [{ label: "One", url: "https://project-1.example.com" }] }), "mcp-client.connect", { server: `${origin}/mcp`, token: "pasted-token" })).connection)
