@@ -49,10 +49,33 @@ export function uiMessageStreamFromResponse(response: Response & { body: Readabl
   invariant(normalized, "callers pass a Response that isUIMessageStreamResponse() accepted, and a Response status is 200 to 599")
   const streamBody = hostReadableStream(normalized.body)
   const decoder = new TextDecoder()
-  let buffer = ""
-  const enqueueFrames = (controller: TransformStreamDefaultController<unknown>, flush = false) => {
-    const frames = buffer.split(/\r?\n\r?\n/)
-    buffer = flush ? "" : frames.pop() || ""
+  const separator = /\r?\n\r?\n/
+  // Chunks without a frame separator stay unjoined, so a large frame is copied once, not once per chunk.
+  const pending: string[] = []
+  let pendingLength = 0
+  let tail = ""
+  const enqueueFrames = (controller: TransformStreamDefaultController<unknown>, text: string, flush: boolean) => {
+    if (!flush && pendingLength > 0) {
+      // A separator split across chunks needs at most the last 3 pending characters re-scanned.
+      if (!separator.test(tail + text.slice(0, 3)) && !separator.test(text)) {
+        pending.push(text)
+        pendingLength += text.length
+        tail = text.length >= 3 ? text.slice(-3) : (tail + text).slice(-3)
+        return
+      }
+    }
+    const joined = pendingLength > 0 ? pending.join("") + text : text
+    const frames = joined.split(separator)
+    const rest = flush ? "" : frames.pop() || ""
+    pending.length = 0
+    if (rest) {
+      pending.push(rest)
+      pendingLength = rest.length
+      tail = rest.slice(-3)
+    } else {
+      pendingLength = 0
+      tail = ""
+    }
     for (const frame of frames) {
       const data = frame.split(/\r?\n/)
         .filter(line => line.startsWith("data:"))
@@ -64,13 +87,17 @@ export function uiMessageStreamFromResponse(response: Response & { body: Readabl
   }
   return streamBody.pipeThrough(new TransformStream<Uint8Array, unknown>({
     flush(controller) {
-      buffer += decoder.decode()
-      if (buffer.trim()) buffer += "\n\n"
-      enqueueFrames(controller, true)
+      let text = decoder.decode()
+      const combined = pendingLength > 0 ? pending.join("") + text : text
+      pending.length = 0
+      pendingLength = 0
+      tail = ""
+      if (combined.trim()) text = combined + "\n\n"
+      else text = combined
+      enqueueFrames(controller, text, true)
     },
     transform(chunk, controller) {
-      buffer += decoder.decode(chunk, { stream: true })
-      enqueueFrames(controller)
+      enqueueFrames(controller, decoder.decode(chunk, { stream: true }), false)
     },
   }))
 }

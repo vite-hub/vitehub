@@ -244,4 +244,102 @@ describe("Agent SSE wire compaction", () => {
     const parts = await collectFinalParts(replay)
     expect(parts).toEqual([{ state: "done", text: tokens.join(""), type: "text" }])
   })
+
+  it("parses SSE frames identically to the quadratic splitter at random chunk boundaries", async () => {
+    const separators = ["\r\n\r\n", "\n\n", "\r\n\n", "\n\r\n"]
+    const payloads = ['{"type":"text-delta","delta":"héllo 🌍 wörld"}', '{"type":"start"}', '{"n":1}', '{"emoji":"日本語"}']
+    function reference(chunks: Uint8Array[]): unknown[][] {
+      const decoder = new TextDecoder()
+      const out: unknown[] = []
+      const snapshots: unknown[][] = []
+      let buffer = ""
+      const enqueueFrames = (flush: boolean) => {
+        const frames = buffer.split(/\r?\n\r?\n/)
+        buffer = flush ? "" : frames.pop() || ""
+        for (const frame of frames) {
+          const data = frame.split(/\r?\n/).filter(line => line.startsWith("data:")).map(line => line.slice(5).trimStart()).join("\n")
+          if (!data || data === "[DONE]") continue
+          out.push(JSON.parse(data))
+        }
+      }
+      for (const chunk of chunks) {
+        buffer += decoder.decode(chunk, { stream: true })
+        enqueueFrames(false)
+        snapshots.push([...out])
+      }
+      buffer += decoder.decode()
+      if (buffer.trim()) buffer += "\n\n"
+      enqueueFrames(true)
+      snapshots.push([...out])
+      return snapshots
+    }
+    // Frames must be emitted as soon as their separator arrives, not just eventually.
+    async function actual(chunks: Uint8Array[]): Promise<unknown[][]> {
+      let controller!: ReadableStreamDefaultController<Uint8Array>
+      const body = new ReadableStream<Uint8Array>({ start(c) { controller = c } })
+      const response = new Response(body, { headers: { "x-vercel-ai-ui-message-stream": "v1" } }) as Response & { body: ReadableStream<Uint8Array> }
+      const out: unknown[] = []
+      const snapshots: unknown[][] = []
+      const done = (async () => {
+        const reader = uiMessageStreamFromResponse(response).getReader()
+        for (let result = await reader.read(); !result.done; result = await reader.read()) out.push(result.value)
+      })()
+      for (const chunk of chunks) {
+        controller.enqueue(chunk)
+        await new Promise(resolve => setImmediate(resolve))
+        snapshots.push([...out])
+      }
+      controller.close()
+      await done
+      snapshots.push([...out])
+      return snapshots
+    }
+    for (let seed = 1; seed <= 500; seed++) {
+      let state = seed * 2654435761 % 4294967296
+      const random = (max: number) => {
+        state = (state * 1664525 + 1013904223) % 4294967296
+        return state % max
+      }
+      let text = ""
+      for (let frame = random(8) + 1; frame > 0; frame--) {
+        const payload = payloads[random(payloads.length)]!
+        const kind = random(6)
+        const body = kind === 0 ? "data: [DONE]"
+          : kind === 1 ? ": keep-alive"
+            : kind === 2 ? `event: message\ndata: {"multi":\ndata: ${random(100)}}`
+              : kind === 3 ? `data:${payload}`
+                : `data: ${payload}`
+        text += body + (frame === 1 && random(3) === 0 ? "" : separators[random(separators.length)]!)
+      }
+      const bytes = new TextEncoder().encode(text)
+      const chunks: Uint8Array[] = []
+      for (let offset = 0; offset < bytes.length;) {
+        const size = random(5) === 0 ? bytes.length : random(7) + 1
+        chunks.push(bytes.slice(offset, offset + size))
+        offset += size
+      }
+      let expected: unknown
+      try { expected = reference(chunks) }
+      catch (error) { expected = String(error) }
+      let received: unknown
+      try { received = await actual(chunks) }
+      catch (error) { received = String(error) }
+      expect(received, `seed ${seed}`).toEqual(expected)
+    }
+  })
+
+  it("keeps a 4 MiB frame delivered in 64 KiB chunks linear", async () => {
+    const bytes = new TextEncoder().encode(`data: {"text":"${"x".repeat(4 * 1024 * 1024)}"}\r\n\r\ndata: [DONE]\n\n`)
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let offset = 0; offset < bytes.length; offset += 65_536) controller.enqueue(bytes.slice(offset, offset + 65_536))
+        controller.close()
+      },
+    })
+    const response = new Response(body, { headers: { "x-vercel-ai-ui-message-stream": "v1" } }) as Response & { body: ReadableStream<Uint8Array> }
+    const reader = uiMessageStreamFromResponse(response).getReader()
+    const first = await reader.read()
+    expect((first.value as { text: string }).text).toHaveLength(4 * 1024 * 1024)
+    expect((await reader.read()).done).toBe(true)
+  })
 })
