@@ -9,7 +9,7 @@ defineProps<{ title?: string }>()
 <template>
   <Example v-bind="$attrs">
     <template #title>
-      <Icon name="i-lucide-circle-check" class="size-4" :style="{ color: 'var(--ui-success)' }" aria-hidden="true" />
+      <Icon name="i-lucide-circle-check" class="size-4 text-(--ui-success)" aria-hidden="true" />
       <slot name="title">{{ title ?? "Correct" }}</slot>
     </template>
     <slot />

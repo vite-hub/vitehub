@@ -93,7 +93,7 @@ function readViewport() {
 }
 readViewport()
 useEventListener(window.visualViewport, ["resize", "scroll"], readViewport)
-const sheetStyle = computed(() => viewport.value ? { top: `${viewport.value.top}px`, bottom: "auto", height: `${viewport.value.height}px` } : undefined)
+const sheetStyle = computed(() => viewport.value ? { "--vh-sheet-top": `${viewport.value.top}px`, "--vh-sheet-bottom": "auto", "--vh-sheet-height": `${viewport.value.height}px` } : undefined)
 
 const heading = ref<HTMLElement>()
 const composer = ref<HTMLTextAreaElement>()

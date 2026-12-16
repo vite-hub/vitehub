@@ -10,8 +10,7 @@ const { mcp } = useDocsConfig()
 const install = mcp && docsMcpInstallLinks(mcp)
 const toast = useDocsToaster()
 const { copy } = useCopy()
-// A 14rem submenu has no room beside a 14rem menu on a phone, so it opens below its trigger.
-const narrow = useMediaQuery("(max-width: 36rem)")
+const opensBelowTrigger = useMediaQuery("(max-width: 36rem)")
 const first = useTemplateRef<HTMLAnchorElement>("first")
 
 onMounted(async () => {
@@ -48,7 +47,7 @@ async function copyUrl(url: string, title: string) {
         <MenuSeparator />
         <MenuSub>
           <MenuSubTrigger><Icon name="i-lucide-plug" />Set up MCP</MenuSubTrigger>
-          <MenuSubContent :side="narrow ? 'bottom' : 'right'" class="vh-page-menu">
+          <MenuSubContent :side="opensBelowTrigger ? 'bottom' : 'right'" class="vh-page-menu">
             <MenuItem @select="copyUrl(mcp.url, 'MCP server URL copied')"><Icon name="i-lucide-link" />Copy MCP server URL</MenuItem>
             <MenuItem v-for="item in [{ label: 'Cursor', icon: 'i-simple-icons-cursor', url: install.cursor }, { label: 'VS Code', icon: 'i-simple-icons-visualstudiocode', url: install.vscode }]" :key="item.label">
               <template #render="{ props }">

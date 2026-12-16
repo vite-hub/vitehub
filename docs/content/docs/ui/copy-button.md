@@ -76,17 +76,17 @@ Add `data-field-group` to `UFieldGroup` so `CopyButton` joins the controls next 
 A menu item that copies is not a button. Use `useCopy()`, the same clipboard logic, and confirm with a toast:
 
 ```ts
-import { useToast } from "@nuxt/ui/composables";
+import { createToaster } from "@ui-sdk/vue/toast";
 import { useCopy } from "vite-hub/ui";
 
-const toast = useToast();
+const toast = createToaster();
 const { copy } = useCopy();
 
 const items = [{
   label: "Copy link",
   icon: "i-lucide-link",
   onSelect: async () => {
-    if (await copy(location.href)) toast.add({ title: "Link copied" });
+    if (await copy(location.href)) toast.success("Link copied");
   },
 }];
 ```

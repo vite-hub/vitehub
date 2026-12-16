@@ -310,6 +310,11 @@ html:where(.vh-docs).dark .shiki span {
   border-radius: 0;
 }
 
+.vh-docs-sheet {
+  inset-block: var(--vh-sheet-top, 0) var(--vh-sheet-bottom, 0);
+  height: var(--vh-sheet-height, 100dvh);
+}
+
 .vh-mobile-menu {
   gap: 1rem;
   padding: 1rem;
