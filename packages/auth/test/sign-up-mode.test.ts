@@ -12,6 +12,7 @@ const origin = "https://app.example.com"
 
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
   resetAuth()
 })
 
@@ -175,6 +176,42 @@ describe("sign-up mode", () => {
     expect(response.status).toBe(403)
     expect(await response.json()).toMatchObject({ code: "AUTH_SIGN_UP_INVITATION_REQUIRED" })
     expect(await exists(auth, "stranger@example.com")).toBe(false)
+  })
+
+  it("admits only the GitHub account that VITEHUB_ADMINS lists", async () => {
+    vi.stubEnv("VITEHUB_ADMINS", "github:22072217")
+    let profile = { id: 1, email: "stranger@example.com" }
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input)
+      if (url.startsWith("https://github.com/login/oauth/access_token")) return Response.json({ access_token: "token", token_type: "bearer", scope: "read:user,user:email" })
+      if (url === "https://api.github.com/user") return Response.json({ id: profile.id, login: "someone", name: "Someone", email: profile.email, avatar_url: "" })
+      if (url === "https://api.github.com/user/emails") return Response.json([{ email: profile.email, primary: true, verified: true, visibility: "public" }])
+      throw new Error(`Unexpected fetch ${url}`)
+    })
+    const auth = createAuthForRequest(defineAuth({
+      emailAndPassword: { enabled: true },
+      socialProviders: { github: { clientId: "client", clientSecret: "secret" } },
+      plugins: [admin(), organization()],
+    }), new Request(origin))
+    await seed(auth)
+    const githubSignIn = async () => {
+      const start = await auth.handler(new Request(`${origin}/api/auth/sign-in/social`, {
+        body: JSON.stringify({ provider: "github", callbackURL: "/" }),
+        headers: { "content-type": "application/json", origin },
+        method: "POST",
+      }))
+      const { url } = await start.json() as { url: string }
+      const state = new URL(url).searchParams.get("state")
+      const cookie = start.headers.getSetCookie().map(value => value.split(";")[0]).join("; ")
+      return await auth.handler(new Request(`${origin}/api/auth/callback/github?code=code&state=${state}`, { headers: { cookie } }))
+    }
+
+    expect((await githubSignIn()).headers.get("location")).toContain("error")
+    expect(await exists(auth, "stranger@example.com")).toBe(false)
+
+    profile = { id: 22072217, email: "owner-github@example.com" }
+    expect((await githubSignIn()).headers.get("location")).not.toContain("error")
+    expect(await exists(auth, "owner-github@example.com")).toBe(true)
   })
 
   it("lets only an app admin change the mode in the Console", async () => {
