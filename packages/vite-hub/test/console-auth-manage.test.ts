@@ -98,6 +98,24 @@ describe("Auth Console operations", () => {
     expect(targetRole()).toBe("user");
   });
 
+  it("chooses who may sign up as an app admin, and describes it", async () => {
+    const { api, operator, member } = await fixture();
+    state.inspect = api;
+    installConsoleSections("auth-sign-ups", ["auth"]);
+    installConsoleAccess({ mode: "open", authorize: () => ({ sections: ["auth"] }) });
+    const as = (user: { request: Request }, body: Record<string, unknown>) => call(body, { cookie: user.request.headers.get("cookie")! });
+    const choose = (user: { request: Request }, mode: string) => handleConsoleRpcRequest(new Request("http://localhost:3000/_vitehub/rpc", {
+      method: "POST",
+      body: operationRpcBody("auth.set-sign-up-mode", { mode }),
+      headers: { ...headers, cookie: user.request.headers.get("cookie")! },
+    }));
+    expect(await value(as(operator, { operation: "describe" }))).toMatchObject({ signUps: { mode: "open", invitations: true, edit: { enabled: true } } });
+    expect((await choose(member, "invite")).status).toBe(403);
+    expect(await value(choose(operator, "invite"))).toEqual({ mode: "invite" });
+    expect(await value(as(operator, { operation: "describe" }))).toMatchObject({ signUps: { mode: "invite" } });
+    expect(await value(as(member, { operation: "describe" }))).toMatchObject({ signUps: { edit: { enabled: false } } });
+  });
+
   it("rejects read and write access outside the auth section before opening Better Auth", async () => {
     installConsoleSections("auth-route-denied", ["auth"]);
     installConsoleAccess({ mode: "open", authorize: () => ({ sections: ["kv"] }) });

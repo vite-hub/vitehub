@@ -6,6 +6,7 @@ import { drizzleAdapter as legacyDrizzleAdapter } from "better-auth/adapters/dri
 import { admin, twoFactor } from "better-auth/plugins"
 import { generateDrizzleJson, generateMigration } from "drizzle-kit/payload/sqlite"
 import { hubAuth } from "@vite-hub/auth/vite"
+import { writeSignUpMode } from "../../auth/src/sign-up-mode.ts"
 import { defineRelations } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
@@ -324,6 +325,7 @@ describe("authDatabase()", () => {
         },
       })
 
+      await writeSignUpMode(await upgradedAuth.$context, "open")
       const freshSignUp = await upgradedAuth.handler(new Request(`${app}/api/auth/sign-up/email`, {
         body: JSON.stringify({
           email: "fresh@example.com",

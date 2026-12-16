@@ -7,6 +7,7 @@ vi.mock("vite-hub/auth/database", () => ({ authDatabase: () => "memory" }))
 vi.mock("vite-hub/cms/access", () => import("../../cms/src/access.ts"))
 
 import { createAuthForRequest, resetAuth } from "../../auth/src/internal/server.ts"
+import { writeSignUpMode } from "../../auth/src/sign-up-mode.ts"
 import auth from "../playground/server/auth.ts"
 
 const origin = "https://docs-demo.vitehub.dev"
@@ -36,6 +37,7 @@ function cookieHeader(response: Response) {
 async function signInWithGitHub(id: number, email: string) {
   stubGitHub(id, email)
   const provider = createAuthForRequest(auth, new Request(origin))
+  await writeSignUpMode(await provider.$context, "open")
   const start = await provider.handler(new Request(`${origin}/api/auth/sign-in/social`, {
     body: JSON.stringify({ provider: "github", callbackURL: "/" }),
     headers: { "content-type": "application/json", origin },

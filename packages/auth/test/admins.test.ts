@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { defineAuth } from "../src/index.ts"
 import { createAuthConsole } from "../src/console-runtime.ts"
 import { createAuthForRequest, resetAuth } from "../src/internal/server.ts"
+import { openSignUps } from "./open-sign-ups.ts"
 import { defineFixedAuth } from "./fixed-auth.ts"
 
 const origin = "https://app.example.com"
@@ -30,6 +31,7 @@ function stubGitHub(account: { id: number, email: string }) {
 }
 
 async function signUp(auth: ReturnType<typeof createAuthForRequest>, email: string) {
+  await openSignUps(auth)
   const response = await authPost(auth, "sign-up/email", { email, name: email, password: "correct-horse-battery" })
   expect(response.status).toBe(200)
   const body: unknown = await response.json()

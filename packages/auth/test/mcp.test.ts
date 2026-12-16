@@ -16,6 +16,7 @@ import type { BetterAuthPlugin } from "better-auth"
 
 import type { AuthAccessConfiguration, AuthAccessPolicy } from "../src/index.ts"
 import type { McpOAuthAuth, McpOAuthOptions, McpTokenInvalidReason } from "../src/mcp.ts"
+import { openSignUps } from "./open-sign-ups.ts"
 
 const app = "https://app.example.com"
 const resource = `${app}/mcp`
@@ -47,6 +48,7 @@ async function setup(options: Partial<McpOAuthOptions> = {}, rateLimit = false, 
   const instance = createAuthForRequest(definition, new Request(resource))
   const auth = instance as unknown as McpOAuthAuth
   await (await instance.$context).runMigrations()
+  await openSignUps(instance)
   const call = (path: string, init: RequestInit = {}) => instance.handler(new Request(`${app}/api/auth${path}`, init))
   const post = (path: string, body: unknown, headers: Record<string, string> = {}) => call(path, { body: JSON.stringify(body), headers: { "content-type": "application/json", origin: app, ...headers }, method: "POST" })
   return { auth, call, database, definition, post }
