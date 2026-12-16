@@ -74,8 +74,8 @@ async function nitroPlugin(): Promise<PluginOption> {
 describe("operations in server/operations/", () => {
   it.each([
     ["a name", "INTERNAL_B0048", operationModule("reports.list", { description: "List the archived reports." })],
-    ["a CLI command", "INTERNAL_B0049", operationModule("archive.list", { cli: "{ command: ['reports', 'list'] }", description: "List the archived reports." })],
-  ])("fails a build without console when two modules with extensionless imports share %s", async (_case, code, archive) => {
+    ["a CLI command", "the CLI command \"reports list\" is already the command of", operationModule("archive.list", { cli: "{ command: ['reports', 'list'] }", description: "List the archived reports." })],
+  ])("fails a build without console when two modules with extensionless imports share %s", async (_case, reason, archive) => {
     const root = await app("build", {
       "index.html": "<main>Reports</main>\n",
       "server/operations/archive.ts": archive,
@@ -90,7 +90,7 @@ describe("operations in server/operations/", () => {
     ].join("\n")
     const result = spawnSync(process.execPath, ["--input-type=module", "--eval", script], { cwd: root, encoding: "utf8" })
 
-    expect(result.stdout.trim()).toBe(code)
+    expect(result.stdout).toContain(reason)
   }, 90_000)
 
   it("serves an added operation and stops serving a removed one on a running dev server", async () => {

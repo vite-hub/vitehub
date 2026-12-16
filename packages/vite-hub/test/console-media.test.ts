@@ -202,10 +202,10 @@ describe("Console media library", () => {
 
   it("keeps media.upload open to MCP, and media.crop and media.action closed", () => {
     const byName = new Map(mediaConsoleOperations.map(operation => [operation.name, operation]))
-    expect(byName.get("media.upload")?.mcp).not.toBe(false)
+    expect(byName.get("media.upload")?.exclude?.mcp).toBeUndefined()
     expect(byName.get("media.upload")?.kind).toBe("write")
-    expect(byName.get("media.crop")?.mcp).toBe(false)
-    expect(byName.get("media.action")?.mcp).toBe(false)
+    expect(byName.get("media.crop")?.exclude?.mcp).toEqual(expect.any(String))
+    expect(byName.get("media.action")?.exclude?.mcp).toEqual(expect.any(String))
   })
 
   it("stores a 32 MiB upload with a 256 MiB heap", async () => {
@@ -234,7 +234,7 @@ describe("Console media library", () => {
       installConsoleBlob(base, storage)
       installConsoleDocuments(base, { content: { load: async () => ({}), actions: () => ({ mediaAccess: () => ({ manage: true, read: true, write: true }) }) } })
       installConsoleAccess({ mode: "open" })
-      const access = await consoleOperationAccess({ access: { mode: "agent", sections: "all" }, surface: "agent" })
+      const access = await consoleOperationAccess({ app: { access: { mode: "agent", sections: "all" }, user: null }, caller: "agent" })
       const data = Buffer.alloc(maximumConsoleMediaUploadBytes, 120).toString("base64")
       const { uploads: [result] } = await uploadConsoleMedia({ files: [{ data, filename: "valid.bin", contentType: "application/octet-stream" }], section: "content" }, access)
       assert.equal(result.duplicate, false)

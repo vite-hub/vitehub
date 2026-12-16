@@ -300,7 +300,7 @@ describe("contributed operations over the Console RPC", () => {
     installConsoleOperations([{ operations: [greet], plugin: "fixture-plugin" }])
     const response = await call("fixture.greet", { name: 1, extra: true })
     expect(response.status).toBe(400)
-    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "WHOCALLS_INVALID_INPUT", message: expect.stringContaining("Invalid input for fixture.greet"), ok: false, status: 400 })
+    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "WHOCALLS_INVALID_INPUT", message: expect.stringContaining("fixture.greet rejected its input"), ok: false, status: 400 })
   })
 
   it("denies the operation without access to its section", async () => {

@@ -388,7 +388,7 @@ describe("read-only section access", () => {
     expect((await rpc("invocations.list")).status).not.toBe(403)
     const refused = await rpc("invocations.cancel", { id: "run-1" })
     expect(refused.status).toBe(403)
-    await expect(operationRpcResponseResult(refused)).resolves.toMatchObject({ message: expect.stringContaining("read-only"), ok: false })
+    await expect(operationRpcResponseResult(refused)).resolves.toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", fix: expect.stringContaining('without ":read"'), ok: false })
   })
 })
 
