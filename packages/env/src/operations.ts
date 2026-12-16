@@ -2,7 +2,6 @@ import { defineOperation } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
 import type { AnyOperation } from "@vite-hub/internal/operations"
-import type { EnvInspectResult } from "./runtime/operations.ts"
 
 const runtime = () => import("./runtime/operations.ts")
 
