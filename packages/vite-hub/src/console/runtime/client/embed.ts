@@ -3,10 +3,12 @@
  * asks for it with `?embed=editor&project=<app URL>`; the Console may rewrite the address while it opens the project,
  * so the page reads it once, at boot, before anything else.
  *
- * The embed tells its parent with `postMessage` to the origin of `project` only, the one origin that the server allowed
- * to frame the page (`@vite-hub/console`, editor-embed.ts). It never sends document data, and it has no sign-in of its own.
+ * A framed page with `embed=editor` is the embed, whatever its other parameters are: the server frames it only for a
+ * registered project and a document editor path (`@vite-hub/console`, editor-embed.ts), and the embed never shows the
+ * rest of the Console. The embed tells its parent with `postMessage` to the origin of `project` only, the one origin
+ * that the server allowed to frame the page. It never sends document data, and it has no sign-in of its own.
  */
-import { consoleEditorEmbedQuery, consoleEmbedMessage, normalizeConsoleProjectUrl } from "@vite-hub/runtime/internal/console"
+import { consoleEditorEmbedQuery, consoleEmbedMessage } from "@vite-hub/runtime/internal/console"
 
 import type { ConsoleEmbedEvent } from "@vite-hub/runtime/internal/console"
 
@@ -14,21 +16,27 @@ export interface ConsoleEmbedParent {
   postMessage: (message: unknown, targetOrigin: string) => void
 }
 
+let embed = false
 let parent: ConsoleEmbedParent | undefined
 let parentOrigin: string | undefined
+
+function projectOrigin(project: string): string | undefined {
+  if (!URL.canParse(project)) return undefined
+  const url = new URL(project)
+  return url.protocol === "https:" || url.protocol === "http:" ? url.origin : undefined
+}
 
 /** Reads the address of the page. Call it before the Console opens a project. `frameParent` is the page that frames this one, if any. */
 export function startConsoleEmbed(search: string, frameParent: ConsoleEmbedParent | undefined): void {
   const query = new URLSearchParams(search)
-  const project = normalizeConsoleProjectUrl(query.get("project") ?? "")
-  const embed = frameParent && project && query.get(consoleEditorEmbedQuery.name) === consoleEditorEmbedQuery.value
-  parent = embed ? frameParent : undefined
-  parentOrigin = embed ? new URL(project).origin : undefined
+  embed = frameParent !== undefined && query.get(consoleEditorEmbedQuery.name) === consoleEditorEmbedQuery.value
+  parentOrigin = embed ? projectOrigin(query.get("project") ?? "") : undefined
+  parent = parentOrigin ? frameParent : undefined
 }
 
 /** Whether this page is the editor embed. */
 export function isConsoleEmbed(): boolean {
-  return parentOrigin !== undefined
+  return embed
 }
 
 /** Tells the page that frames the embed what happened. */
