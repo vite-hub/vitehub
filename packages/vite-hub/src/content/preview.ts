@@ -1,5 +1,6 @@
 import { defineContentPreviewPlugin as defineOwnerPreviewPlugin } from "@vite-hub/content/preview"
-import { configuredConsoleOrigin } from "@vite-hub/runtime/internal/console"
+
+import { withConsoleFrameOrigin } from "./preview-trust.ts"
 
 import type { ContentPreviewHost, ContentPreviewHostLoader, ContentPreviewPluginOptions } from "@vite-hub/content/preview"
 
@@ -11,5 +12,5 @@ export * from "@vite-hub/content/preview"
  * unchanged. `trustedFrameOrigins` of the options replaces this default.
  */
 export function defineContentPreviewPlugin(content: ContentPreviewHost | ContentPreviewHostLoader, options: ContentPreviewPluginOptions = {}): (nitroApp: unknown) => void {
-  return defineOwnerPreviewPlugin(content, { trustedFrameOrigins: () => [configuredConsoleOrigin()], ...options })
+  return defineOwnerPreviewPlugin(content, withConsoleFrameOrigin(options))
 }
