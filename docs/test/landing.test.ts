@@ -39,6 +39,7 @@ describe("landing page", () => {
     expect(installOptions.prompt.text.match(/https?:\/\/[^\s,]+/g)).toEqual(["https://vitehub.dev"]);
     expect(installOptions.prompt.text).toMatch(/new project/);
     expect(installOptions.prompt.text).toMatch(/existing app/);
+    expect(installOptions.prompt.text).toContain("show me the plan before editing code");
     expect(installOptions.packages.map((option) => option.value)).toEqual(["pnpm", "npm", "bun", "yarn"]);
 
     for (const option of installOptions.packages) {

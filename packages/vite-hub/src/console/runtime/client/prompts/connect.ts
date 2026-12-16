@@ -6,21 +6,21 @@ export const consoleAuthEventsDocs = "https://vitehub.dev/docs/auth/console#enab
 export function consoleKeyPrompt(keyVariable: string | null): string {
   const variable = keyVariable ?? "VITEHUB_CONSOLE_KEY_<NAME>"
   return agentPrompt({
-    task: `Set \`console: true\` only if off and keep existing options including \`authorize\`; ask me for the Console public key for \`${variable}\`, set it on the host, configure the linked origin on Node, and redeploy the app.`,
+    task: `Set \`console: true\` only if off, keep existing options, ask for my public key to set on the host as \`${variable}\`, set the linked origin on Node and redeploy the app.`,
     docs: consoleLinkDocs,
   })
 }
 
 export function consoleHostedCommentsPrompt(): string {
   return agentPrompt({
-    task: "Ask me for the Hosted Comments script tag from the ViteHub Console, then add it to the registered page and to each page I want to review.",
+    task: "Ask for my Hosted Comments tag and add it to the registered page and the pages I want reviewed.",
     docs: "https://vitehub.dev/docs/comments/configure#add-hosted-comments",
   })
 }
 
 export function consoleAuthEventsPrompt(): string {
   return agentPrompt({
-    task: "Add `events.store` with `createDatabaseAuthEventStore()` to `defineAuth()` in this app, so the ViteHub Console shows sign-ins and activity.",
+    task: "Show sign-ins and activity in ViteHub Console by storing auth events in this app’s database.",
     docs: consoleAuthEventsDocs,
   })
 }
