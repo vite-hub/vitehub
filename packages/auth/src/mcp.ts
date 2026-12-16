@@ -194,21 +194,23 @@ const discoveryDocuments = ["oauth-protected-resource", "oauth-authorization-ser
  * export default defineHandler(event => serveMcpOAuthDiscovery(event.req, { resourceName: "My app" }))
  * ```
  */
-export async function serveMcpOAuthDiscovery(request: Request, options: McpOAuthDiscoveryOptions = {}): Promise<Response | undefined> {
-  const { pathname } = new URL(request.url)
+export async function serveMcpOAuthDiscovery(request: Request, options?: McpOAuthDiscoveryOptions): Promise<Response | undefined> {
+  const url = request.url
+  const pathStart = url.indexOf("/", url.indexOf("://") + 3)
+  if (!url.startsWith("/.well-known/", pathStart)) return undefined
+  const { pathname } = new URL(url)
   const document = discoveryDocuments.find(name => pathname === `/.well-known/${name}` || pathname.startsWith(`/.well-known/${name}/`))
   if (!document) return undefined
   if (request.method === "OPTIONS") return new Response(null, { headers: discoveryCors, status: 204 })
   if (request.method !== "GET" && request.method !== "HEAD") return undefined
-  const response = await discoveryDocument(request, document, options)
+  const response = await discoveryDocument(request, pathname, document, options ?? {})
   if (!response) return undefined
   const answer = new Response(response.body, response)
   for (const [name, value] of Object.entries(discoveryCors)) answer.headers.set(name, value)
   return answer
 }
 
-async function discoveryDocument(request: Request, document: typeof discoveryDocuments[number], options: McpOAuthDiscoveryOptions): Promise<Response | undefined> {
-  const { pathname } = new URL(request.url)
+async function discoveryDocument(request: Request, pathname: string, document: typeof discoveryDocuments[number], options: McpOAuthDiscoveryOptions): Promise<Response | undefined> {
   const suffix = pathname.slice(`/.well-known/${document}`.length).replace(/\/+$/, "")
   const auth = options.auth ?? appAuth(request)
   const state = await stateOf(auth)
