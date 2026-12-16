@@ -25,6 +25,7 @@ const { member } = authSqliteSchema
 /**
  * One row for each member of a team who reaches only some apps of the team, or who writes every app. A row with
  * `writeEveryApp` keeps an empty `projectIds`, so a Console that does not know the column gives that member no app.
+ * `writeEveryApp` counts only while `projectIds` is empty, so an app list that such a Console writes keeps its meaning.
  */
 export const consoleMemberApps = sqliteTable("console_member_apps", {
   memberId: text("member_id").notNull().references(() => member.id, { onDelete: "cascade" }),
@@ -56,7 +57,7 @@ export function isPlainMember(roles: readonly string[]): boolean {
 
 /** The policy of a person with these roles and this stored row. Owners and admins always write every app. */
 export function memberPolicyFor(roles: readonly string[], row: MemberAppRow | null | undefined): MemberAppPolicy {
-  if (!isPlainMember(roles) || row?.writeEveryApp) return { access: "write", projectIds: null, projectSections: null, readOnly: false }
+  if (!isPlainMember(roles) || (row?.writeEveryApp && !row.projectIds?.length)) return { access: "write", projectIds: null, projectSections: null, readOnly: false }
   if (!row?.projectIds) return { access: "read", projectIds: null, projectSections: null, readOnly: true }
   return { access: "apps", projectIds: row.projectIds, projectSections: projectSectionsIn(row.projectSections, row.projectIds), readOnly: false }
 }
@@ -139,6 +140,6 @@ export async function removeMemberApp(db: ConsoleDatabase, teamId: string, proje
 export function memberReaches(projectId: SQLWrapper | string): SQL {
   const owner = eq(consoleMemberApps.memberId, member.id)
   return sql`(trim(${member.role}) <> 'member'
-    or not exists (select 1 from ${consoleMemberApps} where ${owner} and coalesce(${consoleMemberApps.writeEveryApp}, 0) = 0)
+    or not exists (select 1 from ${consoleMemberApps} where ${owner} and (coalesce(${consoleMemberApps.writeEveryApp}, 0) = 0 or json_array_length(${consoleMemberApps.projectIds}) > 0))
     or exists (select 1 from ${consoleMemberApps}, json_each(${consoleMemberApps.projectIds}) where ${owner} and json_each.value = ${projectId}))`
 }
