@@ -16,6 +16,7 @@ const retentionMs = 30 * 24 * 60 * 60 * 1000
 const maximumEvents = 256
 const maximumDeliveries = 10_000
 const indexTrimIntervalMs = 60_000
+const journalLockRenewMs = 10_000
 const indexKey = "deliveries:index"
 const indexTrimLeaseKey = "deliveries:index:trim"
 const activeDeliveries = new Map<string, AgentChannelDeliveryTracker>()
@@ -309,24 +310,30 @@ async function appendEvent(
     const lock = await acquireDeliveryLock(state, delivery.id)
     let trimmed: string[] = []
     let ownershipLost = false
+    let heldSince = Date.now()
     const renewal = setInterval(() => {
+      const asked = Date.now()
       void state
         .extendLock(lock, 30_000)
         .then((extended) => {
-          if (!extended) ownershipLost = true
+          if (extended) heldSince = asked
+          else ownershipLost = true
         })
         .catch(() => {
           ownershipLost = true
         })
-    }, 10_000)
-    const renew = async () => {
+    }, journalLockRenewMs)
+    const renewWhenDue = async () => {
+      if (!ownershipLost && Date.now() - heldSince < journalLockRenewMs) return
+      const asked = Date.now()
       if (ownershipLost || !(await state.extendLock(lock, 30_000))) {
         ownershipLost = true
         throw agentDiagnostics.AGENT_R0520({ message: "Lost ownership of the Agent Channel delivery journal lock." })
       }
+      heldSince = asked
     }
     try {
-      await renew()
+      await renewWhenDue()
       const current = (await state.get<StoredAgentChannelDelivery>(deliveryRecordKey(delivery.id))) || delivery
       const events = await state.getList<AgentChannelDeliveryEvent>(deliveryEventsKey(delivery.id))
       const reduced = reduceDeliveryStatus(
@@ -342,18 +349,18 @@ async function appendEvent(
         journalRetrySignaled: next.retrySignaled,
         journalStatus: next.status,
       }
-      await renew()
+      await renewWhenDue()
       if (!persistedTerminal) {
         await state.appendToList(deliveryEventsKey(delivery.id), event, {
           maxLength: maximumEvents,
           ttlMs: retentionMs,
         })
       }
-      await renew()
+      await renewWhenDue()
       await state.set(sourceKey(stored), stored, retentionMs)
-      await renew()
+      await renewWhenDue()
       await state.set(deliveryRecordKey(stored.id), stored, retentionMs)
-      await renew()
+      await renewWhenDue()
       if (event.type === "received" || event.type === "duplicate") trimmed = await touchDeliveryIndex(state, delivery.id)
     } finally {
       clearInterval(renewal)
