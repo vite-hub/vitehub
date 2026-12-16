@@ -116,6 +116,7 @@ describe("select one of many", async () => {
     const frames = (await trace.stop()).filter(Boolean)
     const moving = frames.filter(frame => frame.translate)
     assert.ok(moving.length > 5, `the indicator moves over ${moving.length} frames`)
+    assert.ok(moving.length < 30, `the indicator settles without a long tail (${moving.length} frames)`)
     const widest = Math.max(...moving.map(frame => frame.width))
     assert.ok(widest <= Math.max(from.width, to.width) + 1, `the widest frame is ${widest}px, the tabs are ${from.width}px and ${to.width}px`)
     assert.ok(moving.every(frame => frame.left <= to.left + 1), "it does not pass the new tab")

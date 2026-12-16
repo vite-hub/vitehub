@@ -34,6 +34,10 @@ export const mcpErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       ...dynamicError,
       fix: "Pass `readMcpEvalRun()` the `--out` folder of a model run, with the `run.json` and `results.jsonl` that `runMcpEval()` wrote. Run the eval again when a file is missing or was changed.",
     },
+    MCP_PROMPT_MARKDOWN_INVALID: {
+      ...dynamicError,
+      fix: "Start the file of `server/mcp/prompts/` that the message names with a frontmatter that has only `title`, `description`, or `access: public`, and write the prompt text below it. For a prompt with arguments, use `defineMcpPrompt()` in a `.ts` file.",
+    },
     MCP_TOOL_OUTPUT_INVALID: {
       ...dynamicError,
       fix: "Return a value from the tool handler that matches its `output` schema, or change the schema. A result with `isError: true` is not checked.",
