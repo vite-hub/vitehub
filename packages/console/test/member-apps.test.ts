@@ -421,6 +421,15 @@ describe("the default access of a member", () => {
     await expect(run("apps.check", { id: shop.id }, "u-bob")).rejects.toMatchObject({ code: "CONSOLE_PROJECT_NOT_FOUND", status: 404 })
   })
 
+  it("keeps a list that a Console without write_every_app wrote over a write row", async () => {
+    const { appIds, client, docs, run, shop } = await setup()
+    await run("members.update", { id: "m2", access: "write" })
+    await client.execute({ sql: "update console_member_apps set project_ids = ? where member_id = 'm2'", args: [JSON.stringify([docs.id])] })
+    expect(await appIds(run("apps.list", {}, "u-bob"))).toEqual([docs.id])
+    await expect(consoleOperationMember({ team: "t-old", user: { id: "u-bob" } })).resolves.toMatchObject({ memberProjectIds: [docs.id], readOnly: false })
+    await expect(run("apps.check", { id: shop.id }, "u-bob")).rejects.toMatchObject({ code: "CONSOLE_PROJECT_NOT_FOUND", status: 404 })
+  })
+
   it("invites with read access by default, and carries write access through acceptance", async () => {
     const { rows, run } = await setup()
     await run("members.remove", { confirm: true, id: "m2" })
