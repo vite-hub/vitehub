@@ -77,8 +77,8 @@ const commandNames = new Map(consoleRegistry.operations.filter(({ exclude }) => 
 async function cliEntries(): Promise<SurfaceEntry[]> {
   const commands: string[][] = []
   for (const namespace of new Set([...commandNames.keys()].map(command => command.split(" ")[0]!))) {
-    const help = await runSetup([namespace, "--help"], process.cwd())
-    const listed = [...help.stdout.matchAll(/^ {2}vitehub \S+ (\S+)/gmu)].map(match => [namespace, match[1]!])
+    const help = await runSetup([namespace, "--help"], process.cwd(), {}, { terminal: true })
+    const listed = [...help.stdout.matchAll(/^ {2}(\S+) (\S+)/gmu)].filter(match => match[1] === namespace).map(match => [namespace, match[2]!])
     commands.push(...commandNames.has(namespace) ? [[namespace]] : listed)
   }
   return cliSurface(commands.map(command => ({ command, operation: commandNames.get(command.join(" ")) ?? command.join(".") })))
