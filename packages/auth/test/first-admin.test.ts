@@ -1,4 +1,4 @@
-import { admin } from "better-auth/plugins"
+import { admin, anonymous } from "better-auth/plugins"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineAuth } from "../src/index.ts"
@@ -57,6 +57,18 @@ describe("firstUserAdmin", () => {
     await context.internalAdapter.updateUser(owner!.user.id, { role: "user" })
     await signUp(auth, "later@example.com")
     expect(await roleOf(auth, "later@example.com")).toBe("user")
+  })
+
+  it("does not count anonymous users", async () => {
+    const auth = createAuthForRequest(defineAuth({
+      emailAndPassword: { enabled: true },
+      firstUserAdmin: true,
+      plugins: [admin(), anonymous()],
+    }), new Request(origin))
+    const guest = await auth.handler(new Request(`${origin}/api/auth/sign-in/anonymous`, { headers: { origin }, method: "POST" }))
+    expect(guest.status).toBe(200)
+    await signUp(auth, "owner@example.com")
+    expect(await roleOf(auth, "owner@example.com")).toBe("admin")
   })
 
   it("puts the admin role in the cached session of the first sign-up", async () => {

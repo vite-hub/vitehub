@@ -631,7 +631,7 @@ export default defineAuth({
 });
 ```
 
-The option is off by default, so a fresh preview or test database does not give the role to the first sign-up. When it is on, Auth gives the role once for each database. Two sign-ups at the same moment can leave the app with no admin. Use `VITEHUB_ADMINS` to recover. A later sign-up never gets the role. Anonymous users do not count.
+The option is off by default, so a fresh preview or test database does not give the role to the first sign-up. When it is on, Auth gives the role once for each database. A later sign-up never gets the role. Anonymous users do not count.
 
 Anyone who can sign up can be the first user. On a public host, set [`VITEHUB_MEMBERS`](#choose-who-can-sign-in) or `VITEHUB_ADMINS` before the first deploy. The option does nothing when `VITEHUB_ADMINS`, `VITEHUB_ADMIN_CLAIM`, or `admin({ adminUserIds })` names the admins. The Auth Console lists the rule in its access notes. Without `admin()`, Auth fails with `AUTH_C0051`.
 

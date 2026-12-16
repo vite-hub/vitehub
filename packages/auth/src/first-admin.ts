@@ -19,6 +19,7 @@ const firstUserKey = "first-user"
 
 export function createFirstAdminPlugin(plugins: readonly BetterAuthPlugin[]): BetterAuthPlugin & { options: { role: string } } {
   const grant = adminRoleGrant(plugins, "firstUserAdmin")
+  const hasAnonymous = plugins.some(plugin => plugin.id === "anonymous")
   const grantedContexts = new WeakSet<object>()
   return {
     id: firstAdminPluginId,
@@ -37,7 +38,9 @@ export function createFirstAdminPlugin(plugins: readonly BetterAuthPlugin[]): Be
           user: {
             create: {
               after: async (user, endpoint) => {
-                if (Reflect.get(user, "isAnonymous") === true || await context.internalAdapter.countTotalUsers() !== 1) return
+                if (Reflect.get(user, "isAnonymous") === true) return
+                const anonymous = hasAnonymous ? await context.internalAdapter.countTotalUsers([{ field: "isAnonymous", value: true }]) : 0
+                if (await context.internalAdapter.countTotalUsers() - anonymous !== 1) return
                 if (await claimAdminOnce(context, firstUserKey, user.id, grant) && endpoint) grantedContexts.add(endpoint.context)
               },
             },

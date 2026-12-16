@@ -37,6 +37,7 @@ describe("last admin", () => {
     expect((await post(auth, "/admin/set-role", owner.cookie, { userId: owner.id, role: "user" })).status).toBe(400)
     expect((await post(auth, "/admin/update-user", owner.cookie, { userId: owner.id, data: { role: "user" } })).status).toBe(400)
     expect((await post(auth, "/admin/remove-user", owner.cookie, { userId: owner.id })).status).toBe(400)
+    await expect(context.internalAdapter.deleteUser(owner.id)).rejects.toThrow(/last admin/)
     expect(Reflect.get((await context.internalAdapter.findUserById(owner.id))!, "role")).toBe("admin")
   })
 
