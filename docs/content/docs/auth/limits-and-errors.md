@@ -34,7 +34,7 @@ console.log(error.toJSON())
 | `AUTH_C0041` | `session.onRefresh` is not a function. |
 | `AUTH_C0042` | `session.onRefresh` is set, but Better Auth has no `database` or `secondaryStorage` adapter. |
 | `AUTH_C0043` to `AUTH_C0049` | `preset` is not a preset, a `stateless()` combination fails, or `stateless({ maxAge })` is not a positive duration. See [Sessions without a database](/docs/auth/configure#sessions-without-a-database). |
-| `AUTH_C0051` | `VITEHUB_ADMINS` is set, but `plugins` has no `admin()` to store the role. See [Give the first admin role](/docs/auth/configure#give-the-first-admin-role). |
+| `AUTH_C0051` | `VITEHUB_ADMINS` or `firstUserAdmin` is set, but `plugins` has no `admin()` to store the role. See [Give the first admin role](/docs/auth/configure#give-the-first-admin-role). |
 | `AUTH_C0052` | `authDatabase()` gets a name that is not one inline string literal. |
 | `AUTH_C0053` | `authDatabase()` needs text IDs from Better Auth or a custom function, or `uuid`. `serial` and `false` need another adapter and schema. On Postgres, the ID type declared in the Drizzle schema must also match `generateId`. See [Use uuid IDs](/docs/auth/configure#use-uuid-ids). |
 | `AUTH_C0054` | `authDatabase()` needs one fixed Database target. Use one unconditional inline call, and keep the Database out of runtime overrides. |
