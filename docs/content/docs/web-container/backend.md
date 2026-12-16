@@ -51,6 +51,17 @@ A header value can be a function. The gateway calls it for each request, so a to
 
 To accept WebSockets, turn on Nitro WebSockets:
 
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  nitro: { features: { websocket: true } },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
 ```ts [vite.config.ts]
 import { defineConfig } from 'vite'
 import { vitehub } from 'vite-hub'
@@ -60,6 +71,8 @@ export default defineConfig({
   plugins: [vitehub()],
 })
 ```
+:::
+::
 
 The gateway is a `{ fetch(request) }` object, so it also runs outside Nitro. For a WebSocket upgrade, `fetch()` returns a response that carries [crossws](https://crossws.h3.dev) hooks, which h3 and `crossws/server` use to open the socket.
 

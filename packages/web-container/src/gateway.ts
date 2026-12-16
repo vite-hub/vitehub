@@ -16,6 +16,7 @@
  *
  * It does not open TCP connections, cache responses, or keep a grant after its `expiresAt`.
  */
+import { isObject } from "@vite-hub/internal/object"
 import { errorCode, logFailure } from "@vite-hub/internal/runtime/request-log"
 import { createWebSocketProxy, setWebSocketHooks, type Hooks, type Peer } from "crossws"
 
@@ -163,7 +164,7 @@ export function createWebContainerGateway(options: WebContainerGatewayOptions): 
   const openSockets = new Map<string, Set<Peer>>()
 
   function logged(name: string, step: string, error: unknown, request: Request): void {
-    const cause = error instanceof Error && error.cause !== undefined ? error.cause : error
+    const cause = (isObject(error) ? error.cause : undefined) ?? error
     logFailure({ field: "webContainerGateway", message: "A web container gateway request failed.", fields: { connection: name, step }, error: cause, request }, () => {
       console.warn(`[web-container gateway] connection "${name}": ${step} failed${errorCode(cause) ? ` (${errorCode(cause)})` : ""}.`)
     })
