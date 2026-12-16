@@ -188,6 +188,21 @@ afterEach(() => {
 })
 
 describe("the comments outbox", () => {
+  it("drains a peer's committed comment when the writer goes away before sending", async () => {
+    const { browser, server, store, client } = setup()
+    await vi.waitFor(() => expect(client.status).toBe("ready"))
+    const tab = browser.tab()
+    const writer = createCommentsClient({
+      transport: server.transport, user: ana, query: { page: "/pricing" },
+      outbox: { account: ana.id, store, environment: { ...tab, isOnline: () => false } },
+    })
+    const stop = writer.start()
+    await writer.create({ subject, anchor, body: "From the other tab" })
+    await vi.waitFor(() => expect(server.creates).toHaveLength(1))
+    stop()
+    expect(server.creates[0]?.body).toBe("From the other tab")
+  })
+
   it("shows a comment at once, and the server copy replaces it by its requestId", async () => {
     const { browser, server, client } = setup()
     browser.online = false
