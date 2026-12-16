@@ -122,7 +122,7 @@ export function afterBatchCommit<T extends object>(statement: T, hook: CommitHoo
 }
 
 /** Runs `batch(statements)`, then the hooks of its statements. */
-export async function runBatchWithCommitHooks<T>(statements: readonly unknown[], batch: () => Promise<T>): Promise<T> {
+export async function runBatchWithCommitHooks<T>(statements: readonly unknown[], batch: () => T | Promise<T>): Promise<T> {
   const result = await batch()
   const hooks: CommitHook[] = []
   for (const statement of statements) {
