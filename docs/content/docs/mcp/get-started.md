@@ -19,6 +19,10 @@ This is not the Console's [ViteHub MCP](/docs/console/mcp). That one gives the p
 ::tutorial-step{title="Turn it on"}
 ## Turn it on
 
+:::copy-prompt
+Add a ViteHub MCP server to this app with one tool in `server/mcp/tools/`, and keep its other ViteHub options. Follow https://vitehub.dev/docs/mcp/get-started#turn-it-on
+:::
+
 Install `@vite-hub/mcp`:
 
 ```bash pm [commands/install]
