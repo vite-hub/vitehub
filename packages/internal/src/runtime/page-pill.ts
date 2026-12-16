@@ -262,7 +262,11 @@ export interface ViteHubPagePillOptions {
   storage: { collapsed: string, dock: string }
   /** Where the pill docks, and whether it is collapsed, while the browser keeps neither. Default: the bottom middle, open. */
   initial?: { dock?: ViteHubPageToolsDock, collapsed?: boolean }
-  /** A temporary request to fold to the mark without changing the browser's saved choices. */
+  /**
+   * A temporary request to fold to the mark without changing the browser's saved choices. While it is active, a pill
+   * on the bottom edge that the person never moved goes to the nearer bottom corner and opens upright there, clear of a
+   * bar centered on the bottom. A pill that the person dropped on the bottom edge stays there and opens flat.
+   */
   markOnly?: {
     active: () => boolean
     /** Calls `change` when the request changes, until `signal` aborts. */
@@ -502,11 +506,13 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     slot.name = name
     toolbar.insertBefore(slot, button ?? null)
   }
-  let dock = storedViteHubPageDock(options.storage.dock) ?? options.initial?.dock ?? { edge: "bottom", at: 50 }
+  const stored = storedViteHubPageDock(options.storage.dock)
+  let dock = stored ?? options.initial?.dock ?? { edge: "bottom", at: 50 }
+  let chosen = stored !== undefined
   let shown = dock
   let foldingFromSide: ViteHubPageToolsDock | undefined
   const bottomMarkDock = (next: ViteHubPageToolsDock): ViteHubPageToolsDock | undefined =>
-    markOnly() && !pill.hasAttribute("dragging") && next.edge === "bottom"
+    markOnly() && !chosen && !pill.hasAttribute("dragging") && next.edge === "bottom"
       ? { edge: "bottom", at: next.at < 50 ? 0 : 100 }
       : undefined
   const vertical = () => shown.edge === "left" || shown.edge === "right"
@@ -555,6 +561,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
     },
     place,
     drop: () => {
+      chosen = true
       void fold.move(() => place(dock)).then(refit)
       try { localStorage.setItem(options.storage.dock, JSON.stringify({ edge: dock.edge, at: dock.at })) }
       catch {
