@@ -7,7 +7,6 @@ import { restoreLinksScript, snapshotLinksFile } from "./links.ts"
 import type { WebContainerRuntime, WebContainerRuntimeContainer, WebContainerRuntimeProcess } from "./runtime.ts"
 
 export type { FileSystemAPI, FileSystemTree } from "@webcontainer/api"
-export { unpackArchive } from "./archive.ts"
 export { matchesWebContainerRoute } from "./routes.ts"
 export type { WebContainerRuntime, WebContainerRuntimeContainer, WebContainerRuntimeProcess } from "./runtime.ts"
 
@@ -333,6 +332,16 @@ interface SnapshotCache {
 
 function isCacheStorage(value: unknown): value is { open: (name: string) => Promise<SnapshotCache> } {
   return typeof value === "object" && value !== null && "open" in value && typeof value.open === "function"
+}
+
+/**
+ * Reads a tar or tar.gz archive, such as the built output of a Node server, into files for `bootWebContainer({ files })`.
+ * Symlinks stay symlinks. Directories are left out, because files create them. Throws `WEB_CONTAINER_FILE_PATH_INVALID`
+ * for an entry with an absolute path or `..`, and for a link that points outside the archive.
+ */
+export async function unpackArchive(data: Response | ArrayBuffer | Uint8Array): Promise<WebContainerFiles> {
+  const { readArchive } = await import("./archive.ts")
+  return await readArchive(data)
 }
 
 export interface FetchSnapshotOptions {

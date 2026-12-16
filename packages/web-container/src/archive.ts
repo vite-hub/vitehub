@@ -22,12 +22,7 @@ function relativePath(name: string): string {
   return name.split("/").filter(part => part && part !== ".").join("/")
 }
 
-/**
- * Reads a tar or tar.gz archive, such as the built output of a Node server, into files for `bootWebContainer({ files })`.
- * Symlinks stay symlinks. Directories are left out, because files create them. Throws `WEB_CONTAINER_FILE_PATH_INVALID`
- * for an entry with an absolute path or `..`, and for a link that points outside the archive.
- */
-export async function unpackArchive(data: Response | ArrayBuffer | Uint8Array): Promise<WebContainerFiles> {
+export async function readArchive(data: Response | ArrayBuffer | Uint8Array): Promise<WebContainerFiles> {
   const entries = await unpackTar(await inflate(await readBytes(data)), { strict: true })
   const files: WebContainerFiles = {}
   for (const { header, data: contents } of entries) {
