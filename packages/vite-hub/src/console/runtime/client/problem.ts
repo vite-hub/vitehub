@@ -31,8 +31,8 @@ function statusAction(status: number, code: string, docs: string | undefined): C
 /**
  * Turns a thrown value into the problem that a Console state shows. Returns `undefined` for no error.
  * A Console code uses its catalog action. Another code uses its status: `401` asks to sign in, a transient status
- * offers a retry, and other failures link the docs. A server that did not answer while `online` is `false` is
- * `CONSOLE_OFFLINE`.
+ * offers a retry, and other failures link the docs. An operation the app does not serve keeps the app's fix and
+ * links the docs of a feature that is off. A server that did not answer while `online` is `false` is `CONSOLE_OFFLINE`.
  */
 export function consoleProblem(error: unknown, context: { online?: boolean } = {}): ConsoleProblem | undefined {
   if (error === undefined || error === null || error === false) return undefined
@@ -40,6 +40,10 @@ export function consoleProblem(error: unknown, context: { online?: boolean } = {
     if (isConsoleDiagnosticCode(error.code)) {
       const problem = fromCode(error.code, error.message)
       return { ...problem, fix: error.fix ?? problem.fix, status: error.status }
+    }
+    if (error.code === "WHOCALLS_UNKNOWN_OPERATION") {
+      const missing = fromCode("CONSOLE_FEATURE_DISABLED")
+      return { action: "docs", code: error.code, docs: error.docs ?? missing.docs, fix: error.fix ?? missing.fix, status: error.status, why: error.message }
     }
     return {
       action: statusAction(error.status, error.code, error.docs),
