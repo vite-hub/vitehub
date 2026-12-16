@@ -1099,7 +1099,7 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     if (mode !== "invite" && mode !== "open") throw authConsoleError(400, "Choose invite or open.");
     const ctx = await context();
     if (!ctx.options.plugins?.some((plugin) => plugin.id === signUpModePluginId))
-      throw authConsoleError(409, "Auth gates sign-ups only with a stored database.");
+      throw authConsoleError(409, "Auth gates sign-ups only with a database and the admin() plugin.");
     if (!(await appSession(request))) throw authConsoleError(401, "Sign in with an app session to change sign-ups.");
     if (!(await permitted(request, permissions.setRole)))
       throw authConsoleError(403, "Your app session does not have this Better Auth permission.");

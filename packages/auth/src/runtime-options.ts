@@ -173,7 +173,7 @@ function stripViteHubOptions(
   const adminClaimPlugin = adminClaim ? createAdminClaimPlugin(adminClaim, declaredPlugins) : undefined
   const firstAdminPlugin = firstUserAdmin && !admins.length && !adminClaim && !hasAdminUserIds(declaredPlugins) ? createFirstAdminPlugin(declaredPlugins) : undefined
   const lastAdminPlugin = createLastAdminPlugin(declaredPlugins)
-  const signUpModePlugin = storage.database ? createSignUpModePlugin(admins, declaredPlugins) : undefined
+  const signUpModePlugin = storage.database && impersonation ? createSignUpModePlugin(admins, declaredPlugins) : undefined
   const accountDeletion = deleteAccount ? createDeleteAccount(deleteAccount, definition === definitionForApp ? getAuthApp() : undefined) : undefined
   const plugins = [
     ...declaredPlugins,

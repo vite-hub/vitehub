@@ -66,6 +66,12 @@ async function exists(auth: Auth, email: string): Promise<boolean> {
 }
 
 describe("sign-up mode", () => {
+  it("does not gate an app without admin(), which has nobody to change the mode", async () => {
+    const auth = createAuthForRequest(defineAuth({ emailAndPassword: { enabled: true } }), new Request(origin))
+    expect((await signUp(auth, "owner@example.com")).status).toBe(200)
+    expect((await signUp(auth, "guest@example.com")).status).toBe(200)
+  })
+
   it("admits the first user of an empty database", async () => {
     const auth = makeAuth()
     expect((await signUp(auth, "owner@example.com")).status).toBe(200)

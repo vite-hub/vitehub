@@ -124,7 +124,7 @@ With a claim code set, Auth sets `verification.storeInDatabase: true`, including
 
 ## Sign-up mode
 
-An admin chooses who may sign up in the Auth Console, under Users. **Invitation only** is the default: a new person needs a pending team invitation (Better Auth `organization()`) for the email that the provider verified. **Anyone** lets in every person that `VITEHUB_MEMBERS` allows. Auth stores the mode in its database. It checks only new users, and the first user of an empty database, anonymous users, and `VITEHUB_ADMINS` always get in. An app without `organization()` has no invitations, so it needs Anyone. On upgrade, new sign-ups are refused until an admin picks Anyone.
+An admin chooses who may sign up in the Auth Console, under Users. **Invitation only** is the default: a new person needs a pending team invitation (Better Auth `organization()`) for the email that the provider verified. **Anyone** lets in every person that `VITEHUB_MEMBERS` allows. Auth stores the mode in its database. It checks only new users, and the first user of an empty database, anonymous users, and `VITEHUB_ADMINS` always get in. An app without `organization()` has no invitations, so it needs Anyone. Auth gates sign-ups only with a database and `admin()`, because only an admin can change the mode. On upgrade, new sign-ups are refused until an admin picks Anyone.
 
 ## Members
 

@@ -689,7 +689,7 @@ An admin picks the mode in the [Auth Console](/docs/auth/console), under Users, 
 
 Auth stores the mode in its database, so no environment variable sets it. The mode checks only new users. Existing users keep signing in. These people always get in: the first user of an empty database, anonymous users, and the accounts and verified emails in `VITEHUB_ADMINS`.
 
-An email that the provider did not verify, such as one from an email and password sign-up, matches no invitation. An app without `organization()` has no invitations, so it needs Anyone. Auth gates sign-ups only when it has a database. It keeps the mode in the `verification` table, so it sets `verification.storeInDatabase: true`, including when sessions use `secondaryStorage`. Add the table to such an app before you upgrade.
+An email that the provider did not verify, such as one from an email and password sign-up, matches no invitation. An app without `organization()` has no invitations, so it needs Anyone. By default, every signed-in user can create a team and invite people, so limit who can invite in `organization()` when that is too wide. Auth gates sign-ups only when it has a database and Better Auth's `admin()` plugin, because only an admin can change the mode. Without them, anyone that `VITEHUB_MEMBERS` allows can sign up. It keeps the mode in the `verification` table, so it sets `verification.storeInDatabase: true`, including when sessions use `secondaryStorage`. Add the table to such an app before you upgrade.
 
 Upgrading changes the default: new sign-ups are refused until an admin picks Anyone. `VITEHUB_MEMBERS` still bounds both modes.
 

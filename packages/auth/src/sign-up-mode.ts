@@ -1,6 +1,7 @@
 /**
  * Owns the sign-up mode: `invite` lets a new user in only with a pending invitation, `open` lets in anyone that
- * `VITEHUB_MEMBERS` allows. Callers rely on these rules: the mode gates only user creation, so sessions and the
+ * `VITEHUB_MEMBERS` allows. Callers rely on these rules: Auth installs the gate only with a database and `admin()`,
+ * whose users are the ones who can change the mode; the mode gates only user creation, so sessions and the
  * sign-ins of existing users cost nothing; no stored mode means `invite`; the first non-anonymous user of an empty
  * database, anonymous users, `VITEHUB_ADMINS`, the admin plugin's `createUser`, and server code outside a request always
  * get in; a refusal leaves no
