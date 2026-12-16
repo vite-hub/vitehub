@@ -40,7 +40,7 @@ Create `package.json`. In an existing app, set `"type": "module"` and add the sc
 }
 ```
 
-Install ViteHub, Nitro, Vite, and TypeScript. `nitro` is a peer of `vite-hub`, so ViteHub runs on your app's Nitro. It supports `3.0.261102-rc` and `^3.0.261103-rc`.
+Install ViteHub, Nitro, Vite, and TypeScript. `nitro` is a peer of `vite-hub`, so ViteHub runs on your app's Nitro. It supports `3.0.261102-rc`, `^3.0.261103-rc`, and `^3.0.261211-rc`.
 
 ```bash pm [Terminal]
 pnpm add vite-hub nitro@3.0.261103-rc
