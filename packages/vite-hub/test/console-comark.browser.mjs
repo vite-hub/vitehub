@@ -18,8 +18,8 @@ after(async () => { await browser.close(); });
 
 function saved(page, text) {
   return page.waitForResponse(response => {
-    if (!response.url().endsWith("/_vitehub/rpc")) return false;
-    const input = response.request().postDataJSON().a[0];
+    if (!response.url().endsWith("/_vitehub/rpc/documents.action")) return false;
+    const input = response.request().postDataJSON();
     return input?.action === "save" && input.body.body.includes(text);
   });
 }
