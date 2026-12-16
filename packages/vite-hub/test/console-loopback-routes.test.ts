@@ -78,7 +78,8 @@ function remoteRequest({ method, path }: RouteCase, remoteAddress?: string): Con
 
 async function codeOf(response: Response): Promise<unknown> {
   try {
-    return Reflect.get(Object(await response.json()), "code")
+    const body = Object(await response.json())
+    return Reflect.get(Object(Reflect.get(body, "failure") ?? body), "code")
   }
   catch {
     return undefined
