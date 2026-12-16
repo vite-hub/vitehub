@@ -941,7 +941,7 @@
         },
         {
           "name": "type",
-          "type": "\"button\" | \"reset\" | \"submit\" | undefined",
+          "type": "\"button\" | \"submit\" | \"reset\" | undefined",
           "required": false,
           "values": [
             "button",
@@ -5780,7 +5780,7 @@
         },
         {
           "name": "variant",
-          "type": "\"ghost\" | \"outline\" | undefined",
+          "type": "\"outline\" | \"ghost\" | undefined",
           "required": false,
           "values": [
             "ghost",
