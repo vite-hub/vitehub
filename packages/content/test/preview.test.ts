@@ -705,6 +705,92 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect((await post(field({ token }), { "sec-fetch-site": "same-origin" })).status).toBe(403)
   })
 
+  it("accepts a frame form from a trusted origin and lets that origin frame the answer", async () => {
+    const { content } = await setup()
+    const app = new H3()
+      .get("/blog/hello", () => "page")
+      .get("/blog/own", () => new Response("page", { headers: { "content-security-policy": "default-src 'self'; frame-ancestors 'none'" } }))
+      .get("/blog/script", () => new Response("page", { headers: { "content-security-policy": "default-src 'self'" } }))
+      .get("/blog/framed", () => new Response("page", { headers: { "x-frame-options": "SAMEORIGIN" } }))
+      .get("/blog/moved", () => Response.redirect("https://site.test/blog/hello"))
+    const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
+    defineContentPreviewPlugin(content, { trustedFrameOrigins: () => ["https://console.test", "http://localhost:5173"] })(nitroApp)
+    const { token } = await content.preview.sign({ collection: "posts", id: "hello" })
+    const post = (headers: Record<string, string>, path = "/blog/hello", form = { token }) => nitroApp.fetch(new Request(`https://site.test${path}?${contentPreviewFrameParameter}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+      body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify(form) }),
+    }))
+
+    for (const site of ["same-site", "cross-site"]) {
+      const response = await post({ "sec-fetch-site": site, origin: "https://console.test" })
+      expect(response.status).toBe(200)
+      expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://console.test")
+      expect(response.headers.get("cache-control")).toBe("private, no-store")
+    }
+    expect((await post({ "sec-fetch-site": "same-site", origin: "http://localhost:5173" })).headers.get("content-security-policy")).toBe("frame-ancestors 'self' http://localhost:5173")
+    expect((await post({ "sec-fetch-site": "cross-site", origin: "https://console.test" }, "/blog/script")).headers.get("content-security-policy")).toBe("default-src 'self', frame-ancestors 'self' https://console.test")
+    expect((await post({ "sec-fetch-site": "cross-site", origin: "https://console.test" }, "/blog/own")).headers.get("content-security-policy")).toBe("default-src 'self'; frame-ancestors 'none'")
+    const framed = await post({ "sec-fetch-site": "cross-site", origin: "https://console.test" }, "/blog/framed")
+    expect(framed.status).toBe(200)
+    expect(framed.headers.get("x-frame-options")).toBe("SAMEORIGIN")
+    expect(framed.headers.get("content-security-policy")).toBeNull()
+    const redirect = await post({ "sec-fetch-site": "cross-site", origin: "https://console.test" }, "/blog/moved")
+    expect(redirect.status).toBe(307)
+    expect(redirect.headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://console.test")
+    const expired = await post({ "sec-fetch-site": "cross-site", origin: "https://console.test" }, "/blog/hello", { token: "garbage" })
+    expect(expired.status).toBe(403)
+    expect(expired.headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://console.test")
+
+    const refused: Array<Record<string, string>> = [
+      { "sec-fetch-site": "cross-site", origin: "https://evil.test" },
+      { "sec-fetch-site": "cross-site", origin: "https://console.test.evil.test" },
+      { "sec-fetch-site": "cross-site", origin: "http://console.test" },
+      { "sec-fetch-site": "cross-site", origin: "null" },
+      { "sec-fetch-site": "cross-site" },
+      { "sec-fetch-site": "same-site" },
+    ]
+    for (const headers of refused) {
+      const response = await post(headers)
+      expect(response.status).toBe(403)
+      expect(response.headers.get("content-security-policy")).toBeNull()
+    }
+  })
+
+  it("trusts only the Console of the app by default, and no other origin with an empty list", async () => {
+    vi.stubEnv("VITEHUB_CONSOLE_URL", "https://console.example.com")
+    const { content } = await setup()
+    const plugin = (options?: Parameters<typeof defineContentPreviewPlugin>[1]) => {
+      const app = new H3().get("/blog/hello", () => "page")
+      const nitroApp = { fetch: (request: Request) => app.fetch(request), h3: app }
+      defineContentPreviewPlugin(content, options)(nitroApp)
+      return nitroApp
+    }
+    const { token } = await content.preview.sign({ collection: "posts", id: "hello" })
+    const post = (nitroApp: ReturnType<typeof plugin>, headers: Record<string, string>) => nitroApp.fetch(new Request(`https://site.test/blog/hello?${contentPreviewFrameParameter}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+      body: new URLSearchParams({ [contentPreviewFrameParameter]: JSON.stringify({ token }) }),
+    }))
+
+    const linked = plugin()
+    const trusted = await post(linked, { "sec-fetch-site": "same-site", origin: "https://console.example.com" })
+    expect(trusted.status).toBe(200)
+    expect(trusted.headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://console.example.com")
+    expect((await post(linked, { "sec-fetch-site": "cross-site", origin: "https://console.test" })).status).toBe(403)
+    expect((await post(linked, { "sec-fetch-site": "cross-site", origin: "https://console.vitehub.dev" })).status).toBe(403)
+
+    vi.stubEnv("VITEHUB_CONSOLE_URL", "not a url")
+    expect((await post(linked, { "sec-fetch-site": "same-origin", origin: "https://site.test" })).status).toBe(200)
+    expect((await post(linked, { "sec-fetch-site": "same-origin" })).status).toBe(200)
+
+    const closed = plugin({ trustedFrameOrigins: [] })
+    expect((await post(closed, { "sec-fetch-site": "same-site", origin: "https://console.example.com" })).status).toBe(403)
+    const same = await post(closed, { "sec-fetch-site": "same-origin", origin: "https://site.test" })
+    expect(same.status).toBe(200)
+    expect(same.headers.get("content-security-policy")).toBeNull()
+  })
+
   it("counts a Nitro 3 frame body as it streams, stops over 1 MiB, and reads no body from another site", async () => {
     const { content } = await setup()
     const app = new H3().get("/blog/hello", async event => ({ method: event.req.method }))
