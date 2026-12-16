@@ -103,7 +103,7 @@ describe("impersonation with signed Site access tokens", () => {
     signedApp({ sections: ["auth:read"] })
     const response = await operation("auth.impersonate", { userId: "user-1" })
     expect(response.status).toBe(403)
-    expect(await operationRpcResponseResult(response)).toMatchObject({ code: "CONSOLE_ACCESS_DENIED", message: expect.stringContaining("read-only") })
+    expect(await operationRpcResponseResult(response)).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", message: expect.stringContaining("read-only") })
     expect(state.hosts).toEqual([])
   })
 

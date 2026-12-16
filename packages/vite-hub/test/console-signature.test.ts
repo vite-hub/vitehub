@@ -22,7 +22,7 @@ import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts
 import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
 
 import type { ConsoleCaller } from "@vite-hub/internal/console-signature"
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationCaller, OperationUser } from "@vite-hub/internal/operations"
 import type { ConsoleAuthorize, ConsoleAuthorizeContext } from "../src/console/auth-types.ts"
 
 const app = "https://app.example.com"
@@ -30,12 +30,13 @@ const ci = await consoleTestKey("CI")
 const link = await consoleTestKey("CONSOLE_3F9A12BC")
 const person: ConsoleCaller = { team: { id: "team-1", role: "owner" }, user: { email: "ada@example.com", id: "user-1", name: "Ada" }, via: "console" }
 
-const whoami = defineOperation<Record<string, never>, { surface: OperationContext["surface"], user: OperationContext["user"] }>({
+const whoami = defineOperation<Record<string, never>, { caller: OperationCaller, user: OperationUser | null }>({
   description: "Who calls.",
   input: v.object({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "test.whoami",
-  run: async (_input, context) => ({ surface: context.surface, user: context.user }),
+  run: async (_input, ctx) => ({ caller: ctx.caller, user: ctx.app.user }),
   section: false,
 })
 
@@ -44,16 +45,19 @@ const hidden = defineOperation<Record<string, never>, string>({
   input: v.object({}),
   kind: "write",
   name: "test.hidden",
+  report: () => "Ran on the Console page.",
   run: async () => "ran",
   section: false,
-  mcp: false,
+  exclude: { mcp: "Only the Console page runs it." },
 })
 const drop = defineOperation<{ dryRun?: boolean, key: string }, { dropped: string } | { wouldDrop: string }>({
   description: "Delete one key.",
   input: v.object({ dryRun: v.optional(v.boolean()), key: v.string() }),
   kind: "destructive",
+  mcp: { catalog: true },
   name: "test.drop",
   readOnlyWhen: input => input.dryRun === true,
+  report: (_output, { key }) => `Deleted the key ${key}.`,
   run: async ({ dryRun, key }) => dryRun ? { wouldDrop: key } : { dropped: key },
   section: false,
 })
@@ -62,7 +66,9 @@ const store = defineOperation<{ text: string }, { bytes: number }>({
   input: v.object({ text: v.string() }),
   kind: "write",
   maxRequestBytes: 1024 * 1024,
+  mcp: { catalog: true },
   name: "test.store",
+  report: ({ bytes }) => `Stored ${bytes} bytes.`,
   run: async ({ text }) => ({ bytes: text.length }),
   section: false,
 })
@@ -139,7 +145,7 @@ describe("signed Console requests", () => {
         const page = new Request(`${publicUrl}/p/self/_vitehub/rpc`, { body: operationRpcBody("test.whoami", {}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
         const selfLink = await forwardProjectRequest(page, { caller: person, key: link.key, url: publicUrl }, "/_vitehub/rpc", (url, init) => sendToNode(new Request(url, init), "127.0.0.1"))
         expect(selfLink.status, await selfLink.clone().text()).toBe(200)
-        await expect(operationRpcResponseResult(selfLink)).resolves.toMatchObject({ ok: true, value: { surface: "console", user: { email: "ada@example.com" } } })
+        await expect(operationRpcResponseResult(selfLink)).resolves.toMatchObject({ ok: true, value: { caller: "ui", user: { email: "ada@example.com" } } })
       }
     }
     finally {
@@ -152,7 +158,7 @@ describe("signed Console requests", () => {
     install()
     const response = await send(await signedRpcRequest({ key: ci.key, operation: "test.whoami" }))
     expect(response.status, await response.clone().text()).toBe(200)
-    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { surface: "cli", user: null } })
+    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { caller: "http", user: null } })
   })
 
   it("reads the keys from the Cloudflare env of the request too", async () => {
@@ -235,7 +241,7 @@ describe("signed Console requests", () => {
       return false
     })
     const response = await send(await signedRpcRequest({ caller: person, key: link.key, operation: "test.whoami" }))
-    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { surface: "console", user: { email: "ada@example.com", id: "user-1", name: "Ada" } } })
+    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { caller: "ui", user: { email: "ada@example.com", id: "user-1", name: "Ada" } } })
     expect(seen).toHaveLength(1)
     expect(seen[0]).toMatchObject({ key: "CONSOLE_3F9A12BC", team: { id: "team-1", role: "owner" }, user: { email: "ada@example.com", id: "user-1", name: "Ada" }, via: "console" })
     expect(seen[0]?.request.headers.has(consoleSignatureHeader)).toBe(true)
@@ -294,7 +300,7 @@ describe("signed callers", () => {
     })
     const response = await forwardProjectRequest(page, { caller, key: link.key, url: app }, "/_vitehub/rpc", (url, init) => send(new Request(url, init)))
     expect(response.status, await response.clone().text()).toBe(200)
-    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { surface: "console", user: { email: "ada@example.com", id: "user-1" } } })
+    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { caller: "ui", user: { email: "ada@example.com", id: "user-1" } } })
   })
 
   it("the Console forwarder signs a call for the person, and the app accepts it", async () => {
@@ -311,7 +317,7 @@ describe("signed callers", () => {
     })
     const response = await forwardProjectRequest(page, { caller: person, key: link.key, url: app }, "/_vitehub/rpc", (url, init) => send(new Request(url, init)))
     expect(response.status, await response.clone().text()).toBe(200)
-    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { surface: "console", user: { email: "ada@example.com", id: "user-1", name: "Ada" } } })
+    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { caller: "ui", user: { email: "ada@example.com", id: "user-1", name: "Ada" } } })
     expect(seen[0]).toMatchObject({ key: "CONSOLE_3F9A12BC", via: "console" })
   })
 
@@ -331,7 +337,7 @@ describe("signed callers", () => {
       fetch: async (url, init) => send(new Request(url, init)),
       url: app,
     }, "test.whoami", {})
-    expect(result).toEqual({ ok: true, value: { surface: "cli", user: null } })
+    expect(result).toEqual({ ok: true, value: { caller: "http", user: null } })
     const unsigned = await callOperation({ env: {}, fetch: async (url, init) => send(new Request(url, init)), url: app }, "test.whoami", {})
     expect(unsigned).toMatchObject({ code: "CONSOLE_SIGNATURE_MISSING", fix: expect.stringContaining("vitehub secret console-key"), ok: false, status: 401 })
   })
@@ -376,22 +382,22 @@ describe("calls of the ViteHub MCP in the Console", () => {
     }
   })
 
-  it("runs operations with the mcp surface and tells authorize", async () => {
+  it("runs operations as the mcp caller and tells authorize", async () => {
     stubKeys(link.env)
     const seen: ConsoleAuthorizeContext[] = []
     install((context) => {
       seen.push(context)
       return true
     })
-    await expect(callAsMcp("test.whoami", {})).resolves.toMatchObject({ ok: true, value: { surface: "mcp", user: { id: "user-1" } } })
+    await expect(callAsMcp("test.whoami", {})).resolves.toMatchObject({ ok: true, value: { caller: "mcp", user: { id: "user-1" } } })
     expect(seen[0]).toMatchObject({ surface: "mcp", via: "console" })
   })
 
-  it("refuses an operation with mcp: false, and project.get does not list it", async () => {
+  it("refuses an operation with exclude.mcp, and project.get does not list it", async () => {
     stubKeys(link.env)
     install()
     const refused = await callAsMcp("test.hidden", {})
-    expect(refused).toMatchObject({ error: { code: "CONSOLE_ACCESS_DENIED", message: expect.stringContaining("test.hidden is not open to MCP clients"), status: 403 }, ok: false })
+    expect(refused).toMatchObject({ error: { code: "WHOCALLS_EXCLUDED", message: expect.stringContaining("Only the Console page runs it."), status: 404 }, ok: false })
     const project = await callAsMcp("project.get", {})
     expect(project.ok && Reflect.get(Object(project.value), "operations")).toEqual(expect.arrayContaining(["test.whoami", "test.drop"]))
     expect(project.ok && Reflect.get(Object(project.value), "operations")).not.toContain("test.hidden")
@@ -416,9 +422,9 @@ describe("calls of the ViteHub MCP in the Console", () => {
     stubKeys(link.env)
     install()
     const reader: ConsoleCaller = { confirmed: true, readOnly: true, surface: "mcp", user: { id: "user-1" }, via: "console" }
-    await expect(callAsMcp("test.whoami", {}, reader)).resolves.toMatchObject({ ok: true, value: { surface: "mcp" } })
-    await expect(callAsMcp("test.store", { text: "x" }, reader)).resolves.toMatchObject({ error: { code: "CONSOLE_ACCESS_DENIED", message: "test.store is a write operation, and this caller may only read.", status: 403 }, ok: false })
-    await expect(callAsMcp("test.drop", { key: "a" }, reader)).resolves.toMatchObject({ error: { code: "CONSOLE_ACCESS_DENIED", message: "test.drop is a destructive operation, and this caller may only read.", status: 403 }, ok: false })
+    await expect(callAsMcp("test.whoami", {}, reader)).resolves.toMatchObject({ ok: true, value: { caller: "mcp" } })
+    await expect(callAsMcp("test.store", { text: "x" }, reader)).resolves.toMatchObject({ error: { code: "WHOCALLS_READ_ONLY", status: 403 }, ok: false })
+    await expect(callAsMcp("test.drop", { key: "a" }, reader)).resolves.toMatchObject({ error: { code: "WHOCALLS_READ_ONLY", status: 403 }, ok: false })
   })
 
   it("requires signed MCP confirmation for ordinary writes but not for dry runs or CLI writes", async () => {

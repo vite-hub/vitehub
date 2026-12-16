@@ -1,4 +1,4 @@
-import { runOperation } from "@vite-hub/internal/operations"
+import { operationResultOf } from "@vite-hub/internal/operations"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { consoleStateKey } from "../src/console/internal.ts"
@@ -46,9 +46,10 @@ it.each([undefined, null, { collection: "posts" }])("preserves an optional docum
     },
   })
   const input = { action: "overview", section: "content", ...(body === undefined ? {} : { body }) }
-  const result = await runOperation(await installViteHubConsoleOperations(), "documents.action", input, {
-    access: { mode: "agent", sections: "all" }, surface: "agent", user: { id: "viewer" },
-  })
+  const registry = await installViteHubConsoleOperations()
+  const result = operationResultOf(await registry.call("documents.action", input, {
+    app: { access: { mode: "agent", sections: "all" }, user: { id: "viewer" } }, caller: "agent",
+  }))
 
   expect(result).toEqual({ ok: true, value: { total: 0 } })
   expect(overview).toHaveBeenCalledWith(body, { user: { id: "viewer" } })

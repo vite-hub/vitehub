@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url"
 
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { createViteHubConsoleActionError } from "@vite-hub/internal/console"
-import { operationAccessAllows, operationSection, runOperation } from "@vite-hub/internal/operations"
+import { operationAccessAllows, operationResultOf, operationSection } from "@vite-hub/internal/operations"
 import { github } from "@vite-hub/source"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -158,7 +158,7 @@ describe("Console document editor route", () => {
     installConsoleAccess({ mode: "open", authorize: () => ({ sections: ["content:read", "content:edit"] }) })
     await expect(publish()).resolves.toMatchObject({ status: 403 })
     installConsoleAccess({ mode: "local" })
-    const agent = await consoleOperationAccess({ access: { mode: "agent", sections: "all" }, surface: "agent", user: null, development: true })
+    const agent = await consoleOperationAccess({ app: { access: { mode: "agent", sections: "all" }, user: null, development: true }, caller: "agent" })
     await expect(content.can({ user: await readConsoleOperationUser(agent), action: "publish", collection: "posts" })).resolves.toBe(false)
     await expect(content.can({ user: { id: "local", name: "You" }, action: "publish", collection: "posts" })).resolves.toBe(false)
     await expect(publish()).resolves.toMatchObject({ status: 200 })
@@ -281,9 +281,9 @@ describe("Console document editor route", () => {
     const session = vi.fn(() => ({ available: true }))
     install(fakeActions({ session }))
     const input = { collection: "posts", id: "hello", session: "viewer" }
-    const agent = (action: string) => runOperation(consoleOperationRegistry(), "documents.action", { action: "session", body: { ...input, action }, section: "content" }, {
-      access: { mode: "agent", sections: "all" }, surface: "agent", user: { id: "viewer" },
-    })
+    const agent = async (action: string) => operationResultOf(await consoleOperationRegistry().call("documents.action", { action: "session", body: { ...input, action }, section: "content" }, {
+      app: { access: { mode: "agent", sections: "all" }, user: { id: "viewer" } }, caller: "agent",
+    }))
 
     installConsoleAccess({ authorize: () => ({ sections: ["content:read"] }), mode: "open" })
     for (const action of ["report", "release"]) {

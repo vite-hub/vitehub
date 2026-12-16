@@ -16,6 +16,7 @@ const greet = defineOperation({
   description: "Greet someone.",
   input: v.strictObject({ name: v.string() }),
   kind: "read",
+  mcp: { catalog: true },
   name: "fixture.greet",
   run: ({ name }) => ({ greeting: `Hello ${name}` }),
   section: "fixture",

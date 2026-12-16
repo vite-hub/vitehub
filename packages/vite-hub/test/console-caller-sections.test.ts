@@ -15,7 +15,7 @@ import type { ConsoleAuthorize } from "../src/console/auth.ts"
 import type { ConsoleProject } from "../src/console/runtime/server/project.ts"
 
 function fixture(name: string, section: string, kind: "read" | "write" = "read", run: () => unknown = () => null) {
-  return defineOperation({ description: "Fixture.", input: v.object({}), kind, name, run, section })
+  return defineOperation({ description: "Fixture.", input: v.object({}), kind, mcp: { catalog: true }, name, report: () => "Done.", run, section })
 }
 
 const list = vi.fn(() => [{ status: "open" }, { status: "resolved" }])

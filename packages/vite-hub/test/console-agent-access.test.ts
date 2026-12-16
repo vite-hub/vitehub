@@ -15,7 +15,7 @@ describe("Agent operation authorization", () => {
     installConsoleAccess({ authorize, mode: "token" })
 
     await expect(installedOperationSectionResolver()?.({ user })).resolves.toEqual(["kv:read"])
-    await expect(consoleOperationAccess({ access: { mode: "agent", sections: ["kv:read"] }, surface: "agent", user })).resolves.toMatchObject({ mode: "token", sections: ["kv:read"] })
+    await expect(consoleOperationAccess({ app: { access: { mode: "agent", sections: ["kv:read"] }, user }, caller: "agent" })).resolves.toMatchObject({ mode: "token", sections: ["kv:read"] })
     expect(authorize.mock.calls).toHaveLength(2)
     for (const [context] of authorize.mock.calls) {
       expect(context.via).toBe("agent")
@@ -29,7 +29,7 @@ describe("Agent operation authorization", () => {
     installConsoleAccess({ authorize, mode: "token" })
 
     await expect(installedOperationSectionResolver()?.({ user })).resolves.toEqual([])
-    await expect(consoleOperationAccess({ access: { mode: "agent", sections: ["kv"] }, surface: "agent", user })).rejects.toMatchObject({ statusCode: 403 })
+    await expect(consoleOperationAccess({ app: { access: { mode: "agent", sections: ["kv"] }, user }, caller: "agent" })).rejects.toMatchObject({ statusCode: 403 })
     expect(authorize.mock.calls).toHaveLength(2)
     for (const [context] of authorize.mock.calls) {
       expect(context.via).toBe("agent")

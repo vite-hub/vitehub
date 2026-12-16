@@ -1980,7 +1980,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       vitehub: {
         operations: [{
           module: "fixture-reports/operations",
-          load: async () => [defineOperation({ description: "List reports.", input: strictObject({}), kind: "read", name: "reports.list", run: () => [] })],
+          load: async () => [defineOperation({ description: "List reports.", input: strictObject({}), kind: "read", mcp: { catalog: true }, name: "reports.list", run: () => [] })],
         }],
         consoleSections: [{
           description: "Review reports.",

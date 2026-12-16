@@ -14,10 +14,10 @@ import { operationRpcBody, operationRpcResponseResult } from "../../internal/tes
 import type { ConsoleProject } from "../src/console/runtime/server/project.ts"
 
 function fixtureOperation(name: string, section: string) {
-  return defineOperation({ description: "Fixture.", input: v.strictObject({}), kind: "read", name, run: () => null, section })
+  return defineOperation({ description: "Fixture.", input: v.strictObject({}), kind: "read", mcp: { catalog: true }, name, run: () => null, section })
 }
 
-const kvOperations = [fixtureOperation("kv.list", "kv"), fixtureOperation("kv.get", "kv"), defineOperation({ description: "Fixture.", input: v.strictObject({}), kind: "write", name: "kv.set", run: () => null, section: "kv" })]
+const kvOperations = [fixtureOperation("kv.list", "kv"), fixtureOperation("kv.get", "kv"), defineOperation({ description: "Fixture.", input: v.strictObject({}), kind: "write", mcp: { catalog: true }, name: "kv.set", report: () => "Saved the key.", run: () => null, section: "kv" })]
 const contentOperations = [fixtureOperation("content.list", "content")]
 
 async function call(operation: string, headers: Record<string, string> = {}): Promise<{ status: number, value?: unknown }> {
@@ -78,6 +78,7 @@ describe("project.get", () => {
       description: "List the threads visible to this caller.",
       input: v.strictObject({ limit: v.literal(500) }),
       kind: "read",
+      mcp: { catalog: true },
       name: "comments.list",
       run: list,
       section: "comments",

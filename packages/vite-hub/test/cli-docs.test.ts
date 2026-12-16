@@ -167,7 +167,7 @@ describe("CLI documentation contract", () => {
     }
 
     const projectCommands = helpNames(rootHelp.output().split("Available namespaces:\n", 1)[0]!, "Project:");
-    const consoleCommands = [...new Set(consoleOperations.flatMap(({ cli }) => (cli ? [cli.namespace] : [])))];
+    const consoleCommands = [...new Set(consoleOperations.flatMap(({ cli }) => (cli?.command?.[0] ? [cli.command[0]] : [])))];
     expect(projectCommands).toEqual(["init", "add", "remove", "update", "catalog", "status", "link", "unlink", "deploy", "deployments", "login", "logout", ...consoleCommands, "drain"]);
     expect(setupCommandNames).toEqual(expect.arrayContaining(["whoami", "apps", "teams", "members", "invitations", "keys", "mcp-connections", "account", "app-env", "access"]));
     expect(documentedProjectCommands()).toEqual([...projectCommands].sort());

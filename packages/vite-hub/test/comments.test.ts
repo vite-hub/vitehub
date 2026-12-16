@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { commentsOperations } from "../../comments/dist/operations.js"
 import { commentsOperationsConsoleSection as commentsConsoleSection } from "@vite-hub/comments/vite"
 import { describeViteHubConsoleSection } from "@vite-hub/internal/console"
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 import { createRpcTransport } from "@vite-hub/comments/rpc"
 import { commentsTables } from "@vite-hub/comments/database"
 import { createCommentsStore, installCommentsRuntime } from "@vite-hub/comments/server"
@@ -184,8 +184,8 @@ describe("comment operations over the Console RPC", () => {
   it("keeps empty and too long text out", async () => {
     await setup()
     expect(await failure("comments.create", { anchor: { kind: "page" }, body: "   ", subject: page })).toMatchObject({ code: "COMMENTS_R0005", status: 400 })
-    expect(await failure("comments.create", { anchor: { kind: "page" }, body: "x".repeat(10_001), subject: page })).toMatchObject({ code: "INTERNAL_R0022", status: 400 })
-    expect(await failure("comments.create", { anchor: { kind: "area", height: 600, selector: "#a", width: 600, x: 600, y: 0 }, body: "x", subject: page })).toMatchObject({ code: "INTERNAL_R0022" })
+    expect(await failure("comments.create", { anchor: { kind: "page" }, body: "x".repeat(10_001), subject: page })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT", status: 400 })
+    expect(await failure("comments.create", { anchor: { kind: "area", height: 600, selector: "#a", width: 600, x: 600, y: 0 }, body: "x", subject: page })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
   })
 
   it("checks mentions against real people named in the text, and announces them after the commit", async () => {
@@ -384,7 +384,7 @@ const agent = { id: "agent-1", label: "Reviewer" }
 
 async function asAgent<T>(name: string, input: unknown, user: CommentUser | null = ana): Promise<{ ok: boolean, value?: T, code?: string }> {
   const registry = createOperationRegistry([{ operations: commentsOperations }])
-  const result = await runOperation(registry, name, input, { access: { mode: "open", sections: "all" } as never, actor: agent, surface: "agent", user: user as never })
+  const result = operationResultOf(await registry.call(name, input, { app: { access: { mode: "open", sections: "all" } as never, actor: agent, user: user as never }, caller: "agent" }))
   return result as never
 }
 
@@ -485,7 +485,7 @@ describe("mention suggestions", () => {
     expect(await value("comments.users", { query: "a" })).toEqual([])
     expect(await value("comments.users", { query: " a " })).toEqual([])
     expect(await value("comments.users", { query: "an" })).toEqual([ana])
-    expect(await failure("comments.users", { query: "an", limit: 11 })).toMatchObject({ code: "INTERNAL_R0022" })
+    expect(await failure("comments.users", { query: "an", limit: 11 })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
     await setup(defineComments({ authorize: ({ action }) => action === "read" }))
     expect(await failure("comments.users", { query: "an" })).toMatchObject({ code: "COMMENTS_R0009", status: 403 })
   })
@@ -625,8 +625,8 @@ describe("listing threads", () => {
     const last = first.at(-1)!
     const second = await value<CommentThread[]>("comments.list", { before: { id: last.id, updatedAt: last.updatedAt }, limit: 3 })
     expect([...first, ...second].map(thread => thread.id)).toEqual(all.slice(0, 6).map(thread => thread.id))
-    expect(await failure("comments.list", { limit: 501 })).toMatchObject({ code: "INTERNAL_R0022" })
-    expect(await failure("comments.list", { limit: 0 })).toMatchObject({ code: "INTERNAL_R0022" })
+    expect(await failure("comments.list", { limit: 501 })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
+    expect(await failure("comments.list", { limit: 0 })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
   })
 
   it("fills a page with readable threads and asks authorize for at most 16 at once", async () => {
@@ -656,7 +656,7 @@ describe("what a page subject may be", () => {
     for (const id of ["//evil.com/x", "/\\evil.com", "/a b", "/a?b", "/a#b", "pricing", `/${"x".repeat(600)}`]) {
       expect(await failure("comments.create", { anchor: { kind: "page" }, body: "x", subject: { id, kind: "page" } }), id).toMatchObject({ status: 400 })
     }
-    expect(await failure("comments.list", { page: "//evil.com/x" })).toMatchObject({ code: "INTERNAL_R0022" })
+    expect(await failure("comments.list", { page: "//evil.com/x" })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
     const view = commentsConsoleSection.view
     const row = (id: string) => ({ n: 3, subject: { id, kind: "page" } })
     expect(operationLink(row("//evil.com/x"), view as never)).toBeUndefined()
@@ -697,6 +697,6 @@ describe("the overlay session", () => {
     install(defineComments({ authorize: ({ thread }) => thread!.author.id === "ana" } satisfies DefineCommentsOptions), store)
     expect(await value("comments.session")).toEqual({ canRead: false, canWrite: false, user: ana })
     expect(await failure("comments.session", { threadId: "x" })).toMatchObject({ code: "COMMENTS_R0002", status: 404 })
-    expect(await failure("comments.session", { thread: "x" })).toMatchObject({ code: "INTERNAL_R0022" })
+    expect(await failure("comments.session", { thread: "x" })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
   })
 })

@@ -56,7 +56,7 @@ describe("Console RPC", () => {
 
     const failure = await call(operationRpcBody("definitions.list"))
     expect(failure.status).toBe(400)
-    await expect(operationRpcResponseResult(failure)).resolves.toMatchObject({ code: "INTERNAL_R0022", fix: expect.stringContaining("--help"), message: expect.stringContaining("section"), ok: false, status: 400 })
+    await expect(operationRpcResponseResult(failure)).resolves.toMatchObject({ code: "WHOCALLS_INVALID_INPUT", fix: expect.stringContaining("--help"), message: expect.stringContaining("section"), ok: false, status: 400 })
   })
 
   it("preserves upstream search status messages in RPC errors", async () => {
@@ -165,7 +165,9 @@ describe("Console RPC", () => {
       input: v.object({}),
       invoke: true,
       kind: "write",
+      mcp: { catalog: true },
       name: "fixture.start",
+      report: () => "Started a fixture run.",
       run: () => ({ started: true }),
       section: "fixture",
     })
@@ -191,7 +193,7 @@ describe("Console RPC", () => {
     const response = await call(operationRpcBody("definitions.list"))
     expect(response.status).toBe(400)
     const body = await response.json()
-    expect(body).toEqual({ t: "s", i: "test-call", e: { code: "INTERNAL_R0022", docs: expect.stringMatching(/^https:\/\//), fix: expect.any(String), message: expect.stringContaining("section"), status: 400 } })
+    expect(body).toEqual({ t: "s", i: "test-call", e: { code: "WHOCALLS_INVALID_INPUT", docs: expect.stringMatching(/^https:\/\//), fix: expect.any(String), message: expect.stringContaining("section"), status: 400 } })
     expect(JSON.stringify(body)).not.toMatch(/stack|\bat .*\.ts:\d+/)
   })
 
@@ -249,13 +251,13 @@ describe("Console RPC", () => {
     const envelope = operationRpcBody("agents.invoke")
     const response = await call(envelope.padEnd(80 * 1_024, " "))
     expect(response.status).toBe(400)
-    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "INTERNAL_R0022", ok: false, status: 400 })
+    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "WHOCALLS_INVALID_INPUT", ok: false, status: 400 })
   })
 
   it("keeps the larger allowance for invocation envelopes", async () => {
     const response = await call(operationRpcBody("agents.invoke", { prompt: "x".repeat(80 * 1_024) }))
     expect(response.status).toBe(400)
-    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "INTERNAL_R0022", message: expect.stringContaining("Invalid input for agents.invoke"), ok: false, status: 400 })
+    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "WHOCALLS_INVALID_INPUT", message: expect.stringContaining("Invalid input for agents.invoke"), ok: false, status: 400 })
   })
 
   it("classifies invocation prefixes split across stream chunks", async () => {
@@ -278,7 +280,7 @@ describe("Console RPC", () => {
       method: "POST",
     } as RequestInit))
     expect(response.status).toBe(400)
-    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "INTERNAL_R0022" })
+    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
   })
 
   it.each([

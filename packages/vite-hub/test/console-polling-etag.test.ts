@@ -90,7 +90,9 @@ describe("Console RPC ETag and compression", () => {
       description: "Mutate a counter.",
       input: v.object({}),
       kind: "write",
+      mcp: { catalog: true },
       name: "fixture.write",
+      report: () => "Changed the counter.",
       run: () => ({ count: ++count }),
       section: false,
     })

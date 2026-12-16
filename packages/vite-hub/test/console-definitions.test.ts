@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest"
-import { runOperation } from "@vite-hub/internal/operations"
+import { operationResultOf } from "@vite-hub/internal/operations"
 
 import { consoleState } from "../src/console/internal.ts"
 import { listConsoleDefinitions } from "../src/console/runtime/server/definitions.get.ts"
@@ -181,7 +181,8 @@ describe("Console definition inspection", () => {
   it("validates definition sections", async () => {
     installConsoleDefinitions("/project", { workflows: { definitions: [], kind: "definition-catalog" } })
 
-    await expect(runOperation(consoleOperationRegistry(), "definitions.list", { section: "" }, { access: await consoleAccess(), surface: "console", user: null })).resolves.toMatchObject({ ok: false, status: 403 })
+    const empty = await consoleOperationRegistry().call("definitions.list", { section: "" }, { app: { access: await consoleAccess(), user: null }, caller: "ui" })
+    expect(operationResultOf(empty)).toMatchObject({ ok: false, status: 403 })
     await expect(definitions("Future")).rejects.toThrow(expect.objectContaining({ statusCode: 400 }))
     await expect(definitions("future")).rejects.toThrow(expect.objectContaining({ statusCode: 404 }))
     await expect(definitions("constructor")).rejects.toThrow(expect.objectContaining({ statusCode: 404 }))

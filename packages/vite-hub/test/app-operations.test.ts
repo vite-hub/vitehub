@@ -26,6 +26,7 @@ function operationModule(name: string, options: { cli?: string, description: str
     `  description: ${JSON.stringify(options.description)},`,
     `  section: ${JSON.stringify(name.split(".")[0])},`,
     "  kind: 'read',",
+    "  mcp: { catalog: true },",
     ...options.cli ? [`  cli: ${options.cli},`] : [],
     "  input: v.object({ team: v.string() }),",
     "  run: ({ team }) => listReports(team),",
@@ -42,6 +43,7 @@ const pathOperationModule = [
   "export default defineOperation({",
   "  description: 'List the archived reports.',",
   "  kind: 'read',",
+    "  mcp: { catalog: true },",
   "  input: v.object({ team: v.string() }),",
   "  run: ({ team }) => listReports(team),",
   "})",
@@ -72,7 +74,7 @@ async function nitroPlugin(): Promise<PluginOption> {
 describe("operations in server/operations/", () => {
   it.each([
     ["a name", "INTERNAL_B0048", operationModule("reports.list", { description: "List the archived reports." })],
-    ["a CLI command", "INTERNAL_B0049", operationModule("archive.list", { cli: "{ namespace: 'reports' }", description: "List the archived reports." })],
+    ["a CLI command", "INTERNAL_B0049", operationModule("archive.list", { cli: "{ command: ['reports', 'list'] }", description: "List the archived reports." })],
   ])("fails a build without console when two modules with extensionless imports share %s", async (_case, code, archive) => {
     const root = await app("build", {
       "index.html": "<main>Reports</main>\n",

@@ -649,7 +649,7 @@ describe("site.access", () => {
   it("is not registered in an app without Comments, so Agent operations() and the RPC do not have it", async () => {
     installConsoleSections("console-site", ["logs"])
     installConsoleOperations([])
-    expect(consoleOperationRegistry().list().map(operation => operation.name)).not.toContain("site.access")
+    expect(consoleOperationRegistry().operations.map(operation => operation.name)).not.toContain("site.access")
     expect(Reflect.get(Object((await call("project.get")).value), "operations")).not.toContain("site.access")
     expect((await call("site.access")).status).toBe(404)
   })
