@@ -408,6 +408,7 @@ export async function callOperation(target: OperationTarget, name: string, input
         if (target.authorization && target.team) headers.set(consoleTeamHeader, target.team)
         if (target.confirmed !== undefined) headers.set(operationConfirmationHeader, target.confirmed ? "confirmed" : "required")
         if (target.roots?.length) headers.set(operationExpectedRootsHeader, target.roots.map(projectRootHash).join(","))
+        init?.signal?.throwIfAborted()
         answer = await (target.fetch ?? fetch)(url, { ...init, headers, redirect: "manual" })
         return answer
       },

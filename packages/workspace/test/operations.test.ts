@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, operationCliPath, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationCliPath } from "@vite-hub/internal/operations"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
@@ -35,7 +35,7 @@ function context(sections: OperationApp["access"]["sections"] = "all"): Operatio
 }
 
 async function call(name: string, input: unknown, access?: OperationApp["access"]["sections"]) {
-  return await registry.call(`workspace.${name}`, input, { app: context(access), caller: "http" }).then(operationResultOf)
+  return await registry.call(`workspace.${name}`, input, { app: context(access), caller: "http" })
 }
 
 async function tempRoot() {
@@ -118,8 +118,8 @@ describe("workspace operations", { timeout: 30_000 }, () => {
 
     const result = await call("history", { workspace: "content" })
 
-    expect(result).toMatchObject({ ok: true, value: { more: false, workspace: "content" } })
-    const lines = format("history", (result as { value: unknown }).value).trimEnd().split("\n")
+    expect(result).toMatchObject({ ok: true, output: { more: false, workspace: "content" } })
+    const lines = format("history", (result as { output: unknown }).output).trimEnd().split("\n")
     expect(lines[0]).toMatch(/^REVISION\s+REF\s+CREATED AT\s+AUTHOR\s+FILES\s+MESSAGE$/)
     expect(lines.slice(1).map(line => line.split(/\s{2,}/))).toEqual([
       [ids.published, "published", "2026-10-15T09:10:00.000Z", "editor", "1", "Publish hello"],
@@ -134,12 +134,12 @@ describe("workspace operations", { timeout: 30_000 }, () => {
     const second = await history.commit({ ref: "draft", ifHead: ids.draft!, changes: { delete: ["media/logo.bin"] }, message: "Remove logo" })
 
     const first = await call("history", { limit: 1, ref: "draft", workspace: "content" })
-    expect(first).toMatchObject({ ok: true, value: { more: true, ref: "draft", revisions: [{ id: second.id, ref: "draft" }], workspace: "content" } })
-    const page = (first as { value: { cursor: string } }).value
+    expect(first).toMatchObject({ ok: true, output: { more: true, ref: "draft", revisions: [{ id: second.id, ref: "draft" }], workspace: "content" } })
+    const page = (first as { output: { cursor: string } }).output
     expect(format("history", page)).toContain(`More revisions: vitehub workspace history content --ref draft --cursor ${page.cursor}`)
 
     const next = await call("history", { cursor: page.cursor, limit: 1, ref: "draft", workspace: "content" })
-    expect(next).toMatchObject({ ok: true, value: { more: false, revisions: [{ author: "maxi", id: ids.draft, message: "Save hello\n\nFirst draft." }] } })
+    expect(next).toMatchObject({ ok: true, output: { more: false, revisions: [{ author: "maxi", id: ids.draft, message: "Save hello\n\nFirst draft." }] } })
   })
 
   it("lists refs with their head revisions", async () => {
@@ -147,9 +147,9 @@ describe("workspace operations", { timeout: 30_000 }, () => {
 
     const result = await call("refs", { workspace: "content" })
 
-    expect(result).toEqual({
+    expect(result).toEqual(expect.objectContaining({
       ok: true,
-      value: {
+      output: {
         workspace: "content",
         refs: [
           { name: "draft", head: expect.objectContaining({ author: "maxi", id: ids.draft, parentId: null, ref: "draft" }) },
@@ -157,8 +157,8 @@ describe("workspace operations", { timeout: 30_000 }, () => {
           { name: "published", head: expect.objectContaining({ author: "editor", id: ids.published, ref: "published" }) },
         ],
       },
-    })
-    expect(format("refs", (result as { value: unknown }).value).trimEnd().split("\n").slice(1).map(line => line.split(/\s{2,}/))).toEqual([
+    }))
+    expect(format("refs", (result as { output: unknown }).output).trimEnd().split("\n").slice(1).map(line => line.split(/\s{2,}/))).toEqual([
       ["draft", ids.draft, "2026-10-15T09:05:00.000Z", "maxi", "Save hello"],
       ["main", ids.main, "2026-10-15T09:00:00.000Z", "-", "Start content"],
       ["published", ids.published, "2026-10-15T09:10:00.000Z", "editor", "Publish hello"],
@@ -171,8 +171,8 @@ describe("workspace operations", { timeout: 30_000 }, () => {
     const byRef = await call("show", { target: "draft", workspace: "content" })
     const byId = await call("show", { target: ids.draft, workspace: "content" })
 
-    expect(byId).toEqual(byRef)
-    const text = format("show", (byRef as { value: unknown }).value)
+    expect({ ...byId, durationMs: 0 }).toEqual({ ...byRef, durationMs: 0 })
+    const text = format("show", (byRef as { output: unknown }).output)
     expect(text).toContain([
       `Revision: ${ids.draft}`,
       "Ref: draft",
@@ -189,20 +189,20 @@ describe("workspace operations", { timeout: 30_000 }, () => {
     await retainedDefinition(await tempRoot())
 
     const text = await call("show", { path: "posts/hello.md", target: "draft", workspace: "content" })
-    expect(format("show", (text as { value: unknown }).value)).toBe("# Hello\n")
+    expect(format("show", (text as { output: unknown }).output)).toBe("# Hello\n")
 
     const binary = await call("show", { path: "media/logo.bin", target: "draft", workspace: "content" })
     expect(binary).toMatchObject({
       ok: true,
-      value: {
+      output: {
         file: { content: "AP8B", digest: expect.stringMatching(/^[0-9a-f]{64}$/), encoding: "base64", mediaType: "application/octet-stream", path: "media/logo.bin", size: 3 },
         path: "media/logo.bin",
       },
     })
-    expect(format("show", (binary as { value: unknown }).value)).toContain("--json")
+    expect(format("show", (binary as { output: unknown }).output)).toContain("--json")
 
     const directory = await call("show", { path: "posts", target: "draft", workspace: "content" })
-    const listing = format("show", (directory as { value: unknown }).value)
+    const listing = format("show", (directory as { output: unknown }).output)
     expect(listing).toContain("Path: posts\n")
     expect(listing).not.toContain("media/logo.bin")
   })
@@ -211,16 +211,12 @@ describe("workspace operations", { timeout: 30_000 }, () => {
     const { ids } = await retainedDefinition(await tempRoot())
 
     expect(await call("show", { target: "missing", workspace: "content" })).toMatchObject({
-      code: "WORKSPACE_NOT_FOUND",
-      message: "Workspace \"content\" has no ref or revision \"missing\". Run `vitehub workspace refs content` to list refs.",
+      failure: { code: "WORKSPACE_NOT_FOUND", why: "Workspace \"content\" has no ref or revision \"missing\". Run `vitehub workspace refs content` to list refs.", status: 404 },
       ok: false,
-      status: 404,
     })
     expect(await call("show", { path: "posts/hello.md", target: "main", workspace: "content" })).toMatchObject({
-      code: "WORKSPACE_NOT_FOUND",
-      message: `Revision ${ids.main} has no path "posts/hello.md".`,
+      failure: { code: "WORKSPACE_NOT_FOUND", why: `Revision ${ids.main} has no path "posts/hello.md".`, status: 404 },
       ok: false,
-      status: 404,
     })
   })
 
@@ -228,20 +224,20 @@ describe("workspace operations", { timeout: 30_000 }, () => {
     registerWorkspace("content", { store: { driver: "memory" } })
 
     for (const [name, input] of [["history", { workspace: "content" }], ["refs", { workspace: "content" }], ["show", { target: "main", workspace: "content" }]] as const) {
-      expect(await call(name, input)).toMatchObject({ code: "WORKSPACE_OPERATION_UNSUPPORTED", message: expect.stringContaining("Blob + Database Store"), ok: false, status: 409 })
+      expect(await call(name, input)).toMatchObject({ failure: { code: "WORKSPACE_OPERATION_UNSUPPORTED", why: expect.stringContaining("Blob + Database Store"), status: 409 }, ok: false })
     }
   })
 
   it("rejects invalid input before it reads a Workspace", async () => {
-    expect(await call("history", { limit: 101, workspace: "content" })).toMatchObject({ ok: false, status: 400 })
-    expect(await call("history", { limit: 0, workspace: "content" })).toMatchObject({ ok: false, status: 400 })
-    expect(await call("history", { workspace: "" })).toMatchObject({ ok: false, status: 400 })
-    expect(await call("show", { workspace: "content" })).toMatchObject({ ok: false, status: 400 })
-    expect(await call("history", { cursor: "abc", workspace: "content" })).toMatchObject({ code: "WORKSPACE_HISTORY_INVALID", message: "The cursor belongs to one ref. Pass the same ref.", ok: false, status: 400 })
+    expect(await call("history", { limit: 101, workspace: "content" })).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
+    expect(await call("history", { limit: 0, workspace: "content" })).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
+    expect(await call("history", { workspace: "" })).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
+    expect(await call("show", { workspace: "content" })).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
+    expect(await call("history", { cursor: "abc", workspace: "content" })).toMatchObject({ failure: { code: "WORKSPACE_HISTORY_INVALID", why: "The cursor belongs to one ref. Pass the same ref.", status: 400 }, ok: false })
   })
 
   it("rejects a Workspace that the runtime does not register", async () => {
-    expect(await call("refs", { workspace: "docs" })).toMatchObject({ code: "WORKSPACE_NOT_FOUND", message: "Unknown Workspace: docs.", ok: false, status: 404 })
+    expect(await call("refs", { workspace: "docs" })).toMatchObject({ failure: { code: "WORKSPACE_NOT_FOUND", why: "Unknown Workspace: docs.", status: 404 }, ok: false })
   })
 
   it("runs with read-only access to the section and refuses access to other sections", async () => {
@@ -249,6 +245,6 @@ describe("workspace operations", { timeout: 30_000 }, () => {
 
     expect(await call("refs", { workspace: "content" }, ["workspaces:read"])).toMatchObject({ ok: true })
     expect(await call("refs", { workspace: "content" }, ["workspaces"])).toMatchObject({ ok: true })
-    expect(await call("refs", { workspace: "content" }, ["kv"])).toMatchObject({ ok: false, status: 403 })
+    expect(await call("refs", { workspace: "content" }, ["kv"])).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
   })
 })

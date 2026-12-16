@@ -8,7 +8,7 @@ import * as v from "valibot"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { type ViteHubCliContext, writeViteHubDevServerFile } from "@vite-hub/internal/cli"
 import { consoleBodySha256, createConsoleKeyPair, readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
-import { type AnyOperation, callOperationFromCli, createOperationRegistry, defineOperation, operationExpectedRootsHeader, operationRootHeader, operationResultOf, projectRootHash } from "@vite-hub/internal/operations"
+import { type AnyOperation, callOperationFromCli, createOperationRegistry, defineOperation, operationExpectedRootsHeader, operationRootHeader, projectRootHash } from "@vite-hub/internal/operations"
 
 import { runViteHubCli } from "../src/index.ts"
 import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
@@ -109,12 +109,12 @@ const operationList = [list, remove, failing, rich, digest]
 function server(origin = "http://localhost:5173", headers: Record<string, string> = {}, operations: readonly AnyOperation[] = operationList) {
   const registry = createOperationRegistry([{ operations }])
   return vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-    const { input, operation } = operationRpcRequest(init?.body)
-    expect(String(url)).toBe(`${origin}/_vitehub/rpc`)
+    const { input, operation } = operationRpcRequest(url, init?.body)
+    expect(String(url)).toBe(`${origin}/_vitehub/rpc/${operation}`)
     expect(new Headers(init?.headers).get("x-vitehub-console")).toBe("1")
     expect(new Headers(init?.headers).get("x-vitehub-surface")).toBe("cli")
-    const result = operationResultOf(await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "http" }))
-    return operationRpcResponse(init?.body, result, { headers, status: result.ok ? 200 : result.status })
+    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "http" })
+    return operationRpcResponse(url, result, { headers })
   })
 }
 
@@ -148,14 +148,14 @@ describe("generated operation commands", () => {
     expect(result.stderr).toBe("")
     expect(result.code).toBe(0)
     expect(fetch).toHaveBeenCalledTimes(1)
-    expect(operationRpcRequest(fetch.mock.calls[0]![1]!.body)).toEqual({ input: { team: "acme" }, operation: "reports.list" })
+    expect(operationRpcRequest(fetch.mock.calls[0]![0], fetch.mock.calls[0]![1]!.body)).toEqual({ input: { team: "acme" }, operation: "reports.list" })
   })
 
   it("leaves URL-shaped positionals after the argument terminator", async () => {
     const fetch = server("https://app.example.com")
     const result = await run(["reports", "--url=https://app.example.com", "list", "--", "--url=https://example.test"], { fetch })
     expect(result.code).toBe(0)
-    expect(operationRpcRequest(fetch.mock.calls[0]![1]!.body)).toEqual({ input: { team: "--url=https://example.test" }, operation: "reports.list" })
+    expect(operationRpcRequest(fetch.mock.calls[0]![0], fetch.mock.calls[0]![1]!.body)).toEqual({ input: { team: "--url=https://example.test" }, operation: "reports.list" })
   })
 
   it("preserves a URL between a bare boolean option and a positional false", async () => {
@@ -163,7 +163,7 @@ describe("generated operation commands", () => {
     const result = await run(["reports", "list", "--dry-run", "--url", "https://app.example.com", "false"], { fetch })
     expect(result.stderr).toBe("")
     expect(result.code).toBe(0)
-    expect(operationRpcRequest(fetch.mock.calls[0]![1]!.body)).toEqual({ input: { dryRun: true, team: "false" }, operation: "reports.list" })
+    expect(operationRpcRequest(fetch.mock.calls[0]![0], fetch.mock.calls[0]![1]!.body)).toEqual({ input: { dryRun: true, team: "false" }, operation: "reports.list" })
   })
 
   it("skips the default CLI deadline for a long-running operation", async () => {
@@ -185,7 +185,7 @@ describe("generated operation commands", () => {
   })
 
   it.each([
-    { code: "CONSOLE_NOT_FOUND", retry: true, status: 404 },
+    { code: "WHOCALLS_UNKNOWN_OPERATION", retry: true, status: 404 },
     { code: "CONSOLE_ACCESS_DENIED", retry: false, status: 403 },
     { code: "CONSOLE_JOURNAL_FAILED", retry: false, status: 500 },
   ])("handles $code from agent usage on a remote app", async ({ code, retry, status }) => {
@@ -200,15 +200,15 @@ describe("generated operation commands", () => {
       run: input => input,
       section: "usage",
     })
-    const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      const { input, operation } = operationRpcRequest(init?.body)
+    const fetch = vi.fn(async (rpcUrl: string | URL | Request, init?: RequestInit) => {
+      const { input, operation } = operationRpcRequest(rpcUrl, init?.body)
       return operation === "invocations.usage"
-        ? operationRpcResponse(init?.body, { code, message: code, ok: false, status }, { status })
-        : operationRpcResponse(init?.body, { ok: true, value: input })
+        ? operationRpcResponse(rpcUrl, { failure: { code, why: code, status }, ok: false }, { status })
+        : operationRpcResponse(rpcUrl, { ok: true, output: input })
     })
     const result = await run(["agent", "usage", "--url", url, "--search", "Über 100%_"], { fetch, operations: [usage] })
     expect(result.code).toBe(retry ? 0 : 1)
-    expect(fetch.mock.calls.map(([, init]) => operationRpcRequest(init?.body))).toEqual(
+    expect(fetch.mock.calls.map(([rpcUrl, init]) => operationRpcRequest(rpcUrl, init?.body))).toEqual(
       (retry ? ["invocations.usage", "usage.get"] : ["invocations.usage"]).map(operation => ({ input: { search: "Über 100%_" }, operation })),
     )
     if (retry) expect(JSON.parse(result.stdout)).toEqual({ search: "Über 100%_" })
@@ -243,7 +243,7 @@ describe("generated operation commands", () => {
     const result = await run(["reports", "list", "acme", "--limit", "5", "--tags", "a,b", "--tags", "c"])
     expect(result.code).toBe(0)
     expect(JSON.parse(result.stdout)).toEqual({ limit: 5, team: "acme" })
-    expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { limit: 5, tags: ["a", "b", "c"], team: "acme" }, operation: "reports.list" })
+    expect(operationRpcRequest(result.fetch.mock.calls[0]![0], result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { limit: 5, tags: ["a", "b", "c"], team: "acme" }, operation: "reports.list" })
   })
 
   describe("an input named url", () => {
@@ -253,7 +253,7 @@ describe("generated operation commands", () => {
     it("takes --url after the command name as the input", async () => {
       const result = await run(["scans", "submit", "--url", "https://site.example"], { fetch: server("http://localhost:5173", {}, [submit]), operations: [submit] })
       expect(result.code, result.stderr).toBe(0)
-      expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: "https://site.example" }, operation: "scans.submit" })
+      expect(operationRpcRequest(result.fetch.mock.calls[0]![0], result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: "https://site.example" }, operation: "scans.submit" })
     })
 
     it("shows where to put the app address for a url input flag", async () => {
@@ -266,7 +266,7 @@ describe("generated operation commands", () => {
       const batch = defineOperation({ description: "Submit sites.", input: v.strictObject({ url: v.array(v.string()) }), kind: "write", mcp: { catalog: true }, name: "scans.batch", report: ({ url }) => `Submitted ${url.length} sites.`, run: input => input, section: "scans" })
       const result = await run(["--url", "https://app.example.com", "scans", "batch", "--url", "https://one.example", "--url", "https://two.example"], { fetch: server("https://app.example.com", {}, [batch]), operations: [batch] })
       expect(result.code, result.stderr).toBe(0)
-      expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: ["https://one.example", "https://two.example"] }, operation: "scans.batch" })
+      expect(operationRpcRequest(result.fetch.mock.calls[0]![0], result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: ["https://one.example", "https://two.example"] }, operation: "scans.batch" })
     })
 
     it.each([
@@ -275,7 +275,7 @@ describe("generated operation commands", () => {
     ])("takes --url before the command name as the app address: %j", async (args) => {
       const result = await run(args, { fetch: server("https://app.example.com", {}, [submit]), operations: [submit] })
       expect(result.code, result.stderr).toBe(0)
-      expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: "https://site.example" }, operation: "scans.submit" })
+      expect(operationRpcRequest(result.fetch.mock.calls[0]![0], result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: "https://site.example" }, operation: "scans.submit" })
     })
 
     it.each([
@@ -286,7 +286,7 @@ describe("generated operation commands", () => {
       const result = await run(args, { fetch: server("https://app.example.com", {}, [fetchPage]), operations: [fetchPage] })
       expect(result.code, result.stderr).toBe(0)
       expect(result.fetch).toHaveBeenCalledTimes(1)
-      expect(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: "https://example.com/a" }, operation: "pages.fetch" })
+      expect(operationRpcRequest(result.fetch.mock.calls[0]![0], result.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { url: "https://example.com/a" }, operation: "pages.fetch" })
     })
 
     it("shows --url as an app option after a positional url", async () => {
@@ -321,13 +321,13 @@ describe("generated operation commands", () => {
 
     const alone = await run(["channels", "deliveries", "builds"], options)
     expect(alone.code).toBe(0)
-    expect(operationRpcRequest(alone.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { channel: "builds" }, operation: "channels.deliveries" })
+    expect(operationRpcRequest(alone.fetch.mock.calls[0]![0], alone.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { channel: "builds" }, operation: "channels.deliveries" })
     const both = await run(["channels", "deliveries", "support", "slack"], options)
-    expect(operationRpcRequest(both.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "slack" }, operation: "channels.deliveries" })
+    expect(operationRpcRequest(both.fetch.mock.calls.at(-1)![0], both.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "slack" }, operation: "channels.deliveries" })
     for (const args of [["support", "--channel", "portal"], ["--channel=portal", "support"], ["support", "slack", "--channel", "portal"], ["support", "--input", '{"channel":"portal"}']]) {
       const mixed = await run(["channels", "deliveries", ...args], options)
       expect(mixed.code).toBe(0)
-      expect(operationRpcRequest(mixed.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "portal" }, operation: "channels.deliveries" })
+      expect(operationRpcRequest(mixed.fetch.mock.calls.at(-1)![0], mixed.fetch.mock.calls.at(-1)![1]!.body)).toEqual({ input: { agent: "support", channel: "portal" }, operation: "channels.deliveries" })
     }
     const extra = await run(["channels", "deliveries", "support", "slack", "more"], options)
     expect(extra.code).toBe(1)
@@ -352,7 +352,7 @@ describe("generated operation commands", () => {
     const listed = await run(["work", "jobs", "list", "--state", "dead"], options)
     expect(listed.code).toBe(0)
     expect(JSON.parse(listed.stdout)).toEqual({ jobs: [], state: "dead" })
-    expect(operationRpcRequest(listed.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { state: "dead" }, operation: "work.jobs-list" })
+    expect(operationRpcRequest(listed.fetch.mock.calls[0]![0], listed.fetch.mock.calls[0]![1]!.body)).toEqual({ input: { state: "dead" }, operation: "work.jobs-list" })
 
     const remote = await run(["work", "--url=http://localhost:5173", "jobs", "--url", "https://app.example.com", "list", "--state", "dead"], { fetch: server("https://app.example.com", {}, operations), operations })
     expect(remote.code).toBe(0)
@@ -400,7 +400,7 @@ describe("generated operation commands", () => {
     const dryRun = await run(["reports", "delete", "r1", "--dry-run"])
     expect(dryRun.code).toBe(0)
     expect(new Headers(dryRun.fetch.mock.calls[0]![1]!.headers).get("x-vitehub-confirmation")).toBe("required")
-    expect(operationRpcRequest(dryRun.fetch.mock.calls[0]![1]!.body).input).toEqual({ dryRun: true, id: "r1" })
+    expect(operationRpcRequest(dryRun.fetch.mock.calls[0]![0], dryRun.fetch.mock.calls[0]![1]!.body).input).toEqual({ dryRun: true, id: "r1" })
   })
 
   it("reports missing nested input before calling readOnlyWhen", async () => {
@@ -429,7 +429,7 @@ describe("generated operation commands", () => {
     const result = await run(["reports", "normalized"], { operations: [operation], fetch })
     expect(result.code).toBe(0)
     expect(JSON.parse(result.stdout)).toEqual({ options: { dryRun: true } })
-    expect(operationRpcRequest(fetch.mock.calls[0]![1]!.body).input).toEqual({})
+    expect(operationRpcRequest(fetch.mock.calls[0]![0], fetch.mock.calls[0]![1]!.body).input).toEqual({})
   })
 
   it.each(["inspect", "provision", "seed"])("diagnoses a generated command in the reserved %s namespace", async namespace => {
@@ -467,17 +467,17 @@ describe("generated operation commands", () => {
   ] as const)("preserves boolean flag %s", async (flag, expected) => {
     const result = await run(["reports", "list", "acme", flag])
     expect(result.code).toBe(0)
-    expect(Reflect.get(Object(operationRpcRequest(result.fetch.mock.calls[0]![1]!.body).input), "dryRun")).toBe(expected)
+    expect(Reflect.get(Object(operationRpcRequest(result.fetch.mock.calls[0]![0], result.fetch.mock.calls[0]![1]!.body).input), "dryRun")).toBe(expected)
   })
 
   it("sends the credentials to the deployed app named by --url", async () => {
     const stdout = stream()
     const stderr = stream()
     const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      expect(String(url)).toBe("https://app.example.com/_vitehub/rpc")
+      expect(String(url)).toBe("https://app.example.com/_vitehub/rpc/reports.list")
       expect(new Headers(init?.headers).get("x-vitehub-signature")).toContain("key=CI")
       expect(new Headers(init?.headers).has(operationExpectedRootsHeader)).toBe(false)
-      return operationRpcResponse(init?.body, { ok: true, value: { deployed: true } })
+      return operationRpcResponse(url, { ok: true, output: { deployed: true } })
     })
     const plugin = { name: "fixture", vitehub: { operations: [{ export: "ops", load: async () => [list], module: "fixture/operations" }] } }
     const code = await runViteHubCli({ args: ["reports", "list", "acme", "--url", "https://app.example.com"], cwd: "/app", env: { VITEHUB_CONSOLE_PRIVATE_KEY_CI: cliPrivateKey }, fetch: fetch as unknown as typeof globalThis.fetch, loadConfig: async () => ({ plugins: [plugin], root: "/app" }), loadNuxtViteConfig: async () => undefined, stderr, stdout })
@@ -495,11 +495,11 @@ describe("generated operation commands", () => {
       return vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
         expect(new Headers(init?.headers).get("authorization")).toBe("Bearer vhk_secret")
         if (String(url) === `${console}/api/projects`) return Response.json({ cliForwarding: true, projects: apps })
-        expect(String(url)).toBe(`${console}/p/a1b2c3d4-0/_vitehub/rpc`)
+        const { input, operation } = operationRpcRequest(url, init?.body)
+        expect(String(url)).toBe(`${console}/p/a1b2c3d4-0/_vitehub/rpc/${operation}`)
         expect(new Headers(init?.headers).has("x-vitehub-signature")).toBe(false)
-        const { input, operation } = operationRpcRequest(init?.body)
-        const result = operationResultOf(await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "http" }))
-        return operationRpcResponse(init?.body, result, { status: result.ok ? 200 : result.status })
+        const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "http" })
+        return operationRpcResponse(url, result)
       })
     }
 
@@ -508,7 +508,7 @@ describe("generated operation commands", () => {
       const read = await run(["reports", "list", "acme", "--url", "https://app.example.com/"], { env, fetch })
       expect(read.code, read.stderr).toBe(0)
       expect(JSON.parse(read.stdout)).toEqual({ limit: null, team: "acme" })
-      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/a1b2c3d4-0/_vitehub/rpc`])
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/a1b2c3d4-0/_vitehub/rpc/reports.list`])
       expect(fetch.mock.calls[0]?.[1]?.signal).toBe(fetch.mock.calls[1]?.[1]?.signal)
 
       const removed = await run(["reports", "delete", "r1", "--yes", "--url", "https://app.example.com"], { env, fetch: consoleServer() })
@@ -547,7 +547,7 @@ describe("generated operation commands", () => {
       expect(read.code, read.stderr).toBe(0)
       expect(fetch.mock.calls.map(([url, init]) => [String(url), new Headers(init?.headers).get("x-vitehub-team")])).toEqual([
         [`${console}/api/projects`, "beta"],
-        [`${console}/p/a1b2c3d4-0/_vitehub/rpc`, "beta"],
+        [`${console}/p/a1b2c3d4-0/_vitehub/rpc/reports.list`, "beta"],
       ])
       expect(JSON.parse(read.stdout)).toEqual({ limit: null, team: "acme" })
     })
@@ -563,7 +563,7 @@ describe("generated operation commands", () => {
       const fetch = consoleServer()
       const read = await run(["reports", "list", "acme", "--url", app.url], { cwd, env: { XDG_CONFIG_HOME: configHome }, fetch, root })
       expect(read.code, read.stderr).toBe(0)
-      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/${app.id}/_vitehub/rpc`])
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/${app.id}/_vitehub/rpc/reports.list`])
 
       fetch.mockClear()
       const show = {
@@ -576,7 +576,7 @@ describe("generated operation commands", () => {
       const stderr = stream()
       const code = await runViteHubCli({ args: ["reports", "show"], cwd, env: { XDG_CONFIG_HOME: configHome }, fetch: fetch as unknown as typeof globalThis.fetch, runtimeFeatures: [{ features: [show], name: "reports" }], stderr, stdout: stream() })
       expect(code, stderr.output()).toBe(0)
-      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/${app.id}/_vitehub/rpc`])
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/${app.id}/_vitehub/rpc/reports.list`])
     })
 
     it("sends a package command on --url through the Console, as kv and blob commands call it", async () => {
@@ -593,8 +593,8 @@ describe("generated operation commands", () => {
       }
       const code = await runViteHubCli({ args: ["reports", "show", "acme", "https://app.example.com"], cwd: "/app", env, fetch: fetch as unknown as typeof globalThis.fetch, runtimeFeatures: [{ features: [show], name: "reports" }], stderr, stdout })
       expect(code, stdout.output() + stderr.output()).toBe(0)
-      expect(JSON.parse(stdout.output())).toEqual({ ok: true, value: { limit: null, team: "acme" } })
-      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/a1b2c3d4-0/_vitehub/rpc`])
+      expect(JSON.parse(stdout.output())).toEqual(expect.objectContaining({ ok: true, output: { limit: null, team: "acme" } }))
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/a1b2c3d4-0/_vitehub/rpc/reports.list`])
     })
 
     it("signs remote seed operations directly with the stage private key", async () => {
@@ -613,7 +613,7 @@ describe("generated operation commands", () => {
           key: "CI",
           ok: true,
         })
-        return operationRpcResponse(init?.body, { ok: true, value: null })
+        return operationRpcResponse(url, { ok: true, output: null })
       })
       const seeds = ["kv", "blob"].map(name => ({
         files: `server/seed/${name}/`,
@@ -635,27 +635,27 @@ describe("generated operation commands", () => {
       })
       expect(discovery).not.toHaveBeenCalled()
       expect(code, stderr.output()).toBe(0)
-      expect(fetch.mock.calls.map(([url, init]) => [String(url), operationRpcRequest(init?.body).operation])).toEqual([
-        [`${app.url}/_vitehub/rpc`, "kv.set"],
-        [`${app.url}/_vitehub/rpc`, "blob.put"],
+      expect(fetch.mock.calls.map(([url, init]) => [String(url), operationRpcRequest(url, init?.body).operation])).toEqual([
+        [`${app.url}/_vitehub/rpc/kv.set`, "kv.set"],
+        [`${app.url}/_vitehub/rpc/blob.put`, "blob.put"],
       ])
     })
 
     it("calls the app itself when the Console does not have it, or with a private key", async () => {
       const unknown = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
         if (String(url) === `${console}/api/projects`) return Response.json({ cliForwarding: true, projects: [{ ...app, url: "https://other.example.com" }] })
-        expect(String(url)).toBe("https://app.example.com/_vitehub/rpc")
+        expect(String(url)).toBe("https://app.example.com/_vitehub/rpc/reports.list")
         expect(new Headers(init?.headers).has("authorization")).toBe(false)
-        return Response.json({ code: "CONSOLE_SIGNATURE_REQUIRED", message: "Sign the request.", ok: false, status: 401 }, { status: 401 })
+        return Response.json({ failure: { code: "CONSOLE_SIGNATURE_REQUIRED", why: "Sign the request.", status: 401 }, ok: false }, { status: 401 })
       })
       const direct = await run(["reports", "list", "acme", "--url", "https://app.example.com"], { env, fetch: unknown })
       expect(direct.code).toBe(1)
       expect(direct.stderr).toContain("VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>")
 
       const signed = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-        expect(String(url)).toBe("https://app.example.com/_vitehub/rpc")
+        expect(String(url)).toBe("https://app.example.com/_vitehub/rpc/reports.list")
         expect(new Headers(init?.headers).get("x-vitehub-signature")).toContain("key=CI")
-        return operationRpcResponse(init?.body, { ok: true, value: {} })
+        return operationRpcResponse(url, { ok: true, output: {} })
       })
       const keyed = await run(["reports", "list", "acme", "--url", "https://app.example.com"], { env: { ...env, VITEHUB_CONSOLE_PRIVATE_KEY_CI: cliPrivateKey }, fetch: signed })
       expect(keyed.code, keyed.stderr).toBe(0)
@@ -665,9 +665,9 @@ describe("generated operation commands", () => {
     it("calls the app directly when the Console does not support forwarding", async () => {
       const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
         if (String(url) === `${console}/api/projects`) return Response.json({ projects: [app] })
-        expect(String(url)).toBe(`${app.url}/_vitehub/rpc`)
+        expect(String(url)).toBe(`${app.url}/_vitehub/rpc/reports.list`)
         expect(new Headers(init?.headers).has("authorization")).toBe(false)
-        return operationRpcResponse(init?.body, { ok: true, value: {} })
+        return operationRpcResponse(url, { ok: true, output: {} })
       })
       const result = await run(["reports", "list", "acme", "--url", app.url], { env, fetch })
       expect(result.code, result.stderr).toBe(0)
@@ -677,9 +677,9 @@ describe("generated operation commands", () => {
     it("warns and calls the app directly when discovery has no project list", async () => {
       const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
         if (String(url) === `${console}/api/projects`) return Response.json({ cliForwarding: true })
-        expect(String(url)).toBe(`${app.url}/_vitehub/rpc`)
+        expect(String(url)).toBe(`${app.url}/_vitehub/rpc/reports.list`)
         expect(new Headers(init?.headers).has("authorization")).toBe(false)
-        return operationRpcResponse(init?.body, { ok: true, value: {} })
+        return operationRpcResponse(url, { ok: true, output: {} })
       })
       const result = await run(["reports", "list", "acme", "--url", app.url], { env, fetch })
       expect(result.code, result.stderr).toBe(0)
@@ -690,12 +690,12 @@ describe("generated operation commands", () => {
     it("does not replay a failed proxied operation against the app", async () => {
       const fetch = vi.fn(async (url: string | URL | Request) => {
         if (String(url) === `${console}/api/projects`) return Response.json({ cliForwarding: true, projects: [app] })
-        return Response.json({ code: "CONSOLE_FORWARD_UNREACHABLE", status: 502, message: "The Console could not reach the app." }, { status: 502 })
+        return operationRpcResponse(url, { failure: { code: "CONSOLE_FORWARD_UNREACHABLE", status: 502, why: "The Console could not reach the app." }, ok: false })
       })
       const result = await run(["reports", "delete", "r1", "--yes", "--url", app.url], { env, fetch })
       expect(result.code).toBe(1)
       expect(result.stderr).toContain("CONSOLE_FORWARD_UNREACHABLE")
-      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/${app.id}/_vitehub/rpc`])
+      expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([`${console}/api/projects`, `${console}/p/${app.id}/_vitehub/rpc/reports.delete`])
     })
 
     it("does not dispatch when discovery exhausts the timeout", async () => {
@@ -716,9 +716,9 @@ describe("generated operation commands", () => {
       try {
         await mkdir(join(home, "vitehub"))
         await writeFile(join(home, "vitehub", "credentials.json"), '"vhk_secret')
-        const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-          expect(String(url)).toBe(`${app.url}/_vitehub/rpc`)
-          return operationRpcResponse(init?.body, { ok: true, value: {} })
+        const fetch = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
+          expect(String(url)).toBe(`${app.url}/_vitehub/rpc/reports.list`)
+          return operationRpcResponse(url, { ok: true, output: {} })
         })
         const result = await run(["reports", "list", "acme", "--url", app.url, "--json"], { env: { XDG_CONFIG_HOME: home }, fetch })
         expect(result.code, result.stderr).toBe(0)
@@ -743,7 +743,7 @@ describe("generated operation commands", () => {
       "https://user:password@app.example.com", "https://app.example.com?token=private", "https://app.example.com#fragment",
     ])("rejects unsafe URL %s before sending credentials for reads and writes", async (url) => {
       for (const args of [["reports", "list", "acme"], ["reports", "delete", "r1", "--yes", "--json"]]) {
-        const fetch = vi.fn(async () => Response.json({ ok: true, value: {} }))
+        const fetch = vi.fn(async () => Response.json({ ok: true, output: {} }))
         const result = await run([...args, "--url", url], { env, fetch })
         expect(fetch).not.toHaveBeenCalled()
         expect(result.code).toBe(1)
@@ -756,7 +756,7 @@ describe("generated operation commands", () => {
       ["http://localhost:3000/_vitehub", "http://localhost:3000"],
       ["https://app.example.com/base/_vitehub/agents/support", "https://app.example.com/base"],
     ])("rejects the Console URL %s and names the app URL", async (url, app) => {
-      const fetch = vi.fn(async () => Response.json({ ok: true, value: {} }))
+      const fetch = vi.fn(async () => Response.json({ ok: true, output: {} }))
       const result = await run(["reports", "list", "acme", "--url", url], { env, fetch })
       expect(fetch).not.toHaveBeenCalled()
       expect(result.code).toBe(1)
@@ -764,17 +764,17 @@ describe("generated operation commands", () => {
     })
 
     it.each(["http://localhost:5173", "http://127.0.0.1:5173", "http://[::1]:5173", "https://app.example.com/base"])("signs calls to safe RPC URL %s, and sends no bearer token or cookie", async (url) => {
-      const fetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const fetch = vi.fn(async (rpcUrl: string | URL | Request, init?: RequestInit) => {
         const headers = new Headers(init?.headers)
         expect(headers.get("x-vitehub-signature")).toContain("key=CI")
         expect(headers.has("authorization")).toBe(false)
         expect(headers.has("cookie")).toBe(false)
         expect(headers.has(operationExpectedRootsHeader)).toBe(false)
-        return operationRpcResponse(init?.body, { ok: true, value: { deployed: true } })
+        return operationRpcResponse(rpcUrl, { ok: true, output: { deployed: true } })
       })
       const result = await run(["reports", "list", "acme", "--url", url], { env, fetch })
       expect(result.code).toBe(0)
-      expect(fetch).toHaveBeenCalledExactlyOnceWith(`${url}/_vitehub/rpc`, expect.any(Object))
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(`${url}/_vitehub/rpc/reports.list`, expect.any(Object))
       expect(JSON.parse(result.stdout)).toEqual({ deployed: true })
     })
   })
@@ -791,7 +791,7 @@ describe("generated operation commands", () => {
     it("signs the RPC call with VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>, and the public key verifies it", async () => {
       const { privateKey, publicKey } = await createConsoleKeyPair()
       const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-        expect(String(url)).toBe("https://app.example.com/_vitehub/rpc")
+        expect(String(url)).toBe("https://app.example.com/_vitehub/rpc/triggers.run")
         const headers = new Headers(init?.headers)
         expect(headers.get("authorization")).toBeNull()
         const keys = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_CI: publicKey })
@@ -802,7 +802,7 @@ describe("generated operation commands", () => {
           key: "CI",
           ok: true,
         })
-        return operationRpcResponse(init?.body, { ok: true, value: { run: { id: "r1", name: "nightly" } } })
+        return operationRpcResponse(url, { ok: true, output: { run: { id: "r1", name: "nightly" } } })
       })
       const result = await runTrigger({ VITEHUB_CONSOLE_PRIVATE_KEY_CI: privateKey }, fetch)
       expect(result.stderr).toBe("")
@@ -815,7 +815,7 @@ describe("generated operation commands", () => {
       "http://app.example.com", "http://localhost.example.com", "ftp://localhost", "not a url",
       "https://user:password@app.example.com", "https://app.example.com?token=private", "https://app.example.com#fragment",
     ])("rejects unsafe URL %s before sending credentials", async (url) => {
-      const fetch = vi.fn(async () => Response.json({ ok: true, value: {} }))
+      const fetch = vi.fn(async () => Response.json({ ok: true, output: {} }))
       const result = await runTrigger({ VITEHUB_CONSOLE_COOKIE: "session=private-cookie", VITEHUB_CONSOLE_PRIVATE_KEY_CI: cliPrivateKey }, fetch, url)
       expect(result.code).toBe(1)
       expect(result.stderr).toContain("CLI_R0003: --url")
@@ -824,19 +824,19 @@ describe("generated operation commands", () => {
     })
 
     it.each(["http://localhost:5173", "http://127.0.0.1:5173", "http://[::1]:5173", "https://app.example.com/base"])("accepts safe URL %s", async (url) => {
-      const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      const fetch = vi.fn(async (rpcUrl: string, init?: RequestInit) => {
         const headers = new Headers(init?.headers)
         expect(headers.get("x-vitehub-signature")).toContain("key=CI")
-        return operationRpcResponse(init?.body, { ok: true, value: { run: { id: "r2" } } })
+        return operationRpcResponse(rpcUrl, { ok: true, output: { run: { id: "r2" } } })
       })
       const result = await runTrigger({ VITEHUB_CONSOLE_PRIVATE_KEY_CI: cliPrivateKey }, fetch, url)
       expect(result.code).toBe(0)
-      expect(fetch).toHaveBeenCalledExactlyOnceWith(`${url}/_vitehub/rpc`, expect.any(Object))
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(`${url}/_vitehub/rpc/triggers.run`, expect.any(Object))
     })
 
     it("names the fix when the app refuses the signature", async () => {
       const { privateKey } = await createConsoleKeyPair()
-      const fetch = vi.fn(async () => Response.json({ code: "CONSOLE_KEY_UNKNOWN", fix: "Set the VITEHUB_CONSOLE_KEY_<NAME> line on the app.", message: "This app has no `VITEHUB_CONSOLE_KEY_CI`.", ok: false, status: 401 }, { status: 401 }))
+      const fetch = vi.fn(async () => Response.json({ failure: { code: "CONSOLE_KEY_UNKNOWN", fix: "Set the VITEHUB_CONSOLE_KEY_<NAME> line on the app.", why: "This app has no `VITEHUB_CONSOLE_KEY_CI`.", status: 401 }, ok: false }, { status: 401 }))
       const result = await runTrigger({ VITEHUB_CONSOLE_PRIVATE_KEY_CI: privateKey }, fetch)
       expect(result.code).toBe(1)
       expect(result.stderr).toContain("CONSOLE_KEY_UNKNOWN: This app has no `VITEHUB_CONSOLE_KEY_CI`.")
@@ -917,7 +917,10 @@ describe("generated operation commands", () => {
   })
 
   it("reads every kind of input from flags", async () => {
-    const sent = async (...args: string[]) => operationRpcRequest((await run(["reports", "rich", ...args])).fetch.mock.calls[0]![1]!.body).input
+    const sent = async (...args: string[]) => {
+      const [url, init] = (await run(["reports", "rich", ...args])).fetch.mock.calls[0]!
+      return operationRpcRequest(url, init!.body).input
+    }
     expect(await sent("--body", '{"a":[1]}', "--items", '[{"id":"x"}]')).toEqual({ body: { a: [1] }, items: [{ id: "x" }] })
     expect(await sent("--label", "null", "--count", "null")).toEqual({ count: null, label: null })
     expect(await sent("--label", "text", "--count", "3")).toEqual({ count: 3, label: "text" })
@@ -930,7 +933,10 @@ describe("generated operation commands", () => {
   it("takes the whole input from --input, as JSON or from a file, and lets flags override it", async () => {
     const root = await project()
     await writeFile(join(root, "input.json"), JSON.stringify({ limit: 7, team: "from-file" }))
-    const sent = async (...args: string[]) => operationRpcRequest((await run(["reports", "list", ...args], { cwd: root, root })).fetch.mock.calls[0]![1]!.body).input
+    const sent = async (...args: string[]) => {
+      const [url, init] = (await run(["reports", "list", ...args], { cwd: root, root })).fetch.mock.calls[0]!
+      return operationRpcRequest(url, init!.body).input
+    }
     expect(await sent("--input", '{"team":"inline","limit":2}')).toEqual({ limit: 2, team: "inline" })
     expect(await sent("--input", "@input.json")).toEqual({ limit: 7, team: "from-file" })
     expect(await sent("--input", "@input.json", "--limit", "9")).toEqual({ limit: 9, team: "from-file" })

@@ -26,9 +26,9 @@ function stream() {
 }
 
 function app() {
-  return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => {
-    const { input } = operationRpcRequest(request?.body) as { input: { data: string, pathname: string } }
-    return operationRpcResponse(request?.body, { ok: true, value: { created: true, object: { metadata: {}, etag: "\"abc\"", pathname: input.pathname, size: atob(input.data).length, uploadedAt: "2026-11-17T10:00:00.000Z" }, store: "default" } })
+  return vi.fn(async (url: string | URL | Request, request?: RequestInit) => {
+    const { input } = operationRpcRequest(url, request?.body) as { input: { data: string, pathname: string } }
+    return operationRpcResponse(url, { ok: true, output: { created: true, object: { metadata: {}, etag: "\"abc\"", pathname: input.pathname, size: atob(input.data).length, uploadedAt: "2026-11-17T10:00:00.000Z" }, store: "default" } })
   })
 }
 
@@ -38,7 +38,7 @@ async function seed(options: Partial<ViteHubCliSeedOptions> = {}) {
   const stderr = stream()
   const context = { cwd: rootDir, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, fetch, rootDir, stderr, stdout } as unknown as ViteHubCliContext
   const exitCode = await createBlobCliSeeds()[0]!.run({ env: context.env, remote: false, ...options }, context)
-  const calls = fetch.mock.calls.map(([url, request]) => ({ url: String(url), ...(operationRpcRequest(request?.body) as { input: Record<string, unknown>, operation: string }) }))
+  const calls = fetch.mock.calls.map(([url, request]) => ({ url: String(url), ...(operationRpcRequest(url, request?.body) as { input: Record<string, unknown>, operation: string }) }))
   return { calls, exitCode, stderr: stderr.output(), stdout: stdout.output() }
 }
 

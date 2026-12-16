@@ -3,9 +3,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import sharp from "sharp"
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { operationRpcStatus } from "../../internal/test-utils/operation-rpc.ts"
 import { blob } from "../src/index.ts"
 import { blobOperations } from "../src/operations.ts"
 import { blobDevMaximumUploadBytes } from "../src/results.ts"
@@ -40,10 +41,10 @@ const access = { mode: "local", sections: "all" } as const
 
 async function run(body: Record<string, unknown>): Promise<{ body: Record<string, unknown>, status: number }> {
   const { operation, ...input } = body
-  const result = await registry.call(`blob.${String(operation)}`, input, { app: { access, user: null }, caller: "cli" }).then(operationResultOf)
+  const result = await registry.call(`blob.${String(operation)}`, input, { app: { access, user: null }, caller: "cli" })
   return result.ok
-    ? { body: result.value as Record<string, unknown>, status: 200 }
-    : { body: { error: { code: result.code, fix: result.fix, message: result.message } }, status: result.status }
+    ? { body: result.output as Record<string, unknown>, status: 200 }
+    : { body: { error: { code: result.failure.code, fix: result.failure.fix, message: result.failure.why } }, status: operationRpcStatus(result) }
 }
 
 const binary = Uint8Array.from([0, 255, 1, 128, 10, 13, 0xef, 0xbb, 0xbf, 0xc3, 0x28])
@@ -52,11 +53,11 @@ describe("blob operations", () => {
   it("runs a store grant on its store only, and keeps the other stores private", async () => {
     await run({ operation: "put", pathname: "private.json", data: Buffer.from("internal").toString("base64") })
     const editor = { access: { mode: "auth", sections: ["content", "blob:media"] }, user: null } as const
-    const call = async (name: string, input: Record<string, unknown>) => await registry.call(`blob.${name}`, input, { app: editor, caller: "mcp" }).then(operationResultOf)
+    const call = async (name: string, input: Record<string, unknown>) => await registry.call(`blob.${name}`, input, { app: editor, caller: "mcp" })
 
-    expect(await call("put", { store: "media", pathname: "guides/hero.txt", data: Buffer.from("hero").toString("base64") })).toMatchObject({ ok: true, value: { created: true, store: "media" } })
-    expect(await call("list", { store: "media" })).toMatchObject({ ok: true, value: { items: [{ pathname: "guides/hero.txt" }], stores: ["media"] } })
-    expect(await call("get", { store: "media", pathname: "guides/hero.txt" })).toMatchObject({ ok: true, value: { data: Buffer.from("hero").toString("base64") } })
+    expect(await call("put", { store: "media", pathname: "guides/hero.txt", data: Buffer.from("hero").toString("base64") })).toMatchObject({ ok: true, output: { created: true, store: "media" } })
+    expect(await call("list", { store: "media" })).toMatchObject({ ok: true, output: { items: [{ pathname: "guides/hero.txt" }], stores: ["media"] } })
+    expect(await call("get", { store: "media", pathname: "guides/hero.txt" })).toMatchObject({ ok: true, output: { data: Buffer.from("hero").toString("base64") } })
 
     for (const [name, input] of [
       ["list", {}],
@@ -66,9 +67,9 @@ describe("blob operations", () => {
       ["head", { pathname: "a.txt", store: "archive" }],
     ] as const) {
       const refused = await call(name, input)
-      expect(refused, name).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false, status: 403 })
+      expect(refused, name).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
     }
-    expect(await call("delete", { store: "media", pathname: "guides/hero.txt" })).toMatchObject({ ok: true, value: { deleted: true } })
+    expect(await call("delete", { store: "media", pathname: "guides/hero.txt" })).toMatchObject({ ok: true, output: { deleted: true } })
     expect(await run({ operation: "get", pathname: "private.json" })).toMatchObject({ body: { data: Buffer.from("internal").toString("base64") }, status: 200 })
   })
 
@@ -309,10 +310,10 @@ describe("blob operations", () => {
   })
 
   it("answers only to a call whose access includes the blob section", async () => {
-    const call = (sections: "all" | readonly string[]) => registry.call("blob.put", { data: Buffer.from("x").toString("base64"), pathname: "guarded.txt" }, { app: { access: { mode: "app", sections }, user: null }, caller: "http" }).then(operationResultOf)
-    expect(await call(["kv"])).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false, status: 403 })
+    const call = (sections: "all" | readonly string[]) => registry.call("blob.put", { data: Buffer.from("x").toString("base64"), pathname: "guarded.txt" }, { app: { access: { mode: "app", sections }, user: null }, caller: "http" })
+    expect(await call(["kv"])).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
     expect(await blob.head("guarded.txt")).toEqual([undefined, null])
-    expect(await call(["blob"])).toMatchObject({ ok: true, value: { created: true } })
+    expect(await call(["blob"])).toMatchObject({ ok: true, output: { created: true } })
   })
 
   it("marks the upload as a write and the delete as destructive", () => {

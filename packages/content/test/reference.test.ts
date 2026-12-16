@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest"
 import { z } from "zod"
 
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 
 import { runContentCli } from "../src/cli.ts"
@@ -52,9 +52,9 @@ function cli(content: unknown, surface: "cli" | "http" = "cli") {
   const registry = createOperationRegistry([{ operations: contentOperations }])
   Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
   cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-  const fetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-    const { input, operation } = operationRpcRequest(init?.body)
-    return operationRpcResponse(init?.body, await registry.call(operation, input, { app: { access: { mode: surface === "cli" ? "local" : "open", sections: "all" }, development: true, user: null }, caller: surface }).then(operationResultOf))
+  const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const { input, operation } = operationRpcRequest(url, init?.body)
+    return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: surface === "cli" ? "local" : "open", sections: "all" }, development: true, ...(surface === "cli" ? { surface } : {}), user: null }, caller: "http" }))
   })
   return async (...args: string[]) => {
     let stdout = ""

@@ -7,7 +7,7 @@ import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
@@ -23,7 +23,7 @@ import { workspaceOperations } from "../src/operations.ts"
 import { workspaceCommitRequestBytes } from "../src/results.ts"
 import { createGitHubWorkspaceStore } from "../src/providers/github/store.ts"
 import { createFakeGitHub } from "./fake-github.ts"
-import { operationRpcBody, operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
 import type { OperationUser } from "@vite-hub/internal/operations"
 import type { WorkspaceDefinition, WorkspaceWriteCommit } from "../src/core/types.ts"
@@ -77,14 +77,15 @@ async function app(user: OperationUser | null = null, rules?: WorkspaceDefinitio
   const notes = useWorkspaceFacade("notes", { definition: notesDefinition, mode: "write" }).history
   const calls: string[] = []
   const fetch = async (url: string | URL | Request, init?: RequestInit) => {
-    expect(String(url)).toBe(`${remote}/_vitehub/rpc`)
-    const { input, operation } = operationRpcRequest(init!.body)
+    const { input, operation } = operationRpcRequest(url, init!.body)
+    expect(String(url)).toBe(`${remote}/_vitehub/rpc/${operation}`)
     calls.push(operation)
-    if (Buffer.byteLength(String(init!.body)) > (registry.get(operation)?.http?.maxBytes ?? 64 * 1_024)) {
-      return operationRpcResponse(init!.body, { ok: false, code: "OPERATION_REQUEST_TOO_LARGE", message: "Operation request exceeds the byte limit.", status: 413 })
+    const limit = registry.get(operation)?.http?.maxBytes ?? 64 * 1_024
+    if (Buffer.byteLength(String(init!.body)) > limit) {
+      return operationRpcResponse(url, { failure: { code: "WHOCALLS_BODY_TOO_LARGE", fix: "Send a smaller input.", why: `The request body is larger than ${limit} bytes.` }, ok: false })
     }
-    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user }, caller: "cli" }).then(operationResultOf)
-    return operationRpcResponse(init!.body, result)
+    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user, surface: "cli" }, caller: "http" })
+    return operationRpcResponse(url, result)
   }
   const edit = async (changes: { put?: Record<string, string | Uint8Array>, delete?: string[] }) => {
     const head = await history.head({ ref: "draft" })
@@ -443,7 +444,7 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     const remoteApp = await app()
     await remoteApp.edit({ put: { "posts/hello.md": post("Hello", "One.") } })
     const local = await project(async (url, init) => {
-      const body = operationRpcRequest(init!.body)
+      const body = operationRpcRequest(url, init!.body)
       if (body.operation === "workspace.commit" && !raced) {
         raced = true
         await remoteApp.edit({ put: { "posts/race.md": post("Race", "Console.") } })
@@ -465,11 +466,11 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
   it("pulls the files that the Store copied into a new ref on its first push", async () => {
     const remoteApp = await app()
     const local = await project(async (url, init) => {
-      const body = operationRpcRequest(init!.body) as { operation: string, input: { ifHead: string | null } }
+      const body = operationRpcRequest(url, init!.body) as { operation: string, input: { ifHead: string | null } }
       if (body.operation === "workspace.commit" && body.input.ifHead === null) {
         const base = await remoteApp.edit({ put: { "posts/base.md": post("Base", "Published.") } })
         body.input.ifHead = base.id
-        return await remoteApp.fetch(url, { ...init, body: operationRpcBody(body.operation, body.input, String(JSON.parse(String(init!.body)).i)) })
+        return await remoteApp.fetch(url, { ...init, body: JSON.stringify(body.input) })
       }
       return await remoteApp.fetch(url, init)
     }, "new-ref")
@@ -529,9 +530,9 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect((await local.run("push")).code).toBe(0)
     expect(written).toEqual(["draft docs/en/guide.md"])
 
-    const listed = await registry.call("workspace.stale", { ref: "draft", workspace: "content" }, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" }).then(operationResultOf)
+    const listed = await registry.call("workspace.stale", { ref: "draft", workspace: "content" }, { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" })
     const sourceDigest = lineageDigest(new TextEncoder().encode(edited))
-    expect(listed).toMatchObject({ ok: true, value: { ref: "draft", stale: [{ derivedFrom: { digest: translated, path: "docs/en/guide.md" }, path: "docs/es/guide.md", reason: "changed", sourceDigest }] } })
+    expect(listed).toMatchObject({ ok: true, output: { ref: "draft", stale: [{ derivedFrom: { digest: translated, path: "docs/en/guide.md" }, path: "docs/es/guide.md", reason: "changed", sourceDigest }] } })
 
     await local.write("docs/es/guide.md", spanish(sourceDigest))
     expect((await local.status())[0]!.stale).toEqual([])
@@ -632,10 +633,10 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
       attributes.push(input.metadata)
       return input
     } } } })
-    const local = await project(async (_url, init) => {
-      const { operation, input } = operationRpcRequest(init!.body)
-      const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" }).then(operationResultOf)
-      return operationRpcResponse(init!.body, result, { status: 200 })
+    const local = await project(async (url, init) => {
+      const { operation, input } = operationRpcRequest(url, init!.body)
+      const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" })
+      return operationRpcResponse(url, result, { status: 200 })
     }, "fork-attributes")
     expect((await local.run("pull", "content", "--dir", "content", "--ref", "draft", "--url", remote)).code).toBe(0)
     await local.write("run.sh", "echo local\n")
@@ -666,7 +667,7 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     await remoteApp.edit({ put: { "note.txt": "BASE\n" } })
     const local = await project(async (url, init) => {
       const response = await remoteApp.fetch(url, init)
-      if (operationRpcRequest(init!.body).operation === "workspace.commit") await local.write("note.txt", "edited again\n")
+      if (operationRpcRequest(url, init!.body).operation === "workspace.commit") await local.write("note.txt", "edited again\n")
       return response
     }, "edit-during-push")
     await local.run("pull", "content", "--dir", "content", "--ref", "draft", "--url", remote)
@@ -733,8 +734,8 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect(pushed.value[0].revision).toBeTruthy()
     const revision = await remoteApp.history.head({ ref: "draft" })
     expect(revision!.metadata).toEqual({ author: { email: "ana@example.com", id: "user-1", name: "Ana" }, source: "cli" })
-    const listed = await registry.call("workspace.history", { workspace: "content", ref: "draft", limit: 1 }, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" }).then(operationResultOf)
-    expect(listed).toMatchObject({ ok: true, value: { revisions: [{ author: "Ana", id: revision!.id }] } })
+    const listed = await registry.call("workspace.history", { workspace: "content", ref: "draft", limit: 1 }, { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" })
+    expect(listed).toMatchObject({ ok: true, output: { revisions: [{ author: "Ana", id: revision!.id }] } })
 
     resetWorkspaceRegistry()
     const anonymous = await app()
@@ -777,8 +778,8 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     expect((await remoteApp.history.head({ ref: "draft" }))!.id).toBe(head!.id)
     expect(commits[0]).toEqual({ message: "Push 3 files", metadata: { source: "cli" }, paths: ["posts/free.md", "posts/held-2.md", "posts/held.md"] })
     expect(Object.isFrozen(commits[0]!.metadata) && Object.isFrozen(commits[0]!.paths)).toBe(true)
-    const failure = await registry.call("workspace.commit", { workspace: "content", ref: "draft", ifHead: head!.id, put: { "posts/held.md": { content: "x", encoding: "utf8" } } }, { app: { access: { mode: "local", sections: "all" }, user: null }, caller: "cli" }).then(operationResultOf)
-    expect(failure).toEqual({ ok: false, code: "TEST_LEASE_HELD", message: "Ana is editing posts/held.md. Nothing was saved.", fix: "Wait for Ana, or pass --override-lease.", details: { paths: ["posts/held.md"] }, status: 409 })
+    const failure = await registry.call("workspace.commit", { workspace: "content", ref: "draft", ifHead: head!.id, put: { "posts/held.md": { content: "x", encoding: "utf8" } } }, { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" })
+    expect(failure).toEqual(expect.objectContaining({ failure: { code: "TEST_LEASE_HELD", why: "Ana is editing posts/held.md. Nothing was saved.", fix: "Wait for Ana, or pass --override-lease.", details: { paths: ["posts/held.md"] }, status: 409 }, ok: false }))
 
     const pushed = await local.json("push", "--override-lease")
 
@@ -794,10 +795,10 @@ describe("workspace checkout", { timeout: 60_000 }, () => {
     const context = { access: { mode: "local", sections: "all" }, user: null } as const
 
     for (const caller of ["agent", "mcp"] as const) {
-      expect(await registry.call("workspace.commit", input, { app: context, caller }).then(operationResultOf)).toMatchObject({ ok: false, code: "WORKSPACE_FORBIDDEN", fix: expect.stringContaining("operations({ overrideLeases: true })"), status: 403 })
+      expect(await registry.call("workspace.commit", input, { app: context, caller })).toMatchObject({ failure: { code: "WORKSPACE_FORBIDDEN", fix: expect.stringContaining("operations({ overrideLeases: true })"), status: 403 }, ok: false })
     }
     expect((await remoteApp.history.head({ ref: "draft" }))!.id).toBe(head.id)
-    expect(await registry.call("workspace.commit", input, { app: { ...context, overrideLeases: true }, caller: "agent" }).then(operationResultOf)).toMatchObject({ ok: true })
+    expect(await registry.call("workspace.commit", input, { app: { ...context, overrideLeases: true }, caller: "agent" })).toMatchObject({ ok: true })
     expect((await remoteApp.history.head({ ref: "draft" }))!.metadata).toEqual({ lease: "override", source: "agent" })
   })
 

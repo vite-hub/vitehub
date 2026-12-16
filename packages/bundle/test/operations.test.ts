@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { collectEnvironmentReport } from "../src/collect.ts"
@@ -57,13 +57,13 @@ describe("bundle operations", () => {
   it("read the report in .vitehub/bundle/ of the dev server's project and explain one module", async () => {
     const root = project()
     build(root)
-    expect(await registry.call("bundle.report", {}, { app: context(root), caller: "http" }).then(operationResultOf)).toMatchObject({
+    expect(await registry.call("bundle.report", {}, { app: context(root), caller: "http" })).toMatchObject({
       ok: true,
-      value: { build: "2026-11-17T10:00:00.000Z-test", server: { bytes: 500, startup: { bytes: 500 }, groups: [{ name: "@libsql/client", bytes: 400, startupBytes: 400 }, { name: "server", bytes: 100 }] } },
+      output: { build: "2026-11-17T10:00:00.000Z-test", server: { bytes: 500, startup: { bytes: 500 }, groups: [{ name: "@libsql/client", bytes: 400, startupBytes: 400 }, { name: "server", bytes: 100 }] } },
     })
-    expect(await registry.call("bundle.why", { target: " @libsql/client " }, { app: context(root), caller: "http" }).then(operationResultOf)).toEqual({
+    expect(await registry.call("bundle.why", { target: " @libsql/client " }, { app: context(root), caller: "http" })).toEqual(expect.objectContaining({
       ok: true,
-      value: {
+      output: {
         target: "@libsql/client",
         explanations: [{
           bytes: 400,
@@ -74,15 +74,16 @@ describe("bundle operations", () => {
           target: "node_modules/@libsql/client/web.js",
         }],
       },
-    })
-    expect(await registry.call("bundle.why", { target: "zod" }, { app: context(root), caller: "http" }).then(operationResultOf)).toEqual({ ok: true, value: { target: "zod", explanations: [] } })
+    }))
+    expect(await registry.call("bundle.why", { target: "zod" }, { app: context(root), caller: "http" })).toEqual(expect.objectContaining({ ok: true, output: { target: "zod", explanations: [] } }))
   })
 
   it("say how to write a report when the project has none", async () => {
     const root = project()
     for (const name of ["bundle.report", "bundle.why"]) {
-      expect(await registry.call(name, name === "bundle.why" ? { target: "zod" } : {}, { app: context(root), caller: "mcp" }).then(operationResultOf)).toMatchObject({
-        ok: false, code: "BUNDLE_REPORT_MISSING", status: 404, fix: expect.stringContaining("bundle: true"),
+      expect(await registry.call(name, name === "bundle.why" ? { target: "zod" } : {}, { app: context(root), caller: "mcp" })).toMatchObject({
+        failure: { code: "BUNDLE_REPORT_MISSING", status: 404, fix: expect.stringContaining("bundle: true") },
+        ok: false,
       })
     }
   })
@@ -90,12 +91,12 @@ describe("bundle operations", () => {
   it("refuse on a server that is not a dev server, even when the files exist", async () => {
     const root = project()
     build(root)
-    expect(await registry.call("bundle.report", {}, { app: context(), caller: "http" }).then(operationResultOf)).toMatchObject({ ok: false, code: "BUNDLE_DEV_SERVER_REQUIRED", status: 409, fix: expect.stringContaining("vitehub bundle") })
-    expect(await registry.call("bundle.report", {}, { app: { ...context(root), development: false }, caller: "http" }).then(operationResultOf)).toMatchObject({ ok: false, code: "BUNDLE_DEV_SERVER_REQUIRED" })
+    expect(await registry.call("bundle.report", {}, { app: context(), caller: "http" })).toMatchObject({ failure: { code: "BUNDLE_DEV_SERVER_REQUIRED", status: 409, fix: expect.stringContaining("vitehub bundle") }, ok: false })
+    expect(await registry.call("bundle.report", {}, { app: { ...context(root), development: false }, caller: "http" })).toMatchObject({ failure: { code: "BUNDLE_DEV_SERVER_REQUIRED" }, ok: false })
   })
 
   it("reject an empty target", async () => {
-    expect(await registry.call("bundle.why", { target: " " }, { app: context(project()), caller: "http" }).then(operationResultOf)).toMatchObject({ ok: false, status: 400 })
+    expect(await registry.call("bundle.why", { target: " " }, { app: context(project()), caller: "http" })).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
   })
 })
 

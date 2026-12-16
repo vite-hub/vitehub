@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest"
 
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 
 import { defineChannel } from "../src/index.ts"
 import { channelOperations, formatChannelCursors } from "../src/operations.ts"
@@ -33,9 +33,9 @@ function cursorStore(): ChannelStore & { values: Map<string, unknown> } {
 }
 
 async function read(input: { name?: string }) {
-  const result = await registry.call("channels.cursors", input, { app: context, caller: "http" }).then(operationResultOf)
-  if (!result.ok) throw new Error(result.message)
-  return result.value as ChannelCursorsResult
+  const result = await registry.call("channels.cursors", input, { app: context, caller: "http" })
+  if (!result.ok) throw new Error(result.failure.why)
+  return result.output as ChannelCursorsResult
 }
 
 async function keepFirehoseCursor(name: string) {
@@ -96,8 +96,8 @@ describe("channels.cursors", () => {
     ].join("\n"))
     expect(formatChannelCursors({ channels: [] })).toBe("No Channels.\n")
 
-    expect(await registry.call("channels.cursors", { name: "missing" }, { app: context, caller: "http" }).then(operationResultOf)).toMatchObject({ ok: false })
+    expect(await registry.call("channels.cursors", { name: "missing" }, { app: context, caller: "http" })).toMatchObject({ ok: false })
     expect(await useChannel<string>("inline").pull()).toMatchObject([undefined, { cursor: "page-7" }])
-    expect(await registry.call("channels.cursors", { name: "inline" }, { app: context, caller: "http" }).then(operationResultOf)).toMatchObject({ ok: false })
+    expect(await registry.call("channels.cursors", { name: "inline" }, { app: context, caller: "http" })).toMatchObject({ ok: false })
   })
 })

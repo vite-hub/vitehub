@@ -1,4 +1,4 @@
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { shouldBypassCache } from "@vite-hub/internal/runtime/cache-bypass"
 import { H3 } from "h3"
 import { afterEach, expect, it, vi } from "vitest"
@@ -56,14 +56,14 @@ async function setup(options: Pick<DefineContentOptions, "authorize" | "authoriz
 
 async function render(input: Record<string, unknown>, surface: "mcp" | "agent" = "mcp") {
   const registry = createOperationRegistry([{ operations: contentOperations }])
-  return await registry.call("content.render", input, { app: { access: { mode: "local", sections: "all" }, ...(surface === "mcp" ? { request: new Request("https://site.test/_vitehub/rpc", { method: "POST" }) } : { actor: { id: "editor" } }), user: null }, caller: surface }).then(operationResultOf)
+  return await registry.call("content.render", input, { app: { access: { mode: "local", sections: "all" }, ...(surface === "mcp" ? { request: new Request("https://site.test/_vitehub/rpc/content.render", { method: "POST" }) } : { actor: { id: "editor" } }), user: null }, caller: surface })
 }
 
 it("renders drafts without serializing a credential and bypasses the cache", async () => {
   const { cacheBypass, requests } = await setup()
 
-  expect(await render({ path: "/blog/hello" })).toMatchObject({ ok: true, value: { ref: "draft", status: 200, html: "<h1>Draft</h1>", truncated: false } })
-  expect(await render({ path: "/blog/hello", ref: "published" })).toMatchObject({ ok: true, value: { ref: "published", html: "<h1>Published</h1>" } })
+  expect(await render({ path: "/blog/hello" })).toMatchObject({ ok: true, output: { ref: "draft", status: 200, html: "<h1>Draft</h1>", truncated: false } })
+  expect(await render({ path: "/blog/hello", ref: "published" })).toMatchObject({ ok: true, output: { ref: "published", html: "<h1>Published</h1>" } })
   expect(cacheBypass[0]).toBe(true)
   expect(requests.map(request => [...request.headers])).toEqual([[["accept", "text/html"]], [["accept", "text/html"]]])
 })
@@ -82,30 +82,30 @@ it("keeps draft reads off for a visitor, with or without the same path", async (
 it.each(["https://other.test/blog/hello", "//other.test/blog/hello", "blog/hello", "/\\other.test", "http:other.test", "/path/..//other.test"])("refuses %s", async (path) => {
   const { requests } = await setup()
 
-  expect(await render({ path })).toMatchObject({ ok: false, status: 400 })
+  expect(await render({ path })).toMatchObject({ failure: { status: 400 }, ok: false })
   expect(requests).toEqual([])
 })
 
 it("does not render a draft without collection read-draft access", async () => {
   const { requests } = await setup({ authorize: () => false, authorizeDraftRender: () => true })
 
-  expect(await render({ path: "/blog/hello" })).toMatchObject({ ok: false, status: 403 })
+  expect(await render({ path: "/blog/hello" })).toMatchObject({ failure: { status: 403 }, ok: false })
   expect(requests).toEqual([])
 })
 
 it("does not infer an unrestricted grant from collection access when a document is denied", async () => {
   const { requests } = await setup({ authorize: ({ id }) => id === undefined })
 
-  expect(await render({ path: "/blog/hello" })).toMatchObject({ ok: false, status: 403 })
+  expect(await render({ path: "/blog/hello" })).toMatchObject({ failure: { status: 403 }, ok: false })
   expect(requests).toEqual([])
-  expect(await render({ path: "/blog/hello", ref: "published" })).toMatchObject({ ok: true, value: { html: "<h1>Published</h1>" } })
+  expect(await render({ path: "/blog/hello", ref: "published" })).toMatchObject({ ok: true, output: { html: "<h1>Published</h1>" } })
 })
 
 it("renders for an in-app Actor without an RPC request", async () => {
   const { requests } = await setup({ authorizeDraftRender: ({ actor }) => actor?.id === "editor" })
 
-  expect(await render({ path: "/blog/hello" }, "agent")).toMatchObject({ ok: true, value: { html: "<h1>Draft</h1>" } })
-  expect(await render({ path: "/blog/hello", ref: "published" }, "agent")).toMatchObject({ ok: true, value: { html: "<h1>Published</h1>" } })
+  expect(await render({ path: "/blog/hello" }, "agent")).toMatchObject({ ok: true, output: { html: "<h1>Draft</h1>" } })
+  expect(await render({ path: "/blog/hello", ref: "published" }, "agent")).toMatchObject({ ok: true, output: { html: "<h1>Published</h1>" } })
   expect(requests[0]?.url).toBe("http://localhost/blog/hello")
 })
 
@@ -113,7 +113,7 @@ it("cuts a large page and reports a redirect without following it", async () => 
   await setup()
 
   const big = await render({ path: "/big" })
-  expect(big).toMatchObject({ ok: true, value: { truncated: true } })
-  expect(String(Reflect.get(Object(big.ok ? big.value : undefined), "html")).length).toBe(256 * 1_024)
-  expect(await render({ path: "/moved" })).toMatchObject({ ok: true, value: { status: 302, location: "/blog/hello" } })
+  expect(big).toMatchObject({ ok: true, output: { truncated: true } })
+  expect(String(Reflect.get(Object(big.ok ? big.output : undefined), "html")).length).toBe(256 * 1_024)
+  expect(await render({ path: "/moved" })).toMatchObject({ ok: true, output: { status: 302, location: "/blog/hello" } })
 })

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { VITEHUB_DEPLOYMENT_HOST } from "@vite-hub/internal/build/vite"
-import { collectOperationContributions, createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { collectOperationContributions, createOperationRegistry } from "@vite-hub/internal/operations"
 import { loadOperationContributions } from "@vite-hub/internal/operations-vite"
 import { describe, expect, it, vi } from "vitest"
 
@@ -46,8 +46,8 @@ describe("@vite-hub/compress/vite", () => {
       for (const result of [loaded, runtime]) {
         if (result?.status !== "fulfilled") throw result?.reason ?? new Error("Missing Compress operations")
         const registry = createOperationRegistry([{ operations: result.value }])
-        expect(await registry.call("compress.plan", {}, { app: { access: { mode: "app", sections: "all" }, user: null }, caller: "http" }).then(operationResultOf))
-          .toMatchObject({ ok: true, value: { mode: "off", etag: false } })
+        expect(await registry.call("compress.plan", {}, { app: { access: { mode: "app", sections: "all" }, user: null }, caller: "http" }))
+          .toMatchObject({ ok: true, output: { mode: "off", etag: false } })
       }
     }
     finally {

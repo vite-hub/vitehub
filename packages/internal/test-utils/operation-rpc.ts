@@ -23,7 +23,10 @@ export function operationRpcResult(url: string | URL | Request, result: Operatio
     : { changed: "unknown", durationMs: 0, operation, ...result }
 }
 
+export function operationRpcStatus(result: OperationRpcTestResult | Result): number {
+  return result.ok ? 200 : result.failure.status ?? failureStatus(result.failure.code)
+}
+
 export function operationRpcResponse(url: string | URL | Request, result: OperationRpcTestResult | Result, init: ResponseInit = {}): Response {
-  const status = result.ok ? 200 : result.failure.status ?? failureStatus(result.failure.code)
-  return Response.json(operationRpcResult(url, result), { status, ...init })
+  return Response.json(operationRpcResult(url, result), { status: operationRpcStatus(result), ...init })
 }

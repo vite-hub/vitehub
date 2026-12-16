@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 
 import { defineSchedule } from "../src/index.ts"
 import { scheduleOperations } from "../src/operations.ts"
@@ -17,7 +17,7 @@ const now = new Date("2026-05-23T08:15:00.000Z")
 const registry = createOperationRegistry([{ operations: scheduleOperations }])
 
 async function call(name: string, input: unknown, access: OperationAccess = { mode: "local", sections: "all" }) {
-  return await registry.call(`schedule.${name}`, input, { app: { access, user: null }, caller: "cli" }).then(operationResultOf)
+  return await registry.call(`schedule.${name}`, input, { app: { access, user: null }, caller: "cli" })
 }
 
 function scheduleListFormatter(): (output: unknown) => string {
@@ -45,7 +45,7 @@ describe("schedule operations", () => {
     installInlineStartedSchedules({ reminder: async () => defineSchedule({ run: () => {} }) })
     setProcessScheduleRuntimeInstallation(Promise.reject(new Error("runtime did not install")))
 
-    expect(await call("start", { name: "reminder", cron: "0 9 * * *" })).toMatchObject({ code: "SCHEDULE_RUNTIME_INSTALL_FAILED", ok: false, status: 503 })
+    expect(await call("start", { name: "reminder", cron: "0 9 * * *" })).toMatchObject({ failure: { code: "SCHEDULE_RUNTIME_INSTALL_FAILED", status: 503 }, ok: false })
   })
 
   it("are the `vitehub schedule` commands of the Schedules section", () => {
@@ -76,12 +76,12 @@ describe("schedule operations", () => {
 
     const result = await call("runs", { id: "digest", limit: 1 })
 
-    expect(result).toMatchObject({ ok: true, value: { runs: [{ scheduledAt: "2026-05-22T09:00:00.000Z", status: "failed" }] } })
+    expect(result).toMatchObject({ ok: true, output: { runs: [{ scheduledAt: "2026-05-22T09:00:00.000Z", status: "failed" }] } })
     expect(JSON.stringify(result)).not.toContain("hunter2")
-    expect(await call("runs", { id: "digest", limit: 0 })).toMatchObject({ ok: false, status: 400 })
-    expect(await call("runs", { id: "digest", limit: 101 })).toMatchObject({ ok: false, status: 400 })
+    expect(await call("runs", { id: "digest", limit: 0 })).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
+    expect(await call("runs", { id: "digest", limit: 101 })).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
     expect(await call("runs", { id: "digest", limit: 100 })).toMatchObject({ ok: true })
-    expect(await call("runs", { id: "" })).toMatchObject({ ok: false, status: 400 })
+    expect(await call("runs", { id: "" })).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
   })
 
   it("list the runs of every Schedule, newest first, when no id is passed", async () => {
@@ -90,10 +90,10 @@ describe("schedule operations", () => {
 
     expect(await call("runs", {})).toMatchObject({
       ok: true,
-      value: { runs: [{ scheduleId: "cleanup", scheduledAt: "2026-05-22T10:00:00.000Z" }, { scheduleId: "digest", scheduledAt: "2026-05-21T09:00:00.000Z" }] },
+      output: { runs: [{ scheduleId: "cleanup", scheduledAt: "2026-05-22T10:00:00.000Z" }, { scheduleId: "digest", scheduledAt: "2026-05-21T09:00:00.000Z" }] },
     })
-    expect(await call("runs", { limit: 1 })).toMatchObject({ ok: true, value: { runs: [{ scheduleId: "cleanup" }] } })
-    expect(await call("runs", { id: "digest" })).toMatchObject({ ok: true, value: { runs: [{ scheduleId: "digest" }] } })
+    expect(await call("runs", { limit: 1 })).toMatchObject({ ok: true, output: { runs: [{ scheduleId: "cleanup" }] } })
+    expect(await call("runs", { id: "digest" })).toMatchObject({ ok: true, output: { runs: [{ scheduleId: "digest" }] } })
   })
 
   it("limits omitted run queries to the newest 100 records before reading the store", async () => {
@@ -107,7 +107,7 @@ describe("schedule operations", () => {
     const result = await call("runs", { id: "digest" })
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error("Expected runs.")
-    const runs = (result.value as { runs: Array<{ scheduledAt: string }> }).runs
+    const runs = (result.output as { runs: Array<{ scheduledAt: string }> }).runs
     expect(runs).toHaveLength(100)
     expect(runs[0]?.scheduledAt).toBe(new Date(now.getTime() + 100 * 86_400_000).toISOString())
     expect(runs.at(-1)?.scheduledAt).toBe(new Date(now.getTime() + 86_400_000).toISOString())
@@ -122,7 +122,7 @@ describe("schedule operations", () => {
     })
 
     const result = await call("runs", { id: "digest" })
-    expect(result).toMatchObject({ ok: true, value: { runs: [{ error: { name: "Authorization: [redacted]" } }] } })
+    expect(result).toMatchObject({ ok: true, output: { runs: [{ error: { name: "Authorization: [redacted]" } }] } })
     const summary = summarizeScheduleRun({
       attemptCount: 1,
       id: "run",
@@ -141,10 +141,10 @@ describe("schedule operations", () => {
     await runDigest(new Date("2026-05-22T09:00:00.000Z"))
     const runs = await call("runs", { id: "digest" })
     if (!runs.ok) throw new Error("Expected runs.")
-    const runId = (runs.value as { runs: Array<{ id: string }> }).runs[0]!.id
+    const runId = (runs.output as { runs: Array<{ id: string }> }).runs[0]!.id
 
-    expect(await call("attempts", { id: runId })).toMatchObject({ ok: true, value: { attempts: [{ runId, status: "completed" }], run: { id: runId } } })
-    expect(await call("attempts", { id: "srun_missing" })).toMatchObject({ code: "SCHEDULE_RUN_NOT_FOUND", fix: expect.any(String), ok: false, status: 404 })
+    expect(await call("attempts", { id: runId })).toMatchObject({ ok: true, output: { attempts: [{ runId, status: "completed" }], run: { id: runId } } })
+    expect(await call("attempts", { id: "srun_missing" })).toMatchObject({ failure: { code: "SCHEDULE_RUN_NOT_FOUND", fix: expect.any(String), status: 404 }, ok: false })
   })
 
   it.each(["listRuns", "getRun", "listAttempts"] as const)("hides unknown store failures from %s", async (method) => {
@@ -157,7 +157,7 @@ describe("schedule operations", () => {
     })
 
     const result = await call(method === "listRuns" ? "runs" : "attempts", { id: method === "listRuns" ? "digest" : run!.id })
-    expect(result).toEqual({ code: "SCHEDULE_OPERATION_FAILED", docs: "https://vitehub.dev/docs/schedule/diagnostics/schedule_operation_failed", fix: expect.stringContaining("error.cause"), message: "Schedule operation failed.", ok: false, status: 500 })
+    expect(result).toEqual(expect.objectContaining({ failure: { code: "SCHEDULE_OPERATION_FAILED", docs: "https://vitehub.dev/docs/schedule/diagnostics/schedule_operation_failed", fix: expect.stringContaining("error.cause"), why: "Schedule operation failed.", status: 500 }, ok: false }))
     expect(read).toHaveBeenCalledTimes(1)
     expect(JSON.stringify(result)).not.toContain("private-password")
   })
@@ -171,16 +171,16 @@ describe("schedule operations", () => {
     })
 
     const succeeded = await call("run", { name: "sync" })
-    expect(succeeded).toMatchObject({ ok: true, value: { run: { completedAt: expect.any(String), id: expect.stringMatching(/^srun_manual_sync_/), scheduleId: "sync", startedAt: expect.any(String), status: "completed" } } })
+    expect(succeeded).toMatchObject({ ok: true, output: { run: { completedAt: expect.any(String), id: expect.stringMatching(/^srun_manual_sync_/), scheduleId: "sync", startedAt: expect.any(String), status: "completed" } } })
     expect(effect).toHaveBeenCalledTimes(1)
-    expect(await call("runs", { id: "sync" })).toMatchObject({ ok: true, value: { runs: [{ status: "completed" }] } })
+    expect(await call("runs", { id: "sync" })).toMatchObject({ ok: true, output: { runs: [{ status: "completed" }] } })
 
     const failed = await call("run", { name: "fail" })
-    expect(failed).toMatchObject({ ok: true, value: { run: { error: { message: "Bearer [redacted] rejected" }, status: "failed" } } })
+    expect(failed).toMatchObject({ ok: true, output: { run: { error: { message: "Bearer [redacted] rejected" }, status: "failed" } } })
     expect(JSON.stringify(failed)).not.toContain("abc.def.ghi")
 
-    expect(await call("run", { name: "locked" })).toMatchObject({ code: "SCHEDULE_MANUAL_RUN_DISABLED", ok: false, status: 403 })
-    expect(await call("run", { name: "missing" })).toMatchObject({ code: "SCHEDULE_DEFINITION_NOT_FOUND", ok: false, status: 404 })
+    expect(await call("run", { name: "locked" })).toMatchObject({ failure: { code: "SCHEDULE_MANUAL_RUN_DISABLED", status: 403 }, ok: false })
+    expect(await call("run", { name: "missing" })).toMatchObject({ failure: { code: "SCHEDULE_DEFINITION_NOT_FOUND", status: 404 }, ok: false })
     expect(effect).toHaveBeenCalledTimes(1)
   })
 
@@ -189,26 +189,24 @@ describe("schedule operations", () => {
     installRegistry({ close: async () => defineSchedule({ cron: "59 23 * * *", manual: true, run: ({ scheduledAt }) => { seen.push(scheduledAt) } }) })
 
     const result = await call("run", { at: "2026-01-31T23:59:00+01:00", name: "close" })
-    expect(result).toMatchObject({ ok: true, value: { run: { scheduledAt: "2026-01-31T22:59:00.000Z", status: "completed" } } })
+    expect(result).toMatchObject({ ok: true, output: { run: { scheduledAt: "2026-01-31T22:59:00.000Z", status: "completed" } } })
     expect(seen.map(date => date.toISOString())).toEqual(["2026-01-31T22:59:00.000Z"])
-    expect(await call("runs", { id: "close" })).toMatchObject({ ok: true, value: { runs: [{ id: expect.stringMatching(/^srun_manual_close_2026-01-31T22:59:00\.000Z_/), scheduledAt: "2026-01-31T22:59:00.000Z" }] } })
+    expect(await call("runs", { id: "close" })).toMatchObject({ ok: true, output: { runs: [{ id: expect.stringMatching(/^srun_manual_close_2026-01-31T22:59:00\.000Z_/), scheduledAt: "2026-01-31T22:59:00.000Z" }] } })
   })
 
   it.each(["2026-02-30T00:00:00Z", "2026-01-31T23:59:00", "2026-01-31", "tomorrow", "2026-01-31T24:00:00Z", ""])("reject the run time %j with a named error and run nothing", async (at) => {
     const effect = vi.fn()
     installRegistry({ close: async () => defineSchedule({ cron: "59 23 * * *", manual: true, run: effect }) })
 
-    expect(await call("run", { at, name: "close" })).toMatchObject({ code: "SCHEDULE_INVALID_SCHEDULED_AT", fix: expect.stringContaining("2026-01-31T23:59:00Z"), ok: false, status: 400 })
+    expect(await call("run", { at, name: "close" })).toMatchObject({ failure: { code: "SCHEDULE_INVALID_SCHEDULED_AT", fix: expect.stringContaining("2026-01-31T23:59:00Z"), status: 400 }, ok: false })
     expect(effect).not.toHaveBeenCalled()
-    expect(await call("runs", { id: "close" })).toMatchObject({ ok: true, value: { runs: [] } })
+    expect(await call("runs", { id: "close" })).toMatchObject({ ok: true, output: { runs: [] } })
   })
 
   it("do not run anything when Console invocation installed no registry", async () => {
     expect(await call("run", { name: "sync" })).toMatchObject({
-      code: "SCHEDULE_DEFINITION_NOT_FOUND",
-      fix: expect.stringContaining("console: { invoke: true }"),
+      failure: { code: "SCHEDULE_DEFINITION_NOT_FOUND", fix: expect.stringContaining("console: { invoke: true }"), status: 404 },
       ok: false,
-      status: 404,
     })
   })
 
@@ -218,9 +216,9 @@ describe("schedule operations", () => {
     const readOnly: OperationAccess = { mode: "cloudflare-access", sections: ["schedules:read"] }
 
     expect(await call("runs", { id: "sync" }, readOnly)).toMatchObject({ ok: true })
-    expect(await call("attempts", { id: "srun_missing" }, readOnly)).toMatchObject({ code: "SCHEDULE_RUN_NOT_FOUND", ok: false })
-    expect(await call("run", { name: "sync" }, readOnly)).toMatchObject({ ok: false, status: 403 })
-    expect(await call("runs", { id: "sync" }, { mode: "cloudflare-access", sections: ["kv"] })).toMatchObject({ ok: false, status: 403 })
+    expect(await call("attempts", { id: "srun_missing" }, readOnly)).toMatchObject({ failure: { code: "SCHEDULE_RUN_NOT_FOUND" }, ok: false })
+    expect(await call("run", { name: "sync" }, readOnly)).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
+    expect(await call("runs", { id: "sync" }, { mode: "cloudflare-access", sections: ["kv"] })).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
     expect(effect).not.toHaveBeenCalled()
     expect(await call("run", { name: "sync" }, { mode: "cloudflare-access", sections: ["schedules"] })).toMatchObject({ ok: true })
     expect(effect).toHaveBeenCalledTimes(1)
@@ -239,23 +237,23 @@ describe("schedule operations", () => {
     const format = scheduleListFormatter()
 
     const listed = await call("list", {})
-    expect(listed).toEqual({
+    expect(listed).toEqual(expect.objectContaining({
       ok: true,
-      value: {
+      output: {
         definitions: [{ cron: "0 9 * * 1-5", name: "digest", timeZone: "Europe/Copenhagen" }, { cron: "*/15 * * * *", name: "pr-upkeep" }],
         schedules: [],
       },
-    })
-    expect(listed.ok && format(listed.value)).toBe("SCHEDULE   CRON\ndigest     0 9 * * 1-5 (Europe/Copenhagen)\npr-upkeep  */15 * * * *\n")
-    expect(await call("list", { name: "pr-upkeep" })).toMatchObject({ ok: true, value: { definitions: [{ name: "pr-upkeep" }], schedules: [] } })
+    }))
+    expect(listed.ok && format(listed.output)).toBe("SCHEDULE   CRON\ndigest     0 9 * * 1-5 (Europe/Copenhagen)\npr-upkeep  */15 * * * *\n")
+    expect(await call("list", { name: "pr-upkeep" })).toMatchObject({ ok: true, output: { definitions: [{ name: "pr-upkeep" }], schedules: [] } })
     expect(unrelated).not.toHaveBeenCalled()
   })
 
   it("say that an app without Schedules has none", async () => {
     const format = scheduleListFormatter()
     const listed = await call("list", {})
-    expect(listed).toEqual({ ok: true, value: { definitions: [], schedules: [] } })
-    expect(listed.ok && format(listed.value)).toBe("No Schedules.\n")
+    expect(listed).toEqual(expect.objectContaining({ ok: true, output: { definitions: [], schedules: [] } }))
+    expect(listed.ok && format(listed.output)).toBe("No Schedules.\n")
   })
 
   it("only loads the requested Schedule when the host has no static timing for it", async () => {
@@ -264,10 +262,10 @@ describe("schedule operations", () => {
       registry: { digest: async () => defineSchedule({ cron: "0 9 * * *", run: () => {} }), report: unrelated },
       timings: {},
     })
-    expect(await call("list", { name: "digest" })).toEqual({
+    expect(await call("list", { name: "digest" })).toEqual(expect.objectContaining({
       ok: true,
-      value: { definitions: [{ cron: "0 9 * * *", name: "digest" }], schedules: [] },
-    })
+      output: { definitions: [{ cron: "0 9 * * *", name: "digest" }], schedules: [] },
+    }))
     expect(unrelated).not.toHaveBeenCalled()
   })
 
@@ -276,17 +274,17 @@ describe("schedule operations", () => {
     installInlineStartedSchedules({ reminder: async () => defineSchedule({ run: () => {} }) })
 
     const started = await call("start", { at: "2026-11-08T09:00:00Z", name: "reminder", payload: { text: "hi" } })
-    expect(started).toMatchObject({ ok: true, value: { schedule: { at: "2026-11-08T09:00:00.000Z", name: "reminder", payload: { text: "hi" } } } })
-    const id = (started as { value: { schedule: { id: string } } }).value.schedule.id
+    expect(started).toMatchObject({ ok: true, output: { schedule: { at: "2026-11-08T09:00:00.000Z", name: "reminder", payload: { text: "hi" } } } })
+    const id = (started as { output: { schedule: { id: string } } }).output.schedule.id
     const listed = await call("list", {})
     const format = scheduleListFormatter()
-    expect(listed.ok && format(listed.value)).toContain(`${id}  reminder  once at 2026-11-08T09:00:00.000Z`)
+    expect(listed.ok && format(listed.output)).toContain(`${id}  reminder  once at 2026-11-08T09:00:00.000Z`)
     expect(format({ schedules: [{ at: "2026-11-08T09:00:00.000Z", createdAt: "2026-11-07T00:00:00.000Z", id, name: "reminder" }] }))
       .toContain(`${id}  reminder  once at 2026-11-08T09:00:00.000Z`)
 
-    expect(await call("cancel", { id })).toMatchObject({ ok: true, value: { schedule: { id } } })
-    expect(await call("list", { name: "reminder" })).toEqual({ ok: true, value: { definitions: [], schedules: [] } })
-    expect(await call("cancel", { id })).toMatchObject({ code: "SCHEDULE_NOT_FOUND", ok: false, status: 404 })
-    expect(await call("start", { cron: "0 9 * * *", name: "daily" })).toMatchObject({ code: "SCHEDULE_NOT_STARTABLE", ok: false, status: 404 })
+    expect(await call("cancel", { id })).toMatchObject({ ok: true, output: { schedule: { id } } })
+    expect(await call("list", { name: "reminder" })).toEqual(expect.objectContaining({ ok: true, output: { definitions: [], schedules: [] } }))
+    expect(await call("cancel", { id })).toMatchObject({ failure: { code: "SCHEDULE_NOT_FOUND", status: 404 }, ok: false })
+    expect(await call("start", { cron: "0 9 * * *", name: "daily" })).toMatchObject({ failure: { code: "SCHEDULE_NOT_STARTABLE", status: 404 }, ok: false })
   })
 })

@@ -243,7 +243,7 @@ function callerMetadata(context: OperationRunContext): Record<string, unknown> {
     return typeof value === "string" && value ? [[key, value]] : []
   }))
   return {
-    source: context.caller,
+    source: context.app.surface ?? context.caller,
     ...(Object.keys(author).length ? { author } : {}),
     ...(context.app.actor?.id ? { agent: { actor: context.app.actor.id } } : {}),
   }

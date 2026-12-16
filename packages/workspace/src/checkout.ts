@@ -10,6 +10,8 @@ import { workspaceErrorDiagnostics } from "./error-diagnostics.ts"
 import { staleDerivedFiles } from "./lineage.ts"
 import { workspaceCommitRequestBytes } from "./results.ts"
 
+import type { Failure } from "@vite-hub/internal/operations"
+
 import type { WorkspaceStaleFile } from "./lineage.ts"
 import type { WorkspaceChangedFile, WorkspaceChanges, WorkspaceCommitResult, WorkspaceHistoryContent, WorkspaceHistoryDetails } from "./results.ts"
 
@@ -31,11 +33,10 @@ interface WorkspaceLock {
 }
 
 /** Calls one operation of the app, as `callOperationFromCli()` does. Tests pass a direct call. */
-export type WorkspaceCheckoutCall = (operation: string, input: unknown, remote: string | undefined) => Promise<{ ok: true, value: unknown } | { ok: false, code?: string, message: string, fix?: string, status?: number }>
+export type WorkspaceCheckoutCall = (operation: string, input: unknown, remote: string | undefined) => Promise<{ ok: true, output: unknown } | { ok: false, failure: Failure }>
 
-function remoteFailure(result: { code?: string, fix?: string, message: string }): Error {
-  if (!result.code) return workspaceErrorDiagnostics.WORKSPACE_CHECKOUT_FAILED({ message: result.message })
-  return new Diagnostic({ code: result.code, why: result.message, ...(result.fix ? { fix: result.fix } : {}) })
+function remoteFailure({ code, fix, why }: Failure): Error {
+  return new Diagnostic({ code, why, ...(fix ? { fix } : {}) })
 }
 
 /** The code, message, and fix that the checkout commands print for a failure. */
@@ -529,8 +530,8 @@ interface WorkspaceCheckoutContext {
 
 async function callOrThrow<T>(context: WorkspaceCheckoutContext, remote: string | undefined, operation: string, input: unknown): Promise<T> {
   const result = await context.call(operation, input, remote)
-  if (!result.ok) throw remoteFailure(result)
-  return result.value as T
+  if (!result.ok) throw remoteFailure(result.failure)
+  return result.output as T
 }
 
 function checkoutEntry(rootDir: string, lock: WorkspaceLock, workspace: string, options: { dir?: string, ref?: string, remote?: string }): WorkspaceCheckout {
@@ -658,8 +659,8 @@ async function takeTheirs(context: WorkspaceCheckoutContext, workspace: string, 
   for (const path of paths) {
     if (ignoredPath(path)) throw workspaceErrorDiagnostics.WORKSPACE_CHECKOUT_PATH({ path, problem: "excluded" })
     const shown = entry.head === null ? undefined : await context.call("workspace.show", { workspace, target: entry.head, path }, entry.remote)
-    const file = shown?.ok ? (shown.value as WorkspaceHistoryDetails).file : undefined
-    if (shown && !shown.ok && shown.status !== 404) throw remoteFailure(shown)
+    const file = shown?.ok ? (shown.output as WorkspaceHistoryDetails).file : undefined
+    if (shown && !shown.ok && shown.failure.status !== 404) throw remoteFailure(shown.failure)
     if (file) {
       const bytes = decode(file)
       await put(context.rootDir, folder, path, bytes)
@@ -723,10 +724,10 @@ async function pushEntry(context: WorkspaceCheckoutContext, workspace: string, e
     assertCommitSize(workspace, input, putFiles)
     const called = await context.call("workspace.commit", input, entry.remote)
     if (!called.ok) {
-      if (called.code === "WORKSPACE_CONFLICT" && attempt < 3) continue
-      throw remoteFailure(called)
+      if (called.failure.code === "WORKSPACE_CONFLICT" && attempt < 3) continue
+      throw remoteFailure(called.failure)
     }
-    const { revision, normalized } = called.value as WorkspaceCommitResult
+    const { revision, normalized } = called.output as WorkspaceCommitResult
     for (const path of [...local.added, ...local.modified]) {
       const submitted = files.get(path)!
       const committed = normalized && Object.hasOwn(normalized, path) ? decode(normalized[path]!) : submitted
@@ -757,7 +758,7 @@ function formatBytes(bytes: number): string {
 }
 
 function assertCommitSize(workspace: string, input: object, putFiles: Record<string, { content: string }>): void {
-  const bytes = Buffer.byteLength(JSON.stringify({ m: "workspace.commit", a: [input], t: "q", i: "0".repeat(21) }))
+  const bytes = Buffer.byteLength(JSON.stringify(input))
   if (bytes <= workspaceCommitRequestBytes) return
   const largest = Object.entries(putFiles)
     .map(([path, file]) => ({ path, bytes: Buffer.byteLength(file.content) }))
@@ -824,7 +825,7 @@ export function formatWorkspaceStatus(status: WorkspaceStatus): string {
 export async function localCheckoutStatus(rootDir: string): Promise<WorkspaceStatus[] | undefined> {
   const lock = await readWorkspaceLock(rootDir)
   if (!Object.keys(lock.workspaces).length) return undefined
-  return await workspaceStatus({ call: async () => ({ ok: false, message: "The local status does not call the app." }), rootDir }, {})
+  return await workspaceStatus({ call: async () => ({ failure: { code: "WORKSPACE_LOCAL_STATUS", why: "The local status does not call the app." }, ok: false }), rootDir }, {})
 }
 
 /** Marks conflicts without markers, such as binary files, as resolved: the local file is what the next push sends. */
