@@ -1,13 +1,24 @@
 import { sqliteTable, text } from "drizzle-orm/sqlite-core"
 import { describe, expectTypeOf, it } from "vitest"
 
+import { withSqliteBatch } from "../src/index.ts"
+
 import type { BatchItem } from "drizzle-orm/batch"
+import type { BetterSQLite3Database } from "drizzle-orm/better-sqlite3"
 import type { RuntimeDrizzleDatabase } from "../src/index.ts"
 
 const events = sqliteTable("events", { name: text("name").notNull() })
+declare const sqlite: BetterSQLite3Database
 declare const db: RuntimeDrizzleDatabase<{ events: typeof events }>
 
 describe("db.batch()", () => {
+  it("adds typed batches to better-sqlite3 and leaves async drivers to their own batch", async () => {
+    const local = withSqliteBatch(sqlite)
+    const [names] = await local.batch([local.select().from(events)])
+    expectTypeOf(names).toEqualTypeOf<Array<{ name: string }>>()
+    expectTypeOf(db).not.toMatchTypeOf<Parameters<typeof withSqliteBatch>[0]>()
+  })
+
   it("takes a list of queries that the app builds", async () => {
     const writes: BatchItem<"sqlite">[] = [db.delete(events)]
     writes.push(db.insert(events).values({ name: "signup" }))

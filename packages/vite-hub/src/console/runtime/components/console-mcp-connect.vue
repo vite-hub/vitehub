@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/vue/button";
 import { computed, ref, watch } from "vue";
 
 import { consoleMcpEndpoint, requestConsoleMcp } from "../client/mcp-client";
+import { rememberConsoleMcpReturn } from "../client/project-session";
 import ConsoleCheckbox from "./console-checkbox.vue";
 import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
@@ -15,6 +16,7 @@ import ConsoleDialog from "./console-dialog.vue";
 
 const props = defineProps<{
   preset?: { another?: boolean, server: string };
+  returnToProject?: boolean;
   servers: readonly ConsoleMcpCandidate[];
 }>();
 
@@ -65,6 +67,7 @@ async function submit(): Promise<void> {
       ...(usesSession.value ? {} : method.value === "token" ? { token: token.value.trim() } : another.value ? { prompt: "login" } : {}),
     });
     if (result.authorizationUrl) {
+      if (props.returnToProject && props.servers.some(candidate => candidate.url === result.connection.url)) rememberConsoleMcpReturn(result.authorizationUrl);
       window.location.assign(result.authorizationUrl);
       return;
     }

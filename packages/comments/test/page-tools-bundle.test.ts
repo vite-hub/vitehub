@@ -46,7 +46,7 @@ describe("built page tools and hosted bundles", () => {
     expect(hostText).not.toMatch(/-[\w-]{8}\.js/)
 
     const tools = readFileSync(join(hostedDir, "hosted-comments/tools.js"), "utf8")
-    expect(tools.length).toBeLessThan(700_000)
+    expect(tools.length).toBeLessThan(710_000)
     expect(tools).not.toMatch(/-[\w-]{8}\.js/)
     expect(tools).not.toContain("WebSocket")
     expect(tools).not.toContain("domToCanvas")

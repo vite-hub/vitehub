@@ -108,6 +108,17 @@ Events reserves the `vitehub-events`, `vitehub-event-keys`, `vitehub-event-sourc
 The batch executes atomically. Postgres and PGlite run it in one transaction. Use conditional statements in a batch when a
 change must compare and update shared state without an interactive transaction.
 
+For a plain Drizzle database from `drizzle-orm/node-sqlite` or `drizzle-orm/better-sqlite3`, use `withSqliteBatch` from `@vite-hub/database`.
+It adds `batch()` to the same database. Pass query builders such as `db.insert(notes).values(note)` and `db.select().from(notes)`.
+On these drivers, `db.run()`, `db.all()`, and `db.get()` execute immediately. The batch opens its own transaction, so it rejects inside an open transaction. The databases from `useDatabase()` already have `batch()`.
+
+```ts
+import { withSqliteBatch } from "@vite-hub/database"
+import { drizzle } from "drizzle-orm/node-sqlite"
+
+const db = withSqliteBatch(drizzle(":memory:"))
+```
+
 `useDatabase(name).capabilities` tells what the active driver supports: `batch`, `replicas`, and `transaction`. Each `false` flag has a reason. D1 and D1 HTTP have no interactive transaction, so `db.transaction()` there rejects with `DATABASE_OPERATION_UNSUPPORTED`, with `driver`, `operation`, and `reason`, and does not run the callback. Use `db.batch()` on D1. The local SQLite stand-in for D1 (`localLimits: "d1"`) rejects it too. `@vite-hub/database/capabilities` exports the capabilities of each driver, which `vitehub inspect capabilities database` prints.
 
 ```ts
