@@ -42,7 +42,7 @@ export const teamsUpdate = defineConsoleOperation<{ team: ConsoleTeam }>()({
   name: "teams.update",
   kind: "write",
   description: "Rename a team, change its slug, or set its logo. Only owners and admins of the team may. Pass logoUrl as null to remove the logo. Pass at least one of name, slug, and logoUrl.",
-  input: v.object({ team: teamInput, name: v.optional(teamName), slug: v.optional(teamSlug), logoUrl: v.optional(v.nullable(teamLogoUrl)) }),
+  input: v.object({ team: teamInput, name: v.optional(teamName), slug: v.optional(teamSlug), logoUrl: v.optional(v.pipe(v.nullable(teamLogoUrl), v.description("An HTTPS image URL for the logo of the team. null removes the logo."))) }),
   mcp: { tool: "update_team", title: "Update a team" },
   idempotent: true,
   oauthScope: "teams:write",
