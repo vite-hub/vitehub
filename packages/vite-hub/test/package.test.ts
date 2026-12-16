@@ -343,6 +343,7 @@ describe("framework package contract", () => {
       "./console/server",
       "./console/ui",
       "./console/vue",
+      "./content/preview",
       "./doctor",
       "./logs",
       "./logs/client",
