@@ -948,7 +948,7 @@ export function defineContentPreviewPlugin(content: ContentPreviewHost | Content
         }
         return (async () => {
           const trusted = options.trustedFrameOrigins ?? (() => [configuredConsoleOrigin()])
-          const { blocked, origin: ancestor } = frameSource({ origin: readHeader(request.headers, "origin"), site: readHeader(request.headers, "sec-fetch-site") }, url.origin, trusted instanceof Function ? trusted() : trusted)
+          const { blocked, origin: ancestor } = frameSource({ origin: readHeader(request.headers, "origin"), site: readHeader(request.headers, "sec-fetch-site") }, url.origin, trusted instanceof Function ? trusted : () => trusted)
           if (blocked) discardRequestBody(request)
           const body = blocked ? undefined : await readRequestBody(request)
           const page = framePageUrl(url)

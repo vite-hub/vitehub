@@ -4,9 +4,9 @@
  * to, so the app can trust it: an exact match of `Origin` runs the form, whatever `Sec-Fetch-Site` says, and `origin`
  * is the one to allow to frame the answer. The frame token check stays for every origin.
  */
-export function frameSource(request: { origin?: string, site?: string }, pageOrigin: string, trusted: readonly string[]): { blocked: boolean, origin?: string } {
+export function frameSource(request: { origin?: string, site?: string }, pageOrigin: string, trusted: () => readonly string[]): { blocked: boolean, origin?: string } {
   const { origin, site } = request
-  if (origin !== undefined && origin !== pageOrigin && trusted.includes(origin)) return { blocked: false, origin }
+  if (origin !== undefined && origin !== pageOrigin && origin !== "null" && trusted().includes(origin)) return { blocked: false, origin }
   if (site !== undefined && site !== "same-origin") return { blocked: true }
   return { blocked: origin !== undefined && origin !== "null" && origin !== pageOrigin }
 }

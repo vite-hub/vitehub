@@ -775,6 +775,10 @@ describe("content preview", { timeout: 30_000 }, () => {
     expect((await post(linked, { "sec-fetch-site": "cross-site", origin: "https://console.test" })).status).toBe(403)
     expect((await post(linked, { "sec-fetch-site": "cross-site", origin: "https://console.vitehub.dev" })).status).toBe(403)
 
+    vi.stubEnv("VITEHUB_CONSOLE_URL", "not a url")
+    expect((await post(linked, { "sec-fetch-site": "same-origin", origin: "https://site.test" })).status).toBe(200)
+    expect((await post(linked, { "sec-fetch-site": "same-origin" })).status).toBe(200)
+
     const closed = plugin({ trustedFrameOrigins: [] })
     expect((await post(closed, { "sec-fetch-site": "same-site", origin: "https://console.example.com" })).status).toBe(403)
     const same = await post(closed, { "sec-fetch-site": "same-origin", origin: "https://site.test" })
