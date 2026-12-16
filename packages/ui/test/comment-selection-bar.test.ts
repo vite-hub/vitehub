@@ -2,8 +2,7 @@
 
 import { flushPromises, mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
-import { TooltipProvider, TooltipRoot, TooltipTrigger } from "reka-ui";
-import { defineAsyncComponent, defineComponent, h } from "vue";
+import { defineAsyncComponent, defineComponent, h, inject } from "vue";
 import { CommentSelectionBar as RegistrySelectionBar } from "../registry/comments/index.ts";
 import { CommentSelectionBar } from "../src/components/comments.ts";
 import { ViteHubTooltip as StandaloneTooltip } from "../src/standalone/parts.ts";
@@ -60,12 +59,15 @@ describe("CommentSelectionBar", () => {
     expect(bar.find("[data-action='comment']").attributes("title")).toBeUndefined();
   });
 
-  const RekaTooltip = defineComponent({
-    setup: (_props, { slots }) => () => h(TooltipRoot, null, () => h(TooltipTrigger, { asChild: true }, () => slots.default?.())),
+  const ProvidedTooltip = defineComponent({
+    setup(_props, { slots }) {
+      if (!inject("tooltip", false)) throw new Error("Missing tooltip provider");
+      return () => h("span", { "data-tooltip": "" }, slots.default?.());
+    },
   });
 
   it.each([false, true])("shows titled actions when a registered tooltip has no provider (async: %s)", async (lazy) => {
-    const tooltip = lazy ? defineAsyncComponent(() => Promise.resolve(RekaTooltip)) : RekaTooltip;
+    const tooltip = lazy ? defineAsyncComponent(() => Promise.resolve(ProvidedTooltip)) : ProvidedTooltip;
     const bar = mount(CommentSelectionBar, { global: { stubs: { ViteHubTooltip: tooltip } }, props: { suggest: true } });
     await flushPromises();
     expect(bar.findAll("[data-slot='comment-selection-bar-action']").map((action) => [action.text(), action.attributes("title")])).toEqual([
@@ -87,10 +89,10 @@ describe("CommentSelectionBar", () => {
   });
 
   it("uses the registered tooltip inside its provider", async () => {
-    const bar = mount(() => h(TooltipProvider, null, () => h(CommentSelectionBar)), { global: { stubs: { ViteHubTooltip: RekaTooltip } } });
+    const bar = mount(CommentSelectionBar, { global: { provide: { tooltip: true }, stubs: { ViteHubTooltip: ProvidedTooltip } } });
     await bar.vm.$nextTick();
     const action = bar.find("[data-action='comment']");
     expect(action.attributes("title")).toBeUndefined();
-    expect(action.attributes("data-state")).toBe("closed");
+    expect(bar.find("[data-tooltip] [data-action=comment]").exists()).toBe(true);
   });
 });

@@ -12,6 +12,10 @@ import { WorkspaceTask } from "../src/workspace/workspace-task.ts";
 import * as workspace from "../src/workspace.ts";
 
 const pages: Record<string, string> = {
+  Button: "installation",
+  Icon: "installation",
+  TabList: "installation",
+  Tooltip: "installation",
   Chat: "chat",
   ChatMessage: "chat-message",
   PromptInput: "prompt-input",

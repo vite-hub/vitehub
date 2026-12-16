@@ -3,7 +3,7 @@ import { Input, InputGroup } from "@ui-sdk/vue/input";
 import { Menu, MenuCheckboxItem, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuItemIcon, MenuItemIndicator, MenuSeparator, MenuTrigger } from "@ui-sdk/vue/menu";
 import { Tabs, TabsList, TabsTab } from "@ui-sdk/vue/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/vue/tooltip";
-import { cloneVNode, computed, defineComponent, h, isVNode, nextTick, onMounted, ref, type PropType, type VNode } from "vue";
+import { cloneVNode, computed, defineComponent, h, isVNode, nextTick, onMounted, ref, type PropType, type VNode, watch } from "vue";
 
 import { useViteHubUIIcons } from "../config.ts";
 import { text, ViteHubButton, ViteHubIcon } from "./stand-ins.ts";
@@ -101,29 +101,42 @@ export const ViteHubModal = defineComponent({
 
 interface TabsItem { badge?: string | number | boolean, disabled?: boolean, icon?: string, label?: string, value: string | number }
 
-/** The tab list, like Nuxt UI's tabs with `content: false`: a tab list from `items`, with `v-model`. */
+export interface TabListProps {
+  defaultValue?: string | number;
+  items?: TabsItem[];
+  modelValue?: string | number;
+}
+export interface TabListEmits { "update:modelValue": [value: string | number] }
+export interface TabListSlots {
+  default?: (props: { item: TabsItem }) => unknown;
+  leading?: (props: { item: TabsItem }) => unknown;
+}
+
+/** A tab list for an external panel. The model keeps its original value type. */
 export const ViteHubTabs = defineComponent({
   name: "ViteHubTabs",
   inheritAttrs: false,
   props: {
-    content: { default: true, type: Boolean },
+    defaultValue: { type: [String, Number] },
     items: { default: () => [], type: Array as PropType<TabsItem[]> },
     modelValue: { type: [String, Number] },
   },
   emits: { "update:modelValue": (_value: string | number) => true },
-  setup(props, { attrs, emit }) {
+  setup(props, { attrs, emit, slots }) {
     return () => {
       const { "aria-label": label, ...root } = attrs;
       return h(Tabs, {
         ...root,
+        "data-slot": "tab-list",
+        defaultValue: props.defaultValue === undefined ? undefined : String(props.defaultValue),
         value: props.modelValue === undefined ? undefined : String(props.modelValue),
         "onUpdate:value": (value: string | null) => {
           const item = props.items.find(entry => String(entry.value) === value);
           if (item) emit("update:modelValue", item.value);
         },
       }, () => h(TabsList, { "aria-label": text(label) }, () => props.items.map(item => h(TabsTab, { disabled: item.disabled, key: item.value, value: String(item.value) }, () => [
-        item.icon ? h(ViteHubIcon, { name: item.icon }) : null,
-        item.label,
+        slots.leading ? slots.leading({ item }) : item.icon ? h(ViteHubIcon, { name: item.icon }) : null,
+        slots.default ? slots.default({ item }) : item.label,
         item.badge === undefined || item.badge === false ? null : h("span", { "data-slot": "tabs-tab-badge" }, item.badge === true ? "" : String(item.badge)),
       ]))));
     };
@@ -180,19 +193,40 @@ export const ViteHubDropdownMenu = defineComponent({
   },
 });
 
+export interface TooltipProps {
+  content?: { side?: "top" | "right" | "bottom" | "left", sideOffset?: number };
+  delay?: number;
+  disabled?: boolean;
+  text?: string;
+}
+export interface TooltipSlots { default?: () => unknown, content?: () => unknown }
+
 export const ViteHubTooltip = defineComponent({
   name: "ViteHubTooltip",
   inheritAttrs: false,
   props: {
-    content: { default: () => ({}), type: Object as PropType<{ side?: "top" | "right" | "bottom" | "left", sideOffset?: number }> },
+    content: { default: () => ({}), type: Object as PropType<NonNullable<TooltipProps["content"]>> },
+    delay: { type: Number },
+    disabled: { type: Boolean },
     text: { type: String },
   },
   setup(props, { slots }) {
-    return () => h(Tooltip, null, () => [
-      h(TooltipTrigger, null, { render: ({ props: trigger }: { props: Record<string, unknown> }) => asTrigger(slots.default?.(), trigger) }),
-      slots.content || props.text
-        ? h(TooltipContent, { "data-slot": "tooltip-content", side: props.content.side ?? "top", sideOffset: props.content.sideOffset ?? 6 }, () => slots.content ? slots.content() : props.text)
-        : null,
+    const open = ref(false);
+    watch(() => props.disabled, (disabled) => {
+      if (disabled) open.value = false;
+    });
+    return () => h("span", { "data-slot": "tooltip", style: { display: "contents" } }, [
+      h(Tooltip, {
+        delay: props.delay,
+        disabled: props.disabled,
+        open: open.value,
+        "onUpdate:open": (value: boolean) => { open.value = value && !props.disabled; },
+      }, () => [
+        h(TooltipTrigger, null, { render: ({ props: trigger }: { props: Record<string, unknown> }) => asTrigger(slots.default?.(), trigger) }),
+        slots.content || props.text
+          ? h(TooltipContent, { "data-slot": "tooltip-content", side: props.content.side ?? "top", sideOffset: props.content.sideOffset ?? 6 }, () => slots.content ? slots.content() : props.text)
+          : null,
+      ]),
     ]);
   },
 });

@@ -5,13 +5,13 @@ import UButton from "@nuxt/ui/components/Button.vue";
 import { computed, createApp, h, ref } from "vue";
 import type { Component } from "vue";
 
-import { DropField } from "../../../src/components/drop-field.ts";
-import { HoldToDelete } from "../../../src/components/hold-to-delete.ts";
-import { MotionList } from "../../../src/components/motion-list.ts";
-import type { MotionRenderProps } from "../../../src/components/motion.ts";
-import { Progress } from "../../../src/components/progress.ts";
-import { createViteHubUI } from "../../../src/config.ts";
-import { forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../src/motion.ts";
+import { DropField } from "../../../../../packages/ui/src/components/drop-field.ts";
+import { HoldToDelete } from "../../../../../packages/ui/src/components/hold-to-delete.ts";
+import { MotionList } from "../../../../../packages/ui/src/components/motion-list.ts";
+import type { MotionRenderProps } from "../../../../../packages/ui/src/components/motion.ts";
+import { Progress } from "../../../../../packages/ui/src/components/progress.ts";
+import { createViteHubUI } from "../../../../../packages/ui/src/config.ts";
+import { forceReducedMotion, getMotionSlowFactor, prefersReducedMotion, setMotionSlowFactor } from "../../../../../packages/ui/src/motion.ts";
 import "./lists.css";
 
 const ul = ({ props, children }: MotionRenderProps) => h("ul", props, [children]);
@@ -110,7 +110,7 @@ function row(title: string, test: string, children: unknown[]) {
 async function start(): Promise<void> {
   const mode = query.get("uploads");
   let ConsoleUploads: Component | undefined;
-  if (mode === "new") ConsoleUploads = (await import("../../../../vite-hub/src/console/runtime/components/console-media-uploads.vue")).default;
+  if (mode === "new") ConsoleUploads = (await import("../../../../../packages/vite-hub/src/console/runtime/components/console-media-uploads.vue")).default;
   if (mode === "today") ConsoleUploads = (await import(/* @vite-ignore */ "/@uploads-today")).default;
 
   const app = createApp({

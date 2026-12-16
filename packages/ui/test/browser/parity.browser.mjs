@@ -119,9 +119,9 @@ for (const [engine, components] of Object.entries(engines)) {
 for (const engine of Object.keys(engines).filter(name => name !== reference)) {
   for (const component of Object.keys(scripts)) {
     test(`${component} on ${engine} behaves like ${reference}`, () => {
-      const expected = snapshots.get(`${component}.${reference}`)
+      const expected = JSON.parse(readFileSync(new URL(`./parity/snapshots/${component}.${reference}.json`, import.meta.url), "utf8"))
       const actual = snapshots.get(`${component}.${engine}`)
-      assert.ok(expected && actual, `${component} did not run on both engines`)
+      assert.ok(actual, `${component} did not run on ${engine}`)
       const accepted = allowed.filter(entry => entry.component === component && entry.engine === engine)
       const same = (entry, difference) => entry.step === difference.step && entry.field === difference.field
       const differences = expected.steps.flatMap((step, position) => fields

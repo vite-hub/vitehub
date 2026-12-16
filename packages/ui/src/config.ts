@@ -1,6 +1,7 @@
 import type { App, Component, ComputedRef, Directive, InjectionKey, MaybeRefOrGetter, Plugin } from "vue";
 import { computed, inject, toValue } from "vue";
 import { vRing } from "./components/motion.ts";
+import { buttonLinkKey } from "../registry/button/types.ts";
 import { iconComponentKey } from "./internal/icon-component.ts";
 import { setMotionPressMode, type MotionPressMode } from "./motion/effects/press.ts";
 import { installMotion } from "./motion/install.ts";
@@ -78,6 +79,8 @@ export interface ViteHubUIOptions {
    * Lucide icons that the parts use and nothing for other names. Pass your own to draw the icons of `icons`.
    */
   iconComponent?: Component;
+  /** Router link for buttons with a destination. Defaults to a native anchor. */
+  linkComponent?: Component;
   /** Icons by name, such as `{ close: "i-lucide-circle-x" }`. A ref or a getter keeps them reactive. */
   icons?: MaybeRefOrGetter<ViteHubUIIconOptions | undefined>;
   /**
@@ -137,6 +140,7 @@ function createUIPlugin(
 ): Plugin {
   return {
     install(app: App) {
+      if (options.linkComponent) app.provide(buttonLinkKey, options.linkComponent);
       if (options.iconComponent) app.provide(iconComponentKey, options.iconComponent);
       if (options.icons) app.provide(iconsKey, options.icons);
       const motionEnabled = options.motion !== false;

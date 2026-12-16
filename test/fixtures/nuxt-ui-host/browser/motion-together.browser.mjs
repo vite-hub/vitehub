@@ -7,8 +7,8 @@ import vue from "@vitejs/plugin-vue"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
 
-import { vitehubTheme } from "../../../docs/src/vitehub-theme.ts"
-import { registrySourceStyles } from "../../registry/source-styles.ts"
+import { vitehubTheme } from "../theme.ts"
+import { registrySourceStyles } from "../../../../packages/ui/registry/source-styles.ts"
 
 const root = fileURLToPath(new URL("./motion/", import.meta.url))
 const nuxtUIRequire = createRequire(fileURLToPath(import.meta.resolve("@nuxt/ui/vite")))
