@@ -1,5 +1,6 @@
 import { parseContentField } from "@vite-hub/content/client"
 import { hostedConsoleUrl } from "@vite-hub/runtime"
+import { hostedConsoleEditorUrl } from "@vite-hub/runtime/internal/console"
 
 const appBase = /^(?:\/(?!\.\.?(?:\/|$))[^/?#\\]+)*$/
 
@@ -46,6 +47,21 @@ export function contentDocumentPath(collection: string, id?: string): string {
 export function consolePageLink(origin: string, base: string, fields: readonly string[] = [], consoleOrigin?: string): string | undefined {
   try {
     return hostedConsoleUrl(`${origin}${base}`, consoleDocumentPath(fields), consoleOrigin)
+  }
+  catch {
+    return undefined
+  }
+}
+
+/**
+ * The Console URL of the editor embed for the document that a page shows, for a frame in a pill window. `undefined` when the
+ * page shows no document, or when `consolePageLink()` has no link for the page origin.
+ */
+export function consoleEditorEmbedLink(origin: string, base: string, fields: readonly string[], consoleOrigin?: string): string | undefined {
+  const path = consoleDocumentPath(fields)
+  if (path === "/") return undefined
+  try {
+    return hostedConsoleEditorUrl(`${origin}${base}`, path, consoleOrigin)
   }
   catch {
     return undefined

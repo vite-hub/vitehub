@@ -34,6 +34,11 @@ export function provideRelativeNow(now: Readonly<Ref<number>>, app?: App): void 
   else provide(relativeNowKey, now);
 }
 
+/** The shared clock from `provideRelativeNow` or the Nuxt plugin, if installed. */
+export function injectRelativeNow() {
+  return inject(relativeNowKey, undefined);
+}
+
 const NOW_WINDOW = 60_000;
 
 /**
@@ -42,7 +47,7 @@ const NOW_WINDOW = 60_000;
  * browser agree. Without a provided clock, it shows the date alone until the browser clock is known.
  */
 export function useRelativeTime(options: () => RelativeTimeOptions): RelativeTimeState {
-  const provided = inject(relativeNowKey, undefined);
+  const provided = injectRelativeNow();
   const fallback = shallowRef<Readonly<Ref<number>>>();
   const mounted = ref(false);
   onMounted(() => {

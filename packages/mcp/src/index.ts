@@ -195,20 +195,37 @@ export interface McpFeedbackToolOptions extends Pick<McpToolDefinition, "title" 
 
 type McpFeedbackInput = StandardSchemaV1<McpFeedbackReport> & StandardJSONSchemaV1<McpFeedbackReport>
 
+function createFeedbackInput(): McpFeedbackInput {
+  const text = (max: number) => v.pipe(v.string(), v.maxLength(max), v.regex(/\S/, "Enter non-blank text."))
+  const standard = toStandardJsonSchema(v.strictObject({
+    feedback_type: v.picklist(feedbackTypes),
+    summary: text(2048),
+    details: v.optional(text(2048)),
+    tool_name: v.optional(text(256)),
+    task_completed: v.optional(v.boolean()),
+  }))["~standard"]
+  const { input, output } = standard.jsonSchema
+  const schema = input({ target: "draft-2020-12" })
+  return {
+    "~standard": {
+      ...standard,
+      jsonSchema: {
+        input: options => options.target === "draft-2020-12" && !options.libraryOptions ? schema : input(options),
+        output,
+      },
+    },
+  }
+}
+
+const feedbackInput = /*#__PURE__*/ createFeedbackInput()
+
 /** Define a feedback tool in server/mcp/tools/report_limitation.ts. The app chooses where to send reports. */
 export function defineMcpFeedbackTool({ handler, description, annotations, ...options }: McpFeedbackToolOptions): McpToolDefinition<McpFeedbackInput, undefined> {
-  const text = (max: number) => v.pipe(v.string(), v.maxLength(max), v.regex(/\S/, "Enter non-blank text."))
   return defineMcpTool({
     ...options,
     description: description ?? `Send feedback to the developers. Use missing_capability for a missing tool, filter, or data. Use issue for a slow or failing tool or a misleading result. Describe what you needed and what happened. ${feedbackGuidance}`,
     annotations: { readOnlyHint: false, destructiveHint: false, ...annotations },
-    input: toStandardJsonSchema(v.strictObject({
-      feedback_type: v.picklist(feedbackTypes),
-      summary: text(2048),
-      details: v.optional(text(2048)),
-      tool_name: v.optional(text(256)),
-      task_completed: v.optional(v.boolean()),
-    })),
+    input: feedbackInput,
     async handler(report, context) {
       return await handler(report, context) ?? "Feedback received."
     },

@@ -94,7 +94,13 @@ Remove the `VITEHUB_CONSOLE_KEY_*` variable for that link from the host. If no C
 
 ## Teams and members
 
-Sign in with GitHub or a passkey. Each account has a personal team. You can create more teams and invite people under **Members**, so the team's apps open wherever a member signs in. **Settings** holds your name, GitHub sign-in, and passkeys. Invitations are links that you send yourself, because the Console sends no email.
+If someone invited you, open the invitation link, sign in and accept. The Console opens the team's **Apps** page. You do not need a personal team.
+
+Otherwise, sign in with GitHub or a passkey. If you have no team, choose **Just me** to create a team named Personal or **Create a team** to give it a name and an optional logo. You can create more teams and invite people under **Members**.
+
+If you manage an empty team, choose **Copy prompt** and paste it into your coding agent. Sign in and confirm your team before you link the first app. You can also choose **Link an app manually** or **Skip to dashboard**. On later visits, use **Copy setup prompt** on the **Apps** page.
+
+**Settings** holds your name, GitHub sign-in, and passkeys. Invitations are links that you send yourself, because the Console sends no email.
 
 ## Self-host the Console
 

@@ -169,10 +169,10 @@ export async function switchToConsoleProjectTeam(project: string, app: string | 
 }
 
 /** Make a team, with the person as its owner, and open it. */
-export async function createConsoleTeam(name: string): Promise<void> {
+export async function createConsoleTeam(name: string, logoUrl?: string): Promise<void> {
   const trimmed = name.replace(/\s+/g, " ").trim()
   if (!trimmed) throw consoleDiagnostic("CONSOLE_REQUEST_INVALID", "Enter a team name.")
-  const { team } = await consoleOperation("teams.create", { name: trimmed })
+  const { team } = await consoleOperation("teams.create", { name: trimmed, ...(logoUrl && { logoUrl }) })
   await switchConsoleTeam(team.id)
 }
 
@@ -371,6 +371,11 @@ export interface ConsoleMcpConnection {
   name: string | null
   connectedAt: number | null
   lastUsedAt: number | null
+}
+
+export function consoleAgentPrompt(mcpUrl: string, firstApp = false): string {
+  const prompt = `Add the vitehub HTTP MCP server at ${mcpUrl}. Let me sign in with OAuth, then run whoami.`
+  return firstApp ? `${prompt} Confirm my team with me before helping me link my first app.` : prompt
 }
 
 export async function listConsoleMcpConnections(): Promise<ConsoleMcpConnection[]> {

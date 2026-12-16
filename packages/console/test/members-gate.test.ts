@@ -70,8 +70,8 @@ async function createConsoleAuth() {
           await bindGitHubInvitations(account, context)
         } },
       },
-      session: { create: { async before(session: { userId: string }, context: GenericEndpointContext | null) {
-        return { data: { ...session, activeOrganizationId: await sessionTeam(session.userId, context, db) ?? null } }
+      session: { create: { async before(session: { userId: string }) {
+        return { data: { ...session, activeOrganizationId: await sessionTeam(session.userId, db) ?? null } }
       } } },
     },
     plugins: [consoleOrganization({ database: () => db }), passkey({ rpName: "ViteHub Console", registration: passkeySignUp })],
@@ -249,16 +249,19 @@ describe("Console invitations at sign-in", () => {
     expect((await accept(auth(), signIn.cookie, id)).status).toBe(200)
   })
 
-  it("opens the invited team on the next sign-in when Personal is empty", async () => {
+  it("joins only the invited team and opens it on subsequent sign-ins", async () => {
     stubGitHub({ id: 204, email: "octo@example.com", membership: 200 })
     const { auth } = await createConsoleAuth()
     const { id, teamId } = await waitingInvitation(auth(), 204)
     const first = await githubSignIn(auth())
+    const { adapter } = await auth().$context
+    expect(await adapter.findMany({ model: "member" })).toHaveLength(0)
     expect((await accept(auth(), first.cookie, id)).status).toBe(200)
 
     const { cookie } = await githubSignIn(auth())
     const response = await auth().handler(new Request(`${origin}/api/auth/get-session`, { headers: { cookie } }))
     expect(await response.json()).toMatchObject({ session: { activeOrganizationId: teamId } })
+    expect(await adapter.findMany({ model: "organization" })).toEqual([expect.objectContaining({ id: teamId })])
   })
 
   it("does not give it to a GitHub account with another id, even with the same login", async () => {
@@ -314,7 +317,7 @@ describe("Console invitations at sign-in", () => {
     const { teamId, stored } = await waitingInvitation(auth(), email ?? "octo@example.com", { expiresAt, status })
     vi.stubEnv("VITEHUB_CONSOLE_DEFAULT_TEAM", team ?? teamId)
     vi.stubEnv("VITEHUB_CONSOLE_AUTO_ACCEPT_INVITES", "true")
-    expect((await signInAccount()).teams.map(team => team.name)).toEqual(["Personal"])
+    expect((await signInAccount()).teams.map(team => team.name)).toEqual([])
     expect((await stored())?.status).not.toBe("accepted")
   })
 
@@ -348,17 +351,20 @@ describe("Console invitations at sign-in", () => {
     vi.stubEnv("VITEHUB_CONSOLE_DEFAULT_TEAM", teamId)
     const first = await signInAccount()
     expect(first.defaultTeamInvitation).toEqual({ id, teamName: "Acme" })
-    expect(first.teams.map(team => team.name)).toEqual(["Personal"])
+    expect(first.teams).toEqual([])
+    expect(first.teamId).toBeUndefined()
     const { adapter } = await auth().$context
     for (const slug of ["studio", "shop"]) {
       const other = await adapter.create<Record<string, unknown>, { id: string }>({ model: "organization", data: { createdAt: new Date(), name: slug, slug } })
       await adapter.create({ model: "member", data: { createdAt: new Date(), userId: first.user.id, organizationId: other.id, role: "member" } })
     }
+    const before = await signInAccount()
+    expect(before.teamId).toBeDefined()
     expect(await acceptConsoleInvitation(db, id, first.user.id)).toMatchObject({ team: { id: teamId } })
     expect(await signInAccount()).toMatchObject({ teamId, roles: ["member"] })
 
     vi.stubEnv("VITEHUB_CONSOLE_DEFAULT_TEAM", "")
-    expect((await signInAccount()).teamId).toBe(first.teamId)
+    expect((await signInAccount()).teamId).toBe(before.teamId)
   })
 
   it("binds when a passkey account links GitHub", async () => {
