@@ -551,22 +551,21 @@ describe("loadViteHubPageTools", () => {
 
   it("follows the page's ask after it loads, back to the person's own choices", async () => {
     page("/?vitehub")
-    localStorage.setItem("vitehub-tools-dock", JSON.stringify({ edge: "bottom", at: 30 }))
     session({ tools: [comments, consoleTool] })
     await loadViteHubPageTools({ load: modules().load })
     const { element } = pill()
-    expect([element.hasAttribute("collapsed"), element.getAttribute("edge"), element.style.getPropertyValue("--at")]).toEqual([false, "bottom", "30"])
+    expect([element.hasAttribute("collapsed"), element.getAttribute("edge"), element.style.getPropertyValue("--at")]).toEqual([false, "bottom", "50"])
 
     document.documentElement.setAttribute("data-vitehub-pill", "mark")
     await vi.waitFor(() => expect(element.hasAttribute("collapsed")).toBe(true))
-    expect(element.style.getPropertyValue("--at")).toBe("0")
+    expect(element.style.getPropertyValue("--at")).toBe("100")
     element.shadowRoot!.querySelector<HTMLButtonElement>("button.mark")!.click()
     document.documentElement.setAttribute("data-vitehub-pill", "mark")
     await new Promise(resolve => setTimeout(resolve))
     expect(element.hasAttribute("collapsed")).toBe(false)
 
     document.documentElement.setAttribute("data-vitehub-pill", "")
-    await vi.waitFor(() => expect(element.style.getPropertyValue("--at")).toBe("30"))
+    await vi.waitFor(() => expect(element.style.getPropertyValue("--at")).toBe("50"))
     expect(element.hasAttribute("collapsed")).toBe(false)
     document.documentElement.setAttribute("data-vitehub-pill", "mark")
     await vi.waitFor(() => expect(element.hasAttribute("collapsed")).toBe(true))
@@ -575,7 +574,8 @@ describe("loadViteHubPageTools", () => {
   it.each([
     [{ edge: "top", at: 30 }, "30"],
     [{ edge: "left", at: 80 }, "80"],
-  ] as const)("folds in place on an edge other than the bottom while the page asks (dock %j)", async (dock, at) => {
+    [{ edge: "bottom", at: 30 }, "30"],
+  ] as const)("folds where the person put it while the page asks (dock %j)", async (dock, at) => {
     page("/?vitehub")
     localStorage.setItem("vitehub-tools-dock", JSON.stringify(dock))
     document.documentElement.setAttribute("data-vitehub-pill", "mark")
@@ -599,19 +599,20 @@ describe("loadViteHubPageTools", () => {
   })
 
   it.each([
-    [{ edge: "bottom", at: 40 }, "bottom", "0"],
-    [{ edge: "right", at: 20 }, "right", "20"],
-  ] as const)("moves the off mark aside while the page asks (dock %j)", async (dock, edge, at) => {
+    [undefined, "bottom", "100", "50"],
+    [{ edge: "bottom", at: 40 }, "bottom", "40", "40"],
+    [{ edge: "right", at: 20 }, "right", "20", "20"],
+  ] as const)("moves only an off mark that the person never moved aside while the page asks (dock %j)", async (dock, edge, at, without) => {
     page("/")
     localStorage.setItem("vitehub-tools-off", "1")
-    localStorage.setItem("vitehub-tools-dock", JSON.stringify(dock))
+    if (dock) localStorage.setItem("vitehub-tools-dock", JSON.stringify(dock))
     document.documentElement.setAttribute("data-vitehub-pill", "mark")
     session({ tools: [consoleTool] })
     await loadViteHubPageTools({ load: modules().load })
     const { element } = offMark()
     expect([element.getAttribute("edge"), element.style.getPropertyValue("--at")]).toEqual([edge, at])
     document.documentElement.removeAttribute("data-vitehub-pill")
-    await vi.waitFor(() => expect(element.style.getPropertyValue("--at")).toBe(String(dock.at)))
+    await vi.waitFor(() => expect(element.style.getPropertyValue("--at")).toBe(without))
   })
 
   it("docks where the browser remembers, before it draws, and docks windows on the same edge", async () => {

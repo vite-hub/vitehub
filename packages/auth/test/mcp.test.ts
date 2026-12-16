@@ -408,6 +408,19 @@ describe("AUTH_MCP_TOKEN_INVALID reasons", () => {
 })
 
 describe("serveMcpOAuthDiscovery", () => {
+  it("skips URL parsing and headers outside the root discovery path", async ({ onTestFinished }) => {
+    const request = new Request(`${app}/api?next=/.well-known/oauth-protected-resource`)
+    const headers = vi.spyOn(request, "headers", "get")
+    const parse = vi.spyOn(globalThis, "URL")
+    onTestFinished(() => {
+      vi.restoreAllMocks()
+    })
+
+    expect(await serveMcpOAuthDiscovery(request)).toBeUndefined()
+    expect(parse).not.toHaveBeenCalled()
+    expect(headers).not.toHaveBeenCalled()
+  })
+
   it("selects resources by origin when their paths match", async () => {
     const resources = [resource, "https://second.example.com/mcp"]
     const { auth } = await setup({ resource: resources })

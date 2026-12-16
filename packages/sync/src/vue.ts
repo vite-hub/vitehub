@@ -98,3 +98,10 @@ function useSync<TName extends SyncName, TWhere extends SyncSubsetOf<TName> = Sy
 export { useSync }
 export type { UseSyncOptions, UseSyncReturn }
 export type { SyncActionCalls, SyncFailure, SyncLocal, SyncOptions, SyncState, SyncStatus, SyncWrite } from "./client/types.ts"
+
+export { useAdjacentQueries } from "./adjacent.ts"
+export type { AdjacentOptions, AdjacentQuery } from "./adjacent.ts"
+export { useDelivery } from "./delivery.ts"
+export type { DeliveryEntry, DeliveryOptions, DeliveryResult, DraftRecord } from "./delivery.ts"
+export { useDraft } from "./draft.ts"
+export { createLocalCache } from "./cache.ts"

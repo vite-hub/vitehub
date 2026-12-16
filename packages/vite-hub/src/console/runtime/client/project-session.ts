@@ -6,11 +6,11 @@ import { ref, shallowRef, watch } from "vue"
 import type { Ref, ShallowRef } from "vue"
 
 import { consoleMcpCallbackPath } from "../mcp-client"
-import { setConsoleProject } from "./project"
+import { consoleProject, setConsoleProject } from "./project"
 import { consoleProjectNeedsKey, consoleProjectProblem, probeConsoleProject } from "./project-link"
 import { consoleProjectHost, consoleProjectTarget, consoleProjectsStorageKey, createConsoleProjectStore, memoryProjectStorage } from "./projects"
 import { ConsoleRequestError, consoleResponseError } from "./request"
-import { consoleSectionsPath, reloadConsoleNavigation, seedConsoleNavigation } from "./sections"
+import { consoleSectionsPath, reloadConsoleNavigation, seedConsoleNavigation, setConsoleMcpSection } from "./sections"
 import { consoleAccountKey, consoleDeviceVersion, consoleProjectKey, readStored } from "./stored"
 
 import type { ConsoleAccount, ConsoleAccountProject } from "./account"
@@ -188,10 +188,25 @@ function open(info: ConsoleProjectInfo): void {
     rememberConsoleProjectName(current.id, info.name)
     if (projects.mode === "account") rememberAccountProject(projects.account.value?.teamId, current.id)
   }
+  if (projects.mode === "account" && current?.id !== mcpChecked) {
+    mcpChecked = current?.id
+    setConsoleMcpSection(consoleSectionsPath, false)
+    void showMcpSection().catch(() => undefined)
+  }
   if (info.navigation) seedConsoleNavigation(consoleSectionsPath, info.navigation)
   else reloadConsoleNavigation(consoleSectionsPath)
   projects.gate.value = { kind: "ready" }
   resolveReady?.()
+}
+
+let mcpChecked: string | undefined
+
+async function showMcpSection(): Promise<void> {
+  const origin = consoleProject().app?.origin
+  if (!origin) return
+  const { requestConsoleMcp } = await import("./mcp-client")
+  const { servers } = await requestConsoleMcp("mcp-client.list", { origin })
+  if (servers.length && mcpChecked === useState().current.value?.id) setConsoleMcpSection(consoleSectionsPath, true)
 }
 
 function readProject(id: string): ConsoleStoredRead<ConsoleProjectProbe> {
@@ -655,9 +670,10 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
   const started = startConsoleProjects({ account, base: "", home: options.home, mode: "account", navigate: options.navigate, pageOrigin: options.pageOrigin, storage })
   if (options.boot === "shell") started.openingView = "shell"
   const welcome = options.pathname === options.home && search === signInSearch
-  if (welcome) address = options.home
   const invitation = welcome ? account?.defaultTeamInvitation?.id : consoleInvitationOf(options.pathname)
-  const page = accountPageOf(options)
+  const showApps = welcome && account && !invitation
+  if (welcome) address = showApps ? appsPath(options.home) : options.home
+  const page = showApps ? "home" : accountPageOf(options)
   consoleInviteRequested.value = Boolean(account && page === "team" && new URLSearchParams(search).get("invite") === "1")
   const returnTo = openPath ? consoleOpenReturnPath(options.home, search)
     : page === "settings" && (options.hash === "#connect-ai" || options.hash === "#vitehub-settings-api-keys") ? `/settings${options.hash}`
@@ -823,7 +839,40 @@ export const consoleMcpClientPath = "/mcp-client"
 
 export { consoleMcpCallbackPath }
 
-/** Finish the MCP sign-in of the callback page of an `account` Console, then open the new connection in the MCP client page. */
+const consoleMcpReturnKey = (state: string) => `vitehub-console:mcp-return:${state}`
+
+/**
+ * Keep the open project for the sign-in at `authorizationUrl`, so its callback returns to the MCP page of that project.
+ * Without tab storage, the callback returns to the account MCP client page.
+ */
+export function rememberConsoleMcpReturn(authorizationUrl: string): void {
+  const project = useState().current.value?.id
+  const state = new URL(authorizationUrl).searchParams.get("state")
+  if (!project || !state) return
+  try {
+    globalThis.sessionStorage.setItem(consoleMcpReturnKey(state), project)
+  }
+  catch {
+    return
+  }
+}
+
+function takeConsoleMcpReturn(state: string | null): string | undefined {
+  if (!state) return undefined
+  try {
+    const id = globalThis.sessionStorage.getItem(consoleMcpReturnKey(state))
+    globalThis.sessionStorage.removeItem(consoleMcpReturnKey(state))
+    return useState().account.value?.projects.find(project => project.id === id)?.id
+  }
+  catch {
+    return undefined
+  }
+}
+
+/**
+ * Finish the MCP sign-in of the callback page of an `account` Console, then open the new connection. A sign-in that began
+ * in the MCP page of a project returns to that project. Any other sign-in returns to the account MCP client page.
+ */
 export async function finishConsoleMcpSignIn(): Promise<void> {
   const projects = useState()
   const gate = projects.gate.value
@@ -833,7 +882,9 @@ export async function finishConsoleMcpSignIn(): Promise<void> {
   try {
     const { requestConsoleMcp } = await import("./mcp-client")
     const connection = await requestConsoleMcp("mcp-client.complete", input)
-    projects.navigate(`${projects.home.replace(/\/+$/, "")}${consoleMcpClientPath}?connection=${encodeURIComponent(connection.id)}`)
+    const project = takeConsoleMcpReturn(query.get("state"))
+    if (project) rememberAccountProject(projects.account.value?.teamId, project)
+    projects.navigate(`${projects.home.replace(/\/+$/, "")}${project ? "/mcp" : consoleMcpClientPath}?connection=${encodeURIComponent(connection.id)}`)
   }
   catch (error) {
     const fix = error instanceof ConsoleRequestError ? error.fix : undefined
@@ -873,7 +924,9 @@ export async function renameAccountProject(id: string, label: string): Promise<v
  * changed, so the next page must not open from the stored one: the stored answers go first.
  */
 export function reloadConsoleAccount(): void {
-  reloadConsolePage(useState().home)
+  const projects = useState()
+  const gate = projects.gate.value
+  reloadConsolePage(gate.kind === "account" && gate.invitation ? appsPath(projects.home) : projects.home)
 }
 
 /** Sign out of the Console, delete the stored answers in every tab, and load the Console again. */
@@ -900,11 +953,15 @@ function stopConsoleReads(): void {
   projectRead = undefined
 }
 
+function appsPath(home: string): string {
+  return `${home.replace(/\/+$/, "")}/home`
+}
+
 /** The page that a completed sign-in opens: the requested Console link or the Console home. */
 export function consoleSignInReturnPath(): string {
   const projects = useState()
   const gate = projects.gate.value
-  return gate.kind === "account" && gate.returnTo ? gate.returnTo : projects.home
+  return gate.kind === "account" && gate.returnTo ? gate.returnTo : appsPath(projects.home)
 }
 
 /** Load the Console after a sign-in on this page, such as with a passkey, at the page that the sign-in opens. */

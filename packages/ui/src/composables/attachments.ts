@@ -45,9 +45,12 @@ export async function fileToUIPart(file: File): Promise<FileUIPart> {
   };
 }
 
-export function useAgentAttachments(options: UseAgentAttachmentsOptions = {}): AgentAttachments {
-  const files = ref<PendingAttachment[]>([]);
-  const accept = computed(() => options.accept);
+/** Standalone attachments for a browser frame. Pass a Vue ref to observe the same list in a component. */
+export function createAttachmentList(
+  options: Omit<UseAgentAttachmentsOptions, "accept"> & { accepts?: (file: File) => boolean } = {},
+  files: { value: PendingAttachment[] } = { value: [] },
+) {
+  let sequence = 0;
   const revoke = (attachment: PendingAttachment) => {
     if (attachment.previewUrl?.startsWith("blob:")) URL.revokeObjectURL(attachment.previewUrl);
   };
@@ -62,7 +65,7 @@ export function useAgentAttachments(options: UseAgentAttachmentsOptions = {}): A
   };
   const add = (input: FileList | Iterable<File>) => {
     for (const file of Array.from(input)) {
-      if (!matchesAccept(file, options.accept)) {
+      if (options.accepts && !options.accepts(file)) {
         options.onReject?.(file, "type");
         continue;
       }
@@ -83,11 +86,24 @@ export function useAgentAttachments(options: UseAgentAttachmentsOptions = {}): A
           : undefined;
       files.value.push({
         file,
-        id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${file.name}`,
+        id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${sequence++}-${file.name}`,
         previewUrl,
       });
     }
   };
+  return { files, add, remove, clear };
+}
+
+export function useAgentAttachments(options: UseAgentAttachmentsOptions = {}): AgentAttachments {
+  const files = ref<PendingAttachment[]>([]);
+  const accept = computed(() => options.accept);
+  const { add, remove, clear } = createAttachmentList({
+    get maxFiles() { return options.maxFiles; },
+    get maxSize() { return options.maxSize; },
+    get multiple() { return options.multiple; },
+    get onReject() { return options.onReject; },
+    accepts: (file) => matchesAccept(file, options.accept),
+  }, files);
   onScopeDispose(clear);
   return {
     accept,

@@ -48,9 +48,19 @@ interface SpringState {
   value: number;
   velocity: number;
   target: number;
+  tolerance: number;
   preset: SpringPreset;
   tween: { from: number; elapsed: number; duration: number } | undefined;
   frame: SpringFrame;
+}
+
+const minTolerance = 0.0005;
+const maxTolerance = 0.25;
+const relativeTolerance = 0.0025;
+
+function toleranceFor(state: SpringState): number {
+  const span = Math.hypot(state.target - state.value, state.velocity / Math.sqrt(state.preset.stiffness));
+  return Math.min(maxTolerance, Math.max(minTolerance, span * relativeTolerance));
 }
 
 const live = new Map<SpringState, number>();
@@ -98,7 +108,8 @@ function frame(time: number): void {
         spring.velocity += force * part;
         spring.value += spring.velocity * part;
       }
-      if (Math.abs(spring.velocity) < 0.002 && Math.abs(spring.value - spring.target) < 0.0005) settle(spring);
+      const error = spring.value - spring.target;
+      if (error * error + (spring.velocity * spring.velocity) / stiffness <= spring.tolerance * spring.tolerance) settle(spring);
     }
     spring.frame(spring.value, spring.velocity);
   }
@@ -115,6 +126,7 @@ function frame(time: number): void {
 function settle(spring: SpringState): void {
   spring.value = spring.target;
   spring.velocity = 0;
+  spring.tolerance = minTolerance;
   spring.tween = undefined;
   live.delete(spring);
 }
@@ -148,7 +160,7 @@ function settleMovement(reduced: boolean): void {
  * stops when no spring moves. `onFrame` writes the value where it belongs.
  */
 export function createSpring(initial: number, onFrame: SpringFrame, preset: SpringPreset = springs.snappy): Spring {
-  const state: SpringState = { value: initial, velocity: 0, target: initial, preset, tween: undefined, frame: onFrame };
+  const state: SpringState = { value: initial, velocity: 0, target: initial, tolerance: minTolerance, preset, tween: undefined, frame: onFrame };
   const spring: Spring = {
     get value() {
       return state.value;
@@ -169,20 +181,27 @@ export function createSpring(initial: number, onFrame: SpringFrame, preset: Spri
         watchingReducedMotion = true;
         onReducedMotionChange(settleMovement);
       }
+      const wasSpring = live.has(state) && !state.tween;
       state.target = target;
       if (options.velocity !== undefined) state.velocity += options.velocity;
       state.tween = options.tween === undefined ? undefined : { from: state.value, elapsed: 0, duration: options.tween };
+      if (!state.tween) {
+        const tolerance = toleranceFor(state);
+        state.tolerance = wasSpring ? Math.max(state.tolerance, tolerance) : tolerance;
+      }
       start(state);
     },
     set(value) {
       state.value = state.target = value;
       state.velocity = 0;
+      state.tolerance = minTolerance;
       state.tween = undefined;
       live.delete(state);
       onFrame(value, 0);
     },
     stop() {
       state.velocity = 0;
+      state.tolerance = minTolerance;
       state.tween = undefined;
       live.delete(state);
     },

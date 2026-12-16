@@ -155,6 +155,31 @@ it("retries a page after storage or parsing fails", async () => {
   expect(await response.json()).toMatchObject({ page: { path: "/docs/kv" } })
 })
 
+it("shares an in-flight development index and reparses only edited pages", async () => {
+  const { createSearchHandler } = await import("../src/runtime/server/search.ts")
+  const server = new H3().get("/search", createSearchHandler(true))
+  const search = () => server.fetch(new Request("https://docs.example.com/search"))
+  const [first, concurrent] = await Promise.all([search(), search()])
+  const records = await first.json()
+  expect(await concurrent.json()).toEqual(records)
+  const count = parsed.mock.calls.length
+  expect(count).toBeGreaterThan(1)
+  expect(await (await search()).json()).toEqual(records)
+  expect(parsed).toHaveBeenCalledTimes(count)
+  const original = getItem.getMockImplementation()!
+  getItem.mockImplementation((key: string) => key === "docs/kv/index.md" ? "## A new heading\n\nEdited." : original(key))
+  expect(await (await search()).json()).toContainEqual(expect.objectContaining({ id: "/docs/kv#a-new-heading", content: "Edited." }))
+  expect(parsed).toHaveBeenCalledTimes(count + 1)
+  getItem.mockImplementation((key: string) => key === "docs/kv/index.md" ? null : original(key))
+  expect(await (await search()).json()).not.toContainEqual(expect.objectContaining({ id: "/docs/kv" }))
+  getItem.mockImplementation(original)
+  parsed.mockImplementationOnce(() => { throw new Error("Temporary parser failure") })
+  expect((await search()).status).toBe(500)
+  expect(await (await search()).json()).toEqual(records)
+  const production = await app()
+  expect(await (await production.fetch(new Request("https://docs.example.com/api/_docs/search.json"))).json()).toEqual(records)
+})
+
 it("serves a page from the parse that built the search index", async () => {
   const server = await app()
   const search = () => server.fetch(new Request("https://docs.example.com/api/_docs/search.json"))

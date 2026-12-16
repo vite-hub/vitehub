@@ -3,11 +3,11 @@ import type { Result } from "@vite-hub/runtime";
 import { authConsoleError, isAuthConsoleRequestError, result, type AuthConsoleErrorCode } from "./console-errors.ts";
 import { defineGrant } from "@vite-hub/runtime/internal/grant";
 import { userAgentDevice } from "@vite-hub/internal/runtime/user-agent";
-import { adminClaimPluginId, adminClaimUsed, claimAdminOnce } from "./admin-claim.ts";
+import { adminClaimPluginId } from "./admin-claim.ts";
 import { adminClaimVariable } from "./admin-claim-code.ts";
 import { firstAdminPluginId } from "./first-admin.ts";
 import { adminRoleFilter } from "./last-admin.ts";
-import { adminRoleGrant, adminsPluginId, adminsVariable } from "./admins.ts";
+import { adminsPluginId, adminsVariable } from "./admins.ts";
 import { accessPolicyPluginId } from "./access-policy.ts";
 import { membersVariable } from "./members.ts";
 import { authConsoleActionNames, authConsoleEventGroups } from "./console-types.ts";
@@ -43,7 +43,6 @@ export type { AuthConsoleErrorCode } from "./console-errors.ts";
 export type * from "./console-types.ts";
 
 export interface AuthConsole {
-  canAppointFirstAdmin(request: Request): Promise<Result<boolean, AuthConsoleErrorCode>>;
   describe(request?: Request): Promise<Result<AuthConsoleDescription, AuthConsoleErrorCode>>;
   overview(): Promise<Result<AuthConsoleOverview, AuthConsoleErrorCode>>;
   activity(
@@ -423,21 +422,6 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       mcp: ids.has("mcp"),
     };
   }
-  const firstAdminKey = "console-first-admin";
-  async function firstAdminRole() {
-    if (!host.actor?.canAppointFirstAdmin || policyReason(policy.roles) || policyReason(policy.actions?.setRole))
-      return;
-    const ctx = await context();
-    const plugins = ctx.options.plugins ?? [];
-    if (!ctx.options.database || !plugins.some(plugin => plugin.id === "admin") ||
-        plugins.some(plugin => plugin.id === adminsPluginId || plugin.id === adminClaimPluginId)) return;
-    const owner = await find("user", equality("email", host.actor.email.trim().toLowerCase()));
-    if (owner?.emailVerified !== true || owner.banned === true) return;
-    const admin = adminPlugin(ctx.options);
-    if (!admin.roles.length || admin.userIds.length || await adminClaimUsed(ctx, firstAdminKey)) return;
-    if (await find("user", adminRoleFilter(admin.roles))) return;
-    return adminRoleGrant(plugins, firstAdminKey).role;
-  }
   /** `noSession` is why the actions are off when there is no acting request, such as no live session of the actor. */
   async function describe(request?: Request, noSession?: string): Promise<AuthConsoleDescription> {
     const { ctx, organization, oauth, mcp } = await features();
@@ -493,7 +477,6 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       edit: field.edit.enabled && !actions.editField.enabled ? actions.editField : field.edit,
     }));
     return {
-      firstAdminRole: request ? await firstAdminRole() : undefined,
       access: [...(policy.access ?? []), ...membersAccess(ctx.options.plugins), ...adminsAccess(ctx.options.plugins), ...adminClaimAccess(ctx.options.plugins), ...firstAdminAccess(ctx.options.plugins)],
       actions,
       fields,
@@ -995,11 +978,6 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     if (input.action === "impersonate" && host.actor)
       throw authConsoleError(403, "Impersonation needs the browser's app session. Start it from the Console.");
     const description = await describe(request);
-    if (input.action === "setRole" && input.firstAdmin) {
-      if (!description.firstAdminRole || input.role !== description.firstAdminRole)
-        throw authConsoleError(403, "First admin setup is unavailable for this account or app.");
-      return actionGrant.issue(input.action);
-    }
     if (!description.actions[input.action]?.enabled)
       throw authConsoleError(
         403,
@@ -1077,25 +1055,6 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
       if (string(current.role) !== string(actor.user.role))
         throw authConsoleError(403, "Your app role changed. Sign in to the app again before changing roles.");
     }
-    if (input.action === "setRole" && input.firstAdmin) {
-      const ctx = await context();
-      const target = await find("user", equality("id", input.userId));
-      if (!target || target.banned === true || target.emailVerified !== true)
-        throw authConsoleError(403, "Choose a verified app user who is not banned.");
-      const grant = adminRoleGrant(ctx.options.plugins ?? [], firstAdminKey);
-      const event = {
-        id: crypto.randomUUID(), time: new Date().toISOString(), type: "user.role_changed",
-        actor: `user:${actorId}`, userId: input.userId, metadata: { role: grant.role, method: "console-first-admin" },
-      } as const;
-      if (!await claimAdminOnce(ctx, firstAdminKey, input.userId, grant, JSON.stringify(event)))
-        throw authConsoleError(409, "The first admin was already appointed.");
-      try {
-        await events?.append(event);
-      } catch {
-        ctx.logger.warn("AUTH_EVENT_WRITE_FAILED: First admin saved, but Activity could not record the change.");
-      }
-      return Response.json({ action: input.action, actor: event.actor, target: input.userId, ok: true }, { headers: { "cache-control": "no-store" } });
-    }
     const result = await call(name, request, body, true);
     if (!(result instanceof Response))
       throw authConsoleError(502, "Better Auth returned an invalid action response.");
@@ -1149,8 +1108,6 @@ export function createAuthConsole<Options extends BetterAuthOptions>(
     return Response.json({ action: "stopImpersonating", ok: true }, { headers });
   }
   return {
-    canAppointFirstAdmin: (request) =>
-      result(async () => Boolean(await firstAdminRole() && await readingRequest(request))),
     describe: (request) =>
       result(async () => {
         if (!request) return await describe();

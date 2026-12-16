@@ -4,7 +4,7 @@ import { renderToString } from "@vue/server-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type App, compile, createSSRApp, h, nextTick, ref } from "vue";
 import { RelativeTime } from "../src/components/relative-time.ts";
-import { provideRelativeNow } from "../src/headless/relative-time.ts";
+import { injectRelativeNow, provideRelativeNow } from "../src/headless/relative-time.ts";
 import { describeTime } from "../src/internal/describe-time.ts";
 import { startRelativeClock } from "../src/internal/relative-now.ts";
 
@@ -19,6 +19,16 @@ afterEach(() => {
   vi.restoreAllMocks();
   process.env.TZ = timeZone;
   document.body.innerHTML = "";
+});
+
+it("shares the provided time with custom labels without starting another clock", () => {
+  const app = createSSRApp({});
+  const clock = ref(now);
+  provideRelativeNow(clock, app);
+  const provided = app.runWithContext(() => injectRelativeNow());
+  expect(provided).toBe(clock);
+  clock.value += 30_000;
+  expect(provided?.value).toBe(clock.value);
 });
 
 describe("describeTime, as comark-time has it", () => {

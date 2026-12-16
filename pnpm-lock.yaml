@@ -731,6 +731,7 @@ patchedDependencies:
   env-runner@0.3.11: 06b180d33dd162c165b05cc5639e84db6ab00379d54d6ec999d0cdbb88778199
   nitro@3.0.261103-rc: d4b68e995415b9e1f6cd2417efc51521b82bc47e4e28b9ec1387c18c11cbf11a
   nuxt-agent-discovery@0.9.0: f9618b77025b9c9f986faaa2803513d39b3f9492d214484c7aec52efd9c4a5f3
+  nuxt-link-checker@6.0.1: 7f776725675c6f57c42348bd7cfb65d68282301175e62ace10a80988e38b487a
   vite-doctor@0.3.3: c69bc3980101e112cd11c74f572aab759dc556bb62259fcbd711c826c2e6f613
 
 importers:
@@ -2747,7 +2748,7 @@ importers:
         version: 0.9.0(patch_hash=f9618b77025b9c9f986faaa2803513d39b3f9492d214484c7aec52efd9c4a5f3)(7ea85b93bdb9d0cb9e850d1d16edd4da)
       nuxt-link-checker:
         specifier: ^6.0.1
-        version: 6.0.1(0bce2ce96bac8a681af9b68365f704bd)
+        version: 6.0.1(patch_hash=7f776725675c6f57c42348bd7cfb65d68282301175e62ace10a80988e38b487a)(0bce2ce96bac8a681af9b68365f704bd)
       nuxt-og-image:
         specifier: ^7.0.7
         version: 7.0.7(7a93ed2dd42a93374f978ae8327c4081)
@@ -3676,6 +3677,9 @@ importers:
       valibot:
         specifier: catalog:runtime
         version: 1.6.0(typescript@6.0.3)
+      yaml:
+        specifier: catalog:tooling
+        version: 2.9.1
     devDependencies:
       '@ai-sdk/mcp':
         specifier: catalog:ai
@@ -42928,7 +42932,7 @@ snapshots:
       - rolldown
     optional: true
 
-  nuxt-link-checker@6.0.1(0bce2ce96bac8a681af9b68365f704bd):
+  nuxt-link-checker@6.0.1(patch_hash=7f776725675c6f57c42348bd7cfb65d68282301175e62ace10a80988e38b487a)(0bce2ce96bac8a681af9b68365f704bd):
     dependencies:
       '@nuxt/kit': 4.6.4(@nuxt/schema@4.7.0)(confbox@0.3.2)(dotenv@17.4.2)(giget@3.3.1)(jiti@2.7.0)(magic-string@1.4.5)(mlly@1.8.2)(oxc-parser@0.153.0)(rolldown@1.2.19)(unplugin@3.7.0(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.5)(@volar/typescript@2.4.33(typescript@6.0.3))(@vue/language-core@3.4.1)(esbuild@0.28.2)(jiti@2.7.0)(publint@0.3.25)(terser@5.51.2)(tsx@4.23.15)(typescript@6.0.3)(unrun@0.2.36)(vue-tsc@3.4.1(typescript@6.0.3))(yaml@2.9.1))(esbuild@0.28.2)(rolldown@1.2.19)(rollup@4.70.2))
       '@vueuse/core': 15.1.0(vue@3.5.47(typescript@6.0.3))

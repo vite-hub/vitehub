@@ -19,7 +19,6 @@ import ConsoleSelect from "./console-select.vue";
 import ConsoleSwitch from "./console-switch.vue";
 const props = defineProps<{
   action?: AuthConsoleAction;
-  firstAdminRole?: string;
   userId?: string;
   id?: string;
   field?: AuthConsoleField;
@@ -57,8 +56,6 @@ const copy = computed(() => {
     case "revokeConsent":
       return { title: "Revoke client access?", description: `The client can no longer act for ${user} until they approve it again.`, submit: "Revoke access", pending: "Revoking…" };
     case "setRole":
-      if (props.firstAdminRole)
-        return { title: "Appoint first admin?", description: `${User} will get the ${props.firstAdminRole} role. After this, role changes require app permission.`, submit: "Appoint first admin", pending: "Appointing…" };
       return { title: "Change role", description: `The role decides what ${user} can do in the app.`, submit: "Save", pending: "Saving…" };
     case "editField":
       return { title: `Edit ${field}`, description: `Change ${field} for ${user}.`, submit: "Save", pending: "Saving…" };
@@ -127,9 +124,7 @@ async function submit() {
         };
         break;
       case "setRole":
-        body = props.firstAdminRole
-          ? { action: "setRole", userId: props.userId!, role: props.firstAdminRole, firstAdmin: true }
-          : { action: "setRole", userId: props.userId!, role: text.value };
+        body = { action: "setRole", userId: props.userId!, role: text.value };
         break;
       case "editField": {
         let value: AuthConsoleValue = text.value;
@@ -210,7 +205,7 @@ async function submit() {
             min="1"
           /></ConsoleField>
         <ConsoleField
-          v-if="action === 'setRole' && !firstAdminRole"
+          v-if="action === 'setRole'"
           label="Role"
           required
         ><ConsoleInput

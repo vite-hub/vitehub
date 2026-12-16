@@ -402,11 +402,19 @@ export function docsUnindexedSearchSections(manifest: DocsManifest): DocsSearchS
   ]
 }
 
+/** Search the navigation while the full index loads. The app already has these pages. */
+export function createDocsPageSearch(manifest: DocsManifest<DocsAppPage>): ReturnType<typeof createDocsSearch> {
+  const pages = docsManifestPages(manifest).filter(page => page.navigation).map(page => ({
+    id: page.path, title: page.sourceTitle, titles: [], level: 1, content: page.description ?? "",
+  }))
+  return createDocsSearch(docsPanelSearchSections(manifest, pages))
+}
+
 /**
  * Marks the records of a panel's Overview and of the pages inside the panel, such as `/docs/kv/diagnostics` and its
  * error code pages. Search lists them after the section's own pages, unless the title is the query, such as `KV_DISABLED`.
  */
-export function docsPanelSearchSections(manifest: DocsManifest, records: readonly DocsSearchSection[]): DocsSearchSection[] {
+export function docsPanelSearchSections(manifest: DocsManifest<DocsAppPage>, records: readonly DocsSearchSection[]): DocsSearchSection[] {
   const panels = manifest.sections.flatMap(section => section.pages.filter(page => page.panel).map(page => normalizeDocsPath(page.path)))
   if (!panels.length) return [...records]
   return records.map((record) => {

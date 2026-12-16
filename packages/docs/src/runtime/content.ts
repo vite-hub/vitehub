@@ -95,6 +95,37 @@ export function docsMarkdownContent(raw = false): ContentMarkdownRuntime {
   }
 }
 
+function boundedMemoryCache(limit: number) {
+  const entries = new Map<string, string>()
+  return {
+    getItem(key: string): string | null {
+      const value = entries.get(key)
+      if (value === undefined) return null
+      entries.delete(key)
+      entries.set(key, value)
+      return value
+    },
+    setItem(key: string, value: string): void {
+      entries.delete(key)
+      entries.set(key, value)
+      if (entries.size <= limit) return
+      for (const candidate of entries.keys()) {
+        if (!candidate.endsWith(":manifest")) {
+          entries.delete(candidate)
+          if (entries.size <= limit) break
+        }
+      }
+    },
+    removeItem(key: string): void {
+      entries.delete(key)
+    },
+    getKeys(base = ""): string[] {
+      const prefix = base ? `${base.replace(/:+$/, "")}:` : ""
+      return [...entries.keys()].filter(key => !prefix || key.startsWith(prefix))
+    },
+  }
+}
+
 /**
  * The docs pages as Content, parsed with the site's parser. The first read creates it. Each page has its URL from the
  * manifest, so Content serves the agent files: the `/raw/<page>.md` copies, `llms.txt`, `llms-full.txt`, `sitemap.md`,
@@ -124,6 +155,7 @@ export function docsContent(): DocsContent {
   const runtime = defineContent({
     route: false,
     live: false,
+    ...import.meta.prerender ? { cache: { driver: boundedMemoryCache(16) } } : {},
     markdown: docsMarkdown(docsParserOptions),
     sources,
     seo: {
