@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { useShortcut, useShortcutHint } from "@ui-sdk/vue/shortcuts"
 import { Button, Icon, Tooltip } from "@vite-hub/ui"
-import { onMounted, ref, watch } from "vue"
+import { ref, watch } from "vue"
 
 
 import { useDocsAssistant } from "../composables/useDocsAssistant"
@@ -11,12 +12,8 @@ watch(open, (value) => {
   if (value) mounted.value = true
 })
 
-const shortcut = ref("Control+I")
-onMounted(() => {
-  if (/Macintosh;/.test(navigator.userAgent)) shortcut.value = "Meta+I"
-})
-
-useDocsShortcut("i", () => agent.value && toggle())
+const { ariaKeyshortcuts } = useShortcutHint("mod+i")
+useShortcut(() => agent.value ? "mod+i" : null, () => toggle(), { description: "Ask the docs" })
 </script>
 
 <template>
@@ -31,7 +28,7 @@ useDocsShortcut("i", () => agent.value && toggle())
           class="vh-assistant-launcher__button"
           aria-controls="docs-assistant"
           :aria-expanded="open"
-          :aria-keyshortcuts="shortcut"
+          :aria-keyshortcuts="ariaKeyshortcuts"
           @click="toggle()"
         >
           <template #icon><Icon name="i-lucide-message-circle" /></template>
