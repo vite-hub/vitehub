@@ -199,13 +199,19 @@ In Node, importing the editor without a required editor package gives `CONTENT_E
 
 `vite dev` uses the memory driver by default. A Node build shares rooms across instances through Redis or Postgres with `REDIS_URL` or a Postgres Default Database, and keeps them in one process without either. Cloudflare uses Durable Objects. Vercel, Netlify, and Deno have no room driver: the build succeeds with one editor at a time. `defineContent({ live: false })` keeps one editor at a time everywhere.
 
+### Connect through an account Console
+
+Open the same saved Markdown draft in two browser profiles. Sign in as two members with draft access. Each profile connects to its own Console origin under `/p/<project>/_vitehub/realtime/content/`. The Console checks team membership and project access. It signs the connection and each explicit save for the app. The app checks `console.authorize`, the member's section limits and the collection's access rules. Reading needs `read-draft`. Editing needs `write`. Publication still needs permission to publish.
+
+Use a Console host that accepts WebSockets and an app with the generated `content` Realtime Definition. A custom Definition with the same name does not opt in. If the app does not advertise signed rooms or the Console cannot reach the room, the editor uses the edit lease. A local draft, translation or new document does not join a room.
+
 ### What people see
 
 - Opening a document joins its live room, where everyone edits fields and body together. The body shows a named caret per person. Each property row shows who has it in focus.
 - The header shows the people in the room and **Live**. The room saves the draft 2 seconds after typing stops, at most every 10 seconds, and when the last person leaves. ⌘S, Publish, and Schedule save first. Each History revision names everyone who edited it, such as `Ana and Ben`.
 - Unfinished drafts save with their field issues, shown inline. Publish waits until they are fixed.
 - A body with Markdown the editor cannot keep, such as a footnote definition the base parser drops, opens read-only and the page says why. Source stays editable by one person at a time under the edit lease.
-- A save from outside the room, such as an Agent, the CLI, or another route, reloads the room. Anyone with unsaved edits gets **Copy your unsaved edits**.
+- An authorized write that overrides the live lease reloads the room. Anyone with unsaved edits gets **Copy your unsaved edits**.
 - Without live editing, a page someone else has open shows **Live editing unavailable · one editor at a time**.
 
 ### The live lease
@@ -214,7 +220,7 @@ The room holds the edit lease as `kind: 'live'` for everyone in it. It holds it 
 
 ### Build your own live editor
 
-ViteHub generates one Realtime Definition named `content`. Its rooms are `<collection>/<id>`, or a singleton's collection name. It identifies people with the ViteHub Auth session. With the Console on, rooms check Console access instead, which takes only signed calls, so a browser editor needs the Console off. `authorize` maps to `content.can()`: reading a room needs `read-draft`, editing needs `write`.
+ViteHub generates one Realtime Definition named `content`. Its rooms are `<collection>/<id>`, or a singleton's collection name. It identifies people with the ViteHub Auth session. With the Console on, the account Console signs each connection. To connect a custom browser editor with a ViteHub Auth session, turn the Console off. `authorize` maps to `content.can()`: reading a room needs `read-draft`, editing needs `write`.
 
 ```ts [app editor]
 import { contentRealtimeEditor } from 'vite-hub/content/editor'

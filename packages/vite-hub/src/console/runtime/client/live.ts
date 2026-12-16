@@ -1,4 +1,4 @@
-import { contentRealtimeEditor } from "@vite-hub/content/editor"
+import { contentRealtimeEditor, createContentEditorCodec } from "@vite-hub/content/editor"
 import { readRealtimeYDoc, useRealtimeTiptap } from "@vite-hub/realtime/vue"
 import { computed, onBeforeUnmount, shallowRef, watch } from "vue"
 
@@ -23,6 +23,14 @@ export interface ConsoleLiveReset {
   reason: RealtimeResetEvent["reason"]
   /** The body and fields this tab held before the reset, when it had unsaved edits. */
   unsaved?: { body: string, fields: Record<string, unknown> }
+}
+
+/** The room can keep the original spelling of a Markdown body until an editor changes it. */
+export async function consoleLiveBodyMatches(body: string, stored: string): Promise<boolean> {
+  const reviewed = body.replace(/\n$/, "")
+  if (reviewed === stored.replace(/\n$/, "")) return true
+  const { canonical } = await createContentEditorCodec().verify(stored)
+  return reviewed === canonical?.replace(/\n$/, "")
 }
 
 function stableJson(value: unknown): string {
@@ -72,6 +80,8 @@ export interface ConsoleLiveDocument {
  */
 export function useConsoleLiveDocument(options: {
   definition: string
+  /** The account Console forwards one document room at this mount. */
+  baseURL?: string
   /** The room `<collection>/<id>`, or undefined to stay disconnected. */
   room: () => string | undefined
   user: () => ConsoleDocumentSessionUser | null | undefined
@@ -81,6 +91,7 @@ export function useConsoleLiveDocument(options: {
   let unsavedLocal = false
   const realtime = useRealtimeTiptap(options.definition, options.room, {
     editor,
+    ...(options.baseURL ? { baseURL: options.baseURL, workspaceEvents: false } : {}),
     enabled: () => options.room() !== undefined,
     identity: () => {
       const user = options.user()
