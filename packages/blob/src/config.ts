@@ -21,6 +21,7 @@ import type {
   ResolvedFsBlobStoreConfig,
   ResolvedMinioBlobStoreConfig,
   ResolvedVercelBlobStoreConfig,
+  GcsBlobStoreConfig,
   S3BlobStoreConfig,
   VercelBlobStoreConfig,
   BlobServeOptions,
@@ -28,6 +29,7 @@ import type {
 import type { BlobImagesOptions } from "./media/types.ts"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
 import { readBlobDownloadTimeout } from "./internal/download-timeout.ts"
+import { KEYLESS_S3_MAX_EXPIRES_IN } from "./internal/keyless-store.ts"
 import { DEFAULT_BLOB_SERVE_ROUTE } from "./served.ts"
 import { assertSeparateStoreLocations } from "./store-locations.ts"
 
@@ -323,6 +325,23 @@ function assertS3CredentialsShape(store: S3BlobStoreConfig, path: string): void 
   }
 }
 
+function assertKeylessOptions(store: S3BlobStoreConfig | GcsBlobStoreConfig, path: string): void {
+  const identities = store.driver === "s3" ? ["binding", "roleArn"] as const : ["binding", "workloadIdentityProvider"] as const
+  const set = identities.filter(option => Reflect.get(store, option) !== undefined)
+  const invalid = (message: string) => blobErrorDiagnostics.BLOB_KEYLESS_OPTIONS_INVALID({ message: `\`${path}\` ${message}` })
+  if (store.driver === "gcs" && store.serviceAccount !== undefined && store.workloadIdentityProvider === undefined) {
+    throw invalid("sets `serviceAccount` without `workloadIdentityProvider`. A Cloudflare binding names its service account in the Wrangler config.")
+  }
+  if (!set.length) return
+  if (set.length > 1) throw invalid(`sets both \`${set[0]}\` and \`${set[1]}\`. Use \`binding\` on Cloudflare and \`${set[1]}\` on Vercel.`)
+  const conflict = ["credentials", "keyFilename", "endpoint", "forcePathStyle"].find(option => Reflect.get(store, option) !== undefined)
+  if (conflict) throw invalid(`sets \`${conflict}\` with \`${set[0]}\`. A store without stored keys reaches the provider host with the OIDC identity only.`)
+  if (store.driver === "s3" && !store.region) throw invalid(`sets \`${set[0]}\` without \`region\`. Set the region of the bucket.`)
+  if (store.driver === "s3" && store.roleArn && (store.defaultUrlExpiresIn ?? 0) > KEYLESS_S3_MAX_EXPIRES_IN) {
+    throw invalid(`sets \`defaultUrlExpiresIn\` above ${KEYLESS_S3_MAX_EXPIRES_IN} with \`roleArn\`. Temporary AWS credentials sign a URL for at most ${KEYLESS_S3_MAX_EXPIRES_IN} seconds.`)
+  }
+}
+
 function resolveExplicitStore(
   store: BlobStoreConfig,
   env: Record<string, string | undefined>,
@@ -343,9 +362,12 @@ function resolveExplicitStore(
       return resolveVercelStore(store, env, served, path)
     case "s3":
       assertS3CredentialsShape(store, path)
+      assertKeylessOptions(store, path)
+      return store
+    case "gcs":
+      assertKeylessOptions(store, path)
       return store
     case "azure":
-    case "gcs":
       return store
     default: {
       // SAFETY: The invalid driver branch reads only the driver field for diagnostics, without using it as a supported driver.
@@ -359,10 +381,10 @@ const blobDriverOptions: Record<BlobStoreConfig["driver"], readonly string[]> = 
   "azure": ["accountKey", "accountName", "connectionString", "container", "defaultUrlExpiresIn", "endpoint", "publicBaseUrl", "sasToken"],
   "cloudflare": ["accessKeyId", "accountId", "binding", "bucketName", "defaultUrlExpiresIn", "jurisdiction", "publicBaseUrl", "secretAccessKey"],
   "fs": ["base", "urlBaseUrl"],
-  "gcs": ["bucket", "credentials", "defaultUrlExpiresIn", "keyFilename", "projectId", "publicBaseUrl"],
+  "gcs": ["binding", "bucket", "credentials", "defaultUrlExpiresIn", "keyFilename", "projectId", "publicBaseUrl", "serviceAccount", "workloadIdentityProvider"],
   "minio": ["accessKeyId", "bucket", "defaultUrlExpiresIn", "endpoint", "forcePathStyle", "publicBaseUrl", "region", "secretAccessKey"],
   "netlify-blobs": ["consistency", "deployScoped", "name", "siteID", "token"],
-  "s3": ["bucket", "credentials", "defaultUrlExpiresIn", "endpoint", "forcePathStyle", "publicBaseUrl", "region"],
+  "s3": ["binding", "bucket", "credentials", "defaultUrlExpiresIn", "endpoint", "forcePathStyle", "publicBaseUrl", "region", "roleArn"],
   "vercel": ["access", "allowOverwrite", "downloadTimeout", "token"],
 }
 
