@@ -52,7 +52,7 @@ The Console MCP limits the entire JSON request to 2 MiB. If long replies make a 
 
 `delete` removes the whole thread without `messageId`, or when the message is the first one. Times are milliseconds since the epoch.
 
-An anchor is `page`, `element`, `text`, `area`, or `image`. Offsets are thousandths of the element box, and an area stays inside it. The server rejects other shapes with `INTERNAL_R0022`.
+An anchor is `page`, `element`, `text`, `area`, or `image`. Offsets are thousandths of the element box, and an area stays inside it. The server rejects other shapes with `WHOCALLS_INVALID_INPUT`.
 
 ## Browser transport
 

@@ -32,8 +32,9 @@ export default defineOperation({
     limit: v.optional(v.pipe(v.number(), v.integer())),
   }),
   cli: { positional: ['team'] },
-  run: async ({ team, limit }, { user }) => {
-    return await listReports(team, { limit: limit ?? 20, viewer: user?.id })
+  mcp: { catalog: true },
+  run: async ({ team, limit }, ctx) => {
+    return await listReports(team, { limit: limit ?? 20, viewer: ctx.app.user?.id })
   },
 })
 ```
@@ -58,23 +59,24 @@ export async function listReports(team: string, options: { limit: number, viewer
 | `section` | The Console section that grants access, such as `content`. It defaults to the folder, or to the part of `name` before the dot. `false` lets any Console user call it, and a function reads it from the input. |
 | `kind` | `read` never changes state, `write` changes state, `destructive` deletes or publishes. |
 | `input` | A Standard Schema, such as Valibot. Its JSON Schema makes the CLI options and the tool input. |
-| `output` | Optional. A Standard Schema of the result. |
-| `cli` | Optional. `namespace` and `command` rename the command, `positional` lists input keys passed without a flag, `default: true` runs it for a bare `vitehub <namespace>`, and `format` prints a readable result instead of JSON. |
-| `maxRequestBytes` | Optional. Raises the 64 KiB request limit. A lower value fails with `INTERNAL_R0020`. |
-| `mcp` | Optional. `false` keeps it out of MCP. `{ title, format }` sets the title that MCP clients show and, with `format(output)`, the text that the Agent reads instead of the JSON result. The structured content stays the result. |
+| `output` | Optional. A Standard Schema of the result. It types what `run` returns. ViteHub does not check the result against it. |
+| `report` | `(output, input) => string`, one sentence on what happened. Required for `write` and `destructive`. |
+| `cli` | Optional. `command` is the list of command words, such as `['reports', 'list']`, `positional` lists input keys passed without a flag, `default: true` runs it for a bare `vitehub <namespace>`, and `format` prints a readable result instead of JSON. |
+| `http` | Optional. `maxBytes` raises the 64 KiB request limit, and a lower value fails with `INTERNAL_R0020`. `status` is the HTTP status of a success, such as `202`. |
+| `mcp` | `{ catalog: true }` lists it in the MCP operation list. With `format(output)`, the Agent reads that text instead of the JSON result. The structured content stays the result. Set it, or name the reason in `exclude.mcp`. |
+| `exclude` | Optional. The reason per caller that does not get the operation, such as `{ mcp: 'It opens a browser.' }` or `{ cli: 'Only the Console page reads it.' }`. |
 | `readOnlyWhen` | Optional. `(input) => boolean`, true for a call that only reads, such as a dry run. The CLI then skips confirmation and an agent needs no approval. Without it, every `destructive` call asks. |
-| `user` | Optional. `false` says that `run` never reads `context.user`, so the Console skips the session lookup. |
+| `user` | Optional. `false` says that `run` never reads `ctx.app.user`, so the Console skips the session lookup. |
 | `invoke` | Optional. `true` for an operation that runs app code, such as a workflow, a task or a schedule. |
-| `run` | Does the work with the checked input and this context: |
+| `run` | Does the work with the checked input and a context. `ctx.caller` is `'cli'`, `'mcp'`, `'http'`, `'ui'` or `'agent'`, `ctx.signal` stops the work, and `ctx.app` is: |
 
 ```ts
 import type { OperationAccess, OperationActor, OperationUser } from 'vite-hub/operations'
 
-interface OperationContext {
+interface OperationApp {
   access: OperationAccess // the checked Console access of the call
   user: OperationUser | null // the signed-in user
   actor?: OperationActor // the Agent Invoker, when an agent calls for `user`
-  surface: 'console' | 'cli' | 'mcp' | 'agent'
   env?: Record<string, unknown>
   waitUntil?: (task: Promise<unknown>) => void
   request?: Request
@@ -141,11 +143,11 @@ pnpm vitehub reports list --help
 pnpm vitehub reports list acme --url https://app.example.com --json
 ```
 
-Each input key becomes a flag unless it is in `cli.positional`. The flags `--timeout`, `--json`, `--yes` and `--input` belong to every command, so an input key with one of these names fails with `INTERNAL_R0020`, unless the key is in `cli.positional` or the operation sets `cli: false`.
+Each input key becomes a flag unless it is in `cli.positional`. The flags `--timeout`, `--json`, `--yes` and `--input` belong to every command, so an input key with one of these names fails with `INTERNAL_R0020`, unless the key is in `cli.positional` or the operation sets `exclude.cli`.
 
 If `url` is an input flag, `--url` after the command name is the input, and `--url` before the command name names the app. For example, `vitehub --url https://app.example.com pages fetch --url https://example.com` fetches `https://example.com` on the deployed app. A second `--url` after the command name fails with `CLI_R0003` unless the input is a repeatable list. If `url` is positional or not an input, `--url` always names the app. See [Run any operation](/docs/cli/inspect#run-any-operation) for `--json`, `--yes`, `--url` and credentials.
 
-Two operations on the same `vitehub <namespace> <command>` fail the build with `INTERNAL_B0049`, so rename one with `cli.namespace` or `cli.command`.
+Two operations on the same `vitehub <namespace> <command>` fail the build, so rename one with `cli.command`.
 
 A `destructive` operation asks for confirmation, or needs `--yes`. The CLI applies the schema's defaults and transforms first, and if the server still parses a call as destructive that the CLI treated as a read, it fails with `INTERNAL_R0026`; check the call and pass `--yes`.
 
@@ -167,7 +169,7 @@ export default defineAgent({
 
 Each operation becomes a tool with dots as underscores, so `reports.list` is `reports_list`. `approve` picks the calls that wait for approval: `'write'` (the default, for write and destructive operations), `'destructive'`, `'all'`, `'never'`, a list of names or a function. `readOnlyWhen` reads never wait.
 
-The Agent acts for its Invoker's Auth user (`auth.user(invoker)`, or the `user` option), which sets `context.user` and `context.actor`. The capability runs `console.authorize` for that user, with a request without headers, and offers only operations in allowed sections, or only reads for a read-only grant.
+The Agent acts for its Invoker's Auth user (`auth.user(invoker)`, or the `user` option), which sets `ctx.app.user` and `ctx.app.actor`. The capability runs `console.authorize` for that user, with a request without headers, and offers only operations in allowed sections, or only reads for a read-only grant.
 
 ::warning
 Without `console.authorize`, nothing filters by section, and `include` is the only gate. List only what the Agent may do.
@@ -193,16 +195,14 @@ Every surface reports them. The RPC answers `{ ok: false, code, message, fix, st
 | Code | When |
 | --- | --- |
 | `CLI_OPERATIONS_LOAD_FAILED` | The CLI could not load an operation module, so its commands are missing. The message names the module and the error. |
-| `INTERNAL_R0020` | The definition is not valid: a bad name, a reserved input key, or a `maxRequestBytes` below 64 KiB. |
+| `INTERNAL_R0020` | The definition is not valid: a bad name, a reserved input key, or an `http.maxBytes` below 64 KiB. |
 | `INTERNAL_R0021` | The app has no operation with that name. |
-| `INTERNAL_R0022` | The input does not match the schema. The message lists the fields. |
-| `INTERNAL_R0023` | The access lacks the operation's section, or only reads it (`'<section>:read'`) and the call writes. |
+| `WHOCALLS_INVALID_INPUT` | The input does not match the schema. The message lists the fields. |
+| `WHOCALLS_NOT_ALLOWED` | The access lacks the operation's section, or only reads it (`'<section>:read'`) and the call writes. |
 | `INTERNAL_R0024` | The CLI could not reach the app. |
 | `INTERNAL_R0025` | A dev server answered for another project. |
 | `INTERNAL_R0026` | The server parsed a destructive call that the generated CLI command did not confirm. Review the call and pass `--yes`. |
 | `INTERNAL_B0048` | Two operations have the same name. |
-| `INTERNAL_B0049` | Two operations are the same CLI command. |
-| `INTERNAL_B0050` | Two operations are the same MCP tool name, such as `content.publish` and `content_publish`. |
 
 ## Call format
 
@@ -212,7 +212,7 @@ A `POST /_vitehub/rpc` request carries one birpc message as JSON: `m` is the ope
 { "m": "sections.list", "a": [{}], "t": "q", "i": "V1StGXR8_Z5jdHi6B-myT" }
 ```
 
-The reply holds the value in `r`, with HTTP status `200` or the one that the operation sets, such as `202`:
+The reply holds the value in `r`, with HTTP status `200` or the `http.status` of the operation, such as `202`:
 
 ```json [Response]
 { "t": "s", "i": "V1StGXR8_Z5jdHi6B-myT", "r": { "sections": ["agents", "kv"] } }

@@ -194,7 +194,7 @@ The other tools are not in the list. `list_operations`, `read_operation`, `run_o
 
 To add an account operation to the ViteHub repository:
 
-1. Add an entry with `defineConsoleOperation()` in `packages/internal/src/console-operations/<group>.ts`. Give its name (`<group>.<verb>`), kind, input schema, description, MCP tool (`mcp: { name, title }`, with a snake case name), and CLI command (`cli: { namespace, command }`). Use `mcp: false` or `cli: false` only with a `reason`. Set `oauthScope` when an agent needs a scope to call it.
+1. Add an entry with `defineConsoleOperation()` in `packages/internal/src/console-operations/<group>.ts`. Give its name (`<group>.<verb>`), kind, input schema, description, MCP tool (`mcp: { tool, title }`, with a snake case name), and CLI command (`cli: { command }`, a list of words). Use `exclude.mcp` or `exclude.cli` with the reason to leave one out. Set `oauthScope` when an agent needs a scope to call it.
 2. Add its handler in `packages/console/server/console-operations/<group>.ts`. The Console typecheck fails until each entry has a handler.
 3. Add `packages/console/server/mcp/tools/<tool>.ts` with one line: `export default consoleMcpTool(<entry>)`.
 4. Map its Console UI action to the operation in `packages/cli/test/console-ui-actions/<group>.ts`.
@@ -262,7 +262,7 @@ The MCP and the CLI share an operation catalog, but listing an operation is not 
 
 **App roles.** To replace a user's role in an app, run `auth.set-role` with `run_destructive_operation`, `confirm: true`, and an input such as `{ "userId": "usr_123", "role": "admin" }`. Use the user ID from the app's [Auth section](/docs/auth/console#app-roles) and a role that the app defines. Console team roles stay unchanged.
 
-**Operations that the MCP hides.** An operation with `mcp: false` is not in `list_operations`, and the app refuses it when the MCP calls it. The Console page can still run it, and `vitehub project get` can still list it. These built-in operations set `mcp: false`. Each one exists only when the app uses its primitive:
+**Operations that the MCP hides.** An operation with `exclude.mcp` is not in `list_operations`, and the app refuses it when the MCP calls it. The Console page can still run it, and `vitehub project get` can still list it. These built-in operations set `exclude.mcp`. Each one exists only when the app uses its primitive:
 
 | Section | Operations |
 | --- | --- |
@@ -274,7 +274,7 @@ The MCP and the CLI share an operation catalog, but listing an operation is not 
 
 **Confirmation.** The CLI requires confirmation for `destructive` operations that make changes. Confirm at the prompt or pass `--yes`. It runs `write` operations such as `kv.set` without a prompt. For MCP changes, use `run_destructive_operation` with `confirm: true`, even for `write` operations. The tool rejects a missing or false `confirm` before it contacts the app. The exceptions are `comments.reply`, `comments.resolve`, and `content.save`, which use `run_operation` without confirmation. `content.save` writes only the draft and needs `ifDigest` on MCP, so a stale write fails. Visitors keep the published version until `content.publish`, which still needs confirmation, like `content.remove`.
 
-The Console runs each operation with a [signed request](/docs/console/signed-requests), as its UI does, so the app's `console.authorize` gets `via: "console"` and your Console user and decides what the agent may do. The agent's sign-in and the link's key never reach your app or the agent. An operation with `mcp: false` is [hidden from the MCP](#where-the-mcp-and-the-cli-differ). Clients that prompt only for tools marked destructive let agents reply to and resolve comments, and save Content drafts, through `run_operation` without asking. Other changes use `run_destructive_operation`, which is marked destructive. The client decides whether to prompt based on that hint. The agent must ask before passing `confirm: true`: this is the caller's assertion, not proof of consent. The app refuses other changes from signed MCP callers without signed confirmation.
+The Console runs each operation with a [signed request](/docs/console/signed-requests), as its UI does, so the app's `console.authorize` gets `via: "console"` and your Console user and decides what the agent may do. The agent's sign-in and the link's key never reach your app or the agent. An operation with `exclude.mcp` is [hidden from the MCP](#where-the-mcp-and-the-cli-differ). Clients that prompt only for tools marked destructive let agents reply to and resolve comments, and save Content drafts, through `run_operation` without asking. Other changes use `run_destructive_operation`, which is marked destructive. The client decides whether to prompt based on that hint. The agent must ask before passing `confirm: true`: this is the caller's assertion, not proof of consent. The app refuses other changes from signed MCP callers without signed confirmation.
 
 ### Comments that an agent handles
 
