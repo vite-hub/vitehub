@@ -15,7 +15,7 @@ import { consoleRequestError, isConsoleDevelopmentRuntime, type ConsoleRequestEv
 import { isConsoleLoopbackRequest } from "./loopback.ts"
 import { loadConsoleRuntime } from "./runtime.ts"
 
-import type { AnyOperation, OperationContext } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationRunContext } from "@vite-hub/internal/operations"
 import type { ConsoleAuthorize, ConsoleUser } from "../../auth-types.ts"
 import type { AgentInvoker } from "@vite-hub/agent"
 import type { ConsoleSectionId } from "../sections.ts"
@@ -56,7 +56,7 @@ export interface ConsoleAccess {
   readonly team?: { readonly id: string, readonly role?: string }
   /**
    * `"mcp"` when the ViteHub MCP of the Console signed the request for the user. The RPC then refuses operations with
-   * `mcp: false`, runs the others with the `mcp` surface, and refuses a destructive call that is not `confirmed`.
+   * `exclude.mcp`, runs the others as the `mcp` caller, and refuses a destructive call that is not `confirmed`.
    */
   readonly surface?: "mcp" | "cli"
   /** The person agreed to this destructive MCP call. The signature covers it. */
@@ -371,31 +371,31 @@ export function consoleRouteScope(route: unknown): ConsoleRouteScope | undefined
 }
 
 /** Adapt an in-process agent call by checking the installed policy for its user. HTTP callers still need a Console grant. */
-export async function consoleOperationAccess(context: OperationContext): Promise<ConsoleAccess> {
+export async function consoleOperationAccess({ app, caller }: OperationRunContext): Promise<ConsoleAccess> {
   // SAFETY: The private grant registry proves this access came from the Console check.
-  if (consoleAccessGrant.isValid(context.access)) return context.access as ConsoleAccess
+  if (consoleAccessGrant.isValid(app.access)) return app.access as ConsoleAccess
   const policy = installedConsoleAccessPolicy()
-  if (!policy || context.surface !== "agent" || context.access.mode !== "agent") {
+  if (!policy || caller !== "agent" || app.access.mode !== "agent") {
     throw consoleRequestError(403, "This Console access was not created by the access check.")
   }
   let allowed: ConsoleAccess["sections"] = "all"
   if (policy.mode !== "local" && policy.authorize) {
     const request = new Request("http://vitehub.local/_vitehub/rpc", { method: "POST" })
-    const result = await policy.authorize({ request, via: "agent", ...(context.user ? { user: context.user } : {}) })
+    const result = await policy.authorize({ request, via: "agent", ...(app.user ? { user: app.user } : {}) })
     if (result !== true) {
       const sections = consoleAuthorizedSections(result)
       if (!sections?.length) throw consoleRequestError(403, "This user cannot use Console operations.")
       allowed = sections
     }
   }
-  const candidates = context.access.sections === "all" ? allowed : context.access.sections
+  const candidates = app.access.sections === "all" ? allowed : app.access.sections
   const checked = { mode: policy.mode, sections: allowed }
   const sections = candidates === "all" ? "all" : candidates.flatMap((entry) => {
     const section = entry.endsWith(":read") ? entry.slice(0, -5) : entry
     if (!operationAccessAllows(checked, section)) return []
     return [entry.endsWith(":read") || !operationAccessAllows(checked, section, { kind: "write" }) ? `${section}:read` : section]
   })
-  return consoleAccessGrant.issue(policy.mode, { mode: policy.mode, sections, ...(context.user ? { user: context.user } : {}) })
+  return consoleAccessGrant.issue(policy.mode, { mode: policy.mode, sections, ...(app.user ? { user: app.user } : {}) })
 }
 
 /**

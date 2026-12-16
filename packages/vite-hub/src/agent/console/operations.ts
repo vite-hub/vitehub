@@ -80,8 +80,8 @@ const invocationsUndo = defineConsoleOperation({
   kind: "write",
   mcp: { catalog: true },
   name: "invocations.undo",
-  report: (output, input) => output.ok ? `The page put back the change ${input.change}.` : `The page did not put back the change ${input.change}.`,
   run: async (input, ctx) => (await import("./invocation-page-undo.ts")).undoConsolePageChange(input, ctx),
+  report: (output, input) => output.ok ? `The page put back the change ${input.change}.` : `The page did not put back the change ${input.change}.`,
   section: "agents",
 })
 

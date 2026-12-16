@@ -1,16 +1,16 @@
 import { defineOperation } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
-import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
 import type { TaskListResult, TaskRunResult } from "./runtime.ts"
 
 const runtime = () => import("./runtime.ts")
 
-function defineTaskOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "cli" | "section" | "user"> & { cli?: Omit<Exclude<OperationDefinition<Input, Output>["cli"], false | undefined>, "namespace"> }): OperationDefinition<Input, Output> {
-  return defineOperation({ ...definition, cli: { ...definition.cli, namespace: "task" }, section: "tasks", user: false })
+function defineTaskOperation<const Name extends string, Input, Output>(definition: Omit<OperationInit<Input, Output>, "section" | "user"> & { name: Name }): OperationDefinition<Input, Output, Name> {
+  return defineOperation({ ...definition, mcp: { catalog: true }, section: "tasks", user: false })
 }
 
-const list = defineTaskOperation<Record<string, never>, TaskListResult>({
+const list = defineTaskOperation({
   description: "List the Nitro tasks that the app registers, such as the files in server/tasks/.",
   input: v.strictObject({}),
   kind: "read",
@@ -18,7 +18,7 @@ const list = defineTaskOperation<Record<string, never>, TaskListResult>({
   run: async () => (await runtime()).listTasks(),
 })
 
-const run = defineTaskOperation<{ name: string, payload?: Record<string, unknown> }, TaskRunResult>({
+const run = defineTaskOperation({
   cli: { positional: ["name", "payload"] },
   description: "Run one Nitro task, such as a seed or a backfill, with the bindings of the app. `payload` is a JSON object.",
   input: v.strictObject({
@@ -28,6 +28,7 @@ const run = defineTaskOperation<{ name: string, payload?: Record<string, unknown
   invoke: true,
   kind: "destructive",
   name: "task.run",
+  report: (_output, { name }) => `Ran the task ${name}.`,
   run: async ({ name, payload }) => (await runtime()).runNamedTask(name, payload),
 })
 

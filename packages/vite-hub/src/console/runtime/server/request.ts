@@ -90,13 +90,6 @@ export function consoleErrorResult(error: unknown): ConsoleErrorResult {
   const status = errorStatus(error) ?? 500
   const statusMessage = Reflect.get(value, "statusMessage")
   const message = typeof statusMessage === "string" ? statusMessage : error instanceof Error ? error.message : undefined
-  const ownerCode = text(Reflect.get(value, "consoleCode"))
-  if (ownerCode) {
-    const failure: ConsoleErrorResult = { code: ownerCode, message: message ?? "Console request failed.", ok: false, status }
-    const details: unknown = Reflect.get(value, "consoleDetails")
-    if (details instanceof Object && !Array.isArray(details)) Object.assign(failure, { details })
-    return failure
-  }
   const code = text(Reflect.get(value, "code"))
   if (!code) return { ...consoleDiagnosticBody(consoleStatusDiagnosticCode(status), message), ok: false, status }
   const result: ConsoleErrorResult = { code, message: message ?? "Console request failed.", ok: false, status }

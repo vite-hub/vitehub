@@ -1,12 +1,12 @@
 import "#vitehub/console/app"
 import { consoleBodySha256 } from "@vite-hub/internal/console-signature"
 import { answerOperationRpc, operationRpcRefusal, readOperationRpcCall } from "@vite-hub/internal/operation-rpc"
-import { assertOperationConfirmation, assertOperationConfirmed, assertOperationProject, isPromptFreeMcpWrite, operationAccessAllows, operationAccessDenial, operationCall, operationRootHeader, operationSection, operationSurfaceHeader, parseOperationInput, projectRootHash } from "@vite-hub/internal/operations"
+import { assertOperationConfirmation, assertOperationConfirmed, assertOperationProject, isPromptFreeMcpWrite, operationAccessAllows, operationCall, operationResultOf, operationRootHeader, operationSection, operationSurfaceHeader, projectRootHash } from "@vite-hub/internal/operations"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import * as v from "valibot"
 
 import { consoleRpcHeader } from "../rpc.ts"
-import { consoleAccessAllows, readConsoleOperationUser, withConsoleAccess, type ConsoleAccess } from "./access.ts"
+import { readConsoleOperationUser, withConsoleAccess, type ConsoleAccess } from "./access.ts"
 import { isConsoleRpcPath } from "./console-signature.ts"
 import { consoleFeatureFix } from "./feature-operations.ts"
 import { consoleOperationRegistry, isHeldBackConsoleOperation } from "./operation-contributions.ts"
@@ -18,7 +18,7 @@ import { consoleErrorResult, consoleRequestError, consoleRoute } from "./request
 
 import type { ConsoleRoute } from "./request.ts"
 import type { OperationRpcCall, OperationRpcReply } from "@vite-hub/internal/operation-rpc"
-import type { AnyOperation, OperationCallKind, OperationContext, OperationFailure, OperationRegistry } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationApp, OperationCaller, OperationCallKind, OperationFailure, OperationRegistry, OperationUser } from "@vite-hub/internal/operations"
 
 const maximumConsoleRpcRequestBytes = 64 * 1_024
 const compressionThresholdBytes = 1_024
@@ -49,7 +49,7 @@ function consoleOperationTable(): Readonly<Record<string, AnyOperation>> {
   const registry = consoleOperationRegistry()
   let table = operationTables.get(registry)
   if (!table) {
-    table = Object.fromEntries(registry.list().map(operation => [operation.name, operation]))
+    table = Object.fromEntries(registry.operations.map(operation => [operation.name, operation]))
     operationTables.set(registry, table)
   }
   return table
@@ -161,46 +161,48 @@ async function readConsoleCall(request: Request, access: ConsoleAccess): Promise
   return call
 }
 
-async function runConsoleOperation(operation: AnyOperation, rawInput: unknown, request: Request, context: ConsoleOperationContext): Promise<unknown> {
-  if (Array.isArray(rawInput)) throw consoleRequestError(400, "Invalid Console input.")
-  const mcp = context.access.surface === "mcp"
-  if (mcp && operation.mcp === false) throw consoleRequestError(403, `${operation.name} is not open to MCP clients. Use it from the Console.`, "CONSOLE_ACCESS_DENIED")
-  const input = await parseOperationInput(operation, rawInput)
-  const section = operationSection(operation, input)
-  if (section !== false && !consoleAccessAllows(context.access, section)) {
-    const denial = operationAccessDenial(operation.name, section)
-    throw consoleRequestError(403, `${denial.message} ${denial.fix}`, "CONSOLE_ACCESS_DENIED")
-  }
-  const classification = operationCall(operation, input)
-  context.onClassified?.(classification)
-  if (section !== false && !operationAccessAllows(context.access, section, classification)) {
-    throw consoleRequestError(403, `This Console access to the "${section}" section is read-only, and ${operation.name} is a ${operation.kind} operation.`, "CONSOLE_ACCESS_DENIED")
-  }
-  if (context.access.readOnly && classification.kind !== "read" && !classification.readOnly) {
-    throw consoleRequestError(403, `${operation.name} is a ${classification.kind} operation, and this caller may only read.`, "CONSOLE_ACCESS_DENIED")
-  }
-  assertOperationConfirmation(request, classification)
-  if (context.access.surface) assertOperationConfirmed(classification, context.access.confirmed === true)
-  if (context.access.surface === "mcp" && classification.kind === "write" && !classification.readOnly && !isPromptFreeMcpWrite(operation.name) && context.access.confirmed !== true) {
+async function assertConsoleConfirmation(operation: AnyOperation, rawInput: unknown, request: Request, { access, onClassified }: ConsoleOperationContext): Promise<void> {
+  const parsed = await operation.input["~standard"].validate(rawInput)
+  if (parsed.issues) return
+  const call = operationCall(operation, parsed.value)
+  const writes = call.kind !== "read" && !call.readOnly
+  if (!operationAccessAllows(access, operationSection(operation, parsed.value), call) || (access.readOnly && writes)) return
+  onClassified?.(call)
+  assertOperationConfirmation(request, call)
+  if (access.surface) assertOperationConfirmed(call, access.confirmed === true)
+  if (access.surface === "mcp" && call.kind === "write" && writes && !isPromptFreeMcpWrite(operation.name) && access.confirmed !== true) {
     throw consoleHttpError(409, Object.assign(consoleDiagnostic("CONSOLE_CONFLICT", `${operation.name} requires signed confirmation on the MCP surface.`), {
       fix: "Ask the user to approve the change, then call run_destructive_operation with confirm: true.",
     }))
   }
-  const user = operation.user === false ? undefined : await readConsoleOperationUser(context.access)
-  const operationContext: OperationContext = {
-    access: context.access,
+}
+
+function consoleOperationCaller(access: ConsoleAccess, request: Request): OperationCaller {
+  const surface = access.surface ?? access.via ?? (request.headers.get(operationSurfaceHeader) === "cli" ? "cli" : "console")
+  if (surface === "mcp") return "mcp"
+  return surface === "console" ? "ui" : "http"
+}
+
+async function runConsoleOperation(operation: AnyOperation, rawInput: unknown = {}, request: Request, context: ConsoleOperationContext): Promise<unknown> {
+  if (Array.isArray(rawInput)) throw consoleRequestError(400, "Invalid Console input.")
+  const { access } = context
+  const caller = consoleOperationCaller(access, request)
+  if (operation.exclude?.[caller] === undefined) await assertConsoleConfirmation(operation, rawInput, request, context)
+  const user = operation.user === false ? undefined : await readConsoleOperationUser(access)
+  const app: OperationApp = {
+    access,
     ...consoleDevelopmentContext(),
     request,
     response: context.response,
-    surface: context.access.surface ?? context.access.via ?? (request.headers.get(operationSurfaceHeader) === "cli" ? "cli" : "console"),
     // SAFETY: A Console user from the Auth adapter has the id that the operation user needs.
-    user: user ? user as OperationContext["user"] : null,
+    user: user ? user as OperationUser : null,
     ...(context.env ? { env: context.env } : {}),
     ...(context.event ? { event: context.event } : {}),
     ...(context.waitUntil ? { waitUntil: context.waitUntil } : {}),
   }
-  // SAFETY: The schema of the operation produced `input`.
-  return (operation.run as (value: unknown, context: OperationContext) => unknown)(input, operationContext)
+  const result = operationResultOf(await consoleOperationRegistry().call(operation.name, rawInput, { app, caller, readOnly: access.readOnly === true }))
+  if (!result.ok) throw Object.assign(new Error(result.message), result)
+  return result.value
 }
 
 function unknownConsoleOperation(name: string): ConsoleHttpError {

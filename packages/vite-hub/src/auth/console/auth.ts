@@ -1,9 +1,9 @@
 import { isVerifiedConsoleOwner } from "@vite-hub/internal/console-signature";
 import type { AuthConsole, AuthConsoleErrorCode, AuthConsoleHostOptions, AuthConsoleMutation } from "@vite-hub/auth/console-runtime";
-import type { OperationContext } from "@vite-hub/internal/operations";
 import type { Result, ResultError } from "@vite-hub/runtime";
 import { getAuthConsoleForRequest } from "@vite-hub/auth/server";
-import { consoleAccessWrites, consoleImpersonation, consolePerson, readConsoleAccessUser, type ConsoleAccess } from "../../console/runtime/server/access.ts";
+import { consoleAccessWrites, consoleImpersonation, consolePerson, readConsoleAccessUser } from "../../console/runtime/server/access.ts";
+import type { ConsoleOperationContext } from "../../console/runtime/server/operations.ts";
 import { consoleRequestError, type ConsoleRequestEvent } from "../../console/runtime/server/request.ts";
 import { getConsoleSections } from "../../console/runtime/server/sections.ts";
 
@@ -26,11 +26,9 @@ function isRequestEvent(event: unknown): event is ConsoleRequestEvent {
   return event instanceof Object && "~standard" in event;
 }
 
-export type AuthOperationContext = Omit<OperationContext, "access"> & { access: ConsoleAccess };
-
-async function operationAuthConsole(context: AuthOperationContext): Promise<{ api: AuthConsole; request: Request }> {
+async function operationAuthConsole({ app }: ConsoleOperationContext): Promise<{ api: AuthConsole; request: Request }> {
   if (!getConsoleSections().includes("auth")) throw consoleRequestError(404, "Auth section not found.");
-  const { access, request } = context;
+  const { access, request } = app;
   if (!request) throw consoleRequestError(400, "Auth management needs the request of the call.");
   const host: AuthConsoleHostOptions = { impersonation: consoleImpersonation() };
   const email = consolePerson(access)?.email;
@@ -40,16 +38,16 @@ async function operationAuthConsole(context: AuthOperationContext): Promise<{ ap
         !access.readOnly && consoleAccessWrites(access, "auth"))
       host.actor.canAppointFirstAdmin = true;
   }
-  const api = getAuthConsoleForRequest(request, isRequestEvent(context.event) ? context.event : undefined, host);
+  const api = getAuthConsoleForRequest(request, isRequestEvent(app.event) ? app.event : undefined, host);
   return { api, request };
 }
 
 /** Runs one read of the Auth section, such as `auth.users`, and returns its data. */
 export async function runAuthConsoleRead<T>(
-  context: AuthOperationContext,
+  ctx: ConsoleOperationContext,
   read: (api: AuthConsole, request: Request) => Promise<Result<T, AuthConsoleErrorCode>>,
 ): Promise<T> {
-  const { api, request } = await operationAuthConsole(context);
+  const { api, request } = await operationAuthConsole(ctx);
   const [error, data] = await read(api, request);
   if (error) throw authConsoleFailure(error);
   return data;
@@ -60,15 +58,15 @@ export async function runAuthConsoleRead<T>(
  * target. Better Auth runs it as an app user: the signed Console person's app account, or the browser's app session of
  * an open development Console. A CLI call names no person, so it cannot run one.
  */
-export async function runAuthConsoleAction(context: AuthOperationContext, mutation: AuthConsoleMutation): Promise<unknown> {
-  const { access } = context;
+export async function runAuthConsoleAction(ctx: ConsoleOperationContext, mutation: AuthConsoleMutation): Promise<unknown> {
+  const { access } = ctx.app;
   if (access.via === "cli")
     throw consoleRequestError(403, "Auth changes run as an app user, and a CLI call names no person. Run them from the ViteHub Console, where you act as your app account.", "CONSOLE_ACCESS_DENIED");
   if (access.via === "console" && !consolePerson(access)?.email)
     throw consoleRequestError(403, "Auth changes run as the app user with the email of your Console account, and your Console account has no email. Add an email to it, or sign in with GitHub.", "CONSOLE_ACCESS_DENIED");
   if (access.via === "console" && mutation.action === "setRole" && readConsoleAccessUser(access)?.emailVerified !== true)
     throw consoleRequestError(403, "Verify your Console email before changing app roles.", "CONSOLE_ACCESS_DENIED");
-  const { api, request } = await operationAuthConsole(context);
+  const { api, request } = await operationAuthConsole(ctx);
   const [error, response] = await api.execute(mutation, request);
   if (error) throw authConsoleFailure(error);
   return await response.json();
@@ -79,10 +77,10 @@ export async function runAuthConsoleAction(context: AuthOperationContext, mutati
  * calls them as the member before it signs an `impersonate` Site access token, and the app's `/_vitehub/site` starts or
  * stops the impersonation with the browser's app session, which must belong to the email of the token.
  */
-export async function checkImpersonation(context: AuthOperationContext, userId?: string): Promise<{ path: string }> {
+export async function checkImpersonation(ctx: ConsoleOperationContext, userId?: string): Promise<{ path: string }> {
   if (!consoleImpersonation()) throw consoleRequestError(404, "Impersonation is off. Set console.impersonation to true to enable it.");
   if (userId === undefined) return { path: "/" };
-  const { api, request } = await operationAuthConsole(context);
+  const { api, request } = await operationAuthConsole(ctx);
   const [describeError, description] = await api.describe(request);
   if (describeError) throw authConsoleFailure(describeError);
   const action = description.actions.impersonate;

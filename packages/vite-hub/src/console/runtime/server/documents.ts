@@ -77,9 +77,7 @@ function readActionFailure(error: unknown): ConsoleActionFailure | undefined {
 
 /** A Console request error that the RPC response returns with its code and details. */
 export function consoleActionError(failure: ConsoleActionFailure): Error {
-  const error = Object.assign(consoleRequestError(failure.status, failure.message), { consoleCode: failure.code })
-  if (failure.details) Object.assign(error, { consoleDetails: failure.details })
-  return error
+  return Object.assign(consoleRequestError(failure.status, failure.message), { code: failure.code, details: failure.details, docs: undefined, fix: undefined })
 }
 
 /** Install the document editor sections of one project. Generated Console output calls this. */

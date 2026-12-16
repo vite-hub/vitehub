@@ -3,18 +3,17 @@ import * as v from "valibot"
 
 import { cacheMaximumListLimit } from "./entries.ts"
 
-import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
-import type { CacheDeleteResult, CacheGetResult, CacheListResult } from "./entries.ts"
+import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
 
 const runtime = () => import("./runtime.ts")
 
-function defineCacheOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "cli" | "section" | "user"> & { cli?: Omit<Exclude<OperationDefinition<Input, Output>["cli"], false | undefined>, "namespace"> }): OperationDefinition<Input, Output> {
-  return defineOperation({ ...definition, cli: { ...definition.cli, namespace: "cache" }, section: "cache", user: false })
+function defineCacheOperation<const Name extends string, Input, Output>(definition: Omit<OperationInit<Input, Output>, "section" | "user"> & { name: Name }): OperationDefinition<Input, Output, Name> {
+  return defineOperation({ ...definition, mcp: { catalog: true }, section: "cache", user: false })
 }
 
 const key = v.pipe(v.string(), v.minLength(1))
 
-const list = defineCacheOperation<{ cursor?: string, limit?: number, prefix?: string }, CacheListResult>({
+const list = defineCacheOperation({
   description: "List the entries of Nitro's cache, one page at a time, with group, name, size, and expiry. `prefix` matches the start of the key.",
   input: v.strictObject({
     cursor: v.optional(v.string()),
@@ -26,7 +25,7 @@ const list = defineCacheOperation<{ cursor?: string, limit?: number, prefix?: st
   run: async input => (await runtime()).listCache(input),
 })
 
-const get = defineCacheOperation<{ key: string }, CacheGetResult>({
+const get = defineCacheOperation({
   cli: { positional: ["key"] },
   description: "Read one entry of Nitro's cache with its value as JSON text of at most 256 KiB.",
   input: v.strictObject({ key }),
@@ -35,13 +34,16 @@ const get = defineCacheOperation<{ key: string }, CacheGetResult>({
   run: async input => (await runtime()).getCache(input),
 })
 
-const deleteEntries = defineCacheOperation<{ key?: string, prefix?: string }, CacheDeleteResult>({
+const deleteEntries = defineCacheOperation({
   cli: { positional: ["key"] },
   description: "Invalidate one entry of Nitro's cache by key, or at most 1,000 entries whose keys start with `prefix`. The app computes the value again on the next call.",
   input: v.strictObject({ key: v.optional(key), prefix: v.optional(key) }),
   kind: "destructive",
   name: "cache.delete",
   run: async input => (await runtime()).deleteCache(input),
+  report: ({ deleted, key, more, prefix }) => key === undefined
+    ? `Deleted ${deleted} cache entries that start with "${prefix}"${more ? ". More entries match" : ""}.`
+    : deleted ? `Deleted the cache entry "${key}".` : `The cache has no entry "${key}".`,
 })
 
 /** The `cache.*` operations: list, get, and delete. The Console, `vitehub cache`, and agents run them. */

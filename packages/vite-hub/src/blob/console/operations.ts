@@ -10,14 +10,15 @@ import type { AnyOperation } from "@vite-hub/internal/operations"
 const consoleMediaReadActions: ReadonlySet<string> = new Set(["get", "info", "list", "usage"])
 
 const mediaAction = defineConsoleOperation({
-  mcp: false,
   description: "Run one media library action of a Console section.",
+  exclude: { mcp: "The input depends on the action. Use `media.upload`, or the Console media library." },
   input: v.strictObject({ action: text, body: v.optional(v.unknown()), section: text }),
   kind: "write",
   maxRequestBytes: consoleOperationRequestBytes["media.action"],
   readOnlyWhen: ({ action }) => consoleMediaReadActions.has(action),
   name: "media.action",
-  run: async ({ action, body, section }, context) => (await loadConsoleMedia()).runConsoleMediaAction(section, action, body, context.access),
+  report: (_output, { action, section }) => `Ran the media library action ${action} of the section ${section}.`,
+  run: async ({ action, body, section }, ctx) => (await loadConsoleMedia()).runConsoleMediaAction(section, action, body, ctx.app.access),
   section: input => input.section,
 })
 
@@ -35,14 +36,16 @@ const mediaUpload = defineConsoleOperation({
   }),
   kind: "write",
   maxRequestBytes: consoleOperationRequestBytes["media.upload"],
+  mcp: { catalog: true },
   name: "media.upload",
-  run: async (input, context) => (await loadConsoleMedia()).uploadConsoleMedia(input, context.access),
+  report: (_output, { files, section }) => `Uploaded ${files.length} ${files.length === 1 ? "file" : "files"} to the media library of the section ${section}.`,
+  run: async (input, ctx) => (await loadConsoleMedia()).uploadConsoleMedia(input, ctx.app.access),
   section: input => input.section,
 })
 
 const mediaCrop = defineConsoleOperation({
-  mcp: false,
   description: "Replace the image of one crop of a file in the media library of a Console section. The file is given as base64.",
+  exclude: { mcp: "A person cuts the image in the Console media library." },
   input: v.strictObject({
     contentType: optionalText,
     crop: text,
@@ -54,7 +57,8 @@ const mediaCrop = defineConsoleOperation({
   kind: "write",
   maxRequestBytes: consoleOperationRequestBytes["media.crop"],
   name: "media.crop",
-  run: async (input, context) => (await loadConsoleMedia()).replaceConsoleMediaCrop(input, context.access),
+  report: (_output, { crop, pathname }) => `Replaced the crop ${crop} of ${pathname}.`,
+  run: async (input, ctx) => (await loadConsoleMedia()).replaceConsoleMediaCrop(input, ctx.app.access),
   section: input => input.section,
 })
 

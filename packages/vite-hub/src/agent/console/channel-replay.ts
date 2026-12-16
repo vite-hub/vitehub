@@ -49,5 +49,5 @@ export async function replayConsoleChannel(
   const message = Reflect.get(Object(body), "message")
   const code = Reflect.get(Object(body), "code")
   const error = consoleRequestError(response.status, typeof message === "string" ? message : "Channel replay failed.")
-  throw typeof code === "string" ? Object.assign(error, { consoleCode: code }) : error
+  throw typeof code === "string" ? Object.assign(error, { code, docs: undefined, fix: undefined }) : error
 }

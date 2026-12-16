@@ -6,7 +6,7 @@ import { consoleAttachmentRequestBytes, consoleMediaUploadRequestBytes, maximumC
 import { consoleRequestError } from "./request.ts"
 import { loadConsoleRuntime } from "./runtime.ts"
 
-import type { AnyOperation, OperationApp, OperationDefinition, OperationInit, OperationRunContext } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationApp, OperationDefinition, OperationInit, OperationRunContext, OperationSection } from "@vite-hub/internal/operations"
 import type { ConsoleViewerBundle } from "../definitions.ts"
 import type { ConsoleAccess } from "./access.ts"
 import type { ConsoleRequestEvent } from "./request.ts"
@@ -81,7 +81,7 @@ export const consoleOperationRequestBytes = {
 } as const
 
 /** Defines an operation that checks the Console access of the caller and loads the Console runtime before it runs. */
-export function defineConsoleOperation<const Name extends string, Input, Output, Accepts = Input>(definition: Omit<OperationInit<Input, Output, Accepts>, "run"> & { name: Name, run: (input: Input, ctx: ConsoleOperationContext) => Output | Promise<Output> }): OperationDefinition<Input, Output, Name, Accepts> {
+export function defineConsoleOperation<const Name extends string, Input, Output, Accepts = Input>(definition: Omit<OperationInit<Input, Output, Accepts>, "run" | "section"> & { name: Name, section: OperationSection<Input>, run: (input: Input, ctx: ConsoleOperationContext) => Output | Promise<Output> }): OperationDefinition<Input, Output, Name, Accepts> {
   return defineOperation({
     ...definition,
     user: false,
