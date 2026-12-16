@@ -167,7 +167,10 @@ export function consoleMockRPC(): Plugin {
             ? consolePublicURL(new Request(new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`), { headers: Object.entries(request.headers).flatMap(([name, value]) => value === undefined ? [] : [[name, Array.isArray(value) ? value.join(", ") : value]]) })).origin
             : server.resolvedUrls?.local[0] ?? server.resolvedUrls?.network[0]
           if (!origin) throw new Error("Playground server is not listening")
-          const result = await callConsoleFixture(origin, payload, request.headers.cookie)
+          const contentFixture: typeof import("./content-fixture.ts").contentFixture | undefined = payload.operation === "content.head" || payload.input.section === "content"
+            ? (await server.ssrLoadModule("/content-fixture.ts")).contentFixture
+            : undefined
+          const result = await contentFixture?.(payload.operation, payload.input) ?? await callConsoleFixture(origin, payload, request.headers.cookie)
           response.statusCode = result.ok ? 200 : result.status
           response.setHeader("cache-control", "no-store")
           response.setHeader("content-type", "application/json")

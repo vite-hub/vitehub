@@ -308,3 +308,20 @@ it.each([
   await playgroundRpcRequest(headers, { operation: "sections.list" })
   expect(fetch).toHaveBeenCalledWith(new URL("http://localhost:5173/_vitehub/api/sections"), expect.any(Object))
 })
+
+it("serves the Content section from the real runtime over the seed folder", async () => {
+  const { contentFixture } = await vi.importActual<{
+    contentFixture: (operation: string, input: Record<string, unknown>) => Promise<unknown>
+  }>("../../../playground/console/content-fixture.ts")
+
+  await expect(contentFixture("sections.list", {})).resolves.toBeUndefined()
+  await expect(contentFixture("definitions.list", { section: "content" })).resolves.toMatchObject({
+    ok: true,
+    value: { collections: [{ name: "settings" }, { name: "posts" }, { name: "docs" }, { name: "pages" }], kind: "document-editor", section: "content" },
+  })
+  await expect(contentFixture("documents.action", { action: "get", body: { collection: "docs", id: "getting-started", locale: "es" }, section: "content" })).resolves.toMatchObject({
+    ok: true,
+    value: { path: "docs/es/getting-started.md" },
+  })
+  await expect(contentFixture("documents.action", { action: "get", body: { collection: "settings", id: "missing" }, section: "content" })).resolves.toMatchObject({ ok: false, status: 400 })
+})

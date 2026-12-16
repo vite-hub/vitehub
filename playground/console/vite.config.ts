@@ -54,6 +54,18 @@ export default defineConfig({
         replacement: resolve(workspaceRoot, "packages/auth/src/vue.ts"),
       },
       {
+        find: /^vite-hub\/content$/,
+        replacement: resolve(workspaceRoot, "packages/vite-hub/src/content.ts"),
+      },
+      {
+        find: /^(?:@vite-hub|vite-hub)\/content\/collections$/,
+        replacement: resolve(workspaceRoot, "packages/content/src/collections.ts"),
+      },
+      {
+        find: /^@vite-hub\/content$/,
+        replacement: resolve(workspaceRoot, "packages/content/src/index.ts"),
+      },
+      {
         find: "@vite-hub/content/editor",
         replacement: resolve(workspaceRoot, "packages/content/src/editor.ts"),
       },

@@ -22,6 +22,7 @@ import databaseFixture from "./database.fixture.json" with { type: "json" }
 import fixtureDocument from "./console.fixture.json" with { type: "json" }
 import manifest from "./package.json" with { type: "json" }
 import { playgroundSkillFiles } from "./skills.ts"
+import { contentConsoleSection } from "../../packages/content/src/vite.ts"
 import { servedSkillsConsoleSection } from "../../packages/vite-hub/src/skills/console.ts"
 import { playgroundCommentsSection, playgroundConsoleContributions, playgroundWebhooksSection } from "./sections.ts"
 
@@ -37,7 +38,10 @@ for (let index = 0; index < 120; index++) {
  const failed = index % 13 === 0
  logs.append({ id: `evt_${index}`, timestamp: new Date(Date.UTC(2026, 9, 28, 14, 32, index)).toISOString(), level: failed ? "error" : index % 9 === 0 ? "warn" : "info", service: index % 3 === 0 ? "agent" : "api", message: failed ? "Payment provider request failed" : index % 3 === 0 ? "Agent invocation completed" : "HTTP request completed", data: { requestId: `req_${index}`, method: "POST", path: failed ? "/api/checkout" : "/api/agents/support", status: failed ? 502 : 200, duration: 42 + index, ...(failed ? { error: { code: "PAYMENT_UNAVAILABLE", why: "The payment provider did not respond before the deadline.", fix: "Check the provider status, then retry with the same idempotency key.", docs: "https://vitehub.dev", data: { provider: "payments", attempt: 1 } } } : { agent: { name: "support", tokens: 234 + index } }) } })
 }
+const { description, icon, id, label, pages, view } = contentConsoleSection
+const playgroundContentSection = { description, icon, id, label, pages: pages?.filter(page => page.id !== "media"), view }
 const sections = [
+  "content",
   "logs",
   "auth",
   "env",
@@ -487,7 +491,7 @@ async function handleAPI(request: IncomingMessage, response: ServerResponse, url
     return true
   }
   if (path === "/_vitehub/api/sections") {
-    json(response, { build: "playground", contributions: [...playgroundConsoleContributions, playgroundCommentsSection, playgroundWebhooksSection, servedSkillsConsoleSection], operations: ["events.deliveries", "events.retry", "events.replay"], projectName: manifest.name, sections: playgroundSections(request) })
+    json(response, { build: "playground", contributions: [...playgroundConsoleContributions, playgroundContentSection, playgroundCommentsSection, playgroundWebhooksSection, servedSkillsConsoleSection], operations: ["events.deliveries", "events.retry", "events.replay"], projectName: manifest.name, sections: playgroundSections(request) })
     return true
   }
 
