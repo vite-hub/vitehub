@@ -90,13 +90,13 @@ function showDraft(session: ContentDraftSession, etag: string): void {
   form.submit()
 }
 
-function watchDraft(session: ContentDraftSession, reopen: string): void {
+function watchDraft(session: ContentDraftSession, reopen: string, signal: AbortSignal): void {
   let accepted = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let running = false
   const check = async () => {
     timer = undefined
-    if (running || document.hidden) return
+    if (running || document.hidden || signal.aborted) return
     if (document.documentElement.hasAttribute(contentDraftHoldAttribute)) {
       timer = setTimeout(check, checkInterval)
       return
@@ -113,6 +113,7 @@ function watchDraft(session: ContentDraftSession, reopen: string): void {
     running = false
     response?.body?.cancel().catch(() => undefined)
     const result = response ? readContentDraftCheck(response.status, response.headers.get("etag"), session.etag) : { kind: "unknown" as const }
+    if (signal.aborted) return
     if (result.kind === "changed") return showDraft(session, result.etag)
     if (result.kind === "expired") {
       if (!accepted) return
@@ -126,12 +127,13 @@ function watchDraft(session: ContentDraftSession, reopen: string): void {
   document.addEventListener("visibilitychange", () => {
     if (document.hidden || timer !== undefined || running) return
     void check()
-  })
+  }, { signal })
   addEventListener(contentDraftCheckEvent, () => {
     if (running) return
     clearTimeout(timer)
     void check()
-  })
+  }, { signal })
+  signal.addEventListener("abort", () => clearTimeout(timer), { once: true })
   timer = setTimeout(check, checkInterval)
 }
 
@@ -149,7 +151,7 @@ function showMissingMarks(tab: HTMLElement): void {
   shadow.append(style, "This page has no content marks. Bind contentField() on the elements that show the document. ", link)
 }
 
-function start({ actions, bar, createTab, linked, notice }: ContextOfAnyLoaderVersion, scriptUrl = import.meta.url): void {
+function start({ actions, bar, createTab, linked, notice, signal }: ContextOfAnyLoaderVersion, scriptUrl = import.meta.url): void {
   const { base, consoleOrigin } = consoleScriptSource(scriptUrl)
   const fields = [...document.querySelectorAll("[data-content-field]")].map(element => element.getAttribute("data-content-field") ?? "")
   const draft = contentDraftUrl(location.origin, base, fields, consoleOrigin)
@@ -165,7 +167,7 @@ function start({ actions, bar, createTab, linked, notice }: ContextOfAnyLoaderVe
   const session = view === "draft" ? readContentDraftSession(stored(contentDraftSessionKey), fields) : undefined
   if (session) {
     restoreScroll()
-    watchDraft(session, draft)
+    watchDraft(session, draft, signal)
   }
   if (view === "draft") notice?.(draftNotice)
   if (actions) {

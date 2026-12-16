@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { contentDraftSessionKey } from "@vite-hub/internal/runtime/page-tools-shared"
+import { contentDraftCheckEvent, contentDraftSessionKey } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import start from "../src/page/content.ts"
 
@@ -17,14 +17,18 @@ function open(search: string) {
   return assign
 }
 
+const stops: AbortController[] = []
+
 function context(given: Partial<ViteHubPageToolContext> = {}) {
+  const stop = new AbortController()
+  stops.push(stop)
   const bar = document.createElement("vitehub-tool")
   document.body.append(bar)
   const notice = vi.fn()
   const value: ViteHubPageToolContext = {
     tool: { id: "content", label: "Content", icon: "i-lucide-file-pen-line", script: "/content-tool.js" },
     bar,
-    signal: new AbortController().signal,
+    signal: stop.signal,
     open: false,
     linked: false,
     createWindow: () => { throw new Error("The Content tool opens no window.") },
@@ -62,6 +66,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  for (const stop of stops.splice(0)) stop.abort()
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -90,6 +95,20 @@ describe("the Draft action of the Content tool", () => {
     start(context().value, script)
     await vi.advanceTimersByTimeAsync(6000)
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it("stops its checks when the tool stops", async () => {
+    vi.useFakeTimers()
+    sessionStorage.setItem(contentDraftSessionKey, JSON.stringify({ token: "frame-token", etag: "first", collection: "posts", id: "hello" }))
+    const fetch = vi.fn(async () => new Response(null, { status: 304 }))
+    vi.stubGlobal("fetch", fetch)
+    open("?vitehub-content-preview=")
+    const stop = new AbortController()
+    start(context({ signal: stop.signal }).value, script)
+    stop.abort()
+    dispatchEvent(new Event(contentDraftCheckEvent))
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it("gives the pill one Draft action, pressed in the draft view, and the notice", () => {
