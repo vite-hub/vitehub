@@ -232,6 +232,21 @@ export default defineMcpPrompt({
 
 A string becomes one user message. Return an array of `{ role, content }` messages for more messages, or `{ description, messages }` for the full result. Invalid arguments get JSON-RPC `-32602`, and so does a thrown error with a 4xx `status`.
 
+### Write a prompt in Markdown
+
+A prompt without arguments needs no module. Put a Markdown file in `server/mcp/prompts/`: the file name is the prompt name, and the text is the one user message of the prompt.
+
+```md [server/mcp/prompts/weekly_summary.md]
+---
+title: Weekly summary
+description: Summarize the drops that changed this week.
+---
+
+Call list_drops, read each drop that changed in the last 7 days, and write one line for each.
+```
+
+The frontmatter is optional. It sets `title`, `description`, and `access: public`, with the same meaning as in `defineMcpPrompt()`. A different field, a frontmatter that is not valid YAML, or a file without text stops the build with [`MCP_PROMPT_MARKDOWN_INVALID`](/docs/mcp/diagnostics/mcp_prompt_markdown_invalid). So does a Markdown file with the name of a prompt module. The dev server reads the file again when you save it.
+
 ## Define a resource
 
 A resource is data that the client reads by its URI, such as a file. Put one `defineMcpResource()` default export in each file of `server/mcp/resources/`. The resource name is the file path below `mcp/resources/` without the extension.

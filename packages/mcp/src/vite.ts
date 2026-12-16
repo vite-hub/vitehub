@@ -3,12 +3,13 @@ import { existsSync, readFileSync } from "node:fs"
 import { viteHubNitroBase } from "@vite-hub/internal/build/page-tools"
 import { createNoExternalAddition, isServerEnvironment, resolveViteHubProjectRoot, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { normalizeNitroPreset } from "@vite-hub/internal/deployment"
-import { createDirectoryDefinitionSource, discoverDefinitions, writeFileIfChanged, writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
+import { createDirectoryDefinitionSource, createSuffixDefinitionSource, discoverDefinitions, writeFileIfChanged, writeFileIfChangedSync } from "@vite-hub/internal/definition-catalog"
 import { mcpPublicRouteNeedsSignedAuth } from "@vite-hub/internal/feature-inputs"
 import { relativeDefinitionFile } from "@vite-hub/internal/inspect"
 import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nitro-kit"
 import { viteHubBasePath } from "@vite-hub/internal/runtime/page-tools-shared"
 import { dirname, relative, resolve } from "pathe"
+import { parse as parseYaml } from "yaml"
 
 import { mcpErrorDiagnostics } from "./error-diagnostics.ts"
 
@@ -66,9 +67,39 @@ export function discoverMcpTools(options: { rootDir: string, serverDirs?: readon
   return tools
 }
 
+const markdownFile = /\.md$/i
+
 function discoverMcpFiles(kind: "prompts" | "resources", options: { rootDir: string, serverDirs?: readonly string[] }): DiscoveredMcpTool[] {
   const serverDirs = options.serverDirs ? [...options.serverDirs] : [resolve(options.rootDir, "server")]
-  return discoverDefinitions<DiscoveredMcpTool>(kind === "prompts" ? "MCP prompt" : "MCP resource", [createDirectoryDefinitionSource(`server-mcp-${kind}`, serverDirs, `mcp/${kind}`)])
+  const modules = createDirectoryDefinitionSource<DiscoveredMcpTool>(`server-mcp-${kind}`, serverDirs, `mcp/${kind}`)
+  if (kind === "resources") return discoverDefinitions("MCP resource", [modules])
+  const markdown = createSuffixDefinitionSource<DiscoveredMcpTool>("server-mcp-prompts-markdown", serverDirs.map(directory => resolve(directory, "mcp/prompts")), markdownFile, (root, file) => relative(root, file).replace(markdownFile, ""))
+  return discoverDefinitions("MCP prompt", [modules, markdown])
+}
+
+function renderMarkdownPrompt(rootDir: string, file: string): string {
+  const invalid = (problem: string) => mcpErrorDiagnostics.MCP_PROMPT_MARKDOWN_INVALID({ message: `[vitehub] ${relativeDefinitionFile(rootDir, file)} is not a valid MCP prompt: ${problem}` })
+  const source = readFileSync(file, "utf8")
+  const frontmatter = /^---\r?\n(?:([\s\S]*?)\r?\n)?---(?:\r?\n|$)/.exec(source)
+  let fields: unknown = {}
+  if (frontmatter) {
+    try {
+      fields = parseYaml(frontmatter[1] ?? "") ?? {}
+    }
+    catch (error) {
+      throw invalid(`the frontmatter is not valid YAML. ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  if (typeof fields !== "object" || fields === null || Array.isArray(fields)) throw invalid("the frontmatter must be a list of `key: value` lines.")
+  const definition: string[] = []
+  for (const [key, value] of Object.entries(fields)) {
+    if (key !== "title" && key !== "description" && key !== "access") throw invalid(`the frontmatter field "${key}" is unknown. Use title, description, or access.`)
+    if (key === "access" ? value !== "public" : typeof value !== "string") throw invalid(key === "access" ? "the frontmatter field \"access\" can only be \"public\"." : `the frontmatter field "${key}" must be text.`)
+    definition.push(`${key}: ${JSON.stringify(value)}`)
+  }
+  const text = source.slice(frontmatter?.[0].length ?? 0).trim()
+  if (!text) throw invalid("the file has no text below the frontmatter.")
+  return `{ ${[...definition, `handler: () => ${JSON.stringify(text)}`].join(", ")} }`
 }
 
 const hooksExtensions = [".ts", ".mts", ".js", ".mjs"]
@@ -131,6 +162,7 @@ function elicitationUnsupportedHost({ dev, preset }: { dev: boolean, preset: str
 }
 
 interface RenderOptions extends Pick<McpOptions, "instructions" | "serverInfo"> {
+  rootDir: string
   auth: boolean | "optional"
   authMcp: string
   elicitationUnsupportedHost: string | undefined
@@ -152,7 +184,9 @@ function renderHandler(files: McpDefinitionFiles, options: RenderOptions): strin
     `import { createMcpHandler } from ${JSON.stringify(options.runtime)}`,
     ...options.auth ? [`import { verifyMcpRequest } from ${JSON.stringify(options.authMcp)}`] : [],
     ...files.tools.map((tool, index) => `import tool${index} from ${JSON.stringify(tool.handler)}`),
-    ...files.prompts.map((prompt, index) => `import prompt${index} from ${JSON.stringify(prompt.handler)}`),
+    ...files.prompts.map((prompt, index) => markdownFile.test(prompt.handler)
+      ? `const prompt${index} = ${renderMarkdownPrompt(options.rootDir, prompt.handler)}`
+      : `import prompt${index} from ${JSON.stringify(prompt.handler)}`),
     ...files.resources.map((resource, index) => `import resource${index} from ${JSON.stringify(resource.handler)}`),
     ...files.hooks ? [`import hooks from ${JSON.stringify(files.hooks)}`] : [],
     "",
@@ -191,8 +225,13 @@ function isDefinitionFile(file: string, serverDirs: readonly string[]): boolean 
     && /\.(?:c|m)?[jt]sx?$/i.test(normalized)
 }
 
+function isMarkdownPrompt(file: string, serverDirs: readonly string[]): boolean {
+  const normalized = file.replaceAll("\\", "/")
+  return markdownFile.test(normalized) && serverDirs.some(directory => normalized.startsWith(`${resolve(directory, "mcp/prompts")}/`))
+}
+
 /**
- * The app MCP server: each file in `server/mcp/tools/` is one tool, each file in `server/mcp/prompts/` one prompt, and
+ * The app MCP server: each file in `server/mcp/tools/` is one tool, each module or Markdown file in `server/mcp/prompts/` one prompt, and
  * each file in `server/mcp/resources/` one resource. The server answers at `route` (`/mcp`). By default,
  * every request needs an OAuth access token from `mcpOAuth()` of `vite-hub/auth/mcp`, and the server answers
  * the OAuth discovery documents at the origin root. `auth: false` makes every definition public. `publicRoute` serves the tools with `access: "public"` to anyone.
@@ -222,9 +261,9 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
   const write = (writer: (file: string, contents: string) => unknown) => {
     const files = discoverAll({ rootDir: projectRoot, serverDirs })
     const publicPath = publicRoute ? `${base}${publicRoute}` : undefined
-    const written = [writer(handlerFile(), renderHandler(files, { auth, ...imports, ...server(), publicRoute: publicPath, name: name(), route: `${base}${route}` }))]
+    const written = [writer(handlerFile(), renderHandler(files, { rootDir: projectRoot, auth, ...imports, ...server(), publicRoute: publicPath, name: name(), route: `${base}${route}` }))]
     written.push(writer(typesFile(), renderTypes(typesFile(), files.hooks)))
-    if (publicRoute) written.push(writer(publicHandlerFile(), renderHandler(files, { auth: false, ...imports, ...server(), publicRoute: publicPath, name: name(), only: "public", route: `${base}${publicRoute}` })))
+    if (publicRoute) written.push(writer(publicHandlerFile(), renderHandler(files, { rootDir: projectRoot, auth: false, ...imports, ...server(), publicRoute: publicPath, name: name(), only: "public", route: `${base}${publicRoute}` })))
     return written
   }
   const fields = (kind: "prompts" | "resources" | "tools") => [
@@ -307,12 +346,15 @@ export function hubMcp(options: McpVitePluginOptions = {}): McpVitePlugin {
       },
     },
     configureServer(server) {
+      const rewrite = () => Promise.all(write(writeFileIfChanged)).catch(error => server.config.logger.error(String(error)))
       const refresh = (file: string) => {
-        if (!isDefinitionFile(file, serverDirs)) return
-        Promise.all(write(writeFileIfChanged)).catch(error => server.config.logger.error(String(error)))
+        if (isDefinitionFile(file, serverDirs) || isMarkdownPrompt(file, serverDirs)) rewrite()
       }
       server.watcher.on("add", refresh)
       server.watcher.on("unlink", refresh)
+      server.watcher.on("change", (file) => {
+        if (isMarkdownPrompt(file, serverDirs)) rewrite()
+      })
     },
   }
 }

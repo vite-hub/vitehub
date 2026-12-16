@@ -77,7 +77,8 @@
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs",
     "readerly": "catalog:runtime",
-    "valibot": "catalog:runtime"
+    "valibot": "catalog:runtime",
+    "yaml": "catalog:tooling"
   },
   "devDependencies": {
     "@ai-sdk/mcp": "catalog:ai",
