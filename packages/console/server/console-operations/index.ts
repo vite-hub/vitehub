@@ -1,7 +1,7 @@
 import { consoleOperationConfirmKey, consoleOperations, findConsoleOperation } from "@vite-hub/internal/console-operations"
-import { operationErrorOf, operationResultOf } from "@vite-hub/internal/operations"
+import { operationErrorOf } from "@vite-hub/internal/operations"
 import { createRegistry } from "whocalls"
-import { createHttpHandler } from "whocalls/http"
+import { createHttpHandler, failureStatus } from "whocalls/http"
 
 import { consoleErrorDiagnostics } from "../../src/error-diagnostics.ts"
 import { consoleHandledOperation } from "../../src/operation-registry.ts"
@@ -32,15 +32,18 @@ const handlers: ConsoleOperationHandlers = {
   ...accessHandlers,
 }
 
-interface ConsoleOperationApp extends ConsoleOperationCall {
-  unexpected?: { error: unknown }
-}
-
 const callers = { cli: "http", console: "ui", mcp: "mcp" } as const satisfies Record<ConsoleOperationCall["surface"], OperationCaller>
 
 export const consoleRegistry = createRegistry(
-  consoleOperations.map(operation => consoleHandledOperation<ConsoleOperationApp>(operation, (input, app) => runHandler(operation, input, app))),
-  { callers: ["cli", ...Object.values(callers)], name: "vitehub-console", version: "0.0.0" },
+  consoleOperations.map(operation => consoleHandledOperation<ConsoleOperationCall>(operation, (input, app) => runHandler(operation, input, app))),
+  {
+    callers: ["cli", ...Object.values(callers)],
+    name: "vitehub-console",
+    onCall: ({ error, result }) => {
+      if (error !== undefined) console.error(`[vitehub] The Console operation ${result.operation} failed.`, error)
+    },
+    version: "0.0.0",
+  },
 )
 
 function assertConsoleOperationConfirmed(operation: ConsoleOperationOf<ConsoleOperationName>, input: unknown): void {
@@ -48,7 +51,7 @@ function assertConsoleOperationConfirmed(operation: ConsoleOperationOf<ConsoleOp
   if (confirm && Reflect.get(Object(input), confirm) !== true) throw ConsoleOperationProblem.of(409, consoleErrorDiagnostics.CONSOLE_OPERATION_UNCONFIRMED({ key: confirm, name: operation.name }))
 }
 
-async function runHandler(operation: ConsoleOperationOf<ConsoleOperationName>, input: unknown, app: ConsoleOperationApp): Promise<unknown> {
+async function runHandler(operation: ConsoleOperationOf<ConsoleOperationName>, input: unknown, app: ConsoleOperationCall): Promise<unknown> {
   try {
     assertConsoleOperationConfirmed(operation, input)
     const team: unknown = Reflect.get(Object(input), "team")
@@ -58,31 +61,24 @@ async function runHandler(operation: ConsoleOperationOf<ConsoleOperationName>, i
     return await handler(input, context)
   }
   catch (error) {
-    if (error instanceof ConsoleOperationProblem) throw operationErrorOf(error)
-    app.unexpected = { error }
-    throw error
+    throw error instanceof ConsoleOperationProblem ? operationErrorOf(error) : error
   }
 }
 
 export async function runConsoleOperation(name: string, input: unknown, call: ConsoleOperationCall): Promise<unknown> {
   if (!findConsoleOperation(name)) throw ConsoleOperationProblem.of(404, consoleErrorDiagnostics.CONSOLE_OPERATION_NOT_FOUND({ name }))
-  const app: ConsoleOperationApp = { ...call }
-  const result = operationResultOf(await consoleRegistry.call(name, input, { app, caller: callers[call.surface] }))
-  if (result.ok) return result.value
-  if (app.unexpected) throw app.unexpected.error
-  throw new ConsoleOperationProblem(result.status, result.code, result.message, result.fix)
+  const result = await consoleRegistry.call(name, input, { app: call, caller: callers[call.surface] })
+  if (result.ok) return result.output
+  const { failure } = result
+  throw new ConsoleOperationProblem(failure.status ?? failureStatus(failure.code), failure.code, failure.why, failure.fix)
 }
 
-export function consoleOperationHandler(app: ConsoleOperationApp, origin: string): HttpHandler {
-  return createHttpHandler(consoleRegistry, { base: "/api/operations", context: () => ({ app }), origins: [origin] })
+export function consoleOperationHandler(app: ConsoleOperationCall, origin: string): HttpHandler {
+  return createHttpHandler(consoleRegistry, { base: "/api/operations", caller: () => callers[app.surface], context: () => ({ app }), origins: [origin] })
 }
 
 export async function serveConsoleOperation(call: ConsoleOperationCall, origin: string): Promise<Response> {
-  const app: ConsoleOperationApp = { ...call }
-  const request = new Request(call.request)
-  request.headers.set("whocalls-caller", callers[call.surface])
-  const response = await consoleOperationHandler(app, origin).fetch(request)
-  if (app.unexpected) throw app.unexpected.error
+  const response = await consoleOperationHandler(call, origin).fetch(call.request)
   response.headers.set("cache-control", "no-store")
   return response
 }

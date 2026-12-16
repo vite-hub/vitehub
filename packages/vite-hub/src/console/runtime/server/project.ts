@@ -1,4 +1,4 @@
-import { operationInputJsonSchema, operationResultOf } from "@vite-hub/internal/operations"
+import { operationInputJsonSchema } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
 import { allowedConsoleSections, consoleOperationGranted, readConsoleOperationUser } from "./access.ts"
@@ -99,9 +99,9 @@ export async function readConsoleProject(ctx: Pick<ConsoleOperationContext, "app
 async function countOpenComments(registry: ReturnType<typeof consoleOperationRegistry>, ctx: Pick<ConsoleOperationContext, "app" | "caller">): Promise<{ open: number } | undefined> {
   // SAFETY: A Console user from the Auth adapter has the id that the operation user needs.
   const user = ctx.app.user ?? await readConsoleOperationUser(ctx.app.access) as OperationUser | undefined ?? null
-  const result = operationResultOf(await registry.call("comments.list", { limit: 500 }, { ...ctx, app: { ...ctx.app, user } }))
+  const result = await registry.call("comments.list", { limit: 500 }, { ...ctx, app: { ...ctx.app, user } })
   if (!result.ok) return undefined
-  const threads = v.safeParse(v.array(v.object({ status: v.string() })), result.value)
+  const threads = v.safeParse(v.array(v.object({ status: v.string() })), result.output)
   if (threads.success) return { open: threads.output.filter(thread => thread.status === "open").length }
 }
 

@@ -1,7 +1,7 @@
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm"
 
 import { readBoundedHttpBody } from "@vite-hub/internal/http-request"
-import { operationErrorOf, operationInputJsonSchema, operationResultOf } from "@vite-hub/internal/operations"
+import { failureStatus, operationErrorOf, operationInputJsonSchema } from "@vite-hub/internal/operations"
 import { getCloudflareEnv, runWithActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env"
 import { siteAccessRoles } from "@vite-hub/internal/site-token"
 import { authSqliteSchema } from "vite-hub/auth/schema"
@@ -421,10 +421,10 @@ export async function runHostedCommentsOperation(db: ConsoleDatabase, project: H
   const member = await hostedMember(db, project, input.userId)
   if (!member) return failure(403, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_ACCESS_ENDED())
   const who: CommentsCaller = { runtime: hostedComments(db, project).runtime, user: userOf(member), gate: {}, console: true }
-  const result = operationResultOf(await siteRegistry.call(operation.name, input.input ?? {}, { app: who, caller: input.reference ? "mcp" : "ui" }))
-  if (result.ok) return { ok: true, status: 200, value: result.value ?? null }
-  const { code, fix, message, status } = result
-  return { error: { code, message, ...(fix ? { fix } : {}) }, ok: false, status }
+  const result = await siteRegistry.call(operation.name, input.input ?? {}, { app: who, caller: input.reference ? "mcp" : "ui" })
+  if (result.ok) return { ok: true, status: 200, value: result.output ?? null }
+  const { code, fix, status, why } = result.failure
+  return { error: { code, message: why, ...(fix ? { fix } : {}) }, ok: false, status: status ?? failureStatus(code) }
 }
 
 function roomProjectId(documentId: string | null): string | undefined {

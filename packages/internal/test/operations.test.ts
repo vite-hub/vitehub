@@ -3,10 +3,9 @@ import { describe, expect, it, vi } from "vitest"
 
 import { createConsoleKeyPair } from "../src/console-signature.ts"
 import { OperationDefinitionError } from "whocalls"
-import { callOperation, collectOperationContributions, createOperationRegistry, defineOperation, isPromptFreeMcpWrite, operationCliPath, operationInputJsonSchema, operationListed, operationResultOf, operationSection, operationsOf, projectRootHash, promptFreeMcpWriteList, table } from "../src/operations.ts"
+import { callOperation, collectOperationContributions, createOperationRegistry, defineOperation, isPromptFreeMcpWrite, operationCliPath, operationInputJsonSchema, operationListed, operationSection, operationsOf, projectRootHash, promptFreeMcpWriteList, table } from "../src/operations.ts"
 
-import type { OperationApp, OperationRegistry, OperationResult } from "../src/operations.ts"
-import { operationRpcResponse } from "../test-utils/operation-rpc.ts"
+import type { OperationApp, OperationRegistry, Result } from "../src/operations.ts"
 
 const greet = defineOperation({
   description: "Greet someone.",
@@ -22,8 +21,8 @@ function app(sections: "all" | readonly string[]): OperationApp {
   return { access: { mode: "open", sections }, user: null }
 }
 
-async function call(registry: OperationRegistry, name: string, input: unknown, sections: "all" | readonly string[]): Promise<OperationResult> {
-  return operationResultOf(await registry.call(name, input, { app: app(sections), caller: "http" }))
+async function call(registry: OperationRegistry, name: string, input: unknown, sections: "all" | readonly string[]): Promise<Result> {
+  return await registry.call(name, input, { app: app(sections), caller: "http" })
 }
 
 const done = { mcp: { catalog: true }, report: () => "Done." } as const
@@ -75,40 +74,40 @@ describe("operations named by their file path", () => {
 describe("operations", () => {
   it("runs an operation by name with a checked input", async () => {
     const registry = createOperationRegistry([{ operations: [greet] }])
-    expect(await call(registry, "demo.greet", { name: "Ada" }, "all")).toEqual({ ok: true, value: "hello Ada" })
+    expect(await call(registry, "demo.greet", { name: "Ada" }, "all")).toMatchObject({ ok: true, output: "hello Ada" })
   })
 
   it("reports invalid input with a code and a fix", async () => {
     const registry = createOperationRegistry([{ operations: [greet] }])
     const result = await call(registry, "demo.greet", { name: 1 }, "all")
-    expect(result).toMatchObject({ code: "WHOCALLS_INVALID_INPUT", ok: false, status: 400 })
-    expect(result.ok === false && result.message).toContain("name")
+    expect(result).toMatchObject({ failure: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
+    expect(result.ok === false && result.failure.why).toContain("name")
   })
 
   it("maps a thrown error in the registry, not in the definition that another bundle holds", async () => {
     const error = Object.assign(new Error("The store is full."), { code: "DEMO_FULL", fix: "Delete a row.", status: 409 })
     const failing = defineOperation({ ...greet, run: () => Promise.reject(error) })
     const registry = createOperationRegistry([{ operations: [failing] }])
-    expect(await call(registry, "demo.greet", { name: "Ada" }, "all")).toMatchObject({ code: "DEMO_FULL", fix: "Delete a row.", message: "The store is full.", ok: false, status: 409 })
+    expect(await call(registry, "demo.greet", { name: "Ada" }, "all")).toMatchObject({ failure: { code: "DEMO_FULL", fix: "Delete a row.", status: 409, why: "The store is full." }, ok: false })
     await expect(failing.run({ name: "Ada" }, { app: app("all"), call: registry.call, caller: "http", signal: new AbortController().signal })).rejects.toBe(error)
   })
 
   it("denies a call outside the section of the access", async () => {
     const registry = createOperationRegistry([{ operations: [greet] }])
-    expect(await call(registry, "demo.greet", { name: "Ada" }, ["other"])).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false, status: 403 })
+    expect(await call(registry, "demo.greet", { name: "Ada" }, ["other"])).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
   })
 
   it("lets a read-only grant run reads and dry runs, and refuses writes", async () => {
     const write = defineOperation({ ...done, description: "Write.", input: v.object({ dryRun: v.optional(v.boolean()) }), kind: "write", name: "demo.write", readOnlyWhen: input => input.dryRun === true, run: () => "done", section: "demo" })
     const registry = createOperationRegistry([{ operations: [greet, write] }])
     const readOnly = ["demo:read"]
-    expect(await call(registry, "demo.greet", { name: "Ada" }, readOnly)).toEqual({ ok: true, value: "hello Ada" })
-    expect(await call(registry, "demo.write", { dryRun: true }, readOnly)).toEqual({ ok: true, value: "done" })
+    expect(await call(registry, "demo.greet", { name: "Ada" }, readOnly)).toMatchObject({ ok: true, output: "hello Ada" })
+    expect(await call(registry, "demo.write", { dryRun: true }, readOnly)).toMatchObject({ ok: true, output: "done" })
     const refused = await call(registry, "demo.write", {}, readOnly)
-    expect(refused).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false, status: 403 })
-    expect(refused.ok === false && refused.fix).toContain('without ":read"')
+    expect(refused).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
+    expect(refused.ok === false && refused.failure.fix).toContain('without ":read"')
     expect(await call(registry, "demo.write", {}, ["demo:read", "demo"])).toMatchObject({ ok: true })
-    expect(await call(registry, "demo.greet", { name: "Ada" }, ["other:read"])).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false })
+    expect(await call(registry, "demo.greet", { name: "Ada" }, ["other:read"])).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
   })
 
   it("reads the section from the input when the section is a function", async () => {
@@ -123,7 +122,7 @@ describe("operations", () => {
     })
     const registry = createOperationRegistry([{ operations: [dynamic] }])
     expect(await call(registry, "demo.dynamic", { section: "a" }, ["a"])).toMatchObject({ ok: true })
-    expect(await call(registry, "demo.dynamic", { section: "b" }, ["a"])).toMatchObject({ ok: false, status: 403 })
+    expect(await call(registry, "demo.dynamic", { section: "b" }, ["a"])).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
   })
 
   it.each(["demo:media", "demo:read", "demo:media:read"])("reserves %s for grants instead of static section ids", (section) => {
@@ -137,7 +136,7 @@ describe("operations", () => {
     const registry = createOperationRegistry([{ operations: [dynamic] }])
     for (const section of ["demo:media", "demo:read", "demo:media:read"]) {
       for (const access of [["demo"], [section], [`${section}:read`], "all"] as const) {
-        expect(await call(registry, "demo.greet", { section }, access)).toMatchObject({ ok: false, status: 403 })
+        expect(await call(registry, "demo.greet", { section }, access)).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
       }
       expect(operationSection(dynamic, { section })).toBeUndefined()
     }
@@ -151,7 +150,7 @@ describe("operations", () => {
     const registry = createOperationRegistry([{ operations: [dynamic] }])
     const edit = ["demo:edit"]
     expect(await call(registry, "demo.greet", { section: "demo" }, edit)).toMatchObject({ ok: true })
-    expect(await call(registry, "demo.greet", { section: "other" }, edit)).toMatchObject({ ok: false, status: 403 })
+    expect(await call(registry, "demo.greet", { section: "other" }, edit)).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
     expect(operationSection(dynamic, { section: "demo:edit" })).toBeUndefined()
   })
 
@@ -165,22 +164,22 @@ describe("operations", () => {
     expect(operationSection(read, { store: "a:b" })).toBe("demo")
 
     const media = ["demo:media"]
-    expect(await call(registry, "demo.save", { store: "media" }, media)).toEqual({ ok: true, value: "done" })
+    expect(await call(registry, "demo.save", { store: "media" }, media)).toMatchObject({ ok: true, output: "done" })
     const refused = await call(registry, "demo.save", {}, media)
-    expect(refused).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false, status: 403 })
-    expect(refused.ok === false && refused.fix).toContain('"demo:default"')
-    expect(refused.ok === false && refused.fix).toContain('"demo" (every scope)')
-    expect(await call(registry, "demo.save", { store: "read" }, media)).toMatchObject({ ok: false, status: 403 })
+    expect(refused).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
+    expect(refused.ok === false && refused.failure.fix).toContain('"demo:default"')
+    expect(refused.ok === false && refused.failure.fix).toContain('"demo" (every scope)')
+    expect(await call(registry, "demo.save", { store: "read" }, media)).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
 
     const mediaRead = ["demo:media:read"]
     expect(await call(registry, "demo.store", { store: "media" }, mediaRead)).toMatchObject({ ok: true })
-    expect(await call(registry, "demo.save", { store: "media" }, mediaRead)).toMatchObject({ ok: false, status: 403 })
+    expect(await call(registry, "demo.save", { store: "media" }, mediaRead)).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
 
     for (const sections of [["demo"], "all"] as const) {
       expect(await call(registry, "demo.save", { store: "private" }, sections)).toMatchObject({ ok: true })
     }
     expect(await call(registry, "demo.store", { store: "private" }, ["demo:read"])).toMatchObject({ ok: true })
-    expect(await call(registry, "demo.save", { store: "private" }, ["demo:read"])).toMatchObject({ ok: false, status: 403 })
+    expect(await call(registry, "demo.save", { store: "private" }, ["demo:read"])).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
 
     expect(operationListed(app(media).access, write, write)).toBe(true)
     expect(operationListed(app(mediaRead).access, write, write)).toBe(false)
@@ -206,15 +205,15 @@ describe("operations", () => {
     })
     const registry = createOperationRegistry([{ operations: [dynamic] }])
     for (const sections of ["all", ["demo"], ["demo:read"]] as const) {
-      expect(await call(registry, "demo.dynamic", { section: "unknown" }, sections)).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false, status: 403 })
+      expect(await call(registry, "demo.dynamic", { section: "unknown" }, sections)).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
     }
     expect(run).not.toHaveBeenCalled()
-    expect(await call(registry, "demo.dynamic", { section: "demo" }, "all")).toEqual({ ok: true, value: "done" })
+    expect(await call(registry, "demo.dynamic", { section: "demo" }, "all")).toMatchObject({ ok: true, output: "done" })
   })
 
   it("returns a coded failure for an invalid operation target without dispatch", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
-    expect(await callOperation({ env: {}, fetch, url: "not a URL" }, "demo.greet", { name: "Ada" })).toMatchObject({ code: "INTERNAL_R0024", ok: false })
+    expect(await callOperation({ env: {}, fetch, url: "not a URL" }, "demo.greet", { name: "Ada" })).toMatchObject({ failure: { code: "INTERNAL_R0024" }, ok: false })
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -225,7 +224,7 @@ describe("operations", () => {
       VITEHUB_CONSOLE_COOKIE: "session=token",
       VITEHUB_CONSOLE_PRIVATE_KEY_CI: privateKey,
     }
-    const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => operationRpcResponse(init?.body, { ok: true, value: "done" }))
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ changed: "no", durationMs: 0, ok: true, operation: "demo.greet", output: "done" }))
     expect(await callOperation({ env, fetch, url: "http://localhost:5173", ...(discovered ? { roots: ["/app"] } : {}) }, "demo.greet", { name: "Ada" })).toMatchObject({ ok: true })
     const headers = new Headers(fetch.mock.calls[0]![1]?.headers)
     expect(headers.has("x-vitehub-signature")).toBe(!discovered)
@@ -234,24 +233,26 @@ describe("operations", () => {
 
   it.each([true, false])("says to pass --url when a dev server that the command found asks for sign-in (found: %s)", async found => {
     const fix = "For the CLI, set `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`."
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ code: "CONSOLE_SIGNATURE_MISSING", fix, message: "This request is not signed.", ok: false, status: 401 }, { status: 401 }))
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ changed: "no", durationMs: 0, failure: { code: "CONSOLE_SIGNATURE_MISSING", fix, status: 401, why: "This request is not signed." }, ok: false, operation: "demo.greet" }, { status: 401 }))
     const result = await callOperation({ env: {}, fetch, url: "http://localhost:5173", ...(found ? { roots: ["/app"] } : {}) }, "demo.greet", { name: "Ada" })
     expect(result).toMatchObject({
-      code: "CONSOLE_SIGNATURE_MISSING",
-      fix: found ? `Pass --url http://localhost:5173 to send credentials. A command sends none to the dev server that it finds. ${fix}` : fix,
+      failure: {
+        code: "CONSOLE_SIGNATURE_MISSING",
+        fix: found ? `Pass --url http://localhost:5173 to send credentials. A command sends none to the dev server that it finds. ${fix}` : fix,
+        status: 401,
+      },
       ok: false,
-      status: 401,
     })
   })
 
   it("returns a coded failure when the operation response body is interrupted", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(new ReadableStream({
       start(controller) {
-        controller.enqueue(new TextEncoder().encode('{"ok":true,"value":'))
+        controller.enqueue(new TextEncoder().encode('{"ok":true,"output":'))
         controller.error(new Error("Connection reset"))
       },
     })))
-    expect(await callOperation({ env: {}, fetch, url: "https://example.com" }, "demo.greet", { name: "Ada" })).toMatchObject({ code: "INTERNAL_R0024", message: expect.stringContaining("Connection reset"), ok: false })
+    expect(await callOperation({ env: {}, fetch, url: "https://example.com" }, "demo.greet", { name: "Ada" })).toMatchObject({ failure: { code: "INTERNAL_R0024", why: expect.stringContaining("Connection reset") }, ok: false })
   })
 
   it("keeps the diagnostic fields of a thrown error", async () => {
@@ -267,8 +268,8 @@ describe("operations", () => {
       section: false,
     })
     const registry = createOperationRegistry([{ operations: [failing] }])
-    expect(await call(registry, "demo.fail", {}, [])).toEqual({
-      code: "DEMO_R0001", details: { id: 1 }, fix: "Save a draft first.", message: "Nothing to publish.", ok: false, status: 409,
+    expect(await call(registry, "demo.fail", {}, [])).toMatchObject({
+      failure: { code: "DEMO_R0001", details: { id: 1 }, fix: "Save a draft first.", status: 409, why: "Nothing to publish." }, ok: false,
     })
   })
 

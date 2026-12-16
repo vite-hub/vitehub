@@ -1,4 +1,4 @@
-import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
+import { operationRpcBase, operationRpcPath } from "@vite-hub/internal/operation-rpc"
 
 import { consoleState } from "../../internal.ts"
 import { consoleAccessWrites, readConsoleOperationUser, withConsoleAccess, type ConsoleAccess, type ConsoleAccessRoute } from "./access.ts"
@@ -190,7 +190,7 @@ export async function checkConsoleDocumentPreview(
   const page = new URL(url, "http://vitehub.invalid")
   const rpc = context.request ? new URL(context.request.url) : undefined
   if (page.origin !== "http://vitehub.invalid" && page.origin !== rpc?.origin) throw consoleRequestError(409, "The page URL of the document is not on this app.")
-  const base = rpc?.pathname.endsWith(operationRpcPath) ? rpc.pathname.slice(0, -operationRpcPath.length) : ""
+  const base = rpc ? operationRpcBase(rpc.pathname)?.slice(0, -operationRpcPath.length) ?? "" : ""
   const below = base && (page.pathname === base || page.pathname.startsWith(`${base}/`)) ? page.pathname.slice(base.length) || "/" : page.pathname
   return { path: `${below}${page.search}` }
 }

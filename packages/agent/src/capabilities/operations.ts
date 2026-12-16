@@ -77,12 +77,12 @@ async function authUser(context: AgentCapabilityContext): Promise<OperationUser 
 
 async function operationTools(context: AgentCapabilityContext, options: { approve: OperationsApproval, conversations?: "all" | "participant", include: readonly string[], overrideLeases: boolean, registry?: OperationRegistry, user?: OperationsCapabilityOptions["user"] }): Promise<AgentToolSet> {
   const {
+    failureStatus,
     installedOperationRegistry,
     installedOperationSectionResolver,
     operationCall,
     operationInputJsonSchema,
     operationListed,
-    operationResultOf,
   } = await import("@vite-hub/internal/operations")
   const registry = options.registry ?? await installedOperationRegistry()
   if (!registry) {
@@ -107,7 +107,7 @@ async function operationTools(context: AgentCapabilityContext, options: { approv
     tools[operationToolName(operation.name)] = defineInternalTool({
       description: operation.description,
       execute: async (input) => {
-        const result = operationResultOf(await registry.call(operation.name, input, {
+        const result = await registry.call(operation.name, input, {
           app: {
             access,
             ...(context.invoker ? { actor: context.invoker } : {}),
@@ -117,10 +117,11 @@ async function operationTools(context: AgentCapabilityContext, options: { approv
           },
           caller: "agent",
           ...(unapproved.has(input) ? { readOnly: true } : {}),
-        }))
-        if (result.ok) return result.value
-        if (result.status < 500) return { error: { code: result.code, ...(result.details ? { details: result.details } : {}), ...(result.fix ? { fix: result.fix } : {}), message: result.message }, ok: false as const }
-        throw Object.assign(new Error(result.message), { code: result.code })
+        })
+        if (result.ok) return result.output
+        const { code, details, fix, status, why } = result.failure
+        if ((status ?? failureStatus(code)) < 500) return { error: { code, ...(details ? { details } : {}), ...(fix ? { fix } : {}), message: why }, ok: false as const }
+        throw Object.assign(new Error(why), { code })
       },
       inputSchema: operationInputJsonSchema(operation),
       metadata: { operations: { kind: operation.kind, name: operation.name } },

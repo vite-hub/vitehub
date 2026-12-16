@@ -7,7 +7,7 @@ import { consoleProject, projectFetch, projectUrl } from "./project"
 import { consoleDiagnostic, consoleDiagnosticAction, consoleStatusDiagnosticCode, isConsoleDiagnosticCode, type ConsoleDiagnosticData } from "../diagnostics"
 import { consoleBootErrorDiagnostics } from "../../../console-client-diagnostics.ts"
 
-import type { OperationRegistry } from "@vite-hub/internal/operations"
+import type { Failure, OperationRegistry } from "@vite-hub/internal/operations"
 
 const consoleApiMarker = "/_vitehub/api/"
 
@@ -91,6 +91,15 @@ function consoleFailureFields(value: unknown): { code?: string, details?: Record
     code: typeof body?.code === "string" ? body.code : undefined,
     details: record(body?.details),
   }
+}
+
+/**
+ * The `ConsoleRequestError` of a failed whocalls call. An error `answer` gives its status and fields, also when a Console
+ * route refused the call before an operation ran and answered `{ ok: false, code, message }`, which has no `failure`.
+ */
+export async function consoleFailureError(failure: Failure, answer: Response | undefined): Promise<ConsoleRequestError> {
+  if (answer && !answer.ok) return await consoleResponseError(answer)
+  return new ConsoleRequestError(failure.status ?? 502, consoleErrorFields(failure), consoleFailureFields(failure))
 }
 
 /** Read a failed response into a `ConsoleRequestError`. A short plain-text body, such as one from host middleware, becomes the why. */
@@ -415,9 +424,7 @@ export async function requestConsoleOperation(
     }
     return result.output
   }
-  if (result.failure.code === "WHOCALLS_BAD_RESPONSE" && answer) throw await consoleResponseError(answer)
-  const status = answer && !answer.ok ? answer.status : result.failure.status ?? 502
-  throw new ConsoleRequestError(status, consoleErrorFields(result.failure), consoleFailureFields(result.failure))
+  throw await consoleFailureError(result.failure, answer)
 }
 
 /**

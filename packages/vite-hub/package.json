@@ -1178,7 +1178,6 @@
     "@vite-hub/env": "workspace:*",
     "@vite-hub/runtime": "workspace:*",
     "@vite-hub/source": "workspace:*",
-    "birpc": "catalog:runtime",
     "confbox": "^0.3.2",
     "h3": "catalog:unjs",
     "jiti": "catalog:unjs",

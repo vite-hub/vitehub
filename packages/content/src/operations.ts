@@ -1,5 +1,5 @@
 import { isPlainRecord } from "@vite-hub/internal/object"
-import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
+import { operationRpcBase, operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { defineOperation } from "@vite-hub/internal/operations"
 import { siteDraftLink } from "@vite-hub/internal/site-token"
 import { ViteHubError } from "@vite-hub/runtime"
@@ -404,8 +404,7 @@ const diff = defineOperation({
 function requestSite(request: Request | undefined): string | undefined {
   if (!request) return undefined
   const { origin, pathname } = new URL(request.url)
-  const mount = pathname.endsWith(operationRpcPath) ? pathname.slice(0, -operationRpcPath.length) : ""
-  return `${origin}${mount}`
+  return `${origin}${operationRpcBase(pathname)?.slice(0, -operationRpcPath.length) ?? ""}`
 }
 
 const share = defineOperation({

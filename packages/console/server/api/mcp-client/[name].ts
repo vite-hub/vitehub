@@ -1,15 +1,15 @@
 import { consoleMcpCallbackPath } from "@vite-hub/internal/console-mcp"
-import { consoleOutboundFetch } from "../../src/outbound-fetch.ts"
+import { consoleOutboundFetch } from "../../../src/outbound-fetch.ts"
 import { resolvePublicUrl } from "@vite-hub/runtime"
 import { withAuthorization } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
 
-import { consoleApiKeyOf } from "../../src/api-keys.ts"
-import { databaseConsoleMcpRecords } from "../../src/mcp-client-records.ts"
-import { answerConsoleMcpCall, consoleMcpReplyStatus, readConsoleMcpRequest } from "../../src/mcp-client-rpc.ts"
-import { readConsoleRuntimeEnv } from "../../src/runtime-env.ts"
-import { consoleSecretProblem, consoleSecretVariable } from "../../src/token-box.ts"
-import { allowPrivateProjects, consoleActiveTeamOf, consoleCallerUser, consoleDiagnosticProblem, consoleProblem, consoleTeamCaller, spendForwardBudget } from "../utils/console.ts"
+import { consoleApiKeyOf } from "../../../src/api-keys.ts"
+import { databaseConsoleMcpRecords } from "../../../src/mcp-client-records.ts"
+import { consoleMcpHandler } from "../../../src/mcp-client-rpc.ts"
+import { readConsoleRuntimeEnv } from "../../../src/runtime-env.ts"
+import { consoleSecretProblem, consoleSecretVariable } from "../../../src/token-box.ts"
+import { allowPrivateProjects, consoleActiveTeamOf, consoleCallerUser, consoleDiagnosticProblem, consoleProblem, consoleTeamCaller, spendForwardBudget } from "../../utils/console.ts"
 
 const withSession = withAuthorization(true, async (request: Request, authorization) => {
   if (request.method !== "POST") return new Response(null, { headers: { allow: "POST" }, status: 405 })
@@ -19,21 +19,13 @@ const withSession = withAuthorization(true, async (request: Request, authorizati
   const secret = readConsoleRuntimeEnv(consoleSecretVariable, request)
   const problem = consoleSecretProblem(secret)
   if (problem || !secret) return consoleProblem(500, "CONSOLE_SECRET_NOT_CONFIGURED", problem ?? "")
-  const text = await readConsoleMcpRequest(request)
-  if (text === undefined) return consoleProblem(413, "CONSOLE_REQUEST_INVALID", "The call is too large. Send tool arguments under 256 KiB.")
-  let body: unknown
-  try {
-    body = JSON.parse(text)
-  }
-  catch {
-    return consoleProblem(400, "CONSOLE_REQUEST_INVALID", "The request body is not JSON.")
-  }
   const user = consoleCallerUser(authorization.user)
   const spent = await spendForwardBudget({ user }, "mcp-client")
   if (spent) return consoleDiagnosticProblem(429, spent.diagnostic, { "retry-after": String(spent.retryAfter) })
   const { db } = useDatabase("default")
   const allowPrivate = allowPrivateProjects()
-  const reply = await answerConsoleMcpCall(body, {
+  const origin = resolvePublicUrl({ request }) ?? new URL(request.url).origin
+  const response = await consoleMcpHandler({
     allowPrivate,
     apps: async () => {
       const caller = await consoleTeamCaller(user, consoleActiveTeamOf(authorization.session))
@@ -42,10 +34,11 @@ const withSession = withAuthorization(true, async (request: Request, authorizati
     },
     fetch: consoleOutboundFetch(allowPrivate),
     records: databaseConsoleMcpRecords(db, secret),
-    redirectUrl: `${resolvePublicUrl({ request }) ?? new URL(request.url).origin}${consoleMcpCallbackPath}`,
+    redirectUrl: `${origin}${consoleMcpCallbackPath}`,
     userId: user.id,
-  })
-  return Response.json(reply, { headers: { "cache-control": "no-store" }, status: consoleMcpReplyStatus(reply) })
+  }, origin).fetch(request)
+  response.headers.set("cache-control", "no-store")
+  return response
 })
 
 export default {

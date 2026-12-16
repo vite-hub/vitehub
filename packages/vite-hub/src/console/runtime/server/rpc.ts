@@ -1,6 +1,6 @@
 import "#vitehub/console/app"
 import { consoleBodySha256 } from "@vite-hub/internal/console-signature"
-import { assertOperationConfirmation, assertOperationConfirmed, assertOperationProject, isPromptFreeMcpWrite, operationAccessAllows, operationCall, operationConfirmationHeader, operationRootHeader, operationRpcBase, operationSection, projectRootHash } from "@vite-hub/internal/operations"
+import { assertOperationConfirmation, assertOperationConfirmed, assertOperationProject, isPromptFreeMcpWrite, operationAccessAllows, operationCall, operationConfirmationHeader, operationRootHeader, operationRpcBase, operationSection, operationSurfaceHeader, projectRootHash } from "@vite-hub/internal/operations"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { createHttpHandler } from "@vite-hub/internal/operation-rpc"
 
@@ -72,18 +72,11 @@ async function assertConsoleConfirmation(operation: AnyOperation, rawInput: unkn
   }
 }
 
-/** The caller of a call comes from the signed identity only. A signed CLI call runs as `http`, an unsigned one as `ui`. */
-function consoleOperationCaller(access: ConsoleAccess): OperationCaller {
-  const surface = access.surface ?? access.via ?? "console"
-  if (surface === "mcp") return "mcp"
-  return surface === "console" ? "ui" : "http"
+function consoleOperationSurface(access: ConsoleAccess, request: Request): { caller: OperationCaller, surface: NonNullable<OperationApp["surface"]> } {
+  const surface = access.surface ?? access.via ?? (request.headers.get(operationSurfaceHeader) === "cli" ? "cli" : "console")
+  return { caller: surface === "mcp" ? "mcp" : surface === "console" ? "ui" : "http", surface }
 }
 
-/**
- * The request that whocalls reads, with the checks that need the whole body: the signed body hash, and the
- * confirmation of a destructive call, which needs the parsed input. whocalls keeps its byte limit, since a failed check
- * errors the stream only after the last byte.
- */
 async function checkedRequest(request: Request, operation: AnyOperation | undefined, caller: OperationCaller, access: ConsoleAccess): Promise<Request> {
   const bodySha256 = access.signature?.bodySha256
   const confirms = operation !== undefined && operation.exclude?.[caller] === undefined && (access.surface !== undefined || request.headers.get(operationConfirmationHeader) === "required")
@@ -133,7 +126,7 @@ async function answerConsoleRpc(request: Request, context: ConsoleRpcContext): P
   if (request.method !== "POST") throw consoleRequestError(405, "Method not allowed")
   const registry = consoleOperationRegistry()
   const operation = registry.get(url.pathname.slice(base.length + 1))
-  const caller = consoleOperationCaller(access)
+  const { caller, surface } = consoleOperationSurface(access, request)
   const origin = request.headers.get("origin")
   const handler = createHttpHandler(registry, {
     base,
@@ -144,6 +137,7 @@ async function answerConsoleRpc(request: Request, context: ConsoleRpcContext): P
         access,
         ...consoleDevelopmentContext(),
         request,
+        surface,
         // SAFETY: A Console user from the Auth adapter has the id that the operation user needs.
         user: user ? user as OperationUser : null,
         ...(context.env ? { env: context.env } : {}),
@@ -153,7 +147,7 @@ async function answerConsoleRpc(request: Request, context: ConsoleRpcContext): P
       return { app, readOnly: access.readOnly === true }
     },
     maxBytes: maximumConsoleRpcRequestBytes,
-    ...(access.mode === "token" && origin ? { origins: [origin] } : {}),
+    ...(origin ? { origins: [origin] } : {}),
   })
   const response = await handler.fetch(await checkedRequest(request, operation, caller, access))
   // SAFETY: The whocalls HTTP handler answers every POST with a Result.

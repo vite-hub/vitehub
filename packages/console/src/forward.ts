@@ -2,7 +2,7 @@ import { signConsoleRequest } from "@vite-hub/internal/console-signature"
 
 import type { ConsoleCaller, ConsoleSigningKey } from "@vite-hub/internal/console-signature"
 
-const forwardedPath = /^\/_vitehub\/rpc$/
+const forwardedPath = /^\/_vitehub\/rpc\/[\w.-]+$/
 const forwardedMethods = new Set(["POST"])
 const requestHeaders = ["accept", "content-type", "if-none-match", "x-vitehub-console"]
 const responseHeaders = ["cache-control", "etag", "last-modified", "www-authenticate"]
@@ -41,13 +41,14 @@ function redirectProblem(response: Response, upstream: URL): Response {
 async function refusesSignatureFormat(response: Response): Promise<boolean> {
   if (response.status !== 401 || !response.headers.get("content-type")?.includes("json")) return false
   const body: unknown = await response.clone().json().catch(() => undefined)
-  return body instanceof Object && Reflect.get(body, "code") === "CONSOLE_SIGNATURE_INVALID"
-    && Reflect.get(body, "message") === "The `x-vitehub-signature` header is malformed."
+  const failure: unknown = body instanceof Object ? Reflect.get(body, "failure") : undefined
+  return failure instanceof Object && Reflect.get(failure, "code") === "CONSOLE_SIGNATURE_INVALID"
+    && Reflect.get(failure, "why") === "The `x-vitehub-signature` header is malformed."
 }
 
 /**
  * Send one Console call to a project. `path` is the app path after the project prefix, with its query, such as
- * `/_vitehub/rpc`. Only that route goes through. The project's answer comes back with its status and body,
+ * `/_vitehub/rpc/kv.get`. Only the operation RPC goes through. The project's answer comes back with its status and body,
  * and without cookies. The Console contains project content so it cannot execute on the Console origin.
  */
 export async function forwardProjectRequest(request: Request, target: ForwardTarget, path: string, send: typeof fetch = fetch): Promise<Response> {

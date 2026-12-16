@@ -12,6 +12,7 @@ import packageJson from "../package.json" with { type: "json" }
 
 export * from "./operation-definition.ts"
 export type { Failure, Result } from "whocalls"
+export { failureStatus } from "whocalls/http"
 
 export { operationRpcBase, operationRpcPath }
 /** Header that proves the caller is not a browser page. A foreign page cannot send it without a CORS preflight. */

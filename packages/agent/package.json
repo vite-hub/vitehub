@@ -265,7 +265,6 @@
     "@vite-hub/webhooks": "workspace:*",
     "@vite-hub/workspace": "workspace:*",
     "ai": "catalog:ai",
-    "birpc": "catalog:runtime",
     "chat": "catalog:chat",
     "comark": "catalog:markdown",
     "exsolve": "catalog:unjs",

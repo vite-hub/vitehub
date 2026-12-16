@@ -1196,9 +1196,6 @@ importers:
       ai:
         specifier: 7.1.4
         version: 7.1.4(zod@4.6.7)
-      birpc:
-        specifier: catalog:runtime
-        version: 4.2.0
       chat:
         specifier: catalog:chat
         version: 4.47.0(23f5b5de53886d5ebd254929a4f7b31c)
@@ -2094,9 +2091,6 @@ importers:
       '@vite-hub/runtime':
         specifier: workspace:*
         version: link:../runtime
-      birpc:
-        specifier: catalog:runtime
-        version: 4.2.0
       confbox:
         specifier: ^0.3.2
         version: 0.3.2
@@ -3384,9 +3378,6 @@ importers:
       '@vercel/nft':
         specifier: catalog:vercel
         version: 1.11.22(rollup@4.70.2)(supports-color@10.2.2)
-      birpc:
-        specifier: catalog:runtime
-        version: 4.2.0
       h3:
         specifier: catalog:unjs
         version: 2.0.8(crossws@0.4.17(srvx@1.0.8))(ocache@0.3.2)
@@ -4708,9 +4699,6 @@ importers:
       '@vite-hub/source':
         specifier: workspace:*
         version: link:../source
-      birpc:
-        specifier: catalog:runtime
-        version: 4.2.0
       confbox:
         specifier: ^0.3.2
         version: 0.3.2
