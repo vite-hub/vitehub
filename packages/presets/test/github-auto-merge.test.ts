@@ -34,6 +34,8 @@ async function fixture(options: Partial<GitHubPullRequestOperationsOptions> = {}
     labelPage: { nodes: [] as { name: string }[], pageInfo: page() },
     run: { id: 123, head_sha: head, repository: { full_name: "acme/app" }, pull_requests: [] as { number: number, head: { sha: string } }[] },
     logs: "CI failure",
+    jobs: undefined as { id: number, name: string, conclusion: string }[] | undefined,
+    jobLog: undefined as ((id: number) => Promise<string> | string) | undefined,
     mutationError: false,
     threadFailure: undefined as "reply-result-lost" | "resolve-failed" | "resolve-result-lost" | undefined,
     merged: false,
@@ -79,6 +81,9 @@ async function fixture(options: Partial<GitHubPullRequestOperationsOptions> = {}
     if (/^\/repos\/acme\/app\/commits\/[a-f\d]{40}\/status(es)?$/.test(path)) return path.endsWith("statuses") ? [] : { state: "success", statuses: [], total_count: 0 }
     if (path === "/repos/acme/app/actions/runs") return { total_count: 0, workflow_runs: [] }
     if (path === "/repos/acme/app/actions/runs/123") return state.run
+    if (path === "/repos/acme/app/actions/runs/123/jobs" && state.jobs) return { total_count: state.jobs.length, jobs: state.jobs.map(job => ({ ...job, status: "completed" })) }
+    const jobLogId = /^\/repos\/acme\/app\/actions\/jobs\/(\d+)\/logs$/.exec(path)?.[1]
+    if (jobLogId && state.jobLog) return state.jobLog(Number(jobLogId))
     if (path === "/repos/acme/app/actions/runs/123/jobs") return { total_count: 2, jobs: [{ id: 7, name: "test", status: "completed", conclusion: "failure" }, { id: 8, name: "lint", status: "completed", conclusion: "success" }] }
     if (path === "/repos/acme/app/actions/jobs/7/logs") return state.logs
     if (request.method === "POST" && path === "/repos/acme/app/issues/12/comments") return { id: 1, body: (request.body as { body: string }).body }
@@ -490,6 +495,52 @@ describe("host-owned repair operations", () => {
     f.state.run.head_sha = "b".repeat(40)
     await expect(f.operations.readCheckLogs(123)).rejects.toThrow("does not belong")
     expect(f.calls.filter(call => call.path === "/repos/acme/app/actions/jobs/7/logs")).toHaveLength(1)
+  })
+
+  describe("failed job log fetching", () => {
+    const failing = (ids: number[]) => ids.map(id => ({ id, name: `job-${id}`, conclusion: "failure" }))
+    const logCalls = (f: Awaited<ReturnType<typeof fixture>>) => f.calls.filter(call => /\/actions\/jobs\/\d+\/logs$/.test(call.path))
+
+    it("fetches each failed job log once across tool calls and keeps job order", async () => {
+      const f = await fixture()
+      f.state.jobs = failing([1, 2, 3])
+      f.state.jobLog = async id => { await new Promise(resolve => setTimeout(resolve, id === 1 ? 30 : 1)); return `log ${id}` }
+      for (let i = 0; i < 3; i++) expect((await f.operations.readCheckLogs(123)).text).toBe("## job-1\nlog 1\n## job-2\nlog 2\n## job-3\nlog 3")
+      expect(logCalls(f)).toHaveLength(3)
+    })
+
+    it("fetches three jobs in parallel", async () => {
+      const f = await fixture()
+      f.state.jobs = failing([1, 2, 3])
+      f.state.jobLog = async id => { await new Promise(resolve => setTimeout(resolve, 100)); return `log ${id}` }
+      const start = performance.now()
+      await f.operations.readCheckLogs(123)
+      expect(performance.now() - start).toBeLessThanOrEqual(150)
+    })
+
+    it("evicts a failed fetch so a retry succeeds", async () => {
+      const f = await fixture()
+      f.state.jobs = failing([1])
+      let attempts = 0
+      f.state.jobLog = () => { if (attempts++ === 0) throw new Error("transient"); return "log 1" }
+      await expect(f.operations.readCheckLogs(123)).rejects.toThrow()
+      expect((await f.operations.readCheckLogs(123)).text).toBe("## job-1\nlog 1")
+      expect(attempts).toBe(2)
+    })
+
+    it("keeps at most 16 job logs", async () => {
+      const f = await fixture()
+      f.state.jobLog = id => `log ${id}`
+      f.state.jobs = failing(Array.from({ length: 16 }, (_, i) => i + 1))
+      await f.operations.readCheckLogs(123)
+      await f.operations.readCheckLogs(123)
+      expect(logCalls(f)).toHaveLength(16)
+      f.state.jobs = failing(Array.from({ length: 17 }, (_, i) => i + 1))
+      await f.operations.readCheckLogs(123)
+      expect(logCalls(f)).toHaveLength(17)
+      await f.operations.readCheckLogs(123)
+      expect(logCalls(f).length).toBeGreaterThan(17)
+    })
   })
 
   it("returns the failure from a long colored log instead of its first 200,000 characters", async () => {
