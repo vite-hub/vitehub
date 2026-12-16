@@ -151,20 +151,6 @@ export type AnyOperation = Operation<OperationApp> & Omit<OperationFields<never>
   section: string | false | ((input: never) => string | undefined)
 }
 
-/** The fields every surface reports for a failed call. */
-export interface OperationFailure {
-  code: string
-  message: string
-  fix?: string
-  docs?: string
-  details?: Record<string, unknown>
-  status: number
-}
-
-export type OperationResult<Output = unknown> =
-  | { ok: true, value: Output }
-  | ({ ok: false } & OperationFailure)
-
 const nameFormat = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/
 
 export function invalidDefinition(name: unknown, reason: string): Error {

@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs"
 
+import { agentPrompt } from "@vite-hub/ui"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { consoleProblem } from "../src/console/runtime/client/problem.ts"
+import { consoleProblemPrompt } from "../src/console/runtime/client/prompts/problem.ts"
 import { consoleFieldIssues, consoleInvalidDocument, consoleLeaseHolder, consolePublishedConflicts, consolePublishMismatches, isConsoleConflict } from "../src/console/runtime/client/documents.ts"
 import { consoleNetworkError, ConsoleRequestError, isRetryableConsoleRequestError, requestConsole } from "../src/console/runtime/client/request.ts"
 import {
@@ -162,12 +164,15 @@ describe("Console problems", () => {
 
 describe("Console request diagnostics", () => {
   it("shows the app's recovery advice for a disabled feature", async () => {
-    const fix = "Add an Agent Definition."
+    const fix = "Add an Agent Definition. Then restart the dev server, or build and deploy the app again."
     vi.stubGlobal("fetch", operationRpcFetch(vi.fn().mockResolvedValue(Response.json({
-      code: "CONSOLE_FEATURE_DISABLED", fix, message: "Agents are off.", ok: false, status: 404,
+      code: "WHOCALLS_UNKNOWN_OPERATION", fix, message: "This app does not serve `sections.list`, because its feature is off.", ok: false, status: 404,
     }, { status: 404 }))))
     const error = await requestConsole("/_vitehub/api/sections").catch((cause: unknown) => cause)
-    expect(consoleProblem(error)).toMatchObject({ action: "docs", code: "CONSOLE_FEATURE_DISABLED", fix })
+    const docs = "https://vitehub.dev/docs/console/limits-and-errors#error-codes"
+    const problem = consoleProblem(error)
+    expect(problem).toMatchObject({ action: "docs", code: "WHOCALLS_UNKNOWN_OPERATION", docs, fix })
+    expect(consoleProblemPrompt(problem!)).toBe(agentPrompt({ task: "Fix `WHOCALLS_UNKNOWN_OPERATION` by turning on the ViteHub feature that serves this operation and redeploying.", docs }))
   })
 
   it.each([200, 422])("preserves field validation recovery through HTTP %i", async (status) => {

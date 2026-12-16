@@ -189,7 +189,7 @@ describe("Console document editor route", () => {
     await expect(permissions()).resolves.toMatchObject({ body: { value: [] } })
     const sign = (section: string, ...others: string[]) => {
       signAs = async request => signedRpcRequest({
-        body: await request.text(), key: signer.key, url: request.url, caller: { via: "console", user, sections: [section, ...others] },
+        body: await request.text(), key: signer.key, url: request.url.slice(0, request.url.lastIndexOf("/")), operation: request.url.slice(request.url.lastIndexOf("/") + 1), caller: { via: "console", user, sections: [section, ...others] },
       })
     }
     sign("kv")
@@ -519,7 +519,7 @@ describe("Console access user", () => {
     const signer = await signedConsoleAccess()
     try {
       const { readConsoleAccessUser } = await import("../src/console/runtime/server/access.ts")
-      const request = await signer.sign(new Request("http://localhost/_vitehub/rpc", { body: "{}", method: "POST" }), { id: "ada" })
+      const request = await signer.sign(new Request("http://localhost/_vitehub/rpc/sections.list", { body: "{}", method: "POST" }), { id: "ada" })
       const route = withConsoleAccess(async (_event, access) => readConsoleAccessUser(access), { anySection: true })
       await expect(route(requestEvent(request))).resolves.toEqual({ id: "ada" })
       expect(readConsoleAccessUser(Object.freeze({ mode: "token", sections: "all", user: { id: "forged" } }) as never)).toBeUndefined()

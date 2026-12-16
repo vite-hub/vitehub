@@ -115,7 +115,7 @@ describe("signed Console requests", () => {
         return new Promise((resolve, reject) => {
           const request = httpRequest({
             headers: { ...Object.fromEntries(signed.headers), host, "x-forwarded-host": "preview.example.com", "x-forwarded-proto": "https" },
-            hostname: "127.0.0.1", method: "POST", path: "/_vitehub/rpc", port: address.port,
+            hostname: "127.0.0.1", method: "POST", path: new URL(signed.url).pathname, port: address.port,
           }, (response) => {
             let text = ""
             response.setEncoding("utf8")
@@ -132,7 +132,7 @@ describe("signed Console requests", () => {
       for (const host of ["preview.example.com", "production.example.com"]) {
         const response = await sendToNode(signed.clone(), host)
         expect(response.status, await response.clone().text()).toBe(publicUrl ? 401 : 500)
-        await expect(response.json()).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_ORIGIN" })
+        await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_ORIGIN" })
       }
       expect(logged.mock.calls.map(([line]) => String(line))).toEqual(publicUrl ? [] : [expect.stringContaining("vitehub({ publicUrl })"), expect.stringContaining("vitehub({ publicUrl })")])
       logged.mockRestore()
@@ -274,14 +274,14 @@ describe("signed Console requests", () => {
     expect(authorize.mock.calls[0]?.[0]).toMatchObject({ user: { id: "agent-user" }, via: "agent" })
   })
 
-  it("lets signed requests reach only POST /_vitehub/rpc", async () => {
+  it("lets signed requests reach only POST /_vitehub/rpc/<operation>", async () => {
     stubKeys(ci.env)
     install()
     installConsoleSections("/console-signature-auth", ["auth"])
     const signed = await signedRpcRequest({ body: JSON.stringify({ action: "stopImpersonating" }), key: ci.key, url: `${app}/_vitehub/rpc/__call` })
     const response = await defineHandler(consoleRpcHandler).fetch(signed)
     expect(response.status).toBe(401)
-    await expect(response.json()).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_INVALID", message: "Signed requests reach only POST /_vitehub/rpc." })
+    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_INVALID", message: "Signed requests reach only POST /_vitehub/rpc/<operation>." })
   })
 })
 

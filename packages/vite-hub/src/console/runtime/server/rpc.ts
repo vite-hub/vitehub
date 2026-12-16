@@ -83,7 +83,6 @@ async function checkedRequest(request: Request, operation: AnyOperation | undefi
   const confirms = operation !== undefined && operation.exclude?.[caller] === undefined && (access.surface !== undefined || request.headers.get(operationConfirmationHeader) === "required")
   const check = async (bytes: Uint8Array<ArrayBuffer>) => {
     if (bodySha256 && await consoleBodySha256(bytes) !== bodySha256) throw consoleRequestError(401, "The request body is not the body that was signed.", "CONSOLE_SIGNATURE_BODY")
-    if (!confirms) return
     let input: unknown
     try {
       input = bytes.byteLength ? JSON.parse(new TextDecoder().decode(bytes)) : {}
@@ -91,13 +90,13 @@ async function checkedRequest(request: Request, operation: AnyOperation | undefi
     catch {
       return
     }
-    await assertConsoleConfirmation(operation, input, request, access)
+    if (Array.isArray(input)) throw consoleRequestError(400, "Invalid Console input.")
+    if (confirms) await assertConsoleConfirmation(operation, input, request, access)
   }
   if (!request.body) {
     await check(new Uint8Array())
     return request
   }
-  if (!bodySha256 && !confirms) return request
   const chunks: Uint8Array[] = []
   const body = request.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
     transform(chunk, controller) {
@@ -114,7 +113,6 @@ async function checkedRequest(request: Request, operation: AnyOperation | undefi
       await check(bytes)
     },
   }))
-  // `new Request(request)` throws on the request object of the Node server, which is not a native Request.
   return new Request(request.url, { body, duplex: "half", headers: request.headers, method: request.method, signal: request.signal })
 }
 
@@ -275,7 +273,6 @@ const guardedRpc = withConsoleAccess((event, access) => {
 
 const gatedRoute = consoleRoute(guardedRpc)
 
-/** The access and signature gates answer flat diagnostics, as on every Console route. An operation caller reads a `Result`. */
 async function rejectionResult(request: Request, response: Response): Promise<Response> {
   if (response.ok || !response.headers.get("content-type")?.includes("json")) return response
   const body: unknown = await response.clone().json().catch(() => undefined)

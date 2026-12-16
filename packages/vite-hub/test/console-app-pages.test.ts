@@ -110,6 +110,7 @@ it("loads an async page without a list and binds reads and writes to the origina
     setConsoleProject({ origin: "", base: "/p/other" })
     await expect(pending).rejects.toMatchObject({ name: "AbortError" })
     await expect(call("shop.pack")).rejects.toMatchObject({ name: "AbortError" })
-    expect(requests).toHaveLength(3)
+    expect(requests).toHaveLength(4)
+    expect(requests.at(-1)).toEqual({ operation: "shop.pack", input: {} })
   } finally { wrapper.unmount() }
 })
