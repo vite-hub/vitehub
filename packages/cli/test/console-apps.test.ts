@@ -64,7 +64,7 @@ describe("vitehub apps", () => {
     expect(console.requests.at(-1)?.body).toEqual({ kind: "site", url: "https://site.example.com" })
     const wrong = await runSetup(["apps", "link", "https://site.example.com", "--kind", "app"], home, env(home), { fetch: console.fetch })
     expect(wrong.exitCode).toBe(1)
-    expect(wrong.stderr).toContain("Invalid input for apps.link")
+    expect(wrong.stderr).toContain("apps.link rejected its input: kind: ")
   })
 
   it("unlinks only after a confirmation, and sends the confirm key", async () => {
@@ -131,7 +131,7 @@ describe("vitehub apps", () => {
 
     const usage = await runSetup(["apps", "check"], home, env(home))
     expect(usage.exitCode).toBe(1)
-    expect(usage.stderr).toContain("Invalid input for apps.check")
+    expect(usage.stderr).toContain("apps.check rejected its input: id: ")
     const unknown = await runSetup(["apps", "teleport"], home, env(home))
     expect(unknown.exitCode).toBe(1)
     expect(unknown.stderr).toContain("Unknown command `vitehub apps teleport`")

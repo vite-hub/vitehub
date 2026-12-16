@@ -5,7 +5,7 @@ import { appUrlError, findViteHubDevServerUrl } from "@vite-hub/internal/cli"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { loadOperationContributions } from "@vite-hub/internal/operations-vite"
-import { callOperation, collectOperationContributions, createOperationRegistry, operationCall, operationCliOptions, operationCliPath, operationInputJsonSchema, parseOperationInput } from "@vite-hub/internal/operations"
+import { callOperation, collectOperationContributions, commandOf, createOperationRegistry, operationCall, operationCliPath, operationInputJsonSchema } from "@vite-hub/internal/operations"
 import { resolve } from "pathe"
 
 import { cliErrorDiagnostics } from "./error-diagnostics.ts"
@@ -51,7 +51,7 @@ export async function loadCliOperations(plugins: readonly unknown[], resolution:
     const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
     stderr.write(`${(await import("@vite-hub/runtime")).formatRuntimeDiagnosticError(cliErrorDiagnostics.CLI_OPERATIONS_LOAD_FAILED({ export: contribution.export, module: contribution.module, plugin: contribution.plugin, reason }))}\n`)
   }
-  return { complete, operations: createOperationRegistry(sources).list() }
+  return { complete, operations: createOperationRegistry(sources).operations }
 }
 
 function kebab(key: string): string {
@@ -107,12 +107,12 @@ function flagsOf(operation: AnyOperation): Flag[] {
 }
 
 function commandWords(operation: AnyOperation): string[] {
-  const { command, namespace } = operationCliPath(operation)
-  return command === namespace && operationCliOptions(operation)?.default ? [namespace] : [namespace, command]
+  const words = commandOf(operation)
+  return words.length === 2 && words[0] === words[1] && operation.cli?.default ? words.slice(1) : words
 }
 
 function usageOf(operation: AnyOperation, flags: readonly Flag[], transport: OperationTransport): string {
-  const positional = operationCliOptions(operation)?.positional ?? []
+  const positional = operation.cli?.positional ?? []
   const names = positional.map((key) => {
     const flag = flags.find(entry => entry.key === key)
     return flag?.required === false ? `[${kebab(key)}]` : `<${kebab(key)}>`
@@ -143,7 +143,7 @@ function describeFlag(flag: Flag): string {
 }
 
 function helpOf(operation: AnyOperation, flags: readonly Flag[], transport: OperationTransport): string {
-  const positional = operationCliOptions(operation)?.positional ?? []
+  const positional = operation.cli?.positional ?? []
   const lines = [`Usage: ${usageOf(operation, flags, transport)}`, "", operation.description, ""]
   const described = flags.map(flag => `  ${positional.includes(flag.key) ? `<${kebab(flag.key)}>` : `--${kebab(flag.key)}`}  ${describeFlag(flag)}${flag.description ? `. ${flag.description}` : ""}`)
   if (described.length) lines.push("Input:", ...described, "")
@@ -153,7 +153,7 @@ function helpOf(operation: AnyOperation, flags: readonly Flag[], transport: Oper
     "  --json         Print JSON.",
     ...(operation.kind === "destructive" ? ["  --yes          Run without asking. This operation changes or removes data."] : []),
     ...transport.flags.flatMap(flag => shadowsTransport(flags, positional, flag.name) ? [...flag.help, `                 Put --${flag.name} ${flag.value} before the command name: --${flag.name} after it is the input.`] : flag.help),
-    `  --timeout <ms> Wait this long for the answer. ${transport === appTransport && operationCliOptions(operation)?.longRunning ? "No default CLI deadline; transport and host limits still apply." : "Default 30000."}`,
+    `  --timeout <ms> Wait this long for the answer. ${transport === appTransport && operation.longRunning ? "No default CLI deadline; transport and host limits still apply." : "Default 30000."}`,
     "  -h, --help     Show this help.",
     "",
   )
@@ -258,7 +258,7 @@ function positionalKeysSkippingLeadingOptionals(positional: readonly string[], f
 
 function parseCall(operation: AnyOperation, flags: readonly Flag[], transport: OperationTransport, args: readonly string[], cwd: string, routed = 0): OperationCall {
   const parsed: OperationCall = { flags: {}, help: false, input: {}, json: false, yes: false }
-  const positional = operationCliOptions(operation)?.positional ?? []
+  const positional = operation.cli?.positional ?? []
   const assignments: Array<string | (() => void)> = []
   const named = new Set<string>()
   let shadowed: OperationTransportFlag | undefined
@@ -466,7 +466,7 @@ const appTransport: OperationTransport = {
     const { command, namespace } = operationCliPath(operation)
     return {
       async run(confirmed) {
-        const skipDeadline = call.timeout === undefined && operationCliOptions(operation)?.longRunning === true
+        const skipDeadline = call.timeout === undefined && operation.longRunning === true
         const signal = skipDeadline ? new AbortController().signal : AbortSignal.timeout(call.timeout ?? 30_000)
         const url = call.flags.url
         const proxy = url ? await throughConsole(url, context, skipDeadline ? AbortSignal.timeout(30_000) : signal) : undefined
@@ -486,7 +486,7 @@ const appTransport: OperationTransport = {
           result = await callOperation(rpcTarget, "usage.get", call.input)
         }
         if (!result.ok) return writeFailure(result, call, context)
-        const format = operationCliOptions(operation)?.format as ((output: unknown) => string) | undefined
+        const format = operation.cli?.format as ((output: unknown) => string) | undefined
         const output = !call.json && format ? format(result.value) : `${JSON.stringify(result.value ?? null, null, 2)}\n`
         context.stdout.write(output)
         return 0
@@ -510,12 +510,28 @@ const appTransport: OperationTransport = {
   }],
 }
 
+function featureNameOf(operation: AnyOperation): string {
+  const { command, namespace } = operationCliPath(operation)
+  return command || namespace
+}
+
+async function callOnlyReads(operation: AnyOperation, input: unknown): Promise<boolean> {
+  const result = await operation.input["~standard"].validate(input)
+  if (!result.issues) return operationCall(operation, result.value).readOnly === true
+  const issues = result.issues.map(({ message, path = [] }) => {
+    const key = path.map(segment => String(typeof segment === "object" ? segment.key : segment)).join(".")
+    return key ? `${key}: ${message}` : message
+  })
+  const why = `${operation.name} rejected its input: ${issues.join("; ")}.`
+  throw Object.assign(new Error(why), { code: "WHOCALLS_INVALID_INPUT", fix: `Run \`vitehub ${commandWords(operation).join(" ")} --help\` for the input.`, why })
+}
+
 function featureOf(operation: AnyOperation, transport: OperationTransport): ViteHubCliFeature {
   const flags = flagsOf(operation)
   const usage = usageOf(operation, flags, transport)
   return {
     description: operation.description,
-    name: operationCliPath(operation).command,
+    name: featureNameOf(operation),
     async run(args, context) {
       let parsed: OperationCall
       try {
@@ -530,7 +546,7 @@ function featureOf(operation: AnyOperation, transport: OperationTransport): Vite
       }
       let reads: boolean
       try {
-        reads = operationCall(operation, await parseOperationInput(operation, parsed.input)).readOnly === true
+        reads = await callOnlyReads(operation, parsed.input)
       }
       catch (error) {
         return transport.fail(error, parsed, context)
@@ -595,8 +611,9 @@ export function createOperationNamespaces(operations: readonly AnyOperation[], t
   const namespaces = new Map<string, ViteHubCliCommandNamespace>()
   const groups = new Map<string, { commands: ViteHubCliFeature[], name: string, namespace: string }>()
   for (const operation of operations) {
-    if (operation.cli === false) continue
-    const { command, namespace: name } = operationCliPath(operation)
+    if (operation.exclude?.cli !== undefined) continue
+    const { namespace: name } = operationCliPath(operation)
+    const command = featureNameOf(operation)
     const namespace = namespaces.get(name) ?? { description: `Run the ${name} operations of the app.`, features: [], name }
     const space = command.indexOf(" ")
     if (space < 0) namespace.features.push(featureOf(operation, transport))
@@ -607,7 +624,7 @@ export function createOperationNamespaces(operations: readonly AnyOperation[], t
       group.commands.push({ ...featureOf(operation, transport), name: command.slice(space + 1) })
       groups.set(key, group)
     }
-    if (operationCliOptions(operation)?.default) namespace.defaultFeature = command
+    if (operation.cli?.default || command === name) namespace.defaultFeature = command
     namespaces.set(name, namespace)
   }
   for (const group of groups.values()) {

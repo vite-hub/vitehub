@@ -410,7 +410,7 @@ describe("POST /api/operations/:name", () => {
     expect(await unknown.json()).toMatchObject({ code: "CONSOLE_OPERATION_NOT_FOUND" })
     const invalid = await send("apps.check", {}, asKey(key))
     expect(invalid.status).toBe(400)
-    expect(await invalid.json()).toMatchObject({ code: "CONSOLE_OPERATION_INVALID_INPUT" })
+    expect(await invalid.json()).toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
   })
 })
 
@@ -432,7 +432,7 @@ describe("Console key, MCP connection, and account operations", () => {
   it("refuses an empty project allowlist instead of creating a team-wide key", async () => {
     await setup()
     const ada = asSession("u-ada", "t-ada")
-    expect(await operation("keys.create", { confirm: true, name: "CI", projectIds: [] }, ada)).toMatchObject({ body: { code: "CONSOLE_OPERATION_INVALID_INPUT" }, status: 400 })
+    expect(await operation("keys.create", { confirm: true, name: "CI", projectIds: [] }, ada)).toMatchObject({ body: { code: "WHOCALLS_INVALID_INPUT" }, status: 400 })
     expect((await operation("keys.list", {}, ada)).body.value.apiKeys).toEqual([])
   })
 

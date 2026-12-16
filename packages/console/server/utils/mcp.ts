@@ -35,13 +35,13 @@ export async function mcpTeamCaller(caller: McpToolCaller | undefined, team?: st
 }
 
 export function consoleMcpTool<Name extends string, Input, Output>(operation: ConsoleOperation<Name, Input, Output>) {
-  const { description, input, kind, mcp, name, oauthScope } = operation
-  if (!mcp) throw new Error(`${name} has no MCP tool: ${operation.reason ?? ""}`)
+  const { description, idempotent, input, kind, mcp, name, oauthScope, openWorld } = operation
+  if (!mcp || !("tool" in mcp)) throw new Error(`${name} has no MCP tool: ${operation.exclude?.mcp ?? ""}`)
   return defineMcpTool({
     title: mcp.title,
     description,
     input,
-    annotations: { title: mcp.title, readOnlyHint: kind === "read", destructiveHint: kind === "destructive", idempotentHint: mcp.idempotent === true, openWorldHint: mcp.openWorld === true },
+    annotations: { title: mcp.title, readOnlyHint: kind === "read", destructiveHint: kind === "destructive", idempotentHint: idempotent === true, openWorldHint: openWorld === true },
     ...(oauthScope ? { scopes: [oauthScope] } : {}),
     handler: (value, { caller, event }) => runConsoleOperation(name, value, { identity: mcpIdentity(caller), request: event.req, scopes: caller?.scopes ?? [], surface: "mcp" }).catch(toolErrorOf),
   })
