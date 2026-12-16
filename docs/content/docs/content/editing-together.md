@@ -231,7 +231,7 @@ const editor = contentRealtimeEditor() // the same codec the server uses
 const realtime = useRealtimeTiptap('content', 'posts/hello', { editor })
 ```
 
-`contentRealtimeEditor()` adapts `createContentEditorCodec()` from `vite-hub/content/editor`. Content bundles Comark UI. The app installs the Tiptap packages, as [Live editing](#live-editing) shows. Server and browser share one generic schema for components, named slots, task lists, tables, and media, with no node definitions per collection. Comark UI owns Markdown conversion and the loss check. A body the codec cannot keep opens read-only with a link to Source.
+`contentRealtimeEditor()` adapts `createContentEditorCodec()` from `vite-hub/content/editor`. Content bundles the Comark UI editor. The app supplies the page renderer and installs the Tiptap packages, as [Live editing](#live-editing) shows. Server and browser share one generic schema for components, named slots, task lists, tables, and media, with no node definitions per collection. Comark UI owns Markdown conversion and the loss check. A body the codec cannot keep opens read-only with a link to Source.
 
 `vite-hub/content/realtime` also exports `contentDocument(collection)`, one collection's Realtime document adapter. `contentRealtime(content, { identify, authorize, user })` defines the room yourself in `server/realtime/content.ts`, which replaces the generated one. Its `authorize` runs before `content.can()`. Only `true` lets the request continue. Any other result denies, `undefined` too.
 

@@ -11,6 +11,7 @@ import { capture } from "./console-content-fixture.mjs"
 import { contentKey, freePort } from "./content-preview-fixture.ts"
 
 const body = 'Intro.\n\n::field-note{tone="plain"}\n## Morning\n\nWalk **slowly**.\n::\n\nEnd.\n'
+const sharedLinks = "[Walk][trail] and [Ride][trail].\n\n[trail]: /walk\n"
 
 export async function liveDirectory(cleanup, name) {
   const cache = resolve(import.meta.dirname, "../../../.cache")
@@ -77,6 +78,7 @@ export async function liveApp(cleanup, remote) {
       import content from "../content"
       export default async () => {
         await content.collection("posts").save("hello", { data: { title: "Day trip" }, body: ${JSON.stringify(body)} })
+        await content.collection("posts").save("trails", { data: { title: "Trails" }, body: ${JSON.stringify(sharedLinks)} })
         return await content.publish()
       }
     `,
@@ -274,5 +276,18 @@ export async function checkLive(t, sessions, app, remote) {
   const published = (await document(viewer, "get", { ref: "published" })).value
   assert.equal(published.body, edited)
   assert.equal(published.data.title, "Day hike")
+
+  await editor.goto(path.replace("hello", "trails"))
+  await editor.getByText("Read-only here.", { exact: false }).waitFor()
+  await editor.locator('.tiptap[contenteditable="false"]').waitFor()
+  await editor.getByRole("tab", { name: "Source" }).click()
+  const source = editor.getByRole("textbox", { name: "Markdown body" })
+  assert.equal(await source.inputValue(), sharedLinks)
+  const changed = sharedLinks.replace("/walk", "/coast")
+  await source.fill(changed)
+  await t.waitFor(async () => {
+    assert.equal((await document(viewer, "get", { id: "trails" })).value.body, changed)
+  }, { interval: 250, timeout: 20_000 })
+  assert.equal((await document(viewer, "get", { id: "trails", ref: "published" })).value.body, sharedLinks)
   assert.deepEqual(errors, [])
 }

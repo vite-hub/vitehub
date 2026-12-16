@@ -93,6 +93,20 @@ test("Console edits rich text inside a component and keeps references and unknow
   assert.equal(await source.inputValue(), body.replace("Morning", "Sunrise").replace("plain", "soft"));
 });
 
+test("Clearing and retyping a literal keeps it literal after a schema switches to a binding", async (t) => {
+  const original = body.replace(':speaker="authors.0"', 'speaker="Ada"');
+  const { page, controls, note } = await openEditor(t, original);
+  await note.getByRole("button", { name: "Edit Field note props" }).click();
+  const speaker = page.getByRole("textbox", { name: "speaker", exact: true });
+  assert.equal(await speaker.inputValue(), "Ada");
+  await speaker.fill("");
+  const changed = saved(page, 'speaker="Sam"');
+  await page.keyboard.insertText("Sam");
+  await page.keyboard.press("Escape");
+  await changed;
+  assert.equal(controls.saves.at(-1).body, original.replace("Ada", "Sam"));
+});
+
 test("The slash menu inserts a component on a touch screen and keeps its bound defaults", { timeout: 120_000 }, async (t) => {
   const { page, controls, editor, note } = await openEditor(t, "Start.\n", true);
   await editor.getByText("Start.").tap();
