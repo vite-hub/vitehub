@@ -133,15 +133,21 @@ describe("comment paste", () => {
     const onReply = vi.fn(() => save.promise);
     const wrapper = keep(mount(CommentThread, { attachTo: document.body, global, props: { onReply, thread: thread(1), user: ana } }));
     const field = wrapper.get("[data-variant=reply] textarea").element as HTMLTextAreaElement;
-    expect(paste(field, "Keep this")).toBe(true);
+    const reply = "This reply wraps onto a second line";
+    Object.assign(field.style, { lineHeight: "21px", paddingBottom: "0px", paddingTop: "0px" });
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => field.value ? 42 : 21);
+    const composer = wrapper.get("[data-variant=reply]");
+    expect(paste(field, reply)).toBe(true);
     await flushPromises();
     expect(field.readOnly).toBe(true);
     expect(field.value).toBe("");
+    expect(composer.attributes("data-multiline")).toBeUndefined();
     expect(paste(field, "Another")).toBe(false);
     save.reject(new Error("Cannot save"));
     await flushPromises();
     expect(field.readOnly).toBe(false);
-    expect(field.value).toBe("Keep this");
+    expect(field.value).toBe(reply);
+    expect(composer.attributes("data-multiline")).toBe("true");
     expect(onReply).toHaveBeenCalledTimes(1);
   });
 
