@@ -122,6 +122,8 @@ export interface CommentsOutbox {
   readonly failures: readonly CommentsOutboxEntry[]
   /** `false` when IndexedDB is not available, so a reload loses the entries. */
   readonly persisted: boolean
+  /** `false` while the browser is offline, so new entries wait for the connection. */
+  readonly online: boolean
   /** Sends the entry again now. Without `id`, resumes pending entries, such as after a sign-in. */
   retry: (id?: string) => Promise<void>
   /** Removes a draft and its waiting replies. `false` if it is gone or the server may already have it. */
@@ -805,6 +807,9 @@ export function createOutbox(options: CommentsOutboxOptions, host: CommentsOutbo
     },
     get persisted() {
       return store.persisted
+    },
+    get online() {
+      return environment.isOnline()
     },
     overlay,
     owns: (threadId, messageId) => entries.some(entry => entry.id === entryId(messageId ?? threadId)),

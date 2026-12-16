@@ -469,6 +469,7 @@ export function useComments(options: UseCommentsOptions): CommentsState {
       try {
         const thread = await client.create(input);
         flash(thread.id);
+        if (!client.outbox.online && !draft.value && !openId.value) open(thread);
         return thread;
       } catch (error) {
         current.error = describeError(error);
