@@ -5,7 +5,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { verifyWebhook } from "@vite-hub/env"
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 import { hubEventListener } from "@vite-hub/runtime/internal/hub-events"
 
 import { createDrizzleWebhookEndpointStore, createDrizzleWebhookStore, webhooksTables } from "../src/database.ts"
@@ -15,7 +15,7 @@ import { deliverWebhookWake, installWebhooks } from "../src/runtime.ts"
 
 import type { Client } from "@libsql/client"
 import type { HubPackageEvent } from "@vite-hub/runtime/internal/hub-events"
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationApp, OperationCaller } from "@vite-hub/internal/operations"
 import type { UserSubscriptionAccess } from "../src/index.ts"
 import type { WebhookWake } from "../src/runtime.ts"
 
@@ -23,11 +23,18 @@ const host = "203.0.113.10"
 const url = `https://${host}/hooks/private-path?token=private-token`
 const registry = createOperationRegistry([{ operations: webhooksOperations }])
 const access = { mode: "token", sections: ["webhooks:personal"] }
-const ana: OperationContext = { access, surface: "mcp", user: { id: "user_ana", name: "Ana" } }
-const tom: OperationContext = { access, surface: "mcp", user: { id: "user_tom", name: "Tom" } }
-const anaReadOnly: OperationContext = { access: { mode: "token", sections: ["webhooks:personal:read"] }, surface: "mcp", user: { id: "user_ana", name: "Ana" } }
-const anaInConsole: OperationContext = { access: { ...access, via: "console" }, surface: "console", request: new Request("https://app.example.com/_vitehub/rpc"), user: { id: "console_ana", email: "ana@example.com", emailVerified: true } }
-const cli: OperationContext = { access: { ...access, via: "cli" }, surface: "cli", user: null }
+const callers = new WeakMap<OperationApp, OperationCaller>()
+
+function actor(caller: OperationCaller, app: OperationApp): OperationApp {
+  callers.set(app, caller)
+  return app
+}
+
+const ana: OperationApp = actor("mcp", { access, user: { id: "user_ana", name: "Ana" } })
+const tom: OperationApp = actor("mcp", { access, user: { id: "user_tom", name: "Tom" } })
+const anaReadOnly: OperationApp = actor("mcp", { access: { mode: "token", sections: ["webhooks:personal:read"] }, user: { id: "user_ana", name: "Ana" } })
+const anaInConsole: OperationApp = actor("http", { access: { ...access, via: "console" }, request: new Request("https://app.example.com/_vitehub/rpc"), user: { id: "console_ana", email: "ana@example.com", emailVerified: true } })
+const cli: OperationApp = actor("cli", { access: { ...access, via: "cli" }, user: null })
 
 interface Sub { id: string, state: string, host: string }
 
@@ -43,11 +50,11 @@ let hold: Promise<void> | undefined
 let clock = 1_700_000_000_000
 const outputs: unknown[] = []
 
-async function call<T = unknown>(context: OperationContext, name: string, input: unknown = {}) {
-  return await runOperation(registry, name, input, context) as { ok: true, value: T } | { ok: false, code: string, status: number }
+async function call<T = unknown>(context: OperationApp, name: string, input: unknown = {}) {
+  return await registry.call(name, input, { app: context, caller: callers.get(context) ?? "http" }).then(operationResultOf) as { ok: true, value: T } | { ok: false, code: string, status: number }
 }
 
-async function value<T = unknown>(context: OperationContext, name: string, input: unknown = {}): Promise<T> {
+async function value<T = unknown>(context: OperationApp, name: string, input: unknown = {}): Promise<T> {
   const result = await call<T>(context, name, input)
   if (!result.ok) throw new Error(`${name} failed: ${JSON.stringify(result)}`)
   if (name !== "webhooks.subscription-create" && name !== "webhooks.subscription-update") outputs.push(result.value)
@@ -223,7 +230,7 @@ describe("user subscriptions", () => {
     expect((await value<{ subscriptions: Sub[] }>(ana, "webhooks.subscriptions")).subscriptions.map(row => row.id)).toEqual([subscription.id, own.id].sort())
   })
 
-  it.each([ana, anaInConsole])("keeps personal grants separate from webhook administration over $surface", async (owner) => {
+  it.each([ana, anaInConsole])("keeps personal grants separate from webhook administration over an app user and the Console", async (owner) => {
     const { id } = await activate(owner)
     statuses = [503]
     await emit(comment("/guide"))
