@@ -14,7 +14,7 @@ import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import type { AuthContext, BetterAuthOptions, BetterAuthPlugin } from "better-auth"
 import type { AdminEntry } from "./admins.ts"
 
-/** The id of the Better Auth plugin that gates sign-ups. The Auth Console reads its `options.hasInvitations`. */
+/** The id of the Better Auth plugin that gates sign-ups. The Auth Console shows the mode only when it is installed. */
 export const signUpModePluginId = "vitehub-sign-up-mode"
 
 /** Who may sign up: `invite` needs an invitation, `open` lets in anyone that `VITEHUB_MEMBERS` allows. */
@@ -48,7 +48,7 @@ function refusal(): APIError {
  * the account exists, so that sign-up waits for its account, and Auth deletes the user when the account is not listed
  * or when a session comes first, as in a magic link sign-up, which creates no account.
  */
-export function createSignUpModePlugin(admins: readonly AdminEntry[], plugins: readonly BetterAuthPlugin[]): BetterAuthPlugin & { options: { hasInvitations: boolean } } {
+export function createSignUpModePlugin(admins: readonly AdminEntry[], plugins: readonly BetterAuthPlugin[]): BetterAuthPlugin {
   const hasAnonymous = plugins.some(plugin => plugin.id === "anonymous")
   const hasInvitations = plugins.some(plugin => plugin.id === "organization")
   const adminEmails = new Set(admins.filter(isAdminEmail).map(entry => entry.email))
@@ -76,7 +76,6 @@ export function createSignUpModePlugin(admins: readonly AdminEntry[], plugins: r
 
   return {
     id: signUpModePluginId,
-    options: { hasInvitations },
     init: (context: AuthContext) => ({
       options: {
         databaseHooks: {
