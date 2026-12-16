@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, operationResultOf } from "@vite-hub/internal/operations"
 
 import { emailOperations } from "../src/operations.ts"
 import { createEmailDevOutboxDriver } from "../src/runtime/outbox.ts"
@@ -21,7 +21,7 @@ const registry = createOperationRegistry([{ operations: emailOperations }])
 const access = { mode: "local", sections: "all" } as const
 
 function call(name: string, input: unknown = {}, sections: "all" | readonly string[] = "all") {
-  return runOperation(registry, name, input, { access: { mode: "app", sections }, surface: "console", user: null })
+  return registry.call(name, input, { app: { access: { mode: "app", sections }, user: null }, caller: "http" }).then(operationResultOf)
 }
 
 const message: EmailMessage = {
@@ -55,7 +55,7 @@ describe("email outbox operations", () => {
     expect(shown).toMatchObject({ ok: true, value: { message: { headers: { "X-Api-Key": "[redacted]" }, html: "<p>Hi</p>", id: "outbox-1", text: "Your invoice." } } })
 
     expect(await call("email.outbox-show", { id: "outbox-9" })).toMatchObject({ code: "EMAIL_OUTBOX_MESSAGE_NOT_FOUND", ok: false, status: 404 })
-    expect(await call("email.outbox-show", {})).toMatchObject({ code: "INTERNAL_R0022", ok: false, status: 400 })
+    expect(await call("email.outbox-show", {})).toMatchObject({ code: "WHOCALLS_INVALID_INPUT", ok: false, status: 400 })
 
     expect(await call("email.outbox-clear")).toMatchObject({ ok: true, value: { cleared: 2 } })
     expect(await call("email.outbox-list")).toMatchObject({ ok: true, value: { limit: 50, messages: [] } })
@@ -85,14 +85,14 @@ describe("email outbox operations", () => {
 
   it("answers only to a call whose access includes the email section", async () => {
     await capture()
-    expect(await call("email.outbox-list", {}, ["kv"])).toMatchObject({ code: "INTERNAL_R0023", ok: false, status: 403 })
+    expect(await call("email.outbox-list", {}, ["kv"])).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", ok: false, status: 403 })
     expect(await call("email.outbox-clear", {}, ["email"])).toMatchObject({ ok: true })
-    const direct = await runOperation(registry, "email.outbox-list", {}, { access, surface: "cli", user: null })
+    const direct = await registry.call("email.outbox-list", {}, { app: { access, user: null }, caller: "cli" }).then(operationResultOf)
     expect(direct.ok).toBe(true)
   })
 
   it("marks clearing as destructive and the rest as safe", () => {
-    expect(Object.fromEntries(registry.list().map(operation => [operation.name, operation.kind]))).toEqual({
+    expect(Object.fromEntries(registry.operations.map(operation => [operation.name, operation.kind]))).toEqual({
       "email.outbox-clear": "destructive",
       "email.outbox-list": "read",
       "email.outbox-show": "read",
