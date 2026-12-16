@@ -53,6 +53,7 @@ async function createConsoleAuth() {
   await client.execute("PRAGMA foreign_keys = ON")
   const db = drizzle({ client })
   await migrate(db, { migrationsFolder: fileURLToPath(new URL("../server/databases/default/migrations/", import.meta.url)) })
+  await db.insert(authSqliteSchema.verification).values({ id: "open-sign-ups", identifier: "vitehub-sign-up-mode", value: "open", expiresAt: new Date("9999-12-31T00:00:00Z") })
   const options = {
     secret: "console-members-gate-tests-secret-1234567890",
     logger: { disabled: true },

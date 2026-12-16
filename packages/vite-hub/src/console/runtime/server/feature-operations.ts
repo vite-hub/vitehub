@@ -22,7 +22,7 @@ export const consoleFeatureOperations = {
   },
   authConsoleOperations: {
     fix: `Add an Auth Definition, such as \`server/auth.ts\`, and set \`auth\` ${inViteHub}.`,
-    operations: { auth: ["activity", "agents", "ban", "describe", "edit-field", "impersonate", "organization", "organizations", "overview", "remove", "revoke-consent", "revoke-session", "revoke-sessions", "sessions", "set-role", "stop-impersonating", "unban", "user", "users"] },
+    operations: { auth: ["activity", "agents", "ban", "describe", "edit-field", "impersonate", "organization", "organizations", "overview", "remove", "revoke-consent", "revoke-session", "revoke-sessions", "sessions", "set-role", "set-sign-up-mode", "stop-impersonating", "unban", "user", "users"] },
   },
   blobOperations: {
     fix: setFeature("blob"),
