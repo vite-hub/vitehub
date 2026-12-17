@@ -371,6 +371,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
     }
   },
   async setup(options, nuxt) {
+    if (nuxt.options._nitroMajor === 2) throw docsErrorDiagnostics.DOCS_NITRO_3_MISSING()
     const resolver = createResolver(import.meta.url)
     const runtime = resolver.resolve("./runtime")
     const packageRoot = resolver.resolve("..")
