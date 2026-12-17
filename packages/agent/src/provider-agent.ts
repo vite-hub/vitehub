@@ -3100,7 +3100,6 @@ async function startProviderDriver<
     .some(args => typeof args === "string" && args.includes("developer_instructions")
       && !(auxiliary && args.includes(generatedCodexInstructionsArg ?? "\u0000")))
   const codexDeveloperInstructions = options.provider === "codex"
-    && !options.sandbox
     && instructions
     && materializeInstructions
     && !preserveNativeInstructions
@@ -3150,7 +3149,7 @@ async function startProviderDriver<
       claudeSandboxPromptFile = ".claude/vitehub-system-prompt.md"
       providerSandboxHomeFiles[claudeSandboxPromptFile] = instructions
     }
-    else {
+    else if (codexDeveloperInstructions === undefined) {
       const { homeInstructionFile } = providerHarnessProfile(options.provider)
       if (homeInstructionFile) providerSandboxHomeFiles[homeInstructionFile] = instructions
       else turnInstructions = instructions

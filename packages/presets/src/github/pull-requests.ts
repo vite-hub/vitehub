@@ -304,7 +304,7 @@ export function pullRequestCheckState(
   return pending ? "pending" : "passed";
 }
 
-/** The Agent run thread of a pull request. A Babysitter pass adds `:<session>` to it. */
+/** The Agent run thread of a pull request. Babysitter scopes the provider session separately when it continues a thread. */
 export function pullRequestThreadId(repository: string, number: number): string {
   return `github:${repository.toLowerCase()}:pull-request:${number}`
 }
