@@ -322,11 +322,14 @@ it("acknowledges the delivery of a turn that failed", async () => {
 })
 
 it("does not run a completed turn again on a second delivery", async () => {
-  const turn = queuedTurn({ steps: ["Done.", "Again."] })
+  const store = createMemoryAgentInvocationStore()
+  const turn = queuedTurn({ steps: ["Done.", "Again."], store })
   await turn.start()
 
   await turn.deliver()
+  const read = vi.spyOn(store, "get")
   await turn.deliver(2)
+  expect(read).not.toHaveBeenCalled()
 
   expect(turn.model.prompts).toHaveLength(1)
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
@@ -346,7 +349,7 @@ it("does not run a turn that was cancelled before its delivery", async () => {
 it("asks for a new delivery when the store cannot say whether the turn ended", async () => {
   const backing = createMemoryAgentInvocationStore()
   let down = false
-  const turn = queuedTurn({ steps: ["Done."], store: { ...backing, get: async (...args) => down ? Promise.reject(new Error("The store is down.")) : await backing.get(...args) } })
+  const turn = queuedTurn({ steps: ["Done."], store: { ...backing, getSummary: async (...args) => down ? Promise.reject(new Error("The store is down.")) : await backing.getSummary(...args) } })
   await turn.start()
 
   down = true
@@ -540,8 +543,8 @@ it("requires a confirmed end before acknowledging successful delivery", async ()
   const store = createMemoryAgentInvocationStore()
   const turn = queuedTurn({ steps: ["Done."], store: {
     ...store,
-    get: async (...args) => {
-      const record = await store.get(...args)
+    getSummary: async (...args) => {
+      const record = await store.getSummary(...args)
       return record?.status === "completed" ? undefined : record
     },
   } })
