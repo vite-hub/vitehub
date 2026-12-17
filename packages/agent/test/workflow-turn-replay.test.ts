@@ -67,6 +67,7 @@ function interruptibleStore(backing: AgentInvocationStore) {
   const frozen = () => stopped && firstAttempt.getStore() === true
   const store: AgentInvocationStore = {
     ...backing,
+    getSteps: id => backing.getSteps!(id),
     claim: (id, claimId, _leaseMs, options) => {
       if (frozen()) return never
       if (firstAttempt.getStore()) firstClaimId = claimId
@@ -283,6 +284,22 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
 
     await expect(turn.retry()).rejects.toMatchObject(interrupted)
     expect(lookup.execute).toHaveBeenCalledOnce()
+  })
+
+  it("keeps the turn running when the store cannot read its steps", async () => {
+    const lookup = hangsOnce()
+    const turn = await interruptTurn({
+      reached: lookup.reached,
+      steps: [{ id: "call-1", tool: "lookup" }, "Done."],
+      tools: { lookup: { execute: lookup.execute, replay: "safe" } },
+    })
+    await leaseExpired()
+    const read = vi.spyOn(turn.backing, "getSteps").mockImplementationOnce(() => { throw new Error("offline") })
+    await expect(turn.retry()).rejects.toMatchObject({ code: "AGENT_INVOCATION_STORE_UNCONFIRMED" })
+    await expect(turn.record()).resolves.toMatchObject({ status: "running" })
+    read.mockRestore()
+    await turn.retry()
+    await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
   })
 
   it("keeps the interrupted failure when a step was too large to record", async () => {

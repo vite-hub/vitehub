@@ -2753,7 +2753,11 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         async resumeInterruptedDriver() {
           if (!stepLog || !getSteps || !interruptedWhileRunning || !ownsRecord) return false
           const steps = await boundedStore(() => getSteps.call(store, recordId))
-          if (!Array.isArray(steps) || !stepLog.resume(steps)) return false
+          if (!Array.isArray(steps)) {
+            await this.releaseClaim()
+            throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "read the interrupted Workflow steps" })
+          }
+          if (!stepLog.resume(steps)) return false
           driverInterrupted = false
           return true
         },
