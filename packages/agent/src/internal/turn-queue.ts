@@ -40,12 +40,11 @@ export interface AgentTurnQueueMessage {
 }
 
 function turnPurpose(message: AgentTurnQueueMessage): string {
-  return JSON.stringify(["agent-turn", message.host ?? "vercel", message.agent, message.name, message.id])
+  return JSON.stringify(["agent-turn", message.host ?? "vercel", message.agent, message.name, message.id, ...(message.expiresRunId === undefined ? [] : [message.expiresRunId])])
 }
 
 export async function openAgentTurn(message: AgentTurnQueueMessage): Promise<AgentWorkflowInvocationPayload> {
-  if (!message.sealed) return message.payload
-  const [error, payload] = await unseal(turnPurpose(message), message.sealed)
+  const [error, payload] = await unseal(turnPurpose(message), message.sealed ?? "")
   if (error) throw error
   // SAFETY: Only the sender with the same app secret and turn identity can seal this Workflow payload.
   return payload as AgentWorkflowInvocationPayload
@@ -63,14 +62,17 @@ export async function sendAgentTurn(send: AgentTurnQueueSend, message: AgentTurn
   const idempotencyKey = await agentInvocationId(message.id, message.agent)
   const sealed = await seal(turnPurpose(message), JSON.parse(JSON.stringify(message.payload)))
   const envelope = { ...message, payload: {}, sealed }
-  const [expiryError] = await send({
+  const expiry = {
     agent: message.agent,
     host: message.host,
     expiresRunId: message.payload.run?.runId ?? message.id,
     id: message.id,
     name: message.name,
-    payload: { journalAgentName: message.payload.journalAgentName ?? message.payload.agentIdentity?.name },
-  }, { delay: "25h", idempotencyKey: `expire-${idempotencyKey}`, retention: "2d" })
+    payload: {},
+  }
+  const journalAgentName = message.payload.journalAgentName ?? message.payload.agentIdentity?.name
+  const expirySeal = await seal(turnPurpose(expiry), journalAgentName ? { journalAgentName } : {})
+  const [expiryError] = await send({ ...expiry, sealed: expirySeal }, { delay: "25h", idempotencyKey: `expire-${idempotencyKey}`, retention: "2d" })
   if (expiryError) return expiryError
   for (let sends = 1; ; sends++) {
     const [error] = await send(envelope, { idempotencyKey })

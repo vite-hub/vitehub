@@ -632,3 +632,12 @@ it("keeps request data and input out of the queue envelope", async () => {
   await turn.deliver()
   expect(turn.model.prompts).toHaveLength(1)
 })
+
+it("rejects plaintext turns and altered expiry targets before dispatch", async () => {
+  const turn = queuedTurn({ steps: ["Unexpected."] })
+  await turn.start()
+  const message = sent[0]!.message
+  await expect(runQueuedAgentTurn({ attempts: 1, payload: { ...message, sealed: undefined, payload: { input: { prompt: "plaintext" } } } })).rejects.toMatchObject({ code: "ENV_SEAL_INVALID" })
+  await expect(runQueuedAgentTurn({ attempts: 1, payload: { ...expirations[0]!, expiresRunId: "different" } })).rejects.toBeDefined()
+  expect(turn.model.prompts).toHaveLength(0)
+})
