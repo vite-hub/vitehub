@@ -1,5 +1,5 @@
 import { readElicitation, toElicitation } from "@vite-hub/forms"
-import { mcpArgumentsInvalid, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
+import { mcpArgumentsInvalid, mcpElicitationMissing, mcpMethodFailed, mcpMethodRpcCode, serveMcp } from "@vite-hub/internal/runtime/mcp-server"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
 import { standardIssueText, standardJsonSchema } from "@vite-hub/internal/standard-schema"
 import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
@@ -149,7 +149,7 @@ interface McpRequestScope {
 
 function elicitFor(name: string, call: McpToolCallContext, unsupportedHost: string | undefined): McpToolHandlerContext["elicit"] {
   return async (form, { message }) => {
-    if (unsupportedHost) throw mcpErrorDiagnostics.MCP_ELICITATION_HOST_UNSUPPORTED({ host: unsupportedHost, tool: name })
+    if (unsupportedHost && !call.anyInstance) throw mcpErrorDiagnostics.MCP_ELICITATION_HOST_UNSUPPORTED({ host: unsupportedHost, tool: name })
     if (!call.canElicit) throw mcpErrorDiagnostics.MCP_ELICITATION_CLIENT_UNSUPPORTED({ tool: name })
     return await readElicitation(form, await call.elicit(toElicitation(form, { message })))
   }
@@ -171,6 +171,7 @@ async function runTool(name: string, definition: McpToolDefinition, input: unkno
     return { caller, durationMs: performance.now() - started, result }
   }
   catch (error) {
+    if (call.inputRequired()) throw error
     const message = inHandler ? mcpToolErrorMessage(error) : undefined
     const result = message === undefined ? failure(name, error) : toolError(message)
     return { caller, durationMs: performance.now() - started, error: { value: error }, result }
@@ -201,6 +202,7 @@ function toMcpTool(listed: Omit<McpTool, "handler">, definition: McpToolDefiniti
     async handler(_input, toolCall) {
       if (validationFailure) return failure(name, validationFailure.error)
       const call = await runTool(name, definition, input, scope, toolCall)
+      if (toolCall.inputRequired()) return call.result
       if (scope.hooks?.onToolCall) {
         try {
           await scope.hooks.onToolCall({
@@ -218,6 +220,8 @@ function toMcpTool(listed: Omit<McpTool, "handler">, definition: McpToolDefiniti
           console.error(`[vitehub] onToolCall failed for MCP tool ${name}:`, error)
         }
       }
+      const thrown = call.error?.value
+      if (toolCall.stateless && thrown instanceof Error && thrown.name === "MCP_ELICITATION_CLIENT_UNSUPPORTED") throw mcpElicitationMissing(`${thrown.name}: ${thrown.message}`)
       return call.result
     },
   }
