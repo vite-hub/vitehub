@@ -27,7 +27,8 @@ function longestCommonDiff<T>(before: readonly T[], after: readonly T[]): Step<T
   const right = after.slice(start, after.length - end)
   const middle: Step<T>[] = []
   if (left.length * right.length > 4_000_000) {
-    middle.push(...left.map(value => ({ kind: "removed" as const, value })), ...right.map(value => ({ kind: "added" as const, value })))
+    for (const value of left) middle.push({ kind: "removed", value })
+    for (const value of right) middle.push({ kind: "added", value })
   }
   else {
     const width = right.length + 1
