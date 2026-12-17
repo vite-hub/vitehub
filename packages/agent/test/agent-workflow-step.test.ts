@@ -24,7 +24,7 @@ it("does not checkpoint a failure or retry a child by default", async () => {
   const run = vi.fn(async () => "ready").mockRejectedValueOnce(new Error("offline"))
   const agent = defineAgent({ name: "reviewer", driver: { run }, runtime: false })
   await expect(runAgentStep(steps(memo), "review", agent, { prompt: "one" })).rejects.toThrow()
-  expect(memo.size).toBe(0)
+  expect([...memo.keys()]).toEqual(["review delivery"])
   await expect(runAgentStep(steps(memo), "review", agent, { prompt: "one" })).resolves.toMatchObject({ text: "ready" })
 })
 
@@ -38,7 +38,7 @@ it("honors the step retry budget and backoff", async () => {
     retries: { limit: 2, delay: "1ms", backoff: "exponential" },
   })).rejects.toThrow()
   expect(run).toHaveBeenCalledTimes(3)
-  expect(execute.mock.calls[0]?.[1].retries.limit).toBe(2)
+  expect(execute.mock.calls[1]?.[1].retries.limit).toBe(2)
 })
 
 it("aborts the child at the attempt timeout", async () => {
@@ -121,4 +121,31 @@ it("rejects a checkpoint for a different child or payload", async () => {
       .rejects.toMatchObject({ code: "AGENT_WORKFLOW_CHILD_CHANGED" })
   }
   expect(run).toHaveBeenCalledOnce()
+})
+
+it("keeps the delivery key across a lost result and separates repeated steps", async () => {
+  const memo = new Map<string, unknown>()
+  const keys: unknown[] = []
+  const effects = new Set<unknown>()
+  const agent = defineAgent({
+    name: "writer",
+    runtime: false,
+    driver: { run: async ({ input }) => {
+      const key = input.context?.workflowIdempotencyKey
+      keys.push(key)
+      effects.add(key)
+      if (keys.length === 1) throw new Error("lost acknowledgement")
+      return "done"
+    } },
+  })
+  const write = (step: ReturnType<typeof steps>, prompt = "one") => runAgentStep(step, "write", agent, { prompt })
+  await expect(write(steps(memo))).rejects.toThrow()
+  await expect(write(steps(memo), "changed")).rejects.toMatchObject({ code: "AGENT_WORKFLOW_CHILD_CHANGED" })
+  const resumed = steps(memo)
+  await write(resumed)
+  await write(resumed)
+  expect(keys[0]).toEqual(expect.any(String))
+  expect(keys[0]).toBe(keys[1])
+  expect(keys[2]).not.toBe(keys[0])
+  expect(effects.size).toBe(2)
 })

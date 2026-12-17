@@ -4109,9 +4109,13 @@ export async function runAgentStep<
   input.abortSignal?.throwIfAborted()
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity))
   const fingerprint = btoa(String.fromCharCode(...new Uint8Array(hash)))
+  const delivery = await step.do(`${name} delivery`, () => ({ fingerprint, key: crypto.randomUUID() }))
+  if (delivery.fingerprint !== fingerprint) throw invocationDiagnostics.AGENT_WORKFLOW_CHILD_CHANGED()
+  input.abortSignal?.throwIfAborted()
   const checkpoint = await step.do(name, { ...options, retries: options.retries ?? { limit: 0 } }, async ({ signal }) => {
     const abortSignal = input.abortSignal ? AbortSignal.any([signal, input.abortSignal]) : signal
-    const [error, result] = await runAgent<TRuntimeConfig, CALL_OPTIONS, TOutput, TData>(agent, { ...input, abortSignal })
+    const context = { ...input.context, workflowIdempotencyKey: delivery.key }
+    const [error, result] = await runAgent<TRuntimeConfig, CALL_OPTIONS, TOutput, TData>(agent, { ...input, context, abortSignal })
     if (error) throw error
     return { fingerprint, result: { text: result.text, output: result.output } }
   })
