@@ -52,7 +52,7 @@ A preset reads each value that you did not pass when it sends a request:
 
 For a direct call that needs provider-backed Server Env or request bindings, load the values yourself and pass them.
 
-Vercel uses separate Server Env fields: `vercel.apiKey` reads `AI_GATEWAY_API_KEY` and wins over `vercel.oidcToken`, which reads `VERCEL_OIDC_TOKEN`. A token uses OIDC authentication, even from an Env provider.
+Vercel uses separate Server Env fields: `vercel.apiKey` reads `AI_GATEWAY_API_KEY` and wins over `vercel.oidcToken`, which reads `VERCEL_OIDC_TOKEN`. A token uses OIDC authentication, even from an Env provider. A deployed Vercel Function or Daemon needs neither variable: without them, `vercel()` uses the OIDC token that Vercel gives each request or Daemon.
 
 A passed value replaces its variable. Pass values when your application stores credentials, such as one key per tenant:
 
