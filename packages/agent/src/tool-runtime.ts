@@ -221,6 +221,7 @@ function withToolPolicy(tool: AgentToolDefinition): AgentToolDefinition {
       }
 
       context?.abortSignal?.throwIfAborted()
+      // SAFETY: Only withAgentToolReplay() sets this key, to a function that records the start of the call.
       await (context as LoggedToolExecutionContext | undefined)?.[toolCallStartKey]?.()
       const budget = (context as BudgetedToolExecutionContext | undefined)?.[toolExecutionBudgetKey]
       if (budget) budget.recordToolCall()
@@ -317,6 +318,7 @@ export function withAgentToolExecutionBudget<TTools extends AgentToolSet>(tools:
 export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, log?: AgentStepLog): TTools {
   if (!log) return tools
 
+  // SAFETY: Every tool key and field is preserved; execute returns the output of the tool or its recorded output.
   return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
     if (!tool || typeof tool !== "object" || typeof tool.execute !== "function") {
       return [name, tool]

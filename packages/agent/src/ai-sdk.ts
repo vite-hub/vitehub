@@ -1505,6 +1505,8 @@ async function createAgent(
         middleware: executionBudgetMiddleware(executionBudget, typeof settings.maxRetries === "number" ? settings.maxRetries : undefined),
       })
     : observedModel
+  // SAFETY: The instrumented model keeps the language model contract of the model that the caller gave.
+  const agentModel = loggedSteps ? aiSdk.wrapLanguageModel({ model: instrumentedModel as never, middleware: loggedSteps.middleware }) : instrumentedModel
   const budgetedSettings = context.executionBudgetActive ? { ...settings, maxRetries: 0 } : settings
   const convertedOutputSchema = context.output && context.nativeStructuredOutput !== false ? agentOutputJsonSchema(context.output.schema) : undefined
   const outputSchema = convertedOutputSchema?.type === "object" ? convertedOutputSchema : undefined
@@ -1642,9 +1644,7 @@ async function createAgent(
     agent: new ToolLoopAgent({
       ...commonSettings,
       instructions,
-      model: (loggedSteps
-        ? aiSdk.wrapLanguageModel({ model: instrumentedModel as Parameters<typeof aiSdk.wrapLanguageModel>[0]["model"], middleware: loggedSteps.middleware })
-        : instrumentedModel) as never,
+      model: agentModel as never,
       ...(nativeOutput ? { output: nativeOutput } : {}),
       experimental_repairToolCall: undefined,
       ...(steering ? { prepareStep: steering.prepareStep(commonSettings.prepareStep) } : {}),

@@ -8,6 +8,7 @@
  * could run a second time.
  */
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { readAgentErrorProperty } from "../agent-error.ts"
 import type { LanguageModelMiddleware } from "ai"
 
 const formatVersion = "1"
@@ -53,9 +54,10 @@ function encodeStep(value: unknown): string {
 function decodeStep(text: string): unknown {
   return JSON.parse(text, (_key, item: unknown) => {
     if (!item || typeof item !== "object") return item
-    const tagged = item as Record<string, unknown>
-    if (typeof tagged[dateTag] === "string") return new Date(tagged[dateTag])
-    if (typeof tagged[bytesTag] === "string") return Uint8Array.from(atob(tagged[bytesTag]), character => character.charCodeAt(0))
+    const date: unknown = Reflect.get(item, dateTag)
+    if (typeof date === "string") return new Date(date)
+    const bytes: unknown = Reflect.get(item, bytesTag)
+    if (typeof bytes === "string") return Uint8Array.from(atob(bytes), character => character.charCodeAt(0))
     return item
   })
 }
@@ -123,8 +125,8 @@ export function createAgentStepLog(put: (key: string, value: string) => Promise<
           await record(endKey, { output })
         },
         async fail(error) {
-          const { code, message, name } = error instanceof Error ? error as Error & { code?: unknown } : { code: undefined, message: String(error), name: "Error" }
-          await record(endKey, { error: { code, message, name } })
+          const { message, name } = error instanceof Error ? error : { message: String(error), name: "Error" }
+          await record(endKey, { error: { code: readAgentErrorProperty(error, "code"), message, name } })
         },
       }
     },
