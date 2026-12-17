@@ -8,6 +8,7 @@ import {
 import type { ExecutionBudget } from "@vite-hub/runtime"
 import { defineGrant, type Grant } from "@vite-hub/runtime/internal/grant"
 
+import { isAsyncIterable } from "./internal/stream-result.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 import { invocationDiagnostics } from "./invocation-diagnostics.ts"
 import type {
@@ -249,6 +250,13 @@ export function applyAgentToolPolicies<TTools extends Record<string, unknown>>(t
   })) as TTools
 }
 
+async function finalToolOutput(value: unknown): Promise<unknown> {
+  if (!isAsyncIterable(value)) return value
+  let final: unknown
+  for await (const part of value) final = part
+  return final
+}
+
 export function withJsonCompatibleToolOutputs<TTools extends AgentToolSet>(tools: TTools): TTools {
   if (!tools || typeof tools !== "object") return tools
 
@@ -259,7 +267,7 @@ export function withJsonCompatibleToolOutputs<TTools extends AgentToolSet>(tools
     }
 
     const execute = tool.execute
-    const wrappedExecute = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await Reflect.apply(execute, tool, [input, ...args]))
+    const wrappedExecute = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await finalToolOutput(await Reflect.apply(execute, tool, [input, ...args])))
     approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
     return [name, copyToolWithOverrides(tool, { execute: wrappedExecute })]
   })) as TTools
@@ -340,7 +348,7 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
       const loggedContext: LoggedToolExecutionContext = { ...context, [toolCallStartKey]: start }
       try {
         if (!policyOwner) await start()
-        const output: unknown = await execute.call(tool, input, policyOwner ? loggedContext : context)
+        const output = await finalToolOutput(await execute.call(tool, input, policyOwner ? loggedContext : context))
         await call.finish(output)
         return output
       }

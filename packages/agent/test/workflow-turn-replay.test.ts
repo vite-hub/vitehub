@@ -140,6 +140,24 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
   }
 
   const leaseExpired = () => new Promise(resolve => setTimeout(resolve, leaseMs * 2))
+  it("replays the final value of a streamed tool", async () => {
+    const search = vi.fn(async function* () {
+      yield "waiting"
+      yield "found"
+    })
+    const charge = hangsOnce()
+    const turn = await interruptTurn({
+      reached: charge.reached,
+      steps: [{ id: "lookup", tool: "search" }, { id: "write", tool: "charge" }, "Done."],
+      tools: { search: { execute: search }, charge: { execute: charge.execute } },
+    })
+    await leaseExpired()
+    await turn.retry()
+    expect(search).toHaveBeenCalledOnce()
+    expect(turn.model.prompts[1]).toContain("found")
+    expect(turn.model.prompts[2]).toContain("found")
+  })
+
   it("does not promote a started call to safe after a deployment", async () => {
     const charge = hangsOnce()
     const turn = await interruptTurn({
