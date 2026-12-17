@@ -299,6 +299,7 @@ interface NitroOptions {
   handlers?: Array<{ route: string, method?: string, handler: string }>
   virtual?: Record<string, string | (() => string | Promise<string>)>
   rollupConfig?: { plugins?: unknown }
+  rolldownConfig?: { output?: { minifyInternalExports?: boolean } }
   publicAssets?: Array<{ baseURL?: string, dir: string, fallthrough?: boolean, maxAge?: number }>
   prerender?: { concurrency?: number, crawlLinks?: boolean, autoSubfolderIndex?: boolean, routes?: string[], ignore?: Array<string | RegExp | ((path: string) => boolean | null | undefined)> }
 }
@@ -1081,6 +1082,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           optionalKatexPlugin(),
         ],
       }
+      nitro.rolldownConfig = defu(nitro.rolldownConfig, { output: { minifyInternalExports: true } })
       const stores = [...sourceDirs ? sourceDirs.map((dir, index) => ({ name: `docs-${index}`, dir })) : [{ name: "docs", dir: contentDir }], { name: "docs-agent", dir: agentDir }]
       const order = () => docsManifestPages(manifest).flatMap((page): Array<[string, string]> => [[page.source ?? "docs", page.file], ["docs-agent", `${docsContentSource(page)}/${page.file}`]])
       nitro.virtual = {

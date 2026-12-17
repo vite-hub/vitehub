@@ -1579,6 +1579,17 @@ describe("docs Comments", () => {
     expect(nitro.rollupConfig?.plugins?.some(plugin => plugin.name === "vite-hub:docs-optional-katex")).toBe(true)
   })
 
+  it("shortens the export names of Nitro's chunks, so rolldown writes no duplicated export, unless the site sets the option", async () => {
+    await setupDocs({})
+    const defaulted: { rolldownConfig?: { output?: { minifyInternalExports?: boolean } } } = {}
+    await callHook("nitro:config", defaulted)
+    expect(defaulted.rolldownConfig?.output?.minifyInternalExports).toBe(true)
+
+    const explicit = { rolldownConfig: { output: { minifyInternalExports: false, sourcemap: true } } }
+    await callHook("nitro:config", explicit)
+    expect(explicit.rolldownConfig.output).toEqual({ minifyInternalExports: false, sourcemap: true })
+  })
+
   it("caps default prerender concurrency without overriding an explicit value", async () => {
     const defaulted = await setupDocs({}) as Awaited<ReturnType<typeof setupDocs>> & { nitro?: { prerender?: { concurrency?: number } } }
     expect(defaulted.nitro?.prerender?.concurrency).toBe(4)
