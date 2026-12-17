@@ -1,6 +1,11 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { createServer } from "vite"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { vivari } from "../src/vivari.ts"
 import { prepareVivariAssets, vivariVitePlugin } from "../src/vivari-assets.ts"
 import { applyVivariPatches } from "../src/vivari-patch.ts"
 
@@ -47,6 +52,37 @@ describe("prepareVivariAssets", () => {
     }
     finally {
       await server.close()
+    }
+  })
+})
+
+describe("vivari", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("boots Vivari with the page's names for *.localhost", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vivari-boot-"))
+    try {
+      await writeFile(join(dir, "vivari.js"), `export const serviceWorkerUrl = "/sw.js"
+export const previewScriptUrl = "/preview.js"
+export const cacheName = "vivari"
+export class Vivari {
+  static async boot(options) {
+    globalThis.vivariBootOptions = options
+    return { fs: { mkdir: async () => {} }, internal: { on: () => () => {} } }
+  }
+}
+`)
+      vi.stubGlobal("location", { href: pathToFileURL(`${dir}/`).href, origin: "null" })
+      vi.stubGlobal("frames", { length: 0 })
+      vi.stubGlobal("caches", { open: async () => ({ put: async () => {} }) })
+      await vivari({ base: dir, localhostSubdomains: "host" }).boot({ coep: "require-corp" })
+      expect(Reflect.get(globalThis, "vivariBootOptions")).toMatchObject({ localhostSubdomains: "host" })
+    }
+    finally {
+      Reflect.deleteProperty(globalThis, "vivariBootOptions")
+      await rm(dir, { recursive: true })
     }
   })
 })
