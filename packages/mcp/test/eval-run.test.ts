@@ -290,6 +290,7 @@ describe("runMcpEval", () => {
             jsonrpc: "2.0",
             id: rpc.id,
             result: {
+              resultType: "complete",
               tools: [{
                 name: "tag",
                 description: "Tag an item.",
@@ -380,7 +381,7 @@ describe("runMcpEval", () => {
     expect(summary).toContain("Fix: ")
   })
 
-  it("scans the server name and missing instructions from the initialize result", async () => {
+  it("scans the server name and missing instructions from the server/discover result", async () => {
     const tool = "search_knowledge_base_for_archived_release_notes"
     const handle = createMcpHandler({
       name: "documentation",
@@ -389,19 +390,20 @@ describe("runMcpEval", () => {
         [tool]: defineMcpTool({ description: "Search archived release notes.", handler: () => "notes" }),
       },
     })
-    let initialize: unknown
+    let discovered: unknown
     let tools: unknown
     const requestBody = z.object({ method: z.string() })
-    const initializeReply = z.looseObject({ result: z.looseObject({ instructions: z.string().optional() }) })
+    const serverInfo = "io.modelcontextprotocol/serverInfo"
+    const discoverReply = z.looseObject({ result: z.looseObject({ _meta: z.object({ [serverInfo]: z.unknown() }), instructions: z.string().optional() }) })
     const toolsReply = z.object({ result: z.object({ tools: z.array(z.unknown()) }) })
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const request = new Request(input, init)
       const message = request.method === "POST" ? requestBody.parse(await request.clone().json()) : undefined
       const response = await serve(request, undefined, handle)
-      if (message?.method === "initialize") {
-        const reply = initializeReply.parse(await response.json())
+      if (message?.method === "server/discover") {
+        const reply = discoverReply.parse(await response.json())
         delete reply.result.instructions
-        initialize = reply.result
+        discovered = { serverInfo: reply.result._meta[serverInfo] }
         return Response.json(reply, { headers: response.headers })
       }
       if (message?.method === "tools/list") tools = toolsReply.parse(await response.clone().json()).result.tools
@@ -411,7 +413,7 @@ describe("runMcpEval", () => {
     const server = { url: "https://docs.example.com/mcp" }
     const report = await runMcpEval({ server, cases: [], models: {}, argv: ["--dry-run", "--out", out] })
     expect(report.exitCode).toBe(0)
-    const expected = mcpReport(normalizeToolList({ initialize, tools }))
+    const expected = mcpReport(normalizeToolList({ initialize: discovered, tools }))
 
     expect(expected.diagnostics).toEqual(expect.arrayContaining([
       expect.objectContaining({ code: "MCP0007", tool }),
