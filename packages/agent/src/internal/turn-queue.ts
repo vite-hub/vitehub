@@ -51,7 +51,7 @@ export async function openAgentTurn(message: AgentTurnQueueMessage): Promise<Age
 }
 
 /** Sends one turn to the queue. It returns the `[error, result]` of `useQueue().send()`. */
-export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { idempotencyKey: string, delay?: "25h", retention?: "2d" }) => Promise<readonly [error: ResultError | undefined, result?: unknown]>
+export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { idempotencyKey: string, delay?: "25h" | "5m", retention?: "2d" }) => Promise<readonly [error: ResultError | undefined, result?: unknown]>
 
 /**
  * Schedules the expiry check before sending the turn. Each message has its own retry limit and keeps its
