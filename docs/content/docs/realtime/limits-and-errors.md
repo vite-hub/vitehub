@@ -45,7 +45,7 @@ Room errors happen after the WebSocket opens, so the server closes the connectio
 | `REALTIME_DOCUMENT_CONFLICT` | Thrown by a document adapter. The room re-seeds and clients reset. |
 | `REALTIME_MISSING_ACCESS`, `REALTIME_INVALID_ACCESS`, `REALTIME_CHECKPOINT_UNSUPPORTED` | Thrown by `defineRealtime()` and when the server loads the definition |
 | `REALTIME_INVALID_PERSISTENCE`, `REALTIME_INVALID_USER`, `REALTIME_MISSING_DIGEST` | Thrown on the server when a room opens or saves |
-| `REALTIME_DRIVER_CONFLICT`, `REALTIME_MISSING_DRIVER`, `REALTIME_WORKSPACE_DISABLED` | Thrown when Vite reads the config |
+| `REALTIME_DRIVER_CONFLICT`, `REALTIME_MISSING_DRIVER` | Thrown when Vite reads the config |
 
 ## Limits
 
@@ -229,7 +229,3 @@ A save needs file digests from the Workspace Store, or a checkpoint found no sto
 ### REALTIME_MISSING_DRIVER
 
 A production build with `driver: "auto"` found no Cloudflare, Node, or Vercel host. Use the Cloudflare host for Durable Objects, or the Node or Vercel host to share rooms through Postgres or Redis.
-
-### REALTIME_WORKSPACE_DISABLED
-
-A Realtime definition declares its Workspace with `document: { workspace: { ... } }`, but Workspace is not enabled. Set `workspace: true` in `vitehub()`.

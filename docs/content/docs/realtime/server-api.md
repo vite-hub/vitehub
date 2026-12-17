@@ -441,7 +441,7 @@ export default defineRealtime({
 })
 ```
 
-This definition creates the `notes` Workspace. Write the object in the file: the build reads the file without running it, so it does not find a Workspace that comes from a variable or a function call. A `server/workspaces/notes.ts` file next to this definition fails the build with `WORKSPACE_B0003`, because each Workspace name has one definition. Restart the dev server after you add or remove an inline Workspace.
+This definition creates the `notes` Workspace, and `vitehub()` turns Workspace on for it. Write the object in the file: the build reads the file without running it, so it does not find a Workspace that comes from a variable or a function call. A `server/workspaces/notes.ts` file next to this definition fails the build with `WORKSPACE_B0003`, because each Workspace name has one definition. Restart the dev server after you add or remove an inline Workspace.
 
 With `document: { workspace }`, saves write the Markdown file to the Workspace
 working tree with `ifDigest`, and keep its media type and metadata. Workspace

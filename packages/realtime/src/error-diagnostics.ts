@@ -219,8 +219,8 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Deploy with a Cloudflare host to use Durable Objects, or with the Node or Vercel host to share rooms through Postgres or Redis.",
     },
     REALTIME_WORKSPACE_DISABLED: {
-      why: ({ name }: { name: string }) => `The Realtime Definition "${name}" declares its Workspace inline with \`document: { workspace: { ... } }\`, but Workspace is not enabled, so nothing can store its documents.`,
-      fix: "Set `workspace: true` in `vitehub()`, or add the Workspace Vite plugin.",
+      why: ({ name }: { name: string }) => `The Realtime Definition "${name}" declares its Workspace inline with \`document: { workspace: { ... } }\`, but Workspace is off, so nothing can store its documents.`,
+      fix: "Remove `workspace: false` from `vitehub()`. If you add the plugins yourself, add the Workspace Vite plugin.",
     },
   },
 })

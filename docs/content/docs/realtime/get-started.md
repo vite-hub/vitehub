@@ -26,7 +26,7 @@ pnpm add @vite-hub/realtime @vite-hub/workspace @tiptap/vue-3 drizzle-orm@1.0.0-
 
 Realtime uses your app's TipTap and Yjs packages, so the editor and your TipTap components share one copy. Both pnpm and npm install them with Realtime. If you pin TipTap, use the same version, 3.31.4 or later, for every `@tiptap/*` package.
 
-You need no extra ViteHub options. The two files that you create next turn on Realtime and Workspace. In a Vite app, keep the Vue plugin in `vite.config.ts`.
+You need no extra ViteHub options. The file that you create next turns on Realtime and Workspace. In a Vite app, keep the Vue plugin in `vite.config.ts`.
 
 - In dev, Realtime keeps rooms in server memory. A Node deployment shares rooms across instances through Redis (`REDIS_URL`) or a Postgres Default Database. See [Configure](/docs/realtime/configure#choose-a-driver) for other drivers.
 - A Workspace is a folder of files that your server can read and write. Realtime saves your documents there.
