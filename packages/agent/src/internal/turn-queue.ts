@@ -3,7 +3,7 @@
  * all function instances share the Invocation store of the Agent. A delivery runs the turn. When the function dies,
  * Vercel delivers the message again, and the new delivery continues the turn from its step log or ends it as interrupted.
  */
-import { seal, unseal } from "@vite-hub/env"
+import { seal, unseal } from "@vite-hub/env/server"
 
 import { agentInvocationId } from "../invocations.ts"
 import type { ResultError } from "@vite-hub/runtime"
@@ -21,7 +21,7 @@ export const agentTurnQueueRetryLimit = 3
  */
 export const agentTurnQueueVisibilityTimeoutSeconds = 60
 
-/** Sends of one turn, the first one included. */
+/** Sends of each message, the first one included. */
 export const agentTurnQueueSendLimit = 3
 
 /** The wait before the second send. The wait before the third send is two times longer. */
@@ -54,9 +54,8 @@ export async function openAgentTurn(message: AgentTurnQueueMessage): Promise<Age
 export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { idempotencyKey: string, delay?: "25h", retention?: "2d" }) => Promise<readonly [error: ResultError | undefined, result?: unknown]>
 
 /**
- * Sends one turn with its Agent and turn ID as the idempotency key. After an error it sends the turn again with the same key, so the
- * queue keeps one message when the first send did arrive. It stops after `agentTurnQueueSendLimit` sends, or at an
- * error with `retryable: false`. It returns the error of the last send.
+ * Schedules the expiry check before sending the turn. Each message has its own retry limit and keeps its
+ * idempotency key across attempts so the queue can discard duplicates.
  */
 export async function sendAgentTurn(send: AgentTurnQueueSend, message: AgentTurnQueueMessage): Promise<ResultError | undefined> {
   const idempotencyKey = await agentInvocationId(message.id, message.agent)
@@ -72,10 +71,14 @@ export async function sendAgentTurn(send: AgentTurnQueueSend, message: AgentTurn
   }
   const journalAgentName = message.payload.journalAgentName ?? message.payload.agentIdentity?.name
   const expirySeal = await seal(turnPurpose(expiry), journalAgentName ? { journalAgentName } : {})
-  const [expiryError] = await send({ ...expiry, sealed: expirySeal }, { delay: "25h", idempotencyKey: `expire-${idempotencyKey}`, retention: "2d" })
+  const expiryError = await sendWithRetry(send, { ...expiry, sealed: expirySeal }, { delay: "25h", idempotencyKey: `expire-${idempotencyKey}`, retention: "2d" })
   if (expiryError) return expiryError
+  return sendWithRetry(send, envelope, { idempotencyKey })
+}
+
+async function sendWithRetry(send: AgentTurnQueueSend, ...args: Parameters<AgentTurnQueueSend>): Promise<ResultError | undefined> {
   for (let sends = 1; ; sends++) {
-    const [error] = await send(envelope, { idempotencyKey })
+    const [error] = await send(...args)
     if (!error || sends === agentTurnQueueSendLimit || error.retryable === false) return error
     await new Promise(resolve => setTimeout(resolve, sends * agentTurnQueueResendDelayMs))
   }
