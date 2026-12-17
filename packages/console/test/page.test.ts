@@ -77,7 +77,6 @@ describe("consolePagePolicy", () => {
     const policy = headers["content-security-policy"]?.split("; ")
     expect(policy).toContain("frame-src http: https:")
     expect(policy).toContain("form-action http: https:")
-    // The app checks the Origin of the post, and `no-referrer` makes it `null`.
     expect(headers["referrer-policy"]).toBe("strict-origin")
   })
 })
