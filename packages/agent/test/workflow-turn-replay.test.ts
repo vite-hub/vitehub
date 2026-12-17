@@ -5,10 +5,11 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { runAgentInline } from "../src/internal/agent-run.ts"
-import { defineAgent, defineCapability } from "../src/index.ts"
+import { defineAgent, defineCapability, runAgent } from "../src/index.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
+import type { AgentInvocationStep } from "../src/invocations.ts"
 import type { AgentInvocationStore } from "../src/server.ts"
 import type { AgentToolDefinition } from "../src/types.ts"
 
@@ -30,7 +31,7 @@ const stores: Array<[string, () => Promise<AgentInvocationStore>]> = [
   }],
 ]
 
-type ModelStep = string | { tool: string, id: string }
+type ModelStep = string | { tool: string, id: string, input?: string }
 
 function scriptedModel(steps: ModelStep[]) {
   const prompts: string[] = []
@@ -43,7 +44,7 @@ function scriptedModel(steps: ModelStep[]) {
       return {
         content: typeof step === "string"
           ? [{ text: step, type: "text" }]
-          : [{ input: "{}", toolCallId: step.id, toolName: step.tool, type: "tool-call" }],
+          : [{ input: step.input ?? "{}", toolCallId: step.id, toolName: step.tool, type: "tool-call" }],
         finishReason: typeof step === "string" ? { raw: "stop", unified: "stop" } : { raw: "tool_calls", unified: "tool-calls" },
         response: { id: `response-${prompts.length}`, modelId: "vitehub-replay-test", timestamp: new Date(0) },
         usage: {
@@ -60,42 +61,48 @@ function scriptedModel(steps: ModelStep[]) {
   }
 }
 
-function interruptibleStore(backing: AgentInvocationStore) {
+function interruptibleStore(backing: AgentInvocationStore, stopAfterStep?: string, storedStep: (step: AgentInvocationStep) => AgentInvocationStep = step => step) {
   const firstAttempt = new AsyncLocalStorage<true>()
   let stopped = false
-  let firstClaimId = ""
+  let reachStep: () => void = () => {}
+  const stoppedAfterStep = new Promise<void>(resolve => { reachStep = resolve })
   const frozen = () => stopped && firstAttempt.getStore() === true
   const store: AgentInvocationStore = {
     ...backing,
-    claim: (id, claimId, _leaseMs, options) => {
-      if (frozen()) return never
-      if (firstAttempt.getStore()) firstClaimId = claimId
-      return backing.claim(id, claimId, leaseMs, options)
-    },
+    getSteps: id => backing.getSteps!(id),
+    claim: (id, claimId, _leaseMs, options) => frozen() ? never : backing.claim(id, claimId, leaseMs, options),
     get: (...args) => frozen() ? never : backing.get(...args),
     getSummary: id => frozen() ? never : backing.getSummary(id),
+    putStep: async (id, claimId, step) => {
+      const put = await backing.putStep!(id, claimId, storedStep(step))
+      if (step.key === stopAfterStep) {
+        stopped = true
+        reachStep()
+      }
+      return put
+    },
     release: (...args) => frozen() ? never : backing.release(...args),
     update: (id, input, claimId) => frozen() ? never : backing.update(id, input, claimId),
   }
   return {
     store,
-    firstClaimId: () => firstClaimId,
     runFirstAttempt: <T>(attempt: () => T) => firstAttempt.run(true, attempt),
     stop: () => { stopped = true },
+    stoppedAfterStep,
   }
 }
 
 type Tools = Record<string, Omit<AgentToolDefinition, "name">>
 
-function workflowTurn(options: { steps: ModelStep[], stepLog?: boolean, store: AgentInvocationStore, tools: Tools }) {
+function workflowTurn(options: { instructions?: string, model?: ReturnType<typeof scriptedModel>, steps: ModelStep[], stepLog?: boolean, store: AgentInvocationStore, tools: Tools }) {
   const invocations = defineAgentInvocations({ store: options.store, stepLog: options.stepLog ?? true })
-  const model = scriptedModel(options.steps)
+  const model = options.model ?? scriptedModel(options.steps)
   const agent = defineAgent({
     capabilities: [defineCapability({
       id: "replay-tools",
       tools: Object.fromEntries(Object.entries(options.tools).map(([name, tool]) => [name, { inputSchema: { properties: {}, type: "object" as const }, ...tool, name }])),
     })],
-    driver: { model: model as never },
+    driver: { instructions: options.instructions, model: model as never },
     invocations,
     name: "replayed-turn",
     runtime: false,
@@ -105,23 +112,25 @@ function workflowTurn(options: { steps: ModelStep[], stepLog?: boolean, store: A
 }
 
 describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)", (_name, createStore) => {
-  async function interruptTurn(options: { steps: ModelStep[], stepLog?: boolean, tools: Tools, reached: Promise<unknown> }) {
+  async function interruptTurn(options: { steps: ModelStep[], stepLog?: boolean, storedStep?: (step: AgentInvocationStep) => AgentInvocationStep, tools: Tools, reached: Promise<unknown> | { afterStep: string } }) {
     const backing = await createStore()
-    const { store, firstClaimId, runFirstAttempt, stop } = interruptibleStore(backing)
+    const afterStep = "afterStep" in options.reached ? options.reached.afterStep : undefined
+    const { store, runFirstAttempt, stop, stoppedAfterStep } = interruptibleStore(backing, afterStep, options.storedStep)
     const { agent, attempt, invocations, model } = workflowTurn({ ...options, store })
 
     void runFirstAttempt(() => runAgentWorkflowDefinition(agent, attempt, runAgentInline)).catch(() => {})
-    await options.reached
+    await (afterStep ? stoppedAfterStep : options.reached)
     stop()
     const record = await invocations.getByRunId(attempt.id, "replayed-turn")
     expect(record).toMatchObject({ status: "running" })
     return {
       backing,
-      firstClaimId,
+      attempt,
+      store,
       model,
       record: () => invocations.getByRunId(attempt.id, "replayed-turn"),
       recordId: record!.id,
-      retry: () => runAgentWorkflowDefinition(agent, attempt, runAgentInline),
+      retry: (changed?: { instructions?: string, tools?: Tools }) => runAgentWorkflowDefinition(changed ? workflowTurn({ ...options, ...changed, model, store }).agent : agent, attempt, runAgentInline),
     }
   }
 
@@ -137,6 +146,67 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
   }
 
   const leaseExpired = () => new Promise(resolve => setTimeout(resolve, leaseMs * 2))
+  it("reuses repaired arguments without a second repair request", async () => {
+    const lookup = hangsOnce()
+    const turn = await interruptTurn({
+      reached: lookup.reached,
+      steps: [{ id: "lookup", tool: "lookup", input: "{" }, '{"query":"saved"}', "Done."],
+      tools: { lookup: { execute: lookup.execute, replay: "safe" } },
+    })
+    await leaseExpired()
+    await turn.retry()
+    expect(lookup.execute).toHaveBeenCalledTimes(2)
+    expect(lookup.execute.mock.calls[1]).toEqual(expect.arrayContaining([{ query: "saved" }]))
+    expect(turn.model.prompts).toHaveLength(3)
+    const history = (await turn.record())?.observations.map(entry => entry.name)
+    expect(history).toEqual(expect.arrayContaining(["agent.replay.resumed", "agent.replay.model", "agent.replay.repair"]))
+  })
+
+  it("replays the final value of a streamed tool", async () => {
+    const search = vi.fn(async function* () {
+      yield "waiting"
+      yield "found"
+    })
+    const charge = hangsOnce()
+    const turn = await interruptTurn({
+      reached: charge.reached,
+      steps: [{ id: "lookup", tool: "search" }, { id: "write", tool: "charge" }, "Done."],
+      tools: { search: { execute: search }, charge: { execute: charge.execute } },
+    })
+    await leaseExpired()
+    await turn.retry()
+    expect(search).toHaveBeenCalledOnce()
+    expect(turn.model.prompts[1]).toContain("found")
+    expect(turn.model.prompts[2]).toContain("found")
+  })
+
+  it("does not promote a started call to safe after a deployment", async () => {
+    const charge = hangsOnce()
+    const turn = await interruptTurn({
+      reached: charge.reached,
+      steps: [{ id: "charge", tool: "charge" }],
+      tools: { charge: { execute: charge.execute } },
+    })
+    await leaseExpired()
+    const { agent, model } = workflowTurn({ store: turn.store, steps: ["Done."], tools: { charge: { execute: charge.execute, replay: "safe" } } })
+    await runAgentWorkflowDefinition(agent, turn.attempt, runAgentInline)
+    expect(charge.execute).toHaveBeenCalledOnce()
+    expect(model.prompts[0]).toContain("AGENT_TOOL_CALL_INTERRUPTED")
+  })
+
+  it("does not hand model steps to a replacement custom Driver", async () => {
+    const charge = hangsOnce()
+    const turn = await interruptTurn({
+      reached: charge.reached,
+      steps: [{ id: "charge", tool: "charge" }],
+      tools: { charge: { execute: charge.execute } },
+    })
+    await leaseExpired()
+    const run = vi.fn(() => "Duplicated")
+    const agent = defineAgent({ driver: { run }, invocations: defineAgentInvocations({ store: turn.store, stepLog: true }), name: "replayed-turn", runtime: false })
+    await expect(runAgentWorkflowDefinition(agent, turn.attempt, runAgentInline)).rejects.toMatchObject(interrupted)
+    expect(run).not.toHaveBeenCalled()
+  })
 
   it("continues after the last finished step and reports an interrupted tool call that is not safe to replay", async () => {
     const lookup = vi.fn(async () => ({ found: "order-42" }))
@@ -153,6 +223,7 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
     expect(turn.model.prompts).toHaveLength(3)
     expect(lookup).toHaveBeenCalledOnce()
     expect(charge.execute).toHaveBeenCalledOnce()
+    expect((await turn.record())?.observations.map(entry => entry.name)).toContain("agent.replay.blocked")
     expect(turn.model.prompts[2]).toContain("order-42")
     expect(turn.model.prompts[2]).toContain("AGENT_TOOL_CALL_INTERRUPTED")
     await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
@@ -233,6 +304,32 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
     await expect(invocations.getByRunId(attempt.id, "replayed-turn")).resolves.toMatchObject({ status: "completed" })
   })
 
+  it("keeps the position of a model step that the AI SDK requested again after a provider error", async () => {
+    const { APICallError } = await import("ai")
+    const charge = hangsOnce({ charged: true })
+    const backing = await createStore()
+    const { store, runFirstAttempt, stop } = interruptibleStore(backing)
+    const { agent, attempt, invocations, model } = workflowTurn({ steps: [{ id: "call-1", tool: "charge" }, "Done."], store, tools: { charge: { execute: charge.execute } } })
+    const doGenerate = model.doGenerate
+    let providerFailed = false
+    model.doGenerate = async (options) => {
+      if (providerFailed) return await doGenerate(options)
+      providerFailed = true
+      throw new APICallError({ isRetryable: true, message: "The provider is overloaded.", requestBodyValues: {}, statusCode: 503, url: "https://provider.test/v1/messages" })
+    }
+    void runFirstAttempt(() => runAgentWorkflowDefinition(agent, attempt, runAgentInline)).catch(() => {})
+    await charge.reached
+    stop()
+    await leaseExpired()
+
+    await runAgentWorkflowDefinition(agent, attempt, runAgentInline)
+
+    expect(model.prompts).toHaveLength(2)
+    expect(charge.execute).toHaveBeenCalledOnce()
+    expect(model.prompts[1]).toContain("AGENT_TOOL_CALL_INTERRUPTED")
+    await expect(invocations.getByRunId(attempt.id, "replayed-turn")).resolves.toMatchObject({ status: "completed" })
+  })
+
   it("keeps the interrupted failure while the stopped attempt still holds its claim", async () => {
     const charge = hangsOnce()
     const turn = await interruptTurn({
@@ -245,22 +342,102 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
     expect(turn.model.prompts).toHaveLength(1)
   })
 
-  it("keeps the interrupted failure when the model loop had ended", async () => {
+  it("ends the turn from the log when the attempt stopped after its last model step", async () => {
+    const lookup = vi.fn(async () => ({ found: "order-42" }))
+    const turn = await interruptTurn({
+      reached: { afterStep: "model:1" },
+      steps: [{ id: "call-1", tool: "lookup" }, "Done."],
+      tools: { lookup: { execute: lookup } },
+    })
+    expect(turn.model.prompts).toHaveLength(2)
+    await leaseExpired()
+
+    const result = await turn.retry()
+
+    expect(result).toMatchObject({
+      raw: {
+        steps: [
+          { content: [{ type: "tool-call" }, { output: { found: "order-42" }, type: "tool-result" }], usage: { totalTokens: 2 } },
+          { finishReason: "stop", usage: { totalTokens: 2 } },
+        ],
+      },
+      text: "Done.",
+    })
+    expect(turn.model.prompts).toHaveLength(2)
+    expect(lookup).toHaveBeenCalledOnce()
+    await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+    expect(await turn.backing.getSteps!(turn.recordId)).toEqual([])
+  })
+
+  it("continues when only the instructions changed after the stopped attempt", async () => {
+    const lookup = hangsOnce({ found: "order-42" })
+    const turn = await interruptTurn({
+      reached: lookup.reached,
+      steps: [{ id: "call-1", tool: "lookup" }, "Done."],
+      tools: { lookup: { execute: lookup.execute, replay: "safe" } },
+    })
+    await leaseExpired()
+
+    await turn.retry({ instructions: "Answer in French." })
+
+    expect(turn.model.prompts).toHaveLength(2)
+    expect(lookup.execute).toHaveBeenCalledTimes(2)
+    await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+  })
+
+  it("keeps the interrupted failure when the input schema of a tool changed after the stopped attempt", async () => {
+    const lookup = hangsOnce({ found: "order-42" })
+    const turn = await interruptTurn({
+      reached: lookup.reached,
+      steps: [{ id: "call-1", tool: "lookup" }, "Done."],
+      tools: { lookup: { execute: lookup.execute, replay: "safe" } },
+    })
+    await leaseExpired()
+
+    const inputSchema = { properties: { order: { type: "string" as const } }, type: "object" as const }
+    await expect(turn.retry({ tools: { lookup: { execute: lookup.execute, inputSchema, replay: "safe" } } })).rejects.toMatchObject(interrupted)
+    expect(turn.model.prompts).toHaveLength(1)
+    expect(lookup.execute).toHaveBeenCalledOnce()
+    await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
+  })
+
+  it("continues from a log that has no fingerprint of the Agent", async () => {
+    const lookup = hangsOnce({ found: "order-42" })
+    const turn = await interruptTurn({
+      reached: lookup.reached,
+      steps: [{ id: "call-1", tool: "lookup" }, "Done."],
+      storedStep: step => step.key === "begin" ? { key: "begin", value: "1" } : step,
+      tools: { lookup: { execute: lookup.execute, replay: "safe" } },
+    })
+    await leaseExpired()
+
+    const inputSchema = { properties: { order: { type: "string" as const } }, type: "object" as const }
+    await turn.retry({ tools: { lookup: { execute: lookup.execute, inputSchema, replay: "safe" } } })
+
+    expect(turn.model.prompts).toHaveLength(2)
+    expect(lookup.execute).toHaveBeenCalledTimes(2)
+    await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+  })
+
+  it("keeps the turn running when the store cannot read its steps", async () => {
     const lookup = hangsOnce()
     const turn = await interruptTurn({
       reached: lookup.reached,
       steps: [{ id: "call-1", tool: "lookup" }, "Done."],
       tools: { lookup: { execute: lookup.execute, replay: "safe" } },
     })
-    expect(await turn.backing.putStep!(turn.recordId, turn.firstClaimId(), { key: "loop-end", value: "1" })).toBe(true)
     await leaseExpired()
-
-    await expect(turn.retry()).rejects.toMatchObject(interrupted)
-    expect(lookup.execute).toHaveBeenCalledOnce()
+    const read = vi.spyOn(turn.backing, "getSteps").mockImplementationOnce(() => { throw new Error("offline") })
+    await expect(turn.retry()).rejects.toMatchObject({ code: "AGENT_INVOCATION_STORE_UNCONFIRMED" })
+    await expect(turn.record()).resolves.toMatchObject({ status: "running" })
+    read.mockRestore()
+    await turn.retry()
+    await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
   })
 
-  it("keeps the interrupted failure when a step was too large to record", async () => {
-    const large = vi.fn(async () => ({ text: "x".repeat(1_100_000) }))
+  it.each(["x".repeat(1_100_000), "界".repeat(710_000)])("keeps the interrupted failure when a step was too large to record", async (text) => {
+    using warning = vi.spyOn(console, "warn").mockImplementation(() => {})
+    const large = vi.fn(async () => ({ text }))
     const charge = hangsOnce()
     const turn = await interruptTurn({
       reached: charge.reached,
@@ -271,6 +448,8 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
 
     await expect(turn.retry()).rejects.toMatchObject(interrupted)
     expect(large).toHaveBeenCalledOnce()
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("1048576 bytes"))
+    expect(JSON.stringify(warning.mock.calls)).not.toContain(text.slice(0, 100))
   })
 
   it("keeps the interrupted failure when the journal has no step log", async () => {
@@ -322,4 +501,59 @@ it("runs the turn without a step log when the store does not confirm its first s
   expect(warn).toHaveBeenCalledWith(expect.stringContaining("runs without a step log"))
   await expect(invocations.getByRunId(attempt.id, "replayed-turn")).resolves.toMatchObject({ status: "completed" })
   warn.mockRestore()
+})
+
+it("does not dispatch a completed Workflow turn again", async () => {
+  const { agent, attempt, model } = workflowTurn({ steps: ["Done.", "Repeated."], store: createMemoryAgentInvocationStore(), tools: {} })
+  await runAgentWorkflowDefinition(agent, attempt, runAgentInline)
+  await expect(runAgentWorkflowDefinition(agent, attempt, runAgentInline)).resolves.toEqual({})
+  expect(model.prompts).toHaveLength(1)
+})
+
+it("checkpoints a Cloudflare Agent turn with its native Workflow step", async () => {
+  const { agent, attempt } = workflowTurn({ steps: ["Done."], store: createMemoryAgentInvocationStore(), tools: {} })
+  const checkpoint = vi.fn(async (_name: string, run: () => Promise<unknown>) => await run())
+  await runAgentWorkflowDefinition(agent, { ...attempt, driver: "cloudflare", step: { do: checkpoint as never, sleep: vi.fn() } }, runAgentInline)
+  expect(checkpoint).toHaveBeenCalledWith("run agent turn", expect.any(Function))
+})
+
+const replayRefused = { code: "AGENT_R0696", message: "[vitehub] replay of Agent tool \"lookup\" must be \"safe\" or \"never\"." }
+
+it.each(["Safe", "always", true])("refuses the replay value %j on a Capability tool", async (replay) => {
+  const lookup = vi.fn(async () => ({ found: "order-42" }))
+  const { agent, attempt, model } = workflowTurn({
+    steps: [{ id: "call-1", tool: "lookup" }, "Done."],
+    store: createMemoryAgentInvocationStore(),
+    tools: { lookup: { execute: lookup, replay: replay as AgentToolDefinition["replay"] } },
+  })
+
+  await expect(runAgentWorkflowDefinition(agent, attempt, runAgentInline)).rejects.toMatchObject(replayRefused)
+  expect(model.prompts).toEqual([])
+  expect(lookup).not.toHaveBeenCalled()
+})
+
+it("refuses an unknown replay value on a runAgent() tool when the journal has no step log", async () => {
+  const model = scriptedModel([{ id: "call-1", tool: "lookup" }, "Done."])
+  const lookup = vi.fn(async () => ({ found: "order-42" }))
+  const agent = defineAgent({ driver: { model: model as never }, name: "replayed-turn", runtime: false })
+
+  await expect(runAgent(agent, { prompt: "hello" }, {
+    tools: { lookup: { execute: lookup, inputSchema: { properties: {}, type: "object" }, name: "lookup", replay: "always" as AgentToolDefinition["replay"] } },
+  })).resolves.toEqual([expect.objectContaining({ cause: expect.objectContaining(replayRefused) }), undefined])
+  expect(model.prompts).toEqual([])
+  expect(lookup).not.toHaveBeenCalled()
+})
+
+it.each(["safe", "never", undefined] as const)("accepts the replay value %j on a tool", async (replay) => {
+  const lookup = vi.fn(async () => ({ found: "order-42" }))
+  const { agent, attempt, invocations } = workflowTurn({
+    steps: [{ id: "call-1", tool: "lookup" }, "Done."],
+    store: createMemoryAgentInvocationStore(),
+    tools: { lookup: { execute: lookup, replay } },
+  })
+
+  await runAgentWorkflowDefinition(agent, attempt, runAgentInline)
+
+  expect(lookup).toHaveBeenCalledOnce()
+  await expect(invocations.getByRunId(attempt.id, "replayed-turn")).resolves.toMatchObject({ status: "completed" })
 })

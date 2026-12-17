@@ -1,6 +1,7 @@
 import type {
   AgentInvocationRecord,
   AgentInvocations,
+  AgentInvocationStep,
   AgentInvocationStore,
   AgentInvocationSummary,
 } from "../invocations.ts"
@@ -22,12 +23,16 @@ export async function failInterruptedAgentInvocations(
     claimLeaseMs?: number
     limit?: number
     message?: string
+    failureCode?: string
+    onFailed?: (invocation: AgentInvocationSummary) => void
     agentName?: string
     recoveryTimeoutMs?: number
     /** Waits `recoveryTimeoutMs` and retries Invocations that a claim blocked. The periodic sweep turns it off. */
     waitForBlocked?: boolean
     canRecover?: () => boolean
     recover: (invocation: AgentInvocationSummary) => boolean | Promise<boolean>
+    /** Gets the steps of each Invocation that has a step log, before the `failed` status deletes them. */
+    interruptedSteps?: (id: string, steps: AgentInvocationStep[]) => Promise<void>
   },
 ): Promise<number> {
   const before = options.before ?? Date.now()
@@ -53,12 +58,15 @@ export async function failInterruptedAgentInvocations(
       const current = await store.getSummary(invocation.id)
       if (!canRecover() || (current?.status !== "pending" && current?.status !== "running")) return false
       if (!await options.recover(current) || !canRecover()) return false
-      updated = await store.update(invocation.id, { error: { message }, status: "failed", timestamp }, claimId)
+      const steps = options.interruptedSteps && await store.getSteps?.(invocation.id)
+      if (steps?.length) await options.interruptedSteps?.(invocation.id, steps)
+      updated = await store.update(invocation.id, { error: { message, ...(options.failureCode ? { code: options.failureCode } : {}) }, status: "failed", timestamp }, claimId)
     }
     finally {
       await store.release(invocation.id, claimId)
     }
     if (updated?.status !== "failed") return false
+    options.onFailed?.(updated)
     await emitRunFailed({ event: "invocation.failed", agent: invocation.agentName ?? null, invocationId: invocation.id, error: { message }, failedAt: timestamp })
     return true
   }

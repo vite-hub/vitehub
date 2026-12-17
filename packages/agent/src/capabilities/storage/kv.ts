@@ -106,6 +106,7 @@ function kvTools(mode: AgentCapabilityMode, options: KVCapabilityOptions, scope:
         icon: "i-lucide-key-round",
         inputSchema: kvReadInputSchema,
         name: "kv_read",
+        replay: "safe",
         title: "Read KV",
       }),
     }

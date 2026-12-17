@@ -19,6 +19,7 @@ import { createAgentStepLog } from "./internal/step-log.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 
 import type { AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
+import type { InlineChatTurn } from "./internal/inline-chat-step-log.ts"
 import type { AgentInvocationStatus } from "./agent-invocation.ts"
 import type { AgentInvocationReference, AgentRunMetadata, AgentRuntimeConfig, AgentRuntimeContext, MaybePromise } from "./types.ts"
 import type { RuntimeDiagnosticError, TraceEvent, TraceEventContentPolicy, TraceEventLog, TraceEventLogEntry, TraceEventPayload } from "@vite-hub/runtime"
@@ -228,7 +229,7 @@ export interface AgentInvocationStoreUpdateInput {
   timestamp: string
 }
 
-/** One entry of the step log that the model Driver keeps for a Workflow turn. */
+/** One entry of the step log that the model Driver keeps for a Workflow turn or an inline Chat turn. */
 export interface AgentInvocationStep {
   key: string
   value: string
@@ -354,8 +355,8 @@ export interface AgentInvocationsOptions {
   /** Rewrite the error stored on a failed invocation. Return undefined to store no error details. A throwing hook stores no error details. */
   redactError?: (error: NonNullable<AgentInvocationRecord["error"]>) => AgentInvocationRecord["error"]
   /**
-   * Keep a step log for each Workflow turn of a model Driver, so that a Workflow retry of an interrupted turn
-   * continues from its last finished step. While the turn runs, the store holds its model responses and tool
+   * Keep a step log for each Workflow turn and each inline Chat turn of a model Driver, so that a retry of an
+   * interrupted turn continues from its last finished step. While the turn runs, the store holds its model responses and tool
    * results as the Driver received them: `content` and `redact` do not apply. The store drops them when the
    * Invocation ends. Defaults to false.
    */
@@ -425,6 +426,7 @@ interface AgentInvocationBindOptions {
   expectedTraceId?: string
   expectedCursor?: string
   recoverPending?: boolean
+  inlineChatTurn?: InlineChatTurn
 }
 
 interface BoundAgentInvocations extends AgentInvocations {
@@ -469,7 +471,7 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
    */
   readonly driverInterrupted: boolean
   readonly claimStatus?: "owned" | "conflict" | "unavailable"
-  /** The step log of this Workflow turn. Absent unless the journal sets `stepLog` and the store keeps steps. */
+  /** The step log of this Workflow turn or inline Chat turn. Absent unless the journal sets `stepLog` and the store keeps steps. */
   readonly stepLog?: AgentStepLog
   /**
    * Loads the step log of the interrupted attempt and clears {@link driverInterrupted}, so the Driver continues from it.
@@ -487,6 +489,8 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
   /**
    * Persists the outcome and releases the claim. A cancellation caused by a webhook queue stop
    * leaves the record open, because the queue runs the delivery again under the same run ID.
+   * A cancellation by the shutdown drain leaves the record of an inline Chat turn with steps open too,
+   * so the retry in the next process can continue from the steps.
    */
   finish(status: Extract<AgentInvocationRecordStatus, "completed" | "failed" | "cancelled">, error?: unknown): Promise<void>
   getWorkflowDispatchAttempted(): Promise<boolean | undefined>
@@ -2565,8 +2569,19 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       if (!bindOptions.deferClaim) await renew()
       const baseTraceLog = context.traceLog || createTraceEventLog()
       const { getSteps, putStep } = store
-      const stepLog = options.stepLog && bindOptions.driverAtMostOnce && getSteps && putStep
-        ? createAgentStepLog((key, value) => boundedStore(() => putStep.call(store, recordId, claimId, { key, value })).then(put => put === true))
+      let stepsRecorded = false
+      const recordStep = async ({ key, value }: AgentInvocationStep) => {
+        const recorded = putStep !== undefined && await boundedStore(() => putStep.call(store, recordId, claimId, { key, value })) === true
+        stepsRecorded ||= recorded
+        return recorded
+      }
+      const stepLog = options.stepLog && (bindOptions.driverAtMostOnce || bindOptions.inlineChatTurn) && getSteps && putStep
+        ? createAgentStepLog(recordId, event => observe({
+            name: `agent.replay.${event}`,
+            sequence: ++observationSequence,
+            timestamp: new Date().toISOString(),
+            type: "lifecycle",
+          }), (key, value) => recordStep({ key, value }))
         : undefined
       const update = async (input: AgentInvocationStoreUpdateInput, force = false): Promise<boolean> => {
         let updated = false
@@ -2765,6 +2780,15 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         pendingObservations.push(queuedObservation)
         writeNextObservation()
       }
+      const interruptedSteps = stepLog && bindOptions.inlineChatTurn?.steps
+      if (interruptedSteps && stepLog.resume(interruptedSteps)) {
+        for (const step of interruptedSteps) await recordStep(step)
+      }
+      const releaseClaim = async () => {
+        stopHeartbeat()
+        if (ownsRecord) await write(() => boundedStore(() => store.release(recordId, claimId)))
+        ownsRecord = false
+      }
       return {
         abortSignal: cancellation.signal,
         get createdNew() { return createdNew },
@@ -2775,7 +2799,11 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         async resumeInterruptedDriver() {
           if (!stepLog || !getSteps || !interruptedWhileRunning || !ownsRecord) return false
           const steps = await boundedStore(() => getSteps.call(store, recordId))
-          if (!Array.isArray(steps) || !stepLog.resume(steps)) return false
+          if (!Array.isArray(steps)) {
+            await releaseClaim()
+            throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "read the interrupted Workflow steps" })
+          }
+          if (!stepLog.resume(steps)) return false
           driverInterrupted = false
           return true
         },
@@ -2823,11 +2851,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           })
           return confirmed
         },
-        async releaseClaim() {
-          stopHeartbeat()
-          if (ownsRecord) await write(() => boundedStore(() => store.release(recordId, claimId)))
-          ownsRecord = false
-        },
+        releaseClaim,
         ...(agentName ? { agentName } : {}),
         configuration: options.configuration,
         id: recordId,
@@ -2874,6 +2898,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             runningPersisted = await update({ cancelNotEnforcedBy: cancelNotEnforcedBy ?? null, cancelWarningPending: cancellationDriver?.enforced === false && !driverDispatched, cancelWarningOwnerId: cancellationOwnerId, status: "running", timestamp: new Date().toISOString() })
           }
           const outcome: Pick<AgentInvocationStoreUpdateInput, "status"> = (status === "cancelled" && !cancellation.signal.aborted && isWebhookQueueStop(error))
+            || (status === "cancelled" && stepsRecorded && bindOptions.inlineChatTurn?.retryPending())
             || (status === "failed" && stoppedBeforeDriver)
             ? {}
             : { status }

@@ -8,6 +8,7 @@ import {
 import type { ExecutionBudget } from "@vite-hub/runtime"
 import { defineGrant, type Grant } from "@vite-hub/runtime/internal/grant"
 
+import { isAsyncIterable } from "./internal/stream-result.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 import { invocationDiagnostics } from "./invocation-diagnostics.ts"
 import type {
@@ -249,6 +250,13 @@ export function applyAgentToolPolicies<TTools extends Record<string, unknown>>(t
   })) as TTools
 }
 
+async function finalToolOutput(value: unknown): Promise<unknown> {
+  if (!isAsyncIterable(value)) return value
+  let final: unknown
+  for await (const part of value) final = part
+  return final
+}
+
 export function withJsonCompatibleToolOutputs<TTools extends AgentToolSet>(tools: TTools): TTools {
   if (!tools || typeof tools !== "object") return tools
 
@@ -259,7 +267,7 @@ export function withJsonCompatibleToolOutputs<TTools extends AgentToolSet>(tools
     }
 
     const execute = tool.execute
-    const wrappedExecute = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await Reflect.apply(execute, tool, [input, ...args]))
+    const wrappedExecute = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await finalToolOutput(await Reflect.apply(execute, tool, [input, ...args])))
     approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
     return [name, copyToolWithOverrides(tool, { execute: wrappedExecute })]
   })) as TTools
@@ -309,13 +317,20 @@ export function withAgentToolExecutionBudget<TTools extends AgentToolSet>(tools:
 }
 
 /**
- * Give the tools of a Workflow turn the results that the step log holds, and record the calls that run.
+ * Give the tools of a turn the results that its step log holds, and record the calls that run.
  *
  * A call with a recorded end returns that end and runs nothing. A call that an interrupted attempt started
  * runs again only when the tool sets `replay: "safe"`. The start is recorded after the tool policy allowed
- * the call, so a call that the policy stopped is not reported as interrupted.
+ * the call, so a call that the policy stopped is not reported as interrupted. A call that fails after the
+ * turn was aborted gets no recorded end, because the abort interrupted it. A tool with a `replay` that is
+ * not `"safe"` or `"never"` stops the turn before the model runs, with or without a step log.
  */
 export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, log?: AgentStepLog): TTools {
+  for (const [name, tool] of Object.entries(tools)) {
+    if (tool?.replay !== undefined && tool.replay !== "safe" && tool.replay !== "never") {
+      throw agentDiagnostics.AGENT_R0696({ message: `[vitehub] replay of Agent tool "${name}" must be "safe" or "never".` })
+    }
+  }
   if (!log) return tools
 
   // SAFETY: Every tool key and field is preserved; execute returns the output of the tool or its recorded output.
@@ -328,10 +343,10 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
     const safe = tool.replay === "safe"
     const policyOwner = agentToolPolicyOwners.get(tool)
     const wrappedExecute = async (input: unknown, context?: AgentToolExecutionContext) => {
-      const call = context?.toolCallId ? log.toolCall(context.toolCallId) : undefined
+      const call = context?.toolCallId ? log.toolCall(context.toolCallId, safe) : undefined
       if (!call) return await execute.call(tool, input, context)
       if (call.replay) return call.replay()
-      if (call.interrupted && !safe) throw invocationDiagnostics.AGENT_TOOL_CALL_INTERRUPTED({ name })
+      if (call.blocked) throw invocationDiagnostics.AGENT_TOOL_CALL_INTERRUPTED({ name })
       let started = false
       const start = async () => {
         await call.start(!safe)
@@ -340,12 +355,12 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
       const loggedContext: LoggedToolExecutionContext = { ...context, [toolCallStartKey]: start }
       try {
         if (!policyOwner) await start()
-        const output: unknown = await execute.call(tool, input, policyOwner ? loggedContext : context)
+        const output = await finalToolOutput(await execute.call(tool, input, policyOwner ? loggedContext : context))
         await call.finish(output)
         return output
       }
       catch (error) {
-        if (started) await call.fail(error)
+        if (started && !context?.abortSignal?.aborted) await call.fail(error)
         throw error
       }
     }
