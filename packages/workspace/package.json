@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/workspace",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Agent-oriented filesystem state and Vite integration for ViteHub.",
   "keywords": [
     "ai-agents",
@@ -163,7 +163,6 @@
     "@vercel/nft": "catalog:vercel",
     "@vite-hub/runtime": "workspace:*",
     "@vite-hub/source": "workspace:*",
-    "birpc": "catalog:runtime",
     "defu": "catalog:unjs",
     "exsolve": "catalog:unjs",
     "isomorphic-git": "catalog:workspace",

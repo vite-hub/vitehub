@@ -31,16 +31,16 @@ function context(cwd = rootDir) {
 }
 
 function devServer(result: unknown, init: { status?: number } = {}) {
-  return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => {
+  return vi.fn(async (url: string | URL | Request, _request?: RequestInit) => {
     const status = init.status ?? 200
-    if (status < 400) return operationRpcResponse(request?.body, { ok: true, value: result }, { status })
+    if (status < 400) return operationRpcResponse(url, { ok: true, output: result }, { status })
     const error = (result as { error: { code?: string, message: string } }).error
-    return operationRpcResponse(request?.body, { ok: false, code: error.code ?? "KV_FAILED", message: error.message, status })
+    return operationRpcResponse(url, { failure: { code: error.code ?? "KV_FAILED", why: error.message, status }, ok: false })
   })
 }
 
 function sentBody(fetch: ReturnType<typeof devServer>): Record<string, unknown> {
-  const { input, operation } = operationRpcRequest(fetch.mock.calls[0]?.[1]?.body) as { input: Record<string, unknown>, operation: string }
+  const { input, operation } = operationRpcRequest(fetch.mock.calls[0]![0], fetch.mock.calls[0]?.[1]?.body) as { input: Record<string, unknown>, operation: string }
   return { ...input, operation: operation.replace(/^kv\./, "") }
 }
 
@@ -287,7 +287,7 @@ describe("vitehub kv", () => {
     await expect(runKVCli(["list", "--url", "https://app.example.com"], { ...output.context, consoleRoute }, { fetch })).resolves.toBe(0)
 
     expect(consoleRoute).toHaveBeenCalledWith("https://app.example.com", expect.any(AbortSignal))
-    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://console.example.com/p/a1/_vitehub/rpc"])
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://console.example.com/p/a1/_vitehub/rpc/kv.list"])
     expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer vhk_secret")
   })
 
@@ -301,9 +301,9 @@ describe("vitehub kv", () => {
     expect(human.stdout.output()).toBe("users:1\nusers:2\n")
     expect(human.stderr.output()).toBe("More keys exist. Next page: --cursor next\n")
     const [call] = fetch.mock.calls
-    expect(String(call?.[0])).toBe("http://127.0.0.1:4321/_vitehub/rpc")
+    expect(String(call?.[0])).toBe("http://127.0.0.1:4321/_vitehub/rpc/kv.list")
     expect(call?.[1]).toMatchObject({ method: "POST" })
-    expect(operationRpcRequest(call?.[1]?.body)).toEqual({ operation: "kv.list", input: { limit: 2, prefix: "users:" } })
+    expect(operationRpcRequest(call![0], call?.[1]?.body)).toEqual({ operation: "kv.list", input: { limit: 2, prefix: "users:" } })
     expect(new Headers(call?.[1]?.headers).get("x-vitehub-console")).toBe("1")
 
     const json = context()
@@ -409,7 +409,7 @@ describe("vitehub kv", () => {
 
     const forbidden = context()
     await expect(runKVCli(["list"], forbidden.context, {
-      fetch: vi.fn(async () => Response.json({ ok: false, code: "INTERNAL_R0023", message: "No access to the kv section.", status: 403 }, { status: 403 })),
+      fetch: vi.fn(async () => Response.json({ failure: { code: "INTERNAL_R0023", why: "No access to the kv section.", status: 403 }, ok: false }, { status: 403 })),
     })).resolves.toBe(1)
     expect(forbidden.stderr.output()).toContain("No access to the kv section.")
   })

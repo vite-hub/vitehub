@@ -10,7 +10,7 @@ import type { EventDelivery, EventDeliveryFilter, Events } from "@vite-hub/datab
 import type { AnyOperation } from "@vite-hub/internal/operations"
 
 const databasesBrowse = defineConsoleOperation({
-  cli: { namespace: "database", command: "rows", positional: ["table"] },
+  cli: { command: ["database", "rows"], positional: ["table"] },
   description: "Read the rows of a database table, one page at a time. Without a table it reads the tables only.",
   input: v.strictObject({
     database: optionalText,
@@ -22,10 +22,11 @@ const databasesBrowse = defineConsoleOperation({
     table: optionalText,
   }),
   kind: "read",
+  mcp: { catalog: true },
   name: "databases.browse",
-  run: async (input, context) => {
+  run: async (input, ctx) => {
     const result = await (await import("./database.get.ts")).browseConsoleDatabase(input)
-    if (input.table && context.surface !== "console" && result.table !== input.table) {
+    if (input.table && ctx.caller !== "ui" && result.table !== input.table) {
       throw consoleRequestError(404, `The database has no table "${input.table}".`)
     }
     return result
@@ -34,10 +35,11 @@ const databasesBrowse = defineConsoleOperation({
 })
 
 const databasesTables = defineConsoleOperation({
-  cli: { namespace: "database", command: "tables" },
+  cli: { command: ["database", "tables"] },
   description: "List the tables of a database with their columns and relationships.",
   input: v.strictObject({ database: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "databases.tables",
   run: async input => {
     const { database, databases, relationships, tables } = await (await import("./database.get.ts")).browseConsoleDatabase(input)
@@ -47,10 +49,11 @@ const databasesTables = defineConsoleOperation({
 })
 
 const databasesMigrations = defineConsoleOperation({
-  cli: { namespace: "database", command: "migrations" },
+  cli: { command: ["database", "migrations"] },
   description: "List the migrations of each database, or of one, as applied or pending in the live database. A pending migration lists the data loss that a migration run would refuse.",
   input: v.strictObject({ database: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "databases.migrations",
   run: async ({ database }) => {
     const inspection = getConsoleDatabase()
@@ -91,8 +94,8 @@ function formatDeliveries({ deliveries }: { deliveries: ConsoleEventDelivery[] }
 
 /** These operations load Events only on a call, after the app has installed its Default Database. */
 export function eventConsoleOperations(events: () => Promise<Pick<Events, "deliveries" | "retry" | "replay">>): readonly AnyOperation[] {
-  const eventsDeliveries = defineConsoleOperation<EventDeliveryFilter, { deliveries: ConsoleEventDelivery[] }>({
-    cli: { command: "deliveries", format: formatDeliveries, namespace: "events" },
+  const eventsDeliveries = defineConsoleOperation<"events.deliveries", EventDeliveryFilter, { deliveries: ConsoleEventDelivery[] }>({
+    cli: { format: formatDeliveries },
     description: "List the deliveries of app events, newest first: one per file or package listener. Filter by listener, state (`pending`, `sent`, or `failed`), or event id. A delivery has its event id, name, listener, state, and attempts. It never has the event data or the error text.",
     input: v.strictObject({
       event: v.optional(v.pipe(v.string(), v.minLength(1), v.description("The event id, such as evt_..."))),
@@ -101,6 +104,7 @@ export function eventConsoleOperations(events: () => Promise<Pick<Events, "deliv
       state: v.optional(v.picklist(["failed", "pending", "sent"])),
     }),
     kind: "read",
+    mcp: { catalog: true },
     name: "events.deliveries",
     run: async (input) => {
       return { deliveries: (await (await events()).deliveries(input)).map(safeDelivery) }
@@ -109,31 +113,35 @@ export function eventConsoleOperations(events: () => Promise<Pick<Events, "deliv
   })
 
   const eventsRetry = defineConsoleOperation({
-    cli: { command: "retry", format: () => "The delivery runs again with new attempts.\n", namespace: "events", positional: ["id"] },
+    cli: { format: () => "The delivery runs again with new attempts.\n", positional: ["id"] },
     description: "Run a failed event delivery again with new attempts. Only the listener of this delivery runs.",
     input: v.strictObject({ id: deliveryId }),
     invoke: true,
     kind: "write",
+    mcp: { catalog: true },
     name: "events.retry",
     run: async ({ id }) => {
       if (!await (await events()).retry(id)) throw consoleRequestError(404, "No failed event delivery has this id.")
       return { retried: true }
     },
+    report: (_output, { id }) => `The delivery ${id} runs again with new attempts.`,
     section: "databases",
   })
 
-  const eventsReplay = defineConsoleOperation<{ id: string }, { delivery: string }>({
-    cli: { command: "replay", format: ({ delivery }) => `Saved the delivery ${delivery}. Only its listener runs again.\n`, namespace: "events", positional: ["id"] },
+  const eventsReplay = defineConsoleOperation({
+    cli: { format: ({ delivery }) => `Saved the delivery ${delivery}. Only its listener runs again.\n`, positional: ["id"] },
     description: "Run the listener of a finished event delivery (`sent` or `failed`) again, as a new delivery of the same event. No other listener runs. It can repeat a side effect that the first run already did, so the call needs confirmation.",
     input: v.strictObject({ id: deliveryId }),
     invoke: true,
     kind: "destructive",
+    mcp: { catalog: true },
     name: "events.replay",
     run: async ({ id }) => {
       const delivery = await (await events()).replay(id)
       if (!delivery) throw consoleRequestError(404, "No finished event delivery has this id.")
       return { delivery }
     },
+    report: ({ delivery }) => `Saved the delivery ${delivery}. Only its listener runs again.`,
     section: "databases",
   })
 

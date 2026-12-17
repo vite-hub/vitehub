@@ -1,6 +1,7 @@
 import { assertConsoleSectionOperations } from "@vite-hub/internal/operation-console-sections"
 import { createOperationRegistry, installOperationRegistry, operationsOf } from "@vite-hub/internal/operations"
 
+import { consoleFeatureFix } from "./feature-operations.ts"
 import { consoleOperations, consoleViewerOperation } from "./operations.ts"
 
 import type { ConsoleViewerBundle } from "../definitions.ts"
@@ -45,7 +46,7 @@ export function installConsoleOperations(contributed: readonly ConsoleOperationC
   const own = options.viewers?.length ? [...consoleOperations, consoleViewerOperation(options.viewers)] : consoleOperations
   const sources = [{ operations: own, plugin: "vite-hub" }, ...installed]
   assertConsoleSectionOperations(options.sections ?? [], sources)
-  const registry = createOperationRegistry(sources)
+  const registry = createOperationRegistry(sources, { unknown: unknownConsoleOperation })
   scope[contributionKey] = { contributed: installed, heldBack, registry }
   installOperationRegistry(registry)
   return registry
@@ -60,6 +61,13 @@ export function isHeldBackConsoleOperation(name: string): boolean {
 export function consoleOperationRegistry(): OperationRegistry {
   const installed = scope[contributionKey]
   if (installed) return installed.registry
-  builtin ??= createOperationRegistry([{ operations: consoleOperations, plugin: "vite-hub" }])
+  builtin ??= createOperationRegistry([{ operations: consoleOperations, plugin: "vite-hub" }], { unknown: unknownConsoleOperation })
   return builtin
+}
+
+function unknownConsoleOperation(name: string): { fix: string, why: string } {
+  if (isHeldBackConsoleOperation(name)) return { fix: "Set `console: { invoke: true }` in `vitehub()`, then build and deploy the app again.", why: `\`${name}\` runs app code, so the app has it only when \`console.invoke\` is on.` }
+  const featureFix = consoleFeatureFix(name)
+  if (featureFix) return { fix: `${featureFix} Then restart the dev server, or build and deploy the app again.`, why: `This app does not serve \`${name}\`, because its feature is off.` }
+  return { fix: "Use a Console or `vitehub` CLI of the same ViteHub version as the app.", why: `This app has no operation named \`${name}\`.` }
 }

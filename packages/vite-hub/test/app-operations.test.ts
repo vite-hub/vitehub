@@ -26,6 +26,7 @@ function operationModule(name: string, options: { cli?: string, description: str
     `  description: ${JSON.stringify(options.description)},`,
     `  section: ${JSON.stringify(name.split(".")[0])},`,
     "  kind: 'read',",
+    "  mcp: { catalog: true },",
     ...options.cli ? [`  cli: ${options.cli},`] : [],
     "  input: v.object({ team: v.string() }),",
     "  run: ({ team }) => listReports(team),",
@@ -42,6 +43,7 @@ const pathOperationModule = [
   "export default defineOperation({",
   "  description: 'List the archived reports.',",
   "  kind: 'read',",
+    "  mcp: { catalog: true },",
   "  input: v.object({ team: v.string() }),",
   "  run: ({ team }) => listReports(team),",
   "})",
@@ -72,8 +74,8 @@ async function nitroPlugin(): Promise<PluginOption> {
 describe("operations in server/operations/", () => {
   it.each([
     ["a name", "INTERNAL_B0048", operationModule("reports.list", { description: "List the archived reports." })],
-    ["a CLI command", "INTERNAL_B0049", operationModule("archive.list", { cli: "{ namespace: 'reports' }", description: "List the archived reports." })],
-  ])("fails a build without console when two modules with extensionless imports share %s", async (_case, code, archive) => {
+    ["a CLI command", "the CLI command \"reports list\" is already the command of", operationModule("archive.list", { cli: "{ command: ['reports', 'list'] }", description: "List the archived reports." })],
+  ])("fails a build without console when two modules with extensionless imports share %s", async (_case, reason, archive) => {
     const root = await app("build", {
       "index.html": "<main>Reports</main>\n",
       "server/operations/archive.ts": archive,
@@ -88,7 +90,7 @@ describe("operations in server/operations/", () => {
     ].join("\n")
     const result = spawnSync(process.execPath, ["--input-type=module", "--eval", script], { cwd: root, encoding: "utf8" })
 
-    expect(result.stdout.trim()).toBe(code)
+    expect(result.stdout).toContain(reason)
   }, 90_000)
 
   it("serves an added operation and stops serving a removed one on a running dev server", async () => {
@@ -107,19 +109,19 @@ describe("operations in server/operations/", () => {
     try {
       await server.listen()
       const target = { env: {}, roots: [root], url: server.resolvedUrls!.local[0]! }
-      await expect(callOperation(target, "reports.list", { team: "acme" })).resolves.toMatchObject({ ok: true, value: [{ team: "acme" }] })
-      await expect(callOperation(target, "archive.list", { team: "acme" })).resolves.toMatchObject({ ok: true, value: [{ team: "acme" }] })
+      await expect(callOperation(target, "reports.list", { team: "acme" })).resolves.toMatchObject({ ok: true, output: [{ team: "acme" }] })
+      await expect(callOperation(target, "archive.list", { team: "acme" })).resolves.toMatchObject({ ok: true, output: [{ team: "acme" }] })
 
       await writeFile(join(root, "server/operations/digest.ts"), operationModule("digest.list", { description: "List the digests of a team." }))
       await vi.waitFor(async () => {
-        await expect(callOperation(target, "digest.list", { team: "acme" })).resolves.toMatchObject({ ok: true, value: [{ team: "acme" }] })
+        await expect(callOperation(target, "digest.list", { team: "acme" })).resolves.toMatchObject({ ok: true, output: [{ team: "acme" }] })
       }, { interval: 250, timeout: 20_000 })
 
       await rm(join(root, "server/operations/reports.ts"))
       await vi.waitFor(async () => {
-        await expect(callOperation(target, "reports.list", { team: "acme" })).resolves.toMatchObject({ ok: false, code: "CONSOLE_NOT_FOUND" })
+        await expect(callOperation(target, "reports.list", { team: "acme" })).resolves.toMatchObject({ failure: { code: "WHOCALLS_UNKNOWN_OPERATION" }, ok: false })
       }, { interval: 250, timeout: 20_000 })
-      await expect(callOperation(target, "project.get", {})).resolves.toMatchObject({ ok: true, value: { name: "reports-app" } })
+      await expect(callOperation(target, "project.get", {})).resolves.toMatchObject({ ok: true, output: { name: "reports-app" } })
       await expect(callOperation(target, "digest.list", { team: "acme" })).resolves.toMatchObject({ ok: true })
     }
     finally {

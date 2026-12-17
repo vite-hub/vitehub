@@ -140,6 +140,20 @@ describe.skipIf(!url)("Postgres Agent Invocation store", () => {
     expect(row).toEqual({ absent: true })
   })
 
+  it("keeps no step log on a Database without the steps table", async () => {
+    await first.unsafe(`DROP TABLE ${tablePrefix}invocations_steps`)
+    const journal = store(first, { database: "main" })
+    await journal.create(invocation("no-steps"))
+    await journal.claim("no-steps", "w1", 60_000)
+
+    await expect(journal.putStep("no-steps", "w1", { key: "begin", value: "1" })).rejects.toMatchObject({
+      code: "AGENT_INVOCATION_POSTGRES_TABLES_MISSING",
+      why: expect.stringContaining(`"${tablePrefix}invocations_steps"`),
+    })
+    await expect(journal.getSteps("no-steps")).resolves.toEqual([])
+    await expect(journal.update("no-steps", { status: "completed", timestamp }, "w1")).resolves.toMatchObject({ status: "completed" })
+  })
+
   it("migrates and uses the tables of a prefix with the maximum length", async () => {
     const longest = `max_${sequence}_`.padEnd(25, "x")
     for (const statement of await journalMigration(longest)) await first.unsafe(statement)
@@ -215,6 +229,27 @@ describe.skipIf(!url)("Postgres Agent Invocation store", () => {
     await expect(instances[1]!.claim("claimed", "rotated", 30_000, { expectedClaimIds: ["another"] })).resolves.toBe(true)
     await expect(instances[1]!.claim("claimed", "forced", 30_000, { expectedCursor: "999999" })).resolves.toBe(false)
     await expect(instances[1]!.claim("claimed", "forced", 30_000, { expectedCursor: "not-a-cursor" })).resolves.toBe(false)
+  })
+
+  it("waits for a concurrent claim replacement before accepting a step", async () => {
+    const journal = store(first)
+    await journal.create(invocation("handoff"))
+    await journal.claim("handoff", "original", 30_000)
+    const writer = postgres(url!, { connection: { search_path: schema }, max: 1 })
+    try {
+      await writer.unsafe("SET lock_timeout = '250ms'")
+      const log = store(writer)
+      const put = () => log.putStep("handoff", "original", { key: "begin", value: "1" })
+      await second.begin(async (transaction) => {
+        await transaction.unsafe(`UPDATE ${tablePrefix}invocations SET claim_id = 'replacement' WHERE id = 'handoff'`)
+        await expect(put()).rejects.toMatchObject({ code: "55P03" })
+      })
+      await expect(put()).resolves.toBe(false)
+      await expect(log.getSteps("handoff")).resolves.toEqual([])
+    }
+    finally {
+      await writer.end()
+    }
   })
 
   it("expires claims by the database clock, not the host clock", async () => {

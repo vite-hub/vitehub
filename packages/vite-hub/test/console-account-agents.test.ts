@@ -23,7 +23,7 @@ afterEach(() => {
 
 describe("Connect your AI in Account settings", () => {
   it("leads with one prompt and keeps the manual URL closed", async () => {
-    const wrapper = await render(Response.json({ ok: true, value: { connections: [] } }))
+    const wrapper = await render(Response.json({ ok: true, output: { connections: [] } }))
     expect(wrapper.get("h2").text()).toBe("Connect your AI")
     expect(wrapper.get('[data-slot="copy-prompt-text"]').text()).toContain(url)
     expect(wrapper.get("details").attributes("open")).toBeUndefined()
@@ -35,7 +35,7 @@ describe("Connect your AI in Account settings", () => {
 
   it("shows connections first and distinguishes first connection from last use", async () => {
     const connections = ["Claude Code", "Review Agent"].map((name, i) => ({ clientId: name, name, connectedAt: 1, lastUsedAt: i ? 2 : null }))
-    const wrapper = await render(Response.json({ ok: true, value: { connections } }))
+    const wrapper = await render(Response.json({ ok: true, output: { connections } }))
     const rows = wrapper.findAll("li")
     expect(rows.map(row => row.get("button").attributes("aria-label"))).toEqual(["Disconnect Claude Code", "Disconnect Review Agent"])
     expect(rows[0]?.text()).toContain("Connected ")
@@ -49,9 +49,9 @@ describe("Connect your AI in Account settings", () => {
   })
 
   it("shows a new connection when the user returns from setup", async () => {
-    const wrapper = await render(Response.json({ ok: true, value: { connections: [] } }))
+    const wrapper = await render(Response.json({ ok: true, output: { connections: [] } }))
     const connections = [{ clientId: "review", name: "Review Agent", connectedAt: 1, lastUsedAt: null }]
-    vi.stubGlobal("fetch", async () => Response.json({ ok: true, value: { connections } }))
+    vi.stubGlobal("fetch", async () => Response.json({ ok: true, output: { connections } }))
     const window: EventTarget = Reflect.get(globalThis, "window")
     window.dispatchEvent(new Event("focus"))
     await flushPromises()
@@ -61,9 +61,9 @@ describe("Connect your AI in Account settings", () => {
   })
 
   it.each([200, 503])("ignores a superseded focus refresh (status %s)", async (status) => {
-    const empty = () => Response.json({ ok: true, value: { connections: [] } })
+    const empty = () => Response.json({ ok: true, output: { connections: [] } })
     const connections = [{ clientId: "review", name: "Review Agent", connectedAt: 1, lastUsedAt: null }]
-    const connected = () => Response.json({ ok: true, value: { connections } })
+    const connected = () => Response.json({ ok: true, output: { connections } })
     const wrapper = await render(empty())
     try {
       let resolveStale!: (response: Response) => void

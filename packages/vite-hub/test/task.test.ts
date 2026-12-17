@@ -15,11 +15,16 @@ import { viteHubTaskPlugin } from "../src/task/vite.ts"
 
 import { collectOperationContributions, operationCliPath, operationsOf } from "@vite-hub/internal/operations"
 
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationRunContext } from "@vite-hub/internal/operations"
 
 const scope = globalThis as Record<symbol, unknown>
 const registryKey = Symbol.for(taskRegistryKey)
-const context: OperationContext = { access: { mode: "local", sections: "all" }, surface: "cli", user: null }
+const context: OperationRunContext = {
+  app: { access: { mode: "local", sections: "all" }, user: null },
+  call: async () => undefined as never,
+  caller: "cli",
+  signal: new AbortController().signal,
+}
 const roots: string[] = []
 
 afterEach(async () => {
@@ -115,7 +120,7 @@ function operation(name: string) {
 }
 
 function call(name: string, input: unknown): Promise<unknown> {
-  return Promise.resolve((operation(name).run as (input: unknown, context: OperationContext) => unknown)(input, context))
+  return Promise.resolve((operation(name).run as (input: unknown, context: OperationRunContext) => unknown)(input, context))
 }
 
 describe("task operations", () => {

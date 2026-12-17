@@ -109,7 +109,7 @@ This server       web-1:48213:3f9c1a7e (holder)
 State: {"cursor":5}
 ```
 
-The Daemon writes `heartbeatAt` every 10 seconds. If it writes none for 30 seconds, the status is `stopped`. Add `--json` to get the same data as JSON.
+The Daemon writes `heartbeatAt` every 10 seconds. If it writes none for 30 seconds, the status is `stopped`. Add `--json` to get the same data as JSON, in `output`.
 
 ::
 

@@ -11,6 +11,7 @@ import { normalizeQueueOptions } from "../config.ts"
 import { readQueueTimes } from "../duration.ts"
 import { isQueueError, normalizePublicQueueIdentifier, queueBatchEntryOptionsError, queueUnsupportedOptionsError, unsupportedQueueOperation } from "../errors.ts"
 import { queueDelayError } from "../internal/delay-limit.ts"
+import { isRetryableSendError } from "../internal/delivery-error.ts"
 import { resolveVercelQueueRegion } from "../internal/vercel-region.ts"
 import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
 import { getNetlifyQueueEventName } from "../integrations/netlify.ts"
@@ -21,10 +22,10 @@ import { queueOutboxStore, sendInTransaction, stageForBatch, sweepQueueOutbox } 
 import { createTestQueueClient } from "./test-client.ts"
 import { getOrCreateQueueClient, getQueueRuntimeClientFactory, getQueueRuntimeIdempotency, getQueueRuntimeConfig, hasQueueRuntimeOutbox, getQueueRuntimeEvent, loadQueueDefinition, runWithQueueRuntimeEvent } from "../internal/runtime/state.ts"
 
-import { toResultError } from "@vite-hub/runtime"
+import { toResultError, withRetryable } from "@vite-hub/runtime"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import type { Result } from "@vite-hub/runtime"
+import type { Result, ResultError } from "@vite-hub/runtime"
 import type { QueueCapabilities } from "../internal/capabilities.ts"
 import type { QueueOutboxSender } from "./outbox.ts"
 import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NamedQueueHandle, NetlifyQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueueOutbox, QueueSendBatchItem, QueueSendBatchOptions, QueueSendBatchResult, QueueSendResult, QueueStagedJob, VercelQueueDriverOptions } from "../types.ts"
@@ -164,7 +165,15 @@ export async function sendToNamedQueue(name: string, payload: unknown, options?:
   return result
 }
 
+function markSendError<TData>(result: Result<TData, QueueErrorCode>): Result<TData, QueueErrorCode> {
+  return result[0] ? [withRetryable(result[0], isRetryableSendError(result[0])), undefined] : result
+}
+
 async function sendQueueJob(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
+  return markSendError(await dispatchQueueJob(name, payload, options))
+}
+
+async function dispatchQueueJob(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
   const [error, queue] = await loadQueueClientForSend(name)
   if (error) return [error, undefined]
   const [invalid, value] = await validateQueuePayload(name, (await loadNamedQueueDefinition(name))?.schema, payload)
@@ -210,6 +219,7 @@ function logEnqueuedJobs(ids: readonly (string | undefined)[]): void {
 interface VercelBatchEntry {
   error?: string
   messageId?: string | null
+  retryable?: boolean
   status?: string
 }
 
@@ -220,8 +230,8 @@ function vercelBatchEntries(cause: unknown): VercelBatchEntry[] | undefined {
 
 type BatchError = QueueSendBatchResult["errors"][number]
 
-function batchError(index: number, error: { code: QueueErrorCode, why: string }): BatchError {
-  return { code: error.code, index, message: error.why }
+function batchError(index: number, error: ResultError<QueueErrorCode>): BatchError {
+  return { code: error.code, index, message: error.why, retryable: isRetryableSendError(error) }
 }
 
 async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], options?: QueueSendBatchOptions): Promise<Result<QueueSendBatchResult, QueueErrorCode>> {
@@ -261,7 +271,7 @@ async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], 
       const status = job.item.idempotencyKey ? "accepted" : "queued"
       if (entry.status === "sent" && typeof entry.messageId === "string") sent.push({ index, messageId: entry.messageId, status })
       else if (entry.status === "deferred") sent.push({ index, status })
-      else errors.push({ code: "QUEUE_PROVIDER_FAILED", index, message: typeof entry.error === "string" ? entry.error : sendError.why })
+      else errors.push({ code: "QUEUE_PROVIDER_FAILED", index, message: typeof entry.error === "string" ? entry.error : sendError.why, retryable: entry.retryable !== false })
     }
   }
   logEnqueuedJobs(sent.filter(job => job.status !== "duplicate").map(job => job.messageId))
@@ -356,7 +366,7 @@ export function namedQueueHandle(name: string): QueueHandle<unknown> {
     jobs: namedQueueJobs(name, activeQueueCapabilities),
     name,
     send: (payload, options) => sendToNamedQueue(name, payload, options),
-    sendBatch: (items, options) => sendBatchToNamedQueue(name, items, options),
+    sendBatch: async (items, options) => markSendError(await sendBatchToNamedQueue(name, items, options)),
     stage: (payload, options) => stageForNamedQueue(name, payload, options),
     stats: namedQueueStats(name, activeQueueCapabilities),
   }

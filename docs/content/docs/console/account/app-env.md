@@ -14,8 +14,8 @@ Every operation takes `id` (the app id from `list_apps`), an optional `stage` (`
 | --- | --- | --- | --- | --- |
 | `app-env.list` | `list_app_env` | `vitehub app-env list <id>` | Every member. Names only. | Read |
 | `app-env.set` | `set_app_env` | `vitehub app-env set <id> <name> <value>` | Owners and admins | Write |
-| `app-env.delete` | `delete_app_env` | `vitehub app-env delete <id> <name>` | Owners and admins | Destructive: `confirm: true`, or `--yes` |
-| `app-env.reveal` | none | `vitehub app-env reveal <id> [--names A,B]` | Owners and admins | Read |
+| `app-env.delete` | `delete_app_env` | `vitehub app-env delete <id> <name>` | Owners and admins | Destructive: `confirm: true`, or `--yes` in a script |
+| `app-env.reveal` | none | `vitehub app-env reveal <id> [--names A --names B]` | Owners and admins | Read |
 
 ## Why there is no MCP tool to reveal values
 

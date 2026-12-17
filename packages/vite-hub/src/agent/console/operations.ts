@@ -8,7 +8,7 @@ import type { AnyOperation } from "@vite-hub/internal/operations"
 import type { ConsoleAgentRealtimeLoader } from "../../console/internal.ts"
 
 const agentsInvoke = defineConsoleOperation({
-  cli: { command: "invoke", namespace: "agent", positional: ["agent"] },
+  cli: { command: ["agent", "invoke"], positional: ["agent"] },
   description: "Start an Agent Invocation with a prompt.",
   input: v.strictObject({
     agent: v.pipe(text, v.minLength(1)),
@@ -20,24 +20,26 @@ const agentsInvoke = defineConsoleOperation({
     prompt: text,
   }),
   kind: "write",
-  maxRequestBytes: consoleOperationRequestBytes["agents.invoke"],
+  http: { maxBytes: consoleOperationRequestBytes["agents.invoke"], status: 202 },
+  mcp: { catalog: true },
   name: "agents.invoke",
-  run: async ({ agent, agentRoute, ...body }, context) => (await import("./agent-invocations.post.ts")).default(legacyEvent(`agents/${agent}/invocations`, "POST", { agent, body, query: { agentRoute } }, context)),
+  run: async ({ agent, agentRoute, ...body }, ctx) => (await import("./agent-invocations.post.ts")).default(legacyEvent(`agents/${agent}/invocations`, "POST", { agent, body, query: { agentRoute } }, ctx)),
+  report: (_output, { agent }) => `Started an Invocation of the Agent ${agent}.`,
   section: "agents",
 })
 
 const agentsList = defineConsoleOperation({
-  cli: { command: "list", namespace: "agent" },
+  cli: { command: ["agent", "list"] },
   description: "List the Agents of the app.",
   input: v.strictObject({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "agents.list",
   run: async () => (await import("./agents.get.ts")).listConsoleAgents(),
   section: "agents",
 })
 
 const channelsReplay = defineConsoleOperation({
-  cli: { command: "replay", namespace: "channels" },
   description: "Replay one page of a Channel's history through its trigger, or describe its history query with describe: true.",
   input: v.strictObject({
     agent: v.pipe(text, v.minLength(1)),
@@ -50,89 +52,101 @@ const channelsReplay = defineConsoleOperation({
     limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1))),
     query: v.optional(v.record(v.string(), v.union([text, v.array(text)]))),
   }),
+  exclude: { mcp: "A replay runs the Channel trigger again. Run `vitehub channels replay` in a terminal." },
   kind: "write",
-  mcp: false,
   name: "channels.replay",
   readOnlyWhen: input => input.describe === true,
-  run: async (input, context) => (await import("./channel-replay.ts")).replayConsoleChannel(input, context),
+  run: async (input, ctx) => (await import("./channel-replay.ts")).replayConsoleChannel(input, ctx),
+  report: (_output, input) => input.describe ? `Described the history query of the Channel ${input.channel}.` : `Replayed one page of the history of the Channel ${input.channel}.`,
   section: "agents",
 })
 
 const invocationsCancel = defineConsoleOperation({
-  cli: false,
   description: "Ask a running Agent Invocation to stop.",
+  exclude: { cli: "Run `vitehub agent invocations cancel`, which calls it." },
   input: v.strictObject({ id: v.pipe(text, v.minLength(1)) }),
   kind: "write",
+  mcp: { catalog: true },
   name: "invocations.cancel",
-  run: async ({ id }, context) => (await import("./invocation.get.ts")).default(legacyEvent("invocations", "POST", { body: { action: "cancel" }, id }, context)),
+  run: async ({ id }, ctx) => (await import("./invocation.get.ts")).default(legacyEvent("invocations", "POST", { body: { action: "cancel" }, id }, ctx)),
+  report: (_output, { id }) => `Asked the Invocation ${id} to stop.`,
   section: "agents",
 })
 
 const invocationsUndo = defineConsoleOperation({
-  cli: false,
   description: "Ask the person's open page to put back one change an Agent made there. The page restores it only while the field still shows the Agent's value.",
+  exclude: { cli: "Undo a page change from the Invocation in the Console Agents section." },
   input: v.strictObject({ change: v.pipe(text, v.minLength(1)), id: v.pipe(text, v.minLength(1)) }),
   kind: "write",
+  mcp: { catalog: true },
   name: "invocations.undo",
-  run: async (input, context) => (await import("./invocation-page-undo.ts")).undoConsolePageChange(input, context),
+  run: async (input, ctx) => (await import("./invocation-page-undo.ts")).undoConsolePageChange(input, ctx),
+  report: (output, input) => output.ok ? `The page put back the change ${input.change}.` : `The page did not put back the change ${input.change}.`,
   section: "agents",
 })
 
 const invocationsCapabilities = defineConsoleOperation({
-  cli: false,
   description: "List the capabilities of an Agent Invocation setup.",
+  exclude: { cli: "The Console page reads it to start an Invocation. Run `vitehub agent list` in a terminal." },
   input: v.strictObject({ agent: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "invocations.capabilities",
   run: async input => (await import("./invocation-capabilities.get.ts")).listConsoleInvocationCapabilities(input),
   section: "agents",
 })
 
 const invocationsDelete = defineConsoleOperation({
-  cli: false,
   description: "Delete one finished Agent Invocation.",
+  exclude: { cli: "Delete an Invocation in the Console Agents section." },
   input: v.strictObject({ id: v.pipe(text, v.minLength(1)) }),
   kind: "destructive",
+  mcp: { catalog: true },
   name: "invocations.delete",
-  run: async ({ id }, context) => (await import("./invocation.get.ts")).default(legacyEvent("invocations", "POST", { body: { action: "delete" }, id }, context)),
+  run: async ({ id }, ctx) => (await import("./invocation.get.ts")).default(legacyEvent("invocations", "POST", { body: { action: "delete" }, id }, ctx)),
+  report: (_output, { id }) => `Deleted the Invocation ${id}.`,
   section: "agents",
 })
 
 const invocationsGet = defineConsoleOperation({
-  cli: false,
   description: "Read one Agent Invocation with its observations.",
+  exclude: { cli: "Run `vitehub agent invocations get`, which calls it." },
   input: v.strictObject({ id: v.pipe(text, v.minLength(1)), observationCount: optionalCount, observationCursor: optionalText, summaryCursor: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "invocations.get",
-  run: async ({ id, ...query }, context) => (await import("./invocation.get.ts")).default(legacyEvent("invocations", "GET", { id, query }, context)),
+  run: async ({ id, ...query }, ctx) => (await import("./invocation.get.ts")).default(legacyEvent("invocations", "GET", { id, query }, ctx)),
   section: "agents",
 })
 
 const invocationsList = defineConsoleOperation({
-  cli: false,
   description: "List Agent Invocations, newest first.",
+  exclude: { cli: "Run `vitehub agent invocations list`, which calls it." },
   input: v.strictObject({ agent: optionalText, capability: optionalText, cursor: optionalText, id: v.optional(v.array(text)), limit: optionalCount, triggeredBy: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "invocations.list",
   run: async input => (await import("./invocations.get.ts")).listConsoleInvocations(input),
   section: "agents",
 })
 
 const invocationsWorkspace = defineConsoleOperation({
-  cli: false,
   description: "Read the Workspace files and history of one Agent Invocation.",
+  exclude: { cli: "Open the Workspace of an Invocation in the Console Agents section." },
   input: v.strictObject({ cursor: optionalText, history: v.optional(v.boolean()), id: v.pipe(text, v.minLength(1)), path: optionalText, ref: optionalText, revision: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "invocations.workspace",
-  run: async ({ id, history, ...query }, context) => (await import("./invocation-workspace.get.ts")).default(legacyEvent("invocation-workspace", "GET", { id, query: { ...query, history: history ? "1" : undefined } }, context)),
+  run: async ({ id, history, ...query }, ctx) => (await import("./invocation-workspace.get.ts")).default(legacyEvent("invocation-workspace", "GET", { id, query: { ...query, history: history ? "1" : undefined } }, ctx)),
   section: "agents",
 })
 
 const searchQuery = defineConsoleOperation({
-  cli: { namespace: "search", command: "query", positional: ["search"] },
+  cli: { positional: ["search"] },
   description: "Search the Agent Invocations of the Console.",
   input: v.strictObject({ cursor: optionalText, limit: optionalCount, search: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "search.query",
   run: async input => (await import("./search.ts")).searchConsoleInvocations(input),
   section: "agents",
@@ -142,8 +156,9 @@ const skillsInspect = defineConsoleOperation({
   description: "List pinned Skill revisions and bundled files for an Agent, or read one bundled text file.",
   input: v.strictObject({ agent: optionalText, path: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "skills.inspect",
-  run: async (input, { access }) => (await import("./skills.get.ts")).inspectConsoleSkills(input, consoleAccessWrites(access, "skills")),
+  run: async (input, { app: { access } }) => (await import("./skills.get.ts")).inspectConsoleSkills(input, consoleAccessWrites(access, "skills")),
   section: "skills",
 })
 
@@ -151,28 +166,32 @@ const skillsSelect = defineConsoleOperation({
   description: "Select a published Skill revision for new Workspaces of one Agent. Pass the current revision as expected.",
   input: v.strictObject({ agent: text, path: text, expected: text, revision: v.pipe(text, v.minLength(1)) }),
   kind: "write",
+  mcp: { catalog: true },
   name: "skills.select",
   run: async input => (await import("./skills.get.ts")).selectConsoleSkill(input),
+  report: (_output, input) => `Selected the revision ${input.revision} of ${input.path} for new Workspaces of the Agent ${input.agent}.`,
   section: "skills",
 })
 
 const statusGet = defineConsoleOperation({
-  cli: false,
   description: "Read the status of an Agent: its setup and what it can do.",
+  exclude: { cli: "The Console Agents section shows it. Run `vitehub agent list` in a terminal." },
   input: v.strictObject({ agent: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "status.get",
-  run: async (input, context) => (await import("./status.get.ts")).readConsoleStatus(legacyEvent("status", "GET", { query: input }, context)),
+  run: async (input, ctx) => (await import("./status.get.ts")).readConsoleStatus(legacyEvent("status", "GET", { query: input }, ctx)),
   section: "agents",
 })
 
 const invocationsUsage = defineConsoleOperation({
-  cli: { command: "usage", namespace: "agent" },
+  cli: { command: ["agent", "usage"] },
   description: "Read token use and cost evidence of Agent Invocations. The app adds up its journal at request time.",
   input: v.strictObject({ agent: optionalText, cursor: optionalText, search: optionalText, status: optionalText, window: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "invocations.usage",
-  run: async (input, context) => (await import("./invocations.usage.ts")).readConsoleUsage(legacyEvent("usage", "GET", { query: input }, context)),
+  run: async (input, ctx) => (await import("./invocations.usage.ts")).readConsoleUsage(legacyEvent("usage", "GET", { query: input }, ctx)),
   section: "usage",
 })
 

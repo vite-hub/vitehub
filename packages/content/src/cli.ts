@@ -14,6 +14,7 @@ import { contentPreviewComment, postContentPreviewComment } from "./preview-comm
 import { renderContentSitemap } from "./sitemap.ts"
 
 import type { ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliContributor, ViteHubCliStreams } from "@vite-hub/internal/cli"
+import type { Failure } from "@vite-hub/internal/operations"
 import type { JsonSchema } from "comark-content"
 import type { ContentCheckResult } from "./check.ts"
 import type { ContentDocumentStatus, ContentRef } from "./collections-types.ts"
@@ -116,6 +117,10 @@ export interface ContentCliFailure {
   details?: unknown
   fix?: string
   message: string
+}
+
+export function contentCliFailure({ code, details, fix, why }: Failure): ContentCliFailure {
+  return { code, message: why, ...(details === undefined ? {} : { details }), ...(fix ? { fix } : {}) }
 }
 
 const usageError = (message: string) => contentErrorDiagnostics.CONTENT_R0014({ message })
@@ -1125,14 +1130,9 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
   }
   const call: ContentDevCall = async <TOperation extends ContentDevOperation>(operation: TOperation, input: ContentDevRequestOptions) => {
     const result = await callOperationFromCli(target, `content.${operation}`, input)
-    if (!result.ok) {
-      const failure: ContentCliFailure = { code: result.code, message: result.message }
-      if (result.details !== undefined) failure.details = result.details
-      if (result.fix) failure.fix = result.fix
-      return { failure }
-    }
+    if (!result.ok) return { failure: contentCliFailure(result.failure) }
     // SAFETY: The Content operation of the same name returns its documented result type.
-    return { result: result.value as ContentDevResults[TOperation] }
+    return { result: result.output as ContentDevResults[TOperation] }
   }
   const print = (result: unknown) => context.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
   switch (command.name) {

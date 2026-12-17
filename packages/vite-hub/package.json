@@ -1,6 +1,6 @@
 {
   "name": "vite-hub",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "The cohesive ViteHub framework distribution for Vite applications and agents.",
   "keywords": [
     "agent",
@@ -1007,6 +1007,11 @@
       "import": "./dist/web-container/env.js",
       "default": "./dist/web-container/env.js"
     },
+    "./web-container/gateway": {
+      "types": "./dist/web-container/gateway.d.ts",
+      "import": "./dist/web-container/gateway.js",
+      "default": "./dist/web-container/gateway.js"
+    },
     "./web-container/snapshot": {
       "types": "./dist/web-container/snapshot.d.ts",
       "import": "./dist/web-container/snapshot.js",
@@ -1178,7 +1183,6 @@
     "@vite-hub/env": "workspace:*",
     "@vite-hub/runtime": "workspace:*",
     "@vite-hub/source": "workspace:*",
-    "birpc": "catalog:runtime",
     "confbox": "^0.3.2",
     "h3": "catalog:unjs",
     "jiti": "catalog:unjs",

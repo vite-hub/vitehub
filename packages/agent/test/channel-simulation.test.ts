@@ -46,7 +46,7 @@ function lastUserText({ messages }: AgentRunContext): string {
 }
 
 const [channelsList, channelsThreads, channelsConversation, conversationsExport, , channelsDeliveries] = agentChannelOperations
-const consoleContext = { access: { mode: "open", sections: "all" }, request: new Request("http://vitehub.local/_vitehub/rpc"), surface: "console", user: null } as const
+const consoleContext = { app: { access: { mode: "open", sections: "all" }, request: new Request("http://vitehub.local/_vitehub/rpc"), user: null }, caller: "http", call: () => Promise.reject(new Error("This test makes no nested calls.")), signal: new AbortController().signal } as const
 
 async function listChannels(channels: Parameters<typeof defineAgent>[0]["channels"]) {
   const agent = defineAgent({ channels, driver: { run: () => "ok" } })
