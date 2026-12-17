@@ -3722,7 +3722,7 @@ async function executeAgentInvocation<
       }
       throw Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id: invocationJournal.id }), { isRetryable: false as const })
     }
-    if (invocationJournal?.driverInterrupted && (invocationJournal.claimStatus === "owned" || !(exclusive || inheritedClaim)) && !await invocationJournal.resumeInterruptedDriver()) {
+    if (invocationJournal?.driverInterrupted && (invocationJournal.claimStatus === "owned" || !(exclusive || inheritedClaim)) && ((definition && baseAgentDriverKind in definition && definition[baseAgentDriverKind] !== "model") || !await invocationJournal.resumeInterruptedDriver())) {
       const error = Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id: invocationJournal.id }), { isRetryable: false as const })
       await invocationJournal.finish("failed", error)
       throw error

@@ -22,6 +22,7 @@ type ToolCallOutcome = { output: unknown } | { error: { code?: unknown, message:
 export interface AgentStepToolCall {
   /** An earlier attempt started this call and did not record its end. */
   interrupted: boolean
+  startedSafe: boolean
   /** Returns the recorded output or throws the recorded error. Absent when the call has no recorded end. */
   replay?: () => unknown
   /** Records the start. Throws when `required` and the store does not confirm it. */
@@ -114,6 +115,7 @@ export function createAgentStepLog(put: (key: string, value: string) => Promise<
       const ended = recorded.get(endKey)
       return {
         interrupted: recorded.has(startKey) && ended === undefined,
+        startedSafe: recorded.get(startKey) === "safe",
         ...(ended === undefined ? {} : {
           replay() {
             // SAFETY: Only finish and fail below write `tool-end:` steps.
@@ -123,7 +125,7 @@ export function createAgentStepLog(put: (key: string, value: string) => Promise<
           },
         }),
         async start(required) {
-          if (!recorded.has(startKey) && !await put(startKey, formatVersion) && required) throw unconfirmed()
+          if (!recorded.has(startKey) && !await put(startKey, required ? "never" : "safe") && required) throw unconfirmed()
         },
         async finish(output) {
           await record(endKey, { output })

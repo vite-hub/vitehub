@@ -118,6 +118,8 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
     expect(record).toMatchObject({ status: "running" })
     return {
       backing,
+      attempt,
+      store,
       firstClaimId,
       model,
       record: () => invocations.getByRunId(attempt.id, "replayed-turn"),
@@ -138,6 +140,33 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
   }
 
   const leaseExpired = () => new Promise(resolve => setTimeout(resolve, leaseMs * 2))
+  it("does not promote a started call to safe after a deployment", async () => {
+    const charge = hangsOnce()
+    const turn = await interruptTurn({
+      reached: charge.reached,
+      steps: [{ id: "charge", tool: "charge" }],
+      tools: { charge: { execute: charge.execute } },
+    })
+    await leaseExpired()
+    const { agent, model } = workflowTurn({ store: turn.store, steps: ["Done."], tools: { charge: { execute: charge.execute, replay: "safe" } } })
+    await runAgentWorkflowDefinition(agent, turn.attempt, runAgentInline)
+    expect(charge.execute).toHaveBeenCalledOnce()
+    expect(model.prompts[0]).toContain("AGENT_TOOL_CALL_INTERRUPTED")
+  })
+
+  it("does not hand model steps to a replacement custom Driver", async () => {
+    const charge = hangsOnce()
+    const turn = await interruptTurn({
+      reached: charge.reached,
+      steps: [{ id: "charge", tool: "charge" }],
+      tools: { charge: { execute: charge.execute } },
+    })
+    await leaseExpired()
+    const run = vi.fn(() => "Duplicated")
+    const agent = defineAgent({ driver: { run }, invocations: defineAgentInvocations({ store: turn.store, stepLog: true }), name: "replayed-turn", runtime: false })
+    await expect(runAgentWorkflowDefinition(agent, turn.attempt, runAgentInline)).rejects.toMatchObject(interrupted)
+    expect(run).not.toHaveBeenCalled()
+  })
 
   it("continues after the last finished step and reports an interrupted tool call that is not safe to replay", async () => {
     const lookup = vi.fn(async () => ({ found: "order-42" }))
