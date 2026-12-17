@@ -1134,3 +1134,7 @@ A provider that runs on the host without a Sandbox can start commands that leave
 A `launch` resolver can return `onExit({ cwd, abortSignal })` with its command. ViteHub calls this host callback once after the provider and Workspace commands stop, before it restores generated files or deletes the working directory. Auxiliary runs, such as title generation, do not call it. Use it to read the final checkout HEAD and persist evidence in host-owned state. The callback also runs after a failed or cancelled turn when shutdown completes. Cancellation can return before this deferred cleanup finishes. Its signal has a separate teardown deadline; stop all I/O when it aborts. Callback errors fail cleanup without preventing directory removal.
 
 The callback is skipped when provider shutdown fails or exceeds the cleanup deadline, and during provider inspection. Missing evidence must remain unknown. This callback does not verify model claims, grant push authority, or make closure state durable across host crashes. Validate the checkout in host code and persist the result before returning when durability is required.
+
+### Inspect a replay
+
+Run `vitehub agent invocations get <id>` or open the Session details in Console. Events under `agent.replay.*` identify resumed turns, reused model replies, tool repairs, tool results, safe retries and blocked calls. A missing, incomplete or finished log can stop recovery. The journal stores these events without inputs or outputs. Observation limits and redaction also apply to replay history.

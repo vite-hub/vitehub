@@ -2544,7 +2544,12 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       const baseTraceLog = context.traceLog || createTraceEventLog()
       const { getSteps, putStep } = store
       const stepLog = options.stepLog && bindOptions.driverAtMostOnce && getSteps && putStep
-        ? createAgentStepLog(recordId, (key, value) => boundedStore(() => putStep.call(store, recordId, claimId, { key, value })).then(put => put === true))
+        ? createAgentStepLog(recordId, event => observe({
+            name: `agent.replay.${event}`,
+            sequence: ++observationSequence,
+            timestamp: new Date().toISOString(),
+            type: "lifecycle",
+          }), (key, value) => boundedStore(() => putStep.call(store, recordId, claimId, { key, value })).then(put => put === true))
         : undefined
       const update = async (input: AgentInvocationStoreUpdateInput, force = false): Promise<boolean> => {
         let updated = false
