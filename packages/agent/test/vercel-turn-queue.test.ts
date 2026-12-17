@@ -14,6 +14,7 @@ import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { defineAgent, defineCapability, startAgentInvocation } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
+import { agentInvocationId } from "../src/invocations.ts"
 import { agentTurnQueueRetryLimit, agentTurnQueueSendLimit } from "../src/internal/turn-queue.ts"
 import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
 import { runQueuedAgentTurn } from "../src/runtime/turn-queue.ts"
@@ -221,7 +222,7 @@ it("sends the turn to the queue and runs it in the delivery", async () => {
   const invocation = await turn.start()
 
   expect(sent).toHaveLength(1)
-  expect(sent[0]).toMatchObject({ message: { agent: "queued-turn", id: invocation.id, name: "queued-turn" }, options: { idempotencyKey: invocation.id } })
+  expect(sent[0]).toMatchObject({ message: { agent: "queued-turn", id: invocation.id, name: "queued-turn" }, options: { idempotencyKey: await agentInvocationId(invocation.id, "queued-turn") } })
   expect(turn.model.prompts).toHaveLength(0)
   await expect(invocation.inspect()).resolves.toMatchObject({ invocation: { id: invocation.id, status: "pending" }, outcome: "available" })
 
@@ -380,7 +381,7 @@ it("sends the turn again with the same key when the first send fails", async () 
   const run = await withoutResendDelay(() => runAgentWithContext(turn.agent, { ...runtime(), run: { runId: "nightly-report" } }, { prompt: "hello" }))
 
   expect(run).toMatchObject({ id: "nightly-report", metadata: { mode: "queue" }, status: "queued" })
-  expect(sent.map(send => send.options.idempotencyKey)).toEqual(["nightly-report", "nightly-report"])
+  expect(sent.map(send => send.options.idempotencyKey)).toEqual(Array(2).fill(await agentInvocationId("nightly-report", "queued-turn")))
   await turn.deliver()
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
 })
@@ -395,7 +396,7 @@ it.each([
   await expect(withoutResendDelay(async () => await dispatch(turn))).rejects.toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
 
   expect(sent).toHaveLength(agentTurnQueueSendLimit)
-  expect(new Set(sent.map(send => send.options.idempotencyKey))).toEqual(new Set([sent[0]!.message.id]))
+  expect(new Set(sent.map(send => send.options.idempotencyKey))).toEqual(new Set([await agentInvocationId(sent[0]!.message.id, "queued-turn")]))
   await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
   await turn.deliver()
   expect(turn.model.prompts).toHaveLength(0)
@@ -538,4 +539,12 @@ it("requires a confirmed end before acknowledging successful delivery", async ()
   } })
   await turn.start()
   await expect(turn.deliver()).rejects.toMatchObject({ code: "AGENT_INVOCATION_STORE_UNCONFIRMED" })
+})
+
+it("scopes the same stable run ID to each Agent on the shared queue", async () => {
+  for (const name of ["first", "second"]) {
+    const turn = queuedTurn({ name, steps: [] })
+    await runAgentWithContext(turn.agent, { ...runtime(), run: { runId: "nightly" } }, { prompt: "hello" })
+  }
+  expect(new Set(sent.map(send => send.options.idempotencyKey)).size).toBe(2)
 })
