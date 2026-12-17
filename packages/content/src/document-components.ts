@@ -29,8 +29,8 @@ function isComponentPropType(value: unknown): value is DocumentComponentProp["ty
   return componentPropTypes.some(type => type === value)
 }
 
-export function documentComponents(path: string, components: unknown): Record<string, DocumentComponent> {
-  const where = `documents(${JSON.stringify(path)}) components`
+export function documentComponents(helper: "documents" | "singleton", path: string, components: unknown): Record<string, DocumentComponent> {
+  const where = `${helper}(${JSON.stringify(path)}) components`
   if (!isRecord(components)) throw contentErrorDiagnostics.CONTENT_DOCUMENTS_COMPONENTS_INVALID({ problem: `${where} must be a record of component definitions keyed by tag, such as { alert: {} }.` })
   const result: Record<string, DocumentComponent> = {}
   for (const [tag, value] of Object.entries(components)) {
