@@ -6,7 +6,8 @@
  * `server/workspaces/<name>` also defines that name.
  * The scan reads the Definition file without running it, so only an object literal counts as inline. This module
  * does not create a Workspace at runtime.
- * The caller passes the scanner, because it needs `vite` and `@vite-hub/realtime/vite` must load without it.
+ * The caller passes the scan function, because the scanner needs `vite` and `@vite-hub/realtime/vite` must load
+ * without it.
  */
 import { relative, resolve } from "node:path"
 
@@ -17,25 +18,22 @@ import { discoverRealtimeDefinitions } from "./discovery.ts"
 import type { WorkspaceContribution } from "@vite-hub/workspace/vite"
 import type { DiscoveredRealtimeDefinition } from "./types.ts"
 
-/** The part of `@vite-hub/internal/build/scan-module` that finds an inline Workspace. */
-export type InlineWorkspaceScanner = Pick<typeof import("@vite-hub/internal/build/scan-module"), "findDefaultExportCall" | "findProperty" | "scanSourceFile">
+/** `hasObjectOption` of `@vite-hub/internal/build/scan-module`. */
+export type ObjectOptionScan = (file: string, names: readonly string[], path: readonly string[]) => boolean
 
 /** Whether the Definition file sets `document.workspace` to an object literal. */
-export function declaresInlineWorkspace(scanner: InlineWorkspaceScanner, file: string): boolean {
-  const module = scanner.scanSourceFile(file)
-  const options = scanner.findDefaultExportCall(module, ["defineRealtime"])?.options
-  const document = options && scanner.findProperty(options, "document")?.value
-  return document?.type === "ObjectExpression" && scanner.findProperty(document, "workspace")?.value?.type === "ObjectExpression"
+export function declaresInlineWorkspace(hasObjectOption: ObjectOptionScan, file: string): boolean {
+  return hasObjectOption(file, ["defineRealtime"], ["document", "workspace"])
 }
 
 /** The first Realtime Definition of the project that declares an inline Workspace. `vitehub()` uses it to turn Workspace on. */
-export function findInlineWorkspaceDefinition(scanner: InlineWorkspaceScanner, rootDir: string, serverDirs?: string[]): DiscoveredRealtimeDefinition | undefined {
-  return discoverRealtimeDefinitions(rootDir, serverDirs).find(definition => declaresInlineWorkspace(scanner, definition.handler))
+export function findInlineWorkspaceDefinition(hasObjectOption: ObjectOptionScan, rootDir: string, serverDirs?: string[]): DiscoveredRealtimeDefinition | undefined {
+  return discoverRealtimeDefinitions(rootDir, serverDirs).find(definition => declaresInlineWorkspace(hasObjectOption, definition.handler))
 }
 
 /** Writes the Workspace module of each Definition with an inline Workspace and returns the contributions. */
-export async function contributeInlineWorkspaces(scanner: InlineWorkspaceScanner, projectRoot: string, definitions: readonly DiscoveredRealtimeDefinition[]): Promise<WorkspaceContribution[]> {
-  return await Promise.all(definitions.filter(definition => declaresInlineWorkspace(scanner, definition.handler)).map(async (definition) => {
+export async function contributeInlineWorkspaces(hasObjectOption: ObjectOptionScan, projectRoot: string, definitions: readonly DiscoveredRealtimeDefinition[]): Promise<WorkspaceContribution[]> {
+  return await Promise.all(definitions.filter(definition => declaresInlineWorkspace(hasObjectOption, definition.handler)).map(async (definition) => {
     const module = resolve(projectRoot, ".vitehub/realtime/workspaces", `${definition.name}.mjs`)
     const handler = relative(resolve(module, ".."), definition.handler).replaceAll("\\", "/")
     await writeFileIfChanged(module, [

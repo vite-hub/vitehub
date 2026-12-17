@@ -15,9 +15,10 @@ import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { realtimeDeploymentEnv } from "./deployment-env.ts"
 import { realtimeServerEnv } from "./server-env.ts"
 import { discoverRealtimeDefinitions } from "./discovery.ts"
-import { contributeInlineWorkspaces, declaresInlineWorkspace, findInlineWorkspaceDefinition as findInlineWorkspace, type InlineWorkspaceScanner } from "./inline-workspace.ts"
+import { contributeInlineWorkspaces, declaresInlineWorkspace } from "./inline-workspace.ts"
 import { writeRealtimeTypes } from "./registry-types.ts"
 export { discoverRealtimeDefinitions } from "./discovery.ts"
+export { findInlineWorkspaceDefinition } from "./inline-workspace.ts"
 import { realtimeKeepalivePing, realtimeKeepalivePong } from "./protocol.ts"
 import { summarizeRealtimeDefinitions } from "./inspect.ts"
 
@@ -76,16 +77,6 @@ export type RealtimeVitePlugin = Plugin & {
     /** The Workspaces that Realtime Definitions declare inline with `document: { workspace: { ... } }`. */
     workspaces: WorkspaceContributionFactory
   }
-}
-
-/**
- * The first Realtime Definition of the project that declares an inline Workspace. `vitehub()` uses it to turn Workspace on.
- * `scanner` is the module `@vite-hub/internal/build/scan-module`. The caller loads it because it needs `vite`, and its
- * type stays out of this signature so the declarations of this entry do not include the scanner's.
- */
-export function findInlineWorkspaceDefinition(scanner: object, rootDir: string, serverDirs?: string[]): DiscoveredRealtimeDefinition | undefined {
-  // SAFETY: `vitehub()` is the only caller and passes the scan-module namespace.
-  return findInlineWorkspace(scanner as InlineWorkspaceScanner, rootDir, serverDirs)
 }
 
 export interface RealtimeInspectionOptions {
@@ -253,7 +244,7 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
         ? [{ export: "realtimeDurability", input: { driver: inspectionDriver, postgresDatabase: handlerFiles.postgres }, module: durabilityModuleFile(import.meta.url), primitive: "realtime" }]
         : [],
       workspaces: async context => contributeInlineWorkspaces(
-        await import("@vite-hub/internal/build/scan-module"),
+        (await import("@vite-hub/internal/build/scan-module")).hasObjectOption,
         context.projectRoot,
         discoverRealtimeDefinitions(context.projectRoot, context.serverDirs ? [...context.serverDirs] : undefined),
       ),
@@ -286,8 +277,8 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       inspectionRoot = root
       inspectionServerDirs = serverDirs
       const discovered = discoverRealtimeDefinitions(root, serverDirs)
-      const scanner = discovered.length ? await import("@vite-hub/internal/build/scan-module") : undefined
-      const inline = scanner && discovered.find(definition => declaresInlineWorkspace(scanner, definition.handler))
+      const { hasObjectOption } = await import("@vite-hub/internal/build/scan-module")
+      const inline = discovered.find(definition => declaresInlineWorkspace(hasObjectOption, definition.handler))
       if (inline && !(await flattenPluginOptions(config.plugins)).some(plugin => Reflect.get(plugin, "name") === "@vite-hub/workspace/vite")) {
         throw realtimeErrorDiagnostics.REALTIME_WORKSPACE_DISABLED({ name: inline.name })
       }
