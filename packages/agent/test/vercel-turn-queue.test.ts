@@ -36,6 +36,7 @@ let sent: Array<{ message: AgentTurnQueueMessage, options: { idempotencyKey: str
 let sendError: (sends: number) => ResultError | undefined = () => undefined
 
 beforeEach(() => {
+  vi.stubEnv("VITEHUB_SECRET", "test-only-agent-queue-secret-0123456789")
   sent = []
   expirations = []
   sendError = () => undefined
@@ -54,6 +55,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllEnvs()
   vi.useRealTimers()
   setWorkflowRuntimeConfig(undefined)
   installAgentRegistry({ default: {}, metadata: {} })
@@ -458,7 +460,7 @@ it("sends the turn of a Channel replay to the queue and runs it in the delivery"
   await expect(turn.replay()).resolves.toMatchObject({ failed: 0, items: [{ key: "m1", status: "started" }], processed: 1 })
 
   expect(sent).toHaveLength(1)
-  expect(sent[0]!.message).toMatchObject({ agent: "replayed-turn", payload: { invocationClaimToken: expect.any(String), run: { channelId: "mailbox", runId: channelMessageRunId("mailbox", "m1") } } })
+  expect(sent[0]!.message).toMatchObject({ agent: "replayed-turn", sealed: expect.any(String), payload: {} })
   expect(turn.run).not.toHaveBeenCalled()
   await expect(turn.record()).resolves.toMatchObject({ status: "pending" })
   await expect(turn.replay()).resolves.toMatchObject({ processed: 0, skipped: 1 })
@@ -620,4 +622,13 @@ it("delivers a Netlify turn through Async Workloads without a Workflow driver", 
   await runQueuedAgentTurn({ attempts: 1, payload: sent[1]!.message })
   expect(turn.model.prompts).toHaveLength(1)
   await expect(invocation.inspect()).resolves.toMatchObject({ invocation: { status: "completed" } })
+})
+
+it("keeps request data and input out of the queue envelope", async () => {
+  const turn = queuedTurn({ steps: ["Done."] })
+  await startAgentInvocation(turn.agent, { ...runtime(), request: new Request("https://example.com/?token=private-token"), runtimeConfig: { secret: "private-config" } }, { prompt: "private-prompt" })
+  expect(JSON.stringify(sent)).not.toContain("private-")
+  await expect(runQueuedAgentTurn({ attempts: 1, payload: { ...sent[0]!.message, id: "another-turn" } })).rejects.toMatchObject({ code: "ENV_SEAL_WRONG_PURPOSE" })
+  await turn.deliver()
+  expect(turn.model.prompts).toHaveLength(1)
 })

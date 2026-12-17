@@ -3,6 +3,8 @@
  * all function instances share the Invocation store of the Agent. A delivery runs the turn. When the function dies,
  * Vercel delivers the message again, and the new delivery continues the turn from its step log or ends it as interrupted.
  */
+import { seal, unseal } from "@vite-hub/env"
+
 import { agentInvocationId } from "../invocations.ts"
 import type { ResultError } from "@vite-hub/runtime"
 
@@ -30,10 +32,23 @@ export interface AgentTurnQueueMessage {
   agent: string
   host?: "netlify"
   expiresRunId?: string
+  sealed?: string
   id: string
   /** The Workflow name of the Agent. */
   name: string
   payload: AgentWorkflowInvocationPayload
+}
+
+function turnPurpose(message: AgentTurnQueueMessage): string {
+  return JSON.stringify(["agent-turn", message.host ?? "vercel", message.agent, message.name, message.id])
+}
+
+export async function openAgentTurn(message: AgentTurnQueueMessage): Promise<AgentWorkflowInvocationPayload> {
+  if (!message.sealed) return message.payload
+  const [error, payload] = await unseal(turnPurpose(message), message.sealed)
+  if (error) throw error
+  // SAFETY: Only the sender with the same app secret and turn identity can seal this Workflow payload.
+  return payload as AgentWorkflowInvocationPayload
 }
 
 /** Sends one turn to the queue. It returns the `[error, result]` of `useQueue().send()`. */
@@ -46,6 +61,8 @@ export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { ide
  */
 export async function sendAgentTurn(send: AgentTurnQueueSend, message: AgentTurnQueueMessage): Promise<ResultError | undefined> {
   const idempotencyKey = await agentInvocationId(message.id, message.agent)
+  const sealed = await seal(turnPurpose(message), JSON.parse(JSON.stringify(message.payload)))
+  const envelope = { ...message, payload: {}, sealed }
   const [expiryError] = await send({
     agent: message.agent,
     host: message.host,
@@ -56,7 +73,7 @@ export async function sendAgentTurn(send: AgentTurnQueueSend, message: AgentTurn
   }, { delay: "25h", idempotencyKey: `expire-${idempotencyKey}`, retention: "2d" })
   if (expiryError) return expiryError
   for (let sends = 1; ; sends++) {
-    const [error] = await send(message, { idempotencyKey })
+    const [error] = await send(envelope, { idempotencyKey })
     if (!error || sends === agentTurnQueueSendLimit || error.retryable === false) return error
     await new Promise(resolve => setTimeout(resolve, sends * agentTurnQueueResendDelayMs))
   }
