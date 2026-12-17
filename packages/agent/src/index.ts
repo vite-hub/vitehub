@@ -172,7 +172,7 @@ import type {
   ReadonlyWorkspaceFacade,
   WorkspaceName,
 } from "@vite-hub/workspace"
-import type { WorkflowClient, WorkflowDefinition, WorkflowStep } from "@vite-hub/workflow"
+import type { WorkflowClient, WorkflowDefinition, WorkflowJson, WorkflowStep } from "@vite-hub/workflow"
 import type { TraceActivityContext, TraceEventLogEntry } from "@vite-hub/runtime"
 import {
   agentWorkflowNames,
@@ -4089,7 +4089,7 @@ export async function runAgentStep<
   name: string,
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
   input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-) {
+): Promise<WorkflowJson<{ text: string | undefined; output: TOutput | undefined }>> {
   return await step.do(name, { retries: { limit: 0 } }, async ({ signal }) => {
     const abortSignal = input.abortSignal ? AbortSignal.any([signal, input.abortSignal]) : signal
     const [error, result] = await runAgent<TRuntimeConfig, CALL_OPTIONS, TOutput, TData>(agent, { ...input, abortSignal })
