@@ -10,16 +10,19 @@ const componentPattern = v.object({
   description: v.optional(v.string()),
   template: v.optional(v.string()),
   slots: v.optional(v.record(v.string(), v.string())),
+  children: v.optional(v.record(v.string(), v.object({ required: v.optional(v.boolean()) }))),
   content: v.optional(v.record(v.string(), v.object({
     from: v.picklist(["heading", "paragraph", "list", "quote"]),
     index: v.optional(v.pipe(v.number(), v.integer(), v.minValue(0))),
     required: v.optional(v.boolean()),
+    unwrap: v.optional(v.boolean()),
   }))),
 })
 
 const propHints = v.object({
   description: v.optional(v.string()),
   options: v.optional(v.array(v.string())),
+  format: v.optional(v.picklist(["url", "id", "reference"])),
 })
 
 const componentTag = /^[a-z][a-z0-9-]*$/
