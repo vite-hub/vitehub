@@ -191,7 +191,6 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
       const historical = new Map(
         await Promise.all(
           submitted
-            .filter((part) => part.historical || submissionRunId)
             .map((part) => part.approval.id)
             .filter((id, index, ids) => ids.indexOf(id) === index)
             .map(async (id) => {
@@ -202,6 +201,9 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
             }),
         ),
       )
+      for (const [id, decision] of historical) {
+        if (decision) pending.delete(id)
+      }
       const consumed = new Set<string>()
       const newMessageDeniesPendingApprovals = messages.at(-1)?.role === "user"
       const denied = new Map<string, AgentChatPendingApproval>()
@@ -282,25 +284,6 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
         }))
         .filter((message) => message.parts.length > 0)
 
-      const newlyApproved = submitted.flatMap((part) => {
-        const id = part.approval.id
-        const request = pending.get(id)
-        return part.record.state === "approval-responded" &&
-          part.approval.approved === true &&
-          !denied.has(id) &&
-          request
-          ? [request.name]
-          : []
-      })
-      let persistedApprovedTools = await approvedTools()
-      if (authenticated && newlyApproved.length) {
-        persistedApprovedTools = [...new Set([...persistedApprovedTools, ...newlyApproved])]
-        await state.set(
-          agentChatApprovedToolsKey(invokerId, sessionId),
-          persistedApprovedTools,
-          ttlMs,
-        )
-      }
       await Promise.all(
         [...consumed].map(async (id) => {
           const request = pending.get(id)
@@ -330,6 +313,26 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
           )
         }),
       )
+      const newlyApproved = submitted.flatMap((part) => {
+        const id = part.approval.id
+        const prior = historical.get(id)
+        const request = pending.get(id) ?? (submissionRunId && prior?.submissionRunId === submissionRunId && prior.approved ? prior : undefined)
+        return part.record.state === "approval-responded" &&
+          part.approval.approved === true &&
+          !denied.has(id) &&
+          request
+          ? [request.name]
+          : []
+      })
+      let persistedApprovedTools = await approvedTools()
+      if (authenticated && newlyApproved.length) {
+        persistedApprovedTools = [...new Set([...persistedApprovedTools, ...newlyApproved])]
+        await state.set(
+          agentChatApprovedToolsKey(invokerId, sessionId),
+          persistedApprovedTools,
+          ttlMs,
+        )
+      }
       await Promise.all(
         [...consumed, ...denied.keys()].map((id) => state.delete(agentChatApprovalKey(invokerId, sessionId, id))),
       )

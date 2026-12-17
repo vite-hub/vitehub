@@ -221,6 +221,18 @@ describe("Agent Chat approval custody", () => {
     )
   })
 
+  it("keeps the first decision when pending approval cleanup fails", async () => {
+    const fixture = approvalState()
+    const owner = custody(fixture.state)
+    await issueApproval(owner)
+    vi.spyOn(fixture.state, "delete").mockRejectedValueOnce(new Error("offline"))
+    await expect(owner.authorize(approvalResponse("approval-1", false), "first")).rejects.toThrow("offline")
+    await expect(owner.authorize(approvalResponse(), "second")).rejects.toThrow("not issued")
+    await expect(owner.authorize(approvalResponse())).rejects.toThrow("not issued")
+    expect(findValue(fixture.values, ":eve:approved-tools")).toBeUndefined()
+    await expect(owner.authorize(approvalResponse("approval-1", false), "first")).resolves.toBeDefined()
+  })
+
   it("restores a consumed approval only for the same shared submission", async () => {
     const fixture = approvalState()
     const owner = custody(fixture.state)
