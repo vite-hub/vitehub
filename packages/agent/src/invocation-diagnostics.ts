@@ -17,6 +17,14 @@ export const invocationDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_R0616: incompatibleClient,
     AGENT_R0617: withFix("Load the older Agent Invocations again. The request stopped before it finished."),
     // Named errors. Keep these codes in alphabetical order.
+    AGENT_WORKFLOW_CHILD_CHANGED: {
+      why: "The child Agent or its input changed after this Workflow saved its checkpoint.",
+      fix: "Restore the original step order, Agent and input or start a new Workflow run.",
+    },
+    AGENT_WORKFLOW_CHILD_UNNAMED: {
+      why: "The Workflow cannot identify this child Agent on replay.",
+      fix: "Name the Agent or pass a stable version to runAgentStep().",
+    },
     AGENT_INVOCATION_CURSOR_REPEATED: {
       why: "[vitehub] Agent Invocation listing returned a repeated pagination cursor.",
       fix: "Make the `list()` method of the custom Invocations store return a new cursor for each page and no cursor on the last page.",

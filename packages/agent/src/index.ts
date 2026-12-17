@@ -5,6 +5,7 @@
  * `@vite-hub/agent` do not change. Those modules never import this file.
  */
 import "./channel-extensions.ts"
+import { invocationDiagnostics } from "./invocation-diagnostics.ts"
 import { abortable } from "@vite-hub/internal/abort"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
 import { withForgeAccess } from "./internal/forge-access.ts"
@@ -4072,6 +4073,7 @@ export async function runAgent<
 }
 
 export interface AgentStepOptions extends WorkflowStepOptions {
+  version?: string
   delay?: WorkflowDuration
   waitForEvent?: WorkflowWaitForEventOptions & { type: string }
 }
@@ -4087,8 +4089,15 @@ export async function runAgentStep<
   name: string,
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
   input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-  { delay, waitForEvent, ...options }: AgentStepOptions = {},
+  { delay, waitForEvent, version, ...options }: AgentStepOptions = {},
 ): Promise<WorkflowJson<{ text: string | undefined, output: TOutput | undefined }> | null> {
+  const child = agentInvocationName(agent, {})
+  if (!child && !version) throw invocationDiagnostics.AGENT_WORKFLOW_CHILD_UNNAMED()
+  const portable = cloneWorkflowJsonValue({ ...input, abortSignal: undefined })
+  const identity = JSON.stringify([child, version, portable, delay, waitForEvent], (_key, value: unknown) =>
+    isRuntimeRecord(value) && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+      : value)
   input.abortSignal?.throwIfAborted()
   if (delay !== undefined) await abortable(input.abortSignal, "Agent delay cancelled.", () => step.sleep(`${name} delay`, delay))
   if (waitForEvent) {
@@ -4098,12 +4107,16 @@ export async function runAgentStep<
     input = { ...input, context: { ...input.context, workflowEvent: event } }
   }
   input.abortSignal?.throwIfAborted()
-  return await step.do(name, { ...options, retries: options.retries ?? { limit: 0 } }, async ({ signal }) => {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity))
+  const fingerprint = btoa(String.fromCharCode(...new Uint8Array(hash)))
+  const checkpoint = await step.do(name, { ...options, retries: options.retries ?? { limit: 0 } }, async ({ signal }) => {
     const abortSignal = input.abortSignal ? AbortSignal.any([signal, input.abortSignal]) : signal
     const [error, result] = await runAgent<TRuntimeConfig, CALL_OPTIONS, TOutput, TData>(agent, { ...input, abortSignal })
     if (error) throw error
-    return { text: result.text, output: result.output }
+    return { fingerprint, result: { text: result.text, output: result.output } }
   })
+  if (checkpoint.fingerprint !== fingerprint) throw invocationDiagnostics.AGENT_WORKFLOW_CHILD_CHANGED()
+  return checkpoint.result
 }
 
 /**

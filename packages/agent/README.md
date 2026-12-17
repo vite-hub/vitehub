@@ -1137,7 +1137,7 @@ The callback is skipped when provider shutdown fails or exceeds the cleanup dead
 
 ### Child Agents in a Workflow
 
-Inside a Workflow on OpenWorkflow or Cloudflare, call `await runAgentStep(step, "review", reviewer, { prompt })`. The parent stores the child's JSON output and text. Keep the step order stable. A replay reuses a completed child. The default allows one attempt. A worker can stop before it saves a result, so give external writes an idempotency key. Only pass results you can store in Workflow history.
+Inside a Workflow on OpenWorkflow or Cloudflare, call `await runAgentStep(step, "review", reviewer, { prompt })`. The parent stores the child's JSON output and text. Keep the step order stable. Name the child or pass a unique `version` for an anonymous Agent. Bump it when the same name refers to different behavior. Use JSON input. A change to the child, version, input or wait settings rejects a saved result. Start a new run for a changed step. A replay reuses a completed child. The default allows one attempt. A worker can stop before it saves a result, so give external writes an idempotency key. Only pass results you can store in Workflow history.
 
 Vercel compiles direct calls to `step.do()`. Use a literal step with `runAgent()` there and throw the returned error so the Workflow does not save it as a success.
 
