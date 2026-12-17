@@ -33,7 +33,7 @@ describe("@vite-hub/realtime package contract", () => {
       const { defineRealtime } = await import("@vite-hub/realtime")
       const { workspaceDocument } = await import("@vite-hub/realtime/server")
       const { resolveRealtimeDefinition } = await import("@vite-hub/realtime/internal/server")
-      const room = resolveRealtimeDefinition(defineRealtime({ access: "public", document: workspaceDocument("docs") }))
+      const room = resolveRealtimeDefinition(defineRealtime({ access: "public", document: workspaceDocument("docs") }), "docs")
       hooks.deregister()
 
       const editor = await room.editor()

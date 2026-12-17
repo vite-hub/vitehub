@@ -9,8 +9,9 @@ import { normalizeQueueEnqueueInput } from "../src/enqueue.ts"
 import { createCloudflareQueueClient } from "../src/drivers/cloudflare.ts"
 import { createLocalQueueClient, localQueueDeliveryRules, type LocalQueueEngine } from "../src/drivers/local.ts"
 import { createPostgresQueueClient, createPostgresQueueEngine, type PostgresQueueEngine } from "../src/drivers/postgres.ts"
+import { createNetlifyQueueClient } from "../src/drivers/netlify.ts"
 import { createVercelQueueClient } from "../src/drivers/vercel.ts"
-import { namedQueueHandle } from "../src/runtime/client.ts"
+import { namedQueueHandle, sendToNamedQueue } from "../src/runtime/client.ts"
 import { setQueueRuntimeConfig, setQueueRuntimeIdempotency, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import type { CloudflareQueueBinding, QueueDefinition, QueueEnqueueOptions, QueueTransaction } from "../src/types.ts"
 
@@ -250,4 +251,58 @@ it("tells the longest delay of each driver", () => {
   expect(queueCapabilities("vercel").delay).toEqual({ max: "7d" })
   expect(queueCapabilities("local").delay).toEqual({ max: false })
   expect(queueCapabilities("postgres").delay).toEqual({ max: false })
+})
+
+it.each([
+  ["BadRequestError", false],
+  ["UnauthorizedError", false],
+  ["ForbiddenError", false],
+  ["PayloadTooLargeError", false],
+  ["TooManyRequestsError", true],
+  ["InternalServerError", true],
+  ["Error", true],
+] as const)("tells if a second send can work after a Vercel send fails with %s: %s", async (name, retryable) => {
+  const cause = Object.assign(new Error("network"), { name })
+  const fail = vi.fn(async () => { throw cause })
+  setQueueRuntimeConfig({ driver: "vercel" }, async () => createVercelQueueClient({ driver: "vercel", topic: "audit", client: { send: fail, sendBatch: fail, handleCallback: vi.fn() } }))
+  setQueueRuntimeRegistry({ audit: async () => defineQueue({ run: () => {} }) })
+  const queue = namedQueueHandle("audit")
+  const expected = { cause, code: "QUEUE_PROVIDER_FAILED", retryable }
+
+  const [error] = await queue.send("job", { idempotencyKey: "turn-1" })
+  expect(error).toMatchObject(expected)
+  expect(error?.toJSON()).toMatchObject({ code: "QUEUE_PROVIDER_FAILED", retryable })
+  expect(JSON.parse(JSON.stringify(error))).toMatchObject({ code: "QUEUE_PROVIDER_FAILED", fix: expect.any(String), retryable })
+  expect(await queue.sendBatch([{ payload: "job" }])).toMatchObject([expected, undefined])
+  expect(await sendToNamedQueue("audit", "job")).toMatchObject([expected, undefined])
+})
+
+it("says that a second send cannot help when the call or the configuration causes the error", async () => {
+  const send = vi.fn(async () => ({ messageId: "" }))
+  setQueueRuntimeConfig({ driver: "vercel" }, async () => createVercelQueueClient({ driver: "vercel", topic: "audit", client: { send, handleCallback: vi.fn() } }))
+  const audit = defineQueue({ schema: v.object({ email: v.string() }), run: () => {} })
+  setQueueRuntimeRegistry({ audit: async () => audit as QueueDefinition })
+  const queue = namedQueueHandle("audit")
+  const job = { email: "ada@example.com" }
+
+  expect(await queue.send({ email: 1 })).toMatchObject([{ code: "QUEUE_PAYLOAD_INVALID", retryable: false }, undefined])
+  expect(await queue.send(job, { contentType: "json" })).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED", retryable: false }, undefined])
+  expect(await queue.send(job, { delay: "soon" as never })).toMatchObject([{ code: "RUNTIME_DURATION_INVALID", retryable: false }, undefined])
+  expect(await queue.send(job, { delay: "8d" })).toMatchObject([{ code: "QUEUE_DELAY_TOO_LONG", retryable: false }, undefined])
+  expect(await queue.send(job, { dedupeFor: "1h" })).toMatchObject([{ code: "QUEUE_DEDUPE_NEEDS_KEY", retryable: false }, undefined])
+  expect(await queue.sendBatch([{ payload: job }], { region: "iad1" } as never)).toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED", retryable: false }, undefined])
+  expect(await queue.sendBatch([{ payload: job }])).toMatchObject([{ cause: { code: "QUEUE_VERCEL_SEND_BATCH_UNAVAILABLE" }, code: "QUEUE_PROVIDER_FAILED", retryable: false }, undefined])
+  expect(send).not.toHaveBeenCalled()
+
+  expect(await queue.send(job)).toMatchObject([{ code: "QUEUE_PROVIDER_INVALID_RESPONSE", retryable: true }, undefined])
+})
+
+it("honors a provider error that says a retry cannot help, and does not retry an event that Netlify refuses", async () => {
+  const cause = Object.assign(new Error("Queue is deleted"), { retryable: false })
+  setQueueRuntimeConfig({ driver: "cloudflare" }, () => createCloudflareQueueClient({ driver: "cloudflare", binding: { send: async () => { throw cause }, sendBatch: vi.fn() } }))
+  setQueueRuntimeRegistry({ audit: async () => defineQueue({ run: () => {} }) })
+  expect(await namedQueueHandle("audit").send("job")).toMatchObject([{ cause, code: "QUEUE_PROVIDER_FAILED", retryable: false }, undefined])
+
+  setQueueRuntimeConfig({ driver: "netlify" }, async () => createNetlifyQueueClient({ driver: "netlify", event: "audit", client: { send: async () => ({ eventId: "", sendStatus: "failed" }) } }))
+  expect(await namedQueueHandle("audit").send("job")).toMatchObject([{ code: "QUEUE_NETLIFY_SEND_REFUSED", retryable: false }, undefined])
 })

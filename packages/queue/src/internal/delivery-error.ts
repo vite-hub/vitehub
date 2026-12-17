@@ -1,4 +1,5 @@
 import { getViteHubErrorShape, isRuntimeDiagnostic } from "@vite-hub/runtime"
+import type { ResultError } from "@vite-hub/runtime"
 import type { Diagnostic, InferDiagnosticCodes } from "nostics"
 
 import type { queueErrorDiagnostics } from "../error-diagnostics.ts"
@@ -29,6 +30,23 @@ function isQueueOperationUnsupported(error: unknown): error is Diagnostic<unknow
 
 export function isNonRetryableQueueError(error: unknown): boolean {
   return isQueueOperationUnsupported(error) || (isQueueError(error) && !retryableQueueCodes.has(error.code)) || (typeof error === "object" && error !== null && "isRetryable" in error && error.isRetryable === false)
+}
+
+const permanentProviderErrors: ReadonlySet<unknown> = new Set(["BadRequestError", "ForbiddenError", "PayloadTooLargeError", "UnauthorizedError"])
+
+function isPermanentProviderCause(cause: unknown): boolean {
+  if (isNonRetryableQueueError(cause)) return true
+  return typeof cause === "object" && cause !== null && (Reflect.get(cause, "retryable") === false || permanentProviderErrors.has(Reflect.get(cause, "name")))
+}
+
+/**
+ * Tells if the same send can work on a second try. The value goes to `error.retryable` of a send error.
+ * It is `false` when the call or the configuration causes the error, and when the provider gives a permanent answer,
+ * such as a `BadRequestError` of `@vercel/queue`. An unknown provider error stays `true`.
+ */
+export function isRetryableSendError(error: ResultError): boolean {
+  if (!isQueueError(error) || !retryableQueueCodes.has(error.code)) return false
+  return error.code !== "QUEUE_PROVIDER_FAILED" || !isPermanentProviderCause(error.cause)
 }
 
 function toReportError(error: unknown, development: boolean): QueueDeliveryErrorReport["error"] {

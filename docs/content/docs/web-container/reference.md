@@ -24,6 +24,7 @@ Boots a WebContainer, mounts the snapshot and the files, and resolves with a con
 | `workdirName` | `string` | | Folder name of the working directory. |
 | `port` | `number` | `3000` | The port of the server to preview. `run()` passes it to every process as `PORT`. |
 | `previewScript` | `string` | | JavaScript that runs first in every HTML page of the preview. |
+| `runtime` | `WebContainerRuntime` | StackBlitz | The runtime that runs the container. Left out, it is StackBlitz's `@webcontainer/api`, which loads when the container boots. A runtime has one method, `boot({ coep, workdirName })`, that resolves with the container operations that `bootWebContainer()` calls. |
 | `onStatus` | `(status) => void` | | Called on every status change, from the first check on. |
 
 ### The container
