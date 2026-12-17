@@ -86,6 +86,7 @@ export function withAgentToolJsonSchema<TSchema extends AgentToolSchema>(schema:
       jsonSchema: frozenJsonSchema,
     }),
   }
+  Object.freeze(cachedWrapper)
   cachedValibotToolSchemas.set(schema, cachedWrapper)
   return cachedWrapper
 }
@@ -113,7 +114,7 @@ export function agentToolJsonSchema(schema: AgentToolSchema | undefined, directi
 
 export function withAgentToolJsonSchemas<TTools extends AgentToolSet>(tools: TTools): TTools {
   let changed = false
-  const next: Record<string, AgentToolSet[string]> = {}
+  const next: Record<string, AgentToolSet[string]> = Object.create(null)
   for (const [name, tool] of Object.entries(tools)) {
     const overrides: Pick<AgentToolSet[string], "inputSchema" | "outputSchema"> = {}
     let toolChanged = false

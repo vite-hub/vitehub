@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest"
 import * as v from "valibot"
 import { z } from "zod"
 
+import { prepareAgentTools } from "../src/tool-runtime.ts"
 import { inspectAgentTools } from "../src/tool-inspection.ts"
 import { agentToolJsonSchema, withAgentToolJsonSchema, withAgentToolJsonSchemas } from "../src/tool-schema.ts"
 
@@ -106,6 +107,7 @@ it("reuses cached Valibot schema wrappers while isolating caller mutations", () 
   const firstWrapper = withAgentToolJsonSchema(schema)
   const secondWrapper = withAgentToolJsonSchema(schema)
   expect(secondWrapper).toBe(firstWrapper)
+  expect(Reflect.set(firstWrapper, "~standard", undefined)).toBe(false)
   expect(Object.isFrozen(firstWrapper["~standard"])).toBe(true)
   expect(Object.isFrozen((firstWrapper["~standard"] as { jsonSchema?: unknown }).jsonSchema)).toBe(true)
 
@@ -147,4 +149,12 @@ it("bypasses the default Valibot schema cache when libraryOptions are provided",
 
   expect(customSchema).toEqual(defaultSchema)
   expect(customSchema).not.toBe(defaultSchema)
+})
+
+it("preserves an own __proto__ tool when preparing schemas", () => {
+  const tools = { ["__proto__"]: { inputSchema: v.string() } }
+  const normalized = withAgentToolJsonSchemas(tools)
+  const prepared = prepareAgentTools(tools, { normalizeSchema: withAgentToolJsonSchema })
+  expect(Object.keys(normalized)).toEqual(["__proto__"])
+  expect(Object.keys(prepared)).toEqual(["__proto__"])
 })

@@ -540,7 +540,7 @@ export function prepareAgentTools<TTools extends AgentToolSet>(tools: TTools, op
   if (!tools || typeof tools !== "object") return tools
 
   let changed = false
-  const next: Record<string, AgentToolSet[string]> = {}
+  const next: Record<string, AgentToolSet[string]> = Object.create(null)
   for (const [name, tool] of Object.entries(tools)) {
     if (!tool || typeof tool !== "object") {
       next[name] = tool

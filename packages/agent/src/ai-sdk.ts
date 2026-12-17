@@ -829,7 +829,7 @@ function prepareAiSdkTools(
 ): AgentToolSet {
   let defaultToolInputSchema: unknown
   let changed = false
-  const next: Record<string, AgentToolSet[string]> = {}
+  const next: Record<string, AgentToolSet[string]> = Object.create(null)
   for (const [name, tool] of Object.entries(tools)) {
     if (!tool || typeof tool !== "object") {
       next[name] = tool
