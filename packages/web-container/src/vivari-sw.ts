@@ -23,7 +23,7 @@ export const vivariCacheName = "vitehub-vivari"
  */
 export function vivariServiceWorkerSource(options: { assets: string, base: string, networkPaths: readonly string[], vivari: string }): string {
   return `const CACHE = ${JSON.stringify(vivariCacheName)}
-const NETWORK_PATHS = ${JSON.stringify([options.base, ...options.networkPaths])}
+const NETWORK_PATHS = ${JSON.stringify([options.assets, `${options.base}vivari.js`, ...options.networkPaths])}
 const PREVIEW_SCRIPT = ${JSON.stringify(`${options.assets}preview.js`)}
 const STATE = new URL(${JSON.stringify(`${options.assets}state.json`)}, location.origin).href
 const PREVIEW_PATH = /^\\/preview\\/(\\d+)(?=\\/|$)/
