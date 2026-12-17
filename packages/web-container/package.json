@@ -44,6 +44,11 @@
       "import": "./dist/env.js",
       "default": "./dist/env.js"
     },
+    "./gateway": {
+      "types": "./dist/gateway.d.ts",
+      "import": "./dist/gateway.js",
+      "default": "./dist/gateway.js"
+    },
     "./snapshot": {
       "types": "./dist/snapshot.d.ts",
       "import": "./dist/snapshot.js",
@@ -81,6 +86,7 @@
   "dependencies": {
     "@msgpack/msgpack": "catalog:browser",
     "@webcontainer/api": "catalog:browser",
+    "crossws": "catalog:unjs",
     "modern-tar": "catalog:browser",
     "nostics": "catalog:runtime",
     "valibot": "catalog:runtime"
@@ -93,6 +99,7 @@
     "happy-dom": "21.0.4",
     "playwright-core": "catalog:browser",
     "publint": "catalog:tooling",
+    "srvx": "catalog:unjs",
     "typescript": "catalog:tooling",
     "vite": "catalog:vite",
     "vite-plus": "catalog:tooling",

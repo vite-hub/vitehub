@@ -24,6 +24,10 @@ export const webContainerErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
         : reason === "replaces-directory" ? `WebContainer path ${path} replaces the directory ${part}.` : `Invalid WebContainer file path: ${path}`,
       fix: "Give each key of `files` a relative path to a file, such as `server/index.js`, without `..`, a leading `/`, or a path that is also a file or folder of another key. Pack an archive without absolute paths, `..`, or links to other places.",
     },
+    WEB_CONTAINER_GATEWAY_OPTIONS_INVALID: {
+      why: ({ problem }: { problem: string }) => `The web container gateway options are not valid: ${problem}`,
+      fix: "Pass `createWebContainerGateway()` connections with lowercase names and an `http:` or `https:` url without credentials, a query, or a fragment; put secrets in `headers`, and give each limit a whole number above 0.",
+    },
     WEB_CONTAINER_ROUTES_MISSING: {
       why: "`webContainer` needs at least one route, such as \"/playground/**\".",
       fix: "List the pages that boot a WebContainer in `webContainer.routes` of `vitehub()`, such as `webContainer: { routes: [\"/playground/**\"] }`.",

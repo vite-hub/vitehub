@@ -640,6 +640,9 @@ catalogs:
       specifier: ^0.1.3
       version: 0.1.3
   unjs:
+    crossws:
+      specifier: ^0.4.17
+      version: 0.4.17
     defu:
       specifier: ^6.1.7
       version: 6.1.7
@@ -5106,6 +5109,9 @@ importers:
       '@webcontainer/api':
         specifier: catalog:browser
         version: 1.6.4
+      crossws:
+        specifier: catalog:unjs
+        version: 0.4.17(srvx@1.0.8)
       modern-tar:
         specifier: catalog:browser
         version: 0.8.6
@@ -5137,6 +5143,9 @@ importers:
       publint:
         specifier: catalog:tooling
         version: 0.3.25
+      srvx:
+        specifier: catalog:unjs
+        version: 1.0.8
       typescript:
         specifier: catalog:tooling
         version: 6.0.3

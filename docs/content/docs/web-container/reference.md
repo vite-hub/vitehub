@@ -148,6 +148,19 @@ Runs in Node.
 | `prepareVivariAssets({ base?, networkPaths? })` | Reads `@vivari/core`, patches it, and resolves with `{ version, files }`. Each file has a `path` below `base`, its `contents`, and the `headers` to serve it with. A preview page's request for a path that starts with one of `networkPaths` goes to your server instead of the container. Throws `WEB_CONTAINER_VIVARI_PATCH_FAILED` when a patch does not match the installed Vivari. |
 | `vivariVitePlugin({ base?, networkPaths? })` | Serves the files in `vite dev` and `vite preview`, and writes them into the client build. |
 
+## `vite-hub/web-container/gateway`
+
+`createWebContainerGateway(options)` returns `{ fetch(request) }`, the server route that gives the container named connections. See [Give an app a backend](/docs/web-container/backend).
+
+| Option | Description |
+| --- | --- |
+| `connections` | Connections keyed by a lowercase name. Each one is `{ type: "http", url, headers?, forwardAuthorization? }`. A header value is a string or a function that returns one. `forwardAuthorization: true` sends the caller's `Authorization` header to the upstream. |
+| `authorize(request)` | Returns the request's grant, `{ id, origin, connections, expiresAt }`, or `undefined` to refuse it. |
+| `base` | The path where the gateway answers. Default `/`. |
+| `limits` | `{ sockets, messageBytes }`. Defaults `16` and 1 MiB. |
+
+Options that are not valid throw `WEB_CONTAINER_GATEWAY_OPTIONS_INVALID` when the gateway is created.
+
 ## `@vite-hub/web-container/vue`
 
 Runs in the browser in a Vue app.
