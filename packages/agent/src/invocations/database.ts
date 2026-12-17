@@ -13,6 +13,7 @@ import { agentInvocationPostgresClient } from "./postgres-clients.ts"
 import { createPostgresAgentInvocationStore } from "./postgres-store.ts"
 
 import type { AgentInvocationD1Database, AgentInvocationD1Statement, D1AgentInvocationStoreOptions } from "./d1.ts"
+import { markInstanceLocalAgentInvocationStore } from "../invocations.ts"
 import type { AgentInvocationStore } from "../invocations.ts"
 import type { ChatStreamSql } from "../internal/chat-stream-sql.ts"
 
@@ -198,7 +199,7 @@ export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocat
     },
   })
   const store = (): Required<Omit<AgentInvocationStore, "open">> => postgresClient(runtime(), name) ? postgresStore() : sqlite
-  return {
+  return markInstanceLocalAgentInvocationStore({
     claim: async (...args) => await store().claim(...args),
     create: async input => await store().create(input),
     delete: async id => await store().delete(id),
@@ -214,5 +215,8 @@ export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocat
     putStep: async (...args) => await store().putStep(...args),
     release: async (...args) => await store().release(...args),
     update: async (...args) => await store().update(...args),
-  }
+  }, () => {
+    const client = runtime().$client
+    return isRuntimeRecord(client) && client.protocol === "file"
+  })
 }

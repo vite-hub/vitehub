@@ -548,3 +548,19 @@ it("scopes the same stable run ID to each Agent on the shared queue", async () =
   }
   expect(new Set(sent.map(send => send.options.idempotencyKey)).size).toBe(2)
 })
+
+it("recognizes local libSQL URLs and injected file clients", async () => {
+  const { createClient } = await import("@libsql/client")
+  const { createLibsqlAgentInvocationStore } = await import("../src/invocations/sqlite.ts")
+  const { agentInvocationsAreInstanceLocal } = await import("../src/invocations.ts")
+  const client = createClient({ url: ":memory:" })
+  try {
+    for (const options of [{ url: ":memory:" }, { client }]) {
+      const journal = defineAgentInvocations({ store: createLibsqlAgentInvocationStore(options) })
+      expect(agentInvocationsAreInstanceLocal(journal)).toBe(true)
+    }
+  }
+  finally {
+    client.close()
+  }
+})

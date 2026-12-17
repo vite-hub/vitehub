@@ -1864,8 +1864,8 @@ export function applyAgentInvocationStoreUpdate(
  * Marks a store whose records only one server instance can read, such as process memory or a local file. A turn that
  * another instance must continue or inspect cannot use such a store. A store without the mark counts as shared.
  */
-export function markInstanceLocalAgentInvocationStore<T extends AgentInvocationStore>(store: T): T {
-  return Object.defineProperty(store, instanceLocalSymbol, { value: true })
+export function markInstanceLocalAgentInvocationStore<T extends AgentInvocationStore>(store: T, local = () => true): T {
+  return Object.defineProperty(store, instanceLocalSymbol, { get: local })
 }
 
 /** True when the store of the journal has the mark of {@link markInstanceLocalAgentInvocationStore}. */
@@ -2215,7 +2215,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
   const store = options.store
   const invocations: BoundAgentInvocations = {
     [agentInvocationsBrand]: true,
-    [instanceLocalSymbol]: Reflect.get(options.store, instanceLocalSymbol) === true,
+    get [instanceLocalSymbol]() { return Reflect.get(options.store, instanceLocalSymbol) === true },
     get supportsDelete() { return typeof store.delete === "function" },
     async [recoverInterruptedAgentInvocationsSymbol](recoveryOptions) {
       if (openStore) await openStore()

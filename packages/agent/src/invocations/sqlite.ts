@@ -356,11 +356,12 @@ export async function createOwnedLibsqlClientAsync(config: Config): Promise<Clie
 
 export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationStoreOptions = {}): Required<AgentInvocationStore> {
   const store = createSqliteJournalStore(options)
-  return options.url !== undefined && /^file:/i.test(options.url) ? markInstanceLocalAgentInvocationStore(store) : store
+  const local = options.client ? options.client.protocol === "file" : isLocalLibsqlUrl(options.url!)
+  return local ? markInstanceLocalAgentInvocationStore(store) : store
 }
 
 export function createFileBackedWasmJournalStore(options: LibsqlAgentInvocationStoreOptions & { client: Client }, backingFile: string): Required<AgentInvocationStore> {
-  return createSqliteJournalStore(options, backingFile)
+  return markInstanceLocalAgentInvocationStore(createSqliteJournalStore(options, backingFile))
 }
 
 function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, backingFile?: string): Required<AgentInvocationStore> {
