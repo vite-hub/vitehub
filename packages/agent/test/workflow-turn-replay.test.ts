@@ -364,6 +364,7 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
   })
 
   it.each(["x".repeat(1_100_000), "界".repeat(710_000)])("keeps the interrupted failure when a step was too large to record", async (text) => {
+    using warning = vi.spyOn(console, "warn").mockImplementation(() => {})
     const large = vi.fn(async () => ({ text }))
     const charge = hangsOnce()
     const turn = await interruptTurn({
@@ -375,6 +376,8 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
 
     await expect(turn.retry()).rejects.toMatchObject(interrupted)
     expect(large).toHaveBeenCalledOnce()
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining("1048576 bytes"))
+    expect(JSON.stringify(warning.mock.calls)).not.toContain(text.slice(0, 100))
   })
 
   it("keeps the interrupted failure when the journal has no step log", async () => {

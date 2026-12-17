@@ -64,7 +64,7 @@ function decodeStep(text: string): unknown {
   })
 }
 
-export function createAgentStepLog(put: (key: string, value: string) => Promise<boolean>): AgentStepLog {
+export function createAgentStepLog(invocationId: string, put: (key: string, value: string) => Promise<boolean>): AgentStepLog {
   const recorded = new Map<string, string>()
   let active = false
   let modelCalls = 0
@@ -72,6 +72,7 @@ export function createAgentStepLog(put: (key: string, value: string) => Promise<
   const record = async (key: string, value: unknown): Promise<boolean> => {
     const text = encodeStep(value)
     if (new TextEncoder().encode(text).byteLength <= maxStepLength) return await put(key, text)
+    console.warn(`[vitehub] Invocation ${invocationId} exceeded the ${maxStepLength} bytes per step limit. The turn continues, but it cannot resume from its step log.`)
     if (!await put("incomplete", formatVersion)) return false
     active = false
     return true
