@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { runAgentInline } from "../src/internal/agent-run.ts"
-import { defineAgent, defineCapability } from "../src/index.ts"
+import { defineAgent, defineCapability, runAgent } from "../src/index.ts"
 import { createLibsqlAgentInvocationStore } from "../src/invocations/sqlite.ts"
 import { runAgentWorkflowDefinition } from "../src/runtime/workflow.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
@@ -391,4 +391,45 @@ it("runs the turn without a step log when the store does not confirm its first s
   expect(warn).toHaveBeenCalledWith(expect.stringContaining("runs without a step log"))
   await expect(invocations.getByRunId(attempt.id, "replayed-turn")).resolves.toMatchObject({ status: "completed" })
   warn.mockRestore()
+})
+
+const replayRefused = { code: "AGENT_R0696", message: "[vitehub] replay of Agent tool \"lookup\" must be \"safe\" or \"never\"." }
+
+it.each(["Safe", "always", true])("refuses the replay value %j on a Capability tool", async (replay) => {
+  const lookup = vi.fn(async () => ({ found: "order-42" }))
+  const { agent, attempt, model } = workflowTurn({
+    steps: [{ id: "call-1", tool: "lookup" }, "Done."],
+    store: createMemoryAgentInvocationStore(),
+    tools: { lookup: { execute: lookup, replay: replay as AgentToolDefinition["replay"] } },
+  })
+
+  await expect(runAgentWorkflowDefinition(agent, attempt, runAgentInline)).rejects.toMatchObject(replayRefused)
+  expect(model.prompts).toEqual([])
+  expect(lookup).not.toHaveBeenCalled()
+})
+
+it("refuses an unknown replay value on a runAgent() tool when the journal has no step log", async () => {
+  const model = scriptedModel([{ id: "call-1", tool: "lookup" }, "Done."])
+  const lookup = vi.fn(async () => ({ found: "order-42" }))
+  const agent = defineAgent({ driver: { model: model as never }, name: "replayed-turn", runtime: false })
+
+  await expect(runAgent(agent, { prompt: "hello" }, {
+    tools: { lookup: { execute: lookup, inputSchema: { properties: {}, type: "object" }, name: "lookup", replay: "always" as AgentToolDefinition["replay"] } },
+  })).resolves.toEqual([expect.objectContaining({ cause: expect.objectContaining(replayRefused) }), undefined])
+  expect(model.prompts).toEqual([])
+  expect(lookup).not.toHaveBeenCalled()
+})
+
+it.each(["safe", "never", undefined] as const)("accepts the replay value %j on a tool", async (replay) => {
+  const lookup = vi.fn(async () => ({ found: "order-42" }))
+  const { agent, attempt, invocations } = workflowTurn({
+    steps: [{ id: "call-1", tool: "lookup" }, "Done."],
+    store: createMemoryAgentInvocationStore(),
+    tools: { lookup: { execute: lookup, replay } },
+  })
+
+  await runAgentWorkflowDefinition(agent, attempt, runAgentInline)
+
+  expect(lookup).toHaveBeenCalledOnce()
+  await expect(invocations.getByRunId(attempt.id, "replayed-turn")).resolves.toMatchObject({ status: "completed" })
 })

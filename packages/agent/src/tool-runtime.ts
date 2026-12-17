@@ -314,9 +314,15 @@ export function withAgentToolExecutionBudget<TTools extends AgentToolSet>(tools:
  * A call with a recorded end returns that end and runs nothing. A call that an interrupted attempt started
  * runs again only when the tool sets `replay: "safe"`. The start is recorded after the tool policy allowed
  * the call, so a call that the policy stopped is not reported as interrupted. A call that fails after the
- * turn was aborted gets no recorded end, because the abort interrupted it.
+ * turn was aborted gets no recorded end, because the abort interrupted it. A tool with a `replay` that is
+ * not `"safe"` or `"never"` stops the turn before the model runs, with or without a step log.
  */
 export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, log?: AgentStepLog): TTools {
+  for (const [name, tool] of Object.entries(tools)) {
+    if (tool?.replay !== undefined && tool.replay !== "safe" && tool.replay !== "never") {
+      throw agentDiagnostics.AGENT_R0696({ message: `[vitehub] replay of Agent tool "${name}" must be "safe" or "never".` })
+    }
+  }
   if (!log) return tools
 
   // SAFETY: Every tool key and field is preserved; execute returns the output of the tool or its recorded output.
