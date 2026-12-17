@@ -254,9 +254,10 @@ describe("HTTP", () => {
   })
 
   it("keeps the headers of the connection when the caller sends the same names", async () => {
-    await raw("/gw/api/x", { "cookie": grant("good"), origin, "x-api-key": "forged", "X-Rotating": "forged" })
+    await raw("/gw/api/x", { "cookie": grant("good"), origin, "x-api-key": "forged", "X-Rotating": "forged", "x_api_key": "forged" })
     await raw("/gw/api/x", { cookie: grant("good"), origin })
     expect(seen[0]!.headers["x-api-key"]).toBe(secret)
+    expect(seen[0]!.headers.x_api_key).toBeUndefined()
     expect(seen[0]!.headers["x-rotating"]).toMatch(/^token-\d+$/)
     expect(seen[1]!.headers["x-rotating"]).not.toBe(seen[0]!.headers["x-rotating"])
   })

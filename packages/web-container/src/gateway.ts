@@ -209,20 +209,21 @@ export function createWebContainerGateway(options: WebContainerGatewayOptions): 
   }
 
   async function forward(request: Request, name: string, target: URL, entry: Entry, grant: WebContainerGatewayGrant, cors: Record<string, string>): Promise<Response> {
-    const headers = new Headers()
-    const listed = new Set((request.headers.get("connection") ?? "").split(",").map(value => value.trim().toLowerCase()))
-    for (const [header, value] of request.headers) {
-      const dashed = header.replaceAll("_", "-")
-      const dropped = dashed === "authorization" ? header !== dashed || !entry.connection.forwardAuthorization : droppedRequestHeaders.has(dashed)
-      if (dropped || listed.has(header) || droppedRequestPrefixes.some(prefix => dashed.startsWith(prefix))) continue
-      headers.set(header, value)
-    }
+    let headers: Headers
     try {
-      for (const [header, value] of await connectionHeaders(entry.connection)) headers.set(header, value)
+      headers = await connectionHeaders(entry.connection)
     }
     catch (error) {
       logged(name, "headers", error, request)
       return text(502, "The connection is not available.", cors)
+    }
+    const own = new Set([...headers.keys()].map(header => header.replaceAll("_", "-")))
+    const listed = new Set((request.headers.get("connection") ?? "").split(",").map(value => value.trim().toLowerCase()))
+    for (const [header, value] of request.headers) {
+      const dashed = header.replaceAll("_", "-")
+      const dropped = dashed === "authorization" ? header !== dashed || !entry.connection.forwardAuthorization : droppedRequestHeaders.has(dashed)
+      if (dropped || own.has(dashed) || listed.has(header) || droppedRequestPrefixes.some(prefix => dashed.startsWith(prefix))) continue
+      headers.set(header, value)
     }
     const left = Math.max(0, grant.expiresAt - Date.now())
     const signal = left < maxTimer ? AbortSignal.any([request.signal, AbortSignal.timeout(left)]) : request.signal
