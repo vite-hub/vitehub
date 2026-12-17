@@ -42,3 +42,23 @@ it("migrates saved sessions on first access, including deletion before the first
     await rm(root, { force: true, recursive: true })
   }
 })
+
+it("returns the session of an interrupted turn only to the retry of that turn", async () => {
+  const root = await mkdtemp(join(tmpdir(), "provider-sessions-"))
+  try {
+    const store = await openProviderSessionStore(join(root, "store.sqlite"), "thread", "claude-code")
+    await store.begin({ cursor: "running" }, "42")
+    expect(await store.consume()).toBeUndefined()
+    expect(await store.consume("42#vitehub-retry")).toBeUndefined()
+    await store.begin({ cursor: "running" }, "42")
+    expect(await store.consume("43#vitehub-retry")).toBeUndefined()
+    await store.begin({ cursor: "running", instructions: "digest" }, "42")
+    expect(await store.consume("42#vitehub-retry")).toEqual({ cursor: "running", instructions: "digest" })
+    await store.begin({ cursor: "running" }, "42")
+    await store.commit({ cursor: "ready" })
+    expect(await store.consume()).toEqual({ cursor: "ready" })
+  }
+  finally {
+    await rm(root, { force: true, recursive: true })
+  }
+})

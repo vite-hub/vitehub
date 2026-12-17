@@ -15,7 +15,7 @@ Install `@vite-hub/web-container` even if your app already uses `vite-hub`:
 pnpm add @vite-hub/web-container
 ```
 
-You can import the main entry and the `/snapshot`, `/env`, and `/connect` subpaths from either `@vite-hub/web-container` or `vite-hub/web-container`. The Vite plugin and Vue composable are only available from `@vite-hub/web-container/vite` and `@vite-hub/web-container/vue`.
+You can import the main entry and the `/snapshot`, `/env`, and `/connect` subpaths from either `@vite-hub/web-container` or `vite-hub/web-container`. The Vite plugin, the Vue composable, and the Vivari runtime are only available from `@vite-hub/web-container/vite`, `@vite-hub/web-container/vue`, `@vite-hub/web-container/vivari`, and `@vite-hub/web-container/vivari-assets`.
 
 | Entry | Runs in | Use it to |
 | --- | --- | --- |
@@ -25,6 +25,8 @@ You can import the main entry and the `/snapshot`, `/env`, and `/connect` subpat
 | `@vite-hub/web-container/env` | Any | Detect code that runs inside a WebContainer |
 | `@vite-hub/web-container/connect` | Any | Describe which accounts a reader can connect, and map them to `env` |
 | `@vite-hub/web-container/vue` | Browser, Vue | Run an app with `useWebContainer()` and keep its state in refs |
+| `@vite-hub/web-container/vivari` | Browser | Run the container with Vivari in place of StackBlitz: `bootWebContainer({ runtime: vivari() })` |
+| `@vite-hub/web-container/vivari-assets` | Node, Vite config | Serve the patched Vivari files that `vivari()` loads |
 
 ## Make the page cross-origin isolated
 

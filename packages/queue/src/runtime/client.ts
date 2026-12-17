@@ -25,7 +25,7 @@ import { getOrCreateQueueClient, getQueueRuntimeClientFactory, getQueueRuntimeId
 import { toResultError, withRetryable } from "@vite-hub/runtime"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
-import type { Result } from "@vite-hub/runtime"
+import type { Result, ResultError } from "@vite-hub/runtime"
 import type { QueueCapabilities } from "../internal/capabilities.ts"
 import type { QueueOutboxSender } from "./outbox.ts"
 import type { CloudflareQueueClient, CloudflareQueueDriverOptions, LocalQueueDriverOptions, NamedQueueHandle, NetlifyQueueDriverOptions, PostgresQueueDriverOptions, QueueClient, QueueDeferOptions, QueueDriver, QueueEnqueueOptions, QueueErrorCode, QueueHandle, QueueName, QueueOutbox, QueueSendBatchItem, QueueSendBatchOptions, QueueSendBatchResult, QueueSendResult, QueueStagedJob, VercelQueueDriverOptions } from "../types.ts"
@@ -219,6 +219,7 @@ function logEnqueuedJobs(ids: readonly (string | undefined)[]): void {
 interface VercelBatchEntry {
   error?: string
   messageId?: string | null
+  retryable?: boolean
   status?: string
 }
 
@@ -229,8 +230,8 @@ function vercelBatchEntries(cause: unknown): VercelBatchEntry[] | undefined {
 
 type BatchError = QueueSendBatchResult["errors"][number]
 
-function batchError(index: number, error: { code: QueueErrorCode, why: string }): BatchError {
-  return { code: error.code, index, message: error.why }
+function batchError(index: number, error: ResultError<QueueErrorCode>): BatchError {
+  return { code: error.code, index, message: error.why, retryable: isRetryableSendError(error) }
 }
 
 async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], options?: QueueSendBatchOptions): Promise<Result<QueueSendBatchResult, QueueErrorCode>> {
@@ -270,7 +271,7 @@ async function sendBatchToNamedQueue(name: string, items: QueueSendBatchItem[], 
       const status = job.item.idempotencyKey ? "accepted" : "queued"
       if (entry.status === "sent" && typeof entry.messageId === "string") sent.push({ index, messageId: entry.messageId, status })
       else if (entry.status === "deferred") sent.push({ index, status })
-      else errors.push({ code: "QUEUE_PROVIDER_FAILED", index, message: typeof entry.error === "string" ? entry.error : sendError.why })
+      else errors.push({ code: "QUEUE_PROVIDER_FAILED", index, message: typeof entry.error === "string" ? entry.error : sendError.why, retryable: entry.retryable !== false })
     }
   }
   logEnqueuedJobs(sent.filter(job => job.status !== "duplicate").map(job => job.messageId))
