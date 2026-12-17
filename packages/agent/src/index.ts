@@ -58,7 +58,7 @@ import { agentInspectedInvocationContextKey, agentInvocationCallbackContextValue
 import { agentInvocationCallerAbortSignal, copyAgentInvocationCallerAbortSignal, markAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { bindAgentRunEvents, type AgentRunEventPublisher } from "./run-events.ts"
 import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, resolveAgentInvocationsSetting, resolveFallbackAgentInvocations, type AgentInvocationsSetting } from "./invocations/app.ts"
-import { bindAgentInvocations, exclusiveAgentInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
+import { bindAgentInvocations, exclusiveAgentInvocation, sharedChatInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
 import { type Message } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
@@ -3683,7 +3683,8 @@ async function executeAgentInvocation<
   await loadAgentHost()
   context = withForgeAccess(agent.channels, context)
   const definition = hasAgentDefinition(agent) ? asAgentObjectKey(agent) : undefined
-  const exclusive = isExclusiveAgentRuntimeContext(context)
+  const sharedChat = Reflect.get(context, sharedChatInvocation) === true
+  const exclusive = sharedChat || isExclusiveAgentRuntimeContext(context)
   // SAFETY: Only the trusted Workflow worker installs this private claim token.
   const inheritedClaim = (context as AgentRuntimeContext & { [inheritedAgentInvocationClaim]?: string })[inheritedAgentInvocationClaim]
   // SAFETY: The webhook queue installs this private attempt metadata on its runtime context.
@@ -3710,7 +3711,7 @@ async function executeAgentInvocation<
         agentName: agentInvocationName(typedDefinition, context),
         cancellationDriver: invocationCancellationDriver(typedDefinition),
         executionMode: workflowAttempt ? "workflow" : "inline",
-        ...(workflowAttempt ? { driverAtMostOnce: true } : {}),
+        ...(workflowAttempt || sharedChat ? { driverAtMostOnce: true } : {}),
         ...(exclusive || inheritedClaim ? { enforcement: "strict" } : {}),
         ...(inheritedClaim ? { replaceClaimToken: inheritedClaim } : {}),
         ...(queuedAttempt ? { reopenFailed: queuedAttempt.reopenFailed, retryPending: queuedAttempt.retryPending } : {}),
@@ -3718,6 +3719,7 @@ async function executeAgentInvocation<
         ...(chatTurn ? { inlineChatTurn: chatTurn } : {}),
       })
       : undefined
+    if (sharedChat && invocationJournal?.reusedTerminal) throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
     if (workflowAttempt && invocationJournal?.reusedTerminal) {
       const record = await typedDefinition?.invocations?.getSummary(invocationJournal.id)
       if (record?.status === "completed") {

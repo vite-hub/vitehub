@@ -439,6 +439,7 @@ interface BoundAgentInvocations extends AgentInvocations {
 
 type AgentInvocationClaimState = "free" | "held" | "missing"
 
+export const sharedChatInvocation: unique symbol = Symbol("vitehub.sharedChatInvocation")
 export const exclusiveAgentInvocation: unique symbol = Symbol("vitehub.exclusiveAgentInvocation")
 /** Marks a queued attempt and whether earlier/later attempts can reuse this Invocation. */
 export const queuedAgentInvocation: unique symbol = Symbol("vitehub.queuedAgentInvocation")

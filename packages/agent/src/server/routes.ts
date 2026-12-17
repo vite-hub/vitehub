@@ -3213,7 +3213,7 @@ async function recoverInterruptedWebhookAgentInvocations(
     ...recoveryOptions,
     before,
     recover: invocation => {
-      if (invocation.executionMode === "workflow" || invocation.workflow || resumed.has(invocation.id)) return false
+      if (invocation.annotations?.["vitehub.sharedChat"] === true || invocation.executionMode === "workflow" || invocation.workflow || resumed.has(invocation.id)) return false
       if (!recoverSharedJournal && invocation.agentName === agentName) return !workflowRoute || invocation.executionMode === "inline"
       return Boolean(discovered && invocation.executionMode === "inline" && (!invocation.agentName || !discovered.has(invocation.agentName)))
     },
