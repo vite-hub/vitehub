@@ -17,7 +17,7 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     CLI_CONSOLE_OUTDATED: {
       fix: "Update the Console, or pin `@vite-hub/cli` to the version that your Console runs.",
-      why: ({ console, name }: { console?: unknown, name?: unknown }) => `${String(console)} has no operation ${String(name)}: this Console is older than the CLI.`,
+      why: ({ console, name }: { console?: unknown, name?: unknown }) => `${String(console)} does not serve ${String(name)} as this CLI calls it: this Console is older than the CLI.`,
     },
     CLI_CONSOLE_REQUEST_FAILED: {
       fix: ({ fix }: { fix?: unknown }) => typeof fix === "string" ? fix : "Check that you are an owner or admin of the team, and that the key opens the app. Run `vitehub whoami` to see both.",

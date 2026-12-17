@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Plugin } from "vite"
 
 import { requestConsole } from "../src/console/runtime/client/request.ts"
-import { operationRpcBody, operationRpcFetch, operationRpcRequest, operationRpcResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcFetch, operationRpcRequest, operationRpcResult } from "./support/operation-rpc.ts"
 
 const { callConsoleFixture, consoleMockRPC } = await vi.importActual<{
   callConsoleFixture: (origin: string, payload: unknown, cookie?: string) => Promise<unknown>
@@ -19,8 +19,8 @@ afterEach(() => {
 
 it("loads Console data through the playground's stateless RPC endpoint", async () => {
   const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-    if (String(input) === "/_vitehub/rpc") {
-      return Response.json(await callConsoleFixture("http://localhost:5173", operationRpcRequest(init?.body) as { input?: Record<string, unknown>, operation: string }))
+    if (String(input).startsWith("/_vitehub/rpc/")) {
+      return Response.json(await callConsoleFixture("http://localhost:5173", operationRpcRequest(input, init?.body) as { input?: Record<string, unknown>, operation: string }))
     }
     return Response.json({ sections: ["agents"] })
   })
@@ -39,8 +39,8 @@ it("loads Console data through the playground's stateless RPC endpoint", async (
 it("loads bundled Skill files through the playground's operation bridge", async () => {
   const file = { path: ".agents/skills/review/SKILL.md", content: "# Review", size: 8 }
   const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-    if (String(input) === "/_vitehub/rpc") {
-      return Response.json(await callConsoleFixture("http://localhost:5173", operationRpcRequest(init?.body) as { input?: Record<string, unknown>, operation: string }))
+    if (String(input).startsWith("/_vitehub/rpc/")) {
+      return Response.json(await callConsoleFixture("http://localhost:5173", operationRpcRequest(input, init?.body) as { input?: Record<string, unknown>, operation: string }))
     }
     return Response.json(file)
   })
@@ -269,9 +269,9 @@ async function playgroundRpcRequest(headers: IncomingMessage["headers"], payload
   let handler: Middleware | undefined
   const configure = consoleMockRPC().configureServer as (server: { resolvedUrls: { local: string[] }, middlewares: { use: (middleware: Middleware) => void } }) => void
   configure({ resolvedUrls: { local: ["http://localhost:5173/_vitehub/"] }, middlewares: { use: middleware => { handler = middleware } } })
-  const request = Readable.from([operationRpcBody(payload.operation, payload.input)]) as IncomingMessage
+  const request = Readable.from([JSON.stringify(payload.input ?? {})]) as IncomingMessage
   request.method = "POST"
-  request.url = payload.operation.startsWith("mcp-client.") ? "/api/mcp-client" : "/_vitehub/rpc"
+  request.url = `${payload.operation.startsWith("mcp-client.") ? "/api/mcp-client" : "/_vitehub/rpc"}/${payload.operation}`
   request.headers = headers
   const middleware = handler
   if (!middleware) throw new Error("Expected playground RPC middleware")

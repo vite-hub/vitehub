@@ -14,11 +14,12 @@ function format(report: DurabilityReport): string {
   return `${lines.join("\n")}\n`
 }
 
-const list = defineOperation<Record<string, never>, DurabilityReport>({
+const list = defineOperation({
   cli: { format },
   description: "Show where each primitive of this Node server keeps its state: shared, on this host, or in this process.",
   input: v.strictObject({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "durability.list",
   run: () => {
     const report = getDurabilityReport()

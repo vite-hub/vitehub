@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { parseConsoleRateLimitPeek, peekConsoleRateLimit, resetConsoleRateLimit } from "../src/console/runtime/client/rate-limit.ts"
-import { operationRpcFetch, operationRpcRequest } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcFetch, operationRpcRequest } from "./support/operation-rpc.ts"
 
 const calls: Array<{ input: unknown, operation: string }> = []
 let answer: unknown
 
 beforeEach(() => {
   vi.stubGlobal("fetch", operationRpcFetch(vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-    calls.push(operationRpcRequest(init?.body))
+    calls.push(operationRpcRequest(_url, init?.body))
     return Response.json({ ok: true, value: answer })
   })))
 })

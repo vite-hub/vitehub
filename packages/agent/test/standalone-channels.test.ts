@@ -349,7 +349,7 @@ describe('discoverStandaloneChannels', () => {
     Reflect.deleteProperty(globalThis, Symbol.for('vitehub.agent.channels-console'))
     try {
       const { agentChannelOperations } = await vite.ssrLoadModule(fileURLToPath(new URL('../src/operations.ts', import.meta.url)))
-      await expect(agentChannelOperations[0].run({}, { surface: 'cli' })).resolves.toEqual({
+      await expect(agentChannelOperations[0].run({}, { app: {}, caller: 'cli' })).resolves.toEqual({
         channels: [{ channel: 'audit', conversations: false, deliveries: false, provider: 'log', simulated: false }],
       })
     }

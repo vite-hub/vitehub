@@ -17,7 +17,7 @@ import type { AgentRunContext } from "@vite-hub/agent"
 import { installViteHubConsoleOperations } from "./support/console-operations.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { signedConsoleAccess } from "./support/console-signature.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const messages = [{ id: "m1", subject: "Invoice" }, { id: "m2", subject: "Receipt" }]
 
@@ -60,8 +60,8 @@ function labeller() {
 }
 
 async function replay(input: unknown, headers: Record<string, string> = {}, sign: (request: Request) => Promise<Request> = async request => request): Promise<{ body: Record<string, unknown>, status: number }> {
-  const response = await handleConsoleRpcRequest(await sign(new Request("https://app.test/_vitehub/rpc", {
-    body: operationRpcBody("channels.replay", input),
+  const response = await handleConsoleRpcRequest(await sign(new Request("https://app.test/_vitehub/rpc/channels.replay", {
+    body: JSON.stringify(input),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1", ...headers },
     method: "POST",
   })))

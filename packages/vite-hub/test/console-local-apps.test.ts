@@ -101,7 +101,7 @@ it.each([undefined, true] as const)("includes the local Vue page and server oper
   await writeFile(join(app, "server/operations/shop/list.ts"), `
     import * as v from 'valibot'
     import { defineOperation } from 'vite-hub/operations'
-    export default defineOperation({ description: 'List orders.', kind: 'read', input: v.strictObject({}), run: () => [] })
+    export default defineOperation({ description: 'List orders.', kind: 'read', mcp: { catalog: true }, input: v.strictObject({}), run: () => [] })
   `)
   await viteHubNuxt({ console: options, env: false, host: "node" }, nuxt)
   await nitroConfig()

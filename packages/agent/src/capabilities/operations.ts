@@ -5,7 +5,7 @@ import { defineCapability } from "../capability-runtime.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { defineInternalTool, primitiveHandle } from "./internal.ts"
 
-import type { AnyOperation, OperationKind, OperationRegistry, OperationResult, OperationUser } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationKind, OperationRegistry, OperationUser } from "@vite-hub/internal/operations"
 import type { AgentInvoker, AgentCapabilityContext, AgentCapabilityDefinition, AgentToolPolicyDecision, AgentToolSet, MaybePromise } from "../types.ts"
 
 /** Which operations need approval before an Agent runs them. */
@@ -77,21 +77,19 @@ async function authUser(context: AgentCapabilityContext): Promise<OperationUser 
 
 async function operationTools(context: AgentCapabilityContext, options: { approve: OperationsApproval, conversations?: "all" | "participant", include: readonly string[], overrideLeases: boolean, registry?: OperationRegistry, user?: OperationsCapabilityOptions["user"] }): Promise<AgentToolSet> {
   const {
+    failureStatus,
     installedOperationRegistry,
     installedOperationSectionResolver,
     operationCall,
     operationInputJsonSchema,
     operationListed,
-    parseOperationInput,
-    runParsedOperation,
-    toOperationFailure,
   } = await import("@vite-hub/internal/operations")
   const registry = options.registry ?? await installedOperationRegistry()
   if (!registry) {
     throw agentDiagnostics.AGENT_R1014({ message: "[vitehub] operations() found no operations. The Console plugin that `vite dev` and `console` add installs them." })
   }
   for (const pattern of options.include) {
-    if (!registry.list().some(operation => matches(pattern, operation.name))) {
+    if (!registry.operations.some(operation => matches(pattern, operation.name))) {
       throw agentDiagnostics.AGENT_R1014({ message: `[vitehub] operations({ include }) names ${JSON.stringify(pattern)}, which matches no operation of this app.` })
     }
   }
@@ -99,50 +97,39 @@ async function operationTools(context: AgentCapabilityContext, options: { approv
   const sections = await installedOperationSectionResolver()?.({ ...(context.invoker ? { actor: context.invoker } : {}), user }) ?? "all"
   if (sections !== "all" && sections.length === 0) return {}
   const access = { mode: "agent", sections, ...(user ? { user } : {}) }
-  const selected = registry.list()
+  const selected = registry.operations
     .filter(operation => options.include.some(pattern => matches(pattern, operation.name)))
     .filter(operation => operationListed(access, operation, { kind: operation.kind, readOnly: operation.readOnlyWhen !== undefined }))
   const tools: AgentToolSet = {}
   for (const operation of selected) {
     const approval: AgentToolPolicyDecision = needsApproval(options.approve, operation) ? "require-approval" : "allow"
-    const parsedInputs = new Map<unknown, Promise<unknown>>()
+    const unapproved = new Set<unknown>()
     tools[operationToolName(operation.name)] = defineInternalTool({
       description: operation.description,
       execute: async (input) => {
-        let result: OperationResult
-        try {
-          const parsed = await (parsedInputs.get(input) ?? parseOperationInput(operation, input))
-          result = await runParsedOperation(operation, parsed, {
+        const result = await registry.call(operation.name, input, {
+          app: {
             access,
             ...(context.invoker ? { actor: context.invoker } : {}),
             ...(options.overrideLeases ? { overrideLeases: true } : {}),
             ...(options.conversations ? { conversations: options.conversations } : {}),
-            surface: "agent",
             user,
-          })
-        }
-        catch (error) {
-          result = { ok: false, ...toOperationFailure(error) }
-        }
-        finally {
-          parsedInputs.delete(input)
-        }
-        if (result.ok) return result.value
-        if (result.status < 500) return { error: { code: result.code, ...(result.details ? { details: result.details } : {}), ...(result.fix ? { fix: result.fix } : {}), message: result.message }, ok: false as const }
-        throw Object.assign(new Error(result.message), { code: result.code })
+          },
+          caller: "agent",
+          ...(unapproved.has(input) ? { readOnly: true } : {}),
+        })
+        if (result.ok) return result.output
+        const { code, details, fix, status, why } = result.failure
+        if ((status ?? failureStatus(code)) < 500) return { error: { code, ...(details ? { details } : {}), ...(fix ? { fix } : {}), message: why }, ok: false as const }
+        throw Object.assign(new Error(why), { code })
       },
       inputSchema: operationInputJsonSchema(operation),
       metadata: { operations: { kind: operation.kind, name: operation.name } },
       name: operationToolName(operation.name),
       policy: approval === "allow" || !operation.readOnlyWhen ? approval : async ({ input }) => {
-        const parsed = parseOperationInput(operation, input)
-        try {
-          if (!operationCall(operation, await parsed).readOnly) return approval
-        }
-        catch {
-          // Execution returns the shared coded input failure without asking to approve an invalid call.
-        }
-        parsedInputs.set(input, parsed)
+        const parsed = await operation.input["~standard"].validate(input)
+        if (!parsed.issues && !operationCall(operation, parsed.value).readOnly) return approval
+        unapproved.add(input)
         return "allow"
       },
       title: operation.description,

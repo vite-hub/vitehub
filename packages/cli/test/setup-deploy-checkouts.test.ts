@@ -24,7 +24,7 @@ const fakeCheckoutModule = `import { mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, join } from "node:path"
 
 const read = root => JSON.parse(readFileSync(join(root, "vitehub.lock"), "utf8"))
-const fail = result => Object.assign(new Error(result.message), { code: result.code, fix: result.fix })
+const fail = ({ failure }) => Object.assign(new Error(failure.why), { code: failure.code, fix: failure.fix })
 
 export async function localCheckoutStatus(root) {
   const lock = read(root)
@@ -36,15 +36,15 @@ export async function localCheckoutStatus(root) {
 async function pullEntry(call, rootDir, workspace, entry) {
   const changes = await call("workspace.changes", { workspace, ref: entry.ref, since: entry.head }, entry.remote)
   if (!changes.ok) throw fail(changes)
-  const pull = { workspace, ref: entry.ref, from: entry.head, head: changes.value.head, files: [] }
-  for (const file of changes.value.files) {
+  const pull = { workspace, ref: entry.ref, from: entry.head, head: changes.output.head, files: [] }
+  for (const file of changes.output.files) {
     const target = join(rootDir, entry.dir, file.path)
     mkdirSync(dirname(target), { recursive: true })
     writeFileSync(target, file.content)
     pull.files.push({ path: file.path, action: "added" })
   }
-  entry.head = changes.value.head
-  if (changes.value.conflicts) entry.conflicts = changes.value.conflicts
+  entry.head = changes.output.head
+  if (changes.output.conflicts) entry.conflicts = changes.output.conflicts
   return pull
 }
 
@@ -68,23 +68,23 @@ export async function pushWorkspaces({ call, rootDir }) {
       const pull = await pullEntry(call, rootDir, workspace, entry)
       const commit = await call("workspace.commit", { workspace, ref: entry.ref, ifHead: entry.head }, entry.remote)
       if (!commit.ok) throw fail(commit)
-      if (!commit.value.revision) {
+      if (!commit.output.revision) {
         results.push({ workspace, ref: entry.ref, pushed: [], pull })
         continue
       }
-      const result = { workspace, ref: entry.ref, revision: commit.value.revision.id, pushed: ["guide.md"], pull }
-      if (entry.head === null && commit.value.revision.parentId !== null) {
+      const result = { workspace, ref: entry.ref, revision: commit.output.revision.id, pushed: ["guide.md"], pull }
+      if (entry.head === null && commit.output.revision.parentId !== null) {
         const changes = await call("workspace.changes", { workspace, ref: entry.ref, since: entry.head }, entry.remote)
         if (!changes.ok) throw fail(changes)
-        result.after = { workspace, ref: entry.ref, from: entry.head, head: changes.value.head, files: [] }
-        for (const file of changes.value.files) {
+        result.after = { workspace, ref: entry.ref, from: entry.head, head: changes.output.head, files: [] }
+        for (const file of changes.output.files) {
           const target = join(rootDir, entry.dir, file.path)
           mkdirSync(dirname(target), { recursive: true })
           writeFileSync(target, file.content)
           result.after.files.push({ path: file.path, action: "added" })
         }
       }
-      entry.head = commit.value.revision.id
+      entry.head = commit.output.revision.id
       results.push(result)
     }
   }
@@ -126,7 +126,7 @@ function lock(entry: Record<string, unknown> = {}): string {
 interface Workspace {
   changes?: { head: string | null, files: Array<{ path: string, content: string }>, conflicts?: string[] }
   after?: Workspace["changes"]
-  commit?: { ok: true, value: { revision?: { id: string, parentId?: string | null } } } | { ok: false, code: string, message: string, fix?: string }
+  commit?: { ok: true, output: { revision?: { id: string, parentId?: string | null } } } | { failure: { code: string, fix?: string, why: string }, ok: false }
 }
 
 function workspaceApp(hosts: Awaited<ReturnType<typeof fakeHosts>>, workspace: Workspace = {}) {
@@ -134,15 +134,15 @@ function workspaceApp(hosts: Awaited<ReturnType<typeof fakeHosts>>, workspace: W
   let committed = false
   const fetch: typeof globalThis.fetch = async (input, init) => {
     const url = String(input)
-    const body = operationRpcRequest(init?.body) as { operation: string, input: { since?: string | null } }
+    const body = operationRpcRequest(input, init?.body) as { operation: string, input: { since?: string | null } }
     requests.push({ hostCallsBefore: (await hosts.calls()).length, operation: body.operation, url })
     if (!url.startsWith(remote)) throw new Error(`unexpected request to ${url}`)
     const changes = (committed ? workspace.after : undefined) ?? workspace.changes ?? { files: [], head: "r1" }
     const answer = body.operation === "workspace.changes"
-      ? { ok: true as const, value: { ...changes, files: body.input.since === changes.head ? [] : changes.files } }
-      : workspace.commit ?? { ok: true as const, value: { revision: { id: "r3" } } }
+      ? { ok: true as const, output: { ...changes, files: body.input.since === changes.head ? [] : changes.files } }
+      : workspace.commit ?? { ok: true as const, output: { revision: { id: "r3" } } }
     if (body.operation === "workspace.commit" && answer.ok) committed = true
-    return operationRpcResponse(init?.body, answer.ok ? answer : { ...answer, status: 409 })
+    return operationRpcResponse(input, answer.ok ? answer : { ...answer, failure: { ...answer.failure, status: 409 } })
   }
   return { fetch, requests }
 }
@@ -190,7 +190,7 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
     const app = workspaceApp(hosts, {
       after: { files: [{ content: "# Inherited\n", path: "inherited.md" }], head: "r3" },
       changes: { files: [], head: null },
-      commit: { ok: true, value: { revision: { id: "r3", parentId: "default-head" } } },
+      commit: { ok: true, output: { revision: { id: "r3", parentId: "default-head" } } },
     })
     const result = await runSetup<DeployJson>(["deploy", "--no-build", "--yes", ...(json ? ["--json"] : [])], root, hosts.env, { fetch: app.fetch })
 
@@ -229,7 +229,7 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
   it("does not ask to commit when nothing changed", async () => {
     const root = await builtProject("cloudflare", { ...checkoutPackage, "vitehub.lock": lock() })
     const hosts = await fakeHosts(cloudflareEnv)
-    const result = await runSetup(["deploy", "--no-build", "--yes"], root, hosts.env, { fetch: workspaceApp(hosts, { commit: { ok: true, value: {} } }).fetch })
+    const result = await runSetup(["deploy", "--no-build", "--yes"], root, hosts.env, { fetch: workspaceApp(hosts, { commit: { ok: true, output: {} } }).fetch })
 
     expect(result.exitCode, result.stderr).toBe(0)
     expect(result.stdout).toContain("docs: nothing to push.\n")
@@ -273,7 +273,7 @@ describe("vitehub deploy with checkout folders in vitehub.lock", () => {
   it("exits 1 after the deploy when the push fails, and says to run `vitehub push`", async () => {
     const root = await builtProject("cloudflare", { ...checkoutPackage, "vitehub.lock": lock() })
     const hosts = await fakeHosts(cloudflareEnv)
-    const commit = { code: "WORKSPACE_FORBIDDEN", fix: "Set VITEHUB_CONSOLE_TOKEN.", message: "The token cannot write docs.", ok: false } as const
+    const commit = { failure: { code: "WORKSPACE_FORBIDDEN", fix: "Set VITEHUB_CONSOLE_TOKEN.", why: "The token cannot write docs." }, ok: false } as const
     const app = workspaceApp(hosts, { commit })
     const result = await runSetup<DeployJson>(["deploy", "--no-build", "--yes", "--json"], root, hosts.env, { fetch: app.fetch })
 

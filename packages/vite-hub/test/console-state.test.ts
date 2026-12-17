@@ -204,7 +204,7 @@ describe("Console state", () => {
 
 describe("Console problem prompts", () => {
   it("has a prompt for each code whose fix changes the app, and none for the others", () => {
-    expect(consolePromptCodes).toEqual(expect.arrayContaining(["CONSOLE_KEY_NOT_CONFIGURED", "CONSOLE_DEVELOPMENT_ONLY", "CONSOLE_FEATURE_DISABLED"]))
+    expect(consolePromptCodes).toEqual(expect.arrayContaining(["CONSOLE_KEY_NOT_CONFIGURED", "CONSOLE_DEVELOPMENT_ONLY"]))
     for (const code of consolePromptCodes) expect(consoleProblemPrompt({ code, docs: consoleDiagnostic(code).docs }), code).toMatch(new RegExp(`^Fix \`${code}\``))
     const others: ConsoleDiagnosticCode[] = ["CONSOLE_SIGN_IN_REQUIRED", "CONSOLE_ACCESS_DENIED", "CONSOLE_UNAVAILABLE", "CONSOLE_REQUEST_FAILED", "CONSOLE_NOT_FOUND", "CONSOLE_SIGNATURE_STALE", "CONSOLE_MCP_UNREACHABLE"]
     for (const code of others) expect(consoleProblemPrompt({ code, docs: consoleDiagnostic(code).docs }), code).toBeUndefined()

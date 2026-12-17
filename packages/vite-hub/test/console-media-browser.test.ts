@@ -7,7 +7,7 @@ import ConsoleMediaBrowser from "../src/console/runtime/components/console-media
 import { consoleBlobMediaFile, createConsoleBlobMediaClient } from "../src/console/runtime/client/blob-media"
 import { createConsoleMediaClient, type ConsoleMediaClient } from "../src/console/runtime/client/media-library"
 
-import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcRequest, operationRpcResponse } from "./support/operation-rpc.ts"
 import { buttonLabel } from "./console-button"
 
 vi.mock("../src/console/runtime/components/console-menu.vue", async () => {
@@ -60,8 +60,8 @@ it.each([
     : { ...listing, items: [object], stores: ["default"] }
   const calls: ReturnType<typeof operationRpcRequest>[] = []
   vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-    calls.push(operationRpcRequest(init.body))
-    return operationRpcResponse(init.body, { ok: true, value })
+    calls.push(operationRpcRequest(_url, init.body))
+    return operationRpcResponse(_url, { ok: true, value })
   })
   const client = content ? createConsoleMediaClient("/_vitehub/api/media", "content") : createConsoleBlobMediaClient("/_vitehub/api/blob", { readOnly, store: "default" })
   const container = mountBrowser(client, "page", ["one.txt"])
@@ -82,7 +82,7 @@ it.each([
 it("shows the grid as a list of controls and exposes the picked file", async () => {
   const object = { pathname: "one.png", uploadedAt: "2026-10-15T11:00:00Z", metadata: {}, size: 3 }
   const value = { cursor: null, items: [object], folders: [], store: "default", stores: ["default"] }
-  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => operationRpcResponse(init.body, { ok: true, value }))
+  vi.stubGlobal("fetch", async (_url: string) => operationRpcResponse(_url, { ok: true, value }))
   const client = createConsoleBlobMediaClient("/_vitehub/api/blob", { readOnly: true, store: "default" })
   const container = mountBrowser(client, "picker", ["one.png"])
   await vi.waitFor(() => expect(container.querySelector(".vitehub-media-tile__button")).not.toBeNull())

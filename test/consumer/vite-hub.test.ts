@@ -1078,8 +1078,8 @@ export default {
       await installApp(appDir, "--no-strict-peer-dependencies")
 
       const server = await withDevServer("pnpm", ["exec", "nuxt", "dev", "--no-fork"], appDir, /Ready in/, async (origin) => {
-        const sections = await fetch(`${origin}/_vitehub/rpc`, {
-          body: JSON.stringify({ m: "sections.list", a: [{}], t: "q", i: "sections" }),
+        const sections = await fetch(`${origin}/_vitehub/rpc/sections.list`, {
+          body: JSON.stringify({}),
           headers: { "content-type": "application/json", "x-vitehub-console": "1" },
           method: "POST",
         })
@@ -1090,7 +1090,7 @@ export default {
 
       expect(server.value.sections.status, server.value.sections.body).toBe(200)
       const sections = JSON.parse(server.value.sections.body)
-      expect(sections).toMatchObject({ i: "sections", r: { sections: expect.arrayContaining(["kv", "env"]) }, t: "s" })
+      expect(sections).toMatchObject({ ok: true, operation: "sections.list", output: { sections: expect.arrayContaining(["kv", "env"]) } })
     }
     finally {
       await rm(root, { recursive: true, force: true })

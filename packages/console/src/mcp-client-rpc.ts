@@ -1,89 +1,120 @@
-import { answerOperationRpc, operationRpcRefusal, readOperationRpcCall } from "@vite-hub/internal/operation-rpc"
+/**
+ * The MCP client operations of the Console server, served at `POST /api/mcp-client/<name>` with the whocalls HTTP
+ * adapter. Only the Console page calls them, for the person who signed in, so the registry serves the `ui` caller only.
+ * A failure of an MCP client function keeps its Console code and status; any other error is logged, and the page gets
+ * `CONSOLE_REQUEST_FAILED` without its text.
+ */
+import { OperationError, createRegistry, defineOperation } from "whocalls"
+import { createHttpHandler } from "whocalls/http"
 import { z } from "zod"
 
-import { callConsoleMcpTool, completeConsoleMcp, consoleMcpError, connectConsoleMcp, disconnectConsoleMcp, getConsoleMcpPrompt, isConsoleMcpError, listConsoleMcp, listConsoleMcpItems, readConsoleMcpResource, reconnectConsoleMcp } from "./mcp-client.ts"
+import { callConsoleMcpTool, completeConsoleMcp, connectConsoleMcp, disconnectConsoleMcp, getConsoleMcpPrompt, isConsoleMcpError, listConsoleMcp, listConsoleMcpItems, readConsoleMcpResource, reconnectConsoleMcp } from "./mcp-client.ts"
 
-import type { ConsoleMcpResults } from "@vite-hub/internal/console-mcp"
-import type { OperationRpcReply } from "@vite-hub/internal/operation-rpc"
+import type { HttpHandler } from "whocalls/http"
 import type { ConsoleMcpScope } from "./mcp-client.ts"
-
-type OperationRpcFailure = Extract<OperationRpcReply, { e: unknown }>["e"]
 
 /** The largest request body of an MCP client call: a tool call carries up to 256 KiB of arguments. */
 export const consoleMcpMaxRequestBytes = 300 * 1_024
 
-/**
- * Reads the body of an MCP client call as text. It stops reading and cancels the body once it passes
- * `consoleMcpMaxRequestBytes`, and returns undefined then, so a large body is not buffered in full.
- */
-export async function readConsoleMcpRequest(request: Request, maximumBytes = consoleMcpMaxRequestBytes): Promise<string | undefined> {
-  if (!request.body) return ""
-  const reader = request.body.getReader()
-  const decoder = new TextDecoder()
-  let text = ""
-  let bytes = 0
-  try {
-    while (true) {
-      const chunk = await reader.read()
-      if (chunk.done) return text + decoder.decode()
-      bytes += chunk.value.byteLength
-      if (bytes > maximumBytes) {
-        await reader.cancel().catch(() => undefined)
-        return undefined
-      }
-      text += decoder.decode(chunk.value, { stream: true })
-    }
-  }
-  finally {
-    reader.releaseLock()
-  }
-}
+/** The route of the MCP client operations on the Console server. */
+export const consoleMcpRpcPath = "/api/mcp-client"
 
 const id = z.string().min(1).max(64)
 const optionalText = z.string().max(4_096).optional()
 const prompt = z.literal("login").optional()
 
-type McpOperation<Result> = (scope: ConsoleMcpScope, input: unknown) => Promise<Result>
-
-function operation<Schema extends z.ZodType, Result>(schema: Schema, run: (scope: ConsoleMcpScope, input: z.infer<Schema>) => Promise<Result>): McpOperation<Result> {
-  return (scope, input) => {
-    const parsed = schema.safeParse(input ?? {})
-    if (!parsed.success) throw consoleMcpError(400, "CONSOLE_REQUEST_INVALID", `The input is not valid: ${parsed.error.issues.map(issue => `${issue.path.join(".") || "input"} ${issue.message}`).join("; ").slice(0, 300)}`)
-    return run(scope, parsed.data)
+async function run<Result>(call: () => Promise<Result>): Promise<Result> {
+  try {
+    return await call()
+  }
+  catch (error) {
+    if (isConsoleMcpError(error)) throw new OperationError({ code: error.code, why: error.message, status: error.data.status, ...(error.fix ? { fix: error.fix } : {}), ...(error.docs ? { docs: error.docs } : {}) })
+    console.error("[vitehub] Console MCP client failed:", error)
+    throw new OperationError({ code: "CONSOLE_REQUEST_FAILED", why: "The MCP client of the Console failed. Try again.", status: 500 })
   }
 }
 
-const operations: { [Name in keyof ConsoleMcpResults]: McpOperation<ConsoleMcpResults[Name]> } = {
-  "mcp-client.call": operation(z.strictObject({ arguments: z.record(z.string(), z.unknown()).optional(), id, tool: z.string().min(1).max(256) }), callConsoleMcpTool),
-  "mcp-client.complete": operation(z.strictObject({ code: optionalText, error: z.string().max(200).optional(), errorDescription: optionalText, iss: optionalText, state: z.string().min(1).max(200) }), completeConsoleMcp),
-  "mcp-client.connect": operation(z.strictObject({ label: z.string().max(80).optional(), prompt, server: z.string().min(1).max(2_048), token: optionalText }), connectConsoleMcp),
-  "mcp-client.disconnect": operation(z.strictObject({ id }), disconnectConsoleMcp),
-  "mcp-client.items": operation(z.strictObject({ id, kind: z.enum(["prompts", "resource-templates", "resources", "tools"]) }), listConsoleMcpItems),
-  "mcp-client.list": operation(z.strictObject({ origin: z.string().max(2_048).optional() }), listConsoleMcp),
-  "mcp-client.prompt": operation(z.strictObject({ arguments: z.record(z.string(), z.string()).optional(), id, name: z.string().min(1).max(256) }), getConsoleMcpPrompt),
-  "mcp-client.read": operation(z.strictObject({ id, uri: z.string().min(1).max(2_048) }), readConsoleMcpResource),
-  "mcp-client.reconnect": operation(z.strictObject({ id, prompt }), reconnectConsoleMcp),
-}
+const operation = defineOperation<ConsoleMcpScope>()
 
-function failure(error: unknown): OperationRpcFailure {
-  if (isConsoleMcpError(error)) return { code: error.code, message: error.message, status: error.data.status, ...(error.fix ? { fix: error.fix } : {}), ...(error.docs ? { docs: error.docs } : {}) }
-  console.error("[vitehub] Console MCP client failed:", error)
-  return { code: "CONSOLE_REQUEST_FAILED", message: "The MCP client of the Console failed. Try again.", status: 500 }
-}
+const operations = [
+  operation({
+    name: "mcp-client.call",
+    kind: "write",
+    description: "Call a tool of a connected MCP server.",
+    input: z.strictObject({ arguments: z.record(z.string(), z.unknown()).optional(), id, tool: z.string().min(1).max(256) }),
+    report: (_output, input) => `Called ${input.tool}.`,
+    run: (input, ctx) => run(() => callConsoleMcpTool(ctx.app, input)),
+  }),
+  operation({
+    name: "mcp-client.complete",
+    kind: "write",
+    description: "Finish the sign-in of an MCP connection after the authorization server sends the browser back.",
+    input: z.strictObject({ code: optionalText, error: z.string().max(200).optional(), errorDescription: optionalText, iss: optionalText, state: z.string().min(1).max(200) }),
+    report: () => "Finished the sign-in of the MCP connection.",
+    run: (input, ctx) => run(() => completeConsoleMcp(ctx.app, input)),
+  }),
+  operation({
+    name: "mcp-client.connect",
+    kind: "write",
+    description: "Connect an MCP server for the person who signed in.",
+    input: z.strictObject({ label: z.string().max(80).optional(), prompt, server: z.string().min(1).max(2_048), token: optionalText }),
+    report: () => "Connected the MCP server.",
+    run: (input, ctx) => run(() => connectConsoleMcp(ctx.app, input)),
+  }),
+  operation({
+    name: "mcp-client.disconnect",
+    kind: "destructive",
+    description: "Disconnect an MCP server and revoke its stored sign-in.",
+    input: z.strictObject({ id }),
+    report: () => "Disconnected the MCP server.",
+    run: (input, ctx) => run(() => disconnectConsoleMcp(ctx.app, input)),
+  }),
+  operation({
+    name: "mcp-client.items",
+    kind: "read",
+    description: "List the tools, prompts, resources or resource templates of a connected MCP server.",
+    input: z.strictObject({ id, kind: z.enum(["prompts", "resource-templates", "resources", "tools"]) }),
+    run: (input, ctx) => run(() => listConsoleMcpItems(ctx.app, input)),
+  }),
+  operation({
+    name: "mcp-client.list",
+    kind: "read",
+    description: "List the MCP connections of the person and the MCP servers of the apps of the team.",
+    input: z.strictObject({ origin: z.string().max(2_048).optional() }),
+    run: (input, ctx) => run(() => listConsoleMcp(ctx.app, input)),
+  }),
+  operation({
+    name: "mcp-client.prompt",
+    kind: "read",
+    description: "Get a prompt of a connected MCP server.",
+    input: z.strictObject({ arguments: z.record(z.string(), z.string()).optional(), id, name: z.string().min(1).max(256) }),
+    run: (input, ctx) => run(() => getConsoleMcpPrompt(ctx.app, input)),
+  }),
+  operation({
+    name: "mcp-client.read",
+    kind: "read",
+    description: "Read a resource of a connected MCP server.",
+    input: z.strictObject({ id, uri: z.string().min(1).max(2_048) }),
+    run: (input, ctx) => run(() => readConsoleMcpResource(ctx.app, input)),
+  }),
+  operation({
+    name: "mcp-client.reconnect",
+    kind: "write",
+    description: "Connect an MCP connection again, with a new sign-in when it needs one.",
+    input: z.strictObject({ id, prompt }),
+    report: () => "Connected the MCP server again.",
+    run: (input, ctx) => run(() => reconnectConsoleMcp(ctx.app, input)),
+  }),
+]
 
-/** Answer one birpc call of the MCP client with the operations of the Console server. */
-export async function answerConsoleMcpCall(body: unknown, scope: ConsoleMcpScope): Promise<OperationRpcReply> {
-  const call = readOperationRpcCall(body)
-  if (!call) return operationRpcRefusal({ code: "CONSOLE_REQUEST_INVALID", message: "The request is not one operation call.", status: 400 })
-  return answerOperationRpc<McpOperation<unknown>>(call, {
-    failure,
-    operations,
-    run: (selected, input) => selected(scope, input),
-    unknown: name => consoleMcpError(404, "CONSOLE_NOT_FOUND", `The Console has no MCP client operation ${name.slice(0, 80)}.`),
-  })
-}
+const registry = createRegistry(operations, {
+  callers: ["ui"],
+  name: "vitehub-console-mcp-client",
+  unknown: name => ({ why: `The Console has no MCP client operation ${name.slice(0, 80)}.` }),
+  version: "0.0.0",
+})
 
-/** The HTTP status of a reply: the status of its failure, or 200. */
-export function consoleMcpReplyStatus(reply: OperationRpcReply): number {
-  return "e" in reply ? reply.e.status : 200
+/** The handler of one MCP client call. `origin` is the public origin of the Console, which the page calls from. */
+export function consoleMcpHandler(scope: ConsoleMcpScope, origin: string): HttpHandler {
+  return createHttpHandler(registry, { base: consoleMcpRpcPath, caller: () => "ui", context: () => ({ app: scope }), maxBytes: consoleMcpMaxRequestBytes, origins: [origin] })
 }

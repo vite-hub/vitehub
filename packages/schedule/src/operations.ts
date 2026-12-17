@@ -1,7 +1,7 @@
 import { defineOperation, table } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
-import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
 import type { ManualScheduleRunSummary, ScheduleAttemptsResult, ScheduleListResult, ScheduleRunAttemptSummary, ScheduleRunResult, ScheduleRunSummary, ScheduleRunsResult, StartedScheduleResult, StartedScheduleSummary } from "./runtime/operations.ts"
 
 const runtime = () => import("./runtime/operations.ts")
@@ -33,36 +33,41 @@ function formatRun({ run }: { run: ManualScheduleRunSummary }): string {
   return `${run.status} ${run.scheduleId}${time}${run.error ? `: ${run.error.message}` : ""}\nRun ${run.id}\nScheduled at ${run.scheduledAt}\n`
 }
 
-function defineScheduleOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "section" | "user">): OperationDefinition<Input, Output> {
+function defineScheduleOperation<Input, Output>(definition: Omit<OperationInit<Input, Output> & { name: string }, "section" | "user">): OperationDefinition<Input, Output> {
   return defineOperation({ ...definition, section: "schedules", user: false })
 }
 
 const runs = defineScheduleOperation<{ id?: string, limit?: number }, ScheduleRunsResult>({
-  cli: { command: "runs list", format: formatRuns, namespace: "schedule", positional: ["id"] },
+  cli: { command: ["schedule", "runs", "list"], format: formatRuns, positional: ["id"] },
   description: "List the recorded Schedule Runs, newest first. Pass `id`, a Schedule Definition name or a started Schedule id, to list the runs of one Schedule.",
   input: v.object({ id: v.optional(id), limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(100))) }),
   kind: "read",
+  mcp: { catalog: true },
   name: "schedule.runs",
   run: async input => await (await runtime()).runScheduleRuns(input),
 })
 
 const attempts = defineScheduleOperation<{ id: string }, ScheduleAttemptsResult>({
-  cli: { command: "runs get", format: formatAttempts, namespace: "schedule", positional: ["id"] },
+  cli: { command: ["schedule", "runs", "get"], format: formatAttempts, positional: ["id"] },
   description: "Show one Schedule Run with its attempts, oldest first.",
   input: v.object({ id }),
   kind: "read",
+  mcp: { catalog: true },
   name: "schedule.attempts",
   run: async input => await (await runtime()).runScheduleAttempts(input),
 })
 
 const run = defineScheduleOperation<{ at?: string, name: string }, ScheduleRunResult>({
-  cli: { command: "run", format: formatRun, longRunning: true, namespace: "schedule", positional: ["name"] },
+  cli: { format: formatRun, positional: ["name"] },
   description: "Run a Static Schedule Definition now, unless it sets `manual: false`. `at` runs it as if the cron fired at that ISO 8601 date-time.",
   input: v.object({ at: v.optional(v.string()), name: id }),
   invoke: true,
+  longRunning: true,
   kind: "write",
+  mcp: { catalog: true },
   name: "schedule.run",
   run: async input => await (await runtime()).runScheduleNow(input),
+  report: (_output, input) => `Ran the Schedule ${input.name}.`,
 })
 
 function timingOf(schedule: StartedScheduleSummary): string {
@@ -96,31 +101,36 @@ function formatStartedSchedule(verb: string) {
 }
 
 const list = defineScheduleOperation<{ name?: string }, ScheduleListResult>({
-  cli: { command: "list", format: formatSchedules, namespace: "schedule", positional: ["name"] },
+  cli: { format: formatSchedules, positional: ["name"] },
   description: "List the Static Schedule Definitions with their cron, and the Schedules that code started with useSchedule(name).start(), oldest first. `name` keeps one Definition and its started Schedules.",
   input: v.object({ name: v.optional(id) }),
   kind: "read",
+  mcp: { catalog: true },
   name: "schedule.list",
   run: async input => await (await runtime()).runScheduleList(input),
 })
 
 const start = defineScheduleOperation<{ at?: string, cron?: string, name: string, payload?: unknown, timeZone?: string }, StartedScheduleResult>({
-  cli: { command: "start", format: formatStartedSchedule("Started"), namespace: "schedule", positional: ["name"] },
-  description: "Start a Schedule Definition without cron: once at `at` (ISO 8601 with a time zone), or on `cron` in `timeZone` until you cancel it. `payload` reaches the handler as `context.payload`.",
+  cli: { format: formatStartedSchedule("Started"), positional: ["name"] },
+  description: "Start a Schedule Definition without cron: once at `at` (ISO 8601 with a time zone), or on `cron` in `timeZone` until you cancel it. `payload` reaches the handler as `ctx.app.payload`.",
   input: v.object({ at: v.optional(v.string()), cron: v.optional(v.string()), name: id, payload: v.optional(v.unknown()), timeZone: v.optional(v.string()) }),
   invoke: true,
   kind: "write",
+  mcp: { catalog: true },
   name: "schedule.start",
   run: async input => await (await runtime()).runScheduleStart(input),
+  report: () => "Started the Schedule.",
 })
 
 const cancel = defineScheduleOperation<{ id: string }, StartedScheduleResult>({
-  cli: { command: "cancel", format: formatStartedSchedule("Cancelled"), namespace: "schedule", positional: ["id"] },
+  cli: { format: formatStartedSchedule("Cancelled"), positional: ["id"] },
   description: "Cancel a started Schedule, so it does not run again.",
   input: v.object({ id }),
   kind: "destructive",
+  mcp: { catalog: true },
   name: "schedule.cancel",
   run: async input => await (await runtime()).runScheduleCancel(input),
+  report: (_output, input) => `Cancelled the Schedule ${input.id}.`,
 })
 
 /**
