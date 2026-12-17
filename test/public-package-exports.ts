@@ -91,6 +91,7 @@ const optionalPeerUsage = new Map<string, Readonly<Record<string, OptionalPeerUs
   ["@vite-hub/source/mcp", { "@modelcontextprotocol/sdk": "runtime" }],
   ["@vite-hub/ui/editor", markdownEditorPeers],
   ["@vite-hub/ui/markdown-editor", markdownEditorPeers],
+  ["@vite-hub/web-container/vivari-assets", { "vite": "declaration" }],
   ["@vite-hub/workspace/blob-database", { "drizzle-orm": "both" }],
   ["@vite-hub/workspace/blob-database/postgres", { "drizzle-orm": "both" }],
   ["@vite-hub/workspace/internal/runtime/hosted-database", { "drizzle-orm": "runtime" }],
