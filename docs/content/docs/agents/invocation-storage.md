@@ -664,7 +664,17 @@ An Agent turn on a Workflow runs its Driver at most once. When the process stops
 
 For the same reason, a Workflow attempt starts the Driver only after the journal writes `running`. When that write fails, the attempt fails before the Driver and the record stays `pending`, so the Workflow retry can start the Driver. When the Workflow has no retries left, the recovery Workflow records `failed`.
 
-On Vercel, Agents run through the inline Workflow adapter, because Vercel's deterministic native Workflow bundle cannot embed arbitrary handlers. An accepted run starts its journal in the Agent worker, with bounded recovery inside the active execution. Vercel has no lifecycle hook that guarantees recovery after the execution settles, so treat this journal as best-effort and Workflow inspection as the authority. A synchronous start rejection is still recorded as failed. Run inspection reports `mode: "inline"`.
+On Vercel, Agents do not run as native Workflow runs, because Vercel's deterministic native Workflow bundle cannot embed arbitrary handlers. A turn runs in one of two ways.
+
+**Queue.** When [Queue](/docs/queue/get-started) is on and all function instances share the Invocation store of the Agent, each Workflow turn travels as one message of a queue named `vitehub/agent-turns`. The build adds the queue and its consumer function. The function that accepts the turn sends the message and writes a `pending` record, and the consumer runs the turn. The run reports `mode: "queue"`.
+
+When the consumer function stops during a turn, Vercel delivers the message again, about one minute later. The new delivery continues the turn from its [step log](#continue-an-interrupted-workflow-turn) when the Agent sets `stepLog: true`. Without a step log, it ends the turn `failed` with `AGENT_INVOCATION_DRIVER_INTERRUPTED`. Vercel delivers a message at most four times, and the fourth delivery does not continue an interrupted turn: it ends the turn `failed`. A delivery of a turn that already ended does nothing.
+
+For a turn on the queue, `inspect()` and `cancel()` use the journal record, because no Workflow run exists. `inspect()` returns the status and the error of the turn, but not its output.
+
+D1, a Database store, remote libSQL, and a custom store are shared. A local SQLite file, which includes the default journal, and the memory store belong to one instance, so a turn with these stores does not use the queue.
+
+**Inline.** Without Queue, with a store of one instance, and for a turn of a [Channel replay](#choose-how-storage-failures-affect-a-run), the turn runs in the function that accepted it, and it stops when that function stops. An accepted run starts its journal in the Agent worker, with bounded recovery inside the active execution. Vercel has no lifecycle hook that guarantees recovery after the execution settles, so treat this journal as best-effort. A synchronous start rejection is still recorded as failed. Run inspection reports `mode: "inline"`.
 
 ### Continue an interrupted Workflow turn
 
