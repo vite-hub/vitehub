@@ -621,8 +621,29 @@ it("ends a turn that the queue never delivered without sending its input twice",
   await turn.start()
   expect(expirations).toHaveLength(1)
   expect(expirations[0]!.message.payload.input).toBeUndefined()
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000)
   await runQueuedAgentTurn({ attempts: 1, payload: expirations[0]!.message })
   await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
   await turn.deliver()
   expect(turn.model.prompts).toHaveLength(0)
+})
+
+it("delivers a Netlify turn through Async Workloads without a Workflow driver", async () => {
+  setWorkflowRuntimeConfig(false)
+  setAgentWorkflowRuntimeLoaders({
+    ...workflowLoaders,
+    turnQueueHost: "netlify",
+    turnQueue: async (message, options) => {
+      sent.push({ message, options })
+      return [undefined, { status: "accepted" }]
+    },
+  })
+  const turn = queuedTurn({ steps: ["Done."] })
+  const invocation = await turn.start()
+  expect(sent).toHaveLength(2)
+  expect(sent[1]!.message).toMatchObject({ host: "netlify", id: invocation.id })
+  await runQueuedAgentTurn({ attempts: 1, payload: sent[1]!.message })
+  expect(turn.model.prompts).toHaveLength(1)
+  await expect(invocation.inspect()).resolves.toMatchObject({ invocation: { status: "completed" } })
 })

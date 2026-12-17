@@ -28,6 +28,7 @@ export const agentTurnQueueResendDelayMs = 250
 export interface AgentTurnQueueMessage {
   /** The name of the Agent in the generated registry. */
   agent: string
+  host?: "netlify"
   expiresRunId?: string
   id: string
   /** The Workflow name of the Agent. */
@@ -46,6 +47,7 @@ export async function sendAgentTurn(send: AgentTurnQueueSend, message: AgentTurn
   const idempotencyKey = await agentInvocationId(message.id, message.agent)
   const expiryError = await sendWithRetry(send, {
     agent: message.agent,
+    host: message.host,
     expiresRunId: message.payload.run?.runId ?? message.id,
     id: message.id,
     name: message.name,

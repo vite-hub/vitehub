@@ -48,7 +48,7 @@ export async function runQueuedAgentTurn(job: { attempts: number, payload: Agent
   if (invocations && !payload.invocationClaimToken && await agentInvocationClaimState(invocations, await agentInvocationId(runId, journalAgentName)) === "held") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
   try {
     const input = job.signal ? { ...payload.input, abortSignal: job.signal } : payload.input
-    await runAgentWorkflowDefinition(agent, { driver: "vercel", id, lastAttempt: job.attempts > agentTurnQueueRetryLimit, name, payload: { ...payload, input } }, runAgentInline)
+    await runAgentWorkflowDefinition(agent, { driver: job.payload.host ?? "vercel", id, lastAttempt: job.attempts > agentTurnQueueRetryLimit, name, payload: { ...payload, input } }, runAgentInline)
   }
   catch (error) {
     if (await ended()) return

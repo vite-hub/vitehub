@@ -1134,3 +1134,9 @@ A provider that runs on the host without a Sandbox can start commands that leave
 A `launch` resolver can return `onExit({ cwd, abortSignal })` with its command. ViteHub calls this host callback once after the provider and Workspace commands stop, before it restores generated files or deletes the working directory. Auxiliary runs, such as title generation, do not call it. Use it to read the final checkout HEAD and persist evidence in host-owned state. The callback also runs after a failed or cancelled turn when shutdown completes. Cancellation can return before this deferred cleanup finishes. Its signal has a separate teardown deadline; stop all I/O when it aborts. Callback errors fail cleanup without preventing directory removal.
 
 The callback is skipped when provider shutdown fails or exceeds the cleanup deadline, and during provider inspection. Missing evidence must remain unknown. This callback does not verify model claims, grant push authority, or make closure state durable across host crashes. Validate the checkout in host code and persist the result before returning when durability is required.
+
+### Netlify Agent turns
+
+Enable Queue with Netlify Async Workloads, set `agent.invocations: false` on the host and configure a shared Invocation store on each discovered Agent. Install `@vite-hub/workflow` for the turn runtime. Leave Workflow unset to use Async Workloads for background turns. An explicit Workflow provider takes precedence.
+
+The queue delivers the turn and a delayed expiry check. The journal guards duplicate deliveries. Enable `stepLog` to continue supported model turns after an interruption. Agents with a local store run inline.
