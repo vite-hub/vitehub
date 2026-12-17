@@ -115,12 +115,12 @@ describe("Console body editor menus", () => {
     const doc = await codec.fromMarkdown("::note\n## **Walk** home\n::\n")
     const node = doc.content?.[0]
     if (!node?.attrs) throw new Error("Missing note")
-    const props = consoleComponentDefaults({ ...alert, name: "note", props: {
+    const note: ConsoleDocumentComponent = { ...alert, name: "note", props: {
       ":speaker": { type: "string", default: "authors.0" },
       open: { type: "boolean", default: false },
       limit: { type: "number", default: 2 },
-    } })
-    node.attrs.props = writeComponentProp(props, "tone", "info")
+    } }
+    node.attrs.props = writeComponentProp(consoleComponentDefaults(note), "tone", "info")
     const markdown = await codec.toMarkdown(doc)
     expect(markdown).toBe('::note{:speaker="authors.0" :open="false" :limit="2" tone="info"}\n## **Walk** home\n::\n')
     expect(await codec.verify(markdown)).toMatchObject({ writable: true })

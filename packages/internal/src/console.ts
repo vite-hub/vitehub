@@ -461,11 +461,13 @@ export interface ViteHubConsoleDocumentComponent {
   kind: "block" | "inline"
   label: string
   description?: string
+  /** Starter Markdown inside a new block. */
+  template?: string
   /**
    * Each prop's Comark type and the value a new component starts with. `image` and `file` props hold a picked Media file
    * as a string, from `store` when it is set.
    */
-  props: Record<string, { type: "string" | "number" | "boolean" | "json" | "image" | "file", default?: unknown, store?: string }>
+  props: Record<string, { type: "string" | "number" | "boolean" | "json" | "image" | "file", default?: unknown, description?: string, options?: readonly string[], store?: string }>
 }
 
 /**
