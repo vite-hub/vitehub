@@ -1591,9 +1591,29 @@ function namedTruncationAttributes(attributes: TraceEventLogEntry["attributes"],
   }
 }
 
+const utf8Encoder = new TextEncoder()
+
+function utf8ByteLength(value: string): number {
+  return typeof Buffer === "function" ? Buffer.byteLength(value, "utf8") : utf8Encoder.encode(value).byteLength
+}
+
+export interface AgentInvocationObservationBudgetState {
+  bytes?: number
+  serialized?: Map<TraceEventLogEntry, string>
+}
+
+export function serializedObservationsByteLength(observations: readonly TraceEventLogEntry[]): number | undefined {
+  if (!observations.length) return 2
+  try {
+    return utf8ByteLength(JSON.stringify(observations))
+  }
+  catch {
+    return undefined
+  }
+}
+
 export function byteBoundedObservations(values: readonly TraceEventLogEntry[], limits: Required<AgentInvocationObservationOptions>): { observations: readonly TraceEventLogEntry[], truncated: boolean } {
   const maxBytes = limits.maxBytes
-  const encoder = new TextEncoder()
   let observations = values
   let serialized: string
   try {
@@ -1606,8 +1626,8 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
     })
     serialized = JSON.stringify(observations)
   }
-  if (encoder.encode(serialized).byteLength <= maxBytes) return { observations, truncated: false }
-  const sizes = new Map(observations.map(observation => [observation, encoder.encode(JSON.stringify(observation)).byteLength]))
+  if (utf8ByteLength(serialized) <= maxBytes) return { observations, truncated: false }
+  const sizes = new Map(observations.map(observation => [observation, utf8ByteLength(JSON.stringify(observation))]))
 
   const priority = [...retainedPriorityOutcomes(observations, observations.length)]
     .sort((left, right) => outcomeObservationPriority(left)! - outcomeObservationPriority(right)! || right.sequence - left.sequence)
@@ -1631,13 +1651,13 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
           ...namedTruncationAttributes(observation.attributes, dropped),
         },
       }
-      size = encoder.encode(JSON.stringify(candidate)).byteLength
+      size = utf8ByteLength(JSON.stringify(candidate))
       if (size + 2 > maxBytes) {
         throw agentDiagnostics.AGENT_R0908({ message: "[vitehub] Agent Invocation observation byte capacity reached; increase observations.maxBytes to retain configuration truncation evidence." })
       }
       while (bytes + size + (retained.length ? 1 : 0) > maxBytes && retained.length > 0) {
         const removed = retained.pop()!
-        bytes -= encoder.encode(JSON.stringify(removed)).byteLength + (retained.length ? 1 : 0)
+        bytes -= utf8ByteLength(JSON.stringify(removed)) + (retained.length ? 1 : 0)
       }
     }
     else if (bytes + size + (retained.length ? 1 : 0) > maxBytes && outcomes.has(observation)) {
@@ -1652,7 +1672,7 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
         },
         ...(observation.payload?.visibility === "public" ? { payload: { visibility: "redacted" as const } } : {}),
       }
-      size = encoder.encode(JSON.stringify(candidate)).byteLength
+      size = utf8ByteLength(JSON.stringify(candidate))
       const usageRecord = candidate.attributes?.["usage.record"]
       if (bytes + size + (retained.length ? 1 : 0) > maxBytes && isRuntimeRecord(usageRecord)) {
         const { calls: _calls, raw: _raw, ...summary } = usageRecord
@@ -1661,7 +1681,7 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
           ...namedTruncationAttributes(candidate.attributes, ["usage.record"]),
           "usage.record": summary,
         } }
-        size = encoder.encode(JSON.stringify(candidate)).byteLength
+        size = utf8ByteLength(JSON.stringify(candidate))
         if (bytes + size + (retained.length ? 1 : 0) > maxBytes) {
           const usage = summary.usage
           const cost = summary.cost
@@ -1677,12 +1697,12 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
             ...(scalarUsage ? { usage: scalarUsage } : {}),
             ...(scalarCost ? { cost: scalarCost } : {}),
           } } }
-          size = encoder.encode(JSON.stringify(candidate)).byteLength
+          size = utf8ByteLength(JSON.stringify(candidate))
         }
         if (bytes + size + (retained.length ? 1 : 0) > maxBytes) {
           const { "usage.record": _usage, ...attributes } = candidate.attributes!
           candidate = { ...candidate, attributes }
-          size = encoder.encode(JSON.stringify(candidate)).byteLength
+          size = utf8ByteLength(JSON.stringify(candidate))
         }
       }
     }
@@ -1696,6 +1716,14 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
 export function applyAgentInvocationStoreUpdate(
   record: AgentInvocationRecord,
   input: AgentInvocationStoreUpdateInput,
+): AgentInvocationRecord {
+  return applyAgentInvocationStoreUpdateWithBudget(record, input)
+}
+
+export function applyAgentInvocationStoreUpdateWithBudget(
+  record: AgentInvocationRecord,
+  input: AgentInvocationStoreUpdateInput,
+  budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
   const isAppend = input.appendObservation !== undefined
   const limits = observationLimits(record.observationLimits)
@@ -1748,9 +1776,11 @@ export function applyAgentInvocationStoreUpdate(
     ? configurationAnnotations(input.observation)
     : undefined
   const incomingTitle = observationTitle(input.observation)
-  const latestTitleSequence = record.titleSequence ?? record.observations.reduce((latest, observation) =>
-    observationTitle(observation) ? Math.max(latest, observation.sequence) : latest, -1)
-  const titleUpdated = incomingTitle && input.observation && !duplicateObservation && input.observation.sequence > latestTitleSequence
+  const latestTitleSequence = incomingTitle
+    ? (record.titleSequence ?? record.observations.reduce((latest, observation) =>
+        observationTitle(observation) ? Math.max(latest, observation.sequence) : latest, -1))
+    : -1
+  const titleUpdated = Boolean(incomingTitle && input.observation && !duplicateObservation && input.observation.sequence > latestTitleSequence)
   const title = titleUpdated
     ? incomingTitle
     : record.title
@@ -1770,7 +1800,9 @@ export function applyAgentInvocationStoreUpdate(
   const observations = incoming
     ? record.observations.length < limits.maxCount
       ? (() => {
-          const insertAt = record.observations.findIndex(candidate => candidate.sequence > incoming.sequence)
+          const insertAt = record.observations.length > 0 && record.observations.at(-1)!.sequence <= incoming.sequence
+            ? -1
+            : record.observations.findIndex(candidate => candidate.sequence > incoming.sequence)
           return insertAt < 0
             ? [...record.observations, incoming]
             : [...record.observations.slice(0, insertAt), incoming, ...record.observations.slice(insertAt)]
@@ -1794,7 +1826,40 @@ export function applyAgentInvocationStoreUpdate(
           ].sort((left, right) => left.sequence - right.sequence)
         })()
     : record.observations
-  const retained = byteBoundedObservations(observations, limits)
+  let retained: { observations: readonly TraceEventLogEntry[], truncated: boolean } | undefined
+  if (budgetState?.bytes !== undefined) {
+    if (!incoming) {
+      if (budgetState.bytes <= limits.maxBytes) retained = { observations, truncated: false }
+      else budgetState.bytes = undefined
+    }
+    else if (record.observations.length < limits.maxCount) {
+      let incomingSerialized: string | undefined
+      try {
+        incomingSerialized = JSON.stringify(incoming)
+      }
+      catch {
+        incomingSerialized = undefined
+      }
+      if (incomingSerialized !== undefined) {
+        const nextBytes = budgetState.bytes + (record.observations.length > 0 ? 1 : 0) + utf8ByteLength(incomingSerialized)
+        if (nextBytes <= limits.maxBytes) {
+          budgetState.bytes = nextBytes
+          budgetState.serialized?.set(incoming, incomingSerialized)
+          retained = { observations, truncated: false }
+        }
+        else {
+          budgetState.bytes = undefined
+        }
+      }
+      else {
+        budgetState.bytes = undefined
+      }
+    }
+    else {
+      budgetState.bytes = undefined
+    }
+  }
+  retained ??= byteBoundedObservations(observations, limits)
   if (isAppend && retained.truncated) {
     throw agentDiagnostics.AGENT_R0909({ message: "[vitehub] Agent Invocation observation byte capacity reached; evidence was not appended." })
   }

@@ -436,4 +436,103 @@ describe("SQLite invocation journal", () => {
     const sqlite = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     expect(await run(sqlite)).toEqual(await run(createMemoryAgentInvocationStore()))
   })
+
+  it("reuses verified active observations without rescanning observation rows on appends", async () => {
+    const recording = recordingClient(client)
+    const store = createLibsqlAgentInvocationStore({ client: recording.client, maxAge: false, maxRecords: false })
+    await store.create(invocation("run"))
+    recording.statements.length = 0
+    for (let sequence = 1; sequence <= 40; sequence++) {
+      await store.update("run", { observation: step(sequence), timestamp: at(sequence) })
+    }
+    const observationReads = recording.statements.filter(statement =>
+      statementSql(statement).startsWith("SELECT position, observation FROM vitehub_agent_invocations_observations"))
+    expect(observationReads).toEqual([])
+    const saved = await store.get("run")
+    expect(saved?.observations.map(observation => observation.sequence)).toEqual(Array.from({ length: 40 }, (_, index) => index + 1))
+  })
+
+  it("reloads observations when another store or SQL writer modifies a running invocation", async () => {
+    const first = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
+    const second = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
+    await first.create(invocation("run"))
+    await first.update("run", { observation: step(1), timestamp: at(1) })
+    await second.update("run", { observation: step(2), timestamp: at(2) })
+    const afterExternalAppend = await first.update("run", { observation: step(3), timestamp: at(3) })
+    expect(afterExternalAppend?.observations.map(observation => observation.sequence)).toEqual([1, 2, 3])
+
+    await client.execute("DELETE FROM vitehub_agent_invocations_observations WHERE position = (SELECT min(position) FROM vitehub_agent_invocations_observations)")
+    const afterExternalDelete = await first.update("run", { observation: step(4), timestamp: at(4) })
+    expect(afterExternalDelete?.observations.map(observation => observation.sequence)).toEqual([2, 3, 4])
+    expect((await second.get("run"))?.observations.map(observation => observation.sequence)).toEqual([2, 3, 4])
+  })
+
+  it("matches the memory store when incremental byte tracking crosses maxBytes", async () => {
+    const first = step(1, { "tool.output": "a".repeat(200) })
+    const second = step(2, { "tool.output": "b".repeat(200) })
+    const third = step(3, { "tool.output": "c".repeat(200) })
+    const fourth = { ...step(4, { "tool.output": "d".repeat(200) }), name: "agent.invocation.finish" }
+    const maxBytes = Buffer.byteLength(JSON.stringify([first, second])) + 10
+    const limits = { ...observationLimits(), maxBytes }
+    const create = invocation("run", { observationLimits: limits })
+    const updates: AgentInvocationStoreUpdateInput[] = [
+      { observation: first, timestamp: at(1) },
+      { observation: second, timestamp: at(2) },
+      { observation: third, timestamp: at(3) },
+      { appendObservation: { attributes: { "tool.output": "z".repeat(400), "vitehub.observation.id": "oversize" }, name: "report.pending", timestamp: at(4), type: "capability" }, timestamp: at(4) },
+      { observation: fourth, timestamp: at(5) },
+      { status: "completed", timestamp: at(6) },
+    ]
+    const run = async (store: AgentInvocationStore) => {
+      await store.create(structuredClone(create))
+      const results: unknown[] = []
+      for (const update of updates) {
+        try {
+          results.push(withoutCursor(await store.update("run", structuredClone(update))))
+        }
+        catch (error) {
+          results.push(error instanceof Error ? error.message : String(error))
+        }
+        results.push(withoutCursor(await store.get("run")))
+      }
+      return results
+    }
+    const sqlite = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
+    expect(await run(sqlite)).toEqual(await run(createMemoryAgentInvocationStore()))
+  })
+
+  it("does not advance cached active observations when commit fails", async () => {
+    let failCommit = false
+    const flakyClient = new Proxy(client, {
+      get(target, property, receiver) {
+        if (property !== "transaction") {
+          const value = Reflect.get(target, property, receiver)
+          return typeof value === "function" ? value.bind(target) : value
+        }
+        return async (mode?: "deferred" | "read" | "write") => {
+          const tx = await target.transaction(mode)
+          return new Proxy(tx, {
+            get(txTarget, txProperty, txReceiver) {
+              if (txProperty === "commit" && failCommit) {
+                return async () => {
+                  failCommit = false
+                  throw new Error("commit failed")
+                }
+              }
+              const value = Reflect.get(txTarget, txProperty, txReceiver)
+              return typeof value === "function" ? value.bind(txTarget) : value
+            },
+          })
+        }
+      },
+    })
+    const store = createLibsqlAgentInvocationStore({ client: flakyClient, maxAge: false, maxRecords: false })
+    await store.create(invocation("run"))
+    await store.update("run", { observation: step(1), timestamp: at(1) })
+    failCommit = true
+    await expect(store.update("run", { observation: step(2), timestamp: at(2) })).rejects.toThrow("commit failed")
+    const afterRetry = await store.update("run", { observation: step(3), timestamp: at(3) })
+    expect(afterRetry?.observations.map(observation => observation.sequence)).toEqual([1, 3])
+    expect((await store.get("run"))?.observations.map(observation => observation.sequence)).toEqual([1, 3])
+  })
 })
