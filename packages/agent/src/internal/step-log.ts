@@ -36,6 +36,7 @@ export interface AgentStepLog {
   begin(): Promise<boolean>
   /** Marks the end of the main loop. A retry does not continue past it. */
   end(): Promise<void>
+  repair<T>(toolCallId: string, run: () => Promise<T>): Promise<T>
   middleware: LanguageModelMiddleware
   /** Loads the steps of an interrupted attempt. Returns false when a retry cannot continue from them. */
   resume(steps: ReadonlyArray<{ key: string, value: string }>): boolean
@@ -101,6 +102,16 @@ export function createAgentStepLog(put: (key: string, value: string) => Promise<
         if (!await record(key, step)) throw unconfirmed()
         return result
       },
+    },
+    async repair<T>(toolCallId: string, run: () => Promise<T>) {
+      if (!active) return await run()
+      const key = `tool-repair:${modelCalls - 1}:${toolCallId}`
+      const stored = recorded.get(key)
+      // SAFETY: The repair callback wrote this result for the same model step and tool call.
+      if (stored !== undefined) return decodeStep(stored) as T
+      const result = await run()
+      if (!await record(key, result)) throw unconfirmed()
+      return result
     },
     resume(steps) {
       const entries = new Map(steps.map(step => [step.key, step.value]))
