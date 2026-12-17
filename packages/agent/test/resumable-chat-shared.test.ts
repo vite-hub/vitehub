@@ -181,6 +181,22 @@ describe("shared resumable chat on SQLite", () => {
 
   sharedStreamScenarios(() => current)
 
+  it("does not execute a completed submission again after losing its stream", async () => {
+    const chatRequest = createChatRequests()
+    const run = vi.fn(() => new Response("done"))
+    const first = await sharedHandler(current.a, run)(chatRequest("POST"), { agentName: "support" })
+    await first.text()
+    const { createClient } = await import("@libsql/client")
+    const client = createClient({ url: pathToFileURL(join(directory, `journal-${file}.sqlite`)).href })
+    try {
+      await client.execute(`DELETE FROM ${chatStreamTables.streams}`)
+    } finally {
+      client.close()
+    }
+    await sharedHandler(current.b, run)(chatRequest("POST"), { agentName: "support" }).catch(() => undefined)
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
   it("signals the Driver when DELETE arrives before its response", async () => {
     const chatRequest = createChatRequests()
     let start!: () => void
