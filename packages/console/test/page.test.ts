@@ -1,7 +1,7 @@
 import { scriptNonce } from "@vite-hub/internal/runtime/page-tools"
 import { describe, expect, it } from "vitest"
 
-import { consoleAccountPath, consolePageBoot, consolePagePolicy, consolePageServes, renderConsolePage } from "../src/page.ts"
+import { consoleAccountPath, consolePageBoot, consolePageHeaders, consolePagePolicy, consolePageServes, renderConsolePage } from "../src/page.ts"
 
 const session = "__Secure-better-auth.session_token=abc"
 const visit = (path: string, cookie?: string) => new Request(`https://console.example.com${path}`, cookie ? { headers: { cookie } } : {})
@@ -70,5 +70,14 @@ describe("consolePagePolicy", () => {
     expect(nonce).toMatch(/^[\w+/]{22}==$/)
     expect(first).toContain(`script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval' blob:`)
     expect(scriptNonce(new Headers({ "content-security-policy": consolePagePolicy() }))).not.toBe(nonce)
+  })
+
+  it("lets the document preview post a draft to a linked app in a frame", () => {
+    const headers = consolePageHeaders()
+    const policy = headers["content-security-policy"]?.split("; ")
+    expect(policy).toContain("frame-src http: https:")
+    expect(policy).toContain("form-action http: https:")
+    // The app checks the Origin of the post, and `no-referrer` makes it `null`.
+    expect(headers["referrer-policy"]).toBe("strict-origin")
   })
 })
