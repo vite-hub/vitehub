@@ -15,10 +15,9 @@ import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 import { realtimeDeploymentEnv } from "./deployment-env.ts"
 import { realtimeServerEnv } from "./server-env.ts"
 import { discoverRealtimeDefinitions } from "./discovery.ts"
-import { contributeInlineWorkspaces, declaresInlineWorkspace } from "./inline-workspace.ts"
+import { contributeInlineWorkspaces, declaresInlineWorkspace, findInlineWorkspaceDefinition as findInlineWorkspace, type InlineWorkspaceScanner } from "./inline-workspace.ts"
 import { writeRealtimeTypes } from "./registry-types.ts"
 export { discoverRealtimeDefinitions } from "./discovery.ts"
-export { findInlineWorkspaceDefinition } from "./inline-workspace.ts"
 import { realtimeKeepalivePing, realtimeKeepalivePong } from "./protocol.ts"
 import { summarizeRealtimeDefinitions } from "./inspect.ts"
 
@@ -77,6 +76,16 @@ export type RealtimeVitePlugin = Plugin & {
     /** The Workspaces that Realtime Definitions declare inline with `document: { workspace: { ... } }`. */
     workspaces: WorkspaceContributionFactory
   }
+}
+
+/**
+ * The first Realtime Definition of the project that declares an inline Workspace. `vitehub()` uses it to turn Workspace on.
+ * `scanner` is the module `@vite-hub/internal/build/scan-module`. The caller loads it because it needs `vite`, and its
+ * type stays out of this signature so the declarations of this entry do not include the scanner's.
+ */
+export function findInlineWorkspaceDefinition(scanner: object, rootDir: string, serverDirs?: string[]): DiscoveredRealtimeDefinition | undefined {
+  // SAFETY: `vitehub()` is the only caller and passes the scan-module namespace.
+  return findInlineWorkspace(scanner as InlineWorkspaceScanner, rootDir, serverDirs)
 }
 
 export interface RealtimeInspectionOptions {
