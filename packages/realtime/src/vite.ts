@@ -243,7 +243,8 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       durability: () => handlerFiles
         ? [{ export: "realtimeDurability", input: { driver: inspectionDriver, postgresDatabase: handlerFiles.postgres }, module: durabilityModuleFile(import.meta.url), primitive: "realtime" }]
         : [],
-      workspaces: context => contributeInlineWorkspaces(
+      workspaces: async context => contributeInlineWorkspaces(
+        await import("@vite-hub/internal/build/scan-module"),
         context.projectRoot,
         discoverRealtimeDefinitions(context.projectRoot, context.serverDirs ? [...context.serverDirs] : undefined),
       ),
@@ -276,7 +277,8 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       inspectionRoot = root
       inspectionServerDirs = serverDirs
       const discovered = discoverRealtimeDefinitions(root, serverDirs)
-      const inline = discovered.find(definition => declaresInlineWorkspace(definition.handler))
+      const scanner = discovered.length ? await import("@vite-hub/internal/build/scan-module") : undefined
+      const inline = scanner && discovered.find(definition => declaresInlineWorkspace(scanner, definition.handler))
       if (inline && !(await flattenPluginOptions(config.plugins)).some(plugin => Reflect.get(plugin, "name") === "@vite-hub/workspace/vite")) {
         throw realtimeErrorDiagnostics.REALTIME_WORKSPACE_DISABLED({ name: inline.name })
       }
