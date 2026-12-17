@@ -3,6 +3,7 @@
  * all function instances share the Invocation store of the Agent. A delivery runs the turn. When the function dies,
  * Vercel delivers the message again, and the new delivery continues the turn from its step log or ends it as interrupted.
  */
+import { agentInvocationId } from "../invocations.ts"
 import type { ResultError } from "@vite-hub/runtime"
 
 import type { AgentWorkflowInvocationPayload } from "../runtime/workflow.ts"
@@ -37,13 +38,14 @@ export interface AgentTurnQueueMessage {
 export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { idempotencyKey: string }) => Promise<readonly [error: ResultError | undefined, result?: unknown]>
 
 /**
- * Sends one turn with its ID as the idempotency key. After an error it sends the turn again with the same key, so the
+ * Sends one turn with its Agent and turn ID as the idempotency key. After an error it sends the turn again with the same key, so the
  * queue keeps one message when the first send did arrive. It stops after `agentTurnQueueSendLimit` sends, or at an
  * error with `retryable: false`. It returns the error of the last send.
  */
 export async function sendAgentTurn(send: AgentTurnQueueSend, message: AgentTurnQueueMessage): Promise<ResultError | undefined> {
+  const idempotencyKey = await agentInvocationId(message.id, message.agent)
   for (let sends = 1; ; sends++) {
-    const [error] = await send(message, { idempotencyKey: message.id })
+    const [error] = await send(message, { idempotencyKey })
     if (!error || sends === agentTurnQueueSendLimit || error.retryable === false) return error
     await new Promise(resolve => setTimeout(resolve, sends * agentTurnQueueResendDelayMs))
   }
