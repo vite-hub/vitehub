@@ -17,7 +17,7 @@ import { installConsoleAccess } from "../src/console/runtime/server/access.ts"
 import { installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
 import { eventDeliveryOperations, eventConsoleOperations } from "../src/database/console/operations.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 import type { EventDelivery } from "@vite-hub/database/events"
 
@@ -31,8 +31,8 @@ const secret = "token=sk_live_secret"
 const delivery: EventDelivery = { attempts: 10, createdAt: 1, event: "evt_1", id: "obx_1", lastError: `connect failed ${secret}`, listener: "notify-team", name: "forms.submit", nextAttemptAt: 2, state: "failed" }
 
 function call(operation: string, input: unknown = {}, surface?: "cli" | "mcp", confirmation?: "confirmed" | "required") {
-  return handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
-    body: operationRpcBody(operation, input),
+  return handleConsoleRpcRequest(new Request(`http://vitehub.local/_vitehub/rpc/${operation}`, {
+    body: JSON.stringify(input),
     headers: {
       "content-type": "application/json",
       [consoleRpcHeader]: "1",

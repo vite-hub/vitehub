@@ -8,7 +8,7 @@ import { isPasskeyEmail } from "./accounts.ts"
 export interface ConsoleCallOptions {
   /**
    * `"mcp"` when the ViteHub MCP calls for the person. The app then applies its MCP rules: it refuses operations with
-   * `mcp: false`, runs the others with the `mcp` surface, and refuses a destructive call that is not `confirmed`.
+   * `exclude.mcp`, runs the others with the caller `mcp`, and refuses a destructive call that is not `confirmed`.
    */
   surface?: "mcp" | "cli"
   /** The person agreed to this destructive call. Only for the MCP and CLI surfaces. */

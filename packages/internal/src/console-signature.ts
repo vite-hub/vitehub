@@ -8,7 +8,7 @@
  * ```txt
  * vitehub-signature-v1
  * POST
- * /_vitehub/rpc
+ * /_vitehub/rpc/kv.get
  * https://app.example.com
  * 1794400000
  * CONSOLE_3F9A12BC

@@ -8,7 +8,8 @@ const accountPath = "/_vitehub/mcp-client";
 function recordRequests(page) {
   const requests = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).pathname === "/api/mcp-client") requests.push(request.postDataJSON());
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/mcp-client/")) requests.push({ operation: pathname.slice("/api/mcp-client/".length), input: request.postDataJSON() });
   });
   return requests;
 }
@@ -18,11 +19,9 @@ test("the account MCP client opens the OAuth connection selected by its callback
   try {
     const page = await browser.newPage();
     const completions = [];
-    await page.route("**/api/mcp-client", async (route) => {
-      const call = route.request().postDataJSON();
-      if (call.m !== "mcp-client.complete") return route.continue();
+    await page.route("**/api/mcp-client/mcp-client.complete", async (route) => {
       const response = await route.fetch();
-      completions.push({ input: call.a[0], ok: response.ok(), reply: await response.json() });
+      completions.push({ input: route.request().postDataJSON(), ok: response.ok(), reply: await response.json() });
       await route.fulfill({ response });
     });
 
@@ -33,7 +32,7 @@ test("the account MCP client opens the OAuth connection selected by its callback
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await page.waitForURL(url => url.pathname === accountPath && url.searchParams.has("connection"));
     assert.ok(completions[0].ok);
-    assert.equal(new URL(page.url()).searchParams.get("connection"), completions[0].reply.r.id);
+    assert.equal(new URL(page.url()).searchParams.get("connection"), completions[0].reply.output.id);
     await switcher.click();
     const current = page.getByRole("complementary", { name: "MCP connections" }).locator("button[aria-current=true]");
     await current.filter({ hasText: "Sam Rivera" }).waitFor();
@@ -98,7 +97,7 @@ test("Doctor checks the tool list and each account's result without rerunning th
     assert.ok(await household.isChecked());
     await page.getByText(/Maxi savings/).first().waitFor();
     await page.getByText(/Lucía card/).first().waitFor();
-    assert.deepEqual(requests.map(request => request.m), ["mcp-client.list", "mcp-client.items", "mcp-client.call", "mcp-client.call"]);
+    assert.deepEqual(requests.map(request => request.operation), ["mcp-client.list", "mcp-client.items", "mcp-client.call", "mcp-client.call"]);
   }
   finally {
     await browser.close();
@@ -111,8 +110,8 @@ test("Doctor opens directly and can retry a failed tool list without running a t
     const page = await browser.newPage();
     const requests = recordRequests(page);
     let fail = true;
-    await page.route("**/api/mcp-client", (route) => {
-      if (!fail || route.request().postDataJSON().m !== "mcp-client.items") return route.continue();
+    await page.route("**/api/mcp-client/*", (route) => {
+      if (!fail || !route.request().url().endsWith("/mcp-client.items")) return route.continue();
       fail = false;
       return route.fulfill({ status: 503, body: "Server unavailable" });
     });
@@ -120,8 +119,8 @@ test("Doctor opens directly and can retry a failed tool list without running a t
     const report = page.getByRole("region", { name: "Doctor" });
     await report.getByRole("button", { name: "Try again" }).click();
     await report.getByRole("region", { name: "Tool list compatibility" }).waitFor();
-    assert.deepEqual(requests.filter(({ m }) => m === "mcp-client.items").map(({ a }) => a[0].kind), ["tools", "tools"]);
-    assert.equal(requests.some(({ m }) => m === "mcp-client.call"), false);
+    assert.deepEqual(requests.filter(({ operation }) => operation === "mcp-client.items").map(({ input }) => input.kind), ["tools", "tools"]);
+    assert.equal(requests.some(({ operation }) => operation === "mcp-client.call"), false);
 
     await page.goto(`${origin}${accountPath}?connection=mcp_sam&tab=doctor`);
     await page.getByRole("button", { name: "Sign in again" }).waitFor();
@@ -150,7 +149,7 @@ test("the bundled explorer filters tools on mobile and uses the selected account
     assert.equal(await tool.evaluate(button => button === document.activeElement), true);
     await tool.press("Enter");
     await page.getByRole("button", { name: "Run", exact: true }).waitFor();
-    assert.equal(requests.some(request => request.m === "mcp-client.call"), false);
+    assert.equal(requests.some(request => request.operation === "mcp-client.call"), false);
     assert.equal(await page.getByText("Trust this project?").count(), 0);
 
     await page.getByRole("button", { name: "Choose view, Tools" }).click();
@@ -162,7 +161,7 @@ test("the bundled explorer filters tools on mobile and uses the selected account
     await page.getByRole("button", { name: "Choose view, Doctor" }).click();
     await page.getByRole("menuitem", { name: "Tools", exact: true }).click();
     await page.getByRole("button", { name: "Run", exact: true }).waitFor();
-    assert.deepEqual(requests.map(({ m }) => m), ["mcp-client.list", "mcp-client.items"]);
+    assert.deepEqual(requests.map(({ operation }) => operation), ["mcp-client.list", "mcp-client.items"]);
 
     await page.setViewportSize({ height: 900, width: 1440 });
     const views = page.getByLabel("Connection views");
@@ -173,15 +172,15 @@ test("the bundled explorer filters tools on mobile and uses the selected account
     await uri.fill("ledger://accounts/joint");
     await page.getByRole("button", { name: "Read", exact: true }).click();
     await page.locator("article").getByText(/Signed in as/).first().waitFor();
-    const account = requests.find(request => request.m === "mcp-client.items").a[0].id;
-    assert.deepEqual(requests.find(request => request.m === "mcp-client.read").a[0], { id: account, uri: "ledger://accounts/joint" });
+    const account = requests.find(request => request.operation === "mcp-client.items").input.id;
+    assert.deepEqual(requests.find(request => request.operation === "mcp-client.read").input, { id: account, uri: "ledger://accounts/joint" });
 
     await views.getByText("Prompts", { exact: true }).click();
     await page.getByRole("button", { name: /monthly_summary/ }).click();
     await page.getByRole("textbox", { name: /Month/ }).fill("2026-10");
     await page.getByRole("button", { name: "Get prompt" }).click();
     await page.locator("article").getByText(/spending for 2026-10/).first().waitFor();
-    assert.deepEqual(requests.find(request => request.m === "mcp-client.prompt").a[0], { arguments: { month: "2026-10" }, id: account, name: "monthly_summary" });
+    assert.deepEqual(requests.find(request => request.operation === "mcp-client.prompt").input, { arguments: { month: "2026-10" }, id: account, name: "monthly_summary" });
   }
   finally {
     await browser.close();

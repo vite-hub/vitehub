@@ -109,7 +109,6 @@
     "@vite-hub/forge": "workspace:*",
     "@vite-hub/runtime": "workspace:*",
     "@vite-hub/source": "workspace:*",
-    "birpc": "catalog:runtime",
     "comark-content": "catalog:markdown-ui",
     "diff": "catalog:runtime",
     "nostics": "catalog:runtime",

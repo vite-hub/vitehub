@@ -1923,7 +1923,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     expect(nitroOptions(development.nuxt).handlers).toContainEqual(expect.objectContaining({ route: "/_vitehub/**", handler: expect.stringMatching(/server\/entry\.js$/) }))
     expect(nitroOptions(development.nuxt).publicAssets ?? []).toEqual([])
     expect(development.nuxt.options.nitro).toMatchObject({
-      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc" }, { route: "/_vitehub/site" }],
+      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc/**" }, { route: "/_vitehub/site" }],
       alias: { "#vitehub/console/app": `${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs` },
     })
     expect(nitroOptions(development.nuxt).plugins ?? []).not.toContainEqual(expect.stringContaining("/nitro/console/"))
@@ -1954,7 +1954,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       production.nuxt,
     )
     expect(production.nuxt.options.nitro).toMatchObject({
-      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc" }, { route: "/_vitehub/site" }],
+      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc/**" }, { route: "/_vitehub/site" }],
       alias: { "#vitehub/console/app": `${tmp}/vitehub-nuxt/.vitehub/nitro/console/app.mjs` },
     })
     expect(Object.keys(production.nuxt.options.routeRules ?? {})).not.toContain("/_vitehub/**")
@@ -1980,7 +1980,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       vitehub: {
         operations: [{
           module: "fixture-reports/operations",
-          load: async () => [defineOperation({ description: "List reports.", input: strictObject({}), kind: "read", name: "reports.list", run: () => [] })],
+          load: async () => [defineOperation({ description: "List reports.", input: strictObject({}), kind: "read", mcp: { catalog: true }, name: "reports.list", run: () => [] })],
         }],
         consoleSections: [{
           description: "Review reports.",
@@ -2661,7 +2661,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       host: "node",
     }, development.nuxt)
     expect(development.nuxt.options.nitro).toMatchObject({
-      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc" }, { route: "/_vitehub/site" }],
+      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc/**" }, { route: "/_vitehub/site" }],
     })
     expect(development.nuxt.options.vite.plugins).not.toContainEqual(expect.objectContaining({ name: "vite-hub/console-invocation-root" }))
     const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
@@ -3180,7 +3180,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
 
       await viteHubNuxtModule({ comments: false, console: productionConsole, database: true, host: "node" }, development.nuxt)
       expect(development.nuxt.options.nitro).toMatchObject({
-        handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc" }, { route: "/_vitehub/site" }],
+        handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc/**" }, { route: "/_vitehub/site" }],
       })
       await development.runNitroConfigHook(nitroOptions(development.nuxt))
       const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
@@ -3262,7 +3262,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
           { handler: "server/handler.ts", route: "/api/example" },
           { route: "/_vitehub/**" },
           { route: "/_vitehub" },
-          { route: "/_vitehub/rpc" },
+          { route: "/_vitehub/rpc/**" },
           { route: "/_vitehub/site" },
         ],
       })
@@ -3449,7 +3449,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
           { handler: "server/handler.ts", route: "/api/example" },
           { route: "/_vitehub/**" },
           { route: "/_vitehub" },
-          { route: "/_vitehub/rpc" },
+          { route: "/_vitehub/rpc/**" },
           { route: "/_vitehub/site" },
         ],
       })
@@ -3485,7 +3485,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
           { handler: "server/handler.ts", route: "/api/example" },
           { route: "/_vitehub/**" },
           { route: "/_vitehub" },
-          { route: "/_vitehub/rpc" },
+          { route: "/_vitehub/rpc/**" },
           { route: "/_vitehub/site" },
         ],
       })

@@ -1,6 +1,6 @@
 import { readBoundedHttpBody } from "@vite-hub/internal/http-request"
 import { consoleBodySha256, consoleContentRoute, consoleContentStateBytes, consoleSignatureHeader, readConsolePublicKeys, verifyConsoleSignature } from "@vite-hub/internal/console-signature"
-import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
+import { operationRpcBase, operationRpcPath } from "@vite-hub/internal/operations"
 import { resolvePublicUrl } from "@vite-hub/runtime"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 import { formatDiagnostic } from "nostics"
@@ -46,12 +46,6 @@ export function consoleKeysMissing(event: ConsoleRequestEvent): boolean {
   return !(keys instanceof Map) && keys.code === "CONSOLE_KEY_NOT_CONFIGURED"
 }
 
-/** Whether a path is the Console RPC route, below any application mount. */
-export function isConsoleRpcPath(pathname: string): boolean {
-  const route = pathname.indexOf(operationRpcPath)
-  return route !== -1 && pathname.slice(route) === operationRpcPath
-}
-
 /**
  * Check the signature of a request to an app with `console: true`, before its body is read. The public keys come from
  * the `VITEHUB_CONSOLE_KEY_<NAME>` variables of the host env on each request, so a deploy or a Worker secret change
@@ -72,8 +66,8 @@ export async function checkConsoleSignature(request: Request, event: ConsoleRequ
   }
   const url = new URL(request.url)
   const live = contentRoom && consoleContentRoute(url, request.method, request.headers)
-  if (!live && (request.method !== "POST" || !isConsoleRpcPath(url.pathname))) {
-    return { ok: false, response: consoleSignatureRejection(401, "CONSOLE_SIGNATURE_INVALID", `Signed requests reach only POST ${operationRpcPath}.`) }
+  if (!live && (request.method !== "POST" || operationRpcBase(url.pathname) === undefined)) {
+    return { ok: false, response: consoleSignatureRejection(401, "CONSOLE_SIGNATURE_INVALID", `Signed requests reach only POST ${operationRpcPath}/<operation>.`) }
   }
   const nodeRequest = "runtime" in request && typeof request.runtime === "object" && request.runtime !== null && "node" in request.runtime
   const origin = resolvePublicUrl({ configuredOnly: nodeRequest, request })

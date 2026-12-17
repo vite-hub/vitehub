@@ -10,7 +10,7 @@ import { installConsoleInvocations } from "../src/console/runtime/server/invocat
 import { installViteHubConsoleOperations } from "./support/console-operations.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { signedConsoleAccess } from "./support/console-signature.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 
 function stream() {
@@ -41,7 +41,7 @@ function setup() {
   installConsoleAgentDefinitions([{ definition: agent, fallbackName: "support" }], { invoke: true, projectRoot: root })
   const host = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const request = new Request(input, init)
-    expect(new URL(request.url).pathname).toBe("/_vitehub/rpc")
+    expect(new URL(request.url).pathname).toMatch(/^\/_vitehub\/rpc\/invocations\./u)
     return await handleConsoleRpcRequest(request, { waitUntil: () => undefined })
   })
   return { host, invocations, release }
@@ -61,8 +61,8 @@ beforeEach(async () => {
 describe("vitehub agent invocations against the Console RPC handler", () => {
   it("lists, shows, and cancels a running Invocation with a signing key", async () => {
     const fixture = setup()
-    const started = await handleConsoleRpcRequest(await signer.sign(new Request("https://agent.example.com/_vitehub/rpc", {
-      body: operationRpcBody("agents.invoke", { agent: "support", prompt: "Wait." }),
+    const started = await handleConsoleRpcRequest(await signer.sign(new Request("https://agent.example.com/_vitehub/rpc/agents.invoke", {
+      body: JSON.stringify({ agent: "support", prompt: "Wait." }),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
       method: "POST",
     })), { waitUntil: () => undefined })

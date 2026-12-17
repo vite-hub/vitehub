@@ -1,5 +1,5 @@
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
-import { callOperationRpc, operationRpcPath, type OperationRpcOutcome } from "@vite-hub/internal/operation-rpc"
+import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 
 import { commentsAnswerError, commentsUnansweredError } from "../client-diagnostics.ts"
 import { outboxAccountHeader, retryAfterOf, withCommentFiles } from "../client-files.ts"
@@ -42,7 +42,7 @@ interface CommentRpcResults {
 }
 
 /**
- * A transport over the operations RPC at `POST /_vitehub/rpc`, one birpc call for each request, for development only.
+ * A transport over the operations RPC at `POST /_vitehub/rpc/<operation>`, one call for each request, for development only.
  * A browser cannot sign Console calls, so it works on a development server with `console: { auth: false }` or without
  * the `console` option. Pages of a production app use `createRestTransport()` from `@vite-hub/comments/client`. It has
  * no `subscribe`: the client refreshes when the window gets focus.
@@ -51,38 +51,34 @@ export function createRpcTransport(options: RpcTransportOptions = {}): CommentsT
   const base = (options.base ?? "").replace(/\/+$/, "")
   async function call<Name extends keyof CommentRpcResults>(operation: Name, input: unknown, account?: string): Promise<CommentRpcResults[Name]> {
     const send = options.fetch ?? globalThis.fetch
-    let outcome: OperationRpcOutcome<{ body: unknown, response: Response }>
+    let response: Response
+    let body: unknown
     try {
-      outcome = await callOperationRpc(operation, input, async (body) => {
-        const response = await send(`${base}${operationRpcPath}`, {
-          body,
-          cache: "no-store",
-          credentials: "same-origin",
-          headers: { "content-type": "application/json", "x-vitehub-console": "1", ...(account === undefined ? {} : { [outboxAccountHeader]: encodeURIComponent(account) }) },
-          method: "POST",
-        })
-        return { body: await response.json().catch(() => undefined), response }
+      response = await send(`${base}${operationRpcPath}/${operation}`, {
+        body: JSON.stringify(input),
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json", "x-vitehub-console": "1", ...(account === undefined ? {} : { [outboxAccountHeader]: encodeURIComponent(account) }) },
+        method: "POST",
       })
+      body = await response.json().catch(() => undefined)
     }
     catch (cause) {
       throw commentsUnansweredError(0, cause)
     }
     // SAFETY: The operation of the same name answers with the type of the transport method that called it.
-    if (outcome.ok) return outcome.value as CommentRpcResults[Name]
-    if (outcome.error) {
-      const { message, ...failure } = outcome.error
-      throw commentsAnswerError({ ...failure, why: message, retryAfter: retryAfterOf(outcome.answer.response) })
-    }
-    const { body, response } = outcome.answer
+    if (isRecord(body) && body.ok === true) return body.output as CommentRpcResults[Name]
+    const failure = isRecord(body) && isRecord(body.failure) ? body.failure : body
+    const why = isRecord(failure) ? failure.why ?? failure.message : undefined
     const retryAfter = retryAfterOf(response)
-    if (!isRecord(body) || typeof body.code !== "string" || typeof body.message !== "string") throw commentsUnansweredError(response.status, undefined, retryAfter)
+    if (!isRecord(failure) || typeof failure.code !== "string" || typeof why !== "string") throw commentsUnansweredError(response.status, undefined, retryAfter)
     throw commentsAnswerError({
-      code: body.code,
-      status: typeof body.status === "number" ? body.status : response.status,
-      why: body.message,
+      code: failure.code,
+      status: typeof failure.status === "number" ? failure.status : response.status,
+      why,
       ...(retryAfter === undefined ? {} : { retryAfter }),
-      ...(typeof body.fix === "string" ? { fix: body.fix } : {}),
-      ...(isRecord(body.details) ? { details: body.details } : {}),
+      ...(typeof failure.fix === "string" ? { fix: failure.fix } : {}),
+      ...(isRecord(failure.details) ? { details: failure.details } : {}),
     })
   }
   const upload = (input: CommentUploadInput, account?: string) => call("comments.upload", input, account)

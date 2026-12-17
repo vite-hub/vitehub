@@ -10,7 +10,7 @@ import { installConsoleDatabase } from "../src/console/runtime/server/database.t
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts";
 import { installViteHubConsoleOperations } from "./support/console-operations.ts";
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts";
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts";
+import { operationRpcResponseResult } from "./support/operation-rpc.ts";
 
 const users = pgTable("users", {
   id: serial("id").primaryKey(),
@@ -45,8 +45,8 @@ async function database() {
 }
 
 async function call(operation: string, input: Record<string, unknown>) {
-  const response = await handleConsoleRpcRequest(new Request("http://localhost/_vitehub/rpc", {
-    body: operationRpcBody(operation, input),
+  const response = await handleConsoleRpcRequest(new Request(`http://localhost/_vitehub/rpc/${operation}`, {
+    body: JSON.stringify(input),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
     method: "POST",
   }), { remoteAddress: "127.0.0.1" });

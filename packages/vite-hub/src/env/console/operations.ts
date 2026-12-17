@@ -8,8 +8,9 @@ const envGet = defineConsoleOperation({
   description: "Read the Server Env declarations. `env.inspect` reads the status of their values.",
   input: v.strictObject({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "env.get",
-  run: async (_input, context) => (await import("./env.get.ts")).default(legacyEvent("env", "GET", {}, context)),
+  run: async (_input, ctx) => (await import("./env.get.ts")).default(legacyEvent("env", "GET", {}, ctx)),
   section: "env",
 })
 

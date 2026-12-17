@@ -17,12 +17,12 @@ import { consoleScheduleRunDescription, runConsoleScheduleDefinition } from "../
 import { consoleNavigationError, createConsoleSectionLoader, loadConsoleNavigation } from "../src/console/runtime/client/sections.ts"
 import { consoleProject, setConsoleProject } from "../src/console/runtime/client/project.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
-import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcRequest, operationRpcResponse } from "./support/operation-rpc.ts"
 
 import type { ConsoleRpcResult } from "../src/console/runtime/rpc.ts"
 
 const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-  const payload = operationRpcRequest(init?.body)
+  const payload = operationRpcRequest(_url, init?.body)
   const signal = init?.signal ?? undefined
   const result = await new Promise<ConsoleRpcResult>((resolve, reject) => {
     signal?.throwIfAborted()
@@ -30,7 +30,7 @@ const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit)
     Promise.resolve(mocks.call(payload.operation, payload.input)).then(resolve, reject)
   })
   if (!result.ok && !result.code) return Response.json(result, { status: result.status })
-  return operationRpcResponse(init?.body, result)
+  return operationRpcResponse(_url, result)
 })
 
 beforeEach(() => {
@@ -48,7 +48,7 @@ afterEach(() => {
 
 describe("requestConsoleUsage()", () => {
   const query = { agent: "bot", window: "24h" }
-  const missing = { code: "CONSOLE_NOT_FOUND", message: "Unknown Console operation.", ok: false, status: 404 }
+  const missing = { code: "WHOCALLS_UNKNOWN_OPERATION", message: "Unknown Console operation.", ok: false, status: 404 }
 
   it("asks invocations.usage and does not call usage.get when the app answers", async () => {
     mocks.call.mockResolvedValue({ ok: true, value: { totals: { invocations: 2 } } })
@@ -97,7 +97,7 @@ describe("Console requests", () => {
     await expect(requestConsole("/_vitehub/api/sections", { signal }))
       .resolves.toEqual({ sections: ["kv"] })
     expect(fetchMock).toHaveBeenCalledOnce()
-    expect(fetchMock).toHaveBeenCalledWith("/first/_vitehub/rpc", {
+    expect(fetchMock).toHaveBeenCalledWith("/first/_vitehub/rpc/sections.list", {
       body: expect.any(String),
       cache: "no-store",
       credentials: "same-origin",
@@ -105,7 +105,7 @@ describe("Console requests", () => {
       method: "POST",
       signal,
     })
-    expect(operationRpcRequest(fetchMock.mock.calls[0]![1]!.body)).toEqual({ input: {}, operation: "sections.list" })
+    expect(operationRpcRequest(fetchMock.mock.calls[0]![0], fetchMock.mock.calls[0]![1]!.body)).toEqual({ input: {}, operation: "sections.list" })
   })
 
   it("lets a release outlive the page with keepalive", async () => {
@@ -121,7 +121,7 @@ describe("Console requests", () => {
     await expect(requestConsole("/_vitehub/api/sections"))
       .resolves.toEqual({ sections: ["kv"] })
 
-    expect(fetchMock).toHaveBeenCalledWith("/tenant/_vitehub/api/thing/_vitehub/rpc", expect.any(Object))
+    expect(fetchMock).toHaveBeenCalledWith("/tenant/_vitehub/api/thing/_vitehub/rpc/sections.list", expect.any(Object))
     expect(mocks.call).toHaveBeenCalledWith("sections.list", {})
   })
 
@@ -195,7 +195,7 @@ describe("Console requests", () => {
 
     await expect(requestConsole("/_vitehub/api/sections"))
       .resolves.toEqual({ sections: ["kv"] })
-    expect(fetchMock).toHaveBeenCalledWith("/first/_vitehub/rpc", expect.objectContaining({ method: "POST", signal: undefined }))
+    expect(fetchMock).toHaveBeenCalledWith("/first/_vitehub/rpc/sections.list", expect.objectContaining({ method: "POST", signal: undefined }))
     expect(mocks.call).toHaveBeenCalledWith("sections.list", {})
   })
 
@@ -468,7 +468,7 @@ describe("Console requests", () => {
     const comments = { id: "comments", label: "Comments", description: "Page comments", icon: "i-lucide-message-circle", view: { kind: "definition-catalog", notice: "Page comments" } }
     const hidden = { ...comments, id: "hidden" }
     const navigation = { ok: true as const, value: { contributions: [comments, hidden], sections: ["comments"] } }
-    const fetch = vi.fn(async (_url: string, init?: RequestInit) => init?.method === "POST" ? operationRpcResponse(init.body, navigation) : new Response())
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => init?.method === "POST" ? operationRpcResponse(_url, navigation) : new Response())
     vi.stubGlobal("fetch", fetch)
     setConsoleProject({ origin: "", base: mount })
     const base = `/_vitehub/api/sections?page-session-test${mount}`

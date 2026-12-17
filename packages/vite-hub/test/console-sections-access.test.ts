@@ -44,7 +44,7 @@ describe("Console section access metadata", () => {
     const signer = await signedConsoleAccess()
     try {
       installConsoleSections("/app", ["kv", "blob"])
-      const url = "http://localhost/_vitehub/rpc"
+      const url = "http://localhost/_vitehub/rpc/sections.list"
       const headers = await signConsoleRequest({ body: "{}", caller: { readOnly: true, team: { id: "team-1", role: "member" }, user: { id: "user-1" }, via: "console" }, key: signer.key, method: "POST", url })
       const result = await listConsoleSections(await consoleAccess(requestEvent(new Request(url, { body: "{}", headers, method: "POST" }))))
       expect(result).toEqual({ readOnly: ["kv", "blob"], sections: ["kv", "blob"] })

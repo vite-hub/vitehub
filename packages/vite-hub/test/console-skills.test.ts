@@ -11,7 +11,7 @@ import { installConsoleInvocations } from "../src/console/runtime/server/invocat
 import { requestConsole } from "../src/console/runtime/client/request.ts"
 import { installViteHubConsoleOperations } from "./support/console-operations.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const unicodeContent = "é🙂\ud800"
 function install() {
@@ -31,9 +31,9 @@ function install() {
   })
 }
 function call(query: Record<string, string> = {}, operation = "skills.inspect") {
-  return handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
+  return handleConsoleRpcRequest(new Request(`http://vitehub.local/_vitehub/rpc/${operation}`, {
     method: "POST", headers: { [consoleRpcHeader]: "1", "content-type": "application/json" },
-    body: operationRpcBody(operation, query),
+    body: JSON.stringify(query),
   }))
 }
 afterEach(() => { vi.unstubAllGlobals(); installConsoleAccess({ mode: "open" }) })
