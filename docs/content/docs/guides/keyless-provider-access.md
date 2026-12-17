@@ -17,9 +17,9 @@ Cloudflare and Vercel give a deployed app an identity, as a short-lived OIDC tok
 | Files in Google Cloud Storage | Blob store with `driver: 'gcs'` and `binding` | Blob store with `driver: 'gcs'` and `workloadIdentityProvider` | [Blob](/docs/blob/configure#s3-and-gcs-without-a-stored-key) |
 | Another AWS API | `aws({ origins, binding })` | `aws({ origins, region, roleArn })` | [Connections](/docs/connections/aws-google-cloud) |
 | Another Google Cloud API | `googleCloud({ origins, binding })` | `googleCloud({ origins, workloadIdentityProvider })` | [Connections](/docs/connections/aws-google-cloud) |
-| Anthropic or OpenAI models with the AI SDK | `anthropic({ binding })`, `openai({ binding })` | `anthropic({ federation })`, `openai({ federation })` | [Binding](/docs/gateways/configure#cloudflare-federated-credentials), [federation](/docs/gateways/configure#workload-identity-federation) |
+| Anthropic or OpenAI models with the AI SDK | `anthropic({ binding })`, `openai({ binding })` | `anthropic({ federation })`, `openai({ federation })` | [Gateways](/docs/gateways/configure) |
 | Models through Vercel AI Gateway | Not available: the gateway trusts only Vercel's own token | `vercel()` without `AI_GATEWAY_API_KEY` | [Gateways](/docs/gateways/configure) |
-| Claude Code or Codex Drivers | `federation` with `identityToken` | `federation` | [Federation](/docs/gateways/configure#workload-identity-federation) |
+| Claude Code or Codex Drivers | `federation` with `identityToken` | `federation` | [Gateways](/docs/gateways/configure) |
 
 None of these options falls back to a stored key. When the identity is missing or the provider refuses it, the call fails.
 
