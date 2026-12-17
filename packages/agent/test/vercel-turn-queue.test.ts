@@ -595,11 +595,13 @@ it("does not start the Driver after losing the queue claim", async () => {
 it("ends a turn that the queue never delivered without sending its input twice", async () => {
   const turn = queuedTurn({ steps: ["Unexpected."] })
   await turn.start()
+  const list = vi.spyOn(turn.store, "list")
   expect(expirations).toHaveLength(1)
   expect(expirations[0]!.payload.input).toBeUndefined()
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000)
   await runQueuedAgentTurn({ attempts: 1, payload: expirations[0]! })
+  expect(list).not.toHaveBeenCalled()
   await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
   await turn.deliver()
   expect(turn.model.prompts).toHaveLength(0)

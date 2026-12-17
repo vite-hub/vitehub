@@ -18,6 +18,7 @@ export async function failInterruptedAgentInvocations(
   store: AgentInvocationStore,
   options: {
     before?: number
+    target?: AgentInvocationSummary
     claimLeaseMs?: number
     limit?: number
     message?: string
@@ -61,6 +62,7 @@ export async function failInterruptedAgentInvocations(
     await emitRunFailed({ event: "invocation.failed", agent: invocation.agentName ?? null, invocationId: invocation.id, error: { message }, failedAt: timestamp })
     return true
   }
+  if (options.target) return await fail(options.target) ? 1 : 0
   do {
     if (!canRecover()) return failed
     const records = await store.list({ cursor, limit, status: ["pending", "running"], ...(options.agentName ? { agentName: options.agentName } : {}) })

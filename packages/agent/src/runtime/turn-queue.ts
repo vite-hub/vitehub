@@ -33,7 +33,7 @@ export async function runQueuedAgentTurn(job: { attempts: number, payload: Agent
     const record = await invocations.getSummary(invocationId)
     if (!record || terminalStatus(record.status)) return
     await recoverInterruptedAgentInvocations(invocations, {
-      agentName: journalAgentName,
+      target: record,
       message: "The queue delivery window ended before the Agent turn finished.",
       recover: current => current.id === invocationId,
       waitForBlocked: false,
