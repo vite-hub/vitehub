@@ -37,6 +37,7 @@ export default defineOperation({
   description: 'List orders ready to pack.',
   kind: 'read',
   input: v.strictObject({}),
+  mcp: { catalog: true },
   run: () => [{ id: '42', title: 'Two boxes of tea' }],
 })
 ```

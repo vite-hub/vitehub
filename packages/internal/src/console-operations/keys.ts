@@ -34,8 +34,8 @@ export const keysList = defineConsoleOperation<{ apiKeys: ConsoleApiKey[] }>()({
   kind: "read",
   description: `List your API keys, the newest first, without their secrets: id, name, start of the key, team, projects, whether it is account-wide, and when it was made, expires, and was last used. Pass team to list only the keys of one team. ${accountOnly}`,
   input: v.object({ team: v.optional(v.pipe(v.string(), v.description("The id or slug of a team from list_teams. Without it, the answer has the keys of every team."))) }),
-  mcp: { name: "list_api_keys", title: "List API keys", idempotent: true },
-  cli: { namespace: "keys", command: "list" },
+  mcp: { tool: "list_api_keys", title: "List API keys" },
+  idempotent: true,
 })
 
 export const keysCreate = defineConsoleOperation<{ apiKey: ConsoleApiKey, key: string }>()({
@@ -49,9 +49,10 @@ export const keysCreate = defineConsoleOperation<{ apiKey: ConsoleApiKey, key: s
     days: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(365), v.description("Days until the key expires, from 1 to 365. The default is 90."))),
     confirm: v.optional(confirmInput),
   }),
-  mcp: { name: "create_api_key", title: "Create an API key" },
-  cli: { namespace: "keys", command: "create", positional: ["name"] },
+  mcp: { tool: "create_api_key", title: "Create an API key" },
+  cli: { positional: ["name"] },
   oauthScope: "keys:write",
+  report: output => `Created the API key ${output.apiKey.name}. Copy the key now: the Console shows it only once.`,
 })
 
 export const keysRevoke = defineConsoleOperation<{ revoked: string }>()({
@@ -59,9 +60,11 @@ export const keysRevoke = defineConsoleOperation<{ revoked: string }>()({
   kind: "destructive",
   description: `Revoke one of your API keys: it stops working at once, and a revoked key cannot come back. Take the id from list_api_keys. ${accountOnly}`,
   input: v.object({ id: v.pipe(v.string(), v.description("The key id from list_api_keys")), confirm: v.optional(confirmInput) }),
-  mcp: { name: "revoke_api_key", title: "Revoke an API key", idempotent: true },
-  cli: { namespace: "keys", command: "revoke", positional: ["id"] },
+  mcp: { tool: "revoke_api_key", title: "Revoke an API key" },
+  idempotent: true,
+  cli: { positional: ["id"] },
   oauthScope: "keys:write",
+  report: output => `Revoked the API key ${output.revoked}.`,
 })
 
 export const mcpConnectionsList = defineConsoleOperation<{ connections: ConsoleMcpConnection[] }>()({
@@ -69,8 +72,8 @@ export const mcpConnectionsList = defineConsoleOperation<{ connections: ConsoleM
   kind: "read",
   description: `List the MCP clients that you connected to the ViteHub MCP, the most recent first, with the client id, name, and when each connected and was last used. ${accountOnly}`,
   input: v.object({}),
-  mcp: { name: "list_mcp_connections", title: "List MCP connections", idempotent: true },
-  cli: { namespace: "mcp-connections", command: "list" },
+  mcp: { tool: "list_mcp_connections", title: "List MCP connections" },
+  idempotent: true,
 })
 
 export const mcpConnectionsRevoke = defineConsoleOperation<{ revoked: string }>()({
@@ -78,9 +81,11 @@ export const mcpConnectionsRevoke = defineConsoleOperation<{ revoked: string }>(
   kind: "destructive",
   description: `Disconnect an MCP client: its access tokens stop working at once and it must ask you to approve again. This also ends the access of the client that makes this call, when it is that client. Take the clientId from list_mcp_connections. ${accountOnly}`,
   input: v.object({ clientId: v.pipe(v.string(), v.description("The client id from list_mcp_connections")), confirm: v.optional(confirmInput) }),
-  mcp: { name: "revoke_mcp_connection", title: "Revoke an MCP connection", idempotent: true },
-  cli: { namespace: "mcp-connections", command: "revoke", positional: ["clientId"] },
+  mcp: { tool: "revoke_mcp_connection", title: "Revoke an MCP connection" },
+  idempotent: true,
+  cli: { positional: ["clientId"] },
   oauthScope: "keys:write",
+  report: output => `Revoked the MCP connection ${output.revoked}.`,
 })
 
 export const keysOperations = [keysList, keysCreate, keysRevoke, mcpConnectionsList, mcpConnectionsRevoke] as const

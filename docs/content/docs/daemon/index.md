@@ -56,5 +56,5 @@ Keep `run()` pending until `signal` aborts. Store a cursor in `state` and read i
 
 Set `instances: 0` or `disabled()` to keep a Daemon off on a deployment. On Vercel, add a remote Database and run `VITEHUB_HOST=vercel VITEHUB_HOST_SOURCE=cli pnpm exec vitehub prepare`, then commit `vercel.json`, `Dockerfile.vitehub`, and `Dockerfile.vitehub.dockerignore`.
 
-Prove one start, one restart with `vitehub daemon restart <name>`, and a stop. Read `vitehub daemon get <name> --json` for `status`, `restarts`, `lastError`, and `state`.
+Prove one start, one restart with `vitehub daemon restart <name>`, and a stop. Read `vitehub daemon get <name> --json` for `status`, `restarts`, `lastError`, and `state` in `output`.
 ::

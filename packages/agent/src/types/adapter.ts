@@ -2,6 +2,7 @@
  * Adapter results, usage, budget, provenance, and the adapter types.
  * Every type here is type-only. This module does not import `../types.ts`, and it adds no runtime code.
  */
+import type { AgentStepLog } from "../internal/step-log.ts"
 import type { Message, StreamEvent } from "../messages.ts"
 import type { MaybePromise, ExecutionBudget } from "@vite-hub/runtime"
 import type { WorkspaceName, ReadonlyWorkspaceFacade, WorkspaceDefinition } from "@vite-hub/workspace"
@@ -144,6 +145,8 @@ export interface AgentAdapterRunContext<
   /** Whether the enclosing Invocation requested execution-budget constraints. */
   executionBudgetActive?: boolean
   toolStepReporter?: AgentRuntimeContext<TRuntimeConfig>["toolStepReporter"]
+  /** Step log of the enclosing Workflow turn. The model Driver replays its recorded steps and records new ones. */
+  stepLog?: AgentStepLog
   driverContributions?: AgentDriverContribution[]
   hasCapabilityCleanup?: boolean
   input: AgentRunInput<TOptions>

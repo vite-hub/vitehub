@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/agent",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Agent DX layer and Vite integration for ViteHub.",
   "keywords": [
     "agent",
@@ -265,7 +265,6 @@
     "@vite-hub/webhooks": "workspace:*",
     "@vite-hub/workspace": "workspace:*",
     "ai": "catalog:ai",
-    "birpc": "catalog:runtime",
     "chat": "catalog:chat",
     "comark": "catalog:markdown",
     "exsolve": "catalog:unjs",

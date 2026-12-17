@@ -34,17 +34,17 @@ function context(root = rootDir) {
 }
 
 function devServer(result: unknown, init: { status?: number } = {}) {
-  return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => {
+  return vi.fn(async (url: string | URL | Request, _request?: RequestInit) => {
     const status = init.status ?? 200
-    if (status < 400) return operationRpcResponse(request?.body, { ok: true, value: result }, { status })
+    if (status < 400) return operationRpcResponse(url, { ok: true, output: result }, { status })
     const error = (result as { error: { code?: string, message: string } }).error
-    return operationRpcResponse(request?.body, { ok: false, code: error.code ?? "EMAIL_FAILED", message: error.message, status })
+    return operationRpcResponse(url, { failure: { code: error.code ?? "EMAIL_FAILED", why: error.message, status }, ok: false })
   })
 }
 
 function sentCall(fetch: ReturnType<typeof devServer>) {
-  const request = fetch.mock.calls[0]?.[1]
-  return { body: operationRpcRequest(request?.body), headers: new Headers(request?.headers), method: request?.method }
+  const [url, request] = fetch.mock.calls[0]!
+  return { body: operationRpcRequest(url, request?.body), headers: new Headers(request?.headers), method: request?.method }
 }
 
 const captured: EmailOutboxMessage = {
@@ -164,7 +164,7 @@ describe("vitehub email outbox", () => {
     await expect(runEmailOutboxCli(["list", "--url", "https://app.example.com"], { ...output.context, consoleRoute }, { fetch })).resolves.toBe(0)
 
     expect(consoleRoute).toHaveBeenCalledWith("https://app.example.com", expect.any(AbortSignal))
-    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://console.example.com/p/a1/_vitehub/rpc"])
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual(["https://console.example.com/p/a1/_vitehub/rpc/email.outbox-list"])
     expect(new Headers(fetch.mock.calls[0]?.[1]?.headers).get("authorization")).toBe("Bearer vhk_secret")
   })
 
@@ -180,7 +180,7 @@ describe("vitehub email outbox", () => {
       "2 messages (limit 50).",
       "",
     ].join("\n"))
-    expect(String(fetch.mock.calls[0]?.[0])).toBe("http://127.0.0.1:4321/_vitehub/rpc")
+    expect(String(fetch.mock.calls[0]?.[0])).toBe("http://127.0.0.1:4321/_vitehub/rpc/email.outbox-list")
     const sent = sentCall(fetch)
     expect(sent).toMatchObject({ body: { input: {}, operation: "email.outbox-list" }, method: "POST" })
     expect(sent.headers.get("x-vitehub-console")).toBe("1")

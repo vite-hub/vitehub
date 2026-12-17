@@ -114,7 +114,7 @@ With the dev server running, read the run with its id:
 pnpm vitehub workflow runs get wrun_miu8k2f1_x7c2p9qa
 ```
 
-The CLI prints the status, each step with its times, and the result. Add `--json` to get the same data as JSON.
+The CLI prints the status, each step with its times, and the result. Add `--json` to get the same data as JSON, in `output`.
 
 You can also start a run without a route:
 

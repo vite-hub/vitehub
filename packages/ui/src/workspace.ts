@@ -34,7 +34,7 @@ export { WorkspaceFileTree } from "./workspace/workspace-file-tree.ts";
 export { WorkspaceGuide } from "./workspace/workspace-guide.ts";
 export { WorkspaceIssues, type WorkspaceIssue } from "./workspace/workspace-issues.ts";
 export { WorkspacePreview, workspacePreviewScript, type WorkspacePreviewDevice } from "./workspace/workspace-preview.ts";
-export { WorkspaceShell, type WorkspaceLayout, type WorkspaceSplits, type WorkspaceTab, type WorkspaceTabItem } from "./workspace/workspace-shell.ts";
+export { WorkspaceShell, type WorkspaceLayout, type WorkspacePane, type WorkspaceSplits, type WorkspaceTab, type WorkspaceTabItem } from "./workspace/workspace-shell.ts";
 export { WorkspaceSidebar, type WorkspaceSidebarAction } from "./workspace/workspace-sidebar.ts";
 export { WorkspaceStart } from "./workspace/workspace-start.ts";
 export { WorkspaceStatus, workspaceLanguage, type WorkspaceCursor } from "./workspace/workspace-status.ts";

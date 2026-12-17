@@ -161,20 +161,21 @@ describe("Webhooks in a built Nitro 3 app", () => {
       onTestFinished(() => {
         vi.unstubAllEnvs()
       })
-      const cli = (...args: string[]) => runCli(root, [vitehub(options), sendPlugin], ["webhooks", ...args, "--url", `http://127.0.0.1:${server.port}`])
+      const cli = (...args: string[]) => runCli(root, [vitehub(options), sendPlugin], ["webhooks", ...args, "--url", `http://127.0.0.1:${server.port}`, "--json"])
+      const output = (result: { stdout: string }) => (JSON.parse(result.stdout) as { output: unknown }).output
       const listed = await cli("endpoints")
       expect(listed.stderr).toBe("")
       expect(listed.exitCode).toBe(0)
-      expect(JSON.parse(listed.stdout)).toEqual([expect.objectContaining({ owner: "user_ana", ownerName: "Ana Ruiz", agent: "t3", host: "203.0.113.10", mine: false, last: expect.objectContaining({ state: "sent", status: 202 }) })])
+      expect(output(listed)).toEqual([expect.objectContaining({ owner: "user_ana", ownerName: "Ana Ruiz", agent: "t3", host: "203.0.113.10", mine: false, last: expect.objectContaining({ state: "sent", status: 202 }) })])
       expect(listed.stdout).not.toMatch(/token=|whsec_|\/hooks|ana@example\.com/)
-      const [first] = JSON.parse(listed.stdout) as Array<{ createdAt: number, id: string }>
+      const [first] = output(listed) as Array<{ createdAt: number, id: string }>
       const next = await cli("endpoints", "--after", JSON.stringify({ createdAt: first!.createdAt, id: first!.id }))
       expect(next.stderr).toBe("")
       expect(next.exitCode).toBe(0)
-      expect(JSON.parse(next.stdout)).toEqual([])
+      expect(output(next)).toEqual([])
       const redelivered = await cli("redeliver", sent.id)
       expect(redelivered.exitCode).not.toBe(0)
-      expect(redelivered.stderr).toContain("WEBHOOKS_DELIVERY_NOT_OWNER")
+      expect(JSON.parse(redelivered.stdout)).toMatchObject({ ok: false, failure: { code: "WEBHOOKS_DELIVERY_NOT_OWNER" } })
       expect(received).toHaveLength(1)
     }
     finally {
@@ -272,10 +273,10 @@ describe("Webhooks in a built Nitro 3 app", () => {
         vi.unstubAllEnvs()
       })
       const cli = async (...args: string[]) => {
-        const result = await runCli(root, vitehub(options), ["webhooks", ...args, "--url", `http://127.0.0.1:${port}`])
+        const result = await runCli(root, vitehub(options), ["webhooks", ...args, "--url", `http://127.0.0.1:${port}`, "--json"])
         expect(result.stderr).toBe("")
         expect(result.exitCode).toBe(0)
-        return JSON.parse(result.stdout) as unknown
+        return (JSON.parse(result.stdout) as { output: unknown }).output
       }
       const listed = await cli("list")
       expect(listed).toEqual([{ name: "t3", url: "T3_WEBHOOK_URL", secret: "T3_WEBHOOK_SECRET", signature: "github", debounceMs: 1_000, events: [], urlSet: true, secretSet: true, host: `127.0.0.1:${address.port}` }])

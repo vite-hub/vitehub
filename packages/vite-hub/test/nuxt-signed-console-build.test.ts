@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest"
 import viteHubNuxt from "vite-hub/nuxt"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { buildNitro, createNuxt, nuxtFixture } from "./support/nuxt-nitro-build.ts"
-import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const ci = await consoleTestKey("CI")
 const publicUrl = "http://app.example.com"
@@ -59,7 +59,7 @@ export default defineSchedule({ cron: "0 9 * * *", timeZone: "Europe/Madrid", ru
       const { default: server } = await import(entry) as { default: { fetch(request: Request): Promise<Response> } }
       const signed = await signedRpcRequest({ key: ci.key, operation: "schedule.list", url: `${publicUrl}/_vitehub/rpc` })
       const body = await signed.text()
-      const localUrl = "http://127.0.0.1/_vitehub/rpc"
+      const localUrl = "http://127.0.0.1/_vitehub/rpc/schedule.list"
       const response = await server.fetch(new Request(localUrl, { body, headers: signed.headers, method: "POST" }))
       expect(response.status, await response.clone().text()).toBe(200)
       expect(await operationRpcResponseResult(response)).toEqual({

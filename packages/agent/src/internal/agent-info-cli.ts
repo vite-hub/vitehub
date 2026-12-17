@@ -249,10 +249,10 @@ async function readDeployedAgent(parsed: ParsedInfoArgs, context: AgentInfoCliCo
     url: parsed.url,
   }, "status.get", parsed.agent === undefined ? {} : { agent: parsed.agent })
   if (!result.ok) {
-    context.stderr.write(`${result.code}: ${result.message}${result.fix ? `\n${result.fix}` : ""}\n`)
+    context.stderr.write(`${result.failure.code}: ${result.failure.why}${result.failure.fix ? `\n${result.failure.fix}` : ""}\n`)
     return 1
   }
-  context.stdout.write(`${JSON.stringify(result.value, null, 2)}\n`)
+  context.stdout.write(`${JSON.stringify(result.output, null, 2)}\n`)
   return 0
 }
 

@@ -25,9 +25,9 @@ function stream() {
 }
 
 function app() {
-  return vi.fn(async (_url: string | URL | Request, request?: RequestInit) => {
-    const { input } = operationRpcRequest(request?.body) as { input: { key: string, value: unknown } }
-    return operationRpcResponse(request?.body, { ok: true, value: { created: true, key: input.key, store: "default", type: typeof input.value } })
+  return vi.fn(async (url: string | URL | Request, request?: RequestInit) => {
+    const { input } = operationRpcRequest(url, request?.body) as { input: { key: string, value: unknown } }
+    return operationRpcResponse(url, { ok: true, output: { created: true, key: input.key, store: "default", type: typeof input.value } })
   })
 }
 
@@ -37,7 +37,7 @@ async function seed(options: Partial<ViteHubCliSeedOptions> = {}) {
   const stderr = stream()
   const context = { cwd: rootDir, env: { VITEHUB_DEV_SERVER_URL: "http://localhost:5173" }, fetch, rootDir, stderr, stdout } as unknown as ViteHubCliContext
   const exitCode = await createKVCliContributor().seeds![0]!.run({ env: context.env, remote: false, ...options }, context)
-  const calls = fetch.mock.calls.map(([url, request]) => ({ url: String(url), ...(operationRpcRequest(request?.body) as { input: Record<string, unknown>, operation: string }) }))
+  const calls = fetch.mock.calls.map(([url, request]) => ({ url: String(url), ...(operationRpcRequest(url, request?.body) as { input: Record<string, unknown>, operation: string }) }))
   return { calls, exitCode, stderr: stderr.output(), stdout: stdout.output() }
 }
 

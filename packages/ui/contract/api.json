@@ -7301,6 +7301,17 @@
           "default": "false"
         },
         {
+          "name": "defaultPane",
+          "type": "WorkspacePane | undefined",
+          "required": false,
+          "values": [
+            "code",
+            "files",
+            "guide",
+            "output"
+          ]
+        },
+        {
           "name": "label",
           "type": "string | undefined",
           "required": false,
@@ -7316,6 +7327,17 @@
             "side"
           ],
           "default": "\"side\""
+        },
+        {
+          "name": "pane",
+          "type": "WorkspacePane | undefined",
+          "required": false,
+          "values": [
+            "code",
+            "files",
+            "guide",
+            "output"
+          ]
         },
         {
           "name": "storageKey",
@@ -7334,6 +7356,10 @@
         }
       ],
       "events": [
+        {
+          "name": "update:pane",
+          "type": "[pane: WorkspacePane]"
+        },
         {
           "name": "update:tab",
           "type": "[tab: WorkspaceTab]"
@@ -7357,6 +7383,7 @@
       "dataSlots": [],
       "rootDataSlots": [],
       "dataAttributes": [
+        "data-compact",
         "data-layout",
         "data-split",
         "data-tab"

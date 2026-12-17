@@ -105,7 +105,7 @@ cloudflared tunnel --url http://127.0.0.1:5173
 Quick Tunnel URLs are public and have no uptime guarantee. Keep playground data
 synthetic.
 
-Open <http://localhost:5173/_vitehub/mcp-client> for the account MCP client. The app playground stays at `/_vitehub/`. The account page sends its calls to `/api/mcp-client`, and `mcp-client-fixture.ts` answers them. Northwind Ledger (`http://localhost:5173/mcp`) has Maxi and Lucía through OAuth, Lucía's API key, and Sam, who is signed out. Open the connection selector and choose **Add an account** to sign in as Sam through the real OAuth callback page. Restart the playground to reset the connections.
+Open <http://localhost:5173/_vitehub/mcp-client> for the account MCP client. The app playground stays at `/_vitehub/`. The account page sends its calls to `/api/mcp-client/<operation>`, and `mcp-client-fixture.ts` answers them. Northwind Ledger (`http://localhost:5173/mcp`) has Maxi and Lucía through OAuth, Lucía's API key, and Sam, who is signed out. Open the connection selector and choose **Add an account** to sign in as Sam through the real OAuth callback page. Restart the playground to reset the connections.
 
 In **Tools**, run `get_finances` with the `household` scope as Maxi and Lucía. Open **Doctor** below **Server** to check each answer, then return to **Tools** to compare the balances. In **Skills**, open **Monthly review** and choose **Read** to see `skill://monthly-review/SKILL.md`. Switch to Docs Search (`https://docs.example.com/mcp`) to try a server with only tools and no sign-in.
 

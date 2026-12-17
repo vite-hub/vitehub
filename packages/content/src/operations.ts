@@ -1,5 +1,5 @@
 import { isPlainRecord } from "@vite-hub/internal/object"
-import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
+import { operationRpcBase, operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { defineOperation } from "@vite-hub/internal/operations"
 import { siteDraftLink } from "@vite-hub/internal/site-token"
 import { ViteHubError } from "@vite-hub/runtime"
@@ -101,14 +101,14 @@ function pendingChange(state: Exclude<ContentDocumentState, "published">) {
 }
 
 const collections = defineOperation({
-  cli: { command: "collections" },
   description: "List collections and singletons with their fields and document counts.",
   input: v.strictObject({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.collections",
-  run: async (_input, context): Promise<ContentDevCollectionsResult> => attempt(async () => {
+  run: async (_input, ctx): Promise<ContentDevCollectionsResult> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const visible = await readableCollections(content, access)
     return {
       collections: await Promise.all(visible.map(async (collection): Promise<ContentDevCollection> => {
@@ -141,14 +141,15 @@ const collections = defineOperation({
 })
 
 const snapshot = defineOperation({
-  cli: { command: "export" },
+  cli: { command: ["content", "export"] },
   description: "Read all declared collections at one published revision. Excludes drafts, history, Sources and Blob data.",
   input: v.strictObject({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.snapshot",
-  run: async (_input, context) => attempt(async () => {
+  run: async (_input, ctx) => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const revision = await content.head("published")
     const documents: Array<{ collection: string, id: string, text: string }> = []
     for (const collection of content.collections()) {
@@ -170,14 +171,15 @@ const snapshot = defineOperation({
 })
 
 const list = defineOperation({
-  cli: { command: "list", positional: ["collection"] },
+  cli: { positional: ["collection"] },
   description: "List the documents of a collection with their state, title, and field issues. Reads the draft unless ref is published.",
   input: v.strictObject({ collection: text, cursor: optionalText, limit: v.optional(limit), ref: v.optional(ref), search: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.list",
-  run: async (input, context): Promise<ContentDevListResult> => attempt(async () => {
+  run: async (input, ctx): Promise<ContentDevListResult> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const collection = content.collection(input.collection)
     await access.allow("read-draft", collection.name)
     const selectedRef = input.ref ?? "draft"
@@ -258,14 +260,15 @@ async function pathIndexOf(content: ContentOperationsRuntime, collection: AnyCon
 }
 
 const resolveDocument = defineOperation({
-  cli: { command: "resolve", positional: ["path"] },
+  cli: { positional: ["path"] },
   description: "Find the document whose public URL is a path, for the Edit button of the comments overlay. Null when no readable document has it.",
   input: v.strictObject({ path: v.pipe(v.string(), v.minLength(1), v.maxLength(2_000)) }),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.resolve",
-  run: async (input, context): Promise<{ collection: string, id: string } | null> => attempt(async () => {
+  run: async (input, ctx): Promise<{ collection: string, id: string } | null> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const wanted = normalizeUrl(input.path)
     const candidates = content.collections().filter(collection => collection.routable && (routePattern(collection)?.test(wanted) ?? true))
     const selectedRef = content.preview?.active() ? "draft" : "published"
@@ -299,14 +302,15 @@ function documentTemplate(collection: AnyContentCollection, id: string): { path:
 }
 
 const show = defineOperation({
-  cli: { command: "show", positional: ["collection", "id"] },
+  cli: { positional: ["collection", "id"] },
   description: "Print the stored file of one document, frontmatter included, and its field issues. Omit the id for a singleton.",
   input: v.strictObject({ collection: text, create: v.optional(v.boolean()), id: optionalText, ref: v.optional(ref) }),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.show",
-  run: async (input, context): Promise<ContentDevShowResult> => attempt(async () => {
+  run: async (input, ctx): Promise<ContentDevShowResult> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const collection = content.collection(input.collection)
     const id = documentId(collection, input.id, "show")
     const canRead: ReferenceReadPolicy = (name, id) => access.can("read-draft", name, id)
@@ -336,14 +340,15 @@ async function withReferenceWarnings(content: ContentOperationsRuntime, collecti
 }
 
 const status = defineOperation({
-  cli: { command: "status", positional: ["collection", "id"] },
+  cli: { positional: ["collection", "id"] },
   description: "Show whether each document is draft, published, changed, or deleted, with field issues and schedules.",
   input: v.strictObject({ collection: optionalText, id: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.status",
-  run: async (input, context): Promise<ContentDevStatusResult> => attempt(async () => {
+  run: async (input, ctx): Promise<ContentDevStatusResult> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const canRead: ReferenceReadPolicy = (name, id) => access.can("read-draft", name, id)
     if (input.id !== undefined) {
       if (input.collection === undefined) throw invalid("Status of one document needs its collection.", "Pass the collection before the id.")
@@ -372,14 +377,15 @@ function diffSide(raw: ContentRawDocument | null): { digest: string, text: strin
 }
 
 const diff = defineOperation({
-  cli: { command: "diff", positional: ["collection", "id"] },
+  cli: { positional: ["collection", "id"] },
   description: "Read both stored files of one document, published and draft, to compare them. Omit the id for a singleton.",
   input: v.strictObject({ collection: text, id: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.diff",
-  run: async (input, context): Promise<ContentDevDiffResult> => attempt(async () => {
+  run: async (input, ctx): Promise<ContentDevDiffResult> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const collection = content.collection(input.collection)
     const id = documentId(collection, input.id, "diff")
     await access.allow("read-draft", collection.name, id)
@@ -398,19 +404,19 @@ const diff = defineOperation({
 function requestSite(request: Request | undefined): string | undefined {
   if (!request) return undefined
   const { origin, pathname } = new URL(request.url)
-  const mount = pathname.endsWith(operationRpcPath) ? pathname.slice(0, -operationRpcPath.length) : ""
-  return `${origin}${mount}`
+  return `${origin}${operationRpcBase(pathname)?.slice(0, -operationRpcPath.length) ?? ""}`
 }
 
 const share = defineOperation({
-  cli: { command: "share", positional: ["collection", "id"] },
+  cli: { positional: ["collection", "id"] },
   description: "Return a token-free link to the draft of one document. It opens the draft on the page of the document for a person who is signed in to the Console, with no Console page in between. The person who opens it must have draft read access. Omit the id for a singleton.",
   input: v.strictObject({ collection: text, id: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.share",
-  run: async (input, context): Promise<ContentDevShareResult> => attempt(async () => {
+  run: async (input, ctx): Promise<ContentDevShareResult> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const collection = content.collection(input.collection)
     const id = documentId(collection, input.id, "share")
     await access.allow("read-draft", collection.name, id)
@@ -421,7 +427,7 @@ const share = defineOperation({
     if (!draft) throw notFound(collection.name, id)
     const document = `${collection.name}/${id}`
     if (typeof draft.url !== "string" || !draft.url) throw withStatus(contentErrorDiagnostics.CONTENT_PAGE_URL_MISSING({ document }), 409)
-    const requestBase = requestSite(context.request)
+    const requestBase = requestSite(ctx.app.request)
     const configuredSite = content.seo?.site
     const site = requestBase ?? (configuredSite === undefined ? undefined : siteOrigin(configuredSite))
     if (site === undefined) throw withStatus(contentErrorDiagnostics.CONTENT_PAGE_URL_MISSING({ document, path: draft.url }), 409)
@@ -462,17 +468,18 @@ async function readCapped(response: Response): Promise<{ text: string, truncated
 
 const render = defineOperation({
   description: "Render one page of the site in the app and return its HTML, from the draft or from the published content, so you can check a saved draft without a browser. Give a path such as /blog/hello. A redirect is not followed: `location` says where it goes. The page renders without a user, and the HTML stops at 256 KiB. Draft rendering needs `authorizeDraftRender` and `read-draft` access to every collection.",
-  cli: false,
   input: v.strictObject({ path: text, ref: v.optional(ref) }),
+  exclude: { cli: "A terminal has no use for the HTML of a page. Read a document with `vitehub content get`." },
   kind: "read",
+  mcp: { catalog: true },
   name: "content.render",
-  run: async (input, context): Promise<ContentDevRenderResult> => attempt(async () => {
+  run: async (input, ctx): Promise<ContentDevRenderResult> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const selectedRef = input.ref ?? "draft"
-    const url = renderUrl(input.path, context.request?.url ?? content.seo?.site ?? "http://localhost")
+    const url = renderUrl(input.path, ctx.app.request?.url ?? content.seo?.site ?? "http://localhost")
     if (selectedRef === "draft") {
-      const { actor, user } = context
+      const { actor, user } = ctx.app
       const caller = actor ? { user, actor: { ...actor, meta: isPlainRecord(actor.meta) ? actor.meta : undefined } } : { user }
       if (!await content.canRenderDraft?.(caller)) {
         throw withStatus(new ViteHubError("CONTENT_FORBIDDEN", "This caller cannot render unrestricted drafts."), 403, "Set authorizeDraftRender in defineContent() for callers allowed to read every draft.")
@@ -490,14 +497,15 @@ const render = defineOperation({
 })
 
 const revisions = defineOperation({
-  cli: { command: "revisions", positional: ["collection", "id"] },
+  cli: { positional: ["collection", "id"] },
   description: "List the revisions that saved, removed, restored, or published one document, newest first.",
   input: v.strictObject({ collection: text, cursor: optionalText, id: optionalText, limit: v.optional(limit), ref: v.optional(ref) }),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.revisions",
-  run: async (input, context): Promise<ContentDevRevisionsResult> => attempt(async () => {
+  run: async (input, ctx): Promise<ContentDevRevisionsResult> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const collection = content.collection(input.collection)
     const id = documentId(collection, input.id, "revisions")
     await access.allow("read-draft", collection.name, id)
@@ -514,7 +522,7 @@ const revisions = defineOperation({
 })
 
 const save = defineOperation({
-  cli: { command: "edit", positional: ["collection", "id"] },
+  cli: { command: ["content", "edit"], positional: ["collection", "id"] },
   description: "Save the whole stored file of one document to the draft. MCP requires ifDigest: the current draft digest, or null for creation. Fails while someone else holds the edit lease, unless lease is override.",
   input: v.strictObject({
     collection: text,
@@ -526,30 +534,32 @@ const save = defineOperation({
     text: v.string(),
   }),
   kind: "write",
-  maxRequestBytes: contentWriteRequestBytes,
+  mcp: { catalog: true },
+  http: { maxBytes: contentWriteRequestBytes },
   name: "content.save",
   scope: () => "edit",
-  run: async (input, context): Promise<ContentDevSaveResult> => write(context, async () => {
+  run: async (input, ctx): Promise<ContentDevSaveResult> => write(ctx, async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const collection = content.collection(input.collection)
     const id = documentId(collection, input.id, "save")
     await access.allow("write", collection.name, id)
-    if (context.surface === "mcp" && input.ifDigest === undefined) {
+    if (ctx.caller === "mcp" && input.ifDigest === undefined) {
       throw withStatus(contentErrorDiagnostics.CONTENT_R0009({ message: "content.save requires ifDigest on MCP calls." }), 400, "Read the draft with content_show and pass its digest, or pass null to create a new document.")
     }
-    const lease = leaseOption(input.lease, context)
+    const lease = leaseOption(input.lease, ctx)
     const parsed = parseDocumentFile(input.text, collection.format)
     if (!("frontmatter" in parsed)) {
       throw withStatus(new ViteHubError("CONTENT_INVALID", `Content document ${JSON.stringify(`${collection.name}/${id}`)} cannot be read as ${collection.format}.`, { details: { collection: collection.name, id, issues: parsed.issues } }), 422)
     }
-    const options: ContentWriteOptions = { metadata: metadata(context), ...lease }
+    const options: ContentWriteOptions = { metadata: metadata(ctx), ...lease }
     if (input.ifDigest !== undefined) options.ifDigest = input.ifDigest
     if (input.ifPublishedDigest !== undefined) options.ifPublishedDigest = input.ifPublishedDigest
     if (input.message !== undefined) options.message = input.message
     return saveResult(await collection.save(id, { body: parsed.body, data: parsed.frontmatter }, options))
   }),
   section: "content",
+  report: () => "Saved the document to the draft.",
 })
 
 function saveResult(document: { collection: string, digest: string, id: string, issues?: ContentFieldIssue[] | undefined, path: string, revision: string }): ContentDevSaveResult {
@@ -559,7 +569,7 @@ function saveResult(document: { collection: string, digest: string, id: string, 
 }
 
 const remove = defineOperation({
-  cli: { command: "delete", positional: ["collection", "id"] },
+  cli: { command: ["content", "delete"], positional: ["collection", "id"] },
   description: "Delete one document from the draft, pinned to the draft digest that you read. The next publish deletes it from the site. Fails while someone else holds the edit lease.",
   input: v.strictObject({
     collection: text,
@@ -569,24 +579,26 @@ const remove = defineOperation({
     message: optionalText,
   }),
   kind: "destructive",
+  mcp: { catalog: true },
   name: "content.remove",
   scope: () => "edit",
-  run: async (input, context): Promise<ContentDevRemoveResult> => write(context, async () => {
+  run: async (input, ctx): Promise<ContentDevRemoveResult> => write(ctx, async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const collection = content.collection(input.collection)
     const id = documentId(collection, input.id, "remove")
     await access.allow("write", collection.name, id)
-    const options: ContentWriteOptions = { ifDigest: input.ifDigest, metadata: metadata(context), ...leaseOption(input.lease, context) }
+    const options: ContentWriteOptions = { ifDigest: input.ifDigest, metadata: metadata(ctx), ...leaseOption(input.lease, ctx) }
     if (input.message !== undefined) options.message = input.message
     await collection.remove(id, options)
     return { collection: collection.name, id }
   }),
   section: "content",
+  report: () => "Deleted the document from the draft.",
 })
 
 const restore = defineOperation({
-  cli: { command: "restore", positional: ["collection", "id"] },
+  cli: { positional: ["collection", "id"] },
   description: "Save the version of one document from an earlier revision as its draft. Publishes nothing. Pass ifDigest, the current draft digest or null, to restore only over what you read.",
   input: v.strictObject({
     collection: text,
@@ -597,25 +609,26 @@ const restore = defineOperation({
     revision: text,
   }),
   kind: "write",
+  mcp: { catalog: true },
   name: "content.restore",
   scope: () => "edit",
-  run: async (input, context): Promise<ContentDevSaveResult> => write(context, async () => {
+  run: async (input, ctx): Promise<ContentDevSaveResult> => write(ctx, async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const collection = content.collection(input.collection)
     const id = documentId(collection, input.id, "restore")
     await access.allow("write", collection.name, id)
-    const options: ContentWriteOptions = { metadata: metadata(context), ...leaseOption(input.lease, context) }
+    const options: ContentWriteOptions = { metadata: metadata(ctx), ...leaseOption(input.lease, ctx) }
     if (input.ifDigest !== undefined) options.ifDigest = input.ifDigest
     if (input.message !== undefined) options.message = input.message
     options.canReadDocument = (name, id) => access.can("read-draft", name, id)
     return saveResult(await collection.restore(id, input.revision, options))
   }),
   section: "content",
+  report: () => "Saved the earlier version of the document as its draft.",
 })
 
 const publish = defineOperation({
-  cli: { command: "publish" },
   description: "Publish draft documents in two steps. First call it with dryRun to list the changes and their draft digests: add collection to list one collection, and ids, which need collection, to list some of its documents. Then call it with only expect, the confirmed digests, and an optional message: collection and ids are not allowed then. Publishes in one revision; a draft saved after the dry run fails the publish.",
   input: v.strictObject({
     collection: optionalText,
@@ -627,12 +640,13 @@ const publish = defineOperation({
     sourceOnly: v.optional(v.boolean()),
   }),
   kind: "destructive",
-  maxRequestBytes: contentWriteRequestBytes,
+  mcp: { catalog: true },
+  http: { maxBytes: contentWriteRequestBytes },
   name: "content.publish",
   readOnlyWhen: input => input.dryRun === true,
-  run: async (input, context): Promise<ContentDevPublishResult> => attempt(async () => {
+  run: async (input, ctx): Promise<ContentDevPublishResult> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     if (input.dryRun) {
       const canRead: ReferenceReadPolicy = (name, id) => access.can("read-draft", name, id)
       if (input.expect !== undefined) throw invalid("A publish dry run selects documents with collection and ids, not expect.")
@@ -669,7 +683,7 @@ const publish = defineOperation({
     if (input.expect === undefined) throw invalid("A publish needs expect: the draft digests from a dry run that the user confirmed.", "Run it with dryRun first, then send the digests it listed as expect.")
     if (input.collection !== undefined || input.ids !== undefined || input.sourceOnly !== undefined) throw invalid("A publish names its documents in expect. Do not combine it with collection, ids, or sourceOnly.")
     for (const document of input.expect) await access.allow("publish", document.collection, document.id)
-    const options: ContentPublishOptions = { expect: input.expect, metadata: metadata(context) }
+    const options: ContentPublishOptions = { expect: input.expect, metadata: metadata(ctx) }
     if (input.ifHead !== undefined) options.ifHead = input.ifHead
     if (input.message !== undefined) options.message = input.message
     const result = await content.publish(options)
@@ -683,50 +697,55 @@ const publish = defineOperation({
     }
   }),
   section: "content",
+  report: (_output, input) => input.dryRun ? "Listed the changes that a publish would make." : "Published the draft documents.",
 })
 
 const schedule = defineOperation({
-  cli: { command: "schedule" },
   description: "Publish the listed source-locale drafts at a later time, pinned to the digests of a dry run with sourceOnly. A Schedule Definition that calls content.publishDue() runs it.",
   input: v.strictObject({ at: text, expect: expectations, message: optionalText }),
   kind: "destructive",
+  mcp: { catalog: true },
   name: "content.schedule",
-  run: async (input, context) => attempt(async () => {
+  run: async (input, ctx) => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     for (const document of input.expect) await access.allow("publish", document.collection, document.id)
-    return await content.schedule({ at: input.at, expect: input.expect, metadata: metadata(context), ...(input.message === undefined ? {} : { message: input.message }) })
+    return await content.schedule({ at: input.at, expect: input.expect, metadata: metadata(ctx), ...(input.message === undefined ? {} : { message: input.message }) })
   }),
   section: "content",
+  report: () => "Scheduled the publish of the drafts.",
 })
 
 const unschedule = defineOperation({
-  cli: { command: "unschedule", positional: ["schedule"] },
+  cli: { positional: ["schedule"] },
   description: "Cancel a pending schedule, or dismiss a failed one.",
   input: v.strictObject({ schedule: text }),
   kind: "destructive",
+  mcp: { catalog: true },
   name: "content.unschedule",
-  run: async (input, context): Promise<ContentDevUnscheduleResult> => attempt(async () => {
+  run: async (input, ctx): Promise<ContentDevUnscheduleResult> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const found = (await content.schedules()).find(entry => entry.id === input.schedule)
     if (!found) throw withStatus(new ViteHubError("CONTENT_NOT_FOUND", `No schedule ${JSON.stringify(input.schedule)}. It already ran or was cancelled.`), 404)
     for (const document of found.expect) await access.allow("publish", document.collection, document.id)
-    await content.unschedule(input.schedule, { metadata: metadata(context) })
+    await content.unschedule(input.schedule, { metadata: metadata(ctx) })
     return { schedule: input.schedule }
   }),
   section: "content",
+  report: () => "Canceled the schedule.",
 })
 
 const schedules = defineOperation({
-  cli: { command: "scheduled", positional: ["collection", "id"] },
+  cli: { command: ["content", "scheduled"], positional: ["collection", "id"] },
   description: "List pending, overdue, and failed schedules, earliest first.",
   input: v.strictObject({ collection: optionalText, id: optionalText, status: v.optional(v.picklist(["pending", "overdue", "failed"] satisfies ContentScheduleStatus[])) }),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.schedules",
-  run: async (input, context): Promise<ContentDevSchedulesResult> => attempt(async () => {
+  run: async (input, ctx): Promise<ContentDevSchedulesResult> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     if (input.id !== undefined && input.collection === undefined) throw invalid("Schedules of one document need its collection.", "Pass the collection before the id.")
     const collection = input.collection === undefined ? undefined : content.collection(input.collection)
     const id = collection && input.id === undefined && collection.kind === "singleton" ? collection.id : input.id
@@ -746,14 +765,14 @@ const schedules = defineOperation({
 })
 
 const sitemap = defineOperation({
-  cli: { command: "sitemap" },
   description: "List the sitemap URLs of published documents of collections, and documents of Sources, with a url.",
   input: v.strictObject({ site: optionalText }),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.sitemap",
-  run: async (input, context): Promise<ContentDevSitemapResult> => attempt(async () => {
+  run: async (input, ctx): Promise<ContentDevSitemapResult> => attempt(async () => {
     const content = await contentRuntime()
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     const entries = await content.sitemap(input.site === undefined ? {} : { site: input.site })
     const collections = new Set(content.collections().map(collection => collection.name))
     const allowed = await Promise.all(entries.map(async entry => !collections.has(entry.collection) || (await access.can("read-draft", entry.collection) && await access.can("read-draft", entry.collection, entry.id))))
@@ -783,10 +802,11 @@ function headSource(heads: ContentSourceHeads, source: string | undefined): stri
 const sourceName = v.optional(text)
 
 const head = defineOperation({
-  cli: { command: "head", positional: ["source"] },
+  cli: { positional: ["source"] },
   description: "Show the commit that each github() Source serves, the rejected commit, the last webhook delivery, and what holds the head back.",
   input: v.strictObject({ source: sourceName }),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.head",
   run: async (input): Promise<ContentDevHeadResult> => attempt(async () => {
     const heads = sourceHeads(await contentRuntime())
@@ -797,46 +817,51 @@ const head = defineOperation({
 })
 
 const advance = defineOperation({
-  cli: { command: "advance", positional: ["source"] },
+  cli: { positional: ["source"] },
   description: "Move the head of a github() Source to the latest commit of its branch when every document parses and `content check` finds no error. A pinned head does not move.",
   input: v.strictObject({ source: sourceName }),
   kind: "write",
+  mcp: { catalog: true },
   name: "content.advance",
   run: async (input): Promise<ContentSourceHead> => attempt(async () => {
     const heads = sourceHeads(await contentRuntime())
     return await heads.advance(headSource(heads, input.source))
   }),
   section: "content",
+  report: () => "Moved the head of the Source to the latest commit of its branch.",
 })
 
 const pin = defineOperation({
-  cli: { command: "pin", positional: ["sha", "source"] },
+  cli: { positional: ["sha", "source"] },
   description: "Serve one full commit SHA of a github() Source until unpin, for example to roll back. The commit must parse and pass the check.",
   input: v.strictObject({ sha: text, source: sourceName }),
   kind: "destructive",
+  mcp: { catalog: true },
   name: "content.pin",
   run: async (input): Promise<ContentSourceHead> => attempt(async () => {
     const heads = sourceHeads(await contentRuntime())
     return await heads.pin(input.sha, headSource(heads, input.source))
   }),
   section: "content",
+  report: () => "Pinned the Source to the commit.",
 })
 
 const unpin = defineOperation({
-  cli: { command: "unpin", positional: ["source"] },
+  cli: { positional: ["source"] },
   description: "Remove the pin of a github() Source and move its head to the latest valid commit of its branch.",
   input: v.strictObject({ source: sourceName }),
   kind: "destructive",
+  mcp: { catalog: true },
   name: "content.unpin",
   run: async (input): Promise<ContentSourceHead> => attempt(async () => {
     const heads = sourceHeads(await contentRuntime())
     return await heads.unpin(headSource(heads, input.source))
   }),
   section: "content",
+  report: () => "Removed the pin of the Source.",
 })
 
 const previews = defineOperation({
-  cli: { command: "previews" },
   description: "List the /pr/<number>/<path> preview links of the pages that a pull request adds or changes. A private pull request, such as a CMS publish, gets signed links.",
   input: v.strictObject({
     pr: v.pipe(v.number(), v.integer(), v.minValue(1)),
@@ -844,6 +869,7 @@ const previews = defineOperation({
     maxAge: v.optional(v.pipe(v.number(), v.integer(), v.minValue(60), v.maxValue(86_400))),
   }),
   kind: "write",
+  mcp: { catalog: true },
   name: "content.previews",
   run: async (input): Promise<ContentDevPreviewsResult> => attempt(async () => {
     const sources: unknown = Reflect.get(Object(await contentRuntime()), "sources")
@@ -856,6 +882,7 @@ const previews = defineOperation({
     return { ...links, expiresAt: links.expiresAt?.toISOString() ?? null }
   }),
   section: "content",
+  report: () => "Made the preview links of the pull request.",
 })
 
 function contentChecker(content: ContentOperationsRuntime): (options: { source?: string, sha?: string, ref?: ContentRef }, canRead: ReferenceReadPolicy) => Promise<ContentCheckResult> {
@@ -865,15 +892,16 @@ function contentChecker(content: ContentOperationsRuntime): (options: { source?:
 }
 
 const check = defineOperation({
-  cli: { command: "check", positional: ["source"] },
+  cli: { positional: ["source"] },
   description: "Check the documents of the Sources: frontmatter against the schema, links to missing pages or headings, and title and description rules. A github() Source is checked at sha, or at the latest commit of its branch. Without source, also check each document of each collection on ref (default published) against its fields, and warn about references with no target. With no github() Source, sha names the commit of the collections on the GitHub store.",
   input: v.strictObject({ source: sourceName, sha: v.optional(text), ref: v.optional(ref) }),
   kind: "read",
+  mcp: { catalog: true },
   name: "content.check",
-  run: async (input, context): Promise<ContentCheckResult> => attempt(async () => {
+  run: async (input, ctx): Promise<ContentCheckResult> => attempt(async () => {
     const content = await contentRuntime()
     const run = contentChecker(content)
-    const access = guard(content, context)
+    const access = guard(content, ctx)
     return await run(input, (name, id) => access.can("read-draft", name, id))
   }),
   section: "content",

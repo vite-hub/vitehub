@@ -1,4 +1,4 @@
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { describe, expect, it } from "vitest"
 
 import { compressOperations, createCompressOperations } from "../src/operations.ts"
@@ -12,14 +12,14 @@ const modes = ["auto", "always", "off"] as const
 
 function call(operations: typeof compressOperations, input: unknown) {
   const registry = createOperationRegistry([{ operations }])
-  return runOperation(registry, "compress.plan", input, { access: { mode: "app", sections: "all" }, surface: "console", user: null })
+  return registry.call("compress.plan", input, { app: { access: { mode: "app", sections: "all" }, user: null }, caller: "http" })
 }
 
 describe("compress.plan operation", () => {
-  it("declares a read operation in the compress CLI namespace", () => {
+  it("declares a read operation", () => {
     expect(compressOperations).toHaveLength(1)
     const [plan] = compressOperations
-    expect(plan).toMatchObject({ cli: { namespace: "compress" }, kind: "read", name: "compress.plan", user: false })
+    expect(plan).toMatchObject({ kind: "read", name: "compress.plan", user: false })
     expect(plan?.description).toBe("Show the resolved compression and ETag plan for a host.")
   })
 
@@ -29,7 +29,7 @@ describe("compress.plan operation", () => {
         it(`matches resolveCompressPlan for ${host}, mode ${mode}, dev ${dev}`, async () => {
           const options: CompressOption = { mode }
           const result = await call(createCompressOperations(options), { dev, host })
-          expect(result).toEqual({ ok: true, value: resolveCompressPlan(options, host, { dev }) })
+          expect(result).toEqual(expect.objectContaining({ ok: true, output: resolveCompressPlan(options, host, { dev }) }))
         })
       }
     }
@@ -37,21 +37,21 @@ describe("compress.plan operation", () => {
 
   it("keeps gzip only for Cloudflare in always mode", async () => {
     const result = await call(createCompressOperations({ mode: "always" }), { host: "cloudflare" })
-    expect(result).toMatchObject({ ok: true, value: { compressor: "server", encodings: ["gzip"] } })
+    expect(result).toMatchObject({ ok: true, output: { compressor: "server", encodings: ["gzip"] } })
   })
 
   it("reports static precompression on Node", async () => {
     const result = await call(createCompressOperations({ static: true }), { host: "node" })
-    expect(result).toMatchObject({ ok: true, value: { compressor: "server", staticPrecompress: { brotli: true, gzip: true, zstd: true } } })
+    expect(result).toMatchObject({ ok: true, output: { compressor: "server", staticPrecompress: { brotli: true, gzip: true, zstd: true } } })
   })
 
   it("falls back to the host that the plugin resolved", async () => {
     const result = await call(createCompressOperations(true, "vercel"), {})
-    expect(result).toMatchObject({ ok: true, value: { compressor: "host", dev: false } })
+    expect(result).toMatchObject({ ok: true, output: { compressor: "host", dev: false } })
   })
 
   it("returns null when compression is off", async () => {
-    expect(await call(createCompressOperations(false), { host: "node" })).toEqual({ ok: true, value: null })
+    expect(await call(createCompressOperations(false), { host: "node" })).toEqual(expect.objectContaining({ ok: true, output: null }))
   })
 
   it("rejects an unknown host", async () => {
