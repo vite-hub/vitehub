@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useShortcut } from "@ui-sdk/vue/shortcuts";
+import { SidebarFooter } from "@vite-hub/ui";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
@@ -14,7 +15,7 @@ import { isConsoleSignInRequired, requestConsoleOperation } from "../client/requ
 import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDetails, subscribeConsoleNavigation } from "../client/sections";
 import { openConsoleAddPrimitive } from "../client/add-primitive";
 import { consoleSiteAccessProject } from "../client/site-access";
-import { closeConsoleSidebarDrawer, consoleAddPrimitiveOpen, openConsoleSearch } from "../client/sidebar";
+import { closeConsoleSidebarDrawer, consoleAddPrimitiveOpen, consoleSidebarOpen, openConsoleSearch } from "../client/sidebar";
 import { decodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
 import { consoleGoToKey, consoleOverviewShortcut, consoleSectionGroupLabels, consoleSectionPageRouteName, consoleSectionShortcut, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
 import ConsoleProjectSwitcher from "./console-project-switcher.vue";
@@ -225,18 +226,20 @@ onBeforeUnmount(() => {
       </ConsoleSidebarItem>
     </div>
 
-    <div v-if="navigation" class="vitehub-sidebar__group">
-      <ConsoleSidebarItem class="vitehub-sidebar__quiet" label="Add primitive" icon="i-lucide-plus" @click="addPrimitive" />
-    </div>
-
     <ConsoleAddPrimitive v-if="addPrimitiveLoaded" :app-name="app.name" :navigation="navigation" />
 
     <template #footer>
-      <ConsoleSidebarItem v-if="projects.current.value" label="Visit site" icon="i-lucide-external-link" :href="projectAppUrl('/')" target="_blank" rel="noreferrer" />
-      <ConsoleSidebarItem v-if="commentUrl" label="Comment on site" icon="i-lucide-message-square-plus" :href="commentUrl" target="_blank" rel="noopener" />
-      <!-- An `account` Console signs people in to itself, not to the app. -->
-      <ConsoleAccountMenu v-if="projects.mode === 'account'" />
-      <ConsoleUserMenu v-else />
+      <SidebarFooter class="p-0" :stacked="!consoleSidebarOpen">
+        <template #actions>
+          <ConsoleAccountMenu v-if="projects.mode === 'account'" icon-only />
+          <ConsoleUserMenu v-else />
+          <ConsoleSidebarItem v-if="projects.current.value" icon-only label="Visit site" icon="i-lucide-external-link" :href="projectAppUrl('/')" target="_blank" rel="noreferrer" />
+          <ConsoleSidebarItem v-if="commentUrl" icon-only label="Comment on site" icon="i-lucide-message-square-plus" :href="commentUrl" target="_blank" rel="noopener" />
+        </template>
+        <template v-if="navigation" #trailing>
+          <ConsoleSidebarItem icon-only label="Add primitive" icon="i-lucide-plus" class="vitehub-sidebar__add" aria-haspopup="dialog" @click="addPrimitive" />
+        </template>
+      </SidebarFooter>
     </template>
   </ConsoleSidebar>
 </template>

@@ -296,7 +296,11 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
     scrollbar-width: none;
   }
 
-  .vitehub-sidebar__scroll {
+  .vitehub-sidebar[data-open] .vitehub-sidebar__scroll {
+    min-height: 4.5rem;
+  }
+
+  .vitehub-sidebar:not([data-open]) .vitehub-sidebar__scroll {
     flex: 1 0 auto;
     overflow: visible;
   }
@@ -342,8 +346,17 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
   opacity: 1;
 }
 
-.vitehub-sidebar__quiet {
-  color: var(--ui-text-dimmed);
+.vitehub-sidebar__item[data-icon-only] {
+  aspect-ratio: 1;
+  justify-content: center;
+  padding: 0;
+  width: auto;
+}
+
+.vitehub-sidebar__add {
+  background: var(--ui-bg-accented);
+  border-radius: 50%;
+  color: var(--foreground);
 }
 
 /* Touch screens get 44px rows, so taps land. */
@@ -354,7 +367,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
     position: relative;
   }
 
-  .vitehub-sidebar__item::after {
+  .vitehub-sidebar__item:not([data-icon-only])::after {
     content: "";
     inset-block: 0;
     inset-inline: -0.28125rem;

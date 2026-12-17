@@ -127,11 +127,14 @@ it("keeps the toggle by the brand and opens the linked site from the sidebar foo
   const { app, root } = mount(ConsoleRail, { sectionsBase: "/site/sections" })
   try {
     expect(root.querySelector(".vitehub-sidebar__top button[aria-expanded]")).not.toBeNull()
-    const links = () => [...root.querySelectorAll('nav > a[target="_blank"]')].map(link => [link.textContent?.trim(), link.getAttribute("href")])
+    const footer = root.querySelector('[data-slot="sidebar-footer-actions"]')!
+    const links = () => [...footer.querySelectorAll('a[target="_blank"]')].map(link => [link.getAttribute("aria-label"), link.getAttribute("href")])
     await vi.waitFor(() => expect(links()).toEqual([
       ["Visit site", `${origin}/portal/`],
       ["Comment on site", `${origin}/portal/_vitehub/site?return=%2F%3Fvitehub%3Dcomments&project=demo`],
     ]))
+    expect(footer.querySelector('button[aria-label="Preferences"]')).not.toBeNull()
+    expect(footer.querySelector('[data-slot="sidebar-footer-trailing"] button[aria-label="Add primitive"]')).not.toBeNull()
   }
   finally {
     app.unmount()
@@ -206,7 +209,8 @@ describe("Console that the app refuses", () => {
     try {
       await vi.waitFor(() => expect(root.querySelector("[data-slot=skeleton]")).toBeNull())
       expect(buttons()).not.toContain("Retry loading primitives")
-      expect(root.textContent).not.toContain("Comment on site")
+      expect(root.querySelector('[aria-label="Comment on site"]')).toBeNull()
+      expect(root.querySelector('[aria-label="Add primitive"]')).toBeNull()
 
       mocks.requestConsole.mockResolvedValue({ sections: ["kv"] })
       await loadConsoleNavigation(base)
