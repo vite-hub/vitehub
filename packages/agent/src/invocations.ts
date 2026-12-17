@@ -2743,6 +2743,11 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         pendingObservations.push(queuedObservation)
         writeNextObservation()
       }
+      const releaseClaim = async () => {
+        stopHeartbeat()
+        if (ownsRecord) await write(() => boundedStore(() => store.release(recordId, claimId)))
+        ownsRecord = false
+      }
       return {
         abortSignal: cancellation.signal,
         get createdNew() { return createdNew },
@@ -2754,7 +2759,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           if (!stepLog || !getSteps || !interruptedWhileRunning || !ownsRecord) return false
           const steps = await boundedStore(() => getSteps.call(store, recordId))
           if (!Array.isArray(steps)) {
-            await this.releaseClaim()
+            await releaseClaim()
             throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "read the interrupted Workflow steps" })
           }
           if (!stepLog.resume(steps)) return false
@@ -2805,11 +2810,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           })
           return confirmed
         },
-        async releaseClaim() {
-          stopHeartbeat()
-          if (ownsRecord) await write(() => boundedStore(() => store.release(recordId, claimId)))
-          ownsRecord = false
-        },
+        releaseClaim,
         ...(agentName ? { agentName } : {}),
         configuration: options.configuration,
         id: recordId,
