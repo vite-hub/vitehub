@@ -122,6 +122,7 @@ const pages: Record<string, string> = {
   TraceIcon: "trace",
   TraceLine: "trace",
   TraceTitle: "trace",
+  Workbench: "agent-session",
 };
 
 const workspacePages: Record<string, string> = {
