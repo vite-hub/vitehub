@@ -339,9 +339,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   }
 
   /** `eligible()` with the approval evidence that admits a PR through `lifecycle.approval`. */
-  async function eligibleNow(repository: string, pr: Snapshot["pr"], snapshot: Snapshot | undefined, signal?: AbortSignal): Promise<boolean> {
+  async function eligibleNow(repository: string, pr: Snapshot["pr"], readSnapshot: () => Snapshot | Promise<Snapshot | undefined>, signal?: AbortSignal): Promise<boolean> {
     if (pullRequestInbox.eligible(repository, pr)) return true;
-    if (!approvalAdmission || !snapshot) return false;
+    if (!approvalAdmission) return false;
+    const snapshot = await readSnapshot();
+    if (!snapshot) return false;
     return pullRequestInbox.eligible(repository, pr, snapshot, await verifiedWriters(snapshot, signal));
   }
   const freshnessReader: BaseFreshnessReader = {
@@ -720,7 +722,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
       const match = /^fork-head-push:(.+)#(\d+)$/.exec(key);
       if (!match || !isRuntimeRecord(value) || !hasRuntimeType(value.branch, "string") || !hasRuntimeType(value.sha, "string")) continue;
       const [, repository, number] = match;
-      if ((await pullRequestInbox.get(repository, Number(number)))?.status !== "terminal") continue;
+      if ((await pullRequestInbox.claimState(repository, Number(number)))?.status !== "terminal") continue;
       const reopen = await pullRequestInbox.meta(forkReopenKey(repository, Number(number)));
       if (isRuntimeRecord(reopen) && reopen.closing === true) continue;
       try {
@@ -2270,7 +2272,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             await pullRequestInbox.release(inboxClaim);
             return;
           }
-          if (!await eligibleNow(repository, inboxClaim.snapshot.pr, inboxClaim.snapshot, passSignal)) {
+          if (!await eligibleNow(repository, inboxClaim.snapshot.pr, () => inboxClaim.snapshot, passSignal)) {
             await pullRequestInbox.finish(inboxClaim, {
               text: statusProjectionText({ ...inboxClaim.snapshot, status: "terminal" }),
               terminal: true,
@@ -2579,16 +2581,17 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               let observePendingPush: ((current: Snapshot) => void) | undefined;
               const pendingInboxHeads = new Set([pullRequest.headRefOid]);
               const readOperation = new AsyncLocalStorage<boolean>();
-              const assertLeaseHeld = async () => {
+              const assertLeaseHeld = async <T extends Pick<Snapshot, "lease" | "leaseUntil">>(read: () => Promise<T | undefined>) => {
                 abortSignal.throwIfAborted();
-                const current = await pullRequestInbox.get(repository, number);
+                const current = await read();
                 if (current?.lease !== inboxClaim.token || current.leaseUntil <= pullRequestInbox.now()) {
                   throw new DOMException("Pull request lease lost.", "AbortError");
                 }
                 return current;
               };
+              const readSnapshotWithLease = () => assertLeaseHeld(() => pullRequestInbox.get(repository, number));
               const assertLease = async () => {
-                const current = await assertLeaseHeld();
+                const current = await readSnapshotWithLease();
                 observePendingPush?.(current);
                 for (const [id, reopens] of ownedResolutions) {
                   if ((current.threadReopens?.[id] ?? 0) !== reopens) throw new DOMException("An addressed review thread was reopened.", "AbortError");
@@ -2692,7 +2695,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               };
               const operationHost: Pick<GitHubHost, "forge"> = {
                 forge: async (input) => {
-                  await (readOperation.getStore() ? assertLeaseHeld() : assertLease());
+                  if (readOperation.getStore()) await assertLeaseHeld(() => pullRequestInbox.claimState(repository, number));
+                  else await assertLease();
                   return await github.forge(input);
                 },
               };
@@ -2729,7 +2733,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 signal: abortSignal,
                 autoMerge: merge.mode === "auto" && stackParent === undefined,
                 eligible: async (current) =>
-                  await eligibleNow(repository, normalizePullRequest(current), await pullRequestInbox.get(repository, number), abortSignal),
+                  await eligibleNow(repository, normalizePullRequest(current), () => pullRequestInbox.get(repository, number), abortSignal),
                 checkDependencies: async () => {
                   await assertLease();
                   if (presetOptions.install === false) return { current: true, changedInputs: [], reason: "Host dependency installation is disabled." };
@@ -2942,7 +2946,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   dependencyRefreshes++;
                   return () => { dependencyRefreshes--; };
                 },
-                readFeedback: async input => readBabysitterFeedback(await assertLeaseHeld(), input),
+                readFeedback: async input => readBabysitterFeedback(await readSnapshotWithLease(), input),
                 readState: async () => {
                   let current = await assertLease();
                   const directory = providerDirectory ?? checkout;
@@ -3256,7 +3260,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
             ...evidenceChanges ? { evidence_changes: evidenceChanges } : {},
             ...owner,
           });
-          if (pushedHead && (await pullRequestInbox.get(repository, number))?.status !== "terminal") {
+          if (pushedHead && (await pullRequestInbox.claimState(repository, number))?.status !== "terminal") {
             outcome = "waiting";
             await parkOnPushedHead(inboxClaim, error instanceof Error ? error.message : String(error), pushedHead, [...verifiedPushHeads], passResult?.wait, reviewDrivenPush());
             await noteForgeQuota(error, "owner-pushed");
@@ -3269,7 +3273,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 ? "Repair pushed; waiting for new webhook evidence."
                 : "Pass interrupted; current webhook state retained.",
               retry: !pushSucceeded,
-              terminal: (await pullRequestInbox.get(repository, number))?.status === "terminal",
+              terminal: (await pullRequestInbox.claimState(repository, number))?.status === "terminal",
               ...modelDispatch && !pushSucceeded && !providerLimited ? { progress: { kind: "no-progress" as const } } : {},
             });
           } else if (error instanceof RateLimitedError) {
