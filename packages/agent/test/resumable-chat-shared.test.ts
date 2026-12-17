@@ -21,6 +21,7 @@ import { agentInvocationsPostgresSchema } from "../src/invocations/postgres.ts"
 import { createChannelChatRouteHandler } from "../src/server/internal.ts"
 
 import type { AgentInvocationsSetting } from "../src/invocations/app.ts"
+import type { AgentChannelChatRouteAdmissionOptions } from "../src/server/chat-http-route.ts"
 import type { AgentRunContext } from "../src/types.ts"
 
 const useDatabase = vi.fn()
@@ -45,11 +46,15 @@ function createChatRequests() {
   }
 }
 
-function sharedHandler(invocations: AgentInvocationsSetting, run: (context: AgentRunContext) => Response | Promise<Response>): Handler {
+function sharedHandler(
+  invocations: AgentInvocationsSetting,
+  run: (context: AgentRunContext) => Response | Promise<Response>,
+  body?: AgentChannelChatRouteAdmissionOptions["body"],
+): Handler {
   return createChannelChatRouteHandler(
     defineAgent({ capabilities: [defineChatCapability()], driver: { run }, invocations }) as never,
     {
-      admission: { authenticate: ({ request }) => request.headers.get("x-user") || false },
+      admission: { authenticate: ({ request }) => request.headers.get("x-user") || false, body },
       resumable: { owner: ({ auth }) => String(auth), scope: "shared" },
     },
   )
@@ -184,8 +189,17 @@ describe("shared resumable chat on SQLite", () => {
   it("does not execute a completed submission again after losing its stream", async () => {
     const chatRequest = createChatRequests()
     const run = vi.fn(() => new Response("done"))
-    const first = await sharedHandler(current.a, run)(chatRequest("POST"), { agentName: "support" })
-    await first.text()
+    let validations = 0
+    const schema = {
+      "~standard": {
+        validate(input: unknown) {
+          if (!input || typeof input !== "object" || !("messages" in input)) throw new Error("Missing messages")
+          return { value: Object.assign(input, { trackingId: ++validations }) }
+        },
+      },
+    }
+    const first = await sharedHandler(current.a, run, schema)(chatRequest("POST"), { agentName: "support" })
+    expect(await first.text()).toBe("done")
     const { createClient } = await import("@libsql/client")
     const client = createClient({ url: pathToFileURL(join(directory, `journal-${file}.sqlite`)).href })
     try {
@@ -193,7 +207,9 @@ describe("shared resumable chat on SQLite", () => {
     } finally {
       client.close()
     }
-    await sharedHandler(current.b, run)(chatRequest("POST"), { agentName: "support" }).catch(() => undefined)
+    const retry = await sharedHandler(current.b, run, schema)(chatRequest("POST"), { agentName: "support" })
+    expect(retry.ok).toBe(false)
+    expect(validations).toBe(2)
     expect(run).toHaveBeenCalledTimes(1)
   })
 
