@@ -119,6 +119,7 @@ function dbTools(mode: AgentCapabilityMode, schemaMode: AgentCapabilityMode, opt
         },
         inputSchema: dbQueryInputSchema,
         name: "db_query",
+        replay: "safe",
         title: "Queried database",
       }),
       db_schema: defineInternalTool({
@@ -126,6 +127,7 @@ function dbTools(mode: AgentCapabilityMode, schemaMode: AgentCapabilityMode, opt
         execute: async () => await readDatabaseSchema(database, databaseName),
         icon: "i-lucide-table-properties",
         name: "db_schema",
+        replay: "safe",
         title: "Read database schema",
       }),
     }

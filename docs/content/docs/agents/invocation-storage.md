@@ -703,7 +703,13 @@ const searchTicketsTool = {
 }
 ```
 
-The default is `'never'`. Console Operations with `kind: 'read'` are `'safe'` as Agent tools. A tool of an [`mcp()`](/docs/agents/capabilities/mcp) server is `'safe'` when the server lists it with the annotation `readOnlyHint: true` or `idempotentHint: true`. These hints are a claim of the server, and ViteHub does not check them.
+The default is `'never'`. These tools are `'safe'` without a setting:
+
+- Console Operations with `kind: 'read'`.
+- A tool of an [`mcp()`](/docs/agents/capabilities/mcp) server that the server lists with the annotation `readOnlyHint: true` or `idempotentHint: true`. These hints are a claim of the server, and ViteHub does not check them.
+- The tools of a built-in Capability that only read: `web_search`, `web_read`, `kv_read`, `blob_read`, `db_query`, `db_schema`, `memory_search`, `memory_read`, `gmail_search`, `gmail_read`, `page_snapshot`, `page_query`, and the `i18n_*`, `content_*`, and `forge_*` tools that read or list.
+
+A built-in tool that writes, sends, or runs a command keeps the default. The tools of `fetch()` and `openapi()` and the Git `shell` tool also keep the default.
 
 Know these limits before you set `stepLog`:
 
