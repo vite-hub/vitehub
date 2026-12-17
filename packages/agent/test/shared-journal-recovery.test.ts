@@ -135,7 +135,7 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
   }
 }
 
-async function writeInterruptedTurn(files: Awaited<ReturnType<typeof sharedFiles>>, runId: string, messageId = 3001, chatId = 456) {
+async function writeInterruptedTurn(files: Awaited<ReturnType<typeof sharedFiles>>, runId: string, messageId = 3001, chatId = 456, journal: { claimLeaseMs?: number, status?: "running" | "failed" } = {}) {
   const state = createLibsqlAgentState({ url: files.state })
   const store = createLibsqlAgentInvocationStore({ url: files.journal })
   await state.connect()
@@ -146,8 +146,8 @@ async function writeInterruptedTurn(files: Awaited<ReturnType<typeof sharedFiles
     [runId]: { agentName: "support", message: message.toJSON(), runId, startedAt, threadId: message.threadId, transcriptUserKey: null },
   })
   const id = await agentInvocationId(runId, "support")
-  await store.create({ agentName: "support", createdAt: startedAt, id, observations: [], startedAt, status: "running", traceId: runId, updatedAt: startedAt })
-  expect(await store.claim(id, "stopped-process", 1)).toBe(true)
+  await store.create({ agentName: "support", createdAt: startedAt, id, observations: [], startedAt, status: journal.status ?? "running", traceId: runId, updatedAt: startedAt })
+  expect(await store.claim(id, "stopped-process", journal.claimLeaseMs ?? 1)).toBe(true)
   await new Promise(resolve => setTimeout(resolve, 10))
   await state.disconnect()
 }
@@ -333,6 +333,41 @@ describe("recovery at boot on processes that share one journal and one State", (
     expect(swept).toContain(false)
     expect(lists.filter(list => list.mock.calls.length > 0)).toHaveLength(1)
     expect(await processes[1]!.store.getSummary(id)).toMatchObject({ status: "failed" })
+  })
+
+  it("sends a chat turn of a stopped process again once from the sweep of a live process", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "stopped-turn")
+    await writeInterruptedTurn(files, "live-turn", 3002, 789, { claimLeaseMs: 60_000 })
+    await writeInterruptedTurn(files, "ended-turn", 3003, 790, { status: "failed" })
+    const prompts: string[] = []
+    const leases = createMemoryLeaseStore()
+    const processes = await Promise.all([startProcess(files, prompts), startProcess(files, prompts)])
+    const { state, store } = processes[0]!
+    const startSweep = vi.spyOn(recoverySweep, "startAgentRecoverySweep")
+    for (const instance of processes) instance.boot({ recoverAtStartup: false, recoverySweep: { intervalMs: 60_000, leases } })
+    const sweeps = await vi.waitFor(() => {
+      const started = startSweep.mock.results.flatMap(result => result.type === "return" ? [result.value] : [])
+      expect(started).toHaveLength(2)
+      return started
+    }, { timeout: 5_000 })
+    const turnsLeft = async () => Object.keys(await state.get<Record<string, unknown>>(indexKey) ?? {}).sort()
+
+    expect((await Promise.all(sweeps.map(sweep => sweep.tick()))).filter(Boolean)).toHaveLength(1)
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 10_000 })
+    expect(prompts[0]).toContain("[Retry after interruption]")
+    expect(prompts[0]).toContain("review the pull request")
+    await vi.waitFor(async () => expect(await turnsLeft()).toEqual(["ended-turn", "live-turn"]), { timeout: 5_000 })
+    await vi.waitFor(async () => expect((await store.list({ status: ["completed"] })).invocations).toHaveLength(1), { timeout: 5_000 })
+    expect(await store.getSummary(await agentInvocationId("stopped-turn", "support"))).toMatchObject({ status: "failed" })
+
+    await Promise.all(sweeps.map(sweep => sweep.tick()))
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(prompts).toHaveLength(1)
+    const notices = processes.flatMap(instance => [...instance.adapter.postMessage.mock.calls, ...instance.adapter.editMessage.mock.calls]).flat()
+    expect(notices.filter(value => typeof value === "string" && value.includes("The server restarted"))).toHaveLength(1)
+    expect(await turnsLeft()).toEqual(["ended-turn", "live-turn"])
+    expect(await store.getSummary(await agentInvocationId("live-turn", "support"))).toMatchObject({ status: "running" })
   })
 
   it.each([false, true])("recovers named and unnamed inline runs without taking Workflow custody (Workflow route: %s)", async (workflow) => {
