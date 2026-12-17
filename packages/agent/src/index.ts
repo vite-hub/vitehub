@@ -172,7 +172,7 @@ import type {
   ReadonlyWorkspaceFacade,
   WorkspaceName,
 } from "@vite-hub/workspace"
-import type { WorkflowClient, WorkflowDefinition } from "@vite-hub/workflow"
+import type { WorkflowClient, WorkflowDefinition, WorkflowStep } from "@vite-hub/workflow"
 import type { TraceActivityContext, TraceEventLogEntry } from "@vite-hub/runtime"
 import {
   agentWorkflowNames,
@@ -4068,6 +4068,26 @@ export async function runAgent<
     await runtime?.flushWaitUntil().catch(() => {})
     return [agentRunError(error, invocationFailureWasCancelled(error, input.abortSignal)), undefined]
   }
+}
+
+/** Checkpoints the child Agent's text and output in the parent Workflow. The host owns the checkpoint. */
+export async function runAgentStep<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TOutput = unknown,
+  TData = unknown,
+>(
+  step: WorkflowStep,
+  name: string,
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
+) {
+  return await step.do(name, { retries: { limit: 0 } }, async ({ signal }) => {
+    const abortSignal = input.abortSignal ? AbortSignal.any([signal, input.abortSignal]) : signal
+    const [error, result] = await runAgent<TRuntimeConfig, CALL_OPTIONS, TOutput, TData>(agent, { ...input, abortSignal })
+    if (error) throw error
+    return { text: result.text, output: result.output }
+  })
 }
 
 /**
