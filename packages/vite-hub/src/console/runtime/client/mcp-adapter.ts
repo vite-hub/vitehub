@@ -3,7 +3,7 @@ import { consoleMcpAccount, requestConsoleMcp } from "./mcp-client"
 import type { McpClientAdapter } from "is-mcp-ok/console"
 import type { ConsoleMcpConnection, ConsoleMcpOverview } from "../mcp-client"
 
-export { McpClient } from "is-mcp-ok/console"
+export { McpClient, type McpCatalogEntry } from "is-mcp-ok/console"
 
 /** Use the signed-in Console account and keep session and grant details in the host. */
 export function consoleMcpAdapter(overview: ConsoleMcpOverview, update: (connection: ConsoleMcpConnection) => void, reload: () => void): McpClientAdapter {
