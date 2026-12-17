@@ -244,9 +244,15 @@ catalogs:
     '@msgpack/msgpack':
       specifier: 3.1.3
       version: 3.1.3
+    '@vivari/core':
+      specifier: 1.14.0
+      version: 1.14.0
     '@webcontainer/api':
       specifier: 1.6.4
       version: 1.6.4
+    modern-tar:
+      specifier: 0.8.6
+      version: 0.8.6
     playwright-core:
       specifier: ^1.66.0
       version: 1.66.0
@@ -634,6 +640,9 @@ catalogs:
       specifier: ^0.1.3
       version: 0.1.3
   unjs:
+    crossws:
+      specifier: ^0.4.17
+      version: 0.4.17
     defu:
       specifier: ^6.1.7
       version: 6.1.7
@@ -5073,6 +5082,12 @@ importers:
       '@webcontainer/api':
         specifier: catalog:browser
         version: 1.6.4
+      crossws:
+        specifier: catalog:unjs
+        version: 0.4.17(srvx@1.0.8)
+      modern-tar:
+        specifier: catalog:browser
+        version: 0.8.6
       nostics:
         specifier: catalog:runtime
         version: 1.4.0
@@ -5086,6 +5101,9 @@ importers:
       '@vite-hub/internal':
         specifier: workspace:*
         version: link:../internal
+      '@vivari/core':
+        specifier: catalog:browser
+        version: 1.14.0
       '@vue/test-utils':
         specifier: 2.6.0
         version: 2.6.0(@vue/compiler-dom@3.5.47)(@vue/server-renderer@3.5.47)(vue@3.5.47(typescript@6.0.3))
@@ -5098,6 +5116,9 @@ importers:
       publint:
         specifier: catalog:tooling
         version: 0.3.25
+      srvx:
+        specifier: catalog:unjs
+        version: 1.0.8
       typescript:
         specifier: catalog:tooling
         version: 6.0.3
@@ -12521,6 +12542,9 @@ packages:
 
   '@vitest/utils@5.1.2':
     resolution: {integrity: sha512-SledZ6XVTrtJlEs3ecDbuFWddjmc4QFCs1biOOaLjZGn6EHRwZuTJxgRN8KjHEb6a79XRIEdH9BtbFFXVelQKQ==}
+
+  '@vivari/core@1.14.0':
+    resolution: {integrity: sha512-FvFr4QUyggsREiEeIaQ3uyeLrb5opgAOZIToA3SXFeUswK9/rFvvR9O6LLLGihrHDqHWxG2YSGoPzus7INyq0w==}
 
   '@vladfrangu/async_event_emitter@2.4.7':
     resolution: {integrity: sha512-Xfe6rpCTxSxfbswi/W/Pz7zp1WWSNn4A0eW4mLkQUewCrXXtMj31lCg+iQyTkh/CkusZSq9eDflu7tjEDXUY6g==}
@@ -33630,6 +33654,8 @@ snapshots:
       '@vitest/pretty-format': 5.1.2
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
+
+  '@vivari/core@1.14.0': {}
 
   '@vladfrangu/async_event_emitter@2.4.7': {}
 
