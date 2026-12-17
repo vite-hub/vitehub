@@ -12622,7 +12622,10 @@ describe("server helpers", () => {
         const boot = () => createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
           agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now() + 1, state, webhookState: state,
         })
-        const dispatch = vi.spyOn(Chat.prototype, "processMessage").mockImplementation(() => Promise.resolve())
+        let dispatchedAt = 0
+        const dispatch = vi.spyOn(Chat.prototype, "processMessage").mockImplementation(async () => {
+          dispatchedAt = Date.now()
+        })
         pauseFallback = true
         stop = boot()
         let stopSecond: typeof stop | undefined
@@ -12634,6 +12637,7 @@ describe("server helpers", () => {
           stopSecond = boot()
           await vi.waitFor(async () => expect(await state.get(key)).toBeNull(), { timeout: 5_000 })
           expect(dispatch).toHaveBeenCalledTimes(1)
+          expect(dispatchedAt).toBeGreaterThanOrEqual(Date.parse(startedAt) + 30_000)
           const resumed = deferred<void>()
           observeMutation = () => resumed.resolve()
           releaseFallback.resolve()

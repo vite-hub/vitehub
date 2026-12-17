@@ -3714,6 +3714,14 @@ async function executeAgentInvocation<
         ...(retryChannelItemFailure ? { retryPending: retryChannelItemFailure } : {}),
       })
       : undefined
+    if (workflowAttempt && invocationJournal?.reusedTerminal) {
+      const record = await typedDefinition?.invocations?.getSummary(invocationJournal.id)
+      if (record?.status === "completed") {
+        await activity?.update("completed")
+        return {}
+      }
+      throw Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id: invocationJournal.id }), { isRetryable: false as const })
+    }
     if (invocationJournal?.driverInterrupted && (invocationJournal.claimStatus === "owned" || !(exclusive || inheritedClaim)) && !await invocationJournal.resumeInterruptedDriver()) {
       const error = Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id: invocationJournal.id }), { isRetryable: false as const })
       await invocationJournal.finish("failed", error)

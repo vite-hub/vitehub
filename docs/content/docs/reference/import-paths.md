@@ -105,6 +105,7 @@ the same behavior.
 | `vite-hub/web-container/env` | `isWebContainer()`: detect code that runs inside a WebContainer. Re-exports `@vite-hub/web-container/env`. |
 | `vite-hub/web-container/snapshot` | Install `node_modules` at build time and pack it as a snapshot. Node only. Re-exports `@vite-hub/web-container/snapshot`. |
 | `vite-hub/web-container/connect` | Static connection-provider metadata and credential-to-process environment mapping with [`defineConnect()` and `connectEnv()`](/docs/web-container/configure#describe-connectable-accounts). Re-exports `@vite-hub/web-container/connect`. |
+| `vite-hub/web-container/gateway` | [`createWebContainerGateway()`](/docs/web-container/backend): send requests and WebSockets from code in a container to the connections you name, with the credentials kept on your server. Re-exports `@vite-hub/web-container/gateway`. |
 | `vite-hub/browser/controllers/cdp` and `vite-hub/browser/controllers/playwright` | Advanced raw CDP and Playwright Browser Session controllers. |
 | `vite-hub/browser/drivers/cdp`, `vite-hub/browser/drivers/cloudflare`, and `vite-hub/browser/drivers/local` | Advanced explicit driver selection for low-level Browser Clients. |
 | `vite-hub/browser/sidecar` | [`startBrowserSidecar()`](/docs/browser/hosts#run-chromium-in-a-sidecar-container): run Chromium in its own container behind the ViteHub egress proxy, for `BROWSER_CDP_EGRESS=vitehub-sidecar`. Re-exports `@vite-hub/browser/sidecar`. |
