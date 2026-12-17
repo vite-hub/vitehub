@@ -3089,7 +3089,8 @@ export default defineAgent({
         expect(webhookRoute).toContain("handler.resume({ agentIdentity: agentIdentities[name], discoveredJournalNames, recoverInterruptedBefore, recoverySweep: recoverySweep && { ...recoverySweep, withoutQueue: !queueOpens }, webhookState: queueOpens ? chatStateFromLibsql() : undefined, waitUntil })")
         expect(webhookRoute).toContain("return async () => await Promise.all(stops.map(stop => stop()))")
         expect(queuePlugin).not.toContain('from "./chat-webhook-route"')
-        expect(queuePlugin).toContain('import("./chat-webhook-route")')
+        expect(queuePlugin).toContain('import("./webhook-queue")')
+        await expect(readFile(join(root, ".vitehub/agent/webhook-queue.ts"), "utf8")).resolves.toContain('export { resumeWebhookQueues, warmWebhookRoutes } from "./chat-webhook-route"')
         expect(queuePlugin).not.toContain("nitroApp.hooks.hook('request'")
         expect(queuePlugin).toContain("startWebhookQueues(startedAt)")
         expect(webhookRoute).toContain(`import { createAgentWebhookWarmup, installChannelsConsoleHost } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
@@ -3105,7 +3106,7 @@ export default defineAgent({
         }
         const startDelays: number[] = []
         let routesLoaded: (() => void) | undefined
-        const install = new Function("resumeWebhookQueues", "warmWebhookRoutes", "performance", "setTimeout", "clearTimeout", "process", "onShutdown", "webhookQueueShutdown", "drainInlineChatInvocations", "onAgentRoutesLoad", "registerChannelTaskQueueStarter", `${queuePlugin.replace('import("./chat-webhook-route")', 'Promise.resolve({ resumeWebhookQueues, warmWebhookRoutes })').replace(/^import .*\n/gm, "").replace("export default ", "return ").replaceAll("import.meta.prerender", "false").replaceAll("import.meta.dev", "false")}`)(
+        const install = new Function("resumeWebhookQueues", "warmWebhookRoutes", "performance", "setTimeout", "clearTimeout", "process", "onShutdown", "webhookQueueShutdown", "drainInlineChatInvocations", "onAgentRoutesLoad", "registerChannelTaskQueueStarter", `${queuePlugin.replace('import("./webhook-queue")', 'Promise.resolve({ resumeWebhookQueues, warmWebhookRoutes })').replace(/^import .*\n/gm, "").replace("export default ", "return ").replaceAll("import.meta.prerender", "false").replaceAll("import.meta.dev", "false")}`)(
           resumeWebhookQueues,
           warmWebhookRoutes,
           { timeOrigin: Date.now() - 60_000 },
@@ -3174,7 +3175,8 @@ export default defineAgent({
 
       const queuePlugin = await readFile(join(root, ".vitehub/agent/webhook-queue-plugin.ts"), "utf8")
       expect(queuePlugin).not.toContain('from "./chat-webhook-route"')
-      expect(queuePlugin).toContain('import("./chat-webhook-route")')
+      expect(queuePlugin).toContain('import("./webhook-queue")')
+      await expect(readFile(join(root, ".vitehub/agent/webhook-queue.ts"), "utf8")).resolves.toContain('export { resumeWebhookQueues, warmWebhookRoutes, waitUntilFromContext } from "./chat-webhook-route"')
       expect(queuePlugin).toContain("    void warmWebhookRoutes()")
       expect(queuePlugin).toContain("nitroApp.hooks.hook('request', event => {")
       expect(queuePlugin).toContain("waitUntil = waitUntilFromContext(event)")

@@ -36,7 +36,7 @@ function runQueuePlugin(source: string, options: { dev?: boolean, env?: Record<s
   type RequestHook = (event: { path: string }) => Promise<void> | undefined
   const hooks = new Map<string, RequestHook>()
   const body = source
-    .replace('import("./chat-webhook-route")', 'loadRoutes()')
+    .replace('import("./webhook-queue")', 'loadRoutes()')
     .replace(/^import .*\n/gm, "")
     .replaceAll("import.meta.dev", String(Boolean(options.dev)))
     .replaceAll("import.meta.prerender", "false")

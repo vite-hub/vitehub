@@ -203,6 +203,7 @@ const generatedAgentPreparationPlugin = "agent/preparation-plugin.ts"
 const generatedAgentPreparationHandler = "agent/preparation-route.ts"
 const generatedAgentReadyHandler = "agent/ready-route.ts"
 const agentReadyRoute = "/_vitehub/ready"
+const generatedAgentWebhookQueue = "agent/webhook-queue.ts"
 const generatedAgentWebhookQueuePlugin = "agent/webhook-queue-plugin.ts"
 const webhookQueueStartDelayMs = 1000
 const generatedAgentProcessHosts = "agent/process-hosts.ts"
@@ -2402,12 +2403,15 @@ async function writeAgentWebhookRouteHandler(
   else {
     await Promise.all(processHostFiles.map(file => rm(file, { force: true })))
   }
+  const queuePath = join(root, generatedAgentWebhookQueue)
   const queuePluginPath = join(root, generatedAgentWebhookQueuePlugin)
   if (options.libsqlState || options.recoverySweep) {
     const persistent = !options.libsqlState?.ephemeralHosting
     const shutdown = persistent && options.shutdown !== false ? options.shutdown ?? {} : undefined
     const recoveryLeases = options.recoverySweep
     const internalImport = JSON.stringify(agentRuntimeModule("server/internal"))
+    const queueExports = `resumeWebhookQueues${options.libsqlState ? ", warmWebhookRoutes" : ""}${persistent ? "" : ", waitUntilFromContext"}`
+    await writeFileIfChanged(queuePath, `export { ${queueExports} } from "./chat-webhook-route"\n`)
     await writeFileIfChanged(queuePluginPath, [
       `import { ${shutdown ? "drainInlineChatInvocations, " : ""}${persistent ? "onAgentRoutesLoad, registerChannelTaskQueueStarter, " : ""}onShutdown } from ${internalImport}`,
       `import { webhookQueueShutdown } from ${JSON.stringify(channelsRuntimeModule("server"))}`,
@@ -2431,9 +2435,9 @@ async function writeAgentWebhookRouteHandler(
       "  }",
       "  function startWebhookQueues(recoverInterruptedBefore, event) {",
       "    if (closed || stop || stopping) return",
-      '    return starting ??= import("./chat-webhook-route").then(routes => {',
+      '    return starting ??= import("./webhook-queue").then(routes => {',
       "      if (closed) return",
-      `      const { resumeWebhookQueues${options.libsqlState ? ", warmWebhookRoutes" : ""}${persistent ? "" : ", waitUntilFromContext"} } = routes`,
+      `      const { ${queueExports} } = routes`,
       ...(!persistent ? ["      waitUntil = waitUntilFromContext(event)"] : []),
       ...(options.libsqlState ? ["      void warmWebhookRoutes()"] : []),
       `      stop = resumeWebhookQueues(waitUntil, recoverInterruptedBefore${recoveryLeases ? ", agentRecoveryLeases()" : ""})`,
@@ -2494,6 +2498,7 @@ async function writeAgentWebhookRouteHandler(
     ].join("\n"))
   }
   else {
+    await rm(queuePath, { force: true })
     await rm(queuePluginPath, { force: true })
   }
 }
@@ -3322,6 +3327,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           generatedAgentNetlifyFunction,
           generatedAgentWebhookRouteHandler,
           generatedAgentDeclaredWebhookRouteHandler,
+          generatedAgentWebhookQueue,
           generatedAgentWebhookQueuePlugin,
         ].map(handler => join(root, handler).replace(/\\/g, "/")))
       }
