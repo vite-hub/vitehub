@@ -8,6 +8,7 @@
  * streams of its context, so a pipe gets the whocalls `Result` as JSON.
  */
 import { operationCall } from "@vite-hub/internal/operations"
+import { standardIssuePath, standardIssueText } from "@vite-hub/internal/standard-schema"
 
 import type { ViteHubCliContext } from "@vite-hub/internal/cli"
 import type { AnyOperation } from "@vite-hub/internal/operations"
@@ -34,11 +35,11 @@ export function failureOf(error: unknown): Failure {
 }
 
 function invalidInput(operation: AnyOperation, issues: ReadonlyArray<{ message: string, path?: ReadonlyArray<PropertyKey | { key: PropertyKey }> }>): Failure {
-  const listed = issues.map(({ message, path = [] }) => ({ message, path: path.map(segment => String(typeof segment === "object" ? segment.key : segment)).join(".") }))
+  const listed = issues.map(issue => ({ message: issue.message, path: standardIssuePath(issue).join(".") }))
   return {
     code: "WHOCALLS_INVALID_INPUT",
     issues: listed,
-    why: `${operation.name} rejected its input: ${listed.map(issue => issue.path ? `${issue.path}: ${issue.message}` : issue.message).join("; ")}.`,
+    why: `${operation.name} rejected its input: ${issues.map(standardIssueText).join("; ")}.`,
   }
 }
 
