@@ -722,7 +722,7 @@ Know these limits before you set `stepLog`:
 - **Large steps.** A step of more than 1,048,576 characters is not stored. The turn continues without a step log, and a retry fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`.
 - **After the last step.** A retry of an attempt that stopped after its last model step ends the turn from the log. It calls no model and runs no tool, and the record ends `completed` with the recorded text, tool results, and usage. The log holds only the loop. The work after the loop runs in the retry also when the stopped attempt did it, such as a correction call for a structured output, the `workspaceFallback` answer, a Channel delivery, and the `agent:finish` hook.
 - **Approval.** An interrupted `'safe'` call that needs approval asks for approval again.
-- **A changed Agent.** The retry does not compare its instructions and tools with those of the stopped attempt. After a deploy between the two attempts, the turn continues with the recorded steps and the new definition.
+- **A changed Agent.** The first step of the log holds a fingerprint of what the model gets: the instructions, the model, and the name, description, and input schema of each tool. When a deploy between the two attempts changes one of them, the retry does not continue and fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`. The result is the same when the instructions or the tools are different in each attempt, for example instructions with the current time. The fingerprint does not cover the code of a tool or the `execution` settings of the Driver. A log that an earlier ViteHub version wrote has no fingerprint, and its retry continues with the new definition.
 
 ## Store invocations in Cloudflare D1
 
