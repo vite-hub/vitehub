@@ -132,7 +132,7 @@ describe("createDocsManifest", () => {
       const { manifest, files } = await readDocsContent({
         dir: "unused",
         base: "/docs",
-        sources: [github({ repo: "acme/docs", ref: "main", root: "content" })],
+        sources: [github({ repo: "acme/docs", ref: "main", root: "content", include: "**/*.{md,yml}" })],
       })
       expect(manifest.root).toMatchObject({ title: "Remote docs", file: "docs/index.md", source: "docs-0" })
       expect(manifest.sections).toMatchObject([{ id: "kv", title: "Key-value", icon: "i-lucide-database", pages: [{ id: "index", title: "KV overview" }, { id: "get", title: "Get" }] }])
