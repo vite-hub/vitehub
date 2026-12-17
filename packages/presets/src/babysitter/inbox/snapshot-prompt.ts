@@ -120,14 +120,14 @@ export function snapshotTurn(snapshot: Snapshot, previous?: Record<string, strin
   const add = (key: string, xml: string) => {
     const hash = createHash('sha256').update(xml).digest('hex')
     fingerprints[key] = hash
-    if (previous?.[key] === hash) unchanged.push(xml)
+    if (previous && Object.hasOwn(previous, key) && previous[key] === hash) unchanged.push(xml)
     else changed.push(xml)
   }
   for (const [name, value] of Object.entries(projection)) {
     if (name === 'repository' || name === 'number' || name === 'generation' || name === 'wakeReasons') {
       changed.push(xmlElement(name, value))
     }
-    else if (Array.isArray(value) && collectionItems[name]) {
+    else if (Array.isArray(value) && Object.hasOwn(collectionItems, name)) {
       for (const item of value) {
         const id = typeof item === 'string' ? undefined : 'id' in item ? item.id : 'context' in item ? item.context : undefined
         const xml = xmlElement(name, [item])

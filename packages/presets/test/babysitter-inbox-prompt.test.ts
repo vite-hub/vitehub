@@ -89,6 +89,13 @@ test('transport limits reject oversized UTF-8 without silently truncating feedba
   expect(() => assertPromptFits('é'.repeat(475_001))).toThrow(/950002 UTF-8 bytes/)
 })
 
+test('inherited fingerprints cannot hide current feedback', async () => {
+  const value = await snapshot()
+  value.comments.a = { id: 1, body: 'current comment' }
+  const previous = Object.setPrototypeOf({}, snapshotTurn(value).fingerprints)
+  expect(snapshotTurn(value, previous).prompt).toContain('current comment')
+})
+
 test('continued turns include edits, removals and changed thread state while cold starts retain every current body', async () => {
   const value = await snapshot()
   value.comments.a = { id: 1, body: 'unchanged comment' }
