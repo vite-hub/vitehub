@@ -713,7 +713,7 @@ Know these limits before you set `stepLog`:
 - **Only a `running` record continues.** When the record already ended, for example because the recovery run closed it, the retry does not start the Driver.
 - **An interrupted call can still be in progress.** An expired claim does not prove that the stopped attempt is dead. The store rejects its later steps, so it stops when its next model call returns. But a tool call that it already started can finish after the retry reported it as interrupted.
 - **An unconfirmed step stops the turn.** A model response, or the start of a `'never'` tool call, that the store does not confirm fails the turn with `AGENT_INVOCATION_STORE_UNCONFIRMED`, for each value of `enforcement`. A step that was not recorded could run a second time. When the store does not confirm the first step, the turn logs one warning and runs without a step log.
-- **Large steps.** A step of more than 1,048,576 characters is not stored. The turn continues without a step log, and a retry fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`.
+- **Large steps.** A step of more than 1,048,576 UTF-8 bytes is not stored. The turn continues without a step log, and a retry fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`.
 - **After the last step.** A retry of an attempt that stopped after its last model step also fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`.
 - **Approval.** An interrupted `'safe'` call that needs approval asks for approval again.
 - **A changed Agent.** The retry does not compare its instructions and tools with those of the stopped attempt. After a deploy between the two attempts, the turn continues with the recorded steps and the new definition.

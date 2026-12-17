@@ -302,8 +302,8 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
     await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
   })
 
-  it("keeps the interrupted failure when a step was too large to record", async () => {
-    const large = vi.fn(async () => ({ text: "x".repeat(1_100_000) }))
+  it.each(["x".repeat(1_100_000), "界".repeat(710_000)])("keeps the interrupted failure when a step was too large to record", async (text) => {
+    const large = vi.fn(async () => ({ text }))
     const charge = hangsOnce()
     const turn = await interruptTurn({
       reached: charge.reached,
