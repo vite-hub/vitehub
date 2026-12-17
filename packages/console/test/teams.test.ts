@@ -64,7 +64,7 @@ const asKey = (key: string) => ({ authorization: `Bearer ${key}` })
 
 async function send(name: string, body: unknown, headers: Record<string, string>) {
   const response = await runOperation.fetch(new Request(`https://console.test/api/operations/${name}`, { body: JSON.stringify(body), headers: { "content-type": "application/json", origin: "https://console.test", ...headers }, method: "POST" }))
-  return { json: await response.json() as { code?: string, ok: boolean, value?: Record<string, unknown> }, status: response.status }
+  return { json: await response.json() as { failure?: { code: string }, ok: boolean, output?: Record<string, unknown> }, status: response.status }
 }
 
 async function expectSessionOn(client: ReturnType<typeof createClient>, id: string, user: string, team: string) {
@@ -73,7 +73,7 @@ async function expectSessionOn(client: ReturnType<typeof createClient>, id: stri
   const headers = { origin: "https://console.test", "x-test-team": String(persisted?.active_organization_id), "x-test-user": user }
   const account = await readAccount.fetch(new Request("https://console.test/api/account", { headers }))
   expect(await account.json()).toMatchObject({ teamId: team })
-  expect(await send("apps.list", {}, headers)).toMatchObject({ status: 200, json: { value: { team: { id: team } } } })
+  expect(await send("apps.list", {}, headers)).toMatchObject({ status: 200, json: { output: { team: { id: team } } } })
 }
 
 const slugs = async (client: ReturnType<typeof createClient>) => (await client.execute("select slug from organization order by slug")).rows.map(row => String(row.slug))
@@ -121,7 +121,7 @@ describe("teams.create", () => {
     for (const role of ["owner", "admin", "member", "outside"] as const) {
       const made = await send("teams.create", { name: ` Team of ${role} `, slug: `team-of-${role}` }, asUser(role))
       expect(made.status, role).toBe(200)
-      expect(made.json.value).toMatchObject({ team: { name: `Team of ${role}`, roles: ["owner"], slug: `team-of-${role}` } })
+      expect(made.json.output).toMatchObject({ team: { name: `Team of ${role}`, roles: ["owner"], slug: `team-of-${role}` } })
     }
     expect((await client.execute("select role from member where user_id = 'u-outside' and role = 'owner'")).rows).toHaveLength(1)
   })
@@ -129,7 +129,7 @@ describe("teams.create", () => {
   it("makes a slug from the name, and takes a logo that is an https URL", async () => {
     const { client } = await setup()
     const made = await send("teams.create", { logoUrl: "https://github.com/vite-hub.png", name: "Docs Team!" }, asUser("outside"))
-    expect(made.json.value).toMatchObject({ team: { logo: "https://github.com/vite-hub.png", slug: expect.stringMatching(/^docs-team-[0-9a-f]{6}$/u) } })
+    expect(made.json.output).toMatchObject({ team: { logo: "https://github.com/vite-hub.png", slug: expect.stringMatching(/^docs-team-[0-9a-f]{6}$/u) } })
     expect((await slugs(client)).length).toBe(3)
   })
 
@@ -137,12 +137,12 @@ describe("teams.create", () => {
     await setup()
     const made = await send("teams.create", { name }, asUser("outside"))
     expect(made.status).toBe(200)
-    expect(made.json.value).toMatchObject({ team: { slug: expect.stringMatching(/^team-personal(?:-studio)?-[0-9a-f]{6}$/u) } })
+    expect(made.json.output).toMatchObject({ team: { slug: expect.stringMatching(/^team-personal(?:-studio)?-[0-9a-f]{6}$/u) } })
   })
 
   it("refuses a taken slug, a personal slug, a logo that is not https, and an empty name", async () => {
     await setup()
-    expect(await send("teams.create", { name: "Again", slug: "acme" }, asUser("owner"))).toMatchObject({ json: { code: "CONSOLE_TEAM_SLUG_TAKEN" }, status: 409 })
+    expect(await send("teams.create", { name: "Again", slug: "acme" }, asUser("owner"))).toMatchObject({ json: { failure: { code: "CONSOLE_TEAM_SLUG_TAKEN" } }, status: 409 })
     expect((await send("teams.create", { name: "Mine", slug: "personal-u-owner" }, asUser("owner"))).status).toBe(400)
     expect((await send("teams.create", { logoUrl: "http://example.com/a.png", name: "Mine" }, asUser("owner"))).status).toBe(400)
     expect((await send("teams.create", { logoUrl: "javascript:alert(1)", name: "Mine" }, asUser("owner"))).status).toBe(400)
@@ -155,7 +155,7 @@ describe("teams.create", () => {
     const wide = (await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t1", userId: "u-member" }))!
     const bound = (await createConsoleApiKey(db, { name: "CI", teamId: "t1", userId: "u-owner" }))!
     expect((await send("teams.create", { name: "From CLI" }, asKey(wide.key))).status).toBe(200)
-    expect(await send("teams.create", { name: "From CI" }, asKey(bound.key))).toMatchObject({ json: { code: "CONSOLE_TEAM_FORBIDDEN" }, status: 403 })
+    expect(await send("teams.create", { name: "From CI" }, asKey(bound.key))).toMatchObject({ json: { failure: { code: "CONSOLE_TEAM_FORBIDDEN" } }, status: 403 })
   })
 })
 
@@ -167,22 +167,22 @@ describe("teams.update", () => {
     const result = await send("teams.update", { name: "Acme Inc", slug: "acme-inc", team: "t1" }, asUser(role))
     expect(result.status).toBe(status)
     expect(await slugs(client)).toEqual(status === 200 ? ["acme-inc", "beta"] : ["acme", "beta"])
-    if (status === 200) expect(result.json.value).toMatchObject({ team: { id: "t1", name: "Acme Inc", roles: [role], slug: "acme-inc" } })
-    if (role === "outside") expect(result.json.code).toBe("CONSOLE_TEAM_REQUIRED")
+    if (status === 200) expect(result.json.output).toMatchObject({ team: { id: "t1", name: "Acme Inc", roles: [role], slug: "acme-inc" } })
+    if (role === "outside") expect(result.json.failure?.code).toBe("CONSOLE_TEAM_REQUIRED")
   })
 
   it("sets the logo, and removes it with null", async () => {
     await setup()
     const set = await send("teams.update", { logoUrl: "https://github.com/vite-hub.png", team: "acme" }, asUser("admin"))
-    expect(set.json.value).toMatchObject({ team: { logo: "https://github.com/vite-hub.png", name: "Acme" } })
+    expect(set.json.output).toMatchObject({ team: { logo: "https://github.com/vite-hub.png", name: "Acme" } })
     const cleared = await send("teams.update", { logoUrl: null, team: "acme" }, asUser("admin"))
-    expect(cleared.json.value).toMatchObject({ team: { logo: null } })
+    expect(cleared.json.output).toMatchObject({ team: { logo: null } })
     expect((await send("teams.update", { logoUrl: "http://example.com/a.png", team: "acme" }, asUser("admin"))).status).toBe(400)
   })
 
   it("refuses a slug of another team and a call with nothing to change", async () => {
     await setup()
-    expect(await send("teams.update", { slug: "beta", team: "t1" }, asUser("owner"))).toMatchObject({ json: { code: "CONSOLE_TEAM_SLUG_TAKEN" }, status: 409 })
+    expect(await send("teams.update", { slug: "beta", team: "t1" }, asUser("owner"))).toMatchObject({ json: { failure: { code: "CONSOLE_TEAM_SLUG_TAKEN" } }, status: 409 })
     expect((await send("teams.update", { slug: "acme", team: "t1" }, asUser("owner"))).status).toBe(200)
     expect((await send("teams.update", { team: "t1" }, asUser("owner"))).status).toBe(400)
   })
@@ -208,7 +208,7 @@ describe("teams.delete", () => {
     expect(result.status).toBe(status)
     expect(await slugs(client)).toEqual(status === 200 ? ["beta"] : ["acme", "beta"])
     if (status === 200) {
-      expect(result.json.value).toEqual({ deleted: { id: "t1", name: "Acme", slug: "acme" } })
+      expect(result.json.output).toEqual({ deleted: { id: "t1", name: "Acme", slug: "acme" } })
       expect((await client.execute("select id from member where organization_id = 't1'")).rows).toEqual([])
     }
   })
@@ -228,7 +228,7 @@ describe("teams.delete", () => {
     const store = createConsoleProjectStore(db, consoleSecret, "t1")
     const app = (await store.create({ createdBy: "u-owner", url: "https://docs.example.com" }))!
     const refused = await send("teams.delete", { confirm: true, team: "t1" }, asUser("owner"))
-    expect(refused).toMatchObject({ json: { code: "CONSOLE_TEAM_HAS_APPS" }, status: 409 })
+    expect(refused).toMatchObject({ json: { failure: { code: "CONSOLE_TEAM_HAS_APPS" } }, status: 409 })
     expect(await slugs(client)).toEqual(["acme", "beta"])
     expect((await client.execute("select team_id from console_api_keys")).rows.map(row => row.team_id)).toEqual(["t1"])
     expect((await client.execute("select active_organization_id from session")).rows.map(row => row.active_organization_id)).toEqual(["t1"])
@@ -279,8 +279,8 @@ describe("teams.delete", () => {
     await client.execute({ sql: "insert into organization (id, name, slug, created_at) values ('tp', 'Personal', 'personal-u-owner', ?)", args: [now] })
     await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values ('m6', 'tp', 'u-owner', 'owner', ?)", args: [now] })
     const owner = { origin: "https://console.test", "x-test-team": "tp", "x-test-user": "u-owner" }
-    expect(await send("teams.delete", { confirm: true, team: "tp" }, owner)).toMatchObject({ json: { code: "CONSOLE_TEAM_PERSONAL" }, status: 409 })
-    expect(await send("teams.update", { slug: "mine", team: "tp" }, owner)).toMatchObject({ json: { code: "CONSOLE_TEAM_PERSONAL" }, status: 409 })
+    expect(await send("teams.delete", { confirm: true, team: "tp" }, owner)).toMatchObject({ json: { failure: { code: "CONSOLE_TEAM_PERSONAL" } }, status: 409 })
+    expect(await send("teams.update", { slug: "mine", team: "tp" }, owner)).toMatchObject({ json: { failure: { code: "CONSOLE_TEAM_PERSONAL" } }, status: 409 })
     expect((await send("teams.update", { name: "Home", team: "tp" }, owner)).status).toBe(200)
     expect(await slugs(client)).toEqual(["acme", "beta", "personal-u-owner"])
   })
@@ -300,11 +300,11 @@ describe("teams.delete", () => {
 describe("teams.leave", () => {
   it("lets an admin and a member leave, and refuses the last owner", async () => {
     const { client } = await setup()
-    expect(await send("teams.leave", { confirm: true, team: "t1" }, asUser("owner"))).toMatchObject({ json: { code: "CONSOLE_TEAM_LAST_OWNER" }, status: 409 })
+    expect(await send("teams.leave", { confirm: true, team: "t1" }, asUser("owner"))).toMatchObject({ json: { failure: { code: "CONSOLE_TEAM_LAST_OWNER" } }, status: 409 })
     for (const role of ["admin", "member"] as const) {
       const left = await send("teams.leave", { confirm: true, team: "t1" }, asUser(role))
       expect(left.status, role).toBe(200)
-      expect(left.json.value).toEqual({ left: { id: "t1", name: "Acme", slug: "acme" } })
+      expect(left.json.output).toEqual({ left: { id: "t1", name: "Acme", slug: "acme" } })
     }
     expect((await client.execute("select user_id from member where organization_id = 't1'")).rows.map(row => String(row.user_id))).toEqual(["u-owner"])
     expect((await send("teams.leave", { confirm: true, team: "t1" }, asUser("member"))).status).toBe(403)
@@ -336,13 +336,13 @@ describe("teams.leave", () => {
     const input = { confirm: true, team: "t1" }
     const results = await Promise.all([send("teams.leave", input, asUser("owner")), send("teams.leave", input, asUser("admin"))])
     expect(results.map(result => result.status).sort()).toEqual([200, 409])
-    expect(results.find(result => result.status === 409)?.json.code).toBe("CONSOLE_TEAM_LAST_OWNER")
+    expect(results.find(result => result.status === 409)?.json.failure?.code).toBe("CONSOLE_TEAM_LAST_OWNER")
     expect((await client.execute("select id from member where organization_id = 't1' and role like '%owner%'")).rows).toHaveLength(1)
   })
 
   it("refuses a person who is not in the team, and needs confirm: true", async () => {
     const { client } = await setup()
-    expect(await send("teams.leave", { confirm: true, team: "t1" }, asUser("outside"))).toMatchObject({ json: { code: "CONSOLE_TEAM_REQUIRED" }, status: 403 })
+    expect(await send("teams.leave", { confirm: true, team: "t1" }, asUser("outside"))).toMatchObject({ json: { failure: { code: "CONSOLE_TEAM_REQUIRED" } }, status: 403 })
     expect((await send("teams.leave", { team: "t1" }, asUser("member"))).status).toBe(409)
     expect((await client.execute("select id from member where organization_id = 't1'")).rows).toHaveLength(3)
   })

@@ -29,7 +29,7 @@ import type { ConsoleRequestEvent } from "../src/console/runtime/server/request.
 import { requestEvent, routeRequest } from "./console-event.ts"
 import { consoleEvent } from "./console-event.ts"
 import { signedConsoleAccess } from "./support/console-signature.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const policyKey = Symbol.for("vitehub.console.access")
 const serverRoot = fileURLToPath(new URL("../src/console/runtime/server/", import.meta.url))
@@ -48,7 +48,9 @@ async function run(policy: ConsoleAccessPolicy | undefined, request = event()) {
 
 async function rejection(result: unknown): Promise<{ code: string, docs: string, fix: string, message: string, status: number }> {
   if (!(result instanceof Response)) throw new TypeError("Expected a rejection Response.")
-  const body: unknown = await result.json()
+  const json: unknown = await result.json()
+  const failure: unknown = json instanceof Object ? Reflect.get(json, "failure") : undefined
+  const body = failure instanceof Object ? { ...failure, message: Reflect.get(failure, "why") } : json
   const field = (name: string) => body instanceof Object && name in body ? String(Reflect.get(body, name)) : ""
   return { code: field("code"), docs: field("docs"), fix: field("fix"), message: field("message"), status: result.status }
 }
@@ -253,12 +255,12 @@ describe("Console access policies", () => {
   it("takes only signed calls in token mode", async () => {
     const signer = await signedConsoleAccess()
     try {
-      const unsigned = await run({ mode: "token" }, requestEvent(new Request("https://app.example.com/_vitehub/rpc", { body: "{}", method: "POST" })))
+      const unsigned = await run({ mode: "token" }, requestEvent(new Request("https://app.example.com/_vitehub/rpc/sections.list", { body: "{}", method: "POST" })))
       expect(unsigned.handler).not.toHaveBeenCalled()
       await expect(rejection(unsigned.result)).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_MISSING", status: 401 })
-      const bearer = await run({ mode: "token" }, requestEvent(new Request("https://app.example.com/_vitehub/rpc", { body: "{}", headers: { authorization: "Bearer token", cookie: "session=1" }, method: "POST" })))
+      const bearer = await run({ mode: "token" }, requestEvent(new Request("https://app.example.com/_vitehub/rpc/sections.list", { body: "{}", headers: { authorization: "Bearer token", cookie: "session=1" }, method: "POST" })))
       await expect(rejection(bearer.result)).resolves.toMatchObject({ status: 401 })
-      const signed = await run({ mode: "token" }, requestEvent(await signer.sign(new Request("https://app.example.com/_vitehub/rpc", { body: "{}", method: "POST" }), { id: "ada" })))
+      const signed = await run({ mode: "token" }, requestEvent(await signer.sign(new Request("https://app.example.com/_vitehub/rpc/sections.list", { body: "{}", method: "POST" }), { id: "ada" })))
       expect(signed.result).toMatchObject({ mode: "token", sections: "all", user: { id: "ada" }, via: "console" })
     }
     finally {
@@ -288,7 +290,7 @@ describe("Console access policies", () => {
 
   it("answers this machine without a signature on a development server with console: true and no key", async () => {
     installConsoleDevelopment("/test/app", true)
-    const rpc = (init: RequestInit = {}, remoteAddress = "127.0.0.1") => requestEvent(new Request("http://localhost:3000/_vitehub/rpc", { body: "{}", method: "POST", ...init }), { remoteAddress })
+    const rpc = (init: RequestInit = {}, remoteAddress = "127.0.0.1") => requestEvent(new Request("http://localhost:3000/_vitehub/rpc/sections.list", { body: "{}", method: "POST", ...init }), { remoteAddress })
     const local = await run({ mode: "token" }, rpc())
     expect(local.result).toEqual({ mode: "open", sections: "all" })
     const remote = await run({ mode: "token" }, rpc({}, "192.168.0.38"))
@@ -307,14 +309,14 @@ describe("Console access policies", () => {
     installConsoleDevelopment("/test/app", true)
     const signer = await signedConsoleAccess()
     try {
-      const unsigned = await run({ mode: "token" }, requestEvent(new Request("http://localhost:3000/_vitehub/rpc", { body: "{}", method: "POST" }), { remoteAddress: "127.0.0.1" }))
+      const unsigned = await run({ mode: "token" }, requestEvent(new Request("http://localhost:3000/_vitehub/rpc/sections.list", { body: "{}", method: "POST" }), { remoteAddress: "127.0.0.1" }))
       await expect(rejection(unsigned.result)).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_MISSING", status: 401 })
     }
     finally {
       signer.restore()
     }
     installConsoleDevelopment("/test/app", false)
-    const production = await run({ mode: "token" }, requestEvent(new Request("http://localhost:3000/_vitehub/rpc", { body: "{}", method: "POST" }), { remoteAddress: "127.0.0.1" }))
+    const production = await run({ mode: "token" }, requestEvent(new Request("http://localhost:3000/_vitehub/rpc/sections.list", { body: "{}", method: "POST" }), { remoteAddress: "127.0.0.1" }))
     await expect(rejection(production.result)).resolves.toMatchObject({ code: "CONSOLE_KEY_NOT_CONFIGURED", status: 500 })
   })
 
@@ -344,8 +346,8 @@ describe("Console access grants", () => {
   it("does not run RPC operations with a forged access", async () => {
     installConsoleSections("/console-access", ["agents"])
     const forged: ConsoleAccess = Object.freeze({ mode: "local", sections: "all" })
-    const response = await handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
-      body: operationRpcBody("sections.list", {}),
+    const response = await handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/sections.list", {
+      body: JSON.stringify({}),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
       method: "POST",
     }), { access: forged })
@@ -372,8 +374,8 @@ describe("read-only section access", () => {
   const readOnly: ConsoleAuthorize = () => ({ sections: ["agents:read"] })
 
   function rpc(operation: string, input: unknown = {}) {
-    return handleGuardedRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
-      body: operationRpcBody(operation, input),
+    return handleGuardedRpcRequest(new Request(`http://vitehub.local/_vitehub/rpc/${operation}`, {
+      body: JSON.stringify(input),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
       method: "POST",
     }))
@@ -408,7 +410,7 @@ describe("read-only section access", () => {
     expect((await rpc("invocations.list")).status).not.toBe(403)
     const refused = await rpc("invocations.cancel", { id: "run-1" })
     expect(refused.status).toBe(403)
-    await expect(operationRpcResponseResult(refused)).resolves.toMatchObject({ message: expect.stringContaining("read-only"), ok: false })
+    await expect(operationRpcResponseResult(refused)).resolves.toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", fix: expect.stringContaining('without ":read"'), ok: false })
   })
 })
 
@@ -453,7 +455,7 @@ describe("generated Console access", () => {
     const plugin = await generatedPlugin({ console: {}, resolveAuthConfig: () => auth }, "build", config)
     expect(plugin).not.toContain("vite-hub/auth/runtime/server")
     const { authAccessHandlerMeta } = await import("@vite-hub/auth/runtime/server")
-    expect(config.nitro.handlers.filter(handler => handler.meta)).toEqual(["/**", "", "/rpc", "/site"].map(path =>
+    expect(config.nitro.handlers.filter(handler => handler.meta)).toEqual(["/**", "", "/rpc/**", "/site"].map(path =>
       expect.objectContaining({ route: `${base}_vitehub${path}`, meta: { ...authAccessHandlerMeta } }),
     ))
   })
@@ -478,7 +480,7 @@ describe("generated Console access", () => {
     const config: { base: string, nitro: { baseURL: string, handlers: Array<{ handler: string, middleware?: boolean, route: string }>, publicAssets?: Array<{ baseURL?: string }> } } = { base, nitro: { baseURL: "/", handlers: [] } }
     await generatedPlugin({ console: {}, comments: siteAccess }, "build", config)
 
-    const paths = ["/**", "", "/rpc", "/site"]
+    const paths = ["/**", "", "/rpc/**", "/site"]
     expect(config.nitro.handlers.map(handler => [handler.route, basename(handler.handler)])).toEqual(paths.map(path => [`${mount}/_vitehub${path}`, file]))
   })
 
@@ -541,7 +543,7 @@ describe("Realtime rooms from Console access", () => {
     const signer = await signedConsoleAccess()
     try {
       installConsoleAccess({ mode: "token", authorize: ({ user }) => (user ? { sections: ["content"] } : { sections: ["kv"] }) })
-      const signedEvent = async (user?: { id: string, name: string, email: string }) => requestEvent(await signer.sign(new Request("https://app.example.com/_vitehub/rpc", { body: "{}", method: "POST" }), user))
+      const signedEvent = async (user?: { id: string, name: string, email: string }) => requestEvent(await signer.sign(new Request("https://app.example.com/_vitehub/rpc/sections.list", { body: "{}", method: "POST" }), user))
       const content = consoleRealtimeAccess("content")
       const ana = await signedEvent({ email: "ana@vitehub.dev", id: "ana", name: "Ana" })
       await expect(content.identify({ event: ana })).resolves.toEqual({ email: "ana@vitehub.dev", id: "ana", name: "Ana" })

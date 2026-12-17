@@ -3,7 +3,7 @@ import { skills } from "@vite-hub/agent/capabilities"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "@vite-hub/agent/server"
 import { beforeEach, expect, it, vi } from "vitest"
 
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 import { installConsoleInvocations } from "../src/console/runtime/server/invocations.ts"
 import { skillSource } from "../src/skills.ts"
 import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
@@ -24,8 +24,8 @@ beforeEach(() => {
 })
 
 function call(operation: string) {
-  return handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
-    body: operationRpcBody(operation, {}),
+  return handleConsoleRpcRequest(new Request(`http://vitehub.local/_vitehub/rpc/${operation}`, {
+    body: JSON.stringify({}),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
     method: "POST",
   }))

@@ -2,7 +2,7 @@ import { once } from "node:events"
 import { createServer, request as httpRequest } from "node:http"
 
 import { consoleCallerHeader, consoleSignatureHeader } from "@vite-hub/internal/console-signature"
-import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation-rpc"
+import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { callOperation, defineOperation, installedOperationSectionResolver } from "@vite-hub/internal/operations"
 import { defineHandler, H3, toNodeHandler } from "h3"
 import * as v from "valibot"
@@ -19,10 +19,9 @@ import { installConsoleOperations } from "../src/console/runtime/server/operatio
 import consoleRpcHandler from "../src/console/runtime/server/rpc.ts"
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationResultOf, operationRpcResponseResult, type OperationTestAnswer } from "./support/operation-rpc.ts"
 
 import type { ConsoleCaller } from "@vite-hub/internal/console-signature"
-import type { OperationContext } from "@vite-hub/internal/operations"
 import type { ConsoleAuthorize, ConsoleAuthorizeContext } from "../src/console/auth-types.ts"
 
 const app = "https://app.example.com"
@@ -30,40 +29,46 @@ const ci = await consoleTestKey("CI")
 const link = await consoleTestKey("CONSOLE_3F9A12BC")
 const person: ConsoleCaller = { team: { id: "team-1", role: "owner" }, user: { email: "ada@example.com", id: "user-1", name: "Ada" }, via: "console" }
 
-const whoami = defineOperation<Record<string, never>, { surface: OperationContext["surface"], user: OperationContext["user"] }>({
+const whoami = defineOperation({
   description: "Who calls.",
   input: v.object({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "test.whoami",
-  run: async (_input, context) => ({ surface: context.surface, user: context.user }),
+  run: async (_input, ctx) => ({ caller: ctx.caller, user: ctx.app.user }),
   section: false,
 })
 
-const hidden = defineOperation<Record<string, never>, string>({
+const hidden = defineOperation({
   description: "Only for the Console page.",
   input: v.object({}),
   kind: "write",
   name: "test.hidden",
+  report: () => "Ran on the Console page.",
   run: async () => "ran",
   section: false,
-  mcp: false,
+  exclude: { mcp: "Only the Console page runs it." },
 })
-const drop = defineOperation<{ dryRun?: boolean, key: string }, { dropped: string } | { wouldDrop: string }>({
+const drop = defineOperation({
   description: "Delete one key.",
   input: v.object({ dryRun: v.optional(v.boolean()), key: v.string() }),
   kind: "destructive",
+  mcp: { catalog: true },
   name: "test.drop",
   readOnlyWhen: input => input.dryRun === true,
+  report: (_output, { key }) => `Deleted the key ${key}.`,
   run: async ({ dryRun, key }) => dryRun ? { wouldDrop: key } : { dropped: key },
   section: false,
 })
-const store = defineOperation<{ text: string }, { bytes: number }>({
+const store = defineOperation({
   description: "Store a large text.",
   input: v.object({ text: v.string() }),
   kind: "write",
-  maxRequestBytes: 1024 * 1024,
+  http: { maxBytes: 1024 * 1024 },
+  mcp: { catalog: true },
   name: "test.store",
   run: async ({ text }) => ({ bytes: text.length }),
+  report: ({ bytes }) => `Stored ${bytes} bytes.`,
   section: false,
 })
 
@@ -110,7 +115,7 @@ describe("signed Console requests", () => {
         return new Promise((resolve, reject) => {
           const request = httpRequest({
             headers: { ...Object.fromEntries(signed.headers), host, "x-forwarded-host": "preview.example.com", "x-forwarded-proto": "https" },
-            hostname: "127.0.0.1", method: "POST", path: "/_vitehub/rpc", port: address.port,
+            hostname: "127.0.0.1", method: "POST", path: new URL(signed.url).pathname, port: address.port,
           }, (response) => {
             let text = ""
             response.setEncoding("utf8")
@@ -127,7 +132,7 @@ describe("signed Console requests", () => {
       for (const host of ["preview.example.com", "production.example.com"]) {
         const response = await sendToNode(signed.clone(), host)
         expect(response.status, await response.clone().text()).toBe(publicUrl ? 401 : 500)
-        await expect(response.json()).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_ORIGIN" })
+        await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_ORIGIN" })
       }
       expect(logged.mock.calls.map(([line]) => String(line))).toEqual(publicUrl ? [] : [expect.stringContaining("vitehub({ publicUrl })"), expect.stringContaining("vitehub({ publicUrl })")])
       logged.mockRestore()
@@ -136,10 +141,10 @@ describe("signed Console requests", () => {
         expect(response.status, await response.clone().text()).toBe(200)
 
         stubKeys(link.env)
-        const page = new Request(`${publicUrl}/p/self/_vitehub/rpc`, { body: operationRpcBody("test.whoami", {}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
-        const selfLink = await forwardProjectRequest(page, { caller: person, key: link.key, url: publicUrl }, "/_vitehub/rpc", (url, init) => sendToNode(new Request(url, init), "127.0.0.1"))
+        const page = new Request(`${publicUrl}/p/self/_vitehub/rpc/test.whoami`, { body: JSON.stringify({}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
+        const selfLink = await forwardProjectRequest(page, { caller: person, key: link.key, url: publicUrl }, "/_vitehub/rpc/test.whoami", (url, init) => sendToNode(new Request(url, init), "127.0.0.1"))
         expect(selfLink.status, await selfLink.clone().text()).toBe(200)
-        await expect(operationRpcResponseResult(selfLink)).resolves.toMatchObject({ ok: true, value: { surface: "console", user: { email: "ada@example.com" } } })
+        await expect(operationRpcResponseResult(selfLink)).resolves.toMatchObject({ ok: true, value: { caller: "ui", user: { email: "ada@example.com" } } })
       }
     }
     finally {
@@ -152,7 +157,7 @@ describe("signed Console requests", () => {
     install()
     const response = await send(await signedRpcRequest({ key: ci.key, operation: "test.whoami" }))
     expect(response.status, await response.clone().text()).toBe(200)
-    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { surface: "cli", user: null } })
+    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { caller: "http", user: null } })
   })
 
   it("reads the keys from the Cloudflare env of the request too", async () => {
@@ -165,17 +170,17 @@ describe("signed Console requests", () => {
 
   const now = Date.now()
   it.each([
-    ["an unsigned request", "CONSOLE_SIGNATURE_MISSING", async () => new Request(`${app}/_vitehub/rpc`, { body: operationRpcBody("sections.list", {}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })],
-    ["a bearer token and a cookie", "CONSOLE_SIGNATURE_MISSING", async () => new Request(`${app}/_vitehub/rpc`, { body: operationRpcBody("sections.list", {}), headers: { authorization: "Bearer test-console-token-0123456789abcdef", "content-type": "application/json", cookie: "better-auth.session_token=abc", [consoleRpcHeader]: "1" }, method: "POST" })],
+    ["an unsigned request", "CONSOLE_SIGNATURE_MISSING", async () => new Request(`${app}/_vitehub/rpc/sections.list`, { body: JSON.stringify({}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })],
+    ["a bearer token and a cookie", "CONSOLE_SIGNATURE_MISSING", async () => new Request(`${app}/_vitehub/rpc/sections.list`, { body: JSON.stringify({}), headers: { authorization: "Bearer test-console-token-0123456789abcdef", "content-type": "application/json", cookie: "better-auth.session_token=abc", [consoleRpcHeader]: "1" }, method: "POST" })],
     ["a signature from 6 minutes ago", "CONSOLE_SIGNATURE_STALE", () => signedRpcRequest({ key: ci.key, now: now - 6 * 60_000 })],
     ["a signature 6 minutes in the future", "CONSOLE_SIGNATURE_STALE", () => signedRpcRequest({ key: ci.key, now: now + 6 * 60_000 })],
     ["a signature for another origin", "CONSOLE_SIGNATURE_ORIGIN", async () => {
       const signed = await signedRpcRequest({ key: ci.key, url: "https://other.example.com/_vitehub/rpc" })
-      return new Request(`${app}/_vitehub/rpc`, { body: await signed.text(), headers: signed.headers, method: "POST" })
+      return new Request(`${app}/_vitehub/rpc/sections.list`, { body: await signed.text(), headers: signed.headers, method: "POST" })
     }],
     ["a changed body", "CONSOLE_SIGNATURE_BODY", async () => {
       const signed = await signedRpcRequest({ input: {}, key: ci.key, operation: "sections.list" })
-      return new Request(signed.url, { body: operationRpcBody("test.whoami", {}), headers: signed.headers, method: "POST" })
+      return new Request(signed.url, { body: "{ }", headers: signed.headers, method: "POST" })
     }],
     ["a key name that the app does not know", "CONSOLE_KEY_UNKNOWN", () => signedRpcRequest({ key: { ...ci.key, name: "OTHER" } })],
     ["a signature from another key", "CONSOLE_SIGNATURE_INVALID", () => signedRpcRequest({ key: { ...link.key, name: "CI" } })],
@@ -187,7 +192,7 @@ describe("signed Console requests", () => {
     }],
     ["a signature for another path", "CONSOLE_SIGNATURE_INVALID", async () => {
       const signed = await signedRpcRequest({ key: ci.key, url: `${app}/portal/_vitehub/rpc` })
-      return new Request(`${app}/_vitehub/rpc`, { body: await signed.text(), headers: signed.headers, method: "POST" })
+      return new Request(`${app}/_vitehub/rpc/sections.list`, { body: await signed.text(), headers: signed.headers, method: "POST" })
     }],
     ["a malformed signature header", "CONSOLE_SIGNATURE_INVALID", async () => {
       const signed = await signedRpcRequest({ key: ci.key })
@@ -235,7 +240,7 @@ describe("signed Console requests", () => {
       return false
     })
     const response = await send(await signedRpcRequest({ caller: person, key: link.key, operation: "test.whoami" }))
-    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { surface: "console", user: { email: "ada@example.com", id: "user-1", name: "Ada" } } })
+    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { caller: "ui", user: { email: "ada@example.com", id: "user-1", name: "Ada" } } })
     expect(seen).toHaveLength(1)
     expect(seen[0]).toMatchObject({ key: "CONSOLE_3F9A12BC", team: { id: "team-1", role: "owner" }, user: { email: "ada@example.com", id: "user-1", name: "Ada" }, via: "console" })
     expect(seen[0]?.request.headers.has(consoleSignatureHeader)).toBe(true)
@@ -269,14 +274,14 @@ describe("signed Console requests", () => {
     expect(authorize.mock.calls[0]?.[0]).toMatchObject({ user: { id: "agent-user" }, via: "agent" })
   })
 
-  it("lets signed requests reach only POST /_vitehub/rpc", async () => {
+  it("lets signed requests reach only POST /_vitehub/rpc/<operation>", async () => {
     stubKeys(ci.env)
     install()
     installConsoleSections("/console-signature-auth", ["auth"])
     const signed = await signedRpcRequest({ body: JSON.stringify({ action: "stopImpersonating" }), key: ci.key, url: `${app}/_vitehub/rpc/__call` })
     const response = await defineHandler(consoleRpcHandler).fetch(signed)
     expect(response.status).toBe(401)
-    await expect(response.json()).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_INVALID", message: "Signed requests reach only POST /_vitehub/rpc." })
+    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "CONSOLE_SIGNATURE_INVALID", message: "Signed requests reach only POST /_vitehub/rpc/<operation>." })
   })
 })
 
@@ -288,13 +293,13 @@ describe("signed callers", () => {
       user: consoleCallerUser({ email: "ada@example.com", id: "user-1", name: "a".repeat(length) }),
       roles: ["owner"], teamId: "team-1",
     })
-    const page = new Request("https://console.vitehub.dev/p/1/_vitehub/rpc", {
-      body: operationRpcBody("test.whoami", {}),
+    const page = new Request("https://console.vitehub.dev/p/1/_vitehub/rpc/test.whoami", {
+      body: JSON.stringify({}),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST",
     })
-    const response = await forwardProjectRequest(page, { caller, key: link.key, url: app }, "/_vitehub/rpc", (url, init) => send(new Request(url, init)))
+    const response = await forwardProjectRequest(page, { caller, key: link.key, url: app }, "/_vitehub/rpc/test.whoami", (url, init) => send(new Request(url, init)))
     expect(response.status, await response.clone().text()).toBe(200)
-    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { surface: "console", user: { email: "ada@example.com", id: "user-1" } } })
+    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { caller: "ui", user: { email: "ada@example.com", id: "user-1" } } })
   })
 
   it("the Console forwarder signs a call for the person, and the app accepts it", async () => {
@@ -304,22 +309,22 @@ describe("signed callers", () => {
       seen.push(context)
       return true
     })
-    const page = new Request("https://console.vitehub.dev/p/1/_vitehub/rpc", {
-      body: operationRpcBody("test.whoami", {}),
+    const page = new Request("https://console.vitehub.dev/p/1/_vitehub/rpc/test.whoami", {
+      body: JSON.stringify({}),
       headers: { "content-type": "application/json", cookie: "console=1", [consoleRpcHeader]: "1" },
       method: "POST",
     })
-    const response = await forwardProjectRequest(page, { caller: person, key: link.key, url: app }, "/_vitehub/rpc", (url, init) => send(new Request(url, init)))
+    const response = await forwardProjectRequest(page, { caller: person, key: link.key, url: app }, "/_vitehub/rpc/test.whoami", (url, init) => send(new Request(url, init)))
     expect(response.status, await response.clone().text()).toBe(200)
-    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { surface: "console", user: { email: "ada@example.com", id: "user-1", name: "Ada" } } })
+    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { caller: "ui", user: { email: "ada@example.com", id: "user-1", name: "Ada" } } })
     expect(seen[0]).toMatchObject({ key: "CONSOLE_3F9A12BC", via: "console" })
   })
 
   it("the Console forwarder keeps a mount prefix in the signed path", async () => {
     stubKeys(link.env)
     install()
-    const page = new Request("https://console.vitehub.dev/p/1/_vitehub/rpc", { body: operationRpcBody("sections.list", {}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
-    const response = await forwardProjectRequest(page, { caller: person, key: link.key, url: `${app}/portal` }, "/_vitehub/rpc", (url, init) => send(new Request(url, init)))
+    const page = new Request("https://console.vitehub.dev/p/1/_vitehub/rpc/sections.list", { body: JSON.stringify({}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
+    const response = await forwardProjectRequest(page, { caller: person, key: link.key, url: `${app}/portal` }, "/_vitehub/rpc/sections.list", (url, init) => send(new Request(url, init)))
     expect(response.status, await response.clone().text()).toBe(200)
   })
 
@@ -331,15 +336,15 @@ describe("signed callers", () => {
       fetch: async (url, init) => send(new Request(url, init)),
       url: app,
     }, "test.whoami", {})
-    expect(result).toEqual({ ok: true, value: { surface: "cli", user: null } })
+    expect(operationResultOf(result)).toEqual({ ok: true, value: { caller: "http", user: null } })
     const unsigned = await callOperation({ env: {}, fetch: async (url, init) => send(new Request(url, init)), url: app }, "test.whoami", {})
-    expect(unsigned).toMatchObject({ code: "CONSOLE_SIGNATURE_MISSING", fix: expect.stringContaining("vitehub secret console-key"), ok: false, status: 401 })
+    expect(operationResultOf(unsigned)).toMatchObject({ code: "CONSOLE_SIGNATURE_MISSING", fix: expect.stringContaining("vitehub secret console-key"), ok: false, status: 401 })
   })
 
   it("the CLI refuses a malformed private key or two keys before it sends anything", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
-    await expect(callOperation({ env: { VITEHUB_CONSOLE_PRIVATE_KEY_CI: "not-a-key" }, fetch, url: app }, "test.whoami", {})).resolves.toMatchObject({ message: expect.stringContaining("VITEHUB_CONSOLE_PRIVATE_KEY_CI must be the 43-character private key"), ok: false })
-    await expect(callOperation({ env: { VITEHUB_CONSOLE_PRIVATE_KEY_A: ci.key.privateKey, VITEHUB_CONSOLE_PRIVATE_KEY_B: link.key.privateKey }, fetch, url: app }, "test.whoami", {})).resolves.toMatchObject({ message: expect.stringContaining("Set one VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> variable"), ok: false })
+    expect(operationResultOf(await callOperation({ env: { VITEHUB_CONSOLE_PRIVATE_KEY_CI: "not-a-key" }, fetch, url: app }, "test.whoami", {}))).toMatchObject({ message: expect.stringContaining("VITEHUB_CONSOLE_PRIVATE_KEY_CI must be the 43-character private key"), ok: false })
+    expect(operationResultOf(await callOperation({ env: { VITEHUB_CONSOLE_PRIVATE_KEY_A: ci.key.privateKey, VITEHUB_CONSOLE_PRIVATE_KEY_B: link.key.privateKey }, fetch, url: app }, "test.whoami", {}))).toMatchObject({ message: expect.stringContaining("Set one VITEHUB_CONSOLE_PRIVATE_KEY_<NAME> variable"), ok: false })
     expect(fetch).not.toHaveBeenCalled()
   })
 })
@@ -348,11 +353,12 @@ describe("calls of the ViteHub MCP in the Console", () => {
   const mcpCaller = (confirmed = false): ConsoleCaller => ({ ...person, surface: "mcp", ...(confirmed ? { confirmed: true } : {}) })
 
   async function callAsMcp(name: string, input: unknown, caller: ConsoleCaller = mcpCaller()) {
-    return callOperationRpc(name, input, async (body) => {
-      const call = new Request("https://console.invalid/", { body, headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
-      const response = await forwardProjectRequest(call, { caller, key: link.key, url: app }, operationRpcPath, (url, init) => send(new Request(url, init)))
-      return { body: await response.json().catch(() => undefined), response }
-    })
+    const call = new Request("https://console.invalid/", { body: JSON.stringify(input ?? {}), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
+    const response = await forwardProjectRequest(call, { caller, key: link.key, url: app }, `${operationRpcPath}/${name}`, (url, init) => send(new Request(url, init)))
+    const result: OperationTestAnswer = await operationRpcResponseResult(response)
+    if (result.ok) return result
+    const { ok, ...error } = result
+    return { error, ok }
   }
 
   it("recovers only the signed actor's pending Connection link without write confirmation", async () => {
@@ -376,22 +382,22 @@ describe("calls of the ViteHub MCP in the Console", () => {
     }
   })
 
-  it("runs operations with the mcp surface and tells authorize", async () => {
+  it("runs operations as the mcp caller and tells authorize", async () => {
     stubKeys(link.env)
     const seen: ConsoleAuthorizeContext[] = []
     install((context) => {
       seen.push(context)
       return true
     })
-    await expect(callAsMcp("test.whoami", {})).resolves.toMatchObject({ ok: true, value: { surface: "mcp", user: { id: "user-1" } } })
+    await expect(callAsMcp("test.whoami", {})).resolves.toMatchObject({ ok: true, value: { caller: "mcp", user: { id: "user-1" } } })
     expect(seen[0]).toMatchObject({ surface: "mcp", via: "console" })
   })
 
-  it("refuses an operation with mcp: false, and project.get does not list it", async () => {
+  it("refuses an operation with exclude.mcp, and project.get does not list it", async () => {
     stubKeys(link.env)
     install()
     const refused = await callAsMcp("test.hidden", {})
-    expect(refused).toMatchObject({ error: { code: "CONSOLE_ACCESS_DENIED", message: expect.stringContaining("test.hidden is not open to MCP clients"), status: 403 }, ok: false })
+    expect(refused).toMatchObject({ error: { code: "WHOCALLS_EXCLUDED", message: expect.stringContaining("Only the Console page runs it."), status: 404 }, ok: false })
     const project = await callAsMcp("project.get", {})
     expect(project.ok && Reflect.get(Object(project.value), "operations")).toEqual(expect.arrayContaining(["test.whoami", "test.drop"]))
     expect(project.ok && Reflect.get(Object(project.value), "operations")).not.toContain("test.hidden")
@@ -416,9 +422,9 @@ describe("calls of the ViteHub MCP in the Console", () => {
     stubKeys(link.env)
     install()
     const reader: ConsoleCaller = { confirmed: true, readOnly: true, surface: "mcp", user: { id: "user-1" }, via: "console" }
-    await expect(callAsMcp("test.whoami", {}, reader)).resolves.toMatchObject({ ok: true, value: { surface: "mcp" } })
-    await expect(callAsMcp("test.store", { text: "x" }, reader)).resolves.toMatchObject({ error: { code: "CONSOLE_ACCESS_DENIED", message: "test.store is a write operation, and this caller may only read.", status: 403 }, ok: false })
-    await expect(callAsMcp("test.drop", { key: "a" }, reader)).resolves.toMatchObject({ error: { code: "CONSOLE_ACCESS_DENIED", message: "test.drop is a destructive operation, and this caller may only read.", status: 403 }, ok: false })
+    await expect(callAsMcp("test.whoami", {}, reader)).resolves.toMatchObject({ ok: true, value: { caller: "mcp" } })
+    await expect(callAsMcp("test.store", { text: "x" }, reader)).resolves.toMatchObject({ error: { code: "WHOCALLS_READ_ONLY", status: 403 }, ok: false })
+    await expect(callAsMcp("test.drop", { key: "a" }, reader)).resolves.toMatchObject({ error: { code: "WHOCALLS_READ_ONLY", status: 403 }, ok: false })
   })
 
   it("runs only reads for a read-only member from a Console page", async () => {
@@ -426,8 +432,8 @@ describe("calls of the ViteHub MCP in the Console", () => {
     install()
     const reader: ConsoleCaller = { ...person, team: { id: "team-1", role: "member" }, readOnly: true }
     await expect(callAsMcp("test.whoami", {}, reader)).resolves.toMatchObject({ ok: true })
-    await expect(callAsMcp("test.store", { text: "x" }, reader)).resolves.toMatchObject({ error: { code: "CONSOLE_ACCESS_DENIED", message: "test.store is a write operation, and this caller may only read.", status: 403 }, ok: false })
-    await expect(callAsMcp("test.drop", { key: "a" }, reader)).resolves.toMatchObject({ error: { code: "CONSOLE_ACCESS_DENIED", status: 403 }, ok: false })
+    await expect(callAsMcp("test.store", { text: "x" }, reader)).resolves.toMatchObject({ error: { code: "WHOCALLS_READ_ONLY", message: "test.store is a write operation and this call is read-only.", status: 403 }, ok: false })
+    await expect(callAsMcp("test.drop", { key: "a" }, reader)).resolves.toMatchObject({ error: { code: "WHOCALLS_READ_ONLY", status: 403 }, ok: false })
   })
 
   it("requires signed MCP confirmation for ordinary writes but not for dry runs or CLI writes", async () => {
@@ -448,11 +454,11 @@ describe("calls of the ViteHub MCP in the Console", () => {
     const response = await send(new Request(signed.url, { body: await signed.text(), headers, method: "POST" }))
     expect(response.status).toBe(409)
     headers.set(consoleCallerHeader, Buffer.from(JSON.stringify(mcpCaller(true))).toString("base64url"))
-    const forged = await send(new Request(signed.url, { body: operationRpcBody("test.drop", { key: "a" }), headers, method: "POST" }))
+    const forged = await send(new Request(`${signed.url}/test.drop`, { body: JSON.stringify({ key: "a" }), headers, method: "POST" }))
     expect(forged.status).toBe(401)
   })
 
-  it("sends a call larger than 64 KiB through birpc and the signed forwarder", async () => {
+  it("sends a call larger than 64 KiB through the operation rpc and the signed forwarder", async () => {
     stubKeys(link.env)
     install()
     const text = "x".repeat(512 * 1024)

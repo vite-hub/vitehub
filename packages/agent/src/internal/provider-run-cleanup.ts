@@ -94,10 +94,9 @@ export interface ProviderResumeState {
 
 export interface PartitionedProviderSessionStore {
   /** Saves the cursor of a turn that starts now. */
-  begin: (state: ProviderResumeState) => Promise<void>
+  begin: (state: ProviderResumeState, messageId: string) => Promise<void>
   commit: (state: ProviderResumeState) => Promise<void>
-  /** `retry` marks the one retry of a turn that a host restart interrupted. */
-  consume: (options?: { retry?: boolean }) => Promise<ProviderResumeState | undefined>
+  consume: (messageId?: string) => Promise<ProviderResumeState | undefined>
   invalidate: () => Promise<void>
 }
 

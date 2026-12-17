@@ -9,7 +9,7 @@ import process from "node:process"
 import { viteHubPageToolsBase } from "@vite-hub/internal/build/page-tools"
 import { registerViteHubDevEndpoint } from "@vite-hub/internal/dev-endpoint"
 import { createViteHubDevToken, removeViteHubDevToken, viteHubDevTokenHeader } from "@vite-hub/internal/dev-token"
-import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation-rpc"
+import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 
 import { viteHubErrorDiagnostics } from "./error-diagnostics.ts"
@@ -106,36 +106,33 @@ async function authorizeSetupApply(server: ViteDevServer, req: IncomingMessage):
   headers["x-vitehub-console"] = "1"
   try {
     const request = "encrypted" in req.socket && req.socket.encrypted ? httpsRequest : httpRequest
-    const outcome = await callOperationRpc("sections.list", {}, async (body) => {
-      const response = await new Promise<{ status: number, body: string }>((done, fail) => {
-        const call = request({
-          agent: false,
-          headers,
-          hostname: address,
-          method: "POST",
-          path: `${viteHubPageToolsBase(server.config).base}${operationRpcPath}`,
-          port,
-          rejectUnauthorized: false,
-          signal: AbortSignal.timeout(5_000),
-        }, (res) => {
-          let body = ""
-          let size = 0
-          res.setEncoding("utf8").on("data", (chunk: string) => {
-            size += Buffer.byteLength(chunk)
-            if (size > maxBodyBytes) return res.destroy(new RangeError("Console access response is too large."))
-            body += chunk
-          }).on("end", () => done({ body, status: res.statusCode ?? 500 })).on("error", fail)
-        })
-        call.once("error", fail)
-        call.end(body)
+    const response = await new Promise<{ status: number, body: string }>((done, fail) => {
+      const call = request({
+        agent: false,
+        headers,
+        hostname: address,
+        method: "POST",
+        path: `${viteHubPageToolsBase(server.config).base}${operationRpcPath}/sections.list`,
+        port,
+        rejectUnauthorized: false,
+        signal: AbortSignal.timeout(5_000),
+      }, (res) => {
+        let body = ""
+        let size = 0
+        res.setEncoding("utf8").on("data", (chunk: string) => {
+          size += Buffer.byteLength(chunk)
+          if (size > maxBodyBytes) return res.destroy(new RangeError("Console access response is too large."))
+          body += chunk
+        }).on("end", () => done({ body, status: res.statusCode ?? 500 })).on("error", fail)
       })
-      const document: unknown = JSON.parse(response.body)
-      return { body: document, status: response.status }
+      call.once("error", fail)
+      call.end("{}")
     })
-    const value = outcome.ok ? outcome.value : undefined
+    const document: unknown = JSON.parse(response.body)
+    const value: unknown = document instanceof Object && Reflect.get(document, "ok") === true ? Reflect.get(document, "output") : undefined
     const sections: unknown = value && typeof value === "object" ? Reflect.get(value, "sections") : undefined
     const readOnly: unknown = value && typeof value === "object" ? Reflect.get(value, "readOnly") : undefined
-    if (outcome.answer.status === 200 && Array.isArray(sections) && sections.includes("setup") && (readOnly === undefined || (Array.isArray(readOnly) && !readOnly.includes("setup")))) return
+    if (response.status === 200 && Array.isArray(sections) && sections.includes("setup") && (readOnly === undefined || (Array.isArray(readOnly) && !readOnly.includes("setup")))) return
     return new Response("This Console access does not allow Setup writes.", { status: 403 })
   }
   catch {

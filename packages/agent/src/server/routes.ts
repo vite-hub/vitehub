@@ -1437,6 +1437,7 @@ async function resumeInterruptedChatInvocations(
   context: ViteAgentRouteRuntimeContext,
   handlerOptions: AgentChannelWebhookRouteOptions,
   interrupted: (invocations: unknown, agentName: string, record: InterruptedChatRecord) => Promise<boolean>,
+  revisit?: (record: InterruptedChatRecord, delay: number) => void,
 ): Promise<void> {
   if (!isRuntimeRecord(agent) || await hasActiveWorkflowRuntime(agent, context)) return
   const agentName = firstString(agent.name, context.agentIdentity?.name)
@@ -1469,13 +1470,27 @@ async function resumeInterruptedChatInvocations(
       await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, (current) => {
         const existing = current[record.runId]
         if (!existing || existing.recoveryToken !== record.recoveryToken || existing.startedAt !== record.startedAt) return
-        if (existing.recoveryToken && Date.parse(existing.startedAt) > Date.now() - agentRecoverySweepGraceMs) return
+        const remaining = Date.parse(existing.startedAt) + agentRecoverySweepGraceMs - Date.now()
+        if (existing.recoveryToken && remaining > 0) {
+          revisit?.(existing, remaining)
+          return
+        }
         current[record.runId] = { ...existing, recoveryToken, startedAt: new Date().toISOString() }
         claimed = true
       })
       if (!claimed) return
       const accepted = await resumeInterruptedChatInvocation({
         adapter, agent, agentName, chat, chatOptions, record, waitUntil: context.waitUntil,
+        async renew() {
+          let owned = false
+          await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, (current) => {
+            const existing = current[record.runId]
+            if (existing?.recoveryToken !== recoveryToken) return
+            current[record.runId] = { ...existing, startedAt: new Date().toISOString() }
+            owned = true
+          })
+          return owned
+        },
         async persistNotice(messageId) {
           record.recoveryNoticeId = messageId
           await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, (current) => {
@@ -4286,6 +4301,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       handlerOptions.capabilities,
       routeAgentIdentity(handlerOptions),
     )
+    const pendingRecoveries = new Set<ReturnType<typeof setTimeout>>()
     let sweep: AgentRecoverySweep | undefined
     let stopped = false
     function startSweep(context: ViteAgentRouteRuntimeContext, queues: Parameters<typeof recoverInterruptedWebhookAgentInvocations>[3], resumesChat: boolean) {
@@ -4355,8 +4371,22 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
         await recoverInterruptedWebhookAgentInvocations(agent, context, recoveryBefore, recoveryQueues, { discoveredJournalNames, recoverSharedJournal })
           .catch(error => reportAgentRecoveryFailure("[vitehub] Interrupted Agent invocation recovery failed.", error))
         const before = recoveryBefore
-        resumeInterruptedChatInvocations(agent, context, handlerOptions, (invocations, name, record) => isInterruptedChatRecord(invocations, name, record, before))
-          .catch(error => reportAgentRecoveryFailure("[vitehub] Interrupted chat invocation resume failed.", error))
+        const resume = (pending?: InterruptedChatRecord) => {
+          if (stopped) return
+          resumeInterruptedChatInvocations(agent, context, handlerOptions, async (invocations, name, record) => {
+            if (pending && (!record.recoveryToken || record.runId !== pending.runId || record.channelId !== pending.channelId)) return false
+            return await isInterruptedChatRecord(invocations, name, record, pending ? Date.now() : before)
+          }, (record, delay) => {
+            if (stopped || recoverySweep) return
+            const timer = setTimeout(() => {
+              pendingRecoveries.delete(timer)
+              resume(record)
+            }, delay)
+            timer.unref?.()
+            pendingRecoveries.add(timer)
+          }).catch(error => reportAgentRecoveryFailure("[vitehub] Interrupted chat invocation resume failed.", error))
+        }
+        resume()
         recoveryBefore = undefined
       }
       startSweep(context, recoveryQueues, true)
@@ -4370,6 +4400,8 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
     }, { scopePrefix: agentScopePrefix })
     return async () => {
       stopped = true
+      for (const timer of pendingRecoveries) clearTimeout(timer)
+      pendingRecoveries.clear()
       unregisterChannelTasks()
       await sweep?.stop()
       await Promise.all([stopQueue(), drainDeferredWebhookAdmissions({ timeoutMs: webhookQueueStopGraceMs() })])

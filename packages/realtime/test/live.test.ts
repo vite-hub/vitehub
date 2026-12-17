@@ -766,7 +766,7 @@ describe("history checkpoints", () => {
     const definition = liveDefinition(memory.adapter, { history: { checkpoint: true } })
     const unsupported = expect.objectContaining({ code: "REALTIME_CHECKPOINT_UNSUPPORTED", fix: expect.stringContaining("checkpoint(") })
     expect(() => defineRealtime(definition)).toThrow(unsupported)
-    expect(() => resolveRealtimeDefinition(definition)).toThrow(unsupported)
+    expect(() => resolveRealtimeDefinition(definition, "docs")).toThrow(unsupported)
     expect(() => defineRealtime(liveDefinition(memory.adapter))).not.toThrow()
     expect(() => defineRealtime(liveDefinition({ ...memory.adapter, checkpoint: vi.fn() }, { history: { checkpoint: true } }))).not.toThrow()
   })

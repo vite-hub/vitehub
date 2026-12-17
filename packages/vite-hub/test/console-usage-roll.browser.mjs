@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
+import { rpcCall, rpcOutput, rpcRoute } from "./support/browser-rpc.mjs";
 
 const origin = process.env.CONSOLE_TEST_URL ?? "http://127.0.0.1:3087";
 
@@ -71,14 +72,14 @@ test("on a phone the usage filters open above the results and stay put while usa
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     let release;
     const released = new Promise((resolve) => { release = resolve; });
-    await page.route("**/_vitehub/rpc", async (route) => {
-      const { m, i } = route.request().postDataJSON();
-      if (m !== "invocations.usage") return route.continue();
+    await page.route(rpcRoute, async (route) => {
+      const { operation } = rpcCall(route);
+      if (operation !== "invocations.usage") return route.continue();
       const fixture = await (await route.fetch()).json();
       await released;
-      const [model] = fixture.r.models;
+      const [model] = fixture.output.models;
       const models = Array.from({ length: 40 }, (_, index) => ({ ...model, model: `${model.model}-${index + 1}` }));
-      return route.fulfill({ json: { t: "s", i, r: { ...fixture.r, costSupported: false, models } } });
+      return rpcOutput(route, operation, { ...fixture.output, costSupported: false, models });
     });
     await page.goto(`${origin}/_vitehub/usage`);
     const loading = await page.getByRole("status", { name: "Loading usage" }).boundingBox();

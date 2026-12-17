@@ -22,6 +22,7 @@
     "nitro": "catalog:unjs",
     "nostics": "catalog:runtime",
     "vite-hub": "workspace:*",
+    "whocalls": "catalog:runtime",
     "zod": "catalog:runtime"
   },
   "devDependencies": {

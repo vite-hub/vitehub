@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url"
 
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { createViteHubConsoleActionError } from "@vite-hub/internal/console"
-import { operationAccessAllows, operationSection, runOperation } from "@vite-hub/internal/operations"
+import { operationAccessAllows, operationSection } from "@vite-hub/internal/operations"
 import { github } from "@vite-hub/source"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -33,7 +33,7 @@ import { signedConsoleAccess, signedRpcRequest } from "./support/console-signatu
 import type { ConsoleDocumentActions } from "../src/console/runtime/server/documents.ts"
 import { requestEvent } from "./console-event.ts"
 import { generatedModules } from "../src/internal/generated-modules.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationResultOf, operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const contentConsoleModule = ownModule(new URL("../../content/package.json", import.meta.url).href, "runtime/console")
 
@@ -92,8 +92,8 @@ function install(actions: ConsoleDocumentActions, sections: readonly string[] = 
 let signAs: ((request: Request) => Promise<Request>) | undefined
 
 async function call(operation: string, input: Record<string, unknown>, headers: Record<string, string> = {}): Promise<{ body: Record<string, unknown>, status: number }> {
-  const unsigned = new Request("http://localhost/_vitehub/rpc", {
-    body: operationRpcBody(operation, input),
+  const unsigned = new Request(`http://localhost/_vitehub/rpc/${operation}`, {
+    body: JSON.stringify(input),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1", ...headers },
     method: "POST",
   })
@@ -158,7 +158,7 @@ describe("Console document editor route", () => {
     installConsoleAccess({ mode: "open", authorize: () => ({ sections: ["content:read", "content:edit"] }) })
     await expect(publish()).resolves.toMatchObject({ status: 403 })
     installConsoleAccess({ mode: "local" })
-    const agent = await consoleOperationAccess({ access: { mode: "agent", sections: "all" }, surface: "agent", user: null, development: true })
+    const agent = await consoleOperationAccess({ app: { access: { mode: "agent", sections: "all" }, user: null, development: true }, caller: "agent" })
     await expect(content.can({ user: await readConsoleOperationUser(agent), action: "publish", collection: "posts" })).resolves.toBe(false)
     await expect(content.can({ user: { id: "local", name: "You" }, action: "publish", collection: "posts" })).resolves.toBe(false)
     await expect(publish()).resolves.toMatchObject({ status: 200 })
@@ -189,7 +189,7 @@ describe("Console document editor route", () => {
     await expect(permissions()).resolves.toMatchObject({ body: { value: [] } })
     const sign = (section: string, ...others: string[]) => {
       signAs = async request => signedRpcRequest({
-        body: await request.text(), key: signer.key, url: request.url, caller: { via: "console", user, sections: [section, ...others] },
+        body: await request.text(), key: signer.key, url: request.url.slice(0, request.url.lastIndexOf("/")), operation: request.url.slice(request.url.lastIndexOf("/") + 1), caller: { via: "console", user, sections: [section, ...others] },
       })
     }
     sign("kv")
@@ -281,9 +281,9 @@ describe("Console document editor route", () => {
     const session = vi.fn(() => ({ available: true }))
     install(fakeActions({ session }))
     const input = { collection: "posts", id: "hello", session: "viewer" }
-    const agent = (action: string) => runOperation(consoleOperationRegistry(), "documents.action", { action: "session", body: { ...input, action }, section: "content" }, {
-      access: { mode: "agent", sections: "all" }, surface: "agent", user: { id: "viewer" },
-    })
+    const agent = async (action: string) => operationResultOf(await consoleOperationRegistry().call("documents.action", { action: "session", body: { ...input, action }, section: "content" }, {
+      app: { access: { mode: "agent", sections: "all" }, user: { id: "viewer" } }, caller: "agent",
+    }))
 
     installConsoleAccess({ authorize: () => ({ sections: ["content:read"] }), mode: "open" })
     for (const action of ["report", "release"]) {
@@ -519,7 +519,7 @@ describe("Console access user", () => {
     const signer = await signedConsoleAccess()
     try {
       const { readConsoleAccessUser } = await import("../src/console/runtime/server/access.ts")
-      const request = await signer.sign(new Request("http://localhost/_vitehub/rpc", { body: "{}", method: "POST" }), { id: "ada" })
+      const request = await signer.sign(new Request("http://localhost/_vitehub/rpc/sections.list", { body: "{}", method: "POST" }), { id: "ada" })
       const route = withConsoleAccess(async (_event, access) => readConsoleAccessUser(access), { anySection: true })
       await expect(route(requestEvent(request))).resolves.toEqual({ id: "ada" })
       expect(readConsoleAccessUser(Object.freeze({ mode: "token", sections: "all", user: { id: "forged" } }) as never)).toBeUndefined()

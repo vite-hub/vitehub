@@ -9,3 +9,14 @@ export async function readVercelOidcTokenFile(env: Record<string, string | undef
   const { readFile } = await import("node:fs/promises")
   return (await readFile(file, "utf8")).trim() || undefined
 }
+
+/**
+ * The OIDC token that Vercel gives running code: the `x-vercel-oidc-token` header of the active request, then the file
+ * that `VERCEL_OIDC_TOKEN_FILE` names. Vercel sets `VERCEL_OIDC_TOKEN` only for builds and `vercel env pull`. The token
+ * rotates, so read it for each call.
+ */
+export async function readVercelRuntimeOidcToken(): Promise<string | undefined> {
+  // SAFETY: Vercel Functions define this global, and `@vercel/oidc` reads the same shape.
+  const requestContext = Reflect.get(globalThis, Symbol.for("@vercel/request-context")) as { get?: () => { headers?: Record<string, string> } | undefined } | undefined
+  return requestContext?.get?.()?.headers?.["x-vercel-oidc-token"] || await readVercelOidcTokenFile()
+}

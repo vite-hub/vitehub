@@ -1,4 +1,4 @@
-import { callOperationRpc, operationRpcPath, type OperationRpcOutcome } from "@vite-hub/internal/operation-rpc"
+import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { viteHubPageToolsQuery } from "@vite-hub/internal/runtime/page-tools-shared"
 
 import { consoleDiagnostic, isConsoleDiagnosticCode } from "../diagnostics"
@@ -178,31 +178,27 @@ export async function probeConsoleProject(
   options: { fetch?: typeof fetch, signal?: AbortSignal } = {},
 ): Promise<ConsoleProjectProbe> {
   const request = options.fetch ?? globalThis.fetch
-  let outcome: OperationRpcOutcome<{ body: unknown, response: Response }>
+  let response: Response
   try {
-    outcome = await callOperationRpc("project.get", {}, async (body) => {
-      const response = await request(`${target.origin}${target.base}${operationRpcPath}`, {
-        body,
-        cache: "no-store",
-        credentials: "same-origin",
-        headers: {
-          "content-type": "application/json",
-          [consoleRpcHeader]: "1",
-        },
-        method: "POST",
-        signal: options.signal,
-      })
-      return { body: await response.json().catch(() => undefined), response }
+    response = await request(`${target.origin}${target.base}${operationRpcPath}/project.get`, {
+      body: "{}",
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: {
+        "content-type": "application/json",
+        [consoleRpcHeader]: "1",
+      },
+      method: "POST",
+      signal: options.signal,
     })
   }
   catch (error) {
     if (error instanceof Error && error.name === "AbortError") throw error
     return { kind: "unreachable" }
   }
-  const { response } = outcome.answer
-  if (outcome.ok) return parseProjectInfo(outcome.value)
-  const { body } = outcome.answer
-  return consoleProjectFailure(response.status, consoleErrorFields(outcome.error ?? body), !(body instanceof Object))
+  const body: unknown = await response.json().catch(() => undefined)
+  if (response.ok && body instanceof Object && Reflect.get(body, "ok") === true) return parseProjectInfo(Reflect.get(body, "output"))
+  return consoleProjectFailure(response.status, consoleErrorFields(body), !(body instanceof Object))
 }
 
 export function consoleProjectFailure(status: number, { code, message, fix }: ConsoleErrorFields, missingBody = false): Exclude<ConsoleProjectProbe, { kind: "ready" }> {

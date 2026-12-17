@@ -53,13 +53,13 @@ function sourceFile(handler: string): string {
 type RouteCase = { file: string, method: "GET" | "POST", path: string }
 
 const routeCases: RouteCase[] = [
-  { file: "entry.ts", method: "POST", path: "/_vitehub/rpc" },
+  { file: "entry.ts", method: "POST", path: "/_vitehub/rpc/sections.list" },
   { file: "entry.ts", method: "GET", path: "/_vitehub" },
   { file: "entry.ts", method: "GET", path: "/_vitehub/agents" },
-  { file: "entry-hosted-comments.ts", method: "POST", path: "/_vitehub/rpc" },
+  { file: "entry-hosted-comments.ts", method: "POST", path: "/_vitehub/rpc/sections.list" },
   { file: "entry-hosted-comments.ts", method: "GET", path: "/_vitehub" },
   { file: "entry-hosted-comments.ts", method: "GET", path: "/_vitehub/agents" },
-  { file: "entry-site-access.ts", method: "POST", path: "/_vitehub/rpc" },
+  { file: "entry-site-access.ts", method: "POST", path: "/_vitehub/rpc/sections.list" },
   { file: "entry-site-access.ts", method: "GET", path: "/_vitehub" },
   { file: "entry-site-access.ts", method: "GET", path: "/_vitehub/agents" },
   { file: "entry-site-access.ts", method: "GET", path: "/_vitehub/site" },
@@ -78,7 +78,8 @@ function remoteRequest({ method, path }: RouteCase, remoteAddress?: string): Con
 
 async function codeOf(response: Response): Promise<unknown> {
   try {
-    return Reflect.get(Object(await response.json()), "code")
+    const body = Object(await response.json())
+    return Reflect.get(Object(Reflect.get(body, "failure") ?? body), "code")
   }
   catch {
     return undefined
@@ -103,7 +104,7 @@ describe.each(["local", "open"] as const)("every Console route of a %s developme
 
   it("refuses a remote client with CONSOLE_LOOPBACK_ONLY before the route runs", { timeout: 30_000 }, async () => {
     const routes = await registeredConsoleRoutes()
-    expect(routes.map(entry => [entry.route, sourceFile(entry.handler)])).toEqual(["entry-hosted-comments.ts", "entry.ts"].flatMap(file => ["/_vitehub/**", "/_vitehub", "/_vitehub/rpc", "/_vitehub/site"].map(path => [path, file])))
+    expect(routes.map(entry => [entry.route, sourceFile(entry.handler)])).toEqual(["entry-hosted-comments.ts", "entry.ts"].flatMap(file => ["/_vitehub/**", "/_vitehub", "/_vitehub/rpc/**", "/_vitehub/site"].map(path => [path, file])))
     for (const peer of [
       { key: true, remoteAddress: undefined },
       { key: true, remoteAddress: "127.0.0.1" },

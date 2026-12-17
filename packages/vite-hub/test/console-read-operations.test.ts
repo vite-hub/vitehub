@@ -17,7 +17,7 @@ import { agentConsoleOperations } from "../src/agent/console/operations.ts"
 import { databaseConsoleOperations } from "../src/database/console/operations.ts"
 import { installViteHubConsoleOperations } from "./support/console-operations.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -43,8 +43,8 @@ async function install(): Promise<void> {
 }
 
 function call(operation: string, input: unknown = {}, headers: Record<string, string> = {}) {
-  return handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
-    body: operationRpcBody(operation, input),
+  return handleConsoleRpcRequest(new Request(`http://vitehub.local/_vitehub/rpc/${operation}`, {
+    body: JSON.stringify(input),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1", ...headers },
     method: "POST",
   }))

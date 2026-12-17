@@ -272,6 +272,62 @@ describe("WorkspaceShell", () => {
     expect(wrapper.get("[data-tab='guide']").attributes()).toHaveProperty("inert");
     wrapper.unmount();
   });
+
+  it("shows one pane at a time when it is narrow, with a tab for each pane", async () => {
+    const observers: ((entries: { contentRect: { width: number } }[]) => void)[] = [];
+    const resize = (width: number) => observers.forEach(callback => callback([{ contentRect: { width } }]));
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: (typeof observers)[number]) {
+        observers.push(callback);
+      }
+
+      observe() {}
+      disconnect() {}
+    });
+    const wrapper = mount(WorkspaceShell, {
+      attachTo: document.body,
+      props: { layout: "guide-top", storageKey: false, tabs: [{ label: "Preview", value: "preview" }, { label: "Notes", value: "guide" }] },
+      slots: {
+        editor: () => h("p", "editor"),
+        files: () => h("p", "files"),
+        guide: () => h("p", "guide"),
+        preview: () => h("p", "preview"),
+        "tab-guide": () => h("p", "notes"),
+      },
+    });
+    const tabs = () => wrapper.findAll("[role='tab']");
+    const shown = () => wrapper.findAll(".vh-ws-guide, .vh-ws-pane--files, .vh-ws-pane--editor, .vh-ws-tab-panels")
+      .filter(pane => !("inert" in pane.attributes())).map(pane => pane.attributes("aria-label") ?? pane.classes().at(-1));
+    await vi.waitFor(() => expect(tabs().map(tab => tab.text())).toEqual(["Preview", "Notes"]), { timeout: 5_000 });
+    const editor = wrapper.get(".vh-ws-pane--editor").element;
+
+    resize(388);
+    await vi.waitFor(() => expect(tabs().map(tab => tab.text())).toEqual(["Guide", "Files", "Code", "Preview", "Notes"]), { timeout: 5_000 });
+    expect(wrapper.attributes()).toHaveProperty("data-compact");
+    expect(wrapper.get(".vh-ws-body > :first-child").find("[role='tablist']").exists()).toBe(true);
+    expect(shown()).toEqual(["Guide"]);
+    expect(wrapper.get(".vh-ws-guide").attributes("role")).toBe("tabpanel");
+
+    await tabs()[2]?.trigger("click");
+    expect(shown()).toEqual(["Code"]);
+    expect(wrapper.emitted("update:pane")).toEqual([["code"]]);
+
+    await tabs()[4]?.trigger("click");
+    expect(shown()).toEqual(["vh-ws-tab-panels"]);
+    expect(wrapper.emitted("update:tab")).toEqual([["guide"]]);
+    expect(wrapper.get("[data-tab='guide']").attributes()).not.toHaveProperty("inert");
+    expect(tabs().map(tab => tab.attributes("aria-selected"))).toEqual(["false", "false", "false", "false", "true"]);
+
+    await wrapper.setProps({ pane: "files" });
+    expect(shown()).toEqual(["Files"]);
+
+    resize(900);
+    await vi.waitFor(() => expect(tabs().map(tab => tab.text())).toEqual(["Preview", "Notes"]), { timeout: 5_000 });
+    expect(wrapper.attributes()).not.toHaveProperty("data-compact");
+    expect(wrapper.findAll("[inert]").map(pane => pane.attributes("data-tab"))).toEqual(["preview"]);
+    expect(wrapper.get(".vh-ws-pane--editor").element).toBe(editor);
+    wrapper.unmount();
+  });
 });
 
 describe("WorkspacePreview", () => {
