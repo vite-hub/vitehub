@@ -30,9 +30,11 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 **The routes module installs the Workflow delivery resolvers when it loads** (`src/server/routes.ts:1064-1065`). A host that has not loaded the routes installs lazy resolvers instead (`src/server/route-handlers.ts:182-186`).
 
-**A chat turn is interrupted only when no live run holds its journal claim.** Processes can share one journal and one State. A record that started before this process is interrupted only when the journal claim of its Invocation is not `held`. When the journal check fails, the start time decides (`src/server/interrupted-chat.ts:292-307`, #4049).
+**A chat turn is interrupted only when no live run holds its journal claim.** Processes can share one journal and one State. A record that started before this process is interrupted only when the journal claim of its Invocation is not `held`. When the journal check fails, the start time decides (`src/server/interrupted-chat.ts:279-294`, #4049).
 
-**An interrupted chat turn is retried at most once.** After a second restart, the thread gets the `exhausted` notice and no retry (`src/server/interrupted-chat.ts:249`). The drain waits `timeoutMs`, interrupts the rest, then waits `settleMs`, 15 seconds by default (`src/server/interrupted-chat.ts:196-214`).
+**A recovery sweep retries a chat turn only when that sweep failed its Invocation.** The sweep collects the Invocations that it fails under the recovery claim, then retries their records through the boot path (`src/server/routes.ts:4296-4308`). The durable `recoveryToken` lets one instance dispatch.
+
+**An interrupted chat turn is retried at most once.** After a second restart, the thread gets the `exhausted` notice and no retry (`src/server/interrupted-chat.ts:247`). The drain waits `timeoutMs`, interrupts the rest, then waits `settleMs`, 15 seconds by default (`src/server/interrupted-chat.ts:196-215`).
 
 **A durable steer error fallback is posted at least once.** The delivery is marked `reserved` before the post and `delivered` after it, and recovery posts a `reserved` delivery again, because adapters have no idempotency key (`src/server/durable-steer.ts:250-280`).
 
@@ -59,6 +61,7 @@ Read [README.md](README.md) for the purpose of this doc and its rules. Paths are
 
 - **Import the routes module when the server starts.** The generated webhook route loaded about 1 MB through the declared webhook middleware on every start (#3241).
 - **Recover chat turns by the process start time alone.** On several instances with one journal, a new instance retried a turn that another instance still ran, and posted a restart notice (#4049).
+- **Retry in the sweep each chat record with a free claim.** A live run releases its claim before it posts its error fallback and removes its record, so the sweep would retry a turn that failed for another reason (`src/server/routes.ts:2507-2512`).
 - **Break an import cycle with a callback or late binding.** A declaration that needs `routes.ts` stays in `routes.ts` (#6165, #6174, #6175).
 - **Split the large functions during a move.** `handleChatSdkMessage` and `createChannelWebhookRouteHandler` stay whole, so a review can check that each move changes only imports and `export` keywords (#6165, #6174).
 - **Keep a failed Invocation immutable when its queued retry runs.** The journal dropped all that the retry wrote, and the retry ran with no claim and no cancel (#3224).
