@@ -41,7 +41,8 @@ const app = {
     "  if (url.pathname.endsWith(\"/cookies\")) return response.end(request.headers.cookie ?? \"\")",
     "  response.setHeader(\"content-type\", \"text/html\")",
     "  if (url.pathname === \"/about\") return response.end(page(\"about\", \"About page\"))",
-    "  if (url.pathname === \"/\") return response.end(page(\"home\", `<p id=\"checks\">${checks} ${dep}</p><a id=\"about\" href=\"/about\">About</a>`))",
+    "  if (url.pathname === \"/\") return response.end(page(\"home\", `<p id=\"checks\">${checks} ${dep} ${Object.prototype.toString.call(process)}</p><a id=\"about\" href=\"/about\">About</a>`))",
+    "  if (url.pathname === \"/no-head\") return response.end(\"<!doctype html><title>no head</title><p>No head</p>\")",
     "  response.statusCode = 404",
     "  response.end(\"not found\")",
     "}).listen(process.env.PORT, () => console.log(\"listening on \" + process.env.PORT))",
@@ -232,14 +233,21 @@ async function runCase(t, engine, layoutName) {
     return await frame.evaluate(() => window.beforeReload === undefined) ? frame : undefined
   }, "The app did not come back after a reload.")
   result.reload = await reloaded.evaluate(() => ({ app: document.body.dataset.app, previewScript: window.previewScriptRuns }))
+  await reloaded.evaluate(() => { location.href = "/no-head" })
+  result.noHead = await poll(async () => {
+    const frame = page.frames().find(candidate => candidate.url().endsWith("/no-head"))
+    return frame && await frame.evaluate(() => document.title === "no head" && document.readyState === "complete"
+      && { mode: document.compatMode, previewScript: window.previewScriptRuns, text: document.body.innerText.trim() })
+  }, "The page without a head did not load.")
   console.log(`${engine} ${layoutName}`, JSON.stringify(result))
 
   assert.equal(result.previewScript, 1)
-  assert.equal(result.checks, "cycle 7 late 1 dep linked")
+  assert.equal(result.checks, "cycle 7 late 1 dep linked [object process]")
   assert.equal(result.post, "POST hello")
   assert.deepEqual(result.cookies, { both: "server=1; client=2", scoped: "scoped=3; server=1; client=2", deleted: "server=1" })
   assert.equal(result.link, "/about")
   assert.deepEqual(result.reload, { app: "about", previewScript: 1 })
+  assert.deepEqual(result.noHead, { mode: "CSS1Compat", previewScript: 1, text: "No head" })
 }
 
 const cases = engines.flatMap(engine => [[engine, "framed"], [engine, "top"], ...engine === "chromium" ? [[engine, "dip"]] : []])

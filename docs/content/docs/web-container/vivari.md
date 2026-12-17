@@ -61,7 +61,7 @@ iframe.src = (await server.previewReady).url
 
 Use the same `base` in `vivari({ base })` and `prepareVivariAssets({ base })` if you move the files from `/__vitehub/vivari/`.
 
-`prepareVivariAssets()` patches two defects of Vivari as it reads the files. Each patch must match its text exactly once. With another Vivari version, it throws [`WEB_CONTAINER_VIVARI_PATCH_FAILED`](/docs/web-container/diagnostics/web_container_vivari_patch_failed) with that version, instead of serving a runtime that fails later.
+`prepareVivariAssets()` patches three defects of Vivari as it reads the files. Each patch must match its text exactly once. With another Vivari version, it throws [`WEB_CONTAINER_VIVARI_PATCH_FAILED`](/docs/web-container/diagnostics/web_container_vivari_patch_failed) with that version, instead of serving a runtime that fails later.
 
 ## Headers
 
@@ -82,6 +82,7 @@ The Vivari files need these headers. `prepareVivariAssets()` returns them in `he
 ## How the preview behaves
 
 - The preview URL is `/preview/<port>/` on the page origin. A frame of that origin that loads a path outside `/preview/<port>/`, such as after a reload or a link to `/about`, goes back to the same path in the preview.
+- The server sees requests at its own address: `Host` is `127.0.0.1:<port>`, and `Origin` is `http://127.0.0.1:<port>` for a request from its own pages. An app that compares the origin with a configured site URL, as sign-in libraries do, needs `http://127.0.0.1:<port>` in that setting, not the address of the page.
 - `previewScript` runs first in every HTML page of the preview.
 - `document.cookie` writes in a preview page reach the server on the next request, with their path, expiry, and deletion. `Set-Cookie` from the server also reaches the next request.
 - WebSocket and server-sent event frames go to every same-origin frame of the page.

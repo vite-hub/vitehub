@@ -9,6 +9,8 @@
  *   links. In an import cycle the copy can be `undefined` while the exporting module does have the name. The patch
  *   throws Vivari's own "is not defined" ReferenceError there, and Vivari's retry compiles that one module with live
  *   bindings. A binding that changes from one defined value to another still keeps its first value.
+ * - `processTagPatches` (process worker): `Object.prototype.toString.call(process)` is `[object process]`, as in Node.
+ *   axios reads it to choose its Node adapter, and finds no adapter without it.
  * - `cookiePatches` (kernel worker): a `vv-http` message with `cookieWrites` puts `document.cookie` writes of a preview
  *   page into the cookie jar of the port, so the next request carries them.
  * - `serviceWorkerChecks` (sw.js): the functions of Vivari's service worker that the wrapper calls.
@@ -32,6 +34,10 @@ export const liveBindingPatches: readonly VivariPatch[] = [
     "return wrapper.call(module.exports, module.exports, require, module);",
     "const __vvRet = wrapper.call(module.exports, module.exports, require, module);\n\t\t\t\tif (isAsync && module.__vvLive) { __vvRet.catch(() => {}); throw new ReferenceError(\"live binding is not defined\"); }\n\t\t\t\treturn __vvRet;",
   ],
+]
+
+export const processTagPatches: readonly VivariPatch[] = [
+  ["\tconst process = {\n\t\targv: [\"node\", ...argv],", "\tconst process = {\n\t\tget [Symbol.toStringTag]() { return \"process\"; },\n\t\targv: [\"node\", ...argv],"],
 ]
 
 export const cookiePatches: readonly VivariPatch[] = [

@@ -6,7 +6,9 @@ export const vivariCacheName = "vitehub-vivari"
  *
  * Its fetch listener runs before Vivari's, and it does three things for previews on the same origin as the page:
  * - It serves the preview script from Cache Storage, where the `vivari()` runtime writes it, and puts a tag for it at
- *   the start of the `<head>` of every preview HTML page, so the script runs before the page's own scripts.
+ *   the start of the `<head>` of every preview HTML page, so the script runs before the page's own scripts. Vivari has
+ *   already put inline scripts in the page, and their text has a `<head>` in it, so only a tag before the first script
+ *   counts. A page without one gets the script first, after a doctype that keeps it in standards mode.
  * - A preview page often changes its address to a path without `/preview/<port>` (a router's `history.replaceState`).
  *   A reload of that frame, or a link from it, is a frame navigation to that path. The wrapper sends it back to the
  *   preview with a 307 that keeps the method and body. Navigations from a preview address stay with Vivari's own
@@ -131,11 +133,12 @@ FetchEvent.prototype.respondWith = function (response) {
 async function withPreviewScript(response) {
   if (!(response instanceof Response) || !(response.headers.get("content-type") || "").includes("text/html")) return response
   const html = await response.text()
-  const head = /<head(?:\\s[^>]*)?>/i.exec(html)
-  const at = head ? head.index + head[0].length : 0
+  const script = html.search(/<script/i)
+  const tag = /<head(?:\\s[^>]*)?>/i.exec(html) ?? /<html(?:\\s[^>]*)?>/i.exec(html)
+  const at = tag && (script === -1 || tag.index < script) ? tag.index + tag[0].length : 0
   const headers = new Headers(response.headers)
   headers.delete("content-length")
-  return new Response(html.slice(0, at) + TAG + html.slice(at), { status: response.status, statusText: response.statusText, headers })
+  return new Response((at === 0 && /<!doctype html>/i.test(html) ? "<!doctype html>" : html.slice(0, at)) + TAG + html.slice(at), { status: response.status, statusText: response.statusText, headers })
 }
 
 importScripts(${JSON.stringify(options.vivari)})

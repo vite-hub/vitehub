@@ -18,7 +18,7 @@ import type { IncomingMessage, ServerResponse } from "node:http"
 import type { Plugin } from "vite"
 
 import { webContainerErrorDiagnostics } from "./error-diagnostics.ts"
-import { applyVivariPatches, cookiePatches, liveBindingPatches, serviceWorkerChecks } from "./vivari-patch.ts"
+import { applyVivariPatches, cookiePatches, liveBindingPatches, processTagPatches, serviceWorkerChecks } from "./vivari-patch.ts"
 import type { VivariPatch } from "./vivari-patch.ts"
 import { vivariCacheName, vivariServiceWorkerSource } from "./vivari-sw.ts"
 
@@ -62,7 +62,7 @@ export async function prepareVivariAssets(options: VivariAssetOptions = {}): Pro
   const version = typeof manifest === "object" && manifest !== null ? Reflect.get(manifest, "version") : undefined
   if (typeof version !== "string") throw webContainerErrorDiagnostics.WEB_CONTAINER_VIVARI_PATCH_FAILED({ file: "package.json", found: 0, text: "a version", version: "(unknown)" })
   const dist = join(dirname(packageJson), "dist")
-  const patches = new Map<string, readonly VivariPatch[]>([["kernel-worker", cookiePatches], ["process-worker", liveBindingPatches], ["sw", serviceWorkerChecks]])
+  const patches = new Map<string, readonly VivariPatch[]>([["kernel-worker", cookiePatches], ["process-worker", [...liveBindingPatches, ...processTagPatches]], ["sw", serviceWorkerChecks]])
 
   const sources = new Map<string, string>()
   sources.set("index.js", applyVivariPatches(await readFile(join(dist, "index.js"), "utf8"), [["\"/assets/", "\"./assets/"]], { file: "index.js", version }))
