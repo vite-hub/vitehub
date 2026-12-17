@@ -66,7 +66,7 @@ const cases: Array<{ capability: string, tools: () => Promise<AgentToolSet>, rep
   {
     capability: "db",
     tools: () => resolved(db({ mode: "write" }), { db: {} }),
-    replay: { db_exec: undefined, db_query: "safe", db_schema: "safe" },
+    replay: { db_exec: undefined, db_query: undefined, db_schema: "safe" },
   },
   {
     capability: "email",

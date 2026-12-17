@@ -119,7 +119,6 @@ function dbTools(mode: AgentCapabilityMode, schemaMode: AgentCapabilityMode, opt
         },
         inputSchema: dbQueryInputSchema,
         name: "db_query",
-        replay: "safe",
         title: "Queried database",
       }),
       db_schema: defineInternalTool({
