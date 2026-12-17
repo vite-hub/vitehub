@@ -627,15 +627,17 @@ it("schedules another expiry check while a worker still owns the turn", async ()
   const first = turn.deliver()
   await filing.reached
   try {
-    await runQueuedAgentTurn({ attempts: agentTurnQueueRetryLimit + 1, payload: expirations[0]! })
+    await runQueuedAgentTurn({ attempts: agentTurnQueueRetryLimit + 1, payload: expirations[0]!.message })
     expect(expirations).toHaveLength(2)
-    expect(expirations[1]).toEqual(expirations[0])
+    expect(expirations[1]!.message).toEqual(expirations[0]!.message)
+    expect(expirations[1]!.options).toMatchObject({ delay: "5m" })
+    expect(expirations[1]!.options.idempotencyKey).not.toBe(expirations[0]!.options.idempotencyKey)
   }
   finally {
     filing.release()
     await first
   }
-  await runQueuedAgentTurn({ attempts: 1, payload: expirations[1]! })
+  await runQueuedAgentTurn({ attempts: 1, payload: expirations[1]!.message })
   expect(expirations).toHaveLength(2)
   expect(filing.execute).toHaveBeenCalledOnce()
 })
