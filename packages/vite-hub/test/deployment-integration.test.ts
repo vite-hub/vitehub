@@ -976,6 +976,36 @@ export default defineRealtime({ access: "public", document: false })
     }
   }, 300_000)
 
+  it("builds the consumer of the Agent turn queue on Vercel", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-turn-queue-vercel-"))
+    try {
+      await mkdir(join(root, "server", "agents"), { recursive: true })
+      await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
+      await writeFile(join(root, "index.html"), "<main>ok</main>\n")
+      await writeFile(join(root, "server", "agents", "support.ts"), "import { defineAgent } from \"vite-hub/agent\"\nexport default defineAgent({ driver: { model: \"openai/gpt-5\" } })\n")
+      const { nitro } = await import("nitro/vite" as string) as { nitro: () => unknown }
+      const builder = await createBuilder({
+        logLevel: "silent",
+        root,
+        plugins: [vitehub({ agent: true, host: "vercel", queue: true, workflow: true }), nitro() as never],
+      })
+      await builder.buildApp()
+
+      const outputDir = join(root, ".vercel", "output")
+      const files = await readdir(outputDir, { recursive: true })
+      const consumer = files.find(file => file.endsWith(".vc-config.json") && file.includes("vitehub/queues/vercel/vitehub/agent-turns"))
+      expect(consumer).toBeDefined()
+      const config = JSON.parse(await readFile(join(outputDir, consumer!), "utf8"))
+      expect(config.experimentalTriggers).toEqual([expect.objectContaining({ maxDeliveries: 4, type: "queue/v2beta" })])
+      const sources = await Promise.all(files.filter(file => file.endsWith(".mjs")).map(file => readFile(join(outputDir, file), "utf8")))
+      expect(sources.some(source => source.includes("record the end of the queued Workflow turn"))).toBe(true)
+      expect(sources.some(source => /useQueue\(["']vitehub\/agent-turns["']\)\.send/.test(source))).toBe(true)
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  }, 300_000)
+
   it("fails a Cloudflare Worker build with a provider Driver Agent", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-worker-provider-"))
     try {
