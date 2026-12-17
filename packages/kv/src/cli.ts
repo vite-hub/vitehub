@@ -339,8 +339,8 @@ async function runKVCommand(command: KVCommand, args: string[], context: KVCliCo
     ...(parsed.timeout ? { timeout: parsed.timeout } : {}),
     ...(parsed.url ? { url: parsed.url } : {}),
   }, `kv.${command.name}`, input)
-  if (!called.ok) return writeCliFailure(parsed.json, context, { code: called.code, message: called.message, ...(called.fix ? { fix: called.fix } : {}) })
-  const result = called.value
+  if (!called.ok) return writeCliFailure(parsed.json, context, { code: called.failure.code, message: called.failure.why, ...(called.failure.fix ? { fix: called.failure.fix } : {}) })
+  const result = called.output
   if (!isRecord(result)) return writeCliFailure(parsed.json, context, { message: "The kv operation answered with an invalid result." })
   const commandResult = parseResult(command.name, result)
   if (!commandResult) return writeCliFailure(parsed.json, context, { message: "The kv operation answered with an invalid result shape." })

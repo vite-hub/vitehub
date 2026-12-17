@@ -4,11 +4,11 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { createConsoleKeyPair } from "@vite-hub/internal/console-signature"
-import { readOperationRpcCall } from "@vite-hub/internal/operation-rpc"
 import { withViteStageServer } from "@vite-hub/internal/vite-stage"
 import { formatRuntimeDiagnosticError } from "@vite-hub/runtime"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 import { createEnvCliContributor } from "../src/cli.ts"
 import { isBlockingServerEnvEntry } from "../src/server.ts"
 import { hubEnv } from "../src/vite.ts"
@@ -627,12 +627,11 @@ describe("vitehub env list --url", () => {
     const calls: string[] = []
     const { context, output } = captureContext(rootDir)
     context.fetch = async (url, init) => {
-      const call = readOperationRpcCall(JSON.parse(String(init?.body)))!
-      calls.push(`${String(url)} ${call.m}`)
-      return Response.json({ i: call.i, r: { entries: [{ blocking: true, path: "env.server.apiToken", required: true, secret: true, source: "env", status: "missing" }], ok: false }, t: "s" })
+      calls.push(`${String(url)} ${operationRpcRequest(url, init?.body).operation}`)
+      return operationRpcResponse(url, { ok: true, output: { entries: [{ blocking: true, path: "env.server.apiToken", required: true, secret: true, source: "env", status: "missing" }], ok: false } })
     }
     expect(await feature("list").run(["--url", "https://app.example.com"], context)).toBe(0)
-    expect(calls).toEqual(["https://app.example.com/_vitehub/rpc env.inspect"])
+    expect(calls).toEqual(["https://app.example.com/_vitehub/rpc/env.inspect env.inspect"])
     expect(output.stdout).toContain("Server Env (app: https://app.example.com)")
     expect(output.stdout).toContain("apiToken  missing !  host env  yes       yes")
     expect(output.stdout).toContain("1 of 1 variables would make loadServerEnv() fail.")
@@ -645,12 +644,11 @@ describe("vitehub env list --url", () => {
     const { context } = captureContext(rootDir)
     context.consoleRoute = async () => ({ authorization: "Bearer vhk_secret", target: "https://console.example.com/p/a1" })
     context.fetch = async (url, init) => {
-      const call = readOperationRpcCall(JSON.parse(String(init?.body)))!
-      calls.push(`${String(url)} ${call.m} ${new Headers(init?.headers).get("authorization")}`)
-      return Response.json({ i: call.i, r: { entries: [], ok: true }, t: "s" })
+      calls.push(`${String(url)} ${operationRpcRequest(url, init?.body).operation} ${new Headers(init?.headers).get("authorization")}`)
+      return operationRpcResponse(url, { ok: true, output: { entries: [], ok: true } })
     }
     expect(await feature("list").run(["--url", "https://app.example.com"], context)).toBe(0)
-    expect(calls).toEqual(["https://console.example.com/p/a1/_vitehub/rpc env.inspect Bearer vhk_secret"])
+    expect(calls).toEqual(["https://console.example.com/p/a1/_vitehub/rpc/env.inspect env.inspect Bearer vhk_secret"])
   })
 
   it("refuses --stage with --url", async () => {

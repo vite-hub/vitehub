@@ -5,7 +5,7 @@ import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { verifyWebhook } from "@vite-hub/env"
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry, failureStatus } from "@vite-hub/internal/operations"
 import { hubEventListener } from "@vite-hub/runtime/internal/hub-events"
 
 import { createDrizzleWebhookEndpointStore, createDrizzleWebhookStore, webhooksTables } from "../src/database.ts"
@@ -13,9 +13,10 @@ import { configureUserSubscriptions, createMemberEndpoint, getMemberEndpoint, se
 import { webhooksOperations } from "../src/operations.ts"
 import { deliverWebhookWake, installWebhooks } from "../src/runtime.ts"
 
+import type { Result } from "@vite-hub/internal/operations"
 import type { Client } from "@libsql/client"
 import type { HubPackageEvent } from "@vite-hub/runtime/internal/hub-events"
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationApp, OperationCaller } from "@vite-hub/internal/operations"
 import type { UserSubscriptionAccess } from "../src/index.ts"
 import type { WebhookWake } from "../src/runtime.ts"
 
@@ -23,11 +24,18 @@ const host = "203.0.113.10"
 const url = `https://${host}/hooks/private-path?token=private-token`
 const registry = createOperationRegistry([{ operations: webhooksOperations }])
 const access = { mode: "token", sections: ["webhooks:personal"] }
-const ana: OperationContext = { access, surface: "mcp", user: { id: "user_ana", name: "Ana" } }
-const tom: OperationContext = { access, surface: "mcp", user: { id: "user_tom", name: "Tom" } }
-const anaReadOnly: OperationContext = { access: { mode: "token", sections: ["webhooks:personal:read"] }, surface: "mcp", user: { id: "user_ana", name: "Ana" } }
-const anaInConsole: OperationContext = { access: { ...access, via: "console" }, surface: "console", request: new Request("https://app.example.com/_vitehub/rpc"), user: { id: "console_ana", email: "ana@example.com", emailVerified: true } }
-const cli: OperationContext = { access: { ...access, via: "cli" }, surface: "cli", user: null }
+const callers = new WeakMap<OperationApp, OperationCaller>()
+
+function actor(caller: OperationCaller, app: OperationApp): OperationApp {
+  callers.set(app, caller)
+  return app
+}
+
+const ana: OperationApp = actor("mcp", { access, user: { id: "user_ana", name: "Ana" } })
+const tom: OperationApp = actor("mcp", { access, user: { id: "user_tom", name: "Tom" } })
+const anaReadOnly: OperationApp = actor("mcp", { access: { mode: "token", sections: ["webhooks:personal:read"] }, user: { id: "user_ana", name: "Ana" } })
+const anaInConsole: OperationApp = actor("http", { access: { ...access, via: "console" }, request: new Request("https://app.example.com/_vitehub/rpc"), user: { id: "console_ana", email: "ana@example.com", emailVerified: true } })
+const cli: OperationApp = actor("cli", { access: { ...access, via: "cli" }, user: null })
 
 interface Sub { id: string, state: string, host: string }
 
@@ -43,15 +51,19 @@ let hold: Promise<void> | undefined
 let clock = 1_700_000_000_000
 const outputs: unknown[] = []
 
-async function call<T = unknown>(context: OperationContext, name: string, input: unknown = {}) {
-  return await runOperation(registry, name, input, context) as { ok: true, value: T } | { ok: false, code: string, status: number }
+function withStatus(result: Result): Result {
+  return result.ok ? result : { ...result, failure: { ...result.failure, status: result.failure.status ?? failureStatus(result.failure.code) } }
 }
 
-async function value<T = unknown>(context: OperationContext, name: string, input: unknown = {}): Promise<T> {
-  const result = await call<T>(context, name, input)
+async function call(context: OperationApp, name: string, input: unknown = {}): Promise<Result> {
+  return withStatus(await registry.call(name, input, { app: context, caller: callers.get(context) ?? "http" }))
+}
+
+async function value<T = unknown>(context: OperationApp, name: string, input: unknown = {}): Promise<T> {
+  const result = await call(context, name, input)
   if (!result.ok) throw new Error(`${name} failed: ${JSON.stringify(result)}`)
-  if (name !== "webhooks.subscription-create" && name !== "webhooks.subscription-update") outputs.push(result.value)
-  return result.value
+  if (name !== "webhooks.subscription-create" && name !== "webhooks.subscription-update") outputs.push(result.output)
+  return result.output as T
 }
 
 async function create(context = ana, events = ["comments.comment"], scope: unknown = { subject: { kind: "page", id: "/guide" } }) {
@@ -162,7 +174,7 @@ describe("user subscriptions", () => {
     expect(secret).toMatch(/^whsec_|^[\w-]{20,}$/)
 
     const early = await call(ana, "webhooks.subscription-activate", { id: subscription.id })
-    expect(early).toMatchObject({ ok: false, code: "WEBHOOKS_SUBSCRIPTION_INVALID" })
+    expect(early).toMatchObject({ failure: { code: "WEBHOOKS_SUBSCRIPTION_INVALID" }, ok: false })
 
     receiver = "bad-proof"
     expect(await value(ana, "webhooks.subscription-test", { id: subscription.id })).toMatchObject({ verified: false, subscription: { state: "unverified" } })
@@ -195,27 +207,27 @@ describe("user subscriptions", () => {
       vi.setSystemTime(Date.now() + 11_000)
       expect(await value(ana, "webhooks.subscription-test", { id: subscription.id })).toMatchObject({ verified: false })
     }
-    expect(await call(ana, "webhooks.subscription-test", { id: subscription.id })).toMatchObject({ ok: false, code: "WEBHOOKS_SUBSCRIPTION_INVALID" })
+    expect(await call(ana, "webhooks.subscription-test", { id: subscription.id })).toMatchObject({ failure: { code: "WEBHOOKS_SUBSCRIPTION_INVALID" }, ok: false })
     expect(await call(ana, "webhooks.subscription-activate", { id: subscription.id })).toMatchObject({ ok: false })
   })
 
   it("refuses a URL on a host that the app does not trust, an event it does not export, and a quota overflow", async () => {
-    expect(await call(ana, "webhooks.subscription-create", { name: "x", url: "https://evil.example.com/hook", events: ["comments.comment"] })).toMatchObject({ ok: false, status: 400, code: "WEBHOOKS_URL_REFUSED" })
-    expect(await call(ana, "webhooks.subscription-create", { name: "x", url, events: ["workflow.failed"] })).toMatchObject({ ok: false, code: "WEBHOOKS_SUBSCRIPTION_INVALID" })
+    expect(await call(ana, "webhooks.subscription-create", { name: "x", url: "https://evil.example.com/hook", events: ["comments.comment"] })).toMatchObject({ failure: { status: 400, code: "WEBHOOKS_URL_REFUSED" }, ok: false })
+    expect(await call(ana, "webhooks.subscription-create", { name: "x", url, events: ["workflow.failed"] })).toMatchObject({ failure: { code: "WEBHOOKS_SUBSCRIPTION_INVALID" }, ok: false })
     await create()
     await create()
-    expect(await call(ana, "webhooks.subscription-create", { name: "third", url, events: ["comments.comment"] })).toMatchObject({ ok: false, code: "WEBHOOKS_SUBSCRIPTION_INVALID" })
+    expect(await call(ana, "webhooks.subscription-create", { name: "third", url, events: ["comments.comment"] })).toMatchObject({ failure: { code: "WEBHOOKS_SUBSCRIPTION_INVALID" }, ok: false })
   })
 
   it("lets only the owner see or change a subscription, and refuses the CLI and a read-only grant", async () => {
     const subscription = await create()
     for (const name of ["webhooks.subscription-test", "webhooks.subscription-pause", "webhooks.subscription-delete", "webhooks.subscription-deliveries"]) {
-      expect(await call(tom, name, { id: subscription.id })).toMatchObject({ ok: false, status: 404, code: "WEBHOOKS_ENDPOINT_NOT_FOUND" })
+      expect(await call(tom, name, { id: subscription.id })).toMatchObject({ failure: { status: 404, code: "WEBHOOKS_ENDPOINT_NOT_FOUND" }, ok: false })
     }
     expect((await value<{ subscriptions: Sub[] }>(tom, "webhooks.subscriptions")).subscriptions).toEqual([])
-    expect(await call(cli, "webhooks.subscription-create", { name: "x", url, events: ["comments.comment"] })).toMatchObject({ ok: false, code: "WEBHOOKS_SUBSCRIPTION_NO_OWNER" })
+    expect(await call(cli, "webhooks.subscription-create", { name: "x", url, events: ["comments.comment"] })).toMatchObject({ failure: { code: "WEBHOOKS_SUBSCRIPTION_NO_OWNER" }, ok: false })
     expect((await value<{ subscriptions: Sub[] }>(cli, "webhooks.subscriptions")).subscriptions).toEqual([])
-    expect(await call(anaReadOnly, "webhooks.subscription-create", { name: "x", url, events: ["comments.comment"] })).toMatchObject({ ok: false, status: 403 })
+    expect(await call(anaReadOnly, "webhooks.subscription-create", { name: "x", url, events: ["comments.comment"] })).toMatchObject({ failure: { status: 403 }, ok: false })
     expect(await call(anaReadOnly, "webhooks.subscriptions")).toMatchObject({ ok: true })
     const own = await create(anaInConsole)
     const mine = await value<{ subscriptions: Sub[] }>(anaInConsole, "webhooks.subscriptions")
@@ -223,7 +235,7 @@ describe("user subscriptions", () => {
     expect((await value<{ subscriptions: Sub[] }>(ana, "webhooks.subscriptions")).subscriptions.map(row => row.id)).toEqual([subscription.id, own.id].sort())
   })
 
-  it.each([ana, anaInConsole])("keeps personal grants separate from webhook administration over $surface", async (owner) => {
+  it.each([ana, anaInConsole])("keeps personal grants separate from webhook administration over an app user and the Console", async (owner) => {
     const { id } = await activate(owner)
     statuses = [503]
     await emit(comment("/guide"))
@@ -231,13 +243,13 @@ describe("user subscriptions", () => {
     const pending = { id: delivery!.id }
     for (const context of [owner, tom]) {
       for (const operation of ["list", "endpoints", "pending", "deliveries"]) {
-        expect(await call(context, `webhooks.${operation}`)).toMatchObject({ ok: false, status: 403 })
+        expect(await call(context, `webhooks.${operation}`)).toMatchObject({ failure: { status: 403 }, ok: false })
       }
       for (const operation of ["disable-endpoint", "enable-endpoint"]) {
-        expect(await call(context, `webhooks.${operation}`, { id })).toMatchObject({ ok: false, status: 403 })
+        expect(await call(context, `webhooks.${operation}`, { id })).toMatchObject({ failure: { status: 403 }, ok: false })
       }
       for (const operation of ["cancel", "flush", "redeliver", "get"]) {
-        expect(await call(context, `webhooks.${operation}`, pending)).toMatchObject({ ok: false, status: 403 })
+        expect(await call(context, `webhooks.${operation}`, pending)).toMatchObject({ failure: { status: 403 }, ok: false })
       }
     }
     const admin = { ...tom, access: { ...access, sections: ["webhooks"] } }
@@ -245,8 +257,8 @@ describe("user subscriptions", () => {
     await value(admin, "webhooks.enable-endpoint", { id })
     await value(admin, "webhooks.cancel", pending)
     const replay = { ...pending, subscriptionId: id }
-    expect(await call(tom, "webhooks.redeliver", replay)).toMatchObject({ ok: false, status: 403 })
-    expect(await call(owner, "webhooks.redeliver", { ...pending, subscriptionId: "whe_other" })).toMatchObject({ ok: false, status: 404 })
+    expect(await call(tom, "webhooks.redeliver", replay)).toMatchObject({ failure: { status: 403 }, ok: false })
+    expect(await call(owner, "webhooks.redeliver", { ...pending, subscriptionId: "whe_other" })).toMatchObject({ failure: { status: 404 }, ok: false })
     expect(await value(owner, "webhooks.redeliver", replay)).toMatchObject({ status: "sent" })
   })
 
@@ -356,14 +368,14 @@ describe("user subscriptions", () => {
 
   it.each([undefined, { events: ["comments.comment"], trustedHosts: [], authorize: () => true }])("disables subscriptions without any trusted hosts (%j)", async (policy) => {
     configureUserSubscriptions(policy)
-    expect(await call(ana, "webhooks.subscription-create", { name: "x", url, events: ["comments.comment"] })).toMatchObject({ ok: false, code: "WEBHOOKS_SUBSCRIPTIONS_OFF" })
+    expect(await call(ana, "webhooks.subscription-create", { name: "x", url, events: ["comments.comment"] })).toMatchObject({ failure: { code: "WEBHOOKS_SUBSCRIPTIONS_OFF" }, ok: false })
     expect(await value(ana, "webhooks.subscriptions")).toMatchObject({ options: { enabled: false }, subscriptions: [] })
   })
 
   it("keeps the quota when creates run at the same time", async () => {
     const results = await Promise.all(Array.from({ length: 5 }, () => call(ana, "webhooks.subscription-create", { name: "x", url, events: ["comments.comment"] })))
     expect(results.filter(result => result.ok)).toHaveLength(2)
-    expect(results.filter(result => !result.ok)).toEqual(Array.from({ length: 3 }, () => expect.objectContaining({ code: "WEBHOOKS_SUBSCRIPTION_INVALID" })))
+    expect(results.filter(result => !result.ok)).toEqual(Array.from({ length: 3 }, () => expect.objectContaining({ failure: expect.objectContaining({ code: "WEBHOOKS_SUBSCRIPTION_INVALID" }) })))
     expect((await client.execute("SELECT count(*) AS n FROM vitehub_webhook_endpoints")).rows[0]?.n).toBe(2)
   })
 
@@ -375,10 +387,10 @@ describe("user subscriptions", () => {
     })
     const slow = call(ana, "webhooks.subscription-test", { id: subscription.id })
     await vi.waitFor(() => expect(posts).toHaveLength(1))
-    expect(await call(ana, "webhooks.subscription-test", { id: subscription.id })).toMatchObject({ ok: false, code: "WEBHOOKS_SUBSCRIPTION_INVALID" })
+    expect(await call(ana, "webhooks.subscription-test", { id: subscription.id })).toMatchObject({ failure: { code: "WEBHOOKS_SUBSCRIPTION_INVALID" }, ok: false })
     const changed = await value<{ subscription: Sub }>(ana, "webhooks.subscription-update", { id: subscription.id, name: "Renamed", rotateSecret: true })
     release()
-    expect(await slow).toMatchObject({ ok: false, code: "WEBHOOKS_SUBSCRIPTION_INVALID" })
+    expect(await slow).toMatchObject({ failure: { code: "WEBHOOKS_SUBSCRIPTION_INVALID" }, ok: false })
     expect(await value<{ subscriptions: Sub[] }>(ana, "webhooks.subscriptions")).toMatchObject({ subscriptions: [{ id: changed.subscription.id, state: "unverified" }] })
 
     hold = new Promise<void>((resolve) => {
@@ -389,7 +401,7 @@ describe("user subscriptions", () => {
     await vi.waitFor(() => expect(posts).toHaveLength(2))
     await value(ana, "webhooks.subscription-delete", { id: subscription.id })
     release()
-    expect(await doomed).toMatchObject({ ok: false, code: "WEBHOOKS_ENDPOINT_NOT_FOUND" })
+    expect(await doomed).toMatchObject({ failure: { code: "WEBHOOKS_ENDPOINT_NOT_FOUND" }, ok: false })
     expect((await client.execute("SELECT count(*) AS n FROM vitehub_webhook_endpoints")).rows[0]?.n).toBe(0)
   })
 

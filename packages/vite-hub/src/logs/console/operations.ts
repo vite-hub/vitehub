@@ -8,8 +8,9 @@ const logsList = defineConsoleOperation({
   description: "Read structured events from the connected log source.",
   input: v.strictObject({ text: optionalText, level: v.optional(v.picklist(["debug", "info", "warn", "error"])), service: optionalText, cursor: optionalText, after: optionalText, limit: optionalCount }),
   kind: "read",
+  mcp: { catalog: true },
   name: "logs.list",
-  run: async (input, context) => (await import("./logs.get.ts")).readConsoleLogs(legacyEvent("logs", "GET", { query: input }, context)),
+  run: async (input, ctx) => (await import("./logs.get.ts")).readConsoleLogs(legacyEvent("logs", "GET", { query: input }, ctx)),
   section: "logs",
 })
 

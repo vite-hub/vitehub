@@ -6,7 +6,7 @@ import { chromium } from "playwright-core"
 import { createServer } from "vite"
 import { vitehub } from "vite-hub"
 import { commentsTables } from "../../comments/src/tables.ts"
-import { operationRpcBody, operationRpcResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResult } from "./support/operation-rpc.ts"
 import { capture } from "./console-content-fixture.mjs"
 import { contentKey, freePort } from "./content-preview-fixture.ts"
 
@@ -155,9 +155,9 @@ export async function liveSessions(cleanup, origin, app = origin) {
 }
 
 export async function rpc(page, origin, operation, input, base = "") {
-  const response = await page.request.post(base + "/_vitehub/rpc", {
+  const response = await page.request.post(`${base}/_vitehub/rpc/${operation}`, {
     headers: { "content-type": "application/json", "x-vitehub-console": "1", origin },
-    data: operationRpcBody(operation, input),
+    data: JSON.stringify(input),
   })
   return operationRpcResult(await response.json())
 }

@@ -17,7 +17,7 @@ import {
   renderChannelConversationMarkdown,
 } from "./internal/channel-conversation.ts"
 
-import type { AnyOperation, OperationContext, OperationDefinition } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationApp, OperationDefinition, OperationRunContext } from "@vite-hub/internal/operations"
 import type { ChannelsConsoleHost } from "./channels-console-host.ts"
 import type { AgentChannelStatus } from "./internal/channel-status.ts"
 import type { ChannelArchiveMedia, ChannelConversationMessage, ChannelCursor } from "./internal/channel-conversation.ts"
@@ -66,7 +66,7 @@ function handlerOf(installed: ChannelsConsoleHost, agent: string) {
   return handler
 }
 
-async function hostedChannels(installed: ChannelsConsoleHost, host: string, context: OperationContext): Promise<HostedChannel[]> {
+async function hostedChannels(installed: ChannelsConsoleHost, host: string, context: OperationApp): Promise<HostedChannel[]> {
   const handler = installed.handlers[host]!
   const webhooks = await handler.channels(requestOf(context), installed.options(host, context.env)).catch((error: unknown) => { throw failureOf(error) })
   const agent = Object.hasOwn(installed.agents, host) ? installed.agents[host] : undefined
@@ -92,7 +92,7 @@ function isChatChannel(installed: ChannelsConsoleHost, agent: string, channel: s
   return Boolean(installed.chatHandlers?.[agent] && agentChannelOptions(installed.agents[agent])[channel]?.route)
 }
 
-async function resolveChannel(installed: ChannelsConsoleHost, input: { agent?: string, channel: string }, context: OperationContext): Promise<ResolvedChannel> {
+async function resolveChannel(installed: ChannelsConsoleHost, input: { agent?: string, channel: string }, context: OperationApp): Promise<ResolvedChannel> {
   if (input.agent !== undefined) handlerOf(installed, input.agent)
   const hosts = input.agent === undefined ? Object.keys(installed.handlers) : [input.agent]
   const standalone = input.agent === undefined && hosts.find(name => name === `channel-${input.channel}` && !Object.hasOwn(installed.agents, name))
@@ -123,7 +123,7 @@ async function resolveChannel(installed: ChannelsConsoleHost, input: { agent?: s
   }
 }
 
-function requestOf(context: OperationContext): Request {
+function requestOf(context: OperationApp): Request {
   return context.request ?? new Request("http://vitehub.local/_vitehub/channels")
 }
 
@@ -132,39 +132,39 @@ function failureOf(error: unknown): Error {
   return channelsFailure(agentDiagnostics.AGENT_CHANNELS_PROVIDER_FAILED({ detail: error instanceof Error ? error.message : String(error), cause: error }))
 }
 
-function callerIds(context: OperationContext): string[] {
+function callerIds(context: OperationApp): string[] {
   const meta: unknown = context.actor?.meta
   const authUserId = meta !== null && typeof meta === "object" ? Reflect.get(meta, "authUserId") : undefined
   return [context.user?.id, context.actor?.id, authUserId].filter((value): value is string => typeof value === "string" && value !== "")
 }
 
-function conversationAccess(context: OperationContext): "all" | "participant" {
-  if (context.surface !== "agent") return "all"
-  if (!context.conversations) {
+function conversationAccess(ctx: OperationRunContext): "all" | "participant" {
+  if (ctx.caller !== "agent") return "all"
+  if (!ctx.app.conversations) {
     throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_FORBIDDEN({ problem: "conversations" }))
   }
-  return context.conversations
+  return ctx.app.conversations
 }
 
-function assertParticipant(context: OperationContext, participants: readonly string[]): void {
+function assertParticipant(context: OperationApp, participants: readonly string[]): void {
   const ids = callerIds(context)
   if (ids.some(id => participants.includes(id))) return
   throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_FORBIDDEN({ problem: ids.length ? "participant" : "identity" }))
 }
 
-async function readConversation(context: OperationContext, input: { agent: string, attachmentBytes?: number, channel: string, thread: string }): Promise<AgentChannelConversation> {
+async function readConversation(ctx: OperationRunContext, input: { agent: string, attachmentBytes?: number, channel: string, thread: string }): Promise<AgentChannelConversation> {
   const installed = await host()
   const handler = handlerOf(installed, input.agent)
-  const mode = conversationAccess(context)
+  const mode = conversationAccess(ctx)
   let conversation: AgentChannelConversation
   try {
-    const attachmentBytes = context.surface === "agent" ? 0 : input.attachmentBytes ?? 0
-    conversation = await handler.conversation(requestOf(context), { attachmentBytes, channel: input.channel, threadId: input.thread }, installed.options(input.agent, context.env))
+    const attachmentBytes = ctx.caller === "agent" ? 0 : input.attachmentBytes ?? 0
+    conversation = await handler.conversation(requestOf(ctx.app), { attachmentBytes, channel: input.channel, threadId: input.thread }, installed.options(input.agent, ctx.app.env))
   }
   catch (error) {
     throw failureOf(error)
   }
-  if (context.surface === "agent" && mode === "participant") assertParticipant(context, conversation.participants)
+  if (ctx.caller === "agent" && mode === "participant") assertParticipant(ctx.app, conversation.participants)
   return conversation
 }
 
@@ -212,7 +212,7 @@ interface ChannelListEntry extends ChannelTarget {
   simulator?: string
 }
 
-function formatChannels({ channels }: { channels: readonly ChannelListEntry[] }): string {
+function formatChannels({ channels }: { channels: ChannelListEntry[] }): string {
   if (channels.length === 0) return "No Channels.\n"
   return `${table([
     ["AGENT", "CHANNEL", "PROVIDER", "HISTORY", "CHAT PAGE"],
@@ -225,13 +225,14 @@ const channelsList = defineOperation({
   description: "List every Channel with its Agent, the provider, how long it keeps its conversations, and the chat page of a simulated Channel. A Channel that runs without an Agent has no `agent`.",
   input: v.strictObject({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "channels.list",
-  run: async (_input, context) => {
+  run: async (_input, ctx) => {
     const installed = await host()
     const channels: ChannelListEntry[] = []
     for (const name of Object.keys(installed.handlers)) {
       const agent = Object.hasOwn(installed.agents, name) ? { agent: name } : {}
-      for (const { id, info, provider } of await hostedChannels(installed, name, context)) {
+      for (const { id, info, provider } of await hostedChannels(installed, name, ctx.app)) {
         channels.push(info
           ? {
               ...agent,
@@ -259,7 +260,7 @@ interface ChannelThreadsView {
   threads: readonly { invocationCount: number, lastMessageAt: string, participants: readonly string[], thread: string, title?: string }[]
 }
 
-function formatThreads({ nextCursor, threads }: ChannelThreadsView): string {
+function formatThreads({ nextCursor, threads }: ChannelThreadsView & ChannelPageResult & { threads: { invocationCount: number, lastMessageAt: string, participants: string[], thread: string, title?: string }[] }): string {
   if (threads.length === 0) return "No threads.\n"
   const rows = table([
     ["LAST ACTIVITY", "THREAD", "TITLE", "INVOCATIONS", "PARTICIPANTS"],
@@ -274,28 +275,29 @@ const channelsThreads = defineOperation({
   description: "List the conversation threads of a Channel, most recent first.",
   input: v.strictObject({ agent: optionalAgent, channel: text, cursor: v.optional(text), limit: page(maximumThreads) }),
   kind: "read",
+  mcp: { catalog: true },
   name: "channels.threads",
-  run: async (input, context) => {
+  run: async (input, ctx) => {
     const installed = await host()
-    const mode = conversationAccess(context)
-    const { agent, handler, options } = await resolveChannel(installed, input, context)
-    const channel = (await handler.channels(requestOf(context), options, input.channel).catch((error: unknown) => { throw failureOf(error) })).find(entry => entry.id === input.channel)
+    const mode = conversationAccess(ctx)
+    const { agent, handler, options } = await resolveChannel(installed, input, ctx.app)
+    const channel = (await handler.channels(requestOf(ctx.app), options, input.channel).catch((error: unknown) => { throw failureOf(error) })).find(entry => entry.id === input.channel)
     if (!channel?.conversations) throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_NO_CONVERSATIONS({ channel: JSON.stringify(input.channel) }))
     const cursor = cursorOf(input.cursor)
     let threads
     try {
-      threads = await handler.threads(requestOf(context), { channel: input.channel, invokers: context.surface === "agent" && mode === "participant" }, options)
+      threads = await handler.threads(requestOf(ctx.app), { channel: input.channel, invokers: ctx.caller === "agent" && mode === "participant" }, options)
     }
     catch (error) {
       throw failureOf(error)
     }
-    const ids = callerIds(context)
+    const ids = callerIds(ctx.app)
     const visible = []
     for (const thread of threads) {
-      if (context.surface === "agent" && mode === "participant" && !thread.invokerIds.some(id => ids.includes(id))) {
+      if (ctx.caller === "agent" && mode === "participant" && !thread.invokerIds.some(id => ids.includes(id))) {
         let conversation
         try {
-          conversation = await handler.conversation(requestOf(context), { attachmentBytes: 0, channel: input.channel, threadId: thread.thread }, options)
+          conversation = await handler.conversation(requestOf(ctx.app), { attachmentBytes: 0, channel: input.channel, threadId: thread.thread }, options)
         }
         catch (error) {
           throw failureOf(error)
@@ -332,15 +334,16 @@ const channelsStatus = defineOperation({
   description: "Show the sync health of a Channel that reads a provider cursor, such as Gmail, with the messages it retries and the messages it skipped.",
   input: v.strictObject({ agent: optionalAgent, channel: text }),
   kind: "read",
+  mcp: { catalog: true },
   name: "channels.status",
-  run: async (input, context) => {
-    if (context.surface === "agent" && context.conversations !== "all") {
+  run: async (input, ctx) => {
+    if (ctx.caller === "agent" && ctx.app.conversations !== "all") {
       throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_FORBIDDEN({ problem: "status" }))
     }
-    const { agent, handler, options } = await resolveChannel(await host(), input, context)
+    const { agent, handler, options } = await resolveChannel(await host(), input, ctx.app)
     let status
     try {
-      status = await handler.channelStatus(requestOf(context), input.channel, options)
+      status = await handler.channelStatus(requestOf(ctx.app), input.channel, options)
     }
     catch (error) {
       throw failureOf(error)
@@ -392,7 +395,7 @@ function deliveryView(delivery: AgentChannelDeliveryInspection): ChannelDelivery
   }
 }
 
-function formatDeliveries({ deliveries }: { deliveries: readonly ChannelDeliveryView[] }): string {
+function formatDeliveries({ deliveries }: ChannelTarget & { deliveries: ChannelDeliveryView[] }): string {
   if (deliveries.length === 0) return "No deliveries.\n"
   return `${table([
     ["RECEIVED", "SOURCE", "STATUS", "REASON", "INVOCATION"],
@@ -405,18 +408,19 @@ const channelsDeliveries = defineOperation({
   description: "List the newest messages a Channel received, with the outcome of each one: the Invocation it started or steered, or why it started none.",
   input: v.strictObject({ agent: optionalAgent, channel: text, limit: page(maximumDeliveries) }),
   kind: "read",
+  mcp: { catalog: true },
   name: "channels.deliveries",
-  run: async (input, context) => {
-    if (context.surface === "agent" && context.conversations !== "all") {
+  run: async (input, ctx) => {
+    if (ctx.caller === "agent" && ctx.app.conversations !== "all") {
       throw channelsFailure(agentDiagnostics.AGENT_CHANNELS_FORBIDDEN({ problem: "deliveries" }))
     }
     const installed = await host()
-    const { agent, handler, options } = await resolveChannel(installed, input, context)
+    const { agent, handler, options } = await resolveChannel(installed, input, ctx.app)
     try {
       const limit = input.limit ?? defaultDeliveries
       const deliveries = agent && isChatChannel(installed, agent, input.channel)
-        ? await installed.chatHandlers![agent]!.deliveries(requestOf(context), { ...(installed.chatOptions?.(agent, context.env) ?? options), limit })
-        : await handler.deliveries(requestOf(context), undefined, { ...options, channelId: input.channel, limit })
+        ? await installed.chatHandlers![agent]!.deliveries(requestOf(ctx.app), { ...(installed.chatOptions?.(agent, ctx.app.env) ?? options), limit })
+        : await handler.deliveries(requestOf(ctx.app), undefined, { ...options, channelId: input.channel, limit })
       return { ...(agent ? { agent } : {}), channel: input.channel, deliveries: deliveries.map(deliveryView) }
     }
     catch (error) {
@@ -468,10 +472,11 @@ const channelsConversation = defineOperation({
   description: "Read the messages of one Channel thread in order, from transcripts, the provider history, and Invocations.",
   input: v.strictObject({ agent: text, channel: text, cursor: v.optional(text), limit: page(maximumMessages), thread: text }),
   kind: "read",
+  mcp: { catalog: true },
   name: "channels.conversation",
-  run: async (input, context) => {
+  run: async (input, ctx) => {
     const cursor = cursorOf(input.cursor)
-    const conversation = await readConversation(context, input)
+    const conversation = await readConversation(ctx, input)
     const rest = pageAfterChannelCursor(conversation.messages, cursor, channelMessageCursor, (message, from) => {
       const key = channelMessageCursor(message)
       return key.t > from.t || (key.t === from.t && from.o !== undefined && key.o !== undefined && key.o > from.o)
@@ -511,7 +516,6 @@ export interface ConversationExport {
 }
 
 const conversationsExport = defineOperation({
-  cli: false,
   description: "Export one Channel conversation as Markdown or as the JSON archive, with its attachments.",
   input: v.strictObject({
     agent: text,
@@ -520,10 +524,12 @@ const conversationsExport = defineOperation({
     media: v.optional(v.boolean(), false),
     thread: text,
   }),
+  exclude: { cli: "The `vitehub agent conversations export` command reads this operation and writes the files to disk, so it has its own command." },
   kind: "read",
+  mcp: { catalog: true },
   name: "conversations.export",
-  run: async (input, context): Promise<ConversationExport> => {
-    const conversation = await readConversation(context, { ...input, attachmentBytes: input.media ? maximumMediaBytes : 0 })
+  run: async (input, ctx): Promise<ConversationExport> => {
+    const conversation = await readConversation(ctx, { ...input, attachmentBytes: input.media ? maximumMediaBytes : 0 })
     const archive = channelConversationArchive(conversation)
     const { archive: files, media } = materializeChannelArchive({ ...archive, messages: conversation.messages as readonly Record<string, unknown>[] })
     const retention = retentionOf(conversation.retention, conversation.simulated)
@@ -588,7 +594,7 @@ type ChannelOperationDefinitions = readonly [
     thread: string
     truncated?: boolean
   }>,
-  OperationDefinition<AgentChannelTarget & { format: "json" | "markdown", media: boolean, thread: string }, ConversationExport>,
+  OperationDefinition<AgentChannelTarget & { format: "json" | "markdown", media: boolean, thread: string }, ConversationExport, string, AgentChannelTarget & { format?: "json" | "markdown", media?: boolean, thread: string }>,
   OperationDefinition<ChannelTarget, ChannelTarget & AgentChannelStatus>,
   OperationDefinition<ChannelTarget & { limit?: number }, ChannelTarget & { deliveries: ChannelDeliveryView[] }>,
 ]

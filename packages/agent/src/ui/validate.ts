@@ -1,4 +1,5 @@
 import { isRecord } from "@vite-hub/internal/object"
+import { standardIssuePath } from "@vite-hub/internal/standard-schema"
 import { type ActionBinding, getByPath, type PropResolutionContext, type RepeatStatePath, resolveElementProps, resolveRepeatStatePath, type Spec, type UIElement } from "@json-render/core"
 import { schema } from "@json-render/vue/schema"
 import { formFields, toChatModal, toElicitation } from "@vite-hub/forms"
@@ -7,7 +8,6 @@ import { type Catalog, type CatalogEntry, type CatalogSurface, propsJsonSchema, 
 import { asyncProps, type CatalogDiagnostic, diagnostic, pointerSegment } from "./diagnostics.ts"
 import { viteHubCatalog } from "./entries.ts"
 
-import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { FormSource } from "@vite-hub/forms"
 
 /** The spec format version that this catalog reads and writes. */
@@ -55,13 +55,6 @@ export const specActions: readonly string[] = [agentEventAction, ...(schema.buil
 function names(values: Iterable<string>): string {
   const list = [...values]
   return list.length ? list.join(", ") : "none"
-}
-
-function issuePath(issue: StandardSchemaV1.Issue): (string | number)[] {
-  return (issue.path ?? []).map((segment) => {
-    const key = typeof segment === "object" ? segment.key : segment
-    return typeof key === "number" ? key : String(key)
-  })
 }
 
 const pointer = (path: (string | number)[]) => path.map(segment => `/${pointerSegment(segment)}`).join("")
@@ -213,7 +206,7 @@ function checkProps(spec: CatalogSpec, catalog: Catalog, out: CatalogDiagnostic[
     const result = entry.props["~standard"].validate(resolved)
     if (result instanceof Promise) throw asyncProps(entry.name)
     for (const issue of result.issues ?? []) {
-      const path = issuePath(issue)
+      const path = standardIssuePath(issue)
       const found = diagnostic("AGENT_UI_PROP_INVALID", { type: entry.name, prop: String(path[0] ?? ""), problem: issue.message }, `/elements/${pointerSegment(id)}/props${pointer(path)}`)
       const key = `${found.path}|${found.message}`
       if (seen.has(key)) continue

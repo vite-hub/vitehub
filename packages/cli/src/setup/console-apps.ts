@@ -13,6 +13,7 @@ export type { ConsoleApp }
  */
 export interface ConsoleClient {
   origin: string
+  /** Throws a diagnostic for a refusal. Its `changed` is `"unknown"` when the Console may have done the work. */
   request: (path: string, init?: { body?: unknown, method?: string }) => Promise<{ status: number, body: Record<string, unknown> }>
 }
 
@@ -38,7 +39,7 @@ export function consoleClient(context: Pick<ViteHubCliContext, "fetch"> & Partia
         method: init.method ?? "GET",
         ...(signal ? { redirect: "error", signal } : {}),
       }).catch((error: unknown) => {
-        throw cliErrorDiagnostics.CLI_CONSOLE_REQUEST_FAILED({ code: "FETCH_FAILED", console: credential.origin, message: `The Console did not answer ${path}: ${error instanceof Error ? error.message : String(error)}` })
+        throw Object.assign(cliErrorDiagnostics.CLI_CONSOLE_REQUEST_FAILED({ code: "FETCH_FAILED", console: credential.origin, message: `The Console did not answer ${path}: ${error instanceof Error ? error.message : String(error)}` }), { changed: "unknown" })
       })
       if (response.status === 401) throw cliErrorDiagnostics.CLI_CONSOLE_SIGNED_OUT({ console: credential.origin })
       const body: unknown = response.status === 204 ? {} : await response.json().catch(() => ({}))
@@ -47,12 +48,16 @@ export function consoleClient(context: Pick<ViteHubCliContext, "fetch"> & Partia
         throw cliErrorDiagnostics.CLI_CONSOLE_OUTDATED({ console: credential.origin, name: path.slice(operationsPath.length) })
       }
       if (!response.ok) {
-        throw cliErrorDiagnostics.CLI_CONSOLE_REQUEST_FAILED({
-          code: typeof record.code === "string" ? record.code : String(response.status),
+        const failure = record.failure instanceof Object ? record.failure : record
+        const code: unknown = Reflect.get(failure, "code")
+        const fix: unknown = Reflect.get(failure, "fix")
+        const message: unknown = Reflect.get(failure, "why") ?? Reflect.get(failure, "message")
+        throw Object.assign(cliErrorDiagnostics.CLI_CONSOLE_REQUEST_FAILED({
+          code: typeof code === "string" ? code : String(response.status),
           console: credential.origin,
-          ...(typeof record.fix === "string" ? { fix: record.fix } : {}),
-          message: typeof record.message === "string" ? record.message : `${credential.origin} answered ${response.status} to ${path}.`,
-        })
+          ...(typeof fix === "string" ? { fix } : {}),
+          message: typeof message === "string" ? message : `${credential.origin} answered ${response.status} to ${path}.`,
+        }), { changed: record.changed ?? (response.status < 500 ? "no" : "unknown") })
       }
       return { body: record, status: response.status }
     },

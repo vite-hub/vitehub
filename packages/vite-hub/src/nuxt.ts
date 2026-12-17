@@ -41,6 +41,7 @@ import { resolveDefinitionFeatures } from "./internal/definition-features.ts"
 import { disabledKVConfigModule, disabledRedisDriver, disabledUpstashDriver, hasRedisStore, hasUpstashStore, redisDriverSpecifier, upstashDriverSpecifier } from "./internal/kv-runtime.ts"
 import { consoleDevAccessNotice, consoleDevLink } from "./console/dev-access-notice.ts"
 import { importOptionalOwner, isPackageInstalled, requireOptionalOwner, startPackageChecks } from "./internal/optional-owners.ts"
+import { addViteHubUIStyles } from "./internal/nuxt-ui-styles.ts"
 import { nuxtImageProviderDependency } from "./internal/nuxt-image.ts"
 import { hasSyncDirectory, ownerModules } from "./internal/owner-modules.ts"
 import { discoverConsoleBuildCatalog, type ConsoleBuildCatalog } from "./console/build.ts"
@@ -180,6 +181,7 @@ type NuxtLike = {
     }
     build?: { transpile?: Array<string | RegExp | ((context: never) => unknown)> }
     buildDir: string
+    css?: string[]
     dev?: boolean
     experimental?: {
       emitRouteChunkError?: unknown
@@ -834,6 +836,7 @@ async function installViteHubUIRuntime(nuxt: NuxtLike): Promise<void> {
       },
     })
     ui.addViteHubUIComponents(nuxt)
+    addViteHubUIStyles(nuxt)
   })
 }
 

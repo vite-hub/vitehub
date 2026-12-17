@@ -12,7 +12,7 @@ import { createProject, path, runCli, serverBuild } from "./support/content-cms.
 
 import type { CommentThread } from "@vite-hub/comments/client"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 describe("Comments in a built Nitro 3 app", () => {
   it("creates the contributed tables with the CLI and serves create, reply, list, and resolve from the built server", async () => {
@@ -58,16 +58,16 @@ describe("Comments in a built Nitro 3 app", () => {
 
     const server = await startBuiltServer(root, { ...ci.env, NODE_ENV: "development" }, { port })
     try {
-      const unsigned = await server.fetch("/_vitehub/rpc", {
-        body: operationRpcBody("comments.create", { anchor: { kind: "page" }, body: "Unsigned", subject: { kind: "page", id: "/pricing" } }),
+      const unsigned = await server.fetch("/_vitehub/rpc/comments.create", {
+        body: JSON.stringify({ anchor: { kind: "page" }, body: "Unsigned", subject: { kind: "page", id: "/pricing" } }),
         headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
         method: "POST",
       })
       expect(unsigned.status).toBe(401)
-      expect(await unsigned.json()).toMatchObject({ code: "CONSOLE_SIGNATURE_MISSING" })
+      expect(await unsigned.json()).toMatchObject({ failure: { code: "CONSOLE_SIGNATURE_MISSING" } })
       const call = async <T>(operation: string, input: unknown): Promise<T> => {
         const signed = await signedRpcRequest({ caller: { user: { id: "ana", name: "Ana" }, via: "console" }, input, key: ci.key, operation, url: `${publicUrl}/_vitehub/rpc` })
-        const response = await server.fetch("/_vitehub/rpc", { body: await signed.text(), headers: signed.headers, method: "POST" })
+        const response = await server.fetch(new URL(signed.url).pathname, { body: await signed.text(), headers: signed.headers, method: "POST" })
         const body = await operationRpcResponseResult(response) as { code?: string, message?: string, ok: boolean, value: T }
         if (!body.ok) throw new Error(`${operation} failed: ${body.code} ${body.message}`)
         return body.value

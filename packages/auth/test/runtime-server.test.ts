@@ -73,16 +73,16 @@ describe("Auth startup runtime", () => {
     const check = vi.fn(async () => new Response(null, { status: 401 }))
     const handler = createLazyAuthAccessHandler([{ route: "/**" }], async () => ({ createAuthAccessHandler: () => check }))
     const event = (matchedRoute?: { route: string, method?: string, meta?: Record<string, unknown> }) => ({
-      "~standard": { vendor: "test", req: new Request("https://app.example/_vitehub/rpc", { method: "POST" }), res: { headers: new Headers() } },
+      "~standard": { vendor: "test", req: new Request("https://app.example/_vitehub/rpc/kv.get", { method: "POST" }), res: { headers: new Headers() } },
       context: { matchedRoute },
     })
 
-    await expect(handler(event({ route: "/_vitehub/rpc", meta: { ...authAccessHandlerMeta } }))).resolves.toBeUndefined()
+    await expect(handler(event({ route: "/_vitehub/rpc/**", meta: { ...authAccessHandlerMeta } }))).resolves.toBeUndefined()
     expect(check).not.toHaveBeenCalled()
-    await expect(handler(event({ route: "/_vitehub/rpc", method: "post" }))).resolves.toMatchObject({ status: 401 })
-    await expect(handler(event({ route: "/_vitehub/rpc", meta: { vitehubAuthAccess: "app" } }))).resolves.toMatchObject({ status: 401 })
+    await expect(handler(event({ route: "/_vitehub/rpc/**", method: "post" }))).resolves.toMatchObject({ status: 401 })
+    await expect(handler(event({ route: "/_vitehub/rpc/**", meta: { vitehubAuthAccess: "app" } }))).resolves.toMatchObject({ status: 401 })
     await expect(handler(event())).resolves.toMatchObject({ status: 401 })
-    await expect(handler(new Request("https://app.example/_vitehub/rpc", { method: "POST" }))).resolves.toMatchObject({ status: 401 })
+    await expect(handler(new Request("https://app.example/_vitehub/rpc/kv.get", { method: "POST" }))).resolves.toMatchObject({ status: 401 })
     expect(check).toHaveBeenCalledTimes(4)
   })
 

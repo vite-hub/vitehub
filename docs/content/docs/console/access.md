@@ -83,7 +83,7 @@ export default defineConsoleAuthorize((context) => {
 | `'cli'` | The `vitehub` CLI or a CI job. | No `user`. |
 | `'agent'` | An Agent that calls operations as tools. | The Auth user of its Invoker. |
 
-`'console'` and `'cli'` also carry `key`, the `<NAME>` of the signing key. Console editors are Console accounts, not users of your app, so check the signed `user`, as above. Operations get the same user as `context.user`.
+`'console'` and `'cli'` also carry `key`, the `<NAME>` of the signing key. Console editors are Console accounts, not users of your app, so check the signed `user`, as above. Operations get the same user as `ctx.app.user`.
 
 ## What authorize returns
 

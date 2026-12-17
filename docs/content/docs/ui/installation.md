@@ -36,16 +36,15 @@ Install the package and its peers:
 pnpm add vite-hub @vite-hub/ui @vite-hub/kit ai vue
 ```
 
-Add ViteHub and the stylesheets to `nuxt.config.ts`:
+Add ViteHub to `nuxt.config.ts`:
 
 ```ts [nuxt/nuxt.config.ts]
 export default defineNuxtConfig({
   modules: ["vite-hub/nuxt"],
-  css: ["@vite-hub/kit/styles/tokens.css", "@vite-hub/kit/styles/default.css", "vite-hub/ui/styles.css"],
 });
 ```
 
-`vite-hub/nuxt` auto-imports public components such as `Chat`, `Markdown`, and `Trace`, and installs their runtime plugin. The components render ui-sdk parts, so they need the kit styles. If the app also renders Nuxt UI, see [Nuxt UI apps](#nuxt-ui-apps).
+`vite-hub/nuxt` auto-imports public components such as `Chat`, `Markdown`, and `Trace`, and installs their runtime plugin. The components render ui-sdk parts, so they need the kit styles. When the app installs `@vite-hub/kit`, `vite-hub/nuxt` loads them: the kit tokens, the kit `default` family, and the ViteHub UI core styles. The tokens go in the `theme` layer, so your own tokens, such as a pasted shadcn theme, win. A stylesheet that still imports these files keeps working. If the app also renders Nuxt UI, see [Nuxt UI apps](#nuxt-ui-apps).
 
 For explicit imports, import every component from `vite-hub/ui`. A production build keeps only the components that the app uses. Only `MarkdownEditor` (`vite-hub/ui/markdown-editor`) and the workspace parts (`vite-hub/ui/workspace`) have their own entries, because their dependencies are large. The share links (`vite-hub/ui/playground`) have their own entry too, because they load without the components.
 
@@ -127,7 +126,7 @@ endpoint is a separate step.
 
 ## Nuxt UI apps
 
-The parts render ui-sdk components, not Nuxt UI components. They do not use components that the app registers, such as `UButton`. In an app that also renders Nuxt UI, load the scoped kit family, `@vite-hub/kit/styles/default.scoped.css`, instead of `default.css`. It styles only the elements inside an element with the `ui-sdk` class, so the component styles of Nuxt UI stay as they are outside it:
+The parts render ui-sdk components, not Nuxt UI components. They do not use components that the app registers, such as `UButton`. In a Nuxt app with the `@nuxt/ui` module, `vite-hub/nuxt` loads the scoped kit family for you. Put the parts inside an element with the `ui-sdk` class, as below. In Vue with Vite, load the scoped kit family, `@vite-hub/kit/styles/default.scoped.css`, instead of `default.css`. It styles only the elements inside an element with the `ui-sdk` class, so the component styles of Nuxt UI stay as they are outside it:
 
 ```css [nuxt/nuxt-ui/assets/css/main.css]
 @layer theme, base, kit, comark, components, utilities;

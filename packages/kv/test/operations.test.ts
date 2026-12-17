@@ -2,9 +2,10 @@ import { rm } from "node:fs/promises"
 
 import { afterAll, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, runOperation, toOperationFailure } from "@vite-hub/internal/operations"
+import { createOperationRegistry, toOperationFailure } from "@vite-hub/internal/operations"
 import { toResponse } from "@vite-hub/runtime"
 
+import { operationRpcStatus } from "../../internal/test-utils/operation-rpc.ts"
 import { kvErrorDiagnostics } from "../src/error-diagnostics.ts"
 import { kv } from "../src/index.ts"
 import { kvOperations } from "../src/operations.ts"
@@ -47,13 +48,13 @@ async function handle(body: Record<string, unknown>, stores?: readonly KVDevStor
     }
     catch (error) {
       const failure = toOperationFailure(error)
-      return { json: async () => ({ error: { code: failure.code, fix: failure.fix, message: failure.message } }), status: failure.status }
+      return { json: async () => ({ error: { code: failure.code, fix: failure.fix, message: failure.why } }), status: failure.status }
     }
   }
-  const result = await runOperation(registry, `kv.${String(operation)}`, input, { access, surface: "cli", user: null })
+  const result = await registry.call(`kv.${String(operation)}`, input, { app: { access, user: null }, caller: "cli" })
   return result.ok
-    ? { json: async () => result.value as Record<string, unknown>, status: 200 }
-    : { json: async () => ({ error: { code: result.code, message: result.message } }), status: result.status }
+    ? { json: async () => result.output as Record<string, unknown>, status: 200 }
+    : { json: async () => ({ error: { code: result.failure.code, message: result.failure.why } }), status: operationRpcStatus(result) }
 }
 
 async function run(body: Record<string, unknown>): Promise<{ body: Record<string, unknown>, status: number }> {
@@ -282,8 +283,8 @@ describe("kv operations", () => {
       body: { error: { code: "KV_STORE_NOT_FOUND", message: "KV store \"missing\" was not found. Stores: default, archive, cache." } },
       status: 404,
     })
-    expect((await run({ operation: "clear" })).body).toMatchObject({ error: { code: "INTERNAL_R0021" } })
-    expect(await run({ operation: "get" })).toMatchObject({ body: { error: { code: "INTERNAL_R0022" } }, status: 400 })
+    expect((await run({ operation: "clear" })).body).toMatchObject({ error: { code: "WHOCALLS_UNKNOWN_OPERATION" } })
+    expect(await run({ operation: "get" })).toMatchObject({ body: { error: { code: "WHOCALLS_INVALID_INPUT" } }, status: 400 })
     expect((await run({ key: "a", operation: "set" })).status).toBe(400)
     expect((await run({ key: "a", operation: "set", ttl: 0, value: "x" })).status).toBe(400)
     expect((await run({ limit: 5_000, operation: "list" })).status).toBe(400)
@@ -297,11 +298,11 @@ describe("kv operations", () => {
   })
 
   it("answers only to a call whose access includes the kv section", async () => {
-    const call = (sections: "all" | readonly string[]) => runOperation(registry, "kv.set", { key: "guarded", value: "x" }, { access: { mode: "app", sections }, surface: "console", user: null })
-    expect(await call(["blob"])).toMatchObject({ code: "INTERNAL_R0023", ok: false, status: 403 })
+    const call = (sections: "all" | readonly string[]) => registry.call("kv.set", { key: "guarded", value: "x" }, { app: { access: { mode: "app", sections }, user: null }, caller: "http" })
+    expect(await call(["blob"])).toMatchObject({ failure: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
     expect(await run({ key: "guarded", operation: "has" })).toMatchObject({ body: { exists: false } })
-    expect(await call(["kv"])).toMatchObject({ ok: true, value: { created: true, key: "guarded" } })
-    expect(await call("all")).toMatchObject({ ok: true, value: { created: false } })
+    expect(await call(["kv"])).toMatchObject({ ok: true, output: { created: true, key: "guarded" } })
+    expect(await call("all")).toMatchObject({ ok: true, output: { created: false } })
   })
 
   it("marks the write and the delete, and lists every command once", () => {
