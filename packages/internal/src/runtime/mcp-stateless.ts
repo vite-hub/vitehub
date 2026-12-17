@@ -38,7 +38,6 @@ export interface McpRequestProblem {
   data?: unknown
 }
 
-/** The value of `Mcp-Name`, which a client may send as `=?base64?…?=` when the name has characters a header cannot carry. */
 function nameHeaderValue(value: string | null): string | undefined {
   const encoded = value === null ? undefined : /^=\?base64\?(.*)\?=$/.exec(value)?.[1]
   if (encoded === undefined) return value ?? undefined
