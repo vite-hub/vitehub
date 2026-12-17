@@ -55,4 +55,4 @@ A thread, its first message, and the counter step are written together: with `ba
 | `COMMENTS_B0003` | build | The app adds `comments()` next to `vitehub()`. Remove `comments()` and set `vitehub({ comments: true })`, or add `server/comments.ts`. |
 | `COMMENTS_B0004` | build | The `database` option of `defineComments()` is not a string literal, such as a variable or `process.env.NAME`. The build reads it without running the file. |
 
-An input that does not match the schema fails with `INTERNAL_R0022`, which names the fields.
+An input that does not match the schema fails with `WHOCALLS_INVALID_INPUT`, which names the fields.

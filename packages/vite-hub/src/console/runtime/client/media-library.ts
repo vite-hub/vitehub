@@ -1,6 +1,6 @@
-import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation-rpc"
+import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
 
-import { ConsoleRequestError, requestConsole } from "./request"
+import { ConsoleRequestError, consoleErrorFields, requestConsole } from "./request"
 import { projectRequest, resolveProjectUrl } from "./project"
 import { consoleRpcHeader } from "../rpc"
 
@@ -159,14 +159,12 @@ async function fileBase64(file: Blob): Promise<string> {
 }
 
 async function uploadRequest(operation: "media.crop" | "media.upload", input: Record<string, unknown>, options: ConsoleMediaUploadOptions): Promise<unknown> {
-  const { url, headers } = projectRequest(operationRpcPath, { "content-type": "application/json", [consoleRpcHeader]: "1" })
-  const outcome = await callOperationRpc(operation, input, body => sendUpload(url, headers, body, options))
-  if (outcome.ok) return outcome.value
-  const failure = outcome.error ?? (outcome.answer.body instanceof Object && !Array.isArray(outcome.answer.body) ? outcome.answer.body : undefined)
-  const message: unknown = failure ? Reflect.get(failure, "message") : undefined
-  const code: unknown = failure ? Reflect.get(failure, "code") : undefined
-  const status = outcome.answer.status >= 200 && outcome.answer.status < 300 ? 502 : outcome.answer.status
-  throw new ConsoleRequestError(status || 502, String(message) === message ? message : status === 413 ? "The file is too large for this server." : undefined, String(code) === code ? { code } : {})
+  const { url, headers } = projectRequest(`${operationRpcPath}/${operation}`, { "content-type": "application/json", [consoleRpcHeader]: "1" })
+  const answer = await sendUpload(url, headers, JSON.stringify(input), options)
+  if (answer.body instanceof Object && Reflect.get(answer.body, "ok") === true) return Reflect.get(answer.body, "output")
+  const { code, message } = consoleErrorFields(answer.body)
+  const status = answer.status >= 200 && answer.status < 300 ? 502 : answer.status
+  throw new ConsoleRequestError(status || 502, message ?? (status === 413 ? "The file is too large for this server." : undefined), code ? { code } : {})
 }
 
 interface ConsoleUploadAnswer {

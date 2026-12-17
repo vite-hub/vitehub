@@ -72,7 +72,7 @@ pnpm vitehub rate-limit reset <id> <key> [--yes]
 
 `<id>` is the stable ID of `requireRateLimit()`. `<key>` is the limited key, such as a client IP or user ID. Put `--` before a key that starts with a dash. Both commands take `--json`, `--url <url>`, and `--timeout <ms>`. Without `--url`, they call this project's dev server. With `--url https://app.example.com`, they call a deployed app with the [Console](/docs/console) on, and sign with `VITEHUB_CONSOLE_PRIVATE_KEY_<NAME>`.
 
-The commands run `rate-limit.peek` (a read) and `rate-limit.reset` in the `rate-limits` Console section. `reset` is destructive: it asks for confirmation on a terminal and refuses elsewhere, so scripts pass `--yes`. The Console **Rate limits** page uses the same operations.
+The commands run `rate-limit.peek` (a read) and `rate-limit.reset` in the `rate-limits` Console section. `reset` is destructive: it asks for confirmation on a terminal and refuses elsewhere, so scripts pass `--yes`. The CLI ignores `--yes` from a coding agent. The Console **Rate limits** page uses the same operations.
 
 - The memory provider keeps counters in the server process, so you see only the counters of the process that answers.
 - The Cloudflare binding has only `limit()`, which uses a token, so both commands report `unsupported` and exit with status 1.
@@ -514,13 +514,13 @@ pnpm vitehub task run db:seed --url https://app.example.com --yes
 ```
 
 - The argument after the task name is the payload, a JSON object. Without it the payload is `{}`. `--input '{"name":"db:seed","payload":{...}}'` or `--input @file.json` passes the whole input.
-- The command prints the name, `durationMs`, and the `result` from `run()`. A task that throws exits with status 1 and `TASK_FAILED`. The message goes to stderr, or to `{ "error": { "code", "message", "fix" } }` with `--json`. The server log shows the stack.
+- The command prints the name, `durationMs`, and the `result` from `run()`. A task that throws exits with status 1 and `TASK_FAILED`. The message goes to stderr, or to `failure` of the [result document](/docs/cli/inspect#result-document) with `--json`. The server log shows the stack.
 - An unknown name fails with `TASK_NOT_FOUND`. A task file without `run()` fails with `TASK_NOT_IMPLEMENTED`.
 - Nitro runs one instance of a task name at a time per server. A second run while the first is active gets the first run's result.
 
 `vitehub inspect definitions --kind task` lists the files in `server/tasks/` with no server. `task list` asks the running app, so it also shows tasks that `nitro.tasks` declares in the Vite config.
 
-`task list` and `task run` are the `task.list` and `task.run` [operations](/docs/console/operations) in the `tasks` section. They exist when the app has task files or declares `nitro.tasks`. A generated Nitro plugin gives them Nitro's registry, so they also work on a deployment with `--url` and the Console credentials (`task run` needs `console.invoke`). `task run` is `destructive`, so it asks for `--yes`. The `tasks` section has no Console page. Grant it in `console.authorize` with `sections: ['tasks']`, or `'tasks:read'` for listing only.
+`task list` and `task run` are the `task.list` and `task.run` [operations](/docs/console/operations) in the `tasks` section. They exist when the app has task files or declares `nitro.tasks`. A generated Nitro plugin gives them Nitro's registry, so they also work on a deployment with `--url` and the Console credentials (`task run` needs `console.invoke`). `task run` is `destructive`, so a terminal asks first and a script passes `--yes`. The `tasks` section has no Console page. Grant it in `console.authorize` with `sections: ['tasks']`, or `'tasks:read'` for listing only.
 
 > [!WARNING]
 > A task can change anything the app can. Give `tasks` only to people who may run a seed or a backfill.
@@ -550,7 +550,7 @@ Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. Without `-
 
 ## Run a Schedule on demand
 
-`schedule run` starts a Static Schedule Definition, and prints the run status, duration, run id, and scheduled time. `--json` prints the run record. A failed run still exits with `0`, so read `status` or `error`. An unknown name fails with `SCHEDULE_DEFINITION_NOT_FOUND` (`404`). A definition with `manual: false` fails with `SCHEDULE_MANUAL_RUN_DISABLED` (`403`).
+`schedule run` starts a Static Schedule Definition, and prints the run status, duration, run id, and scheduled time. `--json` prints the run record in `output`. A failed run still exits with `0`, so read `status` or `error`. An unknown name fails with `SCHEDULE_DEFINITION_NOT_FOUND` (`404`). A definition with `manual: false` fails with `SCHEDULE_MANUAL_RUN_DISABLED` (`403`).
 
 ```bash [Terminal]
 pnpm vitehub schedule run sync
@@ -602,7 +602,7 @@ pnpm vitehub schedule runs list sched_mh1x2y3z_ab12cd34
 pnpm vitehub schedule cancel sched_mh1x2y3z_ab12cd34 --yes
 ```
 
-Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. `schedule run` skips the default 30-second CLI deadline for the app request. Transport and host limits still apply. The other commands and Console discovery keep the 30-second default. `runs list` takes `--limit <n>`. Errors go to stderr, or to the JSON body with `--json`. `schedule.runs` and `schedule.attempts` are `read` operations of the Schedules section.
+Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. `schedule run` skips the default 30-second CLI deadline for the app request. Transport and host limits still apply. The other commands and Console discovery keep the 30-second default. `runs list` takes `--limit <n>`. With `--json` or in a pipe, they print the [result document](/docs/cli/inspect#result-document). `schedule.runs` and `schedule.attempts` are `read` operations of the Schedules section.
 
 The output redacts URLs with credentials, bearer tokens, and secret assignments in error messages. An unknown run id fails with `SCHEDULE_RUN_NOT_FOUND` (`404`).
 
@@ -624,7 +624,7 @@ pnpm vitehub workflow cancel <runId> --yes
 pnpm vitehub workflow runs clear --yes
 ```
 
-The commands are generated from the `workflow.start`, `start-batch`, `list`, `get`, `send-event`, `pause`, `resume`, `restart`, and `cancel` [operations](/docs/console/operations). Each one calls the matching method of `useWorkflow(name)`, so a host that cannot run it fails with `WORKFLOW_OPERATION_UNSUPPORTED` (see the [host capabilities](/docs/workflow/hosts)). They call the Console RPC of the running app, so app and CLI runs share state, and `--url <origin>` calls a deployed app that serves the Console RPC. The argument after the Workflow name or run id is the payload, a JSON value. `start-batch` takes a JSON array of `{ payload, id?, delay? }` with 1 to 100 items, and an item that fails is listed with its index while the others start. `--input '{"workflow":"welcome","payload":{...}}'` or `--input @file.json` passes the whole input. `cancel`, `restart`, and `runs clear` ask for confirmation unless you pass `--yes`. All commands accept `--json`, `--url`, and `--timeout`. On OpenWorkflow, `runs get`, `cancel`, `pause`, `resume`, `restart`, and `send-event` find the Workflow of a stored run from its id. On other providers, a run that this runtime did not start needs `--workflow <name>`. A `console.authorize` grant of `workflows` allows them all; `workflows:read` allows only `runs get` and `list`.
+The commands are generated from the `workflow.start`, `start-batch`, `list`, `get`, `send-event`, `pause`, `resume`, `restart`, and `cancel` [operations](/docs/console/operations). Each one calls the matching method of `useWorkflow(name)`, so a host that cannot run it fails with `WORKFLOW_OPERATION_UNSUPPORTED` (see the [host capabilities](/docs/workflow/hosts)). They call the Console RPC of the running app, so app and CLI runs share state, and `--url <origin>` calls a deployed app that serves the Console RPC. The argument after the Workflow name or run id is the payload, a JSON value. `start-batch` takes a JSON array of `{ payload, id?, delay? }` with 1 to 100 items, and an item that fails is listed with its index while the others start. `--input '{"workflow":"welcome","payload":{...}}'` or `--input @file.json` passes the whole input. `cancel`, `restart`, and `runs clear` ask for confirmation unless you pass `--yes`. All commands accept `--json`, `--url`, and `--timeout`. With `--json` or in a pipe, they print the [result document](/docs/cli/inspect#result-document). On OpenWorkflow, `runs get`, `cancel`, `pause`, `resume`, `restart`, and `send-event` find the Workflow of a stored run from its id. On other providers, a run that this runtime did not start needs `--workflow <name>`. A `console.authorize` grant of `workflows` allows them all; `workflows:read` allows only `runs get` and `list`.
 
 `list` is `useWorkflow(name).list()`: one page of the runs of one Workflow, newest first, with id, status, and dates. Filter with `--status queued|running|waiting|paused|completed|failed|cancelled`. Set the page size with `--limit <n>` (1 to 100). The output ends with the `--cursor` for older runs. Cloudflare has no list call, so `list` fails there with `WORKFLOW_OPERATION_UNSUPPORTED`. `send-event` sends the event that `step.waitForEvent()` waits for, with a type and an optional JSON payload. `restart` runs the Workflow again from the start with the same id and payload, and drops the stored step results.
 
@@ -632,7 +632,7 @@ Inline runs can be read with `runs get` for five minutes. `cancel` stops an inli
 
 ### Inspect runs in development
 
-`vite dev` records every inline run: the runs that `vitehub workflow start`, the Console, and app code start. In `vite dev`, `vitehub workflow runs get <runId>` prints the run with each `step.do()` step, its status and times, the error of a failed step, and the result of the run. Add `--json` for the step outputs. Credentials in results, outputs, and error messages are redacted. `vitehub workflow runs clear --yes` removes all recorded runs and prints how many it removed, so a test or an agent can start from an empty history without a restart. It does not cancel active runs, and `runs get` still reads a run from its provider after it.
+`vite dev` records every inline run: the runs that `vitehub workflow start`, the Console, and app code start. In `vite dev`, `vitehub workflow runs get <runId>` prints the run with each `step.do()` step, its status and times, the error of a failed step, and the result of the run. Add `--json` for the step outputs, in `output`. Credentials in results, outputs, and error messages are redacted. `vitehub workflow runs clear --yes` removes all recorded runs and prints how many it removed, so a test or an agent can start from an empty history without a restart. It does not cancel active runs, and `runs get` still reads a run from its provider after it.
 
 The history lives in the memory of the dev server. It keeps the newest 200 runs and is empty after a restart or `runs clear`. Inline runs do not retry a failed step, so each step runs once. The history records inline runs only: a run that a Cloudflare Workflow binding, OpenWorkflow storage, or a native Vercel Workflow starts is not in it. With the `node` preset, `vite dev` runs Workflows on OpenWorkflow, so use `list` to read those runs from OpenWorkflow storage. `runs clear` does not remove them. Only the dev Nitro plugin imports the history code, so a build does not include it and never records runs. Outside `vite dev`, `runs clear` fails with `WORKFLOW_RUNS_UNAVAILABLE` (`409`), and `runs get` reads the run from the provider, without steps. Read one deployed Cloudflare or Vercel run with `vitehub workflow runs get <runId> --workflow <name>`.
 
@@ -693,9 +693,9 @@ c08f4415a5303b77a6a0e58436b885215950ed298e3e6cebbc85c18f2b97edb9  draft      202
 
 - `history <workspace>` lists revisions newest first. Without `--ref`, it merges all refs and shows the newest `--limit` revisions (default `20`, at most `100`). With `--ref <ref>`, it lists one ref and prints the `--cursor` of the next page.
 - `refs <workspace>` lists each ref with its head revision.
-- `get <workspace> <ref|revision> [path]` takes a ref name or full revision id. A ref name wins when both match. Without a path, it prints the revision and its files with size, media type, and SHA-256 digest. With a file path, it prints the file as it was then, so you can redirect it. A binary file prints a notice instead, and `--json` returns its bytes as `base64`. With a directory path, it lists the files under it.
+- `get <workspace> <ref|revision> [path]` takes a ref name or full revision id. A ref name wins when both match. Without a path, it prints the revision and its files with size, media type, and SHA-256 digest. With a file path, it prints the file as it was then. A binary file prints a notice instead. To save a text file, take its text from the JSON: `vitehub workspace get docs draft hello.md | jq -j .output.file.content > hello.md`. `--json` returns the bytes of a binary file as `base64`. With a directory path, it lists the files under it.
 
-`AUTHOR` is the revision `metadata.author`, or `-`. Times are ISO 8601 UTC. Blob + Database revision ids are SHA-256 digests of the revision manifest. Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. With `--json`, the CLI prints revision objects with `id`, `ref`, `parentId`, `createdAt`, `message`, `metadata`, `author`, `files`, and `bytes`, and `get` returns content as `utf8` text or `base64` bytes. Errors go to stderr, or to the JSON body with `--json`, with exit status 1.
+`AUTHOR` is the revision `metadata.author`, or `-`. Times are ISO 8601 UTC. Blob + Database revision ids are SHA-256 digests of the revision manifest. Every command takes `--json`, `--url <origin>`, and `--timeout <ms>`. With `--json` or in a pipe, the CLI prints the [result document](/docs/cli/inspect#result-document). Its `output` holds revision objects with `id`, `ref`, `parentId`, `createdAt`, `message`, `metadata`, `author`, `files`, and `bytes`, and `get` returns content as `utf8` text or `base64` bytes. A failed command exits with status 1.
 
 A Workspace whose Store keeps no revisions fails with `WORKSPACE_OPERATION_UNSUPPORTED` and names the [Blob + Database Store](/docs/workspace/stores#blob-database-store), which keeps refs and revisions.
 

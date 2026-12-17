@@ -6,6 +6,7 @@ import { writeViteHubDevServerFile } from "@vite-hub/internal/cli"
 import { describe, expect, it, vi } from "vitest"
 
 import { runAgentInfoCli } from "../src/internal/agent-info-cli.ts"
+import { operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
 
 function stream() {
   let output = ""
@@ -69,12 +70,11 @@ describe("agent get CLI", () => {
     const stdout = stream()
     const calls: string[] = []
     const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      const call = JSON.parse(String(init?.body)) as { i: string, m: string, a: unknown[] }
-      calls.push(`${String(url)} ${call.m} ${JSON.stringify(call.a)}`)
-      return Response.json({ i: call.i, r: { agent: "docs", ready: true }, t: "s" })
+      calls.push(`${String(url)} ${String(init?.body)}`)
+      return operationRpcResponse(url, { ok: true, output: { agent: "docs", ready: true } })
     })
     expect(await runAgentInfoCli(["docs", "--url", app], { env: {}, rootDir: "/app", stderr: stream(), stdout }, { fetch: fetch as never })).toBe(0)
-    expect(calls).toEqual([`${app}/_vitehub/rpc status.get [{"agent":"docs"}]`])
+    expect(calls).toEqual([`${app}/_vitehub/rpc/status.get {"agent":"docs"}`])
     expect(JSON.parse(stdout.output)).toEqual({ agent: "docs", ready: true })
   })
 

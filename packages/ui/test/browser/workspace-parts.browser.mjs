@@ -64,9 +64,10 @@ afterEach(async () => {
  * Opens one part at the prototype viewport and waits until it is on screen.
  * @param {string} part The file name in `workspace-parts/fixtures/`, without `.ts`.
  * @param {Record<string, string>} [params] More query parameters for the fixture.
+ * @param {import("playwright-core").BrowserContextOptions} [device] Another device than the prototype viewport.
  */
-async function open(part, params = {}) {
-  const context = await browser.newContext({ viewport: { height: viewport.height, width: viewport.width } })
+async function open(part, params = {}, device = {}) {
+  const context = await browser.newContext({ viewport: { height: viewport.height, width: viewport.width }, ...device })
   const page = await context.newPage()
   const entry = { errors: [], page }
   opened.push(entry)

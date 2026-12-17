@@ -22,7 +22,7 @@ import { readConsoleSiteVisitor, siteCookieNames, siteSessionLifetime } from "..
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { siteActionBrowser } from "./support/site-token.ts"
-import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 import type { SiteTokenClaims } from "@vite-hub/internal/site-token"
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
@@ -649,7 +649,7 @@ describe("site.access", () => {
   it("is not registered in an app without Comments, so Agent operations() and the RPC do not have it", async () => {
     installConsoleSections("console-site", ["logs"])
     installConsoleOperations([])
-    expect(consoleOperationRegistry().list().map(operation => operation.name)).not.toContain("site.access")
+    expect(consoleOperationRegistry().operations.map(operation => operation.name)).not.toContain("site.access")
     expect(Reflect.get(Object((await call("project.get")).value), "operations")).not.toContain("site.access")
     expect((await call("site.access")).status).toBe(404)
   })

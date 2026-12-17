@@ -57,7 +57,7 @@ export async function listConsoleSections(access: ConsoleAccess): Promise<Consol
   if (readOnly.length) result.readOnly = readOnly
   if (access.sections !== "all") result.scoped = true
   if (contributions.length) result.contributions = contributions
-  const operations = consoleOperationRegistry().list()
+  const operations = consoleOperationRegistry().operations
     .filter(operation => operation.name === "events.deliveries"
       ? sections.includes("databases")
       : operation.invoke && typeof operation.section === "string" && consoleAccessWrites(access, operation.section))

@@ -235,8 +235,8 @@ async function record(file) {
     await page.keyboard.press("Escape");
     await page.waitForTimeout(400);
 
-    await page.route("**/_vitehub/rpc", async (route) => {
-      if (route.request().postData()?.includes('"m":"search.query"')) await new Promise(done => setTimeout(done, 2500));
+    await page.route("**/_vitehub/rpc/*", async (route) => {
+      if (route.request().url().endsWith("/_vitehub/rpc/search.query")) await new Promise(done => setTimeout(done, 2500));
       await route.continue();
     });
     await page.goto(`${options.url}/_vitehub/`);
@@ -248,7 +248,7 @@ async function record(file) {
     result.loading = { loading: loading.loading, groups: loading.groups.map(group => group.label) };
     await page.waitForTimeout(3000);
     result.loaded = (await palette()).loading;
-    await page.unroute("**/_vitehub/rpc");
+    await page.unroute("**/_vitehub/rpc/*");
 
     await context.addCookies([{ name: "playground-fail", value: "sections=503", url: options.url }]);
     await page.goto(`${options.url}/_vitehub/`);

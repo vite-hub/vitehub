@@ -1997,10 +1997,10 @@ describe("gmail() Channel", () => {
       expect(response.status).toBe(status)
     }
     const status = async () => await agentChannelOperations[4].run({ agent: "labeller", channel: "gmail" }, {
-      access: { mode: "open", sections: "all" },
-      request: new Request("http://vitehub.local/_vitehub/rpc"),
-      surface: "console",
-      user: null,
+      app: { access: { mode: "open", sections: "all" }, request: new Request("http://vitehub.local/_vitehub/rpc"), user: null },
+      caller: "http",
+      call: () => Promise.reject(new Error("This test makes no nested calls.")),
+      signal: new AbortController().signal,
     })
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined)
     await push("100")

@@ -154,11 +154,12 @@ async function sendReplay(target: ReplayTarget, agent: string, replay: Record<st
   if (target.remote) {
     const result = await callOperation({ env: context.env, fetch: fetchImpl, timeout: replayTimeout, url: target.url }, "channels.replay", { agent, ...replay })
     if (!result.ok) {
-      if (result.status === 401 || result.status === 403) throw cliError(`Console authentication failed with HTTP ${result.status}: ${result.message} ${result.fix ?? operationCredentialHint}`)
-      throw cliError(`Channel replay failed with HTTP ${result.status}: ${result.message}`)
+      const { fix, status, why } = result.failure
+      if (status === 401 || status === 403) throw cliError(`Console authentication failed with HTTP ${status}: ${why} ${fix ?? operationCredentialHint}`)
+      throw cliError(`Channel replay failed with HTTP ${status}: ${why}`)
     }
-    if (!isRuntimeRecord(result.value)) throw cliError("Channel replay returned an invalid response.")
-    return result.value
+    if (!isRuntimeRecord(result.output)) throw cliError("Channel replay returned an invalid response.")
+    return result.output
   }
   let response: Response
   try {

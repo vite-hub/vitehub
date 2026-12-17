@@ -3,7 +3,7 @@ import { enableAutoUnmount, mount } from "@vue/test-utils"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { DefineComponent } from "vue"
 
-import { operationRpcRequest, operationRpcResponse } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcRequest, operationRpcResponse } from "./support/operation-rpc.ts"
 import Cancel from "../src/console/runtime/components/console-session-cancel.vue"
 
 enableAutoUnmount(afterEach)
@@ -18,8 +18,8 @@ describe("Console stale execution abort", () => {
     const id = "team/stale"
     const calls: ReturnType<typeof operationRpcRequest>[] = []
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
-      calls.push(operationRpcRequest(init.body))
-      return operationRpcResponse(init.body, { ok: true, value: { id, outcome: "terminal", status: "failed", ...result } })
+      calls.push(operationRpcRequest(_url, init.body))
+      return operationRpcResponse(_url, { ok: true, value: { id, outcome: "terminal", status: "failed", ...result } })
     })
     const props = { apiBase: "/_vitehub/api/invocations", cancelRequested: true, id, terminal: false }
     const wrapper = mount<typeof Cancel, DefineComponent<typeof props>>(Cancel, {

@@ -1,6 +1,7 @@
 import { ownModule } from "@vite-hub/internal/build/paths"
 import { consoleOperations } from "@vite-hub/internal/console-operations"
 import { setupCommandNames } from "@vite-hub/internal/operation-definition"
+import { operationCliPath } from "@vite-hub/internal/operations"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,7 +79,7 @@ function stream() {
 function helpNames(output: string, heading: string): string[] {
   const section = output.split(`${heading}\n`, 2)[1];
   if (section === undefined) throw new TypeError(`Missing CLI help heading: ${heading}`);
-  return [...section.matchAll(/^ {2}(\S+)(?:\s{2,}|$)/gm)].map((match) => match[1]!);
+  return [...new Set([...section.matchAll(/^ {2}(\S+)(?: \S+)*?(?:\s{2,}|$)/gm)].map((match) => match[1]!))];
 }
 
 function documentedCommands(): string[] {
@@ -167,7 +168,7 @@ describe("CLI documentation contract", () => {
     }
 
     const projectCommands = helpNames(rootHelp.output().split("Available namespaces:\n", 1)[0]!, "Project:");
-    const consoleCommands = [...new Set(consoleOperations.flatMap(({ cli }) => (cli ? [cli.namespace] : [])))];
+    const consoleCommands = [...new Set(consoleOperations.filter(operation => operation.exclude?.cli === undefined).map(operation => operationCliPath(operation).namespace))];
     expect(projectCommands).toEqual(["init", "add", "remove", "update", "catalog", "status", "link", "unlink", "deploy", "deployments", "login", "logout", ...consoleCommands, "drain"]);
     expect(setupCommandNames).toEqual(expect.arrayContaining(["whoami", "apps", "teams", "members", "invitations", "keys", "mcp-connections", "account", "app-env", "access"]));
     expect(documentedProjectCommands()).toEqual([...projectCommands].sort());

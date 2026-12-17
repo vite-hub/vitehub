@@ -3,7 +3,7 @@ import type { ConsoleRoute } from "./request.ts"
 const entrySegment = /\/_vitehub(?=\/|$)/
 
 /**
- * The lazy routes of the Console. They send `/_vitehub/rpc` to the Console RPC, `/_vitehub/site`
+ * The lazy routes of the Console. They send `/_vitehub/rpc/<operation>` to the Console RPC, `/_vitehub/site`
  * to signed Site actions and optional Site access, and `/_vitehub/console` to the local UI in development. Other paths
  * go to the `/_vitehub` entry. Nitro gives more specific routes from the app or another package precedence.
  *
@@ -19,7 +19,7 @@ export function consoleRoutes(options: { siteAccess: boolean, hostedComments?: b
       const at = entrySegment.exec(pathname)
       const path = at ? pathname.slice(at.index + at[0].length) : ""
       const rest = path.replace(/\/+$/, "")
-      if (rest === "/rpc") return (await import("./rpc.ts")).default.fetch(request)
+      if (rest === "/rpc" || rest.startsWith("/rpc/")) return (await import("./rpc.ts")).default.fetch(request)
       if (rest === "/site") {
         const site = await import("./site.ts")
         return (options.siteAccess ? site.siteAccessRoute : site.siteActionRoute).fetch(request)

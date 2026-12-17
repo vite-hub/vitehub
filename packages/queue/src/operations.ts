@@ -3,27 +3,27 @@ import * as v from "valibot"
 
 import { queueJobsMaxLimit } from "./internal/jobs-limit.ts"
 
-import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
 import type { QueueOutboxEntry, QueueOutboxSweepResult } from "./types.ts"
 import type { LocalQueueJob, LocalQueueJobDetail, QueueJobsClearInput, QueueJobsListInput, QueueJobsListResult, QueueJobsRetryInput, QueueListResult, QueueRetryDeadResult, QueueSendOperationInput, QueueSendOperationResult } from "./runtime/operations.ts"
 
 const runtime = () => import("./runtime/operations.ts")
 
-function defineQueueOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "section" | "user">): OperationDefinition<Input, Output> {
+function defineQueueOperation<Input, Output>(definition: Omit<OperationInit<Input, Output> & { name: string }, "section" | "user">): OperationDefinition<Input, Output> {
   return defineOperation({ ...definition, section: "queues", user: false })
 }
 
 const list = defineQueueOperation<Record<string, never>, QueueListResult>({
-  cli: { namespace: "queue" },
   description: "List the Queue Definitions of the app, the provider that sends their jobs, and each queue's concurrency limit with its scope: `deployment` on Cloudflare and Vercel, `process` on local and postgres. The local and postgres providers also report where they store jobs and the job counts.",
   input: v.strictObject({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "queue.list",
   run: async () => (await runtime()).listQueues(),
 })
 
 const send = defineQueueOperation<QueueSendOperationInput, QueueSendOperationResult>({
-  cli: { namespace: "queue", positional: ["queue", "payload"] },
+  cli: { positional: ["queue", "payload"] },
   description: "Send one job to a Queue Definition. The payload is a JSON value.",
   input: v.strictObject({
     delay: v.optional(v.pipe(v.string(), v.minLength(1), v.description("Time before delivery, such as 1m or 30s."))),
@@ -33,8 +33,10 @@ const send = defineQueueOperation<QueueSendOperationInput, QueueSendOperationRes
   }),
   invoke: true,
   kind: "write",
+  mcp: { catalog: true },
   name: "queue.send",
   run: async input => (await runtime()).sendToQueue(input),
+  report: () => "Sent the job to the Queue.",
 })
 
 const queueName = v.pipe(v.string(), v.minLength(1))
@@ -79,7 +81,7 @@ function formatJob({ job }: { job: LocalQueueJobDetail }): string {
 }
 
 const jobsList = defineQueueOperation<QueueJobsListInput, QueueJobsListResult>({
-  cli: { command: "jobs list", format: formatJobs, namespace: "queue" },
+  cli: { command: ["queue", "jobs", "list"], format: formatJobs },
   description: "List the stored Queue jobs, newest first: pending, running, and dead jobs, from the local or postgres provider. A page has at most 1,000 jobs. When more jobs exist, pass the result's `cursor` and keep any `queue` and `state` filters unchanged to read the next page. In `vite dev` every job runs in the dev server, so this lists them for any provider.",
   input: v.strictObject({
     cursor: v.optional(v.pipe(v.string(), v.description("The `cursor` of the previous page."))),
@@ -88,15 +90,17 @@ const jobsList = defineQueueOperation<QueueJobsListInput, QueueJobsListResult>({
     state: v.optional(v.picklist(["dead", "pending", "running"])),
   }),
   kind: "read",
+  mcp: { catalog: true },
   name: "queue.jobs-list",
   run: async input => (await runtime()).listQueueJobs(input),
 })
 
 const jobsShow = defineQueueOperation<{ id: string }, { job: LocalQueueJobDetail }>({
-  cli: { command: "jobs get", format: formatJob, namespace: "queue", positional: ["id"] },
+  cli: { command: ["queue", "jobs", "get"], format: formatJob, positional: ["id"] },
   description: "Show one stored Queue job by message ID, with its payload, attempts, and last error.",
   input: v.strictObject({ id: jobId }),
   kind: "read",
+  mcp: { catalog: true },
   name: "queue.jobs-show",
   run: async input => (await runtime()).showQueueJob(input.id),
 })
@@ -109,7 +113,7 @@ function formatRetry(result: { job: LocalQueueJob } | QueueRetryDeadResult): str
 }
 
 const jobsRetry = defineQueueOperation<QueueJobsRetryInput, { job: LocalQueueJob } | QueueRetryDeadResult>({
-  cli: { command: "jobs retry", format: formatRetry, namespace: "queue", positional: ["id"] },
+  cli: { command: ["queue", "jobs", "retry"], format: formatRetry, positional: ["id"] },
   description: "Run a stored Queue job now, by message ID. A dead job gets a new set of attempts. With `queue` and `state: dead` instead of an ID, every dead job of that queue runs again, in batches of 500, and a dead job whose idempotency key a newer job holds is skipped. The call returns before the handlers end.",
   input: v.pipe(
     v.strictObject({
@@ -121,22 +125,26 @@ const jobsRetry = defineQueueOperation<QueueJobsRetryInput, { job: LocalQueueJob
   ),
   invoke: true,
   kind: "write",
+  mcp: { catalog: true },
   name: "queue.jobs-retry",
   run: async input => input.id === undefined
     ? (await runtime()).retryDeadQueueJobs(input.queue!)
     : (await runtime()).retryQueueJob(input.id),
+  report: () => "Ran the stored job again.",
 })
 
 const jobsClear = defineQueueOperation<QueueJobsClearInput, { cleared: number }>({
-  cli: { command: "jobs clear", format: ({ cleared }) => `Removed ${cleared} job${cleared === 1 ? "" : "s"}.\n`, namespace: "queue" },
+  cli: { command: ["queue", "jobs", "clear"], format: ({ cleared }) => `Removed ${cleared} job${cleared === 1 ? "" : "s"}.\n` },
   description: "Remove the stored Queue jobs that match, pending and dead. Running jobs stay.",
   input: v.strictObject({
     queue: v.optional(queueName),
     state: v.optional(v.picklist(["dead", "pending"])),
   }),
   kind: "destructive",
+  mcp: { catalog: true },
   name: "queue.jobs-clear",
   run: async input => (await runtime()).clearQueueJobs(input),
+  report: output => `Removed ${output.cleared} stored ${output.cleared === 1 ? "job" : "jobs"}.`,
 })
 
 function formatOutbox({ entries }: { entries: QueueOutboxEntry[] }): string {
@@ -148,7 +156,7 @@ function formatOutbox({ entries }: { entries: QueueOutboxEntry[] }): string {
 }
 
 const outboxList = defineQueueOperation<{ limit?: number, queue?: string, state?: QueueOutboxEntry["state"] }, { entries: QueueOutboxEntry[] }>({
-  cli: { command: "outbox list", format: formatOutbox, namespace: "queue" },
+  cli: { command: ["queue", "outbox", "list"], format: formatOutbox },
   description: "List the jobs in the outbox of the Default Database, newest first. `send()` with `transaction` and `stage()` keep a job there until it is sent: `pending` jobs wait for a send, `failed` jobs used all 10 attempts, and `sent` jobs stay for 7 days.",
   input: v.strictObject({
     limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000), v.description("Jobs to list, from 1 to 1000. Default: 100."))),
@@ -156,30 +164,35 @@ const outboxList = defineQueueOperation<{ limit?: number, queue?: string, state?
     state: v.optional(v.picklist(["failed", "pending", "sent"])),
   }),
   kind: "read",
+  mcp: { catalog: true },
   name: "queue.outbox-list",
   run: async input => (await runtime()).listQueueOutbox(input),
 })
 
 const outboxSweep = defineQueueOperation<{ limit?: number }, QueueOutboxSweepResult>({
-  cli: { command: "outbox sweep", format: result => `Sent ${result.sent}, pending ${result.pending}, failed ${result.failed}, pruned ${result.pruned}.\n`, namespace: "queue" },
+  cli: { command: ["queue", "outbox", "sweep"], format: result => `Sent ${result.sent}, pending ${result.pending}, failed ${result.failed}, pruned ${result.pruned}.\n` },
   description: "Send the due pending jobs of the outbox, 50 at most by default, and delete sent jobs older than 7 days. A job whose send fails waits 30 seconds, then twice as long each time, at most one hour.",
   input: v.strictObject({
     limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.maxValue(1000), v.description("Jobs to send, from 1 to 1000. Default: 50."))),
   }),
   invoke: true,
   kind: "write",
+  mcp: { catalog: true },
   name: "queue.outbox-sweep",
   run: async input => (await runtime()).sweepQueueOutboxNow(input),
+  report: output => `Sent ${output.sent} outbox ${output.sent === 1 ? "job" : "jobs"}.`,
 })
 
 const outboxRetry = defineQueueOperation<{ id: string }, { retried: boolean }>({
-  cli: { command: "outbox retry", format: ({ retried }) => retried ? "The job is pending again. The next sweep sends it.\n" : "No failed outbox job has this ID.\n", namespace: "queue", positional: ["id"] },
+  cli: { command: ["queue", "outbox", "retry"], format: ({ retried }) => retried ? "The job is pending again. The next sweep sends it.\n" : "No failed outbox job has this ID.\n", positional: ["id"] },
   description: "Make a failed outbox job pending again, with 10 new attempts. The next sweep sends it.",
   input: v.strictObject({ id: jobId }),
   invoke: true,
   kind: "write",
+  mcp: { catalog: true },
   name: "queue.outbox-retry",
   run: async input => (await runtime()).retryQueueOutbox(input.id),
+  report: output => output.retried ? "The failed outbox job is pending again." : "No failed outbox job has this ID.",
 })
 
 /**

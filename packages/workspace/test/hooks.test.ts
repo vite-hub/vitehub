@@ -9,7 +9,7 @@ import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 
 import { createBlobStorage } from "../../blob/src/storage.ts"
 import { createDriver } from "../../blob/src/drivers/fs.ts"
@@ -67,10 +67,10 @@ async function app() {
   registerWorkspace("content", { store })
   const { history } = useWorkspaceFacade("content", { definition: { name: "content", store }, mode: "write" })
   const registry = createOperationRegistry([{ operations: workspaceOperations }])
-  const fetch = async (_url: string | URL | Request, init?: RequestInit) => {
-    const { input, operation } = operationRpcRequest(init!.body)
-    const result = await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, surface: "cli", user: null })
-    return operationRpcResponse(init!.body, result)
+  const fetch = async (url: string | URL | Request, init?: RequestInit) => {
+    const { input, operation } = operationRpcRequest(url, init!.body)
+    const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, user: null, surface: "cli" }, caller: "http" })
+    return operationRpcResponse(url, result)
   }
   const edit = async (put: Record<string, string>) => {
     const head = await history.head({ ref: "draft" })

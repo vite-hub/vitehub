@@ -226,8 +226,8 @@ async function runRateLimitCommand(
     ...(parsed.timeout ? { timeout: parsed.timeout } : {}),
     ...(parsed.url ? { url: parsed.url } : {}),
   }, `rate-limit.${command.name}`, { key: parsed.key!, name: parsed.name! })
-  if (!called.ok) return writeFailure(parsed, context, { code: called.code, message: called.message, ...(called.fix ? { fix: called.fix } : {}) })
-  const result = parseInspection(command.name, called.value)
+  if (!called.ok) return writeFailure(parsed, context, { code: called.failure.code, message: called.failure.why, ...(called.failure.fix ? { fix: called.failure.fix } : {}) })
+  const result = parseInspection(command.name, called.output)
   if (!result) return writeFailure(parsed, context, { message: "The rate-limit operation answered with an invalid result." })
   const declared = !parsed.url && result.value.status === "unused" ? readDeclaredRateLimitIds(manifestRoot) : undefined
   if (declared && !declared.includes(result.value.name)) {

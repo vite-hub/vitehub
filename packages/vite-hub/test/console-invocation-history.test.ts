@@ -11,7 +11,7 @@ import type { AgentRunContext, MessagePart } from "@vite-hub/agent"
 import { installViteHubConsoleOperations } from "./support/console-operations.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { signedConsoleAccess } from "./support/console-signature.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 function setup() {
   const run = vi.fn((_context: AgentRunContext) => "From the requested receipt date.")
@@ -27,8 +27,8 @@ function setup() {
     projectRoot: root,
   })
   const waitUntil = vi.fn((_task: Promise<unknown>) => undefined)
-  const send = async (body: Record<string, unknown>, sign: (request: Request) => Promise<Request> = async request => request) => handleConsoleRpcRequest(await sign(new Request("http://vitehub.local/_vitehub/rpc", {
-    body: operationRpcBody("agents.invoke", { agent: "history-fixture", ...body }),
+  const send = async (body: Record<string, unknown>, sign: (request: Request) => Promise<Request> = async request => request) => handleConsoleRpcRequest(await sign(new Request("http://vitehub.local/_vitehub/rpc/agents.invoke", {
+    body: JSON.stringify({ agent: "history-fixture", ...body }),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
     method: "POST",
   })), { waitUntil })
@@ -172,7 +172,7 @@ describe("Console invocation history", () => {
 
   it("rejects an invocation without a prompt before it starts the Agent", async () => {
     const fixture = setup()
-    expect(await fixture.request({})).toMatchObject({ code: "INTERNAL_R0022", ok: false, status: 400 })
+    expect(await fixture.request({})).toMatchObject({ code: "WHOCALLS_INVALID_INPUT", ok: false, status: 400 })
     expect(fixture.run).not.toHaveBeenCalled()
   })
 })

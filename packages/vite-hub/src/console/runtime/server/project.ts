@@ -1,4 +1,4 @@
-import { operationInputJsonSchema, runOperation } from "@vite-hub/internal/operations"
+import { operationInputJsonSchema } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
 import { allowedConsoleSections, consoleOperationGranted, readConsoleOperationUser } from "./access.ts"
@@ -7,8 +7,8 @@ import { getConsoleBuild, getConsoleProjectName, getConsoleSections } from "./se
 import { consoleState } from "../../internal.ts"
 
 import type { ViteHubHost } from "@vite-hub/internal/deployment"
-import type { AnyOperation, OperationContext, OperationKind } from "@vite-hub/internal/operations"
-import type { ConsoleAccess } from "./access.ts"
+import type { AnyOperation, OperationKind, OperationUser } from "@vite-hub/internal/operations"
+import type { ConsoleOperationContext } from "./access.ts"
 import type { ConsoleSectionsResponse } from "./sections.get.ts"
 
 /** What the production build of the app recorded about its source. A development server has none. */
@@ -76,31 +76,32 @@ export interface ConsoleProject {
  * Describe the project for one Console access. `console.authorize` limits the sections and the operations. With
  * `navigation`, the answer also has the sections that the Console page shows.
  */
-export async function readConsoleProject(context: OperationContext & { access: ConsoleAccess }, options: { navigation?: boolean } = {}): Promise<ConsoleProject> {
-  const { access } = context
+export async function readConsoleProject(ctx: Pick<ConsoleOperationContext, "app" | "caller">, options: { navigation?: boolean } = {}): Promise<ConsoleProject> {
+  const { access } = ctx.app
   const installed = getConsoleSections()
   const sections = allowedConsoleSections(access, installed)
   const supportedSectionLimits = sections.flatMap(section => section === "content" ? ["content:read", "content:edit", "content"] : [`${section}:read`, section])
   const registry = consoleOperationRegistry()
-  const callable = registry.list()
+  const callable = registry.operations
     .filter(operation => consoleOperationGranted(access, operation))
-    .filter(operation => access.surface !== "mcp" || operation.mcp !== false)
+    .filter(operation => access.surface !== "mcp" || operation.exclude?.mcp === undefined)
   const operations = callable.map(operation => operation.name)
   const reference = access.surface === "mcp" ? callable.map(operationReference) : undefined
   const name = getConsoleProjectName()
   const build = getConsoleBuild()
   const navigation = options.navigation ? await (await import("./sections.get.ts")).listConsoleSections(access) : undefined
   const comments = sections.includes("comments") && operations.includes("comments.list")
-    ? await countOpenComments(registry, context)
+    ? await countOpenComments(registry, ctx)
     : undefined
   return { protocol: 1, ...(name ? { name } : {}), vitehub: consoleState().vitehub ?? "0.0.0", ...(build ? { build } : {}), ...(comments ? { comments } : {}), sections, supportedSectionLimits, operations, ...(reference ? { reference } : {}), ...(navigation ? { navigation } : {}) }
 }
 
-async function countOpenComments(registry: ReturnType<typeof consoleOperationRegistry>, context: OperationContext & { access: ConsoleAccess }): Promise<{ open: number } | undefined> {
-  const user = context.user ?? await readConsoleOperationUser(context.access) ?? null
-  const result = await runOperation(registry, "comments.list", { limit: 500 }, { ...context, user })
+async function countOpenComments(registry: ReturnType<typeof consoleOperationRegistry>, ctx: Pick<ConsoleOperationContext, "app" | "caller">): Promise<{ open: number } | undefined> {
+  // SAFETY: A Console user from the Auth adapter has the id that the operation user needs.
+  const user = ctx.app.user ?? await readConsoleOperationUser(ctx.app.access) as OperationUser | undefined ?? null
+  const result = await registry.call("comments.list", { limit: 500 }, { ...ctx, app: { ...ctx.app, user } })
   if (!result.ok) return undefined
-  const threads = v.safeParse(v.array(v.object({ status: v.string() })), result.value)
+  const threads = v.safeParse(v.array(v.object({ status: v.string() })), result.output)
   if (threads.success) return { open: threads.output.filter(thread => thread.status === "open").length }
 }
 

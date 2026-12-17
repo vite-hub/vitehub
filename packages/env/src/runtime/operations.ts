@@ -4,7 +4,7 @@ import { detectHost } from "@vite-hub/runtime"
 
 import { isBlockingServerEnvEntry, runWithCloudflareEnv } from "../server.ts"
 
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationApp } from "@vite-hub/internal/operations"
 import type { ViteHubHost } from "@vite-hub/runtime"
 import type { ServerEnvInspectionEntry, ServerEnvInspectionStatus } from "../types.ts"
 
@@ -55,7 +55,7 @@ function entryOf(entry: ServerEnvInspectionEntry): EnvInspectEntry {
 }
 
 /** Runs `env.inspect`: the Server Env status of the app, with the Worker bindings of the call on Cloudflare. */
-export async function inspectEnvOperation(context: Pick<OperationContext, "env">): Promise<EnvInspectResult> {
+export async function inspectEnvOperation(context: Pick<OperationApp, "env">): Promise<EnvInspectResult> {
   const inspection = await (context.env ? runWithCloudflareEnv(context.env, () => inspectServerEnv()) : inspectServerEnv())
   const entries = inspection.entries.map(entryOf)
   const host = detectHost()

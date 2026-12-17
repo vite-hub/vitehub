@@ -10,12 +10,14 @@ icon: i-lucide-circle-alert
 
 The server is ViteHub's own MCP server. It uses no MCP SDK. The [ViteHub MCP](/docs/console/mcp) of the Console uses the same server.
 
-- It speaks Streamable HTTP, revisions `2025-11-25` and `2025-06-18`. It answers with JSON, except a tool call that [elicits](/docs/mcp/server-api#ask-the-person-for-values), which gets an event stream.
-- It answers `initialize`, `ping`, `tools/list`, and `tools/call`. With prompts, it also answers `prompts/list` and `prompts/get`. With resources, it also answers `resources/list`, `resources/templates/list`, and `resources/read`. Other methods get JSON-RPC `-32601`.
+- It speaks Streamable HTTP, revisions `2026-07-28`, `2025-11-25`, `2025-06-18`, and `2025-03-26`. The client chooses the revision, and there is nothing to configure. JSON-RPC batches are not supported.
+- On `2026-07-28`, each request names its revision and the client capabilities in `_meta`, and repeats the method and the name in the `Mcp-Method` and `Mcp-Name` headers. A header that differs from the body gets `-32020`. There is no `initialize`: a client can call `server/discover`, or call a tool first.
+- It answers with JSON. Only a tool call that [elicits](/docs/mcp/server-api#ask-the-person-for-values) on a revision with `initialize` gets an event stream.
+- It answers `server/discover` or `initialize` and `ping`, and `tools/list` and `tools/call`. With prompts, it also answers `prompts/list` and `prompts/get`. With resources, it also answers `resources/list`, `resources/templates/list`, and `resources/read`. Other methods get JSON-RPC `-32601`.
 - It keeps no session state between requests. `initialize` gives a signed `Mcp-Session-Id` only to a client that declares form elicitation. The client must use that session on the same endpoint and as the same caller for the tool call, its answers, and its cancellation. There is no `GET` event stream: a request that is not `POST` gets `405`.
-- A tool call that elicits waits in the memory of one server process. It does not work on hosts that can send the answer of the client to another instance, such as Cloudflare Workers or Vercel.
+- On a revision with `initialize`, a tool call that elicits waits in the memory of one server process. It does not work on hosts that can send the answer of the client to another instance, such as Cloudflare Workers or Vercel. On `2026-07-28`, no call waits, so `elicit()` works on these hosts when `VITEHUB_SECRET` is set.
 - It has no resource subscriptions, no list change notifications, and no pagination. A list returns all its entries.
-- An unknown resource URI, or a resource handler that returns `undefined`, gets JSON-RPC `-32002`. Invalid prompt arguments get `-32602`.
+- An unknown resource URI, or a resource handler that returns `undefined`, gets JSON-RPC `-32002`, or `-32602` on `2026-07-28`. Invalid prompt arguments get `-32602`.
 
 ## Errors
 

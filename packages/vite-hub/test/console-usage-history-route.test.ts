@@ -7,7 +7,7 @@ import { installViteHubConsoleOperations } from "./support/console-operations.ts
 import { allowed } from "./support/console-access.ts";
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts";
 import { consoleEvent } from "./console-event.ts";
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const usageHandler = allowed(usageHandlerRoute);
 
@@ -68,8 +68,8 @@ it("validates session history filters and answers each filter apart", async () =
     statusCode: 400,
     statusMessage: "Invalid usage status",
   });
-  const rpcResponse = await handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
-    body: operationRpcBody("invocations.usage", { status: "running" }),
+  const rpcResponse = await handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/invocations.usage", {
+    body: JSON.stringify({ status: "running" }),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
     method: "POST",
   }));
@@ -107,8 +107,8 @@ it.each(["100%_", "%41", "雪% &+?#"])(
     const cursor = String(first.cursor);
     const expected = { sessions: [{ id: "session-00" }], from: first.from, to: first.to };
     expect(await request(`${new URLSearchParams(query)}&cursor=${cursor}`)).toMatchObject(expected);
-    const response = await handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc", {
-      body: operationRpcBody("invocations.usage", { ...query, cursor }),
+    const response = await handleConsoleRpcRequest(new Request("http://vitehub.local/_vitehub/rpc/invocations.usage", {
+      body: JSON.stringify({ ...query, cursor }),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
       method: "POST",
     }));

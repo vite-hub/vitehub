@@ -52,7 +52,7 @@ it("marks cursors kept by Vite SSR as not visible to Nitro RPC without a cursor 
       },
     }, "channels.cursors", { name: "ticks" })).resolves.toMatchObject({
       ok: true,
-      value: { channels: [{ channel: "ticks", cursorScope: "runtime", cursors: {}, pull: true }] },
+      output: { channels: [{ channel: "ticks", cursorScope: "runtime", cursors: {}, pull: true }] },
     })
   }
   finally {

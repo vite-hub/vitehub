@@ -26,11 +26,12 @@ export function formatChannelCursors({ channels }: ChannelCursorsResult): string
   return `${rows}\n${hasUnknown ? "? = No cursor in this runtime; another runtime may have kept one.\n" : ""}`
 }
 
-const cursors = defineOperation<{ name?: string }, ChannelCursorsResult>({
+const cursors = defineOperation({
   cli: { format: formatChannelCursors, positional: ["name"] },
   description: "Show the driver, supported methods, and kept firehose and pull cursors of the Channels of `server/channels`. Pass `name` to read one Channel. No Agent is needed. A `runtime` cursor scope means the operation can only see cursors in its own runtime; an absent cursor may have been kept elsewhere.",
   input: v.object({ name: v.optional(v.pipe(v.string(), v.minLength(1))) }),
   kind: "read",
+  mcp: { catalog: true },
   name: "channels.cursors",
   run: async input => ({ channels: await (await import("./runtime/state.ts")).inspectChannelCursors(input.name) }),
   section: "channels",
