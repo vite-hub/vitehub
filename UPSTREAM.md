@@ -126,6 +126,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/vite-hub/src/nuxt.ts` | `installNitroBuildPlugins` (the `createFileUrlPlugin()` entry, from `packages/internal/src/build/rolldown.ts`) | Not reported. | The WASI binding of Rolldown (`@rolldown/binding-wasm32-wasi`, used in WebContainers) resolves `file://` import specifiers. It keeps them as external imports now, with no warning, so a Nitro dev server loads the app file with Node and fails on an extensionless import. |
+| `packages/docs/src/nuxt.ts` | `docsNuxtModule` (the `nitro.rolldownConfig` default in the `nitro:config` hook) | Not reported. [Reproduction](https://github.com/onmax/repros/tree/repro/rolldown-duplicated-export/rolldown-duplicated-export): with `output.minifyInternalExports: false`, which Nitro sets, Rolldown 1.5.1 writes a chunk that exports two values under one name. In a docs site it is the `comark-ui` chart chunk, and the prerender build stops on `Duplicated export`. | The Rolldown of the lowest supported Nuxt and Nitro builds the reproduction with `minifyInternalExports: false`. Then Nitro's own default can apply again. |
 
 ### nuxt/test-utils
 
