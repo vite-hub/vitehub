@@ -198,10 +198,12 @@ describe("HTTP", () => {
   })
 
   it("refuses an unknown name and a name that the grant does not include", async () => {
-    const cookie = grant("good")
+    const cookie = grant("good", { connections: ["api", "__proto__", "missing"] })
     expect((await raw("/gw/__proto__/x", { cookie, origin })).status).toBe(404)
     expect((await raw("/gw/missing/x", { cookie, origin })).status).toBe(404)
+    // The answer is the same for a name that is not defined, so a grant cannot find out which names are.
     expect((await raw("/gw/other/x", { cookie, origin })).status).toBe(403)
+    expect((await raw("/gw/undefined/x", { cookie, origin })).status).toBe(403)
     expect(seen).toEqual([])
   })
 
@@ -215,8 +217,9 @@ describe("HTTP", () => {
     const cookie = grant("good")
     expect((await raw("/gw/api/x", { cookie, origin: "https://app-2.apps.example" })).status).toBe(403)
     expect((await raw("/gw/api/x", { cookie, "sec-fetch-site": "same-site" })).status).toBe(403)
-    expect((await raw("/gw/api/x", { cookie, "sec-fetch-site": "same-origin" })).status).toBe(200)
-    expect(seen).toHaveLength(1)
+    expect((await raw("/gw/api/x", { cookie, "sec-fetch-site": "same-origin" })).status).toBe(403)
+    expect(seen).toEqual([])
+    expect((await raw("/gw/api/x", { cookie, "host": new URL(origin).host, "sec-fetch-site": "same-origin" })).status).toBe(200)
   })
 
   it("keeps the caller's cookie, credentials, forwarding and hop-by-hop headers from the upstream", async () => {
@@ -230,10 +233,17 @@ describe("HTTP", () => {
       "x-forwarded-for": "1.2.3.4",
       "x-hop": "1",
       "x-kept": "yes",
+      "remote-user": "admin",
+      "x-auth-request-user": "admin",
+      "x-original-url": "/admin",
+      "x-remote-user": "admin",
+      "x-rewrite-url": "/admin",
+      "x-webauth-user": "admin",
+      "x_forwarded_user": "admin",
     })
     expect(response.status).toBe(200)
     const headers = seen[0]!.headers
-    for (const name of ["authorization", "cookie", "forwarded", "origin", "proxy-authorization", "x-forwarded-for", "x-hop"]) expect(headers[name], name).toBeUndefined()
+    for (const name of ["authorization", "cookie", "forwarded", "origin", "proxy-authorization", "x-forwarded-for", "x-hop", "remote-user", "x-auth-request-user", "x-original-url", "x-remote-user", "x-rewrite-url", "x-webauth-user", "x_forwarded_user"]) expect(headers[name], name).toBeUndefined()
     expect(headers["x-kept"]).toBe("yes")
   })
 
@@ -405,6 +415,20 @@ describe("WebSocket", () => {
     await until(() => upstreamSockets.size === 1)
     await first!.crossws.close!(a, { code: 1000 })
     await until(() => upstreamSockets.size === 0)
+  })
+
+  it("opens no upstream socket when the grant expires during the upgrade", async () => {
+    const late = createWebContainerGateway({
+      connections: { api: { type: "http", url: `${upstreamUrl}/v1` } },
+      authorize: () => ({ id: "late", origin, connections: ["api"], expiresAt: Date.now() + 20 }),
+    })
+    const request = new Request(`${gatewayUrl}/api/live`, { headers: { origin, upgrade: "websocket" } })
+    const { crossws } = await late.fetch(request) as Response & { crossws: Partial<Hooks> }
+    await new Promise(resolve => setTimeout(resolve, 40))
+    const peer = { id: "late", request, close: vi.fn(), send: vi.fn() }
+    await crossws.open!(peer as unknown as Peer)
+    expect(peer.close).toHaveBeenCalledWith(1008, "The grant expired.")
+    expect(upstreamSockets.size).toBe(0)
   })
 
   it("does not echo a credential when the upstream refuses the handshake", async () => {

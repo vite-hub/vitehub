@@ -5,7 +5,8 @@
  *
  * Invariants:
  * - A request reaches an upstream only with a grant from `authorize()` that names the connection, has not expired, and
- *   matches the request's `Origin`. A WebSocket must send an `Origin`.
+ *   matches the request's `Origin`. A WebSocket must send an `Origin`. A browser request without one must come from the
+ *   grant's origin, so the gateway must be on it.
  * - The upstream URL is the connection URL plus path segments that cannot leave it: no `.` or `..`, no encoded `/` or
  *   `\`, and no empty segment before the last one.
  * - The caller's cookies, credentials, forwarding and hop-by-hop headers never reach the upstream, except
@@ -82,8 +83,9 @@ export interface WebContainerGateway {
 }
 
 const hopByHop = ["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"]
-const droppedRequestHeaders = new Set([...hopByHop, "accept-encoding", "content-length", "cookie", "expect", "forwarded", "host", "origin", "referer", "x-real-ip"])
-const droppedRequestPrefixes = ["cf-", "sec-", "x-forwarded-"]
+const droppedRequestHeaders = new Set([...hopByHop, "accept-encoding", "content-length", "cookie", "expect", "forwarded", "host", "origin", "referer", "true-client-ip", "x-client-ip", "x-real-ip"])
+// Headers that a proxy sets for the app behind it: where the request came from, who signed in, and the original URL.
+const droppedRequestPrefixes = ["cf-", "remote-", "sec-", "x-auth-request-", "x-forwarded-", "x-original-", "x-remote-", "x-rewrite-", "x-webauth-"]
 const droppedResponseHeaders = new Set([...hopByHop, "age", "alt-svc", "cache-control", "clear-site-data", "content-encoding", "content-length", "content-security-policy", "content-security-policy-report-only", "expires", "location", "pragma", "set-cookie", "set-cookie2", "strict-transport-security", "surrogate-control", "vary"])
 const droppedResponsePattern = /^access-control-|cdn-cache-control$/
 const reservedConnectionHeaders = new Set([...hopByHop, "content-length", "host"])
@@ -208,8 +210,10 @@ export function createWebContainerGateway(options: WebContainerGatewayOptions): 
     const headers = new Headers()
     const listed = new Set((request.headers.get("connection") ?? "").split(",").map(value => value.trim().toLowerCase()))
     for (const [header, value] of request.headers) {
-      const dropped = header === "authorization" ? !entry.connection.forwardAuthorization : droppedRequestHeaders.has(header)
-      if (dropped || listed.has(header) || droppedRequestPrefixes.some(prefix => header.startsWith(prefix))) continue
+      // Some servers read `x_remote_user` as `x-remote-user`.
+      const read = header.replaceAll("_", "-")
+      const dropped = read === "authorization" ? header !== read || !entry.connection.forwardAuthorization : droppedRequestHeaders.has(read)
+      if (dropped || listed.has(header) || droppedRequestPrefixes.some(prefix => read.startsWith(prefix))) continue
       headers.set(header, value)
     }
     try {
@@ -219,7 +223,7 @@ export function createWebContainerGateway(options: WebContainerGatewayOptions): 
       logged(name, "headers", error, request)
       return text(502, "The connection is not available.", cors)
     }
-    const left = grant.expiresAt - Date.now()
+    const left = Math.max(0, grant.expiresAt - Date.now())
     const signal = left < maxTimer ? AbortSignal.any([request.signal, AbortSignal.timeout(left)]) : request.signal
     let upstream: Response
     try {
@@ -299,6 +303,7 @@ export function createWebContainerGateway(options: WebContainerGatewayOptions): 
     const hooks: Partial<Hooks> = {
       ...proxy,
       open(peer) {
+        if (grant.expiresAt <= Date.now()) return peer.close(1008, "The grant expired.")
         const open = openSockets.get(grant.id) ?? new Set()
         openSockets.set(grant.id, open)
         if (open.size >= sockets) return peer.close(1008, "The grant has too many open WebSockets.")
@@ -342,12 +347,14 @@ export function createWebContainerGateway(options: WebContainerGatewayOptions): 
       }
       if (!grant || grant.expiresAt <= Date.now()) return refuse(401, "The request has no valid grant.")
       const origin = request.headers.get("origin")
-      if (upgrade ? origin !== grant.origin : origin !== null ? origin !== grant.origin : !["same-origin", null].includes(request.headers.get("sec-fetch-site")))
+      const site = request.headers.get("sec-fetch-site")
+      const sameOrigin = site === null || (site === "same-origin" && url.host === URL.parse(grant.origin)?.host)
+      if (origin === null ? upgrade || !sameOrigin : origin !== grant.origin)
         return refuse(403, "The request comes from another origin.")
       const cors = { "access-control-allow-credentials": "true", "access-control-allow-origin": grant.origin, "vary": "Origin" }
+      if (!grant.connections.includes(name)) return refuse(403, "The grant does not include this connection.", cors)
       const entry = connections.get(name)
       if (!entry) return refuse(404, "The connection does not exist.", cors)
-      if (!grant.connections.includes(name)) return refuse(403, "The grant does not include this connection.", cors)
       const target = new URL(entry.url)
       target.pathname = rest.length ? `${entry.path}/${segments.join("/")}` : entry.path || "/"
       target.search = url.search
