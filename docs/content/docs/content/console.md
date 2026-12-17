@@ -12,19 +12,24 @@ The section appears when `defineContent()` has `collections`, not with only read
 
 ## Find your way around
 
-The section opens on the dashboard:
+The section opens on **Overview**:
 
 - Counts of draft, changed, published, and deleted documents in the collections you may read.
-- **Needs publishing** lists each unpublished change, newest first. **Publish** in the header publishes all of them, exactly as shown. Writers see the list without the button.
 - **Scheduled** lists [scheduled publishes](/docs/content/scheduling), soonest first, if any.
+- **Collections** lists each collection with its draft, changed, and published counts, and **New** when you may edit it. Under each collection, the three documents changed last link to their editors with the time of the change. A last **Settings** row counts the singletons without a page and opens the Settings page.
 - **Recent activity** shows who saved, deleted, restored, or published which document, and when. It shows the latest eight. **Show all** shows the rest.
-- **Collections** lists each collection with its draft, changed, and published counts, and **New** when you may edit it. Under each collection, the three documents changed last link to their editors with the time of the change. A last **Settings** row counts the singletons and opens the Settings page.
 
-The sidebar lists the dashboard, each collection with its draft and changed counts, and **Settings** and **Media** under **Manage**. **Settings** appears when you define a [singleton](/docs/content/configure#singletons-and-data-files), and lists each one with its state. Singletons are not listed with the collections. Lists name a singleton by its `label`, not its file name. **Media** appears when Blob is on and opens the [media library](#media-library).
+The sidebar lists **Overview**, then three groups:
+
+- **Pages** has each [singleton](/docs/content/configure#singletons-and-data-files) with a `url`, such as a home page, by its `label`. A dot marks a page with unpublished changes.
+- **Collections** has each collection with its draft and changed counts.
+- **Manage** has **Media** and **Settings**. **Settings** appears when you define a singleton without a `url`, and lists each one with its state. **Media** appears when Blob is on and opens the [media library](#media-library).
+
+**Publish** at the foot of the sidebar counts the unpublished changes and opens **Review changes**. Each change shows what it adds and removes. Untick a document to leave it for later, then publish the rest. Writers see the changes without the button.
 
 When the app lacks something a feature needs, the Console shows the fix in its place:
 
-- Without [`authorize`](/docs/content/configure#access) in `defineContent()`, nobody can read documents. The sidebar and dashboard ask you to add it.
+- Without [`authorize`](/docs/content/configure#access) in `defineContent()`, nobody can read documents. The sidebar and Overview ask you to add it.
 - Without a Schedule Definition that calls [`content.publishDue()`](/docs/content/scheduling#run-due-schedules), **Schedule…** is off, and an **Overdue** schedule shows the fix.
 
 <kbd>⌘</kbd> <kbd>K</kbd> searches all drafts by title, id, fields, and body. <kbd>Enter</kbd> opens a document. <kbd>⌘</kbd> <kbd>Enter</kbd> opens it in a new tab. Search also creates documents and reviews and publishes all changes.
@@ -41,7 +46,7 @@ When the app lacks something a feature needs, the Console shows the fix in its p
 | Edit settings | Open **Settings**, or find the singleton with <kbd>⌘</kbd> <kbd>K</kbd>. It opens straight into its editor with field defaults until the first edit saves it. The Console cannot delete it. |
 | See the file | **Source** (<kbd>⌘</kbd> <kbd>/</kbd>) shows the stored file, with read-only frontmatter and an editable body. |
 | Save | Drafts save one second after typing stops. <kbd>⌘</kbd> <kbd>S</kbd> saves at once. A new document saves on **Create**, because its id names the file. |
-| Publish | **Publish** on a document, **Publish N changes** on a collection, **Publish** on the dashboard for all collections, or select documents and publish those. |
+| Publish | **Publish** on a document, **Publish N changes** on a collection, **Publish** in the sidebar for all collections, or select documents and publish those. |
 | Schedule | The arrow next to **Publish** opens **Schedule…**. The on-screen draft publishes at the date and time you pick. If you save again before then, the schedule fails, so unreviewed changes never publish. See [Scheduling](/docs/content/scheduling#console). |
 | Undo a change | **History** lists a document's saves and publishes. One person's saves in a row show as one entry, such as **Saved · 12 edits**, that expands. Open one to compare it with the saved draft, then restore it as a new draft. Invalid versions still open. On wide screens, the side panel shows History or the body's outline. |
 | Create and delete | **New** starts at the title. The id follows the title until you edit it. **Delete** removes the document from the draft. It stays published until you publish the deletion. When [`reference()` fields](/docs/content/configure#references) of other documents name it, the dialog counts those documents and links to each version that refers to it. Deleting one language version can leave the other versions available. |
@@ -95,7 +100,7 @@ The editor reports every 15 seconds, or 60 while hidden. After 15 minutes withou
 
 ## Preview the page
 
-Select **Preview the page** in the editor header. It opens a side preview with **Draft** and **Published** views. The collection needs a `url` on the app origin.
+On desktop, **Live** opens beside the editor for a page with a `url` on the app origin. Switch between **Draft** and **Published** to compare the two versions. Select **+** in the panel to open **Outline**, **Social media** or **History** when available. Close a tab to return it to the menu.
 
 When the Console and your app share an origin, click a field marked with [`contentField()`](/docs/content/server-api#field-addresses) in the **Draft** view to select it in the editor. You can also edit text fields in place.
 
@@ -298,9 +303,9 @@ Saves, renames, restores, deletes, and publishes record the user's `name`, `emai
 
 - The section loads `server/content.ts` on the first Content request, not at server start.
 - Document requests accept bodies up to 1 MiB.
-- The list reads all of a collection's documents into memory, like [`list()`](/docs/content/server-api). The dashboard and search read each collection's state once per request the same way.
+- The list reads all of a collection's documents into memory, like [`list()`](/docs/content/server-api). Overview and search read each collection's state once per request the same way.
 - Recent activity shows the last 20 revisions, from at most 1,000 scanned per ref.
-- The dashboard and search publish one collection at a time. If a draft moved after the page loaded, that collection publishes nothing and the Console asks you to refresh.
+- **Review changes** and search publish one collection at a time. If a draft moved after the page loaded, that collection publishes nothing and the Console asks you to refresh.
 - History shows a document's last 20 saves and last 20 publishes, then older saves on request. Content scans at most 1,000 revisions per page.
 - Uploads take files up to 32 MB per request. The file travels as base64 in the `media.upload` operation, so the request is a third larger than the file. A `media.upload` call that carries several files can hold 32 MB in total. The hosted Console sends files up to 9 MiB. Hosts can set a lower limit, such as 4.5 MB on Vercel Functions.
 - Media search scans at most 5,000 files below the open folder and shows at most 60 matches. Open a folder to narrow it.

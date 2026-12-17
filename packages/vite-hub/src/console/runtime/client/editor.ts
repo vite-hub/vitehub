@@ -101,7 +101,7 @@ export function consoleSlashGroups(components: readonly ConsoleDocumentComponent
       { label: "Components", type: "label" },
       ...components.map((component): ConsoleSlashItem => ({
         component: component.name,
-        description: component.kind === "inline" ? `:${component.name}` : `::${component.name}`,
+        description: component.description ?? (component.kind === "inline" ? `:${component.name}` : `::${component.name}`),
         icon: component.kind === "inline" ? "i-lucide-text-cursor-input" : "i-lucide-component",
         keywords: [component.name, "component", "mdc", ...(component.description?.toLowerCase().split(/\W+/).filter(Boolean) ?? [])],
         kind: "component",

@@ -2,13 +2,14 @@
 import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
-import { consoleImageUrl, consoleTruncate } from "../client/documents"
+import { consoleImageUrl, consoleSeoSummary, consoleTruncate } from "../client/documents"
 import { describeConsoleSchemaFields } from "../client/schema-form";
 import { useConsoleMediaPicker } from "../client/media";
 import ConsolePropertyRow from "./console-property-row.vue";
 import ConsoleSchemaField from "./console-schema-field.vue";
 import Icon from "./console-icon.vue";
 import ConsoleInput from "./console-input.vue";
+import ConsoleSocialPreview from "./console-social-preview.vue";
 import ConsoleSwitch from "./console-switch.vue";
 import ConsoleTextarea from "./console-textarea.vue";
 
@@ -16,6 +17,8 @@ import type { ConsoleSeoFallbacks, ConsoleSeoHint } from "../client/documents";
 
 const props = defineProps<{
   disabled?: boolean;
+  embedded?: boolean;
+  social?: boolean;
   errors: Readonly<Record<string, string[]>>;
   fallbacks: ConsoleSeoFallbacks;
   hint: ConsoleSeoHint;
@@ -54,7 +57,7 @@ const title = computed(() => text(values.value.title).trim() || props.fallbacks.
 const description = computed(() => text(values.value.description).trim() || props.fallbacks.description || "");
 const path = computed(() => text(values.value.canonical) || props.fallbacks.url || "/");
 const breadcrumb = computed(() => {
-  const url = /^https?:\/\//i.test(path.value) ? new URL(path.value) : undefined;
+  const url = /^https?:\/\//i.test(path.value) ? URL.parse(path.value) : undefined;
   const segments = (url ? url.pathname : path.value).split("/").filter(Boolean);
   return [url?.host ?? host.value, ...segments].join(" › ");
 });
@@ -70,12 +73,6 @@ watch(imageUrl, () => {
   imageFailed.value = false;
 });
 const noindex = computed(() => values.value.noindex === true);
-const summary = computed(() => {
-  if (noindex.value) return "Hidden from search engines";
-  const set = ["title", "description", "image", "canonical"].filter(key => values.value[key] !== undefined && values.value[key] !== "");
-  return set.length ? `${set.length} of 4 set` : "From the document";
-});
-
 function error(key: string): string | undefined {
   const messages = Object.entries(props.errors)
     .filter(([path]) => path === `${props.name}.${key}` || path.startsWith(`${props.name}.${key}.`))
@@ -110,8 +107,10 @@ const placeholderRows = computed(() => {
 </script>
 
 <template>
-  <section class="mt-1 grid gap-px" :aria-label="`${name} settings`">
+  <ConsoleSocialPreview v-if="social" :title="title" :description="description" :image="imageUrl" :path="path" :host="host" />
+  <section v-else class="mt-1 grid gap-px" :aria-label="`${name} settings`">
     <Button
+      v-if="!embedded"
       class="w-fit max-w-full"
       :aria-expanded="open"
       :aria-controls="`${controlId('group')}`"
@@ -121,15 +120,16 @@ const placeholderRows = computed(() => {
     >
       <Icon :name="open ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" data-slot="leadingIcon" />
       <span class="text-highlighted">SEO</span>
-      <span class="truncate text-dimmed">{{ summary }}</span>
+      <span class="truncate text-dimmed">{{ consoleSeoSummary(values) }}</span>
       <span v-if="hasIssue && !open" class="size-1.5 shrink-0 rounded-full bg-error" aria-hidden="true" />
     </Button>
 
-    <div v-show="open" :id="controlId('group')" class="grid gap-px">
+    <div v-show="embedded || open" :id="controlId('group')" class="grid gap-px">
       <ConsolePropertyRow icon="i-lucide-heading" label="Title" :control="controlId('title')" :error="error('title')">
         <ConsoleInput
           :id="controlId('title')"
           :model-value="text(values.title)"
+          input-class="pe-16"
           class="w-full"
           variant="ghost"
           :invalid="Boolean(error('title'))"
@@ -187,7 +187,7 @@ const placeholderRows = computed(() => {
           class="w-full"
           variant="ghost"
           :disabled="disabled"
-          placeholder="/og/page.png"
+          :placeholder="consoleImageUrl(fallbacks.image) || '/og/page.png'"
           @update:model-value="update('image', String($event ?? ''))"
         />
       </ConsolePropertyRow>
@@ -210,7 +210,7 @@ const placeholderRows = computed(() => {
         </span>
       </ConsolePropertyRow>
 
-      <div class="mt-4 grid items-start gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,16rem)]">
+      <div class="mt-4 grid items-start gap-4" :class="{ 'sm:grid-cols-[minmax(0,1fr)_minmax(0,16rem)]': !embedded }">
         <figure class="grid content-start gap-1.5">
           <figcaption class="text-xs text-muted">Search result</figcaption>
           <div class="grid gap-0.5 rounded-lg border border-default p-3" :class="noindex ? 'opacity-50' : undefined">
@@ -221,7 +221,7 @@ const placeholderRows = computed(() => {
           <p v-if="noindex" class="text-xs text-muted">Hidden from search results and the sitemap.</p>
         </figure>
 
-        <figure class="grid content-start gap-1.5">
+        <figure v-if="!embedded" class="grid content-start gap-1.5">
           <figcaption class="text-xs text-muted">Social card</figcaption>
           <div class="overflow-hidden rounded-lg border border-default">
             <div class="relative aspect-[1.91/1] bg-elevated">

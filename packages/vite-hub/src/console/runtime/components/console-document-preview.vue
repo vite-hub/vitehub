@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DeviceFrame } from "@vite-hub/ui";
 import { Button } from "@ui-sdk/vue/button";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
@@ -8,7 +9,6 @@ import {
   consolePreviewField,
   consolePreviewFormAction,
   consolePreviewFormValue,
-  consolePreviewMobileWidth,
   consolePreviewPublishedUrl,
 } from "../client/preview";
 import { consoleErrorMessage } from "../client/documents";
@@ -29,8 +29,10 @@ const props = defineProps<{
   textFields: readonly string[];
   local: boolean;
   highlight?: string;
+  block?: string[];
   reloads: number;
   overlay: boolean;
+  embedded?: boolean;
 }>();
 
 const view = defineModel<ConsolePreviewView>("view", { required: true });
@@ -175,21 +177,67 @@ function onFrameLoad(frame: Frame, event: Event): void {
   instrument(page);
 }
 
-const highlightAttribute = "data-vitehub-preview-highlight";
+const overlays = new WeakMap<Document, ReturnType<typeof previewOverlay>>();
+
+function previewOverlay(page: Document) {
+  const view = page.defaultView!;
+  const color = getComputedStyle(document.documentElement).getPropertyValue("--vh-focus").trim() || "Highlight";
+  const layer = page.createElement("div");
+  layer.setAttribute("aria-hidden", "true");
+  layer.style.cssText = "all:initial;position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:2147483500";
+  const root = layer.attachShadow({ mode: "open" });
+  page.documentElement.append(layer);
+  const marks = new Map<HTMLElement, Element>();
+  function place(box: HTMLElement, element: Element) {
+    const rect = element.getBoundingClientRect();
+    box.hidden = !rect.width || !rect.height;
+    Object.assign(box.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+  }
+  function refresh() {
+    for (const [box, element] of marks) place(box, element);
+  }
+  page.addEventListener("scroll", refresh, true);
+  view.addEventListener("resize", refresh);
+  page.addEventListener("input", refresh);
+  function mark(element: Element, dashed = false) {
+    const box = page.createElement("div");
+    box.style.cssText = `position:absolute;outline:${dashed ? "1px dashed" : "2px solid"} ${color};outline-offset:3px;border-radius:4px`;
+    marks.set(box, element);
+    root.append(box);
+    place(box, element);
+    return box;
+  }
+  function remove(box: HTMLElement) {
+    marks.delete(box);
+    box.remove();
+  }
+  let hover: HTMLElement | undefined;
+  const selected: HTMLElement[] = [];
+  return {
+    hover(element?: Element) {
+      if (hover) remove(hover);
+      hover = element && mark(element, true);
+    },
+    select(elements: Element[]) {
+      selected.splice(0).forEach(remove);
+      for (const element of elements) selected.push(mark(element));
+    },
+    flash(element: Element) {
+      const box = mark(element);
+      box.animate([{ opacity: 1, offset: 0.72 }, { opacity: 0 }], 2100).onfinish = () => remove(box);
+    },
+  };
+}
 
 function instrument(page: Document): void {
-  const style = page.createElement("style");
-  const mark = getComputedStyle(document.documentElement).getPropertyValue("--vh-focus").trim() || "Highlight";
-  style.textContent = `
-    :root { --vitehub-preview-mark: ${mark}; }
-    [data-content-field] { cursor: ${draft.value ? "pointer" : "default"}; }
-    ${draft.value ? `[data-content-field]:hover { outline: 1px dashed color-mix(in oklab, var(--vitehub-preview-mark) 70%, transparent); outline-offset: 3px; }` : ""}
-    [${highlightAttribute}] { outline: 2px solid var(--vitehub-preview-mark) !important; outline-offset: 3px; }
-    [contenteditable] { outline: 2px solid var(--vitehub-preview-mark) !important; outline-offset: 3px; cursor: text; }
-  `;
-  page.head.append(style);
+  if (!draft.value) return;
+  const overlay = previewOverlay(page);
+  overlays.set(page, overlay);
+  page.addEventListener("pointerover", event => overlay.hover(fieldElement(page, event.target)?.element));
+  page.addEventListener("pointerout", () => overlay.hover());
   page.addEventListener("click", event => onPageClick(page, event), true);
   applyHighlight(page);
+  revealBlock(page);
 }
 
 function pageElement(page: Document, target: EventTarget | null): Element | undefined {
@@ -259,15 +307,25 @@ function shownDocument(): Document | undefined {
 
 function applyHighlight(page = shownDocument()): void {
   if (!page) return;
-  for (const element of page.querySelectorAll(`[${highlightAttribute}]`)) element.removeAttribute(highlightAttribute);
-  if (!props.highlight) return;
-  let first: Element | undefined;
-  for (const element of page.querySelectorAll("[data-content-field]")) {
-    if (consolePreviewField(element.getAttribute("data-content-field"), props.collection, props.documentId)?.field !== props.highlight) continue;
-    element.setAttribute(highlightAttribute, "");
-    first ??= element;
+  const elements = props.highlight ? Array.from(page.querySelectorAll("[data-content-field]")).filter(element =>
+    consolePreviewField(element.getAttribute("data-content-field"), props.collection, props.documentId)?.field === props.highlight) : [];
+  overlays.get(page)?.select(elements);
+  elements[0]?.scrollIntoView({ block: "nearest" });
+}
+
+let revealed: string[] | undefined;
+function revealBlock(page = shownDocument()): void {
+  if (!page || !props.block || props.block === revealed || !draft.value) return;
+  const normalize = (text: string) => text.replace(/\s+/g, " ").trim().toLowerCase();
+  const candidates = Array.from(page.querySelectorAll<HTMLElement>("[data-content-field]")).filter(item => item.getClientRects().length);
+  for (const text of props.block) {
+    const target = candidates.find(item => normalize(item.textContent) === normalize(text));
+    if (!target) continue;
+    revealed = props.block;
+    target.scrollIntoView({ block: "center" });
+    overlays.get(page)?.flash(target);
+    return;
   }
-  first?.scrollIntoView({ block: "nearest" });
 }
 
 async function openInTab(): Promise<void> {
@@ -312,6 +370,7 @@ watch([view, () => props.url.href, () => props.reloads], () => void render(), { 
 watch(() => JSON.stringify(props.document), () => {
   if (draft.value) scheduleRender();
 });
+watch(() => props.block, () => revealBlock(), { flush: "post" });
 watch(() => props.highlight, () => applyHighlight());
 onBeforeUnmount(() => {
   generation++;
@@ -322,10 +381,10 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="@container flex min-h-0 min-w-0 flex-col bg-default" aria-label="Page preview">
-    <div class="flex h-11 shrink-0 items-center gap-1.5 border-b border-default px-2 sm:px-3 @max-lg:h-auto @max-lg:flex-wrap @max-lg:gap-y-0 @max-lg:pt-1.5">
-      <Button v-if="overlay" data-variant="ghost" data-size="sm" @click="emit('close')"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">Editor</span></Button>
+    <div class="flex h-11 shrink-0 items-center gap-1.5 border-b border-default px-2 sm:px-3 @max-lg:h-auto @max-lg:flex-wrap @max-lg:gap-y-2 @max-lg:py-1.5">
+      <Button v-if="overlay && !embedded" data-variant="ghost" data-size="sm" @click="emit('close')"><Icon name="i-lucide-arrow-left" data-slot="leadingIcon" /><span data-slot="label">Editor</span></Button>
       <ConsoleTooltip text="Reload">
-        <Button aria-label="Reload the preview" data-variant="ghost" data-size="sm" data-square :disabled="loading" :aria-busy="loading || undefined" @click="render"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-rotate-cw" data-slot="leadingIcon" /></Button>
+        <Button aria-label="Reload the preview" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="render"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-rotate-cw" data-slot="leadingIcon" /></Button>
       </ConsoleTooltip>
       <div class="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md bg-elevated px-2.5">
         <Icon :name="view === 'published' ? 'i-lucide-globe' : 'i-lucide-eye'" class="size-3.5 shrink-0 text-dimmed" aria-hidden="true" />
@@ -338,10 +397,9 @@ onBeforeUnmount(() => {
           role="status"
         />
       </div>
-      <!-- The tabs rest on the bar's bottom border, so the tab line and the border are one line. -->
-      <div class="flex self-end gap-1.5 @max-lg:order-last @max-lg:basis-full @max-lg:justify-center">
-        <ConsoleTabs v-model="viewTab" :items="viewItems" class="self-end" aria-label="Preview" />
-        <ConsoleTabs v-model="viewportTab" :items="viewportItems" class="self-end max-sm:hidden" aria-label="Viewport">
+      <div class="flex gap-2 @max-lg:order-last @max-lg:basis-full @max-lg:justify-center">
+        <ConsoleTabs v-model="viewTab" segmented size="xs" :items="viewItems" class="self-end" aria-label="Preview" />
+        <ConsoleTabs v-model="viewportTab" segmented size="xs" :items="viewportItems" class="self-end max-sm:hidden" aria-label="Viewport">
           <template #leading="{ item }">
             <Icon :name="item.icon" class="size-4" aria-hidden="true" />
             <span class="sr-only">{{ item.name }}</span>
@@ -349,25 +407,19 @@ onBeforeUnmount(() => {
         </ConsoleTabs>
       </div>
       <ConsoleTooltip text="Open in a new tab">
-        <Button aria-label="Open the preview in a new tab" data-variant="ghost" data-size="sm" data-square @click="openInTab"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></Button>
+        <Button aria-label="Open the preview in a new tab" data-variant="ghost" data-size="xs" data-square @click="openInTab"><Icon name="i-lucide-external-link" data-slot="leadingIcon" /></Button>
       </ConsoleTooltip>
-      <ConsoleTooltip v-if="!overlay" text="Close the preview">
-        <Button aria-label="Close the preview" data-variant="ghost" data-size="sm" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
+      <ConsoleTooltip v-if="!overlay && !embedded" text="Close the preview">
+        <Button aria-label="Close the preview" data-variant="ghost" data-size="xs" data-square @click="emit('close')"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
       </ConsoleTooltip>
     </div>
-    <div class="relative min-h-0 flex-1 overflow-auto" :class="viewport === 'mobile' ? 'bg-elevated px-4 py-5' : ''">
-      <div v-if="failure" class="grid justify-items-start gap-3 p-6" role="alert">
-        <p class="text-sm text-muted">{{ failure }}</p>
-        <Button data-variant="outline" data-size="sm" @click="render"><span data-slot="label">Retry</span></Button>
-      </div>
-      <!-- The site's own page shows on the browser's default light canvas, whatever the Console theme. -->
-      <div
-        v-else
-        ref="frameStack"
-        class="relative mx-auto h-full bg-[Canvas] scheme-light"
-        :class="viewport === 'mobile' ? 'overflow-hidden rounded-xl ring-1 ring-default' : 'w-full'"
-        :style="viewport === 'mobile' ? { width: `${consolePreviewMobileWidth}px`, maxWidth: '100%' } : undefined"
-      >
+    <div v-if="failure" class="grid justify-items-start gap-3 p-6" role="alert">
+      <p class="text-sm text-muted">{{ failure }}</p>
+      <Button data-variant="outline" data-size="sm" @click="render"><span data-slot="label">Retry</span></Button>
+    </div>
+    <DeviceFrame v-else :disabled="viewport !== 'mobile'" :default-value="{ on: true }">
+      <template #toolbar />
+      <div ref="frameStack" class="relative size-full bg-[Canvas] scheme-light">
         <iframe
           v-for="frame in frames"
           :key="frame.key"
@@ -382,6 +434,6 @@ onBeforeUnmount(() => {
           @load="onFrameLoad(frame, $event)"
         />
       </div>
-    </div>
+    </DeviceFrame>
   </section>
 </template>

@@ -1,0 +1,28 @@
+---
+name: vitehub-ui
+description: Use before building or refactoring Vue/Nuxt UI in ViteHub, Drop, or apps on the ViteHub stack, to pick the shared `@vite-hub/ui` layout structures, document headers, sessions, editors, and controls instead of reimplementing them.
+---
+
+# ViteHub UI
+
+Use `@vite-hub/ui` structures and controls before building local equivalents. Keep product wording, data fetching, routes, and permissions in the consumer. Keep reusable layout, focus, and interaction in `@vite-hub/ui`.
+
+## Structures
+
+| Structure | Import | Use when |
+| --- | --- | --- |
+| `PrimitiveRailLayout`, `PrimitiveRail` | `@vite-hub/ui/primitive-rail` | App-level left icon rail + optional section sidebar + main content. |
+| `Workbench` | `@vite-hub/ui` | Main screen on the left + resizable right-side tabbed slideover panel (Live preview, Outline, History, Diff, Files) with a `+` tab menu and collapse. |
+| `AgentSession` | `@vite-hub/ui` | Agent run timeline paired with session details card and right-side tabbed inspector panel. |
+| `DocumentHeader`, `DocumentHeaderRow` | `@vite-hub/ui` | Document title (`<h1>` or editable title slot) + primary metadata rows + top-right `#actions` slot (`Publish`, `Copy`) + smooth `See more` / `See less` expandable secondary metadata. |
+| `WorkspaceShell`, `Workspace` | `@vite-hub/ui/workspace` | Interactive code playground or tutorial (file tree, editor, terminal, preview). |
+
+## Use the same panel as Agents
+
+Pass the available tabs to `Workbench` as `surfaces`. Give each surface a stable `id`, a label and an icon. Use `pinned: true` for tabs that stay open. The built-in + button lists the remaining surfaces.
+
+Render each tab in its `#surface-<id>` slot. Use `v-model:panel-open` and `v-model:surface` when a route controls the panel. Call `openSurface(id)` from a shortcut or button outside the panel.
+
+## Add a component
+
+Follow `packages/ui/contract/CONTRACT.md`. Register the component in the registry and the package exports. Run `pnpm --filter @vite-hub/ui run contract:api` and include the updated contract.
