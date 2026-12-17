@@ -5,12 +5,13 @@ import { defaultAgentJournalPostgresPrefix, postgresAgentInvocationTableNames } 
 import type { PgTable } from "drizzle-orm/pg-core"
 
 /**
- * The two journal tables. Their column types stay internal: application code reads the journal through the
+ * The journal tables. Their column types stay internal: application code reads the journal through the
  * `AgentInvocationStore` API, not through these tables.
  */
 export interface PostgresAgentInvocationTables {
   invocations: PgTable
   observations: PgTable
+  steps: PgTable
 }
 
 /**
@@ -22,6 +23,7 @@ export interface PostgresAgentInvocationTables {
  *   on, the claim of the run that owns the Invocation, and the claim ids that another claim replaced.
  * - `observations` keeps the observations that a running Invocation appends, one row each. The terminal update moves
  *   them into the record.
+ * - `steps` keeps the step log of a running Workflow turn when the journal sets `stepLog`. The terminal update deletes it.
  */
 export function postgresAgentInvocationTables(options: { tablePrefix?: string } = {}): PostgresAgentInvocationTables {
   const names = postgresAgentInvocationTableNames(options.tablePrefix)
@@ -56,7 +58,15 @@ export function postgresAgentInvocationTables(options: { tablePrefix?: string } 
     index(`${names.observations}_invocation`).on(table.invocationSequence, table.position),
     foreignKey({ name: `${names.observations}_invocation_fk`, columns: [table.invocationSequence], foreignColumns: [invocations.sequence] }).onDelete("cascade"),
   ])
-  return { invocations, observations }
+  const steps = pgTable(names.steps, {
+    invocationSequence: bigint("invocation_sequence", { mode: "number" }).notNull(),
+    key: text("key").notNull(),
+    value: text("value").notNull(),
+  }, table => [
+    primaryKey({ name: `${names.steps}_pk`, columns: [table.invocationSequence, table.key] }),
+    foreignKey({ name: `${names.steps}_invocation_fk`, columns: [table.invocationSequence], foreignColumns: [invocations.sequence] }).onDelete("cascade"),
+  ])
+  return { invocations, observations, steps }
 }
 
 const tables = postgresAgentInvocationTables()
@@ -91,9 +101,10 @@ const agentChatStreamChunks = pgTable("vitehub_agent_chat_stream_chunks", {
  * The Postgres journal tables with the default `vitehub_agent_` prefix, as a Drizzle schema object. It also holds the
  * streams of web chat routes with `resumable.scope: "shared"`: one row per stream, and its bytes as chunk rows.
  */
-export const agentInvocationsPostgresSchema: { agentInvocations: PgTable, agentInvocationObservations: PgTable, agentChatStreams: PgTable, agentChatStreamChunks: PgTable } = {
+export const agentInvocationsPostgresSchema: { agentInvocations: PgTable, agentInvocationObservations: PgTable, agentInvocationSteps: PgTable, agentChatStreams: PgTable, agentChatStreamChunks: PgTable } = {
   agentInvocations: tables.invocations,
   agentInvocationObservations: tables.observations,
+  agentInvocationSteps: tables.steps,
   agentChatStreams,
   agentChatStreamChunks,
 }
