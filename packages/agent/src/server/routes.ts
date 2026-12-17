@@ -3396,6 +3396,7 @@ async function simulatedChannelPageResponse(
 }
 
 export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRouteRuntimeContext>): AgentChannelWebhookRouteHandler {
+  let recoverOnWebhook: ((waitUntil: ViteAgentRouteRuntimeContext["waitUntil"]) => void) | undefined
   const activeInvocationScope: WebhookActiveInvocationScope = { owner: "webhook" }
   const webhookQueue = createWebhookQueue<AgentChannelWebhookRouteOptions, StateAdapter>({
     execute: async ({ backendId, delivery, lifecycleSignal, options, state }): Promise<number | undefined> =>
@@ -3442,6 +3443,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
     }
 
     const waitUntil = await resolveRuntimeWaitUntil(handlerOptions.waitUntil)
+    recoverOnWebhook?.(waitUntil)
     let context = createRuntimeContext(
       request,
       undefined,
@@ -4372,6 +4374,14 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       }
       if (coldStart) {
         coldStart = false
+        let nextCheck = Date.now() + agentRecoverySweepGraceMs
+        recoverOnWebhook = waitUntil => {
+          if (stopped || Date.now() < nextCheck) return
+          nextCheck = Date.now() + agentRecoverySweepGraceMs
+          const check = recoverStale({ ...context, waitUntil }, recoveryQueues, true, () => !stopped)
+            .catch(error => reportAgentRecoveryFailure("[vitehub] Webhook recovery failed.", error))
+          waitUntil?.(check)
+        }
         const recovery = recoverStale(context, recoveryQueues, true, () => !stopped)
           .catch(error => reportAgentRecoveryFailure("[vitehub] Cold start recovery failed.", error))
         context.waitUntil?.(recovery)
@@ -4388,6 +4398,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
     }, { scopePrefix: agentScopePrefix })
     return async () => {
       stopped = true
+      recoverOnWebhook = undefined
       unregisterChannelTasks()
       await sweep?.stop()
       await Promise.all([stopQueue(), drainDeferredWebhookAdmissions({ timeoutMs: webhookQueueStopGraceMs() })])
