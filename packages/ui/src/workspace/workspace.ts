@@ -34,7 +34,7 @@ import { provideWorkspaceFileOpener } from "./workspace-file-link.ts";
 import { WorkspaceFileTree } from "./workspace-file-tree.ts";
 import { WorkspaceGuide } from "./workspace-guide.ts";
 import { canRunLocally, WorkspaceLocalModal } from "./workspace-local-modal.ts";
-import { type WorkspaceLayout, WorkspaceShell, type WorkspaceTab, type WorkspaceTabItem } from "./workspace-shell.ts";
+import { type WorkspaceLayout, type WorkspacePane, WorkspaceShell, type WorkspaceTab, type WorkspaceTabItem } from "./workspace-shell.ts";
 import { WorkspaceSidebar, type WorkspaceSidebarAction } from "./workspace-sidebar.ts";
 import { WorkspaceStart } from "./workspace-start.ts";
 import { type WorkspaceCursor, WorkspaceStatus } from "./workspace-status.ts";
@@ -286,7 +286,11 @@ const WorkspaceSession = defineComponent({
     const localOpen = ref(false);
 
     const setFile = (path: string, contents: string) => run.setFiles({ [path]: contents });
-    const show = (path: string) => { selected.value = path; };
+    const pane = ref<WorkspacePane>();
+    const show = (path: string) => {
+      selected.value = path;
+      pane.value = "code";
+    };
     const context: WorkspaceContext = { edited, example, files: run.files, guard, run, runner: config.runner, setFile, show, showTab };
     provide(contextKey, context);
     provideWorkspaceFileOpener({ show });
@@ -405,9 +409,11 @@ const WorkspaceSession = defineComponent({
         h(WorkspaceShell, {
           label: capitalize(config.label ?? "workspace"),
           layout: layout.value,
+          pane: pane.value,
           storageKey: `vitehub:workspace:${config.label}:${layout.value}`,
           tab: tab.value,
           tabs: tabItems.value,
+          "onUpdate:pane": (next: WorkspacePane) => { pane.value = next; },
           "onUpdate:tab": showTab,
         }, shellSlots),
         local.value

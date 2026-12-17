@@ -87,6 +87,7 @@ function describeDocument(node: ESTree.Node | undefined): string {
     const values = properties(node)
     const workspace = literal(values.get("workspace"))
     if (typeof workspace === "string") return `Workspace ${JSON.stringify(workspace)} (Markdown file per path)`
+    if (values.get("workspace")?.type === "ObjectExpression") return "inline Workspace with the name of this definition (Markdown file per path)"
     if (values.has("load") && values.has("save")) return "custom adapter (inline load/save)"
   }
   const callee = calleeName(node)

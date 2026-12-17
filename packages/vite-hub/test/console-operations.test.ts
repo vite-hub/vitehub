@@ -12,20 +12,23 @@ import { installConsoleRuntime } from "../src/console/runtime/server/runtime.ts"
 import { consoleOperationRegistry as installedRegistry, installConsoleOperations } from "../src/console/runtime/server/operation-contributions.ts"
 import { installConsoleProjectRoot } from "../src/console/runtime/server/project-root.ts"
 import consoleRpcHandler, { consoleOperationRegistry } from "../src/console/runtime/server/rpc.ts"
-import { callOperation, installedOperationRegistry, installOperationRegistryLoader, operationRootHeader, parseOperationInput, projectRootHash, runOperation } from "@vite-hub/internal/operations"
+import { callOperation, installedOperationRegistry, installOperationRegistryLoader, operationRootHeader, projectRootHash } from "@vite-hub/internal/operations"
 import { consoleForwardCaller } from "../../console/src/caller.ts"
 import { forwardProjectRequest } from "../../console/src/forward.ts"
 import { installViteHubConsoleOperations } from "./support/console-operations.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { signedConsoleAccess } from "./support/console-signature.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationResultOf, operationRpcResponseResult } from "./support/operation-rpc.ts"
+
+import type { OperationRegistry } from "@vite-hub/internal/operations"
 
 const greet = defineOperation({
   description: "Greet someone.",
   input: v.strictObject({ name: v.string() }),
   kind: "read",
+  mcp: { catalog: true },
   name: "fixture.greet",
-  run: ({ name }, { surface, user }) => ({ greeting: `Hello ${name}`, surface, user: user?.id ?? null }),
+  run: ({ name }, { app, caller }) => ({ caller, greeting: `Hello ${name}`, user: app.user?.id ?? null }),
   section: "fixture",
 })
 
@@ -33,9 +36,11 @@ const secret = defineOperation({
   description: "Fail with a diagnostic.",
   input: v.strictObject({}),
   kind: "write",
+  mcp: { catalog: true },
   name: "fixture.fail",
+  report: () => "Failed.",
   run: () => {
-    throw Object.assign(new Error("Nothing to do."), { code: "FIXTURE_R0001", details: { id: 7 }, fix: "Create one first.", status: 409 })
+    throw Object.assign(new Error("Nothing to do."), { code: "FIXTURE_R0001", fix: "Create one first.", status: 409 })
   },
   section: "fixture",
 })
@@ -43,8 +48,8 @@ const secret = defineOperation({
 let signAs: ((request: Request) => Promise<Request>) | undefined
 
 async function call(operation: string, input: unknown = {}, headers: Record<string, string> = {}, url = "http://vitehub.local/_vitehub/rpc", remoteAddress: string | null = "127.0.0.1") {
-  const request = new Request(url, {
-    body: operationRpcBody(operation, input),
+  const request = new Request(`${url}/${operation}`, {
+    body: JSON.stringify(input),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1", ...headers },
     method: "POST",
   })
@@ -75,14 +80,16 @@ describe("operations that run app code", () => {
     input: v.strictObject({}),
     invoke: true,
     kind: "write",
+    mcp: { catalog: true },
     name: "fixture.start",
+    report: () => "Started a job.",
     run: () => ({ started: true }),
     section: "fixture",
   })
 
   it("registers them only when console.invoke is on", async () => {
     installConsoleOperations([{ operations: [greet, start], plugin: "fixture-plugin" }], { invoke: false })
-    expect(consoleOperationRegistry().list().map(operation => operation.name)).toEqual(expect.arrayContaining(["fixture.greet"]))
+    expect(consoleOperationRegistry().operations.map(operation => operation.name)).toEqual(expect.arrayContaining(["fixture.greet"]))
     expect(consoleOperationRegistry().get("fixture.start")).toBeUndefined()
     const refused = await call("fixture.start")
     expect(refused.status).toBe(404)
@@ -93,7 +100,7 @@ describe("operations that run app code", () => {
   })
 
   it("names an operation without a name from the path of its file", async () => {
-    const hello = defineOperation({ description: "Say hello.", input: v.strictObject({}), kind: "read", run: () => "hello" })
+    const hello = defineOperation({ description: "Say hello.", input: v.strictObject({}), kind: "read", mcp: { catalog: true }, run: () => "hello" })
     installConsoleOperations([{ operations: hello, path: "fixture/hello", plugin: "app" }])
     expect(consoleOperationRegistry().get("fixture.hello")).toMatchObject({ section: "fixture" })
     await expect(operationRpcResponseResult(await call("fixture.hello"))).resolves.toEqual({ ok: true, value: "hello" })
@@ -105,17 +112,18 @@ describe("operations that run app code", () => {
       description: "Keep the event.",
       input: v.strictObject({}),
       kind: "read",
+      mcp: { catalog: true },
       name: "fixture.event",
-      run: (_input, { event }) => {
-        seen = event
+      run: (_input, { app }) => {
+        seen = app.event
         return null
       },
       section: "fixture",
     })
     installConsoleSections("/work/app", ["fixture"])
     installConsoleOperations([{ operations: [probe], plugin: "fixture-plugin" }])
-    const response = await consoleRpcHandler.fetch(new Request("http://vitehub.local/_vitehub/rpc", {
-      body: operationRpcBody("fixture.event", {}),
+    const response = await consoleRpcHandler.fetch(new Request("http://vitehub.local/_vitehub/rpc/fixture.event", {
+      body: JSON.stringify({}),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1", cookie: "sid=ada" },
       method: "POST",
     }))
@@ -172,15 +180,15 @@ describe("operations that run app code", () => {
 describe("contributed operations over the Console RPC", () => {
   it("enforces deployed confirmation and keeps CLI behavior through the signed Console forwarder", async () => {
     let dryRun = true
-    const run = vi.fn((input: { dryRun: boolean }, context: Parameters<typeof greet.run>[1]) => ({
-      dryRun: input.dryRun, surface: context.surface, user: context.user?.id,
+    const run = vi.fn((input: { dryRun: boolean }, { app, caller }: Parameters<typeof greet.run>[1]) => ({
+      caller, dryRun: input.dryRun, user: app.user?.id,
     }))
     const operation = defineOperation({
       description: "Normalize a fixture.", input: v.object({ dryRun: v.optional(v.boolean(), () => dryRun) }),
-      kind: "destructive", name: "fixture.normalized", readOnlyWhen: input => input.dryRun, run, section: "fixture",
+      kind: "destructive", mcp: { catalog: true }, name: "fixture.normalized", readOnlyWhen: input => input.dryRun, report: () => "Normalized the fixture.", run, section: "fixture",
     })
     installConsoleOperations([{ operations: [operation] }])
-    expect(await parseOperationInput(operation, {})).toEqual({ dryRun: true })
+    expect(await operation.input["~standard"].validate({})).toMatchObject({ value: { dryRun: true } })
     dryRun = false
     const signer = await signedConsoleAccess()
     const authorize = vi.fn(() => true)
@@ -191,16 +199,16 @@ describe("contributed operations over the Console RPC", () => {
         authorization: "Bearer login-key", confirmed, env: {}, url: "http://localhost:3001/p/app",
         fetch: async (input, init) => {
           const request = new Request(input, init)
-          return forwardProjectRequest(request, { caller: consoleForwardCaller(request, caller, "app"), key: signer.key, url: "http://vitehub.local" }, "/_vitehub/rpc", async (url, upstreamInit) => {
+          return forwardProjectRequest(request, { caller: consoleForwardCaller(request, caller, "app"), key: signer.key, url: "http://vitehub.local" }, `/_vitehub/rpc/${operation.name}`, async (url, upstreamInit) => {
             const upstream = new Request(url, upstreamInit)
             expect(upstream.headers.has("authorization")).toBe(false)
             return handleConsoleRpcRequest(upstream, { remoteAddress: "127.0.0.1" })
           })
         },
       }, operation.name, {})
-      await expect(proxy(false)).resolves.toMatchObject({ ok: false, status: 409, code: "INTERNAL_R0026" })
+      expect(operationResultOf(await proxy(false))).toMatchObject({ ok: false, status: 409, code: "INTERNAL_R0026" })
       expect(run).not.toHaveBeenCalled()
-      await expect(proxy(true)).resolves.toEqual({ ok: true, value: { dryRun: false, surface: "cli", user: "ada" } })
+      expect(operationResultOf(await proxy(true))).toEqual({ ok: true, value: { caller: "http", dryRun: false, user: "ada" } })
       expect(run).toHaveBeenCalledOnce()
       expect(authorize).toHaveBeenLastCalledWith(expect.objectContaining({ via: "console", surface: "cli", user: { id: "ada" }, team: { id: "team", role: "member" } }))
     }
@@ -214,10 +222,10 @@ describe("contributed operations over the Console RPC", () => {
     const run = vi.fn(input => input)
     const operation = defineOperation({
       description: "Normalize a fixture.", input: v.object({ dryRun: v.optional(v.boolean(), () => dryRun) }),
-      kind: "destructive", name: "fixture.normalized", readOnlyWhen: input => input.dryRun, run, section: "fixture",
+      kind: "destructive", mcp: { catalog: true }, name: "fixture.normalized", readOnlyWhen: input => input.dryRun, report: () => "Normalized the fixture.", run, section: "fixture",
     })
     installConsoleOperations([{ operations: [operation] }])
-    expect(await parseOperationInput(operation, {})).toEqual({ dryRun: true })
+    expect(await operation.input["~standard"].validate({})).toMatchObject({ value: { dryRun: true } })
     dryRun = false
     const denied = await call(operation.name, {}, { "x-vitehub-surface": "cli", "x-vitehub-confirmation": "required" })
     await expect(operationRpcResponseResult(denied)).resolves.toMatchObject({ ok: false, status: 409, code: "INTERNAL_R0026", fix: expect.stringContaining("--yes") })
@@ -233,33 +241,34 @@ describe("contributed operations over the Console RPC", () => {
   it("refuses another project's mutation before invoking its handler", async () => {
     const mutate = vi.fn(() => "changed")
     installConsoleProjectRoot("/work/other")
-    installConsoleOperations([{ operations: [defineOperation({ description: "Mutate a fixture.", input: v.strictObject({}), kind: "write", name: "fixture.fail", section: "fixture", run: mutate })] }])
+    installConsoleOperations([{ operations: [defineOperation({ description: "Mutate a fixture.", input: v.strictObject({}), kind: "write", mcp: { catalog: true }, name: "fixture.fail", report: () => "Changed the fixture.", section: "fixture", run: mutate })] }])
     const result = await callOperation({
       url: "http://localhost:5173", env: {}, roots: ["/work/expected"],
       fetch: async (input, init) => handleConsoleRpcRequest(new Request(input, init)),
     }, "fixture.fail", {})
-    expect(result).toMatchObject({ ok: false, code: "INTERNAL_R0025", status: 409 })
+    expect(operationResultOf(result)).toMatchObject({ ok: false, code: "INTERNAL_R0025", status: 409 })
     expect(mutate).not.toHaveBeenCalled()
-    expect(await callOperation({ url: "http://localhost:5173", env: {}, roots: ["/work/other"], fetch: async (input, init) => handleConsoleRpcRequest(new Request(input, init)) }, "fixture.fail", {})).toMatchObject({ ok: true, value: "changed" })
+    expect(await callOperation({ url: "http://localhost:5173", env: {}, roots: ["/work/other"], fetch: async (input, init) => handleConsoleRpcRequest(new Request(input, init)) }, "fixture.fail", {})).toMatchObject({ ok: true, output: "changed" })
     expect(mutate).toHaveBeenCalledOnce()
   })
 
   it("allows agent access through the built-in adapters without accepting forged Console grants", async () => {
     installConsoleAccess({ mode: "open", authorize: ({ user }) => user?.id === "editor" ? { sections: ["agents:read"] } : false })
     const registry = await installViteHubConsoleOperations()
-    const context = { access: { mode: "agent", sections: "all" as const }, surface: "agent" as const, user: { id: "editor" } }
-    expect(await runOperation(registry, "sections.list", {}, context)).toMatchObject({ ok: true, value: { scoped: true } })
-    expect(await runOperation(registry, "invocations.delete", { id: "unreachable" }, context)).toMatchObject({ ok: false, status: 403 })
-    expect(await runOperation(registry, "sections.list", {}, { ...context, user: null })).toMatchObject({ ok: false, status: 403 })
-    expect(await runOperation(registry, "sections.list", {}, { ...context, surface: "console", access: { mode: "open", sections: "all" } })).toMatchObject({ ok: false, status: 403 })
+    const app = { access: { mode: "agent", sections: "all" as const }, user: { id: "editor" } }
+    const run = async (name: string, input: unknown, context: Parameters<OperationRegistry["call"]>[2]) => operationResultOf(await registry.call(name, input, context))
+    expect(await run("sections.list", {}, { app, caller: "agent" })).toMatchObject({ ok: true, value: { scoped: true } })
+    expect(await run("invocations.delete", { id: "unreachable" }, { app, caller: "agent" })).toMatchObject({ ok: false, status: 403 })
+    expect(await run("sections.list", {}, { app: { ...app, user: null }, caller: "agent" })).toMatchObject({ ok: false, status: 403 })
+    expect(await run("sections.list", {}, { app: { ...app, access: { mode: "open", sections: "all" } }, caller: "ui" })).toMatchObject({ ok: false, status: 403 })
   })
 
   it("runs an operation that a plugin contributed", async () => {
     installConsoleOperations([{ operations: [greet, secret], plugin: "fixture-plugin" }])
     const response = await call("fixture.greet", { name: "Ada" })
     expect(response.status).toBe(200)
-    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { greeting: "Hello Ada", surface: "console", user: null } })
-    expect(consoleOperationRegistry().list().map(operation => operation.name)).toContain("fixture.greet")
+    await expect(operationRpcResponseResult(response)).resolves.toEqual({ ok: true, value: { caller: "ui", greeting: "Hello Ada", user: null } })
+    expect(consoleOperationRegistry().operations.map(operation => operation.name)).toContain("fixture.greet")
   })
 
   it("uses generated development identity when runtime NODE_ENV changes", async () => {
@@ -273,7 +282,7 @@ describe("contributed operations over the Console RPC", () => {
   })
 
   it("gives an operation the project root only on a development server", async () => {
-    const root = defineOperation({ description: "Read the project root.", input: v.object({}), kind: "read", name: "fixture.root", section: false, user: false, run: (_input, context) => ({ projectRoot: context.projectRoot ?? null }) })
+    const root = defineOperation({ description: "Read the project root.", input: v.object({}), kind: "read", mcp: { catalog: true }, name: "fixture.root", section: false, user: false, run: (_input, { app }) => ({ projectRoot: app.projectRoot ?? null }) })
     installConsoleOperations([{ operations: [root] }])
     installConsoleDevelopment("/work/app", true)
     await expect(operationRpcResponseResult(await call("fixture.root", {}, {}, "http://localhost:5173/_vitehub/rpc"))).resolves.toEqual({ ok: true, value: { projectRoot: "/work/app" } })
@@ -281,17 +290,17 @@ describe("contributed operations over the Console RPC", () => {
     await expect(operationRpcResponseResult(await call("fixture.root"))).resolves.toEqual({ ok: true, value: { projectRoot: null } })
   })
 
-  it("tells an operation that the CLI made the call", async () => {
+  it("runs a CLI call over HTTP as the http caller", async () => {
     installConsoleOperations([{ operations: [greet], plugin: "fixture-plugin" }])
     const response = await call("fixture.greet", { name: "Ada" }, { "x-vitehub-surface": "cli" })
-    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ ok: true, value: { surface: "cli" } })
+    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ ok: true, value: { caller: "http" } })
   })
 
   it("checks the input against the schema and names the fields", async () => {
     installConsoleOperations([{ operations: [greet], plugin: "fixture-plugin" }])
     const response = await call("fixture.greet", { name: 1, extra: true })
     expect(response.status).toBe(400)
-    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "INTERNAL_R0022", message: expect.stringContaining("Invalid input for fixture.greet"), ok: false, status: 400 })
+    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "WHOCALLS_INVALID_INPUT", message: expect.stringContaining("fixture.greet rejected its input"), ok: false, status: 400 })
   })
 
   it("denies the operation without access to its section", async () => {
@@ -304,30 +313,30 @@ describe("contributed operations over the Console RPC", () => {
     expect((await call("fixture.greet", { name: "Ada" })).status).toBe(200)
   })
 
-  it("reports the code, message, fix, and details of a failure", async () => {
+  it("reports the code, message, and fix of a failure", async () => {
     installConsoleOperations([{ operations: [secret], plugin: "fixture-plugin" }])
     const response = await call("fixture.fail")
     expect(response.status).toBe(409)
-    await expect(operationRpcResponseResult(response)).resolves.toEqual({ code: "FIXTURE_R0001", details: { id: 7 }, fix: "Create one first.", message: "Nothing to do.", ok: false, status: 409 })
+    await expect(operationRpcResponseResult(response)).resolves.toEqual({ code: "FIXTURE_R0001", fix: "Create one first.", message: "Nothing to do.", ok: false, status: 409 })
   })
 
   it("answers 404 for an operation that no plugin contributed", async () => {
     const response = await call("fixture.missing")
     expect(response.status).toBe(404)
-    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "CONSOLE_NOT_FOUND", fix: "Use a Console or `vitehub` CLI of the same ViteHub version as the app." })
+    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "WHOCALLS_UNKNOWN_OPERATION", fix: "Use a Console or `vitehub` CLI of the same ViteHub version as the app." })
   })
 
   it("reports an unknown operation in an enabled feature", async () => {
     installConsoleOperations([{ operations: [defineOperation({ ...greet, name: "agents.list" })], plugin: "fixture-plugin" }])
     const response = await call("agents.missing")
     expect(response.status).toBe(404)
-    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "CONSOLE_NOT_FOUND" })
+    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "WHOCALLS_UNKNOWN_OPERATION", message: "This app has no operation named `agents.missing`." })
   })
 
   it.each([["kv", "`kv`"], ["blob", "`blob`"], ["content", "`server/content.ts`"]])("reports a disabled %s plugin operation", async (feature, fix) => {
     const response = await call(`${feature}.list`)
     expect(response.status).toBe(404)
-    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "CONSOLE_FEATURE_DISABLED", fix: expect.stringContaining(fix) })
+    await expect(operationRpcResponseResult(response)).resolves.toMatchObject({ code: "WHOCALLS_UNKNOWN_OPERATION", fix: expect.stringContaining(fix) })
   })
 
   it("names the feature to turn on for an operation of a feature that the app does not have", async () => {
@@ -335,14 +344,14 @@ describe("contributed operations over the Console RPC", () => {
     const response = await call("agents.list")
     expect(response.status).toBe(404)
     await expect(operationRpcResponseResult(response)).resolves.toMatchObject({
-      code: "CONSOLE_FEATURE_DISABLED",
+      code: "WHOCALLS_UNKNOWN_OPERATION",
       fix: "Add an Agent Definition, such as `server/agents/support.ts`, and set `agent` in `vitehub()`, or in the `vitehub` key of `nuxt.config.ts`. Then restart the dev server, or build and deploy the app again.",
       message: "This app does not serve `agents.list`, because its feature is off.",
     })
   })
 
   it("fails the build when a plugin reuses the name of another operation", async () => {
-    const same = defineOperation({ ...greet, run: ({ name }) => ({ greeting: name, surface: "console" as const, user: null }) })
+    const same = defineOperation({ ...greet, run: ({ name }) => ({ caller: "ui" as const, greeting: name, user: null }) })
     const contribution = (plugin: string, operation: unknown) => ({ export: "ops", load: async () => operation, module: "fixture", plugin })
     await expect(assertUniqueOperationNames([contribution("first", greet), contribution("second", same)]))
       .rejects.toMatchObject({ code: "INTERNAL_B0048", message: expect.stringContaining("first and second") })
@@ -428,8 +437,8 @@ describe("contributed operations over the Console RPC", () => {
 
   it("checks the peer address when the host exposes it, and leaves production alone", async () => {
     installConsoleOperations([{ operations: [greet], plugin: "fixture-plugin" }])
-    const handle = (remoteAddress: string) => handleConsoleRpcRequest(new Request("http://localhost:5173/_vitehub/rpc", {
-      body: operationRpcBody("fixture.greet", { name: "Ada" }),
+    const handle = (remoteAddress: string) => handleConsoleRpcRequest(new Request("http://localhost:5173/_vitehub/rpc/fixture.greet", {
+      body: JSON.stringify({ name: "Ada" }),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
       method: "POST",
     }), { remoteAddress })

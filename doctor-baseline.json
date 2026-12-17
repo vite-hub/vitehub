@@ -4206,12 +4206,12 @@
     {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
       "file": "packages/vite-hub/src/console/runtime/client/problem.ts",
-      "fingerprint": "1fb81d3e35c774bae3c9d3c40345f1434eb26522c3b71c0a4c63f288483f458a"
+      "fingerprint": "05d0a7443b969747528aef38da08ab8c0d2b30ae5e886a53be2c584cbe7bf160"
     },
     {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",
       "file": "packages/vite-hub/src/console/runtime/client/problem.ts",
-      "fingerprint": "d176d7ad209f05441ce89eb62659002efaa2196d832b1a9a5e4e19e1da7526e8"
+      "fingerprint": "dbe95c6833bcc3bbd63808c9eb8862c7137ae6c6ef5ffab2ed63a3126a1856ee"
     },
     {
       "ruleId": "typescript/boundaries/no-cross-realm-builtin-instanceof",

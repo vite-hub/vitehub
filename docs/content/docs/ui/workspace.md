@@ -52,7 +52,7 @@ A WebContainer needs a cross-origin isolated page. A browser that cannot run it 
 
 ### Render the files in the page
 
-`render(fn)` runs your function 200 ms after the last edit, as `fn(files, { example })`. It returns `{ html, issues? }`, where an issue is `{ message, file?, line? }`. An issue with a `file` shows `file:line`, and a click on it opens that file. The output has an Output tab with the HTML in a sandboxed frame, and an Issues tab. A thrown error shows as an issue, and a result for older files never replaces a newer one. Every device can run it.
+`render(fn)` runs your function 200 ms after the last edit, as `fn(files, { example })`. It returns `{ html, issues? }`, where an issue is `{ message, file?, line? }`. An issue with a `file` shows `file:line`, and a click on it opens that file. The output has an Output tab with the HTML in a sandboxed frame, and an Issues tab. A thrown error shows as an issue, and a result for older files never replaces a newer one. Every device can run it. Where the workspace is narrower than 640px, such as on a phone, it shows one pane at a time, with a tab for the files, the code, and each tab of the output.
 
 ```vue
 <script setup lang="ts">

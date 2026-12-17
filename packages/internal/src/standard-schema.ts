@@ -70,6 +70,12 @@ export function standardIssuePath(issue: StandardSchemaV1.Issue): Array<string |
   })
 }
 
+/** One line for a Standard Schema issue, such as `author.name: Required`. */
+export function standardIssueText(issue: StandardSchemaV1.Issue): string {
+  const path = standardIssuePath(issue).join(".")
+  return path ? `${path}: ${issue.message}` : issue.message
+}
+
 /**
  * Library options that project dates as ISO strings instead of failing. Zod 4 reads them: a `Date` field, such as
  * `z.coerce.date()`, becomes `{ type: "string", format: "date-time" }`, and other types that JSON Schema cannot

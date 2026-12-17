@@ -24,7 +24,7 @@ import type { BlobStorage } from "@vite-hub/blob"
 import type { ConsoleDocumentActions, ConsoleMediaAccess } from "../src/console/runtime/server/documents.ts"
 import { installViteHubConsoleOperations } from "./support/console-operations.ts"
 import { requestEvent } from "./console-event.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const policyKey = Symbol.for("vitehub.console.access")
 const keys = [consoleStateKey, policyKey]
@@ -81,16 +81,16 @@ async function respond(request: Request): Promise<{ body: Record<string, unknown
 }
 
 function media(action: string, body: Record<string, unknown> = {}, section = "content") {
-  return respond(new Request("http://localhost/_vitehub/rpc", {
-    body: operationRpcBody("media.action", { action, body, section }),
+  return respond(new Request("http://localhost/_vitehub/rpc/media.action", {
+    body: JSON.stringify({ action, body, section }),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
     method: "POST",
   }))
 }
 
 async function call(operation: string, input: Record<string, unknown>, headers: Record<string, string> = {}) {
-  return respond(new Request("http://localhost/_vitehub/rpc", {
-    body: operationRpcBody(operation, input),
+  return respond(new Request(`http://localhost/_vitehub/rpc/${operation}`, {
+    body: JSON.stringify(input),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1", ...headers },
     method: "POST",
   }))
@@ -139,8 +139,8 @@ beforeEach(async () => {
 describe("Console media library", () => {
   it("serves Content media operations while navigation shows only Setup", async () => {
     installConsoleSections("/app", ["setup", "content", "blob"], ["setup"])
-    const navigation = await respond(new Request("http://localhost/_vitehub/rpc", {
-      body: operationRpcBody("sections.list", {}),
+    const navigation = await respond(new Request("http://localhost/_vitehub/rpc/sections.list", {
+      body: JSON.stringify({}),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
       method: "POST",
     }))
@@ -202,10 +202,10 @@ describe("Console media library", () => {
 
   it("keeps media.upload open to MCP, and media.crop and media.action closed", () => {
     const byName = new Map(mediaConsoleOperations.map(operation => [operation.name, operation]))
-    expect(byName.get("media.upload")?.mcp).not.toBe(false)
+    expect(byName.get("media.upload")?.exclude?.mcp).toBeUndefined()
     expect(byName.get("media.upload")?.kind).toBe("write")
-    expect(byName.get("media.crop")?.mcp).toBe(false)
-    expect(byName.get("media.action")?.mcp).toBe(false)
+    expect(byName.get("media.crop")?.exclude?.mcp).toEqual(expect.any(String))
+    expect(byName.get("media.action")?.exclude?.mcp).toEqual(expect.any(String))
   })
 
   it("stores a 32 MiB upload with a 256 MiB heap", async () => {
@@ -234,7 +234,7 @@ describe("Console media library", () => {
       installConsoleBlob(base, storage)
       installConsoleDocuments(base, { content: { load: async () => ({}), actions: () => ({ mediaAccess: () => ({ manage: true, read: true, write: true }) }) } })
       installConsoleAccess({ mode: "open" })
-      const access = await consoleOperationAccess({ access: { mode: "agent", sections: "all" }, surface: "agent" })
+      const access = await consoleOperationAccess({ app: { access: { mode: "agent", sections: "all" }, user: null }, caller: "agent" })
       const data = Buffer.alloc(maximumConsoleMediaUploadBytes, 120).toString("base64")
       const { uploads: [result] } = await uploadConsoleMedia({ files: [{ data, filename: "valid.bin", contentType: "application/octet-stream" }], section: "content" }, access)
       assert.equal(result.duplicate, false)
@@ -355,10 +355,10 @@ describe("Console media library", () => {
 
   it("rejects cross-site and oversized uploads, and unknown actions", async () => {
     await expect(upload({ file: file("a.txt", "a") }, { origin: "https://evil.example" })).resolves.toMatchObject({ status: 403 })
-    const huge = new Request("http://localhost/_vitehub/rpc", { body: operationRpcBody("media.upload", { files: [{ data: "A".repeat(45 * 1024 * 1024) }] }), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
-    await expect(respond(huge)).resolves.toMatchObject({ body: { code: "CONSOLE_REQUEST_INVALID" }, status: 413 })
-    const malformed = new Request("http://localhost/_vitehub/rpc", {
-      body: operationRpcBody("media.upload", { files: [{ data: "not base64", filename: "a.txt" }], section: "content" }),
+    const huge = new Request("http://localhost/_vitehub/rpc/media.upload", { body: JSON.stringify({ files: [{ data: "A".repeat(45 * 1024 * 1024) }] }), headers: { "content-type": "application/json", [consoleRpcHeader]: "1" }, method: "POST" })
+    await expect(respond(huge)).resolves.toMatchObject({ body: { code: "WHOCALLS_BODY_TOO_LARGE" }, status: 413 })
+    const malformed = new Request("http://localhost/_vitehub/rpc/media.upload", {
+      body: JSON.stringify({ files: [{ data: "not base64", filename: "a.txt" }], section: "content" }),
       headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
       method: "POST",
     })

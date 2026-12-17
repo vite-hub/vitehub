@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { kv } from "@vite-hub/kv"
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { github } from "@vite-hub/source"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -303,10 +303,10 @@ describe("content.sources.advance() with the check", { timeout: 30_000 }, () => 
     const registry = createOperationRegistry([{ operations: contentOperations }])
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    const app = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-      const { input, operation } = operationRpcRequest(init?.body)
-      const result = await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, development: true, surface: "cli", user: null })
-      return operationRpcResponse(init?.body, result)
+    const app = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const { input, operation } = operationRpcRequest(url, init?.body)
+      const result = await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" })
+      return operationRpcResponse(url, result)
     })
 
     const shown = await cli("/app", ["--sha", sha], app)
@@ -318,7 +318,7 @@ describe("content.sources.advance() with the check", { timeout: 30_000 }, () => 
   it("prints Source diagnostics from an older app", async () => {
     fake.commit("main", { "guide/index.md": page("Getting started", "Read [the setup](/guide/setup).\n") })
     const { collections: _collections, ...value } = await server().check()
-    const app: typeof fetch = async (_input, init) => operationRpcResponse(init?.body, { ok: true, value })
+    const app: typeof fetch = async url => operationRpcResponse(url, { ok: true, output: value })
 
     const shown = await cli("/app", ["--url", "http://localhost:5173"], app)
     expect(shown.code).toBe(1)
@@ -403,10 +403,10 @@ describe("content check on collections", { timeout: 30_000 }, () => {
     const registry = createOperationRegistry([{ operations: contentOperations }])
     Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
     cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-    return vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-      const { input, operation } = operationRpcRequest(init?.body)
+    return vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const { input, operation } = operationRpcRequest(url, init?.body)
       const access = { mode: deployed ? "user" : "local", sections: "all" } as const
-      return operationRpcResponse(init?.body, await runOperation(registry, operation, input, { access, development: !deployed, surface: "cli", user: null }))
+      return operationRpcResponse(url, await registry.call(operation, input, { app: { access, development: !deployed, user: null, surface: "cli" }, caller: "http" }))
     })
   }
 

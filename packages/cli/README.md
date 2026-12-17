@@ -45,7 +45,7 @@ The CLI can reuse root and namespace help in Vite projects after successful disc
 When the config throws, `vitehub --help` and `vitehub env --help` print the error, show reduced help, and exit with code 1. Of the listed commands, only `deploy`, `provision run`, and `provision status` load the config.
 When the CLI loads the project, it resolves each active plugin's CLI contributor once. Commands and Provision Steps use that contribution for the invocation.
 
-The CLI owns the `inspect` namespace. Plugin command contributions with that name are ignored. Generated operations cannot use the built-in `inspect` or `provision` namespaces: registry creation rejects them. Set the operation's `cli.namespace` to another name.
+The CLI owns the `inspect` namespace. Plugin command contributions with that name are ignored. Generated operations cannot use the built-in `inspect` or `provision` namespaces: registry creation rejects them. Set the operation's `cli.command` to other words.
 
 ```txt
 Usage: vitehub <namespace> <feature> [args...]

@@ -11,10 +11,10 @@ const seen: unknown[] = []
 const whoami = defineOperation({
   description: "Say who is calling.",
   input: v.strictObject({ greeting: v.optional(v.string()) }),
-  kind: "read",
+  kind: "read", mcp: { catalog: true },
   name: "demo.whoami",
-  run: ({ greeting }, { actor, surface, user }) => {
-    seen.push({ actor: actor?.id, surface, user: user?.id })
+  run: ({ greeting }, { app: { actor, user }, caller }) => {
+    seen.push({ actor: actor?.id, caller, user: user?.id })
     return { greeting: greeting ?? "hi", user: user?.id ?? null }
   },
   section: "demo",
@@ -22,7 +22,7 @@ const whoami = defineOperation({
 const rename = defineOperation({
   description: "Rename a thing.",
   input: v.strictObject({ name: v.string() }),
-  kind: "write",
+  kind: "write", mcp: { catalog: true }, report: () => "The demo operation finished.",
   name: "demo.rename",
   run: ({ name }) => ({ name }),
   section: "demo",
@@ -30,7 +30,7 @@ const rename = defineOperation({
 const remove = defineOperation({
   description: "Remove a thing.",
   input: v.strictObject({ dryRun: v.optional(v.boolean()), id: v.string() }),
-  kind: "destructive",
+  kind: "destructive", mcp: { catalog: true }, report: () => "The demo operation finished.",
   name: "demo.remove",
   readOnlyWhen: input => input.dryRun === true,
   run: ({ id }) => {
@@ -44,17 +44,17 @@ const other = defineOperation({ ...whoami, name: "other.whoami", section: "other
 const lease = defineOperation({
   description: "Report the lease setting.",
   input: v.strictObject({}),
-  kind: "write",
+  kind: "write", mcp: { catalog: true }, report: () => "The demo operation finished.",
   name: "demo.lease",
-  run: (_input, context) => ({ overrideLeases: context.overrideLeases ?? false, sections: context.access.sections, surface: context.surface }),
+  run: (_input, ctx) => ({ caller: ctx.caller, overrideLeases: ctx.app.overrideLeases ?? false, sections: ctx.app.access.sections }),
   section: "demo",
 })
 const exportOperation = defineOperation({
   description: "Export a conversation.",
   input: v.strictObject({}),
-  kind: "read",
+  kind: "read", mcp: { catalog: true },
   name: "conversations.export",
-  run: (_input, context) => ({ conversations: context.conversations ?? null }),
+  run: (_input, context) => ({ conversations: context.app.conversations ?? null }),
   section: "conv",
 })
 const registry = createOperationRegistry([{ operations: [whoami, rename, remove, other, lease, exportOperation] }])
@@ -80,7 +80,7 @@ describe("operations capability", () => {
     const resolved = await tools(operations({ include: ["demo.whoami"], registry }))
     const result = await resolved.demo_whoami!.execute!({ greeting: "hello" } as never, {})
     expect(result).toEqual({ greeting: "hello", user: "user_1" })
-    expect(seen.at(-1)).toEqual({ actor: "user_1", surface: "agent", user: "user_1" })
+    expect(seen.at(-1)).toEqual({ actor: "user_1", caller: "agent", user: "user_1" })
   })
 
   it("asks for approval of write and destructive operations by default, and as approve says", async () => {
@@ -124,30 +124,42 @@ describe("operations capability", () => {
     expect(await policy({ input: { id: "a" }, name: "demo_remove" })).toBe("require-approval")
   })
 
-  it("uses schema defaults and transforms once for approval and execution", async () => {
+  it("runs a call that skipped approval as read-only, so a second parse cannot make it a write", async () => {
     let parses = 0
     const normalized = defineOperation({
       description: "Normalize a dry run.", input: v.object({ options: v.optional(v.object({ dryRun: v.pipe(v.boolean(), v.transform(() => ++parses === 1)) }), { dryRun: false }) }),
-      kind: "destructive", name: "demo.normalized", readOnlyWhen: input => input.options.dryRun, run: input => input, section: "demo",
+      kind: "destructive", mcp: { catalog: true }, report: () => "The demo operation finished.", name: "demo.normalized", readOnlyWhen: input => input.options.dryRun, run: input => input, section: "demo",
     })
     const resolved = applyAgentToolPolicies(await tools(operations({ include: ["demo.normalized"], registry: createOperationRegistry([{ operations: [normalized] }]) })))!
-    await expect(resolved.demo_normalized!.execute!({}, {})).resolves.toEqual({ options: { dryRun: true } })
-    expect(parses).toBe(1)
+    await expect(resolved.demo_normalized!.execute!({ options: { dryRun: true } }, {})).resolves.toMatchObject({ error: { code: "WHOCALLS_READ_ONLY" }, ok: false })
+    expect(parses).toBe(2)
+  })
+
+  it("keeps two calls that share one input object read-only", async () => {
+    let parses = 0
+    const normalized = defineOperation({
+      description: "Normalize a dry run.", input: v.object({ dryRun: v.pipe(v.boolean(), v.transform(() => ++parses <= 2)) }),
+      kind: "destructive", mcp: { catalog: true }, report: () => "The demo operation finished.", name: "demo.normalized", readOnlyWhen: input => input.dryRun, run: input => input, section: "demo",
+    })
+    const resolved = applyAgentToolPolicies(await tools(operations({ include: ["demo.normalized"], registry: createOperationRegistry([{ operations: [normalized] }]) })))!
+    const input = { dryRun: true }
+    const results = await Promise.all([resolved.demo_normalized!.execute!(input, {}), resolved.demo_normalized!.execute!(input, {})])
+    expect(results).toMatchObject([{ error: { code: "WHOCALLS_READ_ONLY" }, ok: false }, { error: { code: "WHOCALLS_READ_ONLY" }, ok: false }])
   })
 
   it("returns invalid nested input as a coded result before evaluating readOnlyWhen", async () => {
     const nested = defineOperation({
       description: "Validate a dry run.", input: v.object({ options: v.object({ dryRun: v.boolean() }) }),
-      kind: "destructive", name: "demo.nested", readOnlyWhen: input => input.options.dryRun, run: input => input, section: "demo",
+      kind: "destructive", mcp: { catalog: true }, report: () => "The demo operation finished.", name: "demo.nested", readOnlyWhen: input => input.options.dryRun, run: input => input, section: "demo",
     })
     const resolved = applyAgentToolPolicies(await tools(operations({ include: ["demo.nested"], registry: createOperationRegistry([{ operations: [nested] }]) })))!
-    await expect(resolved.demo_nested!.execute!({}, {})).resolves.toMatchObject({ ok: false, error: { code: "INTERNAL_R0022" } })
+    await expect(resolved.demo_nested!.execute!({}, {})).resolves.toMatchObject({ ok: false, error: { code: "WHOCALLS_INVALID_INPUT" } })
   })
 
   it("requires approval when a transform turns a raw dry run into a write", async () => {
     const normalized = defineOperation({
       description: "Normalize a write.", input: v.object({ dryRun: v.pipe(v.boolean(), v.transform(value => !value)) }),
-      kind: "destructive", name: "demo.normalized", readOnlyWhen: input => input.dryRun, run: input => input, section: "demo",
+      kind: "destructive", mcp: { catalog: true }, report: () => "The demo operation finished.", name: "demo.normalized", readOnlyWhen: input => input.dryRun, run: input => input, section: "demo",
     })
     const resolved = applyAgentToolPolicies(await tools(operations({ include: ["demo.normalized"], registry: createOperationRegistry([{ operations: [normalized] }]) })))!
     await expect(resolved.demo_normalized!.execute!({ dryRun: true }, {})).rejects.toMatchObject({ code: "APPROVAL_REQUIRED" })
@@ -162,7 +174,7 @@ describe("operations capability", () => {
     const resolved = await tools(operations({ include: ["*"], registry }))
     expect(Object.keys(resolved)).toEqual(["demo_lease", "demo_remove", "demo_rename", "demo_whoami"])
     expect(calls).toEqual([{ actor, user: { id: "user_1", name: "Ada" } }])
-    expect(await resolved.demo_lease!.execute!({} as never, {})).toMatchObject({ sections: ["demo"], surface: "agent" })
+    expect(await resolved.demo_lease!.execute!({} as never, {})).toMatchObject({ caller: "agent", sections: ["demo"] })
     expect(await resolved.demo_whoami!.execute!({} as never, {})).toMatchObject({ user: "user_1" })
   })
 
@@ -172,14 +184,14 @@ describe("operations capability", () => {
     expect(Object.keys(resolved)).toEqual(["demo_remove", "demo_whoami"])
     expect(await resolved.demo_whoami!.execute!({} as never, {})).toMatchObject({ user: "user_1" })
     expect(await resolved.demo_remove!.execute!({ dryRun: true, id: "a" } as never, {})).toEqual({ id: "a" })
-    expect(await resolved.demo_remove!.execute!({ id: "a" } as never, {})).toMatchObject({ error: { code: "INTERNAL_R0023" }, ok: false })
+    expect(await resolved.demo_remove!.execute!({ id: "a" } as never, {})).toMatchObject({ error: { code: "WHOCALLS_NOT_ALLOWED" }, ok: false })
   })
 
   it("offers a scoped operation for a scope grant, and runs it only on that scope", async () => {
     const put = defineOperation({
       description: "Store a file.",
       input: v.strictObject({ store: v.optional(v.string()) }),
-      kind: "write",
+      kind: "write", mcp: { catalog: true }, report: () => "The demo operation finished.",
       name: "files.put",
       run: ({ store }) => ({ store: store ?? "default" }),
       scope: ({ store }) => store ?? "default",
@@ -189,7 +201,7 @@ describe("operations capability", () => {
     const resolved = await tools(operations({ include: ["files.*"], registry: createOperationRegistry([{ operations: [put] }]) }))
     expect(Object.keys(resolved)).toEqual(["files_put"])
     expect(await resolved.files_put!.execute!({ store: "media" } as never, {})).toEqual({ store: "media" })
-    expect(await resolved.files_put!.execute!({} as never, {})).toMatchObject({ error: { code: "INTERNAL_R0023", message: expect.stringContaining('"files:default"') }, ok: false })
+    expect(await resolved.files_put!.execute!({} as never, {})).toMatchObject({ error: { code: "WHOCALLS_NOT_ALLOWED", fix: expect.stringContaining('"files:default"') }, ok: false })
   })
 
   it("offers nothing when the user may use no section, and everything without console.authorize", async () => {
@@ -221,7 +233,7 @@ describe("operations capability", () => {
   it("returns input and conflict failures to the model and throws server failures", async () => {
     const resolved = await tools(operations({ include: ["demo.remove"], registry }))
     expect(await resolved.demo_remove!.execute!({ id: "locked" } as never, {})).toEqual({ error: { code: "DEMO_R0001", fix: "Unlock it first.", message: "The thing is locked." }, ok: false })
-    expect(await resolved.demo_remove!.execute!({ id: 1 } as never, {})).toMatchObject({ error: { code: "INTERNAL_R0022" }, ok: false })
+    expect(await resolved.demo_remove!.execute!({ id: 1 } as never, {})).toMatchObject({ error: { code: "WHOCALLS_INVALID_INPUT" }, ok: false })
     await expect(resolved.demo_remove!.execute!({ id: "boom" } as never, {})).rejects.toMatchObject({ code: "DEMO_R0002" })
   })
 

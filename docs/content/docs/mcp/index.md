@@ -37,9 +37,9 @@ Runs in generated Nitro output on every host. [Configure MCP auth](/docs/mcp/con
 
 ## Limits
 
-- Speaks Streamable HTTP (`2025-11-25` and `2025-06-18`) over `POST` only. After auth checks, other methods return `405`.
+- Speaks Streamable HTTP (`2026-07-28`, `2025-11-25`, `2025-06-18`, and `2025-03-26`) over `POST` only. After auth checks, other methods return `405`.
 - Stateless with no MCP SDK, resource subscriptions, list notifications, or pagination; unsupported methods return JSON-RPC `-32601`.
-- `elicit()` waits in one server process and does not work on Cloudflare Workers, Vercel, Netlify, or Deno Deploy.
+- On Cloudflare Workers, Vercel, Netlify, and Deno Deploy, `elicit()` needs `VITEHUB_SECRET` and a client with MCP `2026-07-28`.
 
 See [Limits and errors](/docs/mcp/limits-and-errors).
 
@@ -53,7 +53,7 @@ Use the MCP server when the app must give its own tools to Agents. Install with 
 
 `mcp: true` without `auth` fails the build with `VITE_HUB_MCP_AUTH_MISSING`. Set `mcp: { auth: false }` only when anyone may call every tool. Use `defineMcpHooks()` in `server/mcp.ts` to map the caller to the app's own user and to log tool calls.
 
-To ask the person for values during a tool call, call `elicit(form, { message })` from the second argument of the handler and read `[error, answer]`. It works on the dev server and on one-process Node, Bun, or Deno builds, not on Cloudflare Workers or Vercel.
+To ask the person for values during a tool call, call `elicit(form, { message })` from the second argument of the handler and read `[error, answer]`. With MCP `2026-07-28` clients, the handler runs again from the start after each answer, so call `elicit()` before side effects. On Cloudflare Workers or Vercel, set `VITEHUB_SECRET`; older clients work only on the dev server and on one-process Node, Bun, or Deno builds.
 
 This is not the ViteHub MCP of the Console at `https://console.vitehub.dev/mcp`. Do not add an MCP SDK. Throw an error with a 4xx `status` to tell the Agent what to fix. Prove it with `vitehub inspect definitions --kind mcp-tool`, then with a real `tools/list` and `tools/call` request to `/mcp`.
 ::
