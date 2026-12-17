@@ -1088,7 +1088,7 @@ async function runAgentAsWorkflow<
       return false
     }
   }
-  const turnStore = !exclusive && workflowConfig && workflowConfig.driver === "vercel" && hasAgentDefinition(agent) && agentTurnQueueSend() ? agent.invocations : undefined
+  const turnStore = workflowConfig && workflowConfig.driver === "vercel" && hasAgentDefinition(agent) && agentTurnQueueSend() ? agent.invocations : undefined
   const sendTurn = turnStore && !agentInvocationsAreInstanceLocal(turnStore) ? agentTurnQueueSend() : undefined
   const queuedAgentName = turnStore ? readDiscoveredAgentName(agent) : undefined
   if (queuedAgentName && !sendTurn) warnAgentTurnOfOneInstanceStore(queuedAgentName)

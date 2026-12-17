@@ -13,9 +13,10 @@ import type { AgentTurnQueueMessage } from "../internal/turn-queue.ts"
 /**
  * Runs one delivery of the Agent turn queue. The queue can deliver a message more than once, and the Invocation journal
  * holds the result of the turn. A delivery of a turn that already ended does nothing. A delivery of a turn that another
- * delivery still runs does not call the model: it throws at once an error that the queue retries. A delivery is
- * acknowledged when the turn ended, also when it failed. A delivery that could not record an end throws an error that
- * the queue retries.
+ * delivery still runs does not call the model: it throws at once an error that the queue retries. The turn of a Channel
+ * replay carries the claim token of its sender, and the turn takes the claim with that token before it calls the model.
+ * A delivery is acknowledged when the turn ended, also when it failed. A delivery that could not record an end throws
+ * an error that the queue retries.
  */
 export async function runQueuedAgentTurn(job: { attempts: number, payload: AgentTurnQueueMessage }): Promise<void> {
   const { agent: agentName, id, name, payload } = job.payload
@@ -29,11 +30,13 @@ export async function runQueuedAgentTurn(job: { attempts: number, payload: Agent
     return record !== undefined && terminalStatus(record.status)
   }
   if (await ended()) return
-  if (invocations && await agentInvocationClaimState(invocations, await agentInvocationId(runId, journalAgentName)) === "held") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
+  if (invocations && !payload.invocationClaimToken && await agentInvocationClaimState(invocations, await agentInvocationId(runId, journalAgentName)) === "held") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
   try {
     await runAgentWorkflowDefinition(agent, { driver: "vercel", id, lastAttempt: job.attempts > agentTurnQueueRetryLimit, name, payload }, runAgentInline)
   }
   catch (error) {
-    if (!await ended()) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ cause: error, step: "record the end of the queued Workflow turn" })
+    if (await ended()) return
+    if (agentDiagnostics.is(error) && error.code === "AGENT_INVOCATION_CLAIM_CONFLICT") throw error
+    throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ cause: error, step: "record the end of the queued Workflow turn" })
   }
 }
