@@ -225,7 +225,8 @@ export function createWebContainerGateway(options: WebContainerGatewayOptions): 
       if (dropped || own.has(dashed) || listed.has(header) || droppedRequestPrefixes.some(prefix => dashed.startsWith(prefix))) continue
       headers.set(header, value)
     }
-    const left = Math.max(0, grant.expiresAt - Date.now())
+    const left = grant.expiresAt - Date.now()
+    if (left <= 0) return text(401, "The request has no valid grant.", cors)
     const signal = left < maxTimer ? AbortSignal.any([request.signal, AbortSignal.timeout(left)]) : request.signal
     let upstream: Response
     try {

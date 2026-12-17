@@ -300,6 +300,20 @@ describe("HTTP", () => {
     expect(seen).toEqual([])
   })
 
+  it("sends nothing when the grant expires while a header resolves", async () => {
+    const slow = await start({
+      connections: { api: { type: "http", url: upstreamUrl, headers: { "x-slow": () => new Promise(resolve => setTimeout(resolve, 60, "late")) } } },
+      authorize: () => ({ id: "slow", origin, connections: ["api"], expiresAt: Date.now() + 20 }),
+    })
+    try {
+      expect((await fetch(`${slow.url}gw/api/x`, { headers: { origin } })).status).toBe(401)
+      expect(seen).toEqual([])
+    }
+    finally {
+      await slow.close(true)
+    }
+  })
+
   it("does not echo a credential in a response or a log", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
     const closed = createServer()
