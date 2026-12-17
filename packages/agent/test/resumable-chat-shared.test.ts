@@ -195,7 +195,9 @@ describe("shared resumable chat on SQLite", () => {
     }
     const retry = chatRequest("POST")
     const body = await retry.clone().json()
-    const reordered = new Request(retry, { method: "POST", body: JSON.stringify({ messages: body.messages, ...body }) })
+    if (!body || typeof body !== "object" || !("messages" in body)) throw new Error("Missing chat messages")
+    const { messages, ...rest } = body
+    const reordered = new Request(retry, { method: "POST", body: JSON.stringify({ messages, ...rest }) })
     await sharedHandler(current.b, run)(reordered, { agentName: "support" }).catch(() => undefined)
     expect(run).toHaveBeenCalledTimes(1)
   })

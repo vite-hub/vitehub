@@ -1,4 +1,4 @@
-import { canonical } from "./canonical.ts"
+import { canonicalJson } from "./canonical.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { devModelFallbackUrlEnv, emulatorUrlEnv, modelEmulationEnv } from "./agent-emulation.ts"
 import { startAiEmulator } from "./ai-emulator.ts"
@@ -100,7 +100,7 @@ async function sync(logger?: DevModelEmulatorLogger): Promise<string | undefined
 export function acquireDevModelEmulator(owner: object, root: string, emulate: boolean | AgentModelsEmulateSeed | undefined, logger: DevModelEmulatorLogger, fallback = false): Promise<string | undefined> {
   return serialized(async () => {
     const seed = emulate === true ? {} : emulate || undefined
-    const key = seed && JSON.stringify(canonical(seed))
+    const key = seed && canonicalJson(seed)
     for (const [other, app] of apps) {
       if (other !== root && (app.fallback !== fallback || app.key !== key)) throw agentDiagnostics.AGENT_EMULATOR_DEV_APPS_CONFLICT({ root, other })
     }
