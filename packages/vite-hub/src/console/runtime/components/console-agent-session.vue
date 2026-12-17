@@ -153,23 +153,23 @@ const mcpIssues = computed(() => (configuration.value?.capabilities ?? []).flatM
     return [{ name, status, reconnect: kind === "credential" && typeof connectionName === "string" ? consoleConnectionLocation(connectionName) : undefined }];
   });
 }));
-const replayLabels: Record<string, string> = {
-  "agent.replay.resumed": "Resumed after interruption",
-  "agent.replay.model": "Model replies reused",
-  "agent.replay.repair": "Tool repairs reused",
-  "agent.replay.tool": "Tool results reused",
-  "agent.replay.blocked": "Unsafe retries blocked",
-  "agent.replay.retried": "Safe tools retried",
-  "agent.replay.oversized": "Steps over the size limit",
-  "agent.replay.incomplete": "Incomplete step logs",
-  "agent.replay.missing": "Missing or incompatible logs",
-  "agent.replay.ended": "Model loops already finished",
-};
+const replayLabels = new Map([
+  ["agent.replay.resumed", "Resumed after interruption"],
+  ["agent.replay.model", "Model replies reused"],
+  ["agent.replay.repair", "Tool repairs reused"],
+  ["agent.replay.tool", "Tool results reused"],
+  ["agent.replay.blocked", "Unsafe retries blocked"],
+  ["agent.replay.retried", "Safe tools retried"],
+  ["agent.replay.oversized", "Steps over the size limit"],
+  ["agent.replay.incomplete", "Incomplete step logs"],
+  ["agent.replay.missing", "Missing or incompatible logs"],
+  ["agent.replay.ended", "Model loops already finished"],
+]);
 const replay = computed(() => {
   const counts = new Map<string, number>();
   for (const { name } of props.invocation?.observations ?? []) {
-    const label = replayLabels[name];
-    if (name.startsWith("agent.replay.") && label) counts.set(label, (counts.get(label) ?? 0) + 1);
+    const label = replayLabels.get(name);
+    if (label) counts.set(label, (counts.get(label) ?? 0) + 1);
   }
   return [...counts];
 });
@@ -275,7 +275,7 @@ const changedFiles = computed(() => {
         </AgentSessionDetailsRow>
       </AgentSessionDetailsSection>
       <AgentSessionDetailsSection v-if="replay.length" title="Replay">
-        <AgentSessionDetailsRow v-for="[label, count] in replay" :key="label" :label="label" :value="count" />
+        <AgentSessionDetailsRow v-for="[label, count] in replay" :key="label" :label :value="count" />
       </AgentSessionDetailsSection>
       <AgentSessionDetailsSection v-if="model || harness || skills.length || mcpServers.length" title="Agent">
         <AgentSessionDetailsRow v-if="model" :label="invocationModelName(model)" :title="model">
