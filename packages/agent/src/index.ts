@@ -59,7 +59,7 @@ import { agentInspectedInvocationContextKey, agentInvocationCallbackContextValue
 import { agentInvocationCallerAbortSignal, copyAgentInvocationCallerAbortSignal, markAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { bindAgentRunEvents, type AgentRunEventPublisher } from "./run-events.ts"
 import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, resolveAgentInvocationsSetting, resolveFallbackAgentInvocations, type AgentInvocationsSetting } from "./invocations/app.ts"
-import { agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
+import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
 import { type Message } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
@@ -1119,7 +1119,8 @@ async function runAgentAsWorkflow<
   try {
     replayJournal?.abortSignal.throwIfAborted()
     if (sendTurn && queuedTurn) {
-      const error = await sendAgentTurn(sendTurn, queuedTurn)
+      const idempotencyKey = await agentInvocationId(queuedTurn.id, queuedTurn.agent)
+      const error = await sendAgentTurn(sendTurn, queuedTurn, idempotencyKey)
       if (error) throw error
       workflowEvent.onDispatch()
       run = { driver: "vercel", id: queuedTurn.id, metadata: { mode: "queue" }, payload, status: "queued" }
@@ -1139,9 +1140,11 @@ async function runAgentAsWorkflow<
     await activity?.update(status, error)
     const ambiguous = Boolean(replayJournal && (workflowConfig && workflowConfig.driver) === "vercel" && inputHandedOff)
       || isAmbiguousAgentWorkflowStartFailure(error)
-    const failedRunId = !options.fresh && context.run?.runId
-      ? context.run.runId
-      : workflowRunId || queuedTurn?.id || (ambiguous ? undefined : createTraceId())
+    const failedRunId = queuedTurn
+      ? queuedTurn.payload.run?.runId ?? queuedTurn.id
+      : !options.fresh && context.run?.runId
+        ? context.run.runId
+        : workflowRunId || (ambiguous ? undefined : createTraceId())
     if (hasAgentDefinition(agent) && failedRunId) {
       const recoveryAccepted = !ambiguous
         || !(workflowConfig && workflowConfig.driver === "cloudflare" && workflowRunId)

@@ -1,5 +1,6 @@
 import { relative, resolve } from "node:path"
 
+import { hasObjectOption } from "@vite-hub/internal/build/scan-module"
 import { resolveViteHubProjectRoot, VITEHUB_PROJECT_ROOT, VITEHUB_SERVER_DIRS } from "@vite-hub/internal/build/vite"
 import { findDefinitionActivations, hasDefinitionFiles } from "@vite-hub/internal/definition-catalog"
 import { type FeatureConfigKey, featureConfigKeys, featureDiscovery, features } from "@vite-hub/internal/features"
@@ -46,6 +47,10 @@ function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: 
     if (options[id] !== undefined) continue
     const file = id === "auth" ? findAuthActivationFile(project) : findDefinitionActivations(featureDiscovery(id), project.projectRoot, serverDirs)[0]
     if (file) found.set(id, relative(project.projectRoot, file))
+  }
+  if (options.workspace === undefined && !found.has("workspace") && options.realtime !== false) {
+    const inline = ownerModules.realtimeVite?.findInlineWorkspaceDefinition(hasObjectOption, project.projectRoot, project.serverDirs?.map(directory => resolve(project.projectRoot, directory)))
+    if (inline) found.set("workspace", relative(project.projectRoot, inline.handler))
   }
   const channels = found.has("channels") || (options.channels !== undefined && options.channels !== false)
   if (!channels) return found
