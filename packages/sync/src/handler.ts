@@ -1,5 +1,6 @@
 import { and, asc, eq, gt, lt, max, ne, sql } from "drizzle-orm"
 import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-origin"
+import { standardIssuePath } from "@vite-hub/internal/standard-schema"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import * as v from "valibot"
 
@@ -378,9 +379,9 @@ function invalid(message: string, issues?: SyncWireError["issues"]): Refusal {
   return { error: syncErrors.SYNC_INVALID({ message }), ...(issues ? { issues } : {}) }
 }
 
-function issuePath(path: readonly (PropertyKey | { key: PropertyKey })[] | undefined): string | undefined {
-  if (!path?.length) return undefined
-  return path.map(segment => String(typeof segment === "object" ? segment.key : segment)).join(".")
+function wireIssue(issue: StandardSchemaV1.Issue): NonNullable<SyncWireError["issues"]>[number] {
+  const path = standardIssuePath(issue).join(".")
+  return { message: issue.message, ...(path ? { path } : {}) }
 }
 
 function storedSql(target: SQLiteColumn): SQL {
@@ -518,7 +519,7 @@ async function check(scoped: Scoped, op: "insert" | "update" | "delete", row: Re
   if (schema && op !== "delete") {
     const result = await schema["~standard"].validate(row)
     if (result.issues) {
-      return invalid("The row does not match the schema of this Sync definition.", result.issues.map(issue => ({ message: issue.message, ...(issuePath(issue.path) ? { path: issuePath(issue.path) } : {}) })))
+      return invalid("The row does not match the schema of this Sync definition.", result.issues.map(wireIssue))
     }
   }
   if (typeof write === "function" && !await write({ ...scoped.context, op, row })) return { error: syncErrors.SYNC_FORBIDDEN({ reason: "write" }) }
@@ -628,8 +629,7 @@ function errorIssues(error: unknown): SyncWireError["issues"] {
     const message: unknown = issue && typeof issue === "object" ? Reflect.get(issue, "message") : undefined
     if (typeof message !== "string") return undefined
     const path: unknown = Reflect.get(issue, "path")
-    const text = Array.isArray(path) ? issuePath(path.map(segment => segment && typeof segment === "object" && "key" in segment ? { key: String(segment.key) } : String(segment))) : undefined
-    found.push({ message, ...(text ? { path: text } : {}) })
+    found.push(wireIssue({ message, path: Array.isArray(path) ? path : undefined }))
   }
   return found
 }
@@ -705,10 +705,7 @@ async function runAction(scoped: Scoped, mutation: Extract<SyncMutation, { op: "
     if (action.args) {
       const checked = await action.args["~standard"].validate(args)
       if (checked.issues) {
-        const issues = checked.issues.map(({ message, path }) => {
-          const key = issuePath(path)
-          return { message, ...(key ? { path: key } : {}) }
-        })
+        const issues = checked.issues.map(wireIssue)
         return [{ error: syncErrors.SYNC_ACTION_REFUSED({ message: `The arguments of the action "${mutation.name}" do not match its schema.` }), issues }, undefined]
       }
       args = checked.value
