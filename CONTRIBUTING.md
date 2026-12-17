@@ -340,6 +340,7 @@ Do not move, delete, or create again a release tag. The publish job stops when t
 - When an issue shows app code that copies what a ViteHub built-in does, the fix pull request also adds a `VHUB0037` case to `vitehub/prefer-built-ins` that points to the built-in.
 - Use the repository's conventional title style, for example `fix(workspace): preserve source grants`.
 - Write the body as [Write the body](#write-the-body) describes.
+- Interface pull requests need before and after images. Changes to motion or timing need a short video. Attach this evidence to the pull request, as an upload or a linked page. Do not commit pull-request-only media.
 - When monitoring a pull request, inspect checks and comments newer than the last push. Verify bot findings against the source. Fix real issues and explain false positives. Separate code failures from infrastructure failures. Stay quiet when nothing changed. Stop when review bots and required checks are green on the latest commit.
 - Merge only when the task gives that authority.
 - Force-push only when the task grants it, only to your own task branch, and only with `--force-with-lease`.
@@ -352,42 +353,22 @@ When an entry loses its default export, the check searches its module specifier,
 
 ### Write the body
 
-The body is done when a maintainer who has not seen the task or the code knows from the first two paragraphs what the pull request is and can decide to approve it. The diff shows the code, the commits show the history, and CI shows the checks. The body holds what none of them shows.
+Keep the body short and plain. The reader is a maintainer who has not seen the task or the code, and after one read they know what the pull request is.
 
-Write it in this order:
-
-1. **The problem.** What a person using ViteHub saw or could not do, with one concrete case: the command, the page, the error text, or the number. When nobody sees the change, as in a refactor, a CI fix, or a dependency update, say what the change is and why it is needed now.
-2. **The change.** What is different after the merge, as behavior: what that person sees now, what stays the same, and what they must do differently. Name a file or a function only where the reviewer needs it to follow the approach, or where a part of the diff would surprise them, such as a large lockfile change.
-3. **The cause**, when the fix makes no sense without it: a race, a flaky test, an upstream bug.
-4. **What the diff and CI do not show.** Include only the items that apply:
-   - a breaking change, and what an app must do about it
-   - behavior that changes on purpose besides the fix
-   - what the pull request leaves out
-   - what you could not check
-   - proof that CI does not produce: the reproduction, a measurement with its setup, a browser check
-5. **The model and harness**, as the last line. It is the only attribution line in the body.
-
-A fix takes two or three short paragraphs and no headings:
+Write normal paragraphs, without headings. The first says what was wrong or missing, as a person using ViteHub saw it. The second says what changes for that person. Most bodies need two or three paragraphs and fewer than 150 words:
 
 > On vitehub.dev, `list-pages` with the query `agent` returns 20 pages out of at least 120, and nothing in the answer says so. A JSON array of 20 looks like the complete list, so a model can decide that no better page exists.
 >
 > When pages remain, the answer now has a second text item, such as `Pages 1 to 20 of 120. Pass offset 20 for the next ones.` The first item is the same JSON array as before, and an answer that holds every page is unchanged.
 >
-> I did not run the full suite.
->
 > Claude Fable 5.2, Claude Code.
 
-Add headings when the body has a part that a reader looks up on its own, such as `## Breaking` or a measurement table. Name each heading for its content.
+Use short sentences and everyday words. Describe behavior, and name a file or a function only when the reviewer needs it to follow the change. The diff shows the code and CI shows the checks, so the body repeats neither. One sentence on something you could not test is enough.
 
-The reviewer already has the rest, so the body skips it:
+A breaking change or a large feature can take more room. Say what breaks and what an app must do, in a list when there are several things.
 
-| Content | Where the reviewer has it |
-| --- | --- |
-| Commands that passed and that CI also runs: lint, typecheck, test suites | The checks on the pull request |
-| The list of changed files and what each edit does | The diff |
-| Commit hashes, earlier attempts, review rounds | The commits and the conversation |
-| The title, repeated as a first line or a summary heading | The title |
+End with the model and harness on the last line, as the only attribution.
 
-Interface pull requests need before and after images. Changes to motion or timing need a short video. Attach this evidence to the pull request, as an upload or a linked page. Do not commit pull-request-only media.
+When your harness can start a Gemini 4 Neon subagent, have it write the body. Give it the request, the diff, and this section. It has not seen your work, so it writes for a reader who has not seen it either.
 
 Do not commit temporary plans, raw thread exports, or scratch files. Keep durable, cited research in the issue or pull request that supports a project decision. Remove task-created temporary files and worktrees after their remote state is safe; never remove pre-existing work without authorization.
