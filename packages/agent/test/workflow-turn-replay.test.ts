@@ -349,3 +349,10 @@ it("runs the turn without a step log when the store does not confirm its first s
   await expect(invocations.getByRunId(attempt.id, "replayed-turn")).resolves.toMatchObject({ status: "completed" })
   warn.mockRestore()
 })
+
+it("does not dispatch a completed Workflow turn again", async () => {
+  const { agent, attempt, model } = workflowTurn({ steps: ["Done.", "Repeated."], store: createMemoryAgentInvocationStore(), tools: {} })
+  await runAgentWorkflowDefinition(agent, attempt, runAgentInline)
+  await expect(runAgentWorkflowDefinition(agent, attempt, runAgentInline)).resolves.toEqual({})
+  expect(model.prompts).toHaveLength(1)
+})
