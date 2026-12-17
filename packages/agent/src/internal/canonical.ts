@@ -1,5 +1,9 @@
-export function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical)
-  if (!value || typeof value !== "object") return value
-  return Object.fromEntries(Object.keys(value).sort().map(name => [name, canonical((value as Record<string, unknown>)[name])]))
+/**
+ * Sort JSON object keys after toJSON runs. Arrays keep their element order.
+ */
+export function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_, entry: unknown) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry
+    return Object.fromEntries(Object.entries(entry).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0))
+  })
 }
