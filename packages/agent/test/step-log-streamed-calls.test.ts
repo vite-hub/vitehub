@@ -227,3 +227,22 @@ it("replays the final generated step after the AI SDK retried the provider", asy
   await expect(attempt({ model: retry, steps }).generate()).resolves.toMatchObject({ text: "Done." })
   expect(retry.prompts).toHaveLength(0)
 })
+
+it("replays a binary view and a tool result exactly at the UTF-8 byte limit", async () => {
+  const steps: { key: string, value: string }[] = []
+  const log = createAgentStepLog("turn", vi.fn(), async (key, value) => {
+    steps.push({ key, value })
+    return true
+  })
+  await log.begin("model")
+  const bytes = new Uint8Array(33_000).fill(255).subarray(1, 32_999)
+  const text = "界".repeat((1_048_576 - JSON.stringify({ output: "" }).length) / 3)
+  await log.toolCall("image", true)!.finish(bytes)
+  await log.toolCall("text", true)!.finish(text)
+
+  const retry = createAgentStepLog("turn", vi.fn(), async () => false)
+  expect(retry.resume(steps)).toBe(true)
+  await retry.begin("model")
+  expect(retry.toolCall("image", true)?.replay?.()).toEqual(bytes)
+  expect(retry.toolCall("text", true)?.replay?.()).toBe(text)
+})

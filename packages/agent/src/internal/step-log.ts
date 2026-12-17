@@ -19,6 +19,7 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { readAgentErrorProperty } from "../agent-error.ts"
 import type { LanguageModelMiddleware } from "ai"
 import { loadAiSdk } from "./ai-sdk-runtime.ts"
+import { bytesToBase64 } from "./base64.ts"
 
 const formatVersion = "1"
 const maxStepLength = 1_048_576
@@ -61,7 +62,7 @@ function encodeStep(value: unknown): string {
   return JSON.stringify(value, function (this: Record<string, unknown>, key: string, item: unknown) {
     const raw = this[key]
     if (raw instanceof Date) return { [dateTag]: raw.toISOString() }
-    if (raw instanceof Uint8Array) return { [bytesTag]: btoa(Array.from(raw, byte => String.fromCharCode(byte)).join("")) }
+    if (raw instanceof Uint8Array) return { [bytesTag]: bytesToBase64(raw) }
     return item
   })
 }
@@ -132,7 +133,7 @@ function collectStreamedStep(): (part: StreamPart) => ModelStep | undefined {
 type ReplayEvent = "oversized" | "resumed" | "model" | "repair" | "tool" | "blocked" | "retried" | "incomplete" | "ended" | "missing"
 
 export function createAgentStepLog(id: string, report: (event: ReplayEvent) => void, put: (key: string, value: string) => Promise<boolean>): AgentStepLog {
-  const recorded = new Map<string, string>()
+  let recorded = new Map<string, string>()
   let active = false
   let modelCalls = 0
   const unconfirmed = () => agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record a step of the Workflow turn" })
@@ -143,7 +144,8 @@ export function createAgentStepLog(id: string, report: (event: ReplayEvent) => v
   }
   const record = async (key: string, value: unknown): Promise<boolean> => {
     const text = encodeStep(value)
-    if (new TextEncoder().encode(text).byteLength <= maxStepLength) return await put(key, text)
+    const maxUtf8Bytes = 3 * text.length
+    if (maxUtf8Bytes <= maxStepLength || (text.length <= maxStepLength && new TextEncoder().encode(text).byteLength <= maxStepLength)) return await put(key, text)
     report("oversized")
     console.warn(`[vitehub] Invocation ${id} exceeded the ${maxStepLength} bytes per step limit. The turn continues, but it cannot resume from its step log.`)
     return await stop()
@@ -216,14 +218,15 @@ export function createAgentStepLog(id: string, report: (event: ReplayEvent) => v
       return result
     },
     resume(steps) {
-      const entries = new Map(steps.map(step => [step.key, step.value]))
+      const entries = new Map<string, string>()
+      for (const step of steps) entries.set(step.key, step.value)
       const begin = entries.get("begin")
       if (!(begin === formatVersion || begin?.startsWith(`${formatVersion}:`)) || entries.has("incomplete") || entries.has("loop-end")) {
         report(entries.has("incomplete") ? "incomplete" : entries.has("loop-end") ? "ended" : "missing")
         return false
       }
       report("resumed")
-      for (const [key, value] of entries) recorded.set(key, value)
+      recorded = entries
       return true
     },
     toolCall(toolCallId, safe) {
