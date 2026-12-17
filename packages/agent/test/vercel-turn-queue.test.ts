@@ -31,16 +31,22 @@ const workflowLoaders = {
   state: () => import("../../workflow/src/runtime/state.ts"),
   workflow: () => import("../../workflow/src/index.ts"),
 }
+let expirations: AgentTurnQueueMessage[] = []
 let sent: Array<{ message: AgentTurnQueueMessage, options: { idempotencyKey: string } }> = []
 let sendError: (sends: number) => ResultError | undefined = () => undefined
 
 beforeEach(() => {
   sent = []
+  expirations = []
   sendError = () => undefined
   setWorkflowRuntimeConfig({ driver: "vercel" })
   setAgentWorkflowRuntimeLoaders({
     ...workflowLoaders,
     turnQueue: async (message, options) => {
+      if (message.expiresRunId) {
+        expirations.push(message)
+        return [undefined, { status: "accepted" }]
+      }
       sent.push({ message: JSON.parse(JSON.stringify(message)), options })
       return [sendError(sent.length), { status: "accepted" }]
     },
@@ -581,5 +587,16 @@ it("does not start the Driver after losing the queue claim", async () => {
   await turn.start()
   const signal = AbortSignal.abort()
   await expect(runQueuedAgentTurn({ attempts: 1, payload: sent[0]!.message, signal })).rejects.toBe(signal.reason)
+  expect(turn.model.prompts).toHaveLength(0)
+})
+
+it("ends a turn that the queue never delivered without sending its input twice", async () => {
+  const turn = queuedTurn({ steps: ["Unexpected."] })
+  await turn.start()
+  expect(expirations).toHaveLength(1)
+  expect(expirations[0]!.payload.input).toBeUndefined()
+  await runQueuedAgentTurn({ attempts: 1, payload: expirations[0]! })
+  await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
+  await turn.deliver()
   expect(turn.model.prompts).toHaveLength(0)
 })

@@ -28,6 +28,7 @@ export const agentTurnQueueResendDelayMs = 250
 export interface AgentTurnQueueMessage {
   /** The name of the Agent in the generated registry. */
   agent: string
+  expiresRunId?: string
   id: string
   /** The Workflow name of the Agent. */
   name: string
@@ -35,7 +36,7 @@ export interface AgentTurnQueueMessage {
 }
 
 /** Sends one turn to the queue. It returns the `[error, result]` of `useQueue().send()`. */
-export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { idempotencyKey: string }) => Promise<readonly [error: ResultError | undefined, result?: unknown]>
+export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { idempotencyKey: string, delay?: "25h", retention?: "2d" }) => Promise<readonly [error: ResultError | undefined, result?: unknown]>
 
 /**
  * Sends one turn with its Agent and turn ID as the idempotency key. After an error it sends the turn again with the same key, so the
@@ -44,6 +45,14 @@ export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { ide
  */
 export async function sendAgentTurn(send: AgentTurnQueueSend, message: AgentTurnQueueMessage): Promise<ResultError | undefined> {
   const idempotencyKey = await agentInvocationId(message.id, message.agent)
+  const [expiryError] = await send({
+    agent: message.agent,
+    expiresRunId: message.payload.run?.runId ?? message.id,
+    id: message.id,
+    name: message.name,
+    payload: { journalAgentName: message.payload.journalAgentName ?? message.payload.agentIdentity?.name },
+  }, { delay: "25h", idempotencyKey: `expire-${idempotencyKey}`, retention: "2d" })
+  if (expiryError) return expiryError
   for (let sends = 1; ; sends++) {
     const [error] = await send(message, { idempotencyKey })
     if (!error || sends === agentTurnQueueSendLimit || error.retryable === false) return error

@@ -5,7 +5,7 @@ import { loadAgent } from "../index.ts"
 import { runAgentInline } from "../internal/agent-run.ts"
 import { agentTurnQueueRetryLimit } from "../internal/turn-queue.ts"
 import { hasAgentDefinition } from "../invocation/workflow-binding.ts"
-import { agentInvocationClaimState, agentInvocationId, terminalStatus } from "../invocations.ts"
+import { agentInvocationClaimState, agentInvocationId, recoverInterruptedAgentInvocations, terminalStatus } from "../invocations.ts"
 import { runAgentWorkflowDefinition } from "./workflow.ts"
 
 import type { AgentTurnQueueMessage } from "../internal/turn-queue.ts"
@@ -26,6 +26,20 @@ export async function runQueuedAgentTurn(job: { attempts: number, payload: Agent
   const invocations = hasAgentDefinition(agent) ? agent.invocations : undefined
   const runId = payload.run?.runId ?? id
   const journalAgentName = payload.journalAgentName ?? payload.agentIdentity?.name
+  if (job.payload.expiresRunId) {
+    if (!invocations) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record the end of the queued Workflow turn" })
+    const invocationId = await agentInvocationId(job.payload.expiresRunId, journalAgentName)
+    const record = await invocations.getSummary(invocationId)
+    if (!record || terminalStatus(record.status)) return
+    await recoverInterruptedAgentInvocations(invocations, {
+      agentName: journalAgentName,
+      message: "The queue delivery window ended before the Agent turn finished.",
+      recover: current => current.id === invocationId,
+      waitForBlocked: false,
+    })
+    if (!terminalStatus((await invocations.getSummary(invocationId))?.status ?? "pending")) throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
+    return
+  }
   const ended = async () => {
     const record = await invocations?.getByRunId(runId, journalAgentName)
     return record !== undefined && terminalStatus(record.status)
