@@ -113,6 +113,18 @@ describe.each([
 })
 
 describe("stores that reach the provider through a Cloudflare binding", () => {
+  it("uses the regional S3 host for dotted buckets on plain and conditional writes", async () => {
+    const urls: string[] = []
+    setActiveCloudflareEnv({ MEDIA: { fetch: async (request: Request) => {
+      urls.push(request.url)
+      return new Response(null, { headers: { etag: '"1"' } })
+    } } })
+    const storage = s3Store({ binding: "MEDIA", bucket: "media.example" })
+    expect((await storage.put("a b.txt", "a"))[0]).toBeUndefined()
+    expect((await storage.put("c.txt", "c", { overwrite: false }))[0]).toBeUndefined()
+    expect(urls).toEqual(["https://s3.eu-west-1.amazonaws.com/media.example/a%20b.txt", "https://s3.eu-west-1.amazonaws.com/media.example/c.txt"])
+  })
+
   it("finds the binding in the env of each request", async () => {
     const first = fakeS3("media", "eu-west-1")
     const second = fakeS3("media", "eu-west-1")
@@ -192,6 +204,13 @@ describe("stores that exchange the Vercel OIDC token", () => {
       "impersonate:blob@app.iam.gserviceaccount.com",
     ])
     expect(gcs.requests.map(request => request.headers.get("authorization"))).toEqual(["Bearer impersonated-2", "Bearer impersonated-4"])
+  })
+
+  it("signs dotted bucket URLs on the regional S3 host", async () => {
+    vercelProviders()
+    const storage = s3Store({ bucket: "media.example", roleArn })
+    const [, signed] = await storage.sign("a.txt", { expiresIn: 60, method: "GET" })
+    expect(signed?.url).toContain("https://s3.eu-west-1.amazonaws.com/media.example/a.txt?")
   })
 
   it("signs S3 URLs with the temporary credentials and refuses longer ones", async () => {

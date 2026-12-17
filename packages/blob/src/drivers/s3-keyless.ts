@@ -31,7 +31,10 @@ async function keylessS3Adapter(options: S3BlobStoreConfig, send: SendRequest, c
     importOptionalPeer(() => import("files-sdk/s3-fetch"), "files-sdk/s3-fetch", "s3", "files-sdk"),
     loadFilesSdk("s3"),
   ])
-  const base = { bucket, endpoint: `https://s3.${region}.amazonaws.com`, fetch: send, publicBaseUrl, region }
+  const host = `s3.${region}.amazonaws.com`
+  const forcePathStyle = bucket.includes(".")
+  const bucketUrl = forcePathStyle ? `https://${host}/${bucket}` : `https://${bucket}.${host}`
+  const base = { bucket, endpoint: `https://${host}`, fetch: send, forcePathStyle, publicBaseUrl, region }
   const capabilities = credentials ? s3RoleCapabilities : s3BindingCapabilities
   const defaultUrlExpiresIn = options.defaultUrlExpiresIn ?? DEFAULT_URL_EXPIRES_IN
   let client: (minLifetime?: number) => Promise<S3FetchAdapter>
@@ -63,7 +66,7 @@ async function keylessS3Adapter(options: S3BlobStoreConfig, send: SendRequest, c
     const headers: Record<string, string> = { ...condition, "content-type": contentType }
     if (uploadOptions.cacheControl) headers["cache-control"] = uploadOptions.cacheControl
     for (const [name, value] of Object.entries(uploadOptions.metadata ?? {})) headers[`x-amz-meta-${name}`] = value
-    const url = `https://${bucket}.s3.${region}.amazonaws.com/${key.split("/").map(encodeURIComponent).join("/")}`
+    const url = `${bucketUrl}/${key.split("/").map(encodeURIComponent).join("/")}`
     const response = await send(await adapter.raw.sign(url, { body: data, headers, method: "PUT", signal: uploadOptions.signal }))
     await response.body?.cancel()
     if (!response.ok) throw statusError(Files, "S3", response.status)
