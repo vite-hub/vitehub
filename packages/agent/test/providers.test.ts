@@ -3173,6 +3173,7 @@ export default defineAgent({
       expect(queuePlugin).toContain("nitroApp.hooks.hook('request', event => {")
       expect(queuePlugin).toContain("waitUntil ||= waitUntilFromContext(event)")
       expect(queuePlugin).toContain("    startWebhookQueues()")
+      await expect(readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")).resolves.toContain("recoverOnRequest: recoverInterruptedBefore === undefined && !recoverySweep")
       expect(queuePlugin).not.toContain("setTimeout")
     } finally {
       await rm(root, { force: true, recursive: true })

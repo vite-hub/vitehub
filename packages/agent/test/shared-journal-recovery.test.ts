@@ -129,7 +129,7 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
       }), "telegram", { ...routeOptions, waitUntil: () => undefined })
       expect(response.status).toBe(200)
     },
-    boot({ recoverAtStartup = true, ...options }: { recoverySweep?: { leases: LeaseStore, intervalMs?: number, withoutQueue?: boolean }, discoveredJournalNames?: string[], recoverAtStartup?: boolean } = {}) {
+    boot({ recoverAtStartup = true, ...options }: { recoverOnRequest?: boolean, recoverySweep?: { leases: LeaseStore, intervalMs?: number, withoutQueue?: boolean }, discoveredJournalNames?: string[], recoverAtStartup?: boolean } = {}) {
       stops.push(handler.resume({ ...routeOptions, ...options, recoverInterruptedBefore: recoverAtStartup ? Date.now() : undefined }))
     },
   }
@@ -333,6 +333,21 @@ describe("recovery at boot on processes that share one journal and one State", (
     expect(swept).toContain(false)
     expect(lists.filter(list => list.mock.calls.length > 0)).toHaveLength(1)
     expect(await processes[1]!.store.getSummary(id)).toMatchObject({ status: "failed" })
+  })
+
+  it("recovers an abandoned chat once on concurrent cold starts", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "stopped-turn")
+    await writeInterruptedTurn(files, "live-turn", 3002, 789, { claimLeaseMs: 60_000 })
+    await writeInterruptedTurn(files, "ended-turn", 3003, 790, { status: "failed" })
+    const prompts: string[] = []
+    const processes = await Promise.all([startProcess(files, prompts), startProcess(files, prompts)])
+    for (const instance of processes) instance.boot({ recoverAtStartup: false, recoverOnRequest: true })
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 5000 })
+    const { state, store } = processes[0]!
+    await vi.waitFor(async () => expect(Object.keys(await state.get<Record<string, unknown>>(indexKey) ?? {}).sort()).toEqual(["ended-turn", "live-turn"]))
+    expect(await store.getSummary(await agentInvocationId("live-turn", "support"))).toMatchObject({ status: "running" })
+    expect(prompts).toHaveLength(1)
   })
 
   it("sends a chat turn of a stopped process again once from the sweep of a live process", async () => {
