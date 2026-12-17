@@ -90,6 +90,31 @@ describe("usage Capability", () => {
     vi.unstubAllGlobals()
   })
 
+  it("shares the default price catalog across agents until it expires", async () => {
+    const { usage } = await import("../src/capabilities.ts")
+    const { defineAgent } = await import("../src/index.ts")
+    const { runAgentWithContext } = await import("../src/internal/agent-run.ts")
+    const fetch = vi.fn(async () => Response.json(modelsDevCatalog("openai", "custom", { input: 1, output: 0 })))
+    vi.stubGlobal("fetch", fetch)
+    vi.useFakeTimers({ toFake: ["Date"] })
+    const run = () => runAgentWithContext(defineAgent({
+      capabilities: [usage()],
+      driver: { run: () => ({
+        modelId: "custom",
+        provider: "openai",
+        text: "ok",
+        usage: { inputTokens: 1, outputTokens: 0, totalTokens: 1 },
+      }) },
+    }), runtime(), { prompt: "hello" })
+
+    const results = await Promise.all([run(), run()])
+    for (const result of results) expect(result.usageRecord?.cost?.usd).toBe("0.000001")
+    expect(fetch).toHaveBeenCalledOnce()
+    vi.setSystemTime(Date.now() + 3_600_000)
+    await run()
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it("enriches canonical usage with cache-aware Models.dev cost", async () => {
     const fetch = vi.fn(async (_input: Parameters<typeof globalThis.fetch>[0], _init?: RequestInit) => Response.json(modelsDevCatalog("vercel", "zai/glm-5v-turbo", {
       cache_read: 0.3,
