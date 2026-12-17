@@ -69,7 +69,7 @@ export function createAgentStepLog(put: (key: string, value: string) => Promise<
   const unconfirmed = () => agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record a step of the Workflow turn" })
   const record = async (key: string, value: unknown): Promise<boolean> => {
     const text = encodeStep(value)
-    if (text.length <= maxStepLength) return await put(key, text)
+    if (new TextEncoder().encode(text).byteLength <= maxStepLength) return await put(key, text)
     if (!await put("incomplete", formatVersion)) return false
     active = false
     return true
