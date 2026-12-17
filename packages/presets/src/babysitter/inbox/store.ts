@@ -1,6 +1,7 @@
 import { invariant, invariantError } from '@vite-hub/internal/invariant'
 import { parseProviderBudget, parseProgressBudget, parseReviewPushBudget, nextReviewPushBudget, parseDailyPassBudget, nextDailyPassBudget, validateBudgets, requireEvidence, progressCooldownMs, type InboxBudgets, type ProgressBudget, type ProgressGrant, type ProgressOutcome, type ProviderBudget, type ProviderAttempt, type ProviderAttemptOutcome, type ReviewPushBudget, type DailyPassBudget, nextMinorReviewRound, type AutomatedReviewClass } from './budgets.ts'
 
+import { parseSummary } from './summary.ts'
 import { parseWait, type PullRequestWait } from './wait-state.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import * as v from 'valibot'
@@ -184,22 +185,6 @@ const databaseNow = "CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS IN
 const clockSampleIntervalMs = 30_000
 const ciEvidencePrefix = 'ci-evidence:v1:'
 const ciEvidenceAtPrefix = 'ci-evidence-at:v1:'
-const summarySchema = v.object({
-  repository: v.string(), number: v.number(), head: v.optional(v.string()), mergeReady: v.optional(v.boolean()), generation: v.number(), handled: v.number(),
-  status: v.picklist(['ready', 'working', 'waiting', 'terminal']), reasons: v.array(v.string()), wait: v.optional(v.unknown()),
-  dirty: v.boolean(), attempts: v.number(), nextAt: v.number(), lastResult: v.optional(v.string()), progressBudget: v.optional(v.unknown()), reviewPushBudget: v.optional(v.unknown()), dailyPassBudget: v.optional(v.unknown()),
-  stackBlocked: v.optional(v.boolean()), stackParent: v.optional(v.object({ number: v.number(), state: v.string() })),
-})
-function parseSummary(value: unknown): GitHubInboxSummary {
-  const { wait, progressBudget, reviewPushBudget, dailyPassBudget, ...summary } = v.parse(summarySchema, value)
-  const parsed: GitHubInboxSummary = summary
-  if (wait !== undefined) parsed.wait = parseWait(wait)
-  if (progressBudget !== undefined) parsed.progressBudget = parseProgressBudget(progressBudget)
-  if (reviewPushBudget !== undefined) parsed.reviewPushBudget = parseReviewPushBudget(reviewPushBudget)
-  if (dailyPassBudget !== undefined) parsed.dailyPassBudget = parseDailyPassBudget(dailyPassBudget)
-  return parsed
-}
-
 const passing = new Set(['success', 'neutral', 'skipped'])
 
 /**
@@ -1647,6 +1632,19 @@ export class PullRequestInbox {
       }
       signal?.throwIfAborted()
     })
+  }
+  async trackedStatuses(): Promise<Map<string, Map<number, string>>> {
+    const tracked = new Map<string, Map<number, string>>()
+    if (!this.repositories.length) return tracked
+    const repositories = this.repositoryFilter()
+    const rows = await this.read(`SELECT repository, number, status FROM ${this.tables.pullRequests} WHERE scope=? AND ${repositories.sql} ORDER BY repository, number`, [this.scope, ...repositories.args])
+    for (const row of rows) {
+      const repository = stringValue(row.repository)
+      const statuses = tracked.get(repository) ?? new Map<number, string>()
+      statuses.set(Number(row.number), stringValue(row.status))
+      tracked.set(repository, statuses)
+    }
+    return tracked
   }
   async summary(): Promise<GitHubInboxSummary[]> {
     if (!this.repositories.length) return []
