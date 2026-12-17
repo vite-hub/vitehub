@@ -335,6 +335,17 @@ describe("recovery at boot on processes that share one journal and one State", (
     expect(await processes[1]!.store.getSummary(id)).toMatchObject({ status: "failed" })
   })
 
+  it("continues after the previous recovery worker failed the journal but never claimed Chat", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "abandoned")
+    const prompts: string[] = []
+    const worker = await startProcess(files, prompts)
+    const id = await agentInvocationId("abandoned", "support")
+    await worker.store.update(id, { status: "failed", error: { code: "AGENT_HOST_INTERRUPTED", message: "Worker stopped" }, timestamp: new Date().toISOString() })
+    worker.boot({ recoverAtStartup: false, recoverOnRequest: true })
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 3000 })
+  })
+
   it("recovers an abandoned chat once on concurrent cold starts", async () => {
     const files = await sharedFiles()
     await writeInterruptedTurn(files, "stopped-turn")
