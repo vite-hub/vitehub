@@ -132,6 +132,7 @@ async function operationTools(context: AgentCapabilityContext, options: { approv
         unapproved.add(input)
         return "allow"
       },
+      ...(operation.kind === "read" ? { replay: "safe" as const } : {}),
       title: operation.description,
     })
   }

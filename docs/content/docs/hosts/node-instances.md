@@ -183,7 +183,8 @@ shared chat stream resumes on another server, and that a Blob + Database
 Workspace is shared and detects conflicts.
 
 The Workflow and its recovery run own the outcome of a Workflow-backed
-Invocation. A Workflow-backed turn runs its Driver at most once. See
+Invocation. A Workflow-backed turn runs its Driver at most once, unless
+the journal keeps a [step log](/docs/agents/invocation-storage#continue-an-interrupted-workflow-turn). See
 [Recover interrupted Invocations](/docs/agents/invocation-storage#recover-interrupted-invocations)
 and [Host recovery limits](/docs/agents/invocation-storage#host-recovery-limits).
 

@@ -6,6 +6,7 @@ import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { ConsoleOperationName, ConsoleOperationOutput } from "@vite-hub/internal/console-operations"
+import type { Result } from "whocalls"
 import type { ConsoleDatabase } from "../src/projects.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown, checkAuthMember: vi.fn() }))
@@ -352,7 +353,12 @@ describe("POST /api/operations/:name", () => {
     const missing = await send("apps.list", { team: "no-such-team" }, asKey(key))
     const outsider = await send("apps.list", { team: "t-ada" }, asKey((await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t-bob", userId: "u-bob" }))!.key))
     expect(missing.status).toBe(403)
-    expect(await missing.json()).toEqual(await outsider.json())
+    expect(outsider.status).toBe(403)
+    const { durationMs: missingMs, ...missingResult } = await missing.json() as Result
+    const { durationMs: outsiderMs, ...outsiderResult } = await outsider.json() as Result
+    expect(missingMs).toBeTypeOf("number")
+    expect(outsiderMs).toBeTypeOf("number")
+    expect(missingResult).toEqual(outsiderResult)
   })
 
   it("keeps the project and its hosted comments when a session request is not same-origin", async () => {

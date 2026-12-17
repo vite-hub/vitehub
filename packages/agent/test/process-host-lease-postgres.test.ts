@@ -70,7 +70,7 @@ describe.skipIf(!url)("one Agent process host across servers on a Postgres serve
   beforeAll(async () => {
     sql = postgres(url!, { max: 1, onnotice: () => {} })
     rootDir = await mkdtemp(join(tmpdir(), "vitehub-process-host-lease-"))
-    await sql.unsafe(`DROP TABLE IF EXISTS ${tablePrefix}invocations_observations, ${tablePrefix}invocations`)
+    await sql.unsafe(`DROP TABLE IF EXISTS ${tablePrefix}invocations_steps, ${tablePrefix}invocations_observations, ${tablePrefix}invocations`)
     for (const backend of stateBackends) {
       await sql.unsafe(`DELETE FROM vitehub_leases WHERE key = '${agentProcessHostLeaseKey(`${agentName}-${backend}`)}'`).catch(() => undefined)
     }

@@ -138,7 +138,7 @@ describe("Database Agent Invocation store on Postgres drivers", () => {
       return db
     }
     afterAll(async () => {
-      await nodePostgres().execute(`DROP TABLE IF EXISTS ${prefix}invocations_observations, ${prefix}invocations, ${serverPrefix}invocations_observations, ${serverPrefix}invocations`)
+      await nodePostgres().execute(`DROP TABLE IF EXISTS ${prefix}invocations_steps, ${prefix}invocations_observations, ${prefix}invocations, ${serverPrefix}invocations_steps, ${serverPrefix}invocations_observations, ${serverPrefix}invocations`)
       await Promise.all(pools.map(pool => pool.end()))
     })
 
