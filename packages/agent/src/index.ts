@@ -1110,7 +1110,6 @@ async function runAgentAsWorkflow<
     replayJournal?.abortSignal.throwIfAborted()
     if (sendTurn && queuedAgentName) {
       const id = workflowRunId ?? crypto.randomUUID()
-      // All Agents share one queue, but a run ID is unique only within an Agent.
       const idempotencyKey = await agentInvocationId(id, queuedAgentName)
       const [error] = await sendTurn({ agent: queuedAgentName, id, name: workflowName, payload }, { idempotencyKey })
       if (error) throw error
