@@ -1733,14 +1733,16 @@ watch([() => route.query.panel, () => route.query.preview, () => route.query.dra
     query.preview = null;
     void router.replace({ query });
   }
-  if (panel !== previousPanel || preview !== previousPreview) userClosedPanel.value = false;
+  const openPanel = (panel === "history" || panel === "outline") && panel !== previousPanel;
+  const openPreview = preview !== undefined && preview !== previousPreview;
+  if (openPanel || openPreview) userClosedPanel.value = false;
   if (userClosedPanel.value) return;
-  if ((panel === "history" || panel === "outline") && panel !== previousPanel) {
+  if (openPanel) {
     activeSurface.value = panel;
     panelOpen.value = true;
   }
   else if (available && (desktop.value || preview !== undefined)) {
-    if (!panelOpen.value || !activeSurface.value || preview !== previousPreview) activeSurface.value = "browser";
+    if (!panelOpen.value || !activeSurface.value || openPreview) activeSurface.value = "browser";
     panelOpen.value = true;
   }
   else if (!available && activeSurface.value === "browser") {
@@ -1932,7 +1934,9 @@ const menuItems = computed(() => [[
   <ConsolePageHeader class="sm:hidden" :title="title" :back="back" :trail="[]" />
 
   <p class="sr-only" role="status">{{ loading ? 'Loading document…' : '' }}</p>
+  <ConsoleLoading v-if="loading" label="Loading document…" />
   <Workbench
+    v-else
     ref="workbench"
     :panel-open="panelOpen"
     :surface="activeSurface"
@@ -1947,7 +1951,7 @@ const menuItems = computed(() => [[
     @update:panel-open="onPanelOpenChange"
     @update:surface="activeSurface = $event"
   >
-    <div class="vitehub-document-editor relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto" :aria-busy="loading">
+    <div class="vitehub-document-editor relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
       <ConsoleState
         v-if="loadError"
         class="m-4"
@@ -1955,7 +1959,6 @@ const menuItems = computed(() => [[
         :error="loadError"
         :retry="load"
       />
-      <ConsoleLoading v-else-if="loading" label="Loading document…" />
       <ConsoleEmpty
         v-else-if="missing"
         class="flex-1 py-16"
