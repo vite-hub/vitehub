@@ -400,12 +400,12 @@ async function runBlobCommand(command: BlobCommand, args: string[], context: Blo
     ...(parsed.timeout ? { timeout: parsed.timeout } : {}),
     ...(parsed.url ? { url: parsed.url } : {}),
   }, `blob.${command.name}`, input)
-  if (!called.ok) return writeCliFailure(parsed.json, context, { code: called.code, message: called.message, ...(called.fix ? { fix: called.fix } : {}) })
+  if (!called.ok) return writeCliFailure(parsed.json, context, { code: called.failure.code, message: called.failure.why, ...(called.failure.fix ? { fix: called.failure.fix } : {}) })
   if (command.name === "get") {
-    const file = v.safeParse(v.object({ contentType: v.optional(v.string()), data: v.string(), pathname: v.string(), size: v.number(), store: v.string() }), called.value)
+    const file = v.safeParse(v.object({ contentType: v.optional(v.string()), data: v.string(), pathname: v.string(), size: v.number(), store: v.string() }), called.output)
     return file.success ? await writeDownload(file.output, parsed, context) : writeCliFailure(parsed.json, context, { message: "The blob operation answered with an invalid file." })
   }
-  const result = parseResult(command.name, called.value)
+  const result = parseResult(command.name, called.output)
   if (!result) return writeCliFailure(parsed.json, context, { message: "The blob operation answered with an invalid result." })
   if (parsed.json) context.stdout.write(`${JSON.stringify(result.value, null, 2)}\n`)
   else writeResult(result, context)

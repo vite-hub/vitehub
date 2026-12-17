@@ -6,16 +6,14 @@ import { kvRateLimitCapabilities } from "../capabilities.ts"
 import { rateLimitAlgorithmsOf, retryAfterSeconds } from "../internal/algorithms.ts"
 import { rateLimitErrorDiagnostics } from "../error-diagnostics.ts"
 
-type KVOperationResult<T> = Result<T>
-
 /**
  * The KV operations that the driver uses. `kv` and `kv.store(name)` from `@vite-hub/kv` match it. `increment` must be
  * atomic, add `by`, and set the TTL with the first increment, as the `redis`, `database`, and `upstash` drivers do.
  */
 export interface RateLimitKVStorage {
-  delete?: (key: string) => Promise<KVOperationResult<void>>
-  get: (key: string) => Promise<KVOperationResult<unknown>>
-  increment: (key: string, options: { by?: number, ttl: Duration }) => Promise<KVOperationResult<number>>
+  delete?: (key: string) => Promise<Result<void>>
+  get: (key: string) => Promise<Result<unknown>>
+  increment: (key: string, options: { by?: number, ttl: Duration }) => Promise<Result<number>>
 }
 
 export interface KVRateLimitDriverOptions {
@@ -36,9 +34,9 @@ function isStorage(value: unknown): value is RateLimitKVStorage {
     && typeof Reflect.get(value, "get") === "function"
 }
 
-async function withKVDeadline<T>(operation: Promise<KVOperationResult<T>>): Promise<KVOperationResult<T>> {
+async function withKVDeadline<T>(operation: Promise<Result<T>>): Promise<Result<T>> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const deadline = new Promise<KVOperationResult<T>>((resolve) => {
+  const deadline = new Promise<Result<T>>((resolve) => {
     timer = setTimeout(() => resolve([toResultError(rateLimitErrorDiagnostics.RATE_LIMIT_KV_TIMEOUT()), undefined]), 1_000)
   })
   try {
@@ -107,14 +105,14 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
   const now = options.now ?? Date.now
   const prefix = options.namespace ? `rate-limit-deployment:${keySegment(options.namespace)}` : "rate-limit"
 
-  async function counterKey(window: CounterWindow): Promise<KVOperationResult<string>> {
+  async function counterKey(window: CounterWindow): Promise<Result<string>> {
     const [error, value] = await withKVDeadline(storage.get(`${window.key}:generation`))
     if (error) return [error, undefined]
     const generation = storedCount(value)
     return [undefined, generation === 0 ? window.key : `${window.key}:g:${generation}`]
   }
 
-  async function readCounter(window: CounterWindow, fields: readonly (keyof Omit<Counter, "key">)[]): Promise<KVOperationResult<Counter>> {
+  async function readCounter(window: CounterWindow, fields: readonly (keyof Omit<Counter, "key">)[]): Promise<Result<Counter>> {
     const [error, key] = await counterKey(window)
     if (error) return [error, undefined]
     const values = await Promise.all(fields.map(async field => await withKVDeadline(storage.get(field === "count" ? key : `${key}:${field}`))))
@@ -136,7 +134,7 @@ export function kvRateLimitDriver(options: KVRateLimitDriverOptions): KVRateLimi
     return Math.round(admitted(previous) * (input.windowMs - (timestamp - window.start)) / input.windowMs)
   }
 
-  async function readPrevious(input: RateLimitDriverInput, timestamp: number): Promise<KVOperationResult<Counter | undefined>> {
+  async function readPrevious(input: RateLimitDriverInput, timestamp: number): Promise<Result<Counter | undefined>> {
     if (input.algorithm !== "sliding-window") return [undefined, undefined]
     return await readCounter(counterWindow(input, timestamp, prefix, 1), ["count", "refunds", "rejected"])
   }

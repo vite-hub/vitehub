@@ -90,7 +90,7 @@ The signature is Ed25519 over these lines, joined with a line feed:
 ```txt
 vitehub-signature-v1
 POST
-/_vitehub/rpc
+/_vitehub/rpc/kv.list
 https://app.example.com
 1794400000
 CI
@@ -98,7 +98,7 @@ CI
 <the x-vitehub-caller header>
 ```
 
-The path and query are the ones that the app receives, with any mount, such as `/portal/_vitehub/rpc`. Operations use `POST /_vitehub/rpc`.
+The path and query are the ones that the app receives, with any mount, such as `/portal/_vitehub/rpc/kv.list`. Operations use `POST /_vitehub/rpc/<operation>`, so a signature for one operation fails on another.
 
 For [live editing](/docs/content/editing-together#connect-through-an-account-console), the Console server also signs a WebSocket upgrade (`GET`) and a binary save (`POST ?document=save`) for one `/_vitehub/realtime/content/<room>`. The signature covers the room, query and body. These requests require a Console member. The CLI and MCP cannot open a room. The app checks the document permissions on each connection and save.
 

@@ -51,7 +51,7 @@ describe("standalone primitive operation transport", () => {
       if (enabled("kv")) {
         const written = await call("kv.set", { key: "hello", value: "from Nitro" })
         expect(written.ok, JSON.stringify(written)).toBe(true)
-        expect(await call("kv.get", { key: "hello" })).toMatchObject({ ok: true, value: { value: "from Nitro" } })
+        expect(await call("kv.get", { key: "hello" })).toMatchObject({ ok: true, output: { value: "from Nitro" } })
       }
       if (selection === "kv") {
         for (const evidence of [undefined, "v1.forged"]) {
@@ -63,7 +63,7 @@ describe("standalone primitive operation transport", () => {
               return environment!.dispatchFetch(request)
             },
           }, "kv.set", { key: "unsigned", value: "refused" })
-          expect(denied).toMatchObject({ ok: false, code: "OPERATION_DEV_REQUEST", status: 403 })
+          expect(denied).toMatchObject({ failure: { code: "OPERATION_DEV_REQUEST", status: 403 }, ok: false })
         }
         const replaced = await callOperationFromCli({
           rootDir: root, env,
@@ -73,22 +73,22 @@ describe("standalone primitive operation transport", () => {
             return fetch(request)
           },
         }, "kv.get", { key: "hello" })
-        expect(replaced).toMatchObject({ ok: true, value: { value: "from Nitro" } })
+        expect(replaced).toMatchObject({ ok: true, output: { value: "from Nitro" } })
       }
       if (enabled("blob")) expect(await call("blob.list", {})).toMatchObject({ ok: true })
       if (enabled("email")) expect(await call("email.outbox-list", {})).toMatchObject({ ok: true })
       if (enabled("rate-limit")) expect(await call("rate-limit.peek", { name: "missing", key: "client" })).toMatchObject({ ok: true })
       if (enabled("forms")) {
-        expect(await call("forms.list", {})).toEqual({ ok: true, value: [] })
+        expect(await call("forms.list", {})).toMatchObject({ ok: true, output: [] })
         const sent = await fetch(`${url}_vitehub/forms/contact`, {
           method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ message: "Hello from the direct plugin" }),
         })
         expect(sent.status).toBe(201)
         const { id } = await sent.json() as { id: string }
-        expect(await call("forms.get", { id })).toMatchObject({ ok: true, value: { id, status: "open", data: { message: "Hello from the direct plugin" } } })
-        expect(await call("forms.mark", { id, status: "done" })).toMatchObject({ ok: true, value: { id, status: "done" } })
-        expect(await call("forms.list", { status: "open" })).toEqual({ ok: true, value: [] })
-        expect(await call("forms.list", { status: "done" })).toMatchObject({ ok: true, value: [{ id }] })
+        expect(await call("forms.get", { id })).toMatchObject({ ok: true, output: { id, status: "open", data: { message: "Hello from the direct plugin" } } })
+        expect(await call("forms.mark", { id, status: "done" })).toMatchObject({ ok: true, output: { id, status: "done" } })
+        expect(await call("forms.list", { status: "open" })).toMatchObject({ ok: true, output: [] })
+        expect(await call("forms.list", { status: "done" })).toMatchObject({ ok: true, output: [{ id }] })
       }
     }
     finally {

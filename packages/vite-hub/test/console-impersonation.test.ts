@@ -13,7 +13,7 @@ import { installViteHubConsoleOperations } from "./support/console-operations.ts
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { cookieJar, siteActionBrowser } from "./support/site-token.ts"
-import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 import type { AuthConsoleHostOptions } from "../../auth/src/console-types.ts"
 import type { ConsoleCallerUser } from "@vite-hub/internal/console-signature"
@@ -103,7 +103,7 @@ describe("impersonation with signed Site access tokens", () => {
     signedApp({ sections: ["auth:read"] })
     const response = await operation("auth.impersonate", { userId: "user-1" })
     expect(response.status).toBe(403)
-    expect(await operationRpcResponseResult(response)).toMatchObject({ code: "CONSOLE_ACCESS_DENIED", message: expect.stringContaining("read-only") })
+    expect(await operationRpcResponseResult(response)).toMatchObject({ code: "WHOCALLS_NOT_ALLOWED", fix: expect.stringContaining('without ":read"') })
     expect(state.hosts).toEqual([])
   })
 

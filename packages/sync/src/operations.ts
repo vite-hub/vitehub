@@ -1,7 +1,7 @@
 import { defineOperation, table } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
-import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
 import type { SyncChangeEntry, SyncSummary } from "./inspect.ts"
 
 export type { SyncChangeEntry, SyncSummary } from "./inspect.ts"
@@ -13,8 +13,8 @@ async function installed() {
   return { sync, inspect }
 }
 
-function defineSyncOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "section" | "user">): OperationDefinition<Input, Output> {
-  return defineOperation({ ...definition, cli: { namespace: "sync", ...definition.cli }, section: "sync", user: false })
+function defineSyncOperation<Input, Output>(definition: Omit<OperationInit<Input, Output> & { name: string }, "section" | "user">): OperationDefinition<Input, Output> {
+  return defineOperation({ ...definition, section: "sync", user: false })
 }
 
 function formatList(rows: SyncSummary[]): string {
@@ -38,6 +38,7 @@ const list = defineSyncOperation<Record<string, never>, SyncSummary[]>({
   description: "List the Sync definitions with their write mode, live streams, subset columns, action names, row count, change count, exit count, floor, last seq, whether the change log triggers are on the table, and the scope columns that the triggers watch.",
   input: v.object({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "sync.list",
   run: async () => {
     const { sync, inspect } = await installed()
@@ -54,6 +55,7 @@ const changes = defineSyncOperation<{ name: string, limit?: number, before?: num
     before: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1), v.description("Only changes with a lower seq."))),
   }),
   kind: "read",
+  mcp: { catalog: true },
   name: "sync.changes",
   run: async (input) => {
     const { sync, inspect } = await installed()

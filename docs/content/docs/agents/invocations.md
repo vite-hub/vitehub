@@ -445,7 +445,7 @@ Pass extra Capabilities in `capabilities`, such as `runAgent(agent, { prompt }, 
 [Recover interrupted Invocations](/docs/agents/invocation-storage#recover-interrupted-invocations) details recovery by store owner and host lifecycle. When no process owns a record, keep these guarantees in mind.
 
 - An expired lease does not prove its Driver stopped.
-- A Workflow retry of a `running` Agent turn never reruns the Driver even after lease expiry. It fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`, marks the record `failed`, and blocks later attempts of the same run (even when the stored error is redacted).
+- A Workflow retry of a `running` Agent turn never reruns the Driver even after lease expiry. It fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`, marks the record `failed`, and blocks later attempts of the same run (even when the stored error is redacted). With [`stepLog`](/docs/agents/invocation-storage#continue-an-interrupted-workflow-turn), the retry of a model Driver continues the turn from its last finished step.
 - Cancelling a `running` record stores a durable request until the owner observes it.
 - Cancelling a `pending` record stores a durable request that the next worker reads and records before starting its Driver.
 - A `pending` status does not prove an earlier Driver never started, except for Workflow-backed Agent turns which start their Driver only after marking the record `running`.

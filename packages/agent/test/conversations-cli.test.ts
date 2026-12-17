@@ -24,7 +24,7 @@ afterEach(async () => {
   for (const directory of directories.splice(0)) await rm(directory, { force: true, recursive: true })
 })
 
-function run(args: string[], answer: (body: unknown) => Response = body => operationRpcResponse(body, { ok: true, value: exported })) {
+function run(args: string[], answer: (url: string) => Response = url => operationRpcResponse(url, { ok: true, output: exported })) {
   const calls: Array<{ body: unknown, url: string }> = []
   const stdout: string[] = []
   const stderr: string[] = []
@@ -34,8 +34,8 @@ function run(args: string[], answer: (body: unknown) => Response = body => opera
       cwd,
       env: {},
       fetch: async (url, init) => {
-        calls.push({ body: operationRpcRequest(init?.body), url: String(url) })
-        return answer(init?.body)
+        calls.push({ body: operationRpcRequest(url, init?.body), url: String(url) })
+        return answer(String(url))
       },
       rootDir: cwd,
       stderr: { write: chunk => stderr.push(String(chunk)) },
@@ -53,14 +53,14 @@ describe("vitehub conversations export", () => {
     expect(result.stdout).toBe(exported.text)
     expect(result.calls).toEqual([{
       body: { input: { agent: "support", channel: "telegram", format: "markdown", media: false, thread: "telegram:456" }, operation: "conversations.export" },
-      url: "https://app.example.com/_vitehub/rpc",
+      url: "https://app.example.com/_vitehub/rpc/conversations.export",
     }])
     expect(result.stderr).toContain("Transcripts are not durable")
   })
 
   it("asks for the JSON archive and writes the files and the attachments to a directory", async () => {
     const json = { ...exported, filename: "history.json", format: "json", mimeType: "application/json", text: "{\"schemaVersion\":1}\n" }
-    const result = await run(["--agent", "support", "--channel", "telegram", "--thread", "telegram:456", "--format", "json", "--output", "chat", "--url", "https://app.example.com"], body => operationRpcResponse(body, { ok: true, value: json }))
+    const result = await run(["--agent", "support", "--channel", "telegram", "--thread", "telegram:456", "--format", "json", "--output", "chat", "--url", "https://app.example.com"], url => operationRpcResponse(url, { ok: true, output: json }))
     expect(result.code).toBe(0)
     expect(result.calls[0]!.body).toMatchObject({ input: { format: "json", media: true } })
     expect(result.stdout).toBe(`Wrote 2 messages and 1 attachments to ${join(result.cwd, "chat")}\n`)
@@ -69,7 +69,7 @@ describe("vitehub conversations export", () => {
     const again = await runConversationsExportCli(["support", "telegram", "t", "--output", join(result.cwd, "chat"), "--url", "https://app.example.com"], {
       cwd: result.cwd,
       env: {},
-      fetch: async (_url, init) => operationRpcResponse(init?.body, { ok: true, value: json }),
+      fetch: async url => operationRpcResponse(url, { ok: true, output: json }),
       rootDir: result.cwd,
       stderr: { write: () => true },
       stdout: { write: () => true },
@@ -79,7 +79,7 @@ describe("vitehub conversations export", () => {
 
   it("refuses a file name or a media path that leaves the output directory, and writes nothing", async () => {
     for (const bad of [{ filename: "../escape.md" }, { filename: "/tmp/absolute.md" }, { media: [{ base64: photo, path: "media/../../escape.png" }] }, { media: [{ base64: photo, path: "../escape.png" }] }, { filename: "" }]) {
-      const result = await run(["support", "telegram", "t", "--output", "out", "--url", "https://app.example.com"], body => operationRpcResponse(body, { ok: true, value: { ...exported, ...bad } }))
+      const result = await run(["support", "telegram", "t", "--output", "out", "--url", "https://app.example.com"], url => operationRpcResponse(url, { ok: true, output: { ...exported, ...bad } }))
       expect(result.code, JSON.stringify(bad)).toBe(1)
       expect(result.stderr).toContain("outside the output directory")
       await expect(readFile(join(result.cwd, "out", "telegram-456.md"))).rejects.toThrow()
@@ -89,7 +89,7 @@ describe("vitehub conversations export", () => {
   })
 
   it("reports a coded failure with its fix, and refuses attachments without a directory", async () => {
-    const failed = await run(["support", "telegram", "t", "--url", "https://app.example.com"], body => operationRpcResponse(body, { code: "CHANNELS_NOT_FOUND", fix: "Run `vitehub channels list`.", message: "No such Channel.", ok: false, status: 404 }))
+    const failed = await run(["support", "telegram", "t", "--url", "https://app.example.com"], url => operationRpcResponse(url, { failure: { code: "CHANNELS_NOT_FOUND", fix: "Run `vitehub channels list`.", why: "No such Channel.", status: 404 }, ok: false }))
     expect(failed.code).toBe(1)
     expect(failed.stderr).toBe("CHANNELS_NOT_FOUND: No such Channel.\nFix: Run `vitehub channels list`.\n")
     const usage = await run(["support", "telegram", "t", "--media", "--url", "https://app.example.com"])

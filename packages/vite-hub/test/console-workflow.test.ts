@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ConsoleRequestError } from "../src/console/runtime/client/request.ts"
 import { cancelConsoleWorkflow, controlConsoleWorkflow, isConsoleWorkflowRunActive, parseConsoleWorkflowPayload, readConsoleWorkflow, sendConsoleWorkflowEvent, startConsoleWorkflow } from "../src/console/runtime/client/workflow.ts"
-import { operationRpcFetch, operationRpcRequest } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcFetch, operationRpcRequest } from "./support/operation-rpc.ts"
 
 const base = "/app/_vitehub/api/workflow"
 const calls: Array<{ input: unknown, operation: string }> = []
@@ -11,7 +11,7 @@ let answer: unknown
 beforeEach(() => {
   calls.length = 0
   vi.stubGlobal("fetch", operationRpcFetch(vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-    calls.push(operationRpcRequest(init?.body))
+    calls.push(operationRpcRequest(_url, init?.body))
     const result = answer as { ok: boolean, status?: number }
     return Response.json(result, { status: result.ok ? 200 : result.status })
   })))

@@ -12,7 +12,7 @@ import { resolveGeneratedConsoleApp } from "../src/console/vite.ts"
 import { freePort, startBuiltServer } from "./content-preview-fixture.ts"
 import { consoleTestKey, signedRpcRequest } from "./support/console-signature.ts"
 import { createProject, path, runCli } from "./support/content-cms.ts"
-import { operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const _standardContext: NonNullable<Parameters<typeof createFormsHandler>[0]["context"]> = getStandardContext
 
@@ -81,7 +81,7 @@ describe("Forms in a built Nitro 3 app", () => {
     try {
       const call = async <T>(operation: string, input: unknown): Promise<T> => {
         const signed = await signedRpcRequest({ input, key: ci.key, operation, url: `${publicUrl}/_vitehub/rpc` })
-        const response = await server.fetch("/_vitehub/rpc", { body: await signed.text(), headers: signed.headers, method: "POST" })
+        const response = await server.fetch(new URL(signed.url).pathname, { body: await signed.text(), headers: signed.headers, method: "POST" })
         const body = await operationRpcResponseResult(response) as { code?: string, message?: string, ok: boolean, value: T }
         if (!body.ok) throw new Error(`${operation} failed: ${body.code} ${body.message}`)
         return body.value
@@ -124,19 +124,19 @@ describe("Forms in a built Nitro 3 app", () => {
         const result = await runCli(root, app(), ["forms", ...args, "--url", url, "--json"])
         expect(result.stderr).toBe("")
         expect(result.exitCode).toBe(0)
-        return JSON.parse(result.stdout) as unknown
+        return (JSON.parse(result.stdout) as { output: unknown }).output
       }
       expect(await cli("mark", id, "spam")).toMatchObject({ id, status: "spam" })
       expect(await cli("get", id)).toMatchObject({ id, form: "contact", status: "spam", data: { email: "ada@example.com", message: "Hello" } })
       expect(await cli("list", "--status", "spam", "--form", "contact")).toEqual([expect.objectContaining({ id })])
       expect(await cli("--status", "open")).toEqual([])
       const table = await runCli(root, app(), ["forms", "list", "--url", url])
-      expect(table.stdout.split("\n")[0]).toMatch(/^ID +FORM +STATUS +SENT AT +TEXT$/)
+      expect(table.stdout).toMatch(/^ID +FORM +STATUS +SENT AT +TEXT$/m)
       expect(table.stdout).toContain(`${id}  contact  spam`)
-      expect((await runCli(root, app(), ["forms", "mark", id, "done", "--url", url])).stdout).toBe(`Marked ${id} done.\n`)
+      expect((await runCli(root, app(), ["forms", "mark", id, "done", "--url", url])).stdout).toMatch(new RegExp(`Marked ${id} done\\.\\n+changed: yes\\n`))
       const wrong = await runCli(root, app(), ["forms", "mark", id, "closed", "--url", url])
-      expect(wrong.exitCode).toBe(1)
-      expect(wrong.stderr).toContain("status")
+      expect(wrong.exitCode).toBe(2)
+      expect(wrong.stdout + wrong.stderr).toContain("--status")
     }
     finally {
       await server.close()

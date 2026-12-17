@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
+import { rpcCall, rpcOutput, rpcRoute } from "./support/browser-rpc.mjs";
 import { body, capture, collections, contribution, fixture, origin, output } from "./console-content-fixture.mjs";
 
 test("Content hydrates Rich without changing stored Markdown", { timeout: 120_000 }, async () => {
@@ -639,8 +640,8 @@ test("A media field uploads a dropped or pasted file and refuses a file of the w
       ...collections[0],
       schema: { ...collections[0].schema, properties: { ...collections[0].schema.properties, cover } },
     };
-    await page.route("**/_vitehub/rpc", async (route) => {
-      const { m: operation, a: [input = {}], i } = route.request().postDataJSON();
+    await page.route(rpcRoute, async (route) => {
+      const { operation, input } = rpcCall(route);
       let value;
       if (operation === "sections.list")
         value = {
@@ -665,7 +666,7 @@ test("A media field uploads a dropped or pasted file and refuses a file of the w
           }],
         };
       } else return route.fallback();
-      return route.fulfill({ json: { t: "s", i, r: value } });
+      return rpcOutput(route, operation, value);
     });
     await page.goto(`${origin}/_vitehub/content/en/weather`);
     await page.getByRole("button", { name: "Show 1 more" }).click();
@@ -794,21 +795,15 @@ test("The dashboard lists the documents edited last under each collection", { ti
       title: id === "weather" ? "July in Thailand" : `Document ${id.slice(-1)}`,
       updatedAt: new Date(Date.now() - (index + 1) * 3_600_000).toISOString(),
     }));
-    await page.route("**/_vitehub/rpc", async (route) => {
-      const { m: operation, a: [input = {}], i } = route.request().postDataJSON();
+    await page.route(rpcRoute, async (route) => {
+      const { operation, input } = rpcCall(route);
       if (operation === "sections.list")
-        return route.fulfill({
-          json: {
-            t: "s",
-            i,
-            r: {
-              sections: ["content"],
-              contributions: [{ ...contribution, pages: [{ id: "overview", label: "Overview", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } }] }],
-              projectName: "Content playground",
-              scoped: true,
-              auth: false,
-            },
-          },
+        return rpcOutput(route, operation, {
+          sections: ["content"],
+          contributions: [{ ...contribution, pages: [{ id: "overview", label: "Overview", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } }] }],
+          projectName: "Content playground",
+          scoped: true,
+          auth: false,
         });
       if (operation !== "documents.action" || input.action !== "overview") return route.fallback();
       const value = {
@@ -821,7 +816,7 @@ test("The dashboard lists the documents edited last under each collection", { ti
         })),
         activity: [],
       };
-      return route.fulfill({ json: { t: "s", i, r: value } });
+      return rpcOutput(route, operation, value);
     });
     await page.goto(`${origin}/_vitehub/content`);
     await page.getByText("Collections", { exact: true }).first().waitFor();

@@ -30,12 +30,12 @@ interface ListInput { cursor?: string, limit?: number }
 function appConsole(poll: (index: number) => Summary[] | { cursor?: string, invocations: Summary[] } | "unavailable") {
   const inputs: ListInput[] = []
   let polls = 0
-  const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
-    const input = operationRpcRequest(init?.body).input as ListInput
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    const input = operationRpcRequest(url, init?.body).input as ListInput
     inputs.push(input)
     const page = poll(input.cursor === undefined ? polls++ : polls - 1)
-    if (page === "unavailable") return operationRpcResponse(init?.body, { code: "UNAVAILABLE", message: "unavailable", ok: false, status: 503 })
-    return operationRpcResponse(init?.body, { ok: true, value: Array.isArray(page) ? { invocations: page } : page })
+    if (page === "unavailable") return operationRpcResponse(url, { failure: { code: "UNAVAILABLE", why: "unavailable", status: 503 }, ok: false })
+    return operationRpcResponse(url, { ok: true, output: Array.isArray(page) ? { invocations: page } : page })
   })
   return { fetch: fetch as unknown as typeof globalThis.fetch, inputs }
 }
@@ -132,9 +132,9 @@ describe("vitehub agent invocations wait-idle", () => {
 
   it("reads the Console once per poll for a deployed --url", async () => {
     const methods: string[] = []
-    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
-      methods.push(operationRpcRequest(init?.body).operation)
-      return operationRpcResponse(init?.body, { ok: true, value: { invocations: [summary("a", "completed"), summary("b", "running")] } })
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      methods.push(operationRpcRequest(url, init?.body).operation)
+      return operationRpcResponse(url, { ok: true, output: { invocations: [summary("a", "completed"), summary("b", "running")] } })
     })
     const result = await waitIdle(["--timeout", "1s", "--json"], fetch as unknown as typeof globalThis.fetch)
 

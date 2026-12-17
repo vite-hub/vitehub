@@ -165,8 +165,8 @@ describe("root app secret", () => {
     const lines = Object.fromEntries(printed.text().split("\n").filter(line => line && !line.startsWith("#")).map(line => line.split("=") as [string, string]))
     expect(Object.keys(lines)).toEqual(["VITEHUB_CONSOLE_KEY_CI", "VITEHUB_CONSOLE_PRIVATE_KEY_CI"])
     const key = readConsoleSigningKey({ VITEHUB_CONSOLE_PRIVATE_KEY_CI: lines.VITEHUB_CONSOLE_PRIVATE_KEY_CI })!
-    const url = "https://app.example.com/_vitehub/rpc"
-    const body = JSON.stringify({ a: [{}], i: "1", m: "project.get", t: "q" })
+    const url = "https://app.example.com/_vitehub/rpc/project.get"
+    const body = JSON.stringify({})
     const headers = new Headers(await signConsoleRequest({ body, caller: { via: "cli" }, key, method: "POST", url }))
     const keys = readConsolePublicKeys({ VITEHUB_CONSOLE_KEY_CI: lines.VITEHUB_CONSOLE_KEY_CI })
     if (!(keys instanceof Map)) throw new Error(keys.message)

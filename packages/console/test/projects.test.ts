@@ -34,7 +34,7 @@ describe("project store", () => {
     expect(target?.key.name).toBe(project!.keyVariable.slice("VITEHUB_CONSOLE_KEY_".length))
     const { rows } = await client.execute("SELECT key_sealed FROM console_projects")
     expect(String(rows[0]?.key_sealed)).not.toContain(target!.key.privateKey)
-    const url = "https://app.example.com/_vitehub/rpc"
+    const url = "https://app.example.com/_vitehub/rpc/kv.list"
     const headers = new Headers(await signConsoleRequest({ body: "{}", caller: { via: "cli" }, key: target!.key, method: "POST", url }))
     const keys = readConsolePublicKeys({ [project!.keyVariable]: project!.publicKey })
     if (!(keys instanceof Map)) throw new Error(keys.message)

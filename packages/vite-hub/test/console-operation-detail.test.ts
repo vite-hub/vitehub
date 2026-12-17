@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ConsoleContributedSection, ConsoleSpecDetail } from "../src/console/runtime/definitions.ts"
 import { parseConsoleContributedSection } from "../src/console/runtime/definitions.ts"
 import { fitsConsoleView } from "../src/console/runtime/components/console-view-spec.ts"
-import { operationRpcFetch, operationRpcRequest } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcFetch, operationRpcRequest } from "./support/operation-rpc.ts"
 import OperationDetail from "../src/console/runtime/components/console-operation-detail.vue"
 import OperationView from "../src/console/runtime/components/console-operation-view.vue"
 
@@ -48,7 +48,7 @@ afterEach(() => {
 
 async function openReports(query = "", section: ConsoleContributedSection = details) {
   vi.stubGlobal("fetch", operationRpcFetch(async (_url: string, init: RequestInit) => {
-    const { operation, input } = operationRpcRequest(init.body)
+    const { operation, input } = operationRpcRequest(_url, init.body)
     const value: unknown = await request(operation, input, init.signal)
     return value instanceof Response ? value : Response.json({ ok: true, value })
   }))

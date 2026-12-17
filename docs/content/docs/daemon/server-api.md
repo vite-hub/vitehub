@@ -170,7 +170,7 @@ Without `--url`, a command calls the dev server of this project. With `--url`, i
 | Command | Operation | Does |
 | --- | --- | --- |
 | `vitehub daemon list` | `daemon.list` | Lists the Daemons with status, holder, last heartbeat, restarts, and last error. |
-| `vitehub daemon get <name>` | `daemon.get` | Shows one Daemon with its state. `--json` prints the record. |
+| `vitehub daemon get <name>` | `daemon.get` | Shows one Daemon with its state. `--json` prints the record in `output`. |
 | `vitehub daemon restart <name>` | `daemon.restart` | Stops the Daemon and starts it again. |
 
 `get` returns these fields:

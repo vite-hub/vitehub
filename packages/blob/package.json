@@ -1,6 +1,6 @@
 {
   "name": "@vite-hub/blob",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "Vite-first blob storage primitives and deployment integration for ViteHub.",
   "keywords": [
     "blob",
@@ -153,7 +153,6 @@
     "@valibot/to-json-schema": "catalog:runtime",
     "@vite-hub/runtime": "workspace:*",
     "aws4fetch": "catalog:storage",
-    "birpc": "catalog:runtime",
     "cjs-module-lexer": "2.3.0",
     "defu": "catalog:unjs",
     "h3": "catalog:unjs",

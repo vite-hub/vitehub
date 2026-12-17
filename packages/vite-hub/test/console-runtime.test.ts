@@ -23,6 +23,7 @@ it.each(["before", "after"])("keeps the replacement when an older load finishes 
     description: "Identify a runtime installation.",
     input: v.strictObject({}),
     kind: "read",
+    mcp: { catalog: true },
     name,
     run: () => name,
     section: "fixture",

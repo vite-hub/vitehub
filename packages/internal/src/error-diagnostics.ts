@@ -128,6 +128,14 @@ export const internalErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ detail }: { detail: string }) => detail,
       fix: "Pass the prompt or resource the arguments that `prompts/list` or `resources/templates/list` describes for it.",
     },
+    INTERNAL_MCP_ELICITATION_MISSING: {
+      why: ({ detail }: { detail: string }) => detail,
+      fix: "Use an MCP client that supports elicitation in form mode.",
+    },
+    INTERNAL_MCP_INPUT_REQUIRED: {
+      why: "The tool call stops here to ask the person. The MCP client calls the tool again with the answer.",
+      fix: "Do not catch this error in the tool. When a `catch` block gets it, throw it again.",
+    },
     INTERNAL_MCP_METHOD_FAILED: {
       why: ({ name }: { name: string }) => `${name} failed on the server.`,
       fix: "Read the server log for the error of the MCP prompt or resource that the message names, and fix its handler.",

@@ -181,6 +181,7 @@ it.each([
   "trustPolicy: no-downgrade\ntrustPolicyExclude:\n  - semver@6.3.1\ntrustPolicyIgnoreAfter: 1440\n",
   "blockExoticSubdeps: false\n",
   "blockExoticSubdeps: true\n",
+  "supportedArchitectures:\n  cpu:\n    - current\n    - wasm32\n",
 ])("accepts pnpm workspace settings that run no code: %s", async settings => {
   const root = await fixture();
   await writeFile(join(root, "pnpm-workspace.yaml"), `packages:\n  - .\n${settings}`);
