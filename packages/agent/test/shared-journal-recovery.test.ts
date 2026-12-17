@@ -477,7 +477,7 @@ describe("step log of an inline Chat turn", () => {
     const steps = async () => (await restarted.store.getSteps(id)).map(step => step.key).sort()
     await vi.waitFor(async () => expect(await steps()).toEqual(stepLog ? stepKeys : []), { timeout: 5_000 })
     const turns = async () => (await restarted.store.list({ agentName: "support" })).invocations
-    return { first, id, locks, order, restarted, steps, turns }
+    return { files, first, id, locks, order, restarted, steps, turns }
   }
 
   it.each(["a hard stop", "a shutdown drain"])("continues the turn in the next process after %s", async (stop) => {
@@ -504,6 +504,38 @@ describe("step log of an inline Chat turn", () => {
     expect(order.charge).toHaveBeenCalledOnce()
     for (const turn of await turns()) expect(await restarted.store.getSteps(turn.id)).toEqual([])
     first.wake()
+  })
+
+  it("keeps the steps when another starting process claims the Chat retry", async () => {
+    const { files, id, order, restarted, turns } = await interruptOrderTurn(true)
+    const other = await startProcess(files, [], { order, stepLog: true })
+    await drainInlineChatInvocations({ timeoutMs: 0 })
+    await vi.waitFor(async () => expect(await restarted.store.claim(id, "next-process", 1)).toBe(true), { timeout: 5_000 })
+    const release = restarted.store.release
+    let released = false
+    let resume = () => {}
+    const paused = new Promise<void>((resolve) => { resume = resolve })
+    vi.spyOn(restarted.store, "release").mockImplementation(async (...args) => {
+      const result = await release(...args)
+      if (args[0] === id) {
+        released = true
+        await paused
+      }
+      return result
+    })
+    try {
+      restarted.boot()
+      await vi.waitFor(() => expect(released).toBe(true), { timeout: 5_000 })
+      expect(await other.store.getSummary(id)).toMatchObject({ status: "failed" })
+      other.boot()
+      await vi.waitFor(async () => expect((await turns()).map(turn => turn.status).sort()).toEqual(["completed", "failed"]), { timeout: 10_000 })
+      expect(order.prompts[1]).toContain("AGENT_TOOL_CALL_INTERRUPTED")
+      expect(order.lookup).toHaveBeenCalledOnce()
+      expect(order.charge).toHaveBeenCalledOnce()
+    }
+    finally {
+      resume()
+    }
   })
 
   it("fails the retry when the next process has another model", async () => {

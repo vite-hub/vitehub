@@ -49,6 +49,7 @@ export interface InlineChatInvocation extends InlineChatTurn {
 }
 
 export interface InterruptedChatRecord {
+  steps?: readonly AgentInvocationStep[]
   agentName: string
   channelId?: string
   message: ReturnType<Message["toJSON"]>
@@ -243,19 +244,16 @@ export async function resumeInterruptedChatInvocation(options: {
   chatOptions: AgentChatOptions | undefined
   record: InterruptedChatRecord
   persistNotice: (messageId: string) => Promise<void>
-  /** The steps that recovery took from the Invocations that it failed, by Invocation ID. */
-  interruptedSteps: ReadonlyMap<string, readonly AgentInvocationStep[]>
   waitUntil: ViteAgentRouteRuntimeContext["waitUntil"]
 }): Promise<boolean> {
-  const { adapter, agent, agentName, chat, chatOptions, interruptedSteps, persistNotice, record, waitUntil } = options
+  const { adapter, agent, agentName, chat, chatOptions, persistNotice, record, waitUntil } = options
   if (!isRuntimeRecord(record) || typeof record.threadId !== "string" || !isRuntimeRecord(record.message) || typeof record.message.id !== "string") return false
   // SAFETY: Agent Definitions expose the invocation journal; only its optional summary reader is used.
   const invocations = isRuntimeRecord(agent) && isRuntimeRecord(agent.invocations) ? agent.invocations as { getSummary?: (id: string) => unknown } : undefined
-  let steps: readonly AgentInvocationStep[] | undefined
+  const steps = record.steps
   const summary = await Promise.resolve()
     .then(async () => {
       const id = await agentInvocationId(record.runId, agentName)
-      steps = interruptedSteps.get(id)
       return await invocations?.getSummary?.(id)
     })
     .catch(() => undefined)

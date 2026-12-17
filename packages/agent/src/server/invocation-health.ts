@@ -29,7 +29,7 @@ export async function failInterruptedAgentInvocations(
     canRecover?: () => boolean
     recover: (invocation: AgentInvocationSummary) => boolean | Promise<boolean>
     /** Gets the steps of each Invocation that has a step log, before the `failed` status deletes them. */
-    interruptedSteps?: (id: string, steps: AgentInvocationStep[]) => void
+    interruptedSteps?: (id: string, steps: AgentInvocationStep[]) => Promise<void>
   },
 ): Promise<number> {
   const before = options.before ?? Date.now()
@@ -56,7 +56,7 @@ export async function failInterruptedAgentInvocations(
       if (!canRecover() || (current?.status !== "pending" && current?.status !== "running")) return false
       if (!await options.recover(current) || !canRecover()) return false
       const steps = options.interruptedSteps && await store.getSteps?.(invocation.id)
-      if (steps?.length) options.interruptedSteps?.(invocation.id, steps)
+      if (steps?.length) await options.interruptedSteps?.(invocation.id, steps)
       updated = await store.update(invocation.id, { error: { message }, status: "failed", timestamp }, claimId)
     }
     finally {

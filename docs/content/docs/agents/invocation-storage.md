@@ -732,7 +732,7 @@ A [shutdown](/docs/agents/process-hosts) that interrupts an inline Chat turn kee
 
 The limits of a Workflow turn apply, with these differences:
 
-- **Only the recovery at start continues a turn.** That recovery gives the steps to the retry in the memory of the process. When the [sweep](#recover-interrupted-invocations) of another instance fails the record first, the store deletes the steps, and the retry starts the turn from zero.
+- **Only the recovery at start continues a turn.** Before it marks the Invocation `failed`, recovery saves the steps in the interrupted Chat record in State. The instance that claims the retry reads them there. When the [sweep](#recover-interrupted-invocations) of another instance fails the record first, the store deletes the steps, and the retry starts the turn from zero.
 - **A log that cannot continue.** When the turn stopped before its first step, or the log is not complete, for example after a large step, the retry starts the turn from zero, as it does without `stepLog`. A Workflow retry fails in this case.
 - **A changed Agent.** When the fingerprint of the new process is different, the retry fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`, as a Workflow retry does.
 - **One retry.** A retry that stops too is not retried. The store deletes its steps.
