@@ -63,7 +63,7 @@ export const gatewayDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: ({ binding, gateway }: { binding: string, gateway: string }) => `Add { "binding": "${binding}", "provider": "${gateway}" } with its provider IDs to \`federated_credentials\` in the Wrangler config. The binding exists only in a deployed Worker, so pass \`apiKey\` in local development.`,
     },
     GATEWAYS_FEDERATION_EXCHANGE_FAILED: {
-      why: ({ provider, status }: { provider: string, status: number }) => `[vitehub] The ${provider} token exchange failed with HTTP status ${status}.`,
+      why: ({ provider, status }: { provider: string, status?: number }) => `[vitehub] The ${provider} token exchange failed${status === undefined ? " before a response arrived" : ` with HTTP status ${status}`}.`,
       fix: ({ provider }: { provider: string }) => `Check the IDs in ${provider}({ federation }), and check that the federation rule of ${provider} accepts the issuer, audience, and subject of the identity token.`,
     },
     GATEWAYS_FEDERATION_TOKEN_MISSING: {

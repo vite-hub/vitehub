@@ -68,15 +68,16 @@ function exchangeApiKey({ provider, url, body }: TokenExchange, identityToken: A
   let cached: { renewAt: number, token: string } | undefined
   let pending: Promise<string> | undefined
   async function exchange(context: AiGatewayContext): Promise<string> {
-    const assertion = await resolveAiGatewaySecret(identity, context.env ? { env: context.env } : {})
+    const assertion = await resolveAiGatewaySecret(identity, context.env ? { env: context.env } : {}).catch(() => undefined)
     if (!assertion) throw gatewayDiagnostics.GATEWAYS_FEDERATION_TOKEN_MISSING({ provider })
-    const response = await fetch(url, { body: JSON.stringify(body(assertion)), headers: { "content-type": "application/json" }, method: "POST" })
+    const response = await fetch(url, { body: JSON.stringify(body(assertion)), headers: { "content-type": "application/json" }, method: "POST", redirect: "error" }).catch(() => undefined)
+    if (!response) throw gatewayDiagnostics.GATEWAYS_FEDERATION_EXCHANGE_FAILED({ provider })
     const result: unknown = response.ok ? await response.json().catch(() => undefined) : undefined
-    if (!isRecord(result) || typeof result.access_token !== "string" || !result.access_token) {
+    if (!isRecord(result) || typeof result.access_token !== "string" || !result.access_token.trim()) {
       throw gatewayDiagnostics.GATEWAYS_FEDERATION_EXCHANGE_FAILED({ provider, status: response.status })
     }
     const lifetime = typeof result.expires_in === "number" && result.expires_in > 0 ? result.expires_in : 0
-    cached = { renewAt: Date.now() + (lifetime - Math.min(renewMarginSeconds, lifetime / 2)) * 1000, token: result.access_token }
+    cached = { renewAt: Date.now() + (lifetime - renewMarginSeconds) * 1000, token: result.access_token }
     return result.access_token
   }
   return async (context) => {

@@ -149,8 +149,8 @@ describe("anthropic({ federation })", () => {
     expect(modelRequests().map(request => request.headers.authorization)).toEqual(["Bearer access-1", "Bearer access-1", "Bearer access-2"])
   })
 
-  it("does not keep a token without a lifetime", async () => {
-    replies = [{ body: { access_token: "short" } }]
+  it.each([undefined, 60])("does not reuse a token with expires_in %s", async (expiresIn) => {
+    replies = [{ body: { access_token: "short", expires_in: expiresIn } }]
     const gateway = claude()
     await resolveAiGatewayRoute(gateway, "claude-code", {})
     await resolveAiGatewayRoute(gateway, "claude-code", {})
@@ -177,6 +177,19 @@ describe("anthropic({ federation })", () => {
     await expect(aborted).rejects.toThrow("caller left")
     expect((await other).apiKey).toBe("access-1")
     expect(exchanges()).toHaveLength(1)
+  })
+
+  it("discards errors from the identity source and exchange transport", async () => {
+    const failure = new Error("jwt-secret")
+    const gateway = claude(vi.fn(async () => "jwt-secret").mockRejectedValueOnce(failure))
+    vi.mocked(globalThis.fetch).mockRejectedValueOnce(failure)
+    for (const code of ["GATEWAYS_FEDERATION_TOKEN_MISSING", "GATEWAYS_FEDERATION_EXCHANGE_FAILED"]) {
+      const error = await resolveAiGatewayRoute(gateway, "claude-code", {}).catch((reason: unknown) => reason)
+      expect(error).toMatchObject({ code })
+      expect(String(error)).not.toContain("jwt-secret")
+      expect(error).not.toHaveProperty("cause", failure)
+    }
+    expect((await resolveAiGatewayRoute(gateway, "claude-code", {})).apiKey).toBe("access-1")
   })
 
   it("does not keep a failed exchange, and keeps tokens and bodies out of the error", async () => {
