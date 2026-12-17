@@ -55,6 +55,7 @@ it("returns the session of an interrupted turn only to the retry of that turn", 
     expect(await store.consume("42#vitehub-retry")).toEqual({ cursor: "running" })
     await store.begin({ cursor: "running" }, "42")
     expect(await store.consume("43#vitehub-retry")).toBeUndefined()
+    expect(await store.consume("42#vitehub-retry")).toEqual({ cursor: "running" })
     await store.begin({ cursor: "running", instructions: "digest" }, "42")
     expect(await store.consume("42#vitehub-retry")).toEqual({ cursor: "running", instructions: "digest" })
     await store.begin({ cursor: "running" }, "42")

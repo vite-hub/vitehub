@@ -43,10 +43,10 @@ const openProviderSessionDatabase = vi.hoisted(() => vi.fn(async (path: string) 
       cursors.delete(threadId)
     }),
     get: vi.fn(async (threadId: string) => cursors.get(threadId)),
-    take: vi.fn(async (key: string) => {
-      const cursor = cursors.get(key)
-      cursors.delete(key)
-      return cursor
+    take: vi.fn(async (key: string, replacement: (cursor: unknown) => unknown) => {
+      const next = replacement(cursors.get(key))
+      if (next === undefined) cursors.delete(key)
+      else cursors.set(key, next)
     }),
     path,
     set: vi.fn(async (threadId: string, resumeCursor: unknown) => {
@@ -1993,13 +1993,13 @@ describe("Provider Agent Driver", () => {
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
     await adapter.generate(context(threadId) as never)
     const durableStore = await lastDurableProviderSessionStore()
-    const storedCursor = await durableStore.get(persistedThreadId)
+    const take = durableStore.take.getMockImplementation()!
     const initialGetCalls = durableStore.take.mock.calls.length
     let releaseConsume!: () => void
     const consumeBlocked = new Promise<void>(resolve => releaseConsume = resolve)
-    durableStore.take.mockImplementationOnce(async () => {
+    durableStore.take.mockImplementationOnce(async (key, replacement) => {
       await consumeBlocked
-      return storedCursor
+      await take(key, replacement)
     })
 
     const controller = new AbortController()

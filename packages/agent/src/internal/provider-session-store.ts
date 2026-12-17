@@ -58,7 +58,7 @@ export async function openProviderSessionStore(
       return undefined
     }
     let state: ProviderResumeState | undefined
-    store.take(sessionKey, storedCursor => {
+    await store.take(sessionKey, storedCursor => {
       const record = isProviderSessionCursorRecord(storedCursor) ? storedCursor : undefined
       if (record?.[providerSessionCursorRecordKey] === "invalidated" || (record?.provider !== undefined && record.provider !== provider)) return undefined
       if (record?.[providerSessionCursorRecordKey] === "running" && (!messageId || record.retryMessageId !== messageId)) return record
