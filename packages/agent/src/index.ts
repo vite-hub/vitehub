@@ -3958,10 +3958,8 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
     },
     result: Promise.resolve(run),
   }
-  if (settled) {
-    controllerOptions.settled = settled
-    if (parentAbortSignal) controllerOptions.parentAbortSignal = parentAbortSignal
-  }
+  if (settled) controllerOptions.settled = settled
+  if ((settled || queuedTurnJournal) && parentAbortSignal) controllerOptions.parentAbortSignal = parentAbortSignal
   return createBackedAgentInvocationController(controllerOptions)
 }
 

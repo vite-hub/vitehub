@@ -629,3 +629,22 @@ it("queues a Database turn only when the active libSQL client is shared", async 
     shared.close()
   }
 })
+
+it("cancels a queued turn when its caller aborts", async () => {
+  const turn = queuedTurn({ steps: ["Done."] })
+  const caller = new AbortController()
+  const invocation = await startAgentInvocation(turn.agent, runtime(), { prompt: "hello", abortSignal: caller.signal })
+  caller.abort()
+  await vi.waitFor(async () => expect((await turn.record())?.cancelRequestedAt).toBeDefined())
+  await turn.deliver()
+  await expect(invocation.inspect()).resolves.toMatchObject({ invocation: { status: "cancelled" } })
+  expect(turn.model.prompts).toHaveLength(0)
+})
+
+it("does not start the Driver after losing the queue claim", async () => {
+  const turn = queuedTurn({ steps: ["Done."] })
+  await turn.start()
+  const signal = AbortSignal.abort()
+  await expect(runQueuedAgentTurn({ attempts: 1, payload: sent[0]!.message, signal })).rejects.toBe(signal.reason)
+  expect(turn.model.prompts).toHaveLength(0)
+})
