@@ -48,6 +48,7 @@ const singleFramework: Record<string, string> = {
   "reference/doctor-rules.md nuxt.config.ts": "Each example shows the config that one Doctor rule reports.",
   "auth/protect-pages.md nuxt.config.ts": "The page guard reads the meta of Nuxt pages, so the page is about Nuxt apps only.",
   "reference/doctor-rules.md vite.config.ts": "Each example shows the config that one Doctor rule reports.",
+  "web-container/vivari.md vite.config.ts": "vivariVitePlugin() is for a plain Vite app. Any other server serves prepareVivariAssets() itself, as the page shows next.",
   "ui/installation.md nuxt/nuxt.config.ts": "The page installs the Vue UI package in Nuxt and in Vite side by side.",
   "ui/installation.md nuxt/defaults/nuxt.config.ts": "The page installs the Vue UI package in Nuxt and in Vite side by side.",
   "ui/installation.md vite/vite.config.ts": "The page installs the Vue UI package in Nuxt and in Vite side by side.",

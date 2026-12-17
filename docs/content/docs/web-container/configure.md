@@ -39,12 +39,27 @@ console.log(await seed.text())
 ```
 
 - `"install"` runs `npm install`. `"pnpm-install"` uses pnpm with a flat `node_modules` directory. `"dev"` and `"build"` run the npm scripts of the app. An array runs that command line.
-- Only one `run("dev")` may be active, also while it spawns. Another call rejects until the process exits. Call `kill()` and await `exit` before you start it again.
+- Only one `run("dev")` or `run(command, { preview: true })` may be active, also while it spawns. Another call rejects until the process exits. Call `kill()` and await `exit` before you start it again.
 - `output` is a stream that you read once. It buffers up to 65,536 characters and drops more output until its reader catches up.
 - `text()` resolves with the last 65,536 characters of output after the process exits.
 - Pass `signal` to kill the process with an `AbortController`.
 
 `container.fs` is the WebContainer file system API: `readFile`, `writeFile`, `readdir`, `mkdir`, `rm`, and `watch`. Only one container runs per page. Call `container.teardown()` before you boot another.
+
+## Run a built server from an archive
+
+`unpackArchive()` turns a tar or tar.gz of a built Node server into `files`, and `preview: true` makes any command the preview, as `"dev"` is.
+
+```ts [src/playground.ts] fragment
+import { bootWebContainer, unpackArchive } from "@vite-hub/web-container"
+
+const files = await unpackArchive(await fetch("/app.tar.gz"))
+const container = await bootWebContainer({ files })
+const server = await container.run(["node", "server/index.mjs"], { preview: true })
+const { url } = await server.previewReady
+```
+
+`previewReady` rejects if the process exits before a server listens on `PORT`.
 
 ## Pass secrets to one process
 

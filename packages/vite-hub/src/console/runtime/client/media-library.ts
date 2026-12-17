@@ -27,6 +27,8 @@ export interface ConsoleMediaCrop {
 
 /** One file of the media library. */
 export interface ConsoleMediaFile {
+  screens?: Record<string, number>
+  quality?: number
   alt?: string
   caption?: string
   color?: string
@@ -128,7 +130,7 @@ export interface ConsoleMediaClient {
   remove(pathnames: readonly string[]): Promise<{ failed: Array<{ message: string, pathname: string }>, removed: string[] }>
   removeCropReplacement(pathname: string, crop: string): Promise<ConsoleMediaFile>
   removeFolder(path: string, force?: boolean): Promise<{ removed: number }>
-  update(pathname: string, patch: { alt?: string | null, caption?: string | null, crops?: Record<string, { aspect: string, focal?: ConsoleMediaFocal | null } | null>, focal?: ConsoleMediaFocal | null }): Promise<ConsoleMediaFile>
+  update(pathname: string, patch: { screens?: Record<string, number> | null, quality?: number | null, alt?: string | null, caption?: string | null, crops?: Record<string, { aspect: string, focal?: ConsoleMediaFocal | null } | null>, focal?: ConsoleMediaFocal | null }): Promise<ConsoleMediaFile>
   upload(file: File, options?: ConsoleMediaUploadOptions): Promise<ConsoleMediaUploadResult>
   /** The documents that use each pathname, in collections the user may read. */
   usage(pathnames: readonly string[]): Promise<Record<string, ConsoleMediaReferenceDocument[]>>
