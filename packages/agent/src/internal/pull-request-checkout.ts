@@ -227,7 +227,7 @@ export async function preparePullRequestCheckout(
     "git init -q",
     `git remote add origin ${shellQuote(`https://github.com/${plan.repository}.git`)}`,
     ...(plan.headRepository ? [`git remote add head ${shellQuote(`https://github.com/${plan.headRepository}.git`)}`] : []),
-    `git fetch --no-tags --depth=100 origin ${fetchRefspecs}`,
+    `git fetch -q --no-tags --depth=100 origin ${fetchRefspecs}`,
     plan.mount ? "git checkout -q --detach refs/vitehub/head" : "git reset -q --hard refs/vitehub/head",
     ...(baseTrackingRef ? [`git branch -f vitehub-base ${shellQuote(baseTrackingRef)} >/dev/null`] : []),
     "git branch -f vitehub-head HEAD >/dev/null",

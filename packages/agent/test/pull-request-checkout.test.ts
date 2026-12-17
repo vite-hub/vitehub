@@ -398,6 +398,17 @@ describe("pull request checkout", () => {
     await expect(preparePullRequestCheckout(fixture.session, plan, { env: fixture.env })).rejects.toThrow(message)
   })
 
+  it("reports the checkout error on the first line after a successful fetch", async () => {
+    const fixture = await githubFixture()
+    const index = join(fixture.workspace, "index")
+    await writeFile(`${index}.lock`, "")
+    await expect(preparePullRequestCheckout(fixture.session, {
+      headSha: fixture.headSha,
+      mount: "vitehub",
+      repository: "vite-hub/vitehub",
+    }, { env: { ...fixture.env, GIT_INDEX_FILE: index } })).rejects.toThrow(/^[^\n]*index\.lock/)
+  })
+
   it("rejects a webhook SHA that the repository does not have", async () => {
     const fixture = await githubFixture()
     await expect(preparePullRequestCheckout(fixture.session, {
