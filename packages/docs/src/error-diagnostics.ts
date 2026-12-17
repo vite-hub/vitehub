@@ -44,6 +44,10 @@ export const docsErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ problems }: { problems: readonly string[] }) => `Broken docs links:\n${problems.map(problem => `- ${problem}`).join("\n")}`,
       fix: "Fix each link that the message lists in the page that it names, or add the target to `checkDocsLinks({ excludeLinks })` when it is served outside the docs output.",
     },
+    DOCS_NITRO_3_MISSING: {
+      why: "[@vite-hub/docs] The docs server needs Nitro 3, but this app builds its server with Nitro 2. Nuxt 4.7 uses Nitro 3 when the package.json of the app lists the `nitro` package.",
+      fix: "Run `pnpm add nitro`. If package.json already lists `nitro`, remove the configuration that selects Nitro 2.",
+    },
     DOCS_OUTPUT_MISSING: {
       why: ({ root }: { root: string }) => `Docs output does not exist: ${root}`,
       fix: "Build the docs site first, or pass `checkDocsLinks({ dir })` the folder that the build writes.",
