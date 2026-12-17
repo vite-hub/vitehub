@@ -48,22 +48,30 @@ export async function openProviderSessionStore(
     await store.delete(sessionKey)
     invalidatedSessions.delete(sessionKey)
   }
+  const running = (state: ProviderResumeState, messageId: string) => ({
+    ...providerSessionCursorRecord("running", state, provider),
+    retryMessageId: `${messageId}${interruptedChatRetrySuffix}`,
+  })
   const consume = async (messageId?: string): Promise<ProviderResumeState | undefined> => {
     if (invalidatedSessions.has(sessionKey)) {
       await invalidate()
       return undefined
     }
-    const storedCursor = await store.take(sessionKey)
-    const record = isProviderSessionCursorRecord(storedCursor) ? storedCursor : undefined
-    if (record?.[providerSessionCursorRecordKey] === "invalidated" || (record?.provider !== undefined && record.provider !== provider)) return undefined
-    if (record?.[providerSessionCursorRecordKey] === "running" && (!messageId || record.retryMessageId !== messageId)) return undefined
-    const cursor = providerNativeThreadId(storedCursor)
-    if (cursor === undefined) return undefined
-    return { cursor, ...(typeof record?.instructions === "string" ? { instructions: record.instructions } : {}) }
+    let state: ProviderResumeState | undefined
+    store.take(sessionKey, storedCursor => {
+      const record = isProviderSessionCursorRecord(storedCursor) ? storedCursor : undefined
+      if (record?.[providerSessionCursorRecordKey] === "invalidated" || (record?.provider !== undefined && record.provider !== provider)) return undefined
+      if (record?.[providerSessionCursorRecordKey] === "running" && (!messageId || record.retryMessageId !== messageId)) return record
+      const cursor = providerNativeThreadId(storedCursor)
+      if (cursor === undefined) return undefined
+      state = { cursor, ...(typeof record?.instructions === "string" ? { instructions: record.instructions } : {}) }
+      return messageId ? running(state, messageId) : undefined
+    })
+    return state
   }
   return {
     async begin(state, messageId) {
-      await store.set(sessionKey, { ...providerSessionCursorRecord("running", state, provider), retryMessageId: `${messageId}${interruptedChatRetrySuffix}` })
+      await store.set(sessionKey, running(state, messageId))
     },
     async commit(state) {
       await store.set(sessionKey, providerSessionCursorRecord("ready", state, provider))
