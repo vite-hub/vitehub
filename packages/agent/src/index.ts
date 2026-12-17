@@ -172,7 +172,7 @@ import type {
   ReadonlyWorkspaceFacade,
   WorkspaceName,
 } from "@vite-hub/workspace"
-import type { WorkflowClient, WorkflowDefinition, WorkflowDuration, WorkflowStep, WorkflowStepOptions, WorkflowWaitForEventOptions } from "@vite-hub/workflow"
+import type { WorkflowClient, WorkflowDefinition, WorkflowDuration, WorkflowJson, WorkflowStep, WorkflowStepOptions, WorkflowWaitForEventOptions } from "@vite-hub/workflow"
 import type { TraceActivityContext, TraceEventLogEntry } from "@vite-hub/runtime"
 import {
   agentWorkflowNames,
@@ -4075,7 +4075,33 @@ export interface AgentStepOptions extends WorkflowStepOptions {
   waitForEvent?: WorkflowWaitForEventOptions & { type: string }
 }
 
+type AgentStepResult<TOutput> = WorkflowJson<{ text: string | undefined, output: TOutput | undefined }>
+
 /** Checkpoints the child Agent's text and output in the parent Workflow. The host owns the checkpoint. */
+export function runAgentStep<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TOutput = unknown,
+  TData = unknown,
+>(
+  step: WorkflowStep,
+  name: string,
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
+  options?: AgentStepOptions & { waitForEvent?: undefined },
+): Promise<AgentStepResult<TOutput>>
+export function runAgentStep<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TOutput = unknown,
+  TData = unknown,
+>(
+  step: WorkflowStep,
+  name: string,
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
+  options?: AgentStepOptions,
+): Promise<AgentStepResult<TOutput> | null>
 export async function runAgentStep<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
