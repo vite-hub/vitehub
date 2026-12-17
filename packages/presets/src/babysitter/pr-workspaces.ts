@@ -346,20 +346,20 @@ export function createPullRequestWorkspaces(options: {
         }
         const candidates: SweepCandidate[] = [];
         const staleTrash: string[] = [];
-        const pendingTrash: { path: string; record?: StoredRecord }[] = [];
+        const pendingTrash: string[] = [];
         const deleteSession = async (record: StoredRecord | undefined) => {
           if (record?.session) await options.deleteSession?.(record.repository, record.number, record.session);
         };
         const isLowDisk = async () =>
           minFreeRatio > 0 && await statfs(root).then(info => info.blocks > 0 && info.bavail / info.blocks < minFreeRatio, () => false);
-        const trashEntry = async (name: string) => {
+        const trashEntry = async ({ name, usedAt }: SweepCandidate) => {
           const release = await tryLock(name);
           if (!release) return { locked: true as const };
           let trash: string | undefined;
           let record: StoredRecord | undefined;
           try {
             record = await readRecord(join(root, name));
-            trash = await trashLocked(name);
+            if (record?.at === usedAt) trash = await trashLocked(name);
           } finally {
             await release(trash !== undefined);
           }
@@ -369,7 +369,7 @@ export function createPullRequestWorkspaces(options: {
           for (const entry of entriesToCheck) {
             if (entry.dropped || entry.evicted) continue;
             if (!await isLowDisk()) return true;
-            const result = await trashEntry(entry.name);
+            const result = await trashEntry(entry);
             if (result.locked) continue;
             if (!result.trash) { entry.dropped = true; continue; }
             entry.evicted = true;
@@ -428,21 +428,12 @@ export function createPullRequestWorkspaces(options: {
           }
           if (trash) {
             removed.push({ name, reason: reason ?? "unknown" });
-            pendingTrash.push({ path: trash, record: current ?? record });
+            pendingTrash.push(trash);
+            await deleteSession(current ?? record);
           }
         });
-        await runBounded(
-          [
-            ...staleTrash.map(path => ({ path, ignoreErrors: true as const })),
-            ...pendingTrash.map(item => ({ ...item, ignoreErrors: false as const })),
-          ],
-          sweepIoConcurrency,
-          async (item) => {
-            if (item.ignoreErrors) { await deleteTrash(item.path).catch(() => undefined); return; }
-            await deleteTrash(item.path);
-            await deleteSession(item.record);
-          },
-        );
+        await runBounded(staleTrash, sweepIoConcurrency, path => deleteTrash(path).catch(() => undefined));
+        await runBounded(pendingTrash, sweepIoConcurrency, deleteTrash);
         candidates.sort((left, right) => left.usedAt - right.usedAt);
         const checkedNotLowDisk = await evictLowDisk(candidates);
         const surviving = candidates.filter(entry => !entry.evicted && !entry.dropped);
@@ -463,7 +454,7 @@ export function createPullRequestWorkspaces(options: {
             if (!release) { entry.dropped = true; return; }
             try {
               const current = await readRecord(entry.directory);
-              if (!current) { entry.dropped = true; return; }
+              if (current?.at !== entry.usedAt) { entry.dropped = true; return; }
               const cached = freshBytes(current);
               if (cached !== undefined) { entry.bytes = cached; return; }
               const bytes = await diskUsage(entry.directory);
@@ -478,12 +469,12 @@ export function createPullRequestWorkspaces(options: {
           }
         }
         let total = surviving.reduce((sum, entry) => entry.dropped ? sum : sum + (entry.bytes ?? 0), 0);
-        const budgetTrash: { path: string; record?: StoredRecord }[] = [];
+        const budgetTrash: string[] = [];
         if (total > budgetBytes) {
           for (const entry of surviving) {
             if (total <= budgetBytes) break;
             if (entry.dropped || entry.evicted) continue;
-            const result = await trashEntry(entry.name);
+            const result = await trashEntry(entry);
             if (result.locked) {
               if (entry.bytes === undefined) entry.dropped = true;
               continue;
@@ -492,12 +483,10 @@ export function createPullRequestWorkspaces(options: {
             if (!result.trash) { entry.dropped = true; continue; }
             entry.evicted = true;
             removed.push({ name: entry.name, reason: "budget" });
-            budgetTrash.push({ path: result.trash, record: result.record });
+            budgetTrash.push(result.trash);
+            await deleteSession(result.record);
           }
-          await runBounded(budgetTrash, sweepIoConcurrency, async ({ path, record }) => {
-            await deleteTrash(path);
-            await deleteSession(record);
-          });
+          await runBounded(budgetTrash, sweepIoConcurrency, deleteTrash);
         }
         if (!checkedNotLowDisk || measuredAny || budgetTrash.length > 0) await evictLowDisk(surviving);
         let keptBytes = 0;

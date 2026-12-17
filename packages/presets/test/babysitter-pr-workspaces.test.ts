@@ -274,6 +274,50 @@ describe("Babysitter PR workspaces", () => {
     expect(await readFile(duLog, "utf8")).toBe("");
   });
 
+  it("cleans up a terminal session even if another status lookup fails", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-error-"));
+    roots.push(root);
+    const deleteSession = vi.fn(async () => {});
+    const pool = createPullRequestWorkspaces({ root, deleteSession });
+    for (const number of [1, 2]) {
+      const entry = await pool.acquire("acme/app", number);
+      await entry.record({ head: "a", ok: true, resumable: true, session: "run-" + number });
+      await entry.release();
+    }
+    let signalReady!: () => void;
+    const ready = new Promise<void>(resolve => { signalReady = resolve; });
+    await expect(pool.sweep(async (_repository, number) => {
+      if (number === 1) {
+        signalReady();
+        return "terminal";
+      }
+      await ready;
+      throw new Error("status failed");
+    })).rejects.toThrow("status failed");
+    expect(deleteSession).toHaveBeenCalledWith("acme/app", 1, "run-1");
+  });
+
+  it.each([0, 100])("skips a workspace refreshed during eviction with minFreePercent %i", async (minFreePercent) => {
+    let now = Date.now();
+    const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-refresh-"));
+    roots.push(root);
+    const pool = createPullRequestWorkspaces({ root, budgetGb: 0, minFreePercent, now: () => now });
+    const pass = async () => {
+      const entry = await pool.acquire("acme/app", 1);
+      await entry.record({ head: "a", ok: true });
+      await entry.release();
+    };
+    await pass();
+    const result = await pool.sweep(async () => {
+      now++;
+      await pass();
+      return "open";
+    });
+    expect(result.removed).toEqual([]);
+    expect(existsSync(join(root, "acme+app+1", "state.json"))).toBe(true);
+    expect((await pool.sweep(async () => "open")).removed).toHaveLength(1);
+  });
+
   it("preserves cross-process locks, refreshes idle state under lock, and bounds sweep concurrency", async () => {
     let now = 1_700_000_000_000;
     const root = await mkdtemp(join(tmpdir(), "vitehub-pr-workspaces-locks-"));
