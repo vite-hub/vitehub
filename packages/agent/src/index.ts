@@ -4115,29 +4115,33 @@ export async function runAgentStep<
   name: string,
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
   input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-  { delay, waitForEvent, version, ...options }: AgentStepOptions = {},
+  { delay, waitForEvent: wait, version, ...options }: AgentStepOptions = {},
 ): Promise<WorkflowJson<{ text: string | undefined, output: TOutput | undefined }> | null> {
   const child = agentInvocationName(agent, {})
   if (!child && !version) throw invocationDiagnostics.AGENT_WORKFLOW_CHILD_UNNAMED()
-  const portable = cloneWorkflowJsonValue({ ...input, abortSignal: undefined })
-  const identity = JSON.stringify([child, version, portable, delay, waitForEvent], (_key, value: unknown) =>
+  const { abortSignal: callerSignal, ...payload } = input
+  // SAFETY: The JSON clone preserves the input fields and the caller's signal stays outside the clone.
+  let snapshot = cloneWorkflowJsonValue(payload) as typeof input
+  const waitForEvent = wait && { ...wait }
+  const identity = JSON.stringify([child, version, snapshot, delay, waitForEvent], (_key, value: unknown) =>
     isRuntimeRecord(value) && !Array.isArray(value)
       ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
       : value)
-  input.abortSignal?.throwIfAborted()
-  if (delay !== undefined) await abortable(input.abortSignal, "Agent delay cancelled.", () => step.sleep(`${name} delay`, delay))
+  callerSignal?.throwIfAborted()
+  if (delay !== undefined) await abortable(callerSignal, "Agent delay cancelled.", () => step.sleep(`${name} delay`, delay))
   if (waitForEvent) {
-    const event = await abortable(input.abortSignal, "Agent event wait cancelled.", () => step.waitForEvent(`${name} event`, waitForEvent))
-    input.abortSignal?.throwIfAborted()
+    const event = await abortable(callerSignal, "Agent event wait cancelled.", () => step.waitForEvent(`${name} event`, waitForEvent))
+    callerSignal?.throwIfAborted()
     if (!event) return null
-    input = { ...input, context: { ...input.context, workflowEvent: event } }
+    snapshot = { ...snapshot, context: { ...snapshot.context, workflowEvent: event } }
   }
-  input.abortSignal?.throwIfAborted()
+  callerSignal?.throwIfAborted()
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity))
+  callerSignal?.throwIfAborted()
   const fingerprint = btoa(String.fromCharCode(...new Uint8Array(hash)))
   const checkpoint = await step.do(name, { ...options, retries: options.retries ?? { limit: 0 } }, async ({ signal }) => {
-    const abortSignal = input.abortSignal ? AbortSignal.any([signal, input.abortSignal]) : signal
-    const [error, result] = await runAgent<TRuntimeConfig, CALL_OPTIONS, TOutput, TData>(agent, { ...input, abortSignal })
+    const abortSignal = callerSignal ? AbortSignal.any([signal, callerSignal]) : signal
+    const [error, result] = await runAgent<TRuntimeConfig, CALL_OPTIONS, TOutput, TData>(agent, { ...snapshot, abortSignal })
     if (error) throw error
     return { fingerprint, result: { text: result.text, output: result.output } }
   })

@@ -122,3 +122,25 @@ it("rejects a checkpoint for a different child or payload", async () => {
   }
   expect(run).toHaveBeenCalledOnce()
 })
+
+it("runs and replays the input captured before the caller mutates it", async () => {
+  const memo = new Map<string, unknown>()
+  const run = vi.fn()
+  const agent = defineAgent({
+    name: "reviewer",
+    runtime: false,
+    driver: { run: async ({ input }) => {
+      run()
+      expect(input.context?.label).toBe("original")
+      return String(input.prompt)
+    } },
+  })
+  const input = { prompt: "one", context: { label: "original" } }
+  const pending = runAgentStep(steps(memo), "review", agent, input)
+  input.prompt = "two"
+  input.context.label = "changed"
+  await expect(pending).resolves.toMatchObject({ text: "one" })
+  const replay = await runAgentStep(steps(memo), "review", agent, { prompt: "one", context: { label: "original" } })
+  expect(replay).toMatchObject({ text: "one" })
+  expect(run).toHaveBeenCalledOnce()
+})
