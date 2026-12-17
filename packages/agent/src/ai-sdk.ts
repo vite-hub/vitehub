@@ -1759,7 +1759,6 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       }
       try {
         generated = await agent.generate(originalCallInput as never) as GenerateTextResult<ToolSet, never, never>
-        await context.stepLog?.end()
         originalGenerated = generated
       }
       catch (error) {

@@ -5,7 +5,8 @@
  * Workflow retry of an interrupted turn gives the loop the recorded results and continues after them.
  * `put` adds a step only while this attempt holds the Invocation and the key is new. When a model step
  * or the start of a tool call is not confirmed, the call fails, so a log never has a gap that a retry
- * could run a second time.
+ * could run a second time. The log does not hold the calls after the loop, such as an output repair
+ * call. A retry of an attempt that stopped after the loop replays the loop and makes those calls again.
  */
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { readAgentErrorProperty } from "../agent-error.ts"
@@ -33,8 +34,6 @@ export interface AgentStepToolCall {
 export interface AgentStepLog {
   /** Starts the log before the main loop. Returns false when the turn runs without a log. */
   begin(): Promise<boolean>
-  /** Marks the end of the main loop. A retry does not continue past it. */
-  end(): Promise<void>
   middleware: LanguageModelMiddleware
   /** Loads the steps of an interrupted attempt. Returns false when a retry cannot continue from them. */
   resume(steps: ReadonlyArray<{ key: string, value: string }>): boolean
@@ -80,9 +79,6 @@ export function createAgentStepLog(put: (key: string, value: string) => Promise<
       if (!active) console.warn("[vitehub] The Invocations store did not confirm the first step of this Workflow turn, so the turn runs without a step log, and a Workflow retry cannot continue it.")
       return active
     },
-    async end() {
-      if (active && !await put("loop-end", formatVersion)) throw unconfirmed()
-    },
     middleware: {
       wrapGenerate: async ({ doGenerate }) => {
         if (!active) return await doGenerate()
@@ -99,7 +95,7 @@ export function createAgentStepLog(put: (key: string, value: string) => Promise<
     },
     resume(steps) {
       const entries = new Map(steps.map(step => [step.key, step.value]))
-      if (entries.get("begin") !== formatVersion || entries.has("incomplete") || entries.has("loop-end")) return false
+      if (entries.get("begin") !== formatVersion || entries.has("incomplete")) return false
       for (const [key, value] of entries) recorded.set(key, value)
       return true
     },
