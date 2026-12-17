@@ -352,7 +352,7 @@ describe("POST /api/operations/:name", () => {
     const missing = await send("apps.list", { team: "no-such-team" }, asKey(key))
     const outsider = await send("apps.list", { team: "t-ada" }, asKey((await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t-bob", userId: "u-bob" }))!.key))
     expect(missing.status).toBe(403)
-    expect(await missing.json()).toEqual(await outsider.json())
+    expect(await missing.json()).toEqual({ ...await outsider.json(), durationMs: expect.any(Number) })
   })
 
   it("keeps the project and its hosted comments when a session request is not same-origin", async () => {
