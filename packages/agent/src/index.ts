@@ -2546,6 +2546,7 @@ async function executeAgentInvocationWithCapacityLease<
   try {
     const adapterContext = toAgentAdapterRunContext(invocation)
     if (options.kind === "run" && !options.renderOutput) adapterContext.nativeStructuredOutput = false
+    if (invocationJournal?.stepLog) adapterContext.stepLog = invocationJournal.stepLog
     await invocationJournal?.watchCancellation(invocationCancellationDriver(definition))
     invocation.input.abortSignal?.throwIfAborted()
     if (invocationJournal && !invocationJournal.reusedTerminal && !invocationJournal.dispatchAllowed()) {
@@ -3713,7 +3714,7 @@ async function executeAgentInvocation<
         ...(retryChannelItemFailure ? { retryPending: retryChannelItemFailure } : {}),
       })
       : undefined
-    if (invocationJournal?.driverInterrupted && (invocationJournal.claimStatus === "owned" || !(exclusive || inheritedClaim))) {
+    if (invocationJournal?.driverInterrupted && (invocationJournal.claimStatus === "owned" || !(exclusive || inheritedClaim)) && !await invocationJournal.resumeInterruptedDriver()) {
       const error = Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id: invocationJournal.id }), { isRetryable: false as const })
       await invocationJournal.finish("failed", error)
       throw error

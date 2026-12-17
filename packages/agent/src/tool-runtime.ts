@@ -8,6 +8,8 @@ import {
 import type { ExecutionBudget } from "@vite-hub/runtime"
 import { defineGrant, type Grant } from "@vite-hub/runtime/internal/grant"
 
+import type { AgentStepLog } from "./internal/step-log.ts"
+import { invocationDiagnostics } from "./invocation-diagnostics.ts"
 import type {
   AgentRuntimeContext,
   AgentToolDefinition,
@@ -95,6 +97,8 @@ const toolApprovalGrantContextKey: unique symbol = Symbol("vitehub.agent.tool-ap
 type AgentToolApprovalExecutionContext = AgentToolExecutionContext & { [toolApprovalGrantContextKey]?: AgentToolApprovalGrant }
 const toolExecutionBudgetKey: unique symbol = Symbol("vitehub.agent.tool-execution-budget")
 type BudgetedToolExecutionContext = AgentToolExecutionContext & { [toolExecutionBudgetKey]?: ExecutionBudget }
+const toolCallStartKey: unique symbol = Symbol("vitehub.agent.tool-call-start")
+type LoggedToolExecutionContext = AgentToolExecutionContext & { [toolCallStartKey]?: () => Promise<void> }
 
 /**
  * Create a single-use grant for an approval request that a tool policy issued.
@@ -217,6 +221,7 @@ function withToolPolicy(tool: AgentToolDefinition): AgentToolDefinition {
       }
 
       context?.abortSignal?.throwIfAborted()
+      await (context as LoggedToolExecutionContext | undefined)?.[toolCallStartKey]?.()
       const budget = (context as BudgetedToolExecutionContext | undefined)?.[toolExecutionBudgetKey]
       if (budget) budget.recordToolCall()
       const chargedContext = executionBudgetHandledBy(tool) && budget
@@ -299,6 +304,51 @@ export function withAgentToolExecutionBudget<TTools extends AgentToolSet>(tools:
     const wrappedTool = copyToolWithOverrides(tool, { execute: wrappedExecute })
     budgetWrappedExecutors.set(wrappedTool, wrappedExecute)
     return [name, wrappedTool]
+  })) as TTools
+}
+
+/**
+ * Give the tools of a Workflow turn the results that the step log holds, and record the calls that run.
+ *
+ * A call with a recorded end returns that end and runs nothing. A call that an interrupted attempt started
+ * runs again only when the tool sets `replay: "safe"`. The start is recorded after the tool policy allowed
+ * the call, so a call that the policy stopped is not reported as interrupted.
+ */
+export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, log?: AgentStepLog): TTools {
+  if (!log) return tools
+
+  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
+    if (!tool || typeof tool !== "object" || typeof tool.execute !== "function") {
+      return [name, tool]
+    }
+
+    const execute = tool.execute
+    const safe = tool.replay === "safe"
+    const policyOwner = agentToolPolicyOwners.get(tool)
+    const wrappedExecute = async (input: unknown, context?: AgentToolExecutionContext) => {
+      const call = context?.toolCallId ? log.toolCall(context.toolCallId) : undefined
+      if (!call) return await execute.call(tool, input, context)
+      if (call.replay) return call.replay()
+      if (call.interrupted && !safe) throw invocationDiagnostics.AGENT_TOOL_CALL_INTERRUPTED({ name })
+      let started = false
+      const start = async () => {
+        await call.start(!safe)
+        started = true
+      }
+      const loggedContext: LoggedToolExecutionContext = { ...context, [toolCallStartKey]: start }
+      try {
+        if (!policyOwner) await start()
+        const output: unknown = await execute.call(tool, input, policyOwner ? loggedContext : context)
+        await call.finish(output)
+        return output
+      }
+      catch (error) {
+        if (started) await call.fail(error)
+        throw error
+      }
+    }
+    approvalPreservingExecutorOwners.set(wrappedExecute, policyOwner ?? null)
+    return [name, copyToolWithOverrides(tool, { execute: wrappedExecute })]
   })) as TTools
 }
 

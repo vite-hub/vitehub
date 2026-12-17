@@ -97,6 +97,13 @@ describe("operations capability", () => {
     expect(await decide(operations({ approve: ["demo.rename"], include: ["demo.*"], registry }), "demo_rename")).toBe("require-approval")
   })
 
+  it("lets a Workflow retry run an interrupted read again, and no write", async () => {
+    const resolved = await tools(operations({ include: ["demo.*"], registry }))
+    expect(resolved.demo_whoami!.replay).toBe("safe")
+    expect(resolved.demo_rename!.replay).toBeUndefined()
+    expect(resolved.demo_remove!.replay).toBeUndefined()
+  })
+
   it("passes the conversations setting to the operations, and checks it", async () => {
     const read = async (options: { conversations?: "all" | "participant" }) => (await (await tools(operations({ include: ["conversations.export"], registry, ...options }))).conversations_export!.execute!({} as never, {}))
     expect(await read({})).toEqual({ conversations: null })

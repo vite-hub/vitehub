@@ -201,6 +201,7 @@ An observation is one trace event, such as a tool call. During a run, each one g
 - **Claims.** Enforce `claim(id, claimId, leaseMs, { expectedClaimIds })` atomically. Unless `replaceExisting` is `true`, it claims an unclaimed record or replaces a listed claim ID, and rejects any other owner, even an expired one.
 - **Release.** `release(id, claimId)` releases only that claim ID. Journals rotate claim IDs on handoff and after an uncertain renewal, so a timed-out attempt's cleanup cannot release a newer claim.
 - **Fencing.** When a claim replaces another claim ID, expired or not, the store keeps the replaced ID and rejects every later `claim()` with it, also after the new owner releases. So a paused run whose claim was taken over cannot claim again or write its outcome. A release does not replace a claim: an owner that released its own claim can claim again.
+- **Step log.** [`stepLog`](#continue-an-interrupted-workflow-turn) needs `putStep(id, claimId, step)` and `getSteps(id)`. `putStep()` adds the step and returns `true` only when that claim ID holds the record, the record has no terminal status, and the Invocation has no step with that key. In every other case it returns `false` and changes nothing. Delete the steps of an Invocation when its status becomes terminal, and when the record is deleted.
 
 The memory, libSQL, D1, and Postgres stores follow these rules.
 
@@ -320,15 +321,16 @@ Use the direct SQLite adapter when the journal has its own URL, the [`d1` adapte
 
 ### Store invocations in a Postgres Database
 
-On a Postgres Database, the adapter uses two tables, and shared resumable web chat streams use two more. It works with each Postgres driver of a Database: postgres.js, `driver: 'node-postgres'`, and `driver: 'pglite'` in development.
+On a Postgres Database, the adapter uses three tables, and shared resumable web chat streams use two more. It works with each Postgres driver of a Database: postgres.js, `driver: 'node-postgres'`, and `driver: 'pglite'` in development.
 
 | Table | Content |
 | --- | --- |
 | `vitehub_agent_invocations` | One row for each Invocation: the record and its summary as JSON text, the status, Agent name, and other columns that lists filter on, a revision, the claim of the run that owns it (`claim_id`, `claim_token`, `claim_expires_at`), and the claim IDs that another claim replaced (`superseded_claim_ids`). |
 | `vitehub_agent_invocations_observations` | The observations that a running Invocation appends, one row each. When the Invocation ends, the store moves them into its record and deletes the rows. Deleting an Invocation deletes its rows. |
+| `vitehub_agent_invocations_steps` | The [step log](#continue-an-interrupted-workflow-turn) of a running Workflow turn, one row for each step, when the journal sets `stepLog`. The store deletes the rows when the Invocation ends, and with the Invocation. |
 | `vitehub_agent_chat_streams` and `vitehub_agent_chat_stream_chunks` | The streams of web chat routes with [`resumable.scope: 'shared'`](/docs/ui/web-chat#resume-a-web-chat): one row for each stream, and its bytes as chunk rows. |
 
-The store does not create these tables, because the Database user can lack the `CREATE` privilege. ViteHub adds them to the schema of the target Database, the Database of `agent.invocations` or `default`, when that Database uses Postgres. The default journal of a Node build uses separate tables, `vitehub_default_agent_invocations` and `vitehub_default_agent_invocations_observations`, in the `default` Database. Its retention policy does not prune explicit journals. Write and apply their migration with the other tables:
+The store does not create these tables, because the Database user can lack the `CREATE` privilege. ViteHub adds them to the schema of the target Database, the Database of `agent.invocations` or `default`, when that Database uses Postgres. The default journal of a Node build uses separate tables, `vitehub_default_agent_invocations` and `vitehub_default_agent_invocations_observations`, in the `default` Database. It keeps no step log, so it has no steps table. Its retention policy does not prune explicit journals. Write and apply their migration with the other tables:
 
 ```sh
 pnpm vitehub database generate
@@ -359,6 +361,8 @@ export default defineDatabase({
 #### AGENT_INVOCATION_POSTGRES_TABLES_MISSING: Postgres journal tables are missing
 
 The first journal operation fails with `AGENT_INVOCATION_POSTGRES_TABLES_MISSING` when a table does not exist. The error names the tables. Run `vitehub database generate` and `vitehub database migrate`, or add `postgresAgentInvocationTables()` to the schema of the Database that the store uses.
+
+The steps table is optional, so a Database that was migrated before the table existed keeps its journal. Without the table, a turn with `stepLog` logs one warning and runs without a step log. Run the two commands again to add it.
 
 #### AGENT_INVOCATIONS_POSTGRES_DRIVER_UNSUPPORTED: the Postgres client is not supported
 
@@ -426,9 +430,10 @@ A journal keeps only metadata by default.
 
 - `configuration: 'content'` keeps resolved instructions and tool descriptions and schemas, apart from other trace content. The default is `'metadata'`. The default Agent journal turns it on. Older records cannot get it back. It follows the observation limits and marks truncated values.
 - `content: 'content'` keeps prompts, messages, reasoning, tool inputs and outputs, and result text. Set it only when your app must keep them.
+- [`stepLog: true`](#continue-an-interrupted-workflow-turn) keeps the model responses and the tool outputs of a Workflow turn while the turn runs. `content` and `redact` do not change these steps. The store deletes them when the Invocation ends.
 
 ::warning
-`content: 'content'` puts sensitive model content in a durable store. Give it the same access control, retention, and encryption as the source data.
+`content: 'content'` puts sensitive model content in a durable store, and `stepLog` does too while a turn runs. Give the store the same access control, retention, and encryption as the source data.
 ::
 
 ## Redact stored evidence
@@ -655,11 +660,63 @@ Each Agent turn on Cloudflare Workflows or OpenWorkflow starts two Workflow runs
 
 The recovery run reads every second for one minute, then every minute for one hour, then every 30 minutes, for up to one day. After a normal turn it ends at its next read, about one second later. Count two runs per turn when you size the OpenWorkflow worker concurrency. In `vitehub workflow` output and `useWorkflow(name).get()`, the recovery run is a normal run; its result is empty.
 
-An Agent turn on a Workflow runs its Driver at most once. When the process stops during the Driver, the provider retries the run, but the retry finds the record `running` and does not start the Driver again, because a second run could repeat model calls and tool side effects. This is true when the claim of the stopped attempt has expired too. The retry fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`, and the Workflow run and the journal record show `failed`. Further attempts of that run also fail before dispatch, even when error redaction removes the stored diagnostic. A retry of a turn that never reached `running` still starts the Driver. To try again, start a new turn.
+An Agent turn on a Workflow runs its Driver at most once. When the process stops during the Driver, the provider retries the run, but the retry finds the record `running` and does not start the Driver again, because a second run could repeat model calls and tool side effects. This is true when the claim of the stopped attempt has expired too. The retry fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`, and the Workflow run and the journal record show `failed`. Further attempts of that run also fail before dispatch, even when error redaction removes the stored diagnostic. A retry of a turn that never reached `running` still starts the Driver. To try again, start a new turn, or set [`stepLog`](#continue-an-interrupted-workflow-turn) and the retry of a model Driver continues the turn.
 
 For the same reason, a Workflow attempt starts the Driver only after the journal writes `running`. When that write fails, the attempt fails before the Driver and the record stays `pending`, so the Workflow retry can start the Driver. When the Workflow has no retries left, the recovery Workflow records `failed`.
 
 On Vercel, Agents run through the inline Workflow adapter, because Vercel's deterministic native Workflow bundle cannot embed arbitrary handlers. An accepted run starts its journal in the Agent worker, with bounded recovery inside the active execution. Vercel has no lifecycle hook that guarantees recovery after the execution settles, so treat this journal as best-effort and Workflow inspection as the authority. A synchronous start rejection is still recorded as failed. Run inspection reports `mode: "inline"`.
+
+### Continue an interrupted Workflow turn
+
+Set `stepLog: true`, and a Workflow retry continues an interrupted turn of a model Driver from its last finished step:
+
+```ts fragment
+const invocations = defineAgentInvocations({
+  stepLog: true,
+  store,
+})
+```
+
+On an Agent with a built-in store, use the object form: `invocations: { store: 'database', stepLog: true }`.
+
+While the turn runs, the journal writes a step to the store for each model call that returned, and for the start and the end of each tool call. When the process stops, the provider retries the run. The retry reads the steps and starts the loop again, and each call of the stopped attempt gets this result:
+
+| Call in the stopped attempt | In the retry |
+| --- | --- |
+| A model call that returned | Does not run. The loop gets the recorded response. |
+| A tool call that returned or failed | Does not run. The loop gets the recorded output or error. |
+| A tool call that started and did not end, on a tool with `replay: 'safe'` | Runs again. |
+| A tool call that started and did not end, on any other tool | Does not run. The model gets `AGENT_TOOL_CALL_INTERRUPTED` as the error of the call, and decides what to do next. |
+| A model call that did not return | Runs again. |
+
+After the last recorded step, the turn continues with live calls.
+
+`replay` is a field of a tool. Set `replay: 'safe'` only when a second run with the same input does no harm, such as a search or another read:
+
+```ts fragment
+const searchTicketsTool = {
+  name: 'searchTickets',
+  description: 'Search support tickets by query.',
+  inputSchema: searchTicketsInput,
+  replay: 'safe',
+  execute: async input => searchTickets(input.query),
+}
+```
+
+The default is `'never'`. Console Operations with `kind: 'read'` are `'safe'` as Agent tools.
+
+Know these limits before you set `stepLog`:
+
+- **Model Drivers on a Workflow only.** Inline turns, Codex, Claude Code, and function Drivers keep no step log.
+- **Explicit journals only.** The default journal keeps no step log. Set `invocations` on the Agent.
+- **Stores.** The memory, libSQL, D1, and Database stores keep steps. With a custom store that has no `putStep()` and `getSteps()`, `defineAgentInvocations()` throws `AGENT_INVOCATION_STEP_LOG_UNSUPPORTED`.
+- **Only a `running` record continues.** When the record already ended, for example because the recovery run closed it, the retry does not start the Driver.
+- **An interrupted call can still be in progress.** An expired claim does not prove that the stopped attempt is dead. The store rejects its later steps, so it stops when its next model call returns. But a tool call that it already started can finish after the retry reported it as interrupted.
+- **An unconfirmed step stops the turn.** A model response, or the start of a `'never'` tool call, that the store does not confirm fails the turn with `AGENT_INVOCATION_STORE_UNCONFIRMED`, for each value of `enforcement`. A step that was not recorded could run a second time. When the store does not confirm the first step, the turn logs one warning and runs without a step log.
+- **Large steps.** A step of more than 1,048,576 characters is not stored. The turn continues without a step log, and a retry fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`.
+- **After the last step.** A retry of an attempt that stopped after its last model step also fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`.
+- **Approval.** An interrupted `'safe'` call that needs approval asks for approval again.
+- **A changed Agent.** The retry does not compare its instructions and tools with those of the stopped attempt. After a deploy between the two attempts, the turn continues with the recorded steps and the new definition.
 
 ## Store invocations in Cloudflare D1
 

@@ -28,6 +28,7 @@ import { updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts
 import { isAuxiliaryAgentAdapterContext } from "./internal/channels.ts"
 import { ownedAgentInvocationControlId } from "./internal/agent-invocation-response-owner.ts"
 import { openModelSteering, type ModelSteering } from "./internal/model-steering.ts"
+import type { AgentStepLog } from "./internal/step-log.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 import { inspectAgentTools } from "./tool-inspection.ts"
 import { withAgentToolJsonSchemas } from "./tool-schema.ts"
@@ -36,6 +37,7 @@ import {
   copyToolWithOverrides,
   reportWorkspaceMaterialization,
   withAgentToolExecutionBudget,
+  withAgentToolReplay,
   withAgentToolStepReporting,
   withJsonCompatibleToolOutputs,
   toJsonCompatibleValue,
@@ -1403,6 +1405,7 @@ async function createAgent(
   context: AgentAdapterRunContext,
   fallbackCapture?: ReturnType<typeof createWorkspaceFallbackEvidenceCapture>,
   steering?: ModelSteering,
+  stepLog?: AgentStepLog,
 ) {
   const aiSdk = await loadAiSdk()
   const { ToolLoopAgent, isStepCount, jsonSchema } = aiSdk
@@ -1460,7 +1463,8 @@ async function createAgent(
     type: "provider",
   }]))
   const modelTools = { ...resolvedTools, ...providerTools }
-  const toolSet = withAgentToolExecutionBudget(emulatorTools ? await emulatorTools.tools(modelTools) : modelTools, context.executionBudgetActive ? context.executionBudget : undefined)
+  const loggedSteps = stepLog && typeof aiSdk.wrapLanguageModel === "function" && await stepLog.begin() ? stepLog : undefined
+  const toolSet = withAgentToolReplay(withAgentToolExecutionBudget(emulatorTools ? await emulatorTools.tools(modelTools) : modelTools, context.executionBudgetActive ? context.executionBudget : undefined), loggedSteps)
   const inspectedTools = inspectAgentTools(toolSet)
   const telemetryModel = model && typeof model === "object" ? model as { modelId?: unknown, provider?: unknown } : undefined
   if (!isAuxiliaryAgentAdapterContext(context)) {
@@ -1638,7 +1642,9 @@ async function createAgent(
     agent: new ToolLoopAgent({
       ...commonSettings,
       instructions,
-      model: instrumentedModel as never,
+      model: (loggedSteps
+        ? aiSdk.wrapLanguageModel({ model: instrumentedModel as Parameters<typeof aiSdk.wrapLanguageModel>[0]["model"], middleware: loggedSteps.middleware })
+        : instrumentedModel) as never,
       ...(nativeOutput ? { output: nativeOutput } : {}),
       experimental_repairToolCall: undefined,
       ...(steering ? { prepareStep: steering.prepareStep(commonSettings.prepareStep) } : {}),
@@ -1667,7 +1673,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         ? createWorkspaceFallbackEvidenceCapture(fallback.enabled ? fallback.maxToolResults : 8)
         : undefined
       const steering = openAgentSteering(context)
-      const { agent, model, repairOutput, toolRepairUsageCaptures, tools } = await createAgent(options, context, fallbackCapture, steering).catch((error: unknown) => {
+      const { agent, model, repairOutput, toolRepairUsageCaptures, tools } = await createAgent(options, context, fallbackCapture, steering, context.stepLog).catch((error: unknown) => {
         steering?.close()
         throw error
       })
@@ -1753,6 +1759,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       }
       try {
         generated = await agent.generate(originalCallInput as never) as GenerateTextResult<ToolSet, never, never>
+        await context.stepLog?.end()
         originalGenerated = generated
       }
       catch (error) {

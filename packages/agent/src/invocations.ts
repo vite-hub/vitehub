@@ -15,6 +15,8 @@ import { abortLocalAgentInvocation, createAgentInvocationCancellationError, regi
 import { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE, createInvocationObservationStream } from "./internal/invocation-observation-stream.ts"
 import { agentInvocationJournalContentTraceLogSymbol, agentInvocationJournalTraceLogSymbol } from "./trace.ts"
 import { createInvocationClaimId, failInterruptedAgentInvocations } from "./server/invocation-health.ts"
+import { createAgentStepLog } from "./internal/step-log.ts"
+import type { AgentStepLog } from "./internal/step-log.ts"
 
 import type { AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
 import type { AgentInvocationStatus } from "./agent-invocation.ts"
@@ -225,6 +227,12 @@ export interface AgentInvocationStoreUpdateInput {
   timestamp: string
 }
 
+/** One entry of the step log that the model Driver keeps for a Workflow turn. */
+export interface AgentInvocationStep {
+  key: string
+  value: string
+}
+
 export interface AgentInvocationStore {
   /**
    * Prepares a store that connects on first use, such as one that loads its database client and runs migrations.
@@ -256,6 +264,13 @@ export interface AgentInvocationStore {
   delete?(id: string): MaybePromise<AgentInvocationDeleteOutcome>
   /** Deletes terminal records selected by `updatedBefore`, or by the store's configured retention when it is omitted. */
   prune?(options: AgentInvocationStorePruneOptions): MaybePromise<AgentInvocationPruneResult>
+  /**
+   * Adds one step to the step log of an Invocation, and returns whether it did. The store adds the step only
+   * when `claimId` holds the Invocation and no step has this key. It drops the steps of an Invocation when the
+   * status becomes terminal and when the record is deleted. A store without `putStep` and `getSteps` keeps no step log.
+   */
+  putStep?(id: string, claimId: string, step: AgentInvocationStep): MaybePromise<boolean>
+  getSteps?(id: string): MaybePromise<AgentInvocationStep[]>
   /** Updates are idempotent for observations carrying the ViteHub observation identity attribute. */
   update(id: string, input: AgentInvocationStoreUpdateInput, claimId?: string): MaybePromise<AgentInvocationRecord | undefined>
 }
@@ -337,6 +352,13 @@ export interface AgentInvocationsOptions {
   redact?: (observation: AgentInvocationRecord["observations"][number]) => AgentInvocationRecord["observations"][number] | undefined
   /** Rewrite the error stored on a failed invocation. Return undefined to store no error details. A throwing hook stores no error details. */
   redactError?: (error: NonNullable<AgentInvocationRecord["error"]>) => AgentInvocationRecord["error"]
+  /**
+   * Keep a step log for each Workflow turn of a model Driver, so that a Workflow retry of an interrupted turn
+   * continues from its last finished step. While the turn runs, the store holds its model responses and tool
+   * results as the Driver received them: `content` and `redact` do not apply. The store drops them when the
+   * Invocation ends. Defaults to false.
+   */
+  stepLog?: boolean
   store: AgentInvocationStore
   /** Time to wait for one store operation before the journal treats it as unconfirmed. Default 1000 ms; maximum 60000 ms. Raise it for a store in a distant region. */
   storeTimeoutMs?: number
@@ -445,6 +467,14 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
    */
   readonly driverInterrupted: boolean
   readonly claimStatus?: "owned" | "conflict" | "unavailable"
+  /** The step log of this Workflow turn. Absent unless the journal sets `stepLog` and the store keeps steps. */
+  readonly stepLog?: AgentStepLog
+  /**
+   * Loads the step log of the interrupted attempt and clears {@link driverInterrupted}, so the Driver continues from it.
+   * Returns false, and changes nothing, unless this journal holds the claim of a record that is still `running`
+   * and its step log is complete up to a point inside the model loop.
+   */
+  resumeInterruptedDriver(): Promise<boolean>
   context: AgentRuntimeContext<TRuntimeConfig>
   /** The record `id` of this Invocation. */
   readonly id: string
@@ -1822,10 +1852,11 @@ export function applyAgentInvocationStoreUpdate(
   return updated
 }
 
-export function createMemoryAgentInvocationStore(): AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete">> {
+export function createMemoryAgentInvocationStore(): AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete" | "getSteps" | "putStep">> {
   const claims = new Map<string, { claimId: string, expiresAt: number, token: string }>()
   const supersededClaims = new Map<string, Set<string>>()
   const records = new Map<string, AgentInvocationRecord>()
+  const steps = new Map<string, Map<string, string>>()
   let order: string[] = []
   let cursor = 0
   const indexBefore = (before: number): number => {
@@ -1843,6 +1874,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
     records.delete(id)
     claims.delete(id)
     supersededClaims.delete(id)
+    steps.delete(id)
   }
   return {
     claim(id, claimId, leaseMs, options) {
@@ -1948,6 +1980,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
           records.delete(id)
           claims.delete(id)
           supersededClaims.delete(id)
+          steps.delete(id)
         }
         if (ids.length) order = order.filter(id => records.has(id))
       }
@@ -1958,7 +1991,18 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
       if (!record || (claimId && claims.get(id)?.claimId !== claimId)) return
       const updated = applyAgentInvocationStoreUpdate(record, input)
       records.set(id, cloneRecord(updated))
+      if (terminalStatus(updated.status)) steps.delete(id)
       return cloneRecord(updated)
+    },
+    putStep(id, claimId, step) {
+      const record = records.get(id)
+      if (!record || terminalStatus(record.status) || claims.get(id)?.claimId !== claimId || steps.get(id)?.has(step.key)) return false
+      if (!steps.has(id)) steps.set(id, new Map())
+      steps.get(id)!.set(step.key, step.value)
+      return true
+    },
+    getSteps(id) {
+      return Array.from(steps.get(id) ?? [], ([key, value]) => ({ key, value }))
     },
   }
 }
@@ -2078,6 +2122,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
   if (options.enforcement !== undefined && options.enforcement !== "best-effort" && options.enforcement !== "strict") {
     throw agentDiagnostics.AGENT_R0624({ message: '[vitehub] Agent Invocations enforcement must be "best-effort" or "strict".' })
   }
+  if (options.stepLog && !(options.store.putStep && options.store.getSteps)) throw invocationDiagnostics.AGENT_INVOCATION_STEP_LOG_UNSUPPORTED()
   const storeTimeoutMs = options.storeTimeoutMs ?? STORE_OPERATION_TIMEOUT_MS
   if (!Number.isSafeInteger(storeTimeoutMs) || storeTimeoutMs < 1 || storeTimeoutMs > 60_000) {
     throw agentDiagnostics.AGENT_R0624({ message: "[vitehub] Agent Invocations storeTimeoutMs must be an integer between 1 and 60000." })
@@ -2239,6 +2284,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       let workflowDispatchAllowed = false
       let createdNew = false
       let driverInterrupted = false
+      let interruptedWhileRunning = false
       let creationTimedOut = false
       let creationTask: Promise<AgentInvocationStoreCreateResult | undefined> | undefined
       let runningPersisted = false
@@ -2340,6 +2386,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
                 createdNew = result.created
                 driverInterrupted = bindOptions.driverAtMostOnce === true && !result.created
                   && (result.record.status === "running" || (result.record.status === "failed" && result.record.startedAt !== undefined))
+                interruptedWhileRunning = driverInterrupted && result.record.status === "running"
                 created = true
                 cancellationWarningPrepared = (result.record.cancelWarningPending === true && result.record.cancelWarningOwnerId === cancellationOwnerId)
                   || (result.record.cancelNotEnforcedBy !== undefined && result.record.cancelNotEnforcedBy === cancellationDriver?.name)
@@ -2495,6 +2542,10 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       await ensureCreated()
       if (!bindOptions.deferClaim) await renew()
       const baseTraceLog = context.traceLog || createTraceEventLog()
+      const { getSteps, putStep } = store
+      const stepLog = options.stepLog && bindOptions.driverAtMostOnce && getSteps && putStep
+        ? createAgentStepLog((key, value) => boundedStore(() => putStep.call(store, recordId, claimId, { key, value })).then(put => put === true))
+        : undefined
       const update = async (input: AgentInvocationStoreUpdateInput, force = false): Promise<boolean> => {
         let updated = false
         await write(async () => {
@@ -2698,6 +2749,14 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         get reusedTerminal() { return finished && !createdNew },
         get driverInterrupted() { return driverInterrupted },
         get claimStatus() { return ownsRecord ? "owned" : claimConflict ? "conflict" : claimUnavailable ? "unavailable" : "conflict" },
+        ...(stepLog ? { stepLog } : {}),
+        async resumeInterruptedDriver() {
+          if (!stepLog || !getSteps || !interruptedWhileRunning || !ownsRecord) return false
+          const steps = await boundedStore(() => getSteps.call(store, recordId))
+          if (!Array.isArray(steps) || !stepLog.resume(steps)) return false
+          driverInterrupted = false
+          return true
+        },
         async getWorkflowDispatchAttempted() {
           const record = await boundedStore(() => store.getSummary(recordId))
           if (!record || record === storeOperationTimedOut) return undefined
