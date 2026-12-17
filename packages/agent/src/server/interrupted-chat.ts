@@ -21,7 +21,7 @@
  * This module does not create the Chat instance or find the Channel registrations. `resumeInterruptedChatInvocations`
  * in `routes.ts` does that.
  */
-import { requireAtomicAgentStateLock } from "../internal/state-lock.ts"
+import { acquireLockWith, releaseLockWith, requireAtomicAgentStateLock } from "../internal/state-lock.ts"
 import { ViteHubError } from "@vite-hub/runtime"
 import { Chat, Message } from "chat"
 import { resolveChatErrorFallbackText } from "../chat-trigger.ts"
@@ -95,28 +95,31 @@ export async function updateInterruptedChatIndex(
   update: (records: Record<string, InterruptedChatRecord>) => void | Promise<void>,
 ): Promise<void> {
   const atomic = requireAtomicAgentStateLock(state)
-  state = atomic.forCacheLocks?.() ?? atomic
-  const mutationState = requireAtomicAgentStateLock(state)
+  const cache = atomic.forCacheLocks?.() ?? atomic
   const key = interruptedChatIndexKey(keyPrefix)
-  let lock: Awaited<ReturnType<StateAdapter["acquireLock"]>> | undefined
-  for (let attempt = 0; attempt < 50 && !lock; attempt++) {
-    lock = await state.acquireLock(`${key}:lock`, 10_000).catch(() => null)
-    if (!lock) await new Promise(resolve => setTimeout(resolve, 100))
-  }
-  if (!lock) throw agentDiagnostics.AGENT_CHAT_RECOVERY_INDEX_CONFLICT({ step: "acquire" })
-  try {
-    const current = await state.get(key)
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const acquired = await acquireLockWith(cache, `${key}:lock`, 10_000, [], [key]).catch(() => null)
+    if (!acquired?.lock) {
+      await new Promise(resolve => setTimeout(resolve, 100))
+      continue
+    }
+    const [current] = acquired.values
     // SAFETY: This private index is written only with InterruptedChatRecord values below.
     const records = isRuntimeRecord(current) ? { ...current } as Record<string, InterruptedChatRecord> : {}
-    await update(records)
-    const committed = await mutationState.mutateWithLock(lock, [Object.keys(records).length
+    try {
+      await update(records)
+    }
+    catch (error) {
+      await cache.releaseLock(acquired.lock).catch(() => undefined)
+      throw error
+    }
+    const { committed } = await releaseLockWith(cache, acquired.lock, [Object.keys(records).length
       ? { type: "set", key, value: records }
-      : { type: "delete", key }])
+      : { type: "delete", key }], [])
     if (!committed) throw agentDiagnostics.AGENT_CHAT_RECOVERY_INDEX_CONFLICT({ step: "commit" })
+    return
   }
-  finally {
-    await state.releaseLock(lock).catch(() => undefined)
-  }
+  throw agentDiagnostics.AGENT_CHAT_RECOVERY_INDEX_CONFLICT({ step: "acquire" })
 }
 
 export function interruptedChatRetryAttempt(messageId: unknown): number {
