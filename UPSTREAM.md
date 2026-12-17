@@ -19,6 +19,7 @@ The upstream issue or pull request is still open.
 | --- | --- | --- | --- |
 | `packages/browser/vite.config.ts` | `browser` | Not reported. | A combined `vp pack` build emits `drivers/cdp.d.ts` even when `internal/host-driver` imports the driver before its entry resolves. |
 | `packages/i18n/vite.config.ts` | `i18n` | Not reported. | A combined `vp pack` build emits `runtime.d.ts` even when `index` imports the runtime before its entry resolves. |
+| `patches/@voidzero-dev__vite-plus-core@8.4.2000.patch` | `createGeneratePlugin` (`isEntry`) | Not reported. | The dts plugin of `vp pack` emits the declaration file of every entry, also when another entry imports it before Rolldown resolves the entry. |
 
 ### babel/babel
 
@@ -39,6 +40,14 @@ The upstream issue or pull request is still open.
 | `packages/agent/src/internal/channel-simulation.ts` | `createSimulatedChatAdapter` | [webcontainer-core#1169](https://github.com/stackblitz/webcontainer-core/issues/1169) | A WebContainer keeps `AsyncLocalStorage` after the first `await`. Then the `AsyncLocalStorage.snapshot()` in the `initialize` override is not needed. |
 | `packages/auth/src/web-container-cookies.ts` | `withWebContainerCookies` | Not reported. | The WebContainer preview proxy keeps `HttpOnly` `Set-Cookie` headers. Then Auth does not need to clear `HttpOnly`. |
 | `packages/realtime/src/vite.ts` | `hubRealtime.configureServer` | Not reported. | The WebContainer preview proxy omits `Sec-WebSocket-Protocol` when the browser requests no subprotocol. An empty value makes the WebSocket server reject the upgrade. |
+
+### Vivari
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/web-container/src/vivari-patch.ts` | `liveBindingPatches` | Not reported yet. | Vivari's ESM loader gives an importer the live value of a binding. Then an import that is still `undefined` when its module links, as in an import cycle, does not need the retry with live bindings. |
+| `packages/web-container/src/vivari-patch.ts` | `processTagPatches` | Not reported yet. | `Object.prototype.toString.call(process)` is `[object process]` in Vivari, as in Node. |
+| `packages/web-container/src/vivari-patch.ts`, `packages/web-container/src/vivari.ts` | `cookiePatches`, `cookieShim` | Not reported yet. | A `document.cookie` write in a Vivari preview page reaches the cookie jar of the in-VM server, so the next request carries it, with its path, expiry, and deletion. |
 
 ### vercel/chat
 

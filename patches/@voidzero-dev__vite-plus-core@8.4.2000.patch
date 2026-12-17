@@ -1,0 +1,13 @@
+diff --git a/dist/tsdown/dist-BCkA1FsT.js b/dist/tsdown/dist-BCkA1FsT.js
+index c0b0edb5e61bafc81d30c19f45237eab12428303..022c3b655d46388db69d6e0a548099d3b388eccf 100644
+--- a/dist/tsdown/dist-BCkA1FsT.js
++++ b/dist/tsdown/dist-BCkA1FsT.js
+@@ -1053,7 +1053,7 @@ function createGeneratePlugin(options) {
+ 					const mod = this.getModuleInfo(id);
+ 					const dtsId = filename_to_dts(id, languageContext);
+ 					const isDtsOnlyEntry = dtsOnlyEntries.get(dtsId)?.id === id;
+-					const isEntry = isDtsOnlyEntry || !!mod?.isEntry && (!entryMatcher || entryMatcher(k.relative(cwd, id)));
++					const isEntry = isDtsOnlyEntry || (!!mod?.isEntry || inputAliasMap.has(id)) && (!entryMatcher || entryMatcher(k.relative(cwd, id)));
+ 					dtsMap.set(dtsId, {
+ 						code,
+ 						id,

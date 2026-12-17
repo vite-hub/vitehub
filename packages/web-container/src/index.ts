@@ -1,12 +1,14 @@
-import type { FileSystemAPI, FileSystemTree, WebContainer as StackBlitzWebContainer } from "@webcontainer/api"
+import type { FileSystemAPI, FileSystemTree } from "@webcontainer/api"
 
 import { defineDiagnostics } from "nostics"
 
 import { webContainerErrorDiagnostics } from "./error-diagnostics.ts"
 import { restoreLinksScript, snapshotLinksFile } from "./links.ts"
+import type { WebContainerRuntime, WebContainerRuntimeContainer, WebContainerRuntimeProcess } from "./runtime.ts"
 
 export type { FileSystemAPI, FileSystemTree } from "@webcontainer/api"
 export { matchesWebContainerRoute } from "./routes.ts"
+export type { WebContainerRuntime, WebContainerRuntimeContainer, WebContainerRuntimeProcess } from "./runtime.ts"
 
 /** One step of a boot checklist, in the order a UI shows it. */
 export type WebContainerStage =
@@ -37,7 +39,12 @@ export interface WebContainerStatus {
 }
 
 /** Files to mount, keyed by a relative path such as `server/index.js`. */
-export type WebContainerFiles = Record<string, string | Uint8Array>
+export type WebContainerFiles = Record<string, string | Uint8Array | WebContainerSymlink>
+
+/** A symbolic link. `symlink` is the target, relative to the folder of the link. */
+export interface WebContainerSymlink {
+  symlink: string
+}
 
 export interface BootWebContainerOptions {
   /** Files to write into the working directory. */
@@ -67,6 +74,11 @@ export interface BootWebContainerOptions {
    * the parent page. The preview origin is cross-origin, so this is the only way to run code in its pages.
    */
   previewScript?: string
+  /**
+   * The runtime that runs the container. Left out, it is StackBlitz's `@webcontainer/api`, which loads when the
+   * container boots.
+   */
+  runtime?: WebContainerRuntime
   /** Called on every status change, from the first check on. */
   onStatus?: (status: WebContainerStatus) => void
 }
@@ -81,6 +93,12 @@ export interface WebContainerRunOptions {
   cwd?: string
   /** Kills the process when aborted. */
   signal?: AbortSignal
+  /**
+   * Treat the process as the server to preview, as `"dev"` does: the status goes to `starting`, then to `ready` when
+   * the server on `PORT` listens, and `previewReady` rejects if the process exits first. Only one preview run may be
+   * active.
+   */
+  preview?: boolean
 }
 
 export interface WebContainerRun {
@@ -89,8 +107,9 @@ export interface WebContainerRun {
   /** Resolves with the exit code. */
   exit: Promise<number>
   /**
-   * For `dev` runs: resolves with the preview server when this run's port becomes ready, and rejects if this run
-   * exits, the container reports an error, or the container is torn down before readiness. Undefined for other runs.
+   * For `dev` runs and runs with `preview: true`: resolves with the preview server when this run's port becomes
+   * ready, and rejects if this run exits, the container reports an error, or the container is torn down before
+   * readiness. Undefined for other runs.
    */
   readonly previewReady?: Promise<WebContainerPreviewServer>
   /** Resolves with the last 65,536 characters of output after the process exits. */
@@ -117,7 +136,7 @@ export interface ViteHubWebContainer {
   readonly status: WebContainerStatus
   preview: WebContainerPreview
   fs: FileSystemAPI
-  /** Only one `dev` run may be active. Stop it and await its exit before starting another. */
+  /** Only one `dev` or `preview` run may be active. Stop it and await its exit before starting another. */
   run: (command: WebContainerCommand, options?: WebContainerRunOptions) => Promise<WebContainerRun>
   /** Serializes the working directory to a binary snapshot that `bootWebContainer({ snapshot })` mounts. */
   export: (options?: { path?: string, excludes?: string[], includes?: string[] }) => Promise<Uint8Array>
@@ -184,7 +203,7 @@ export function toFileSystemTree(files: WebContainerFiles): FileSystemTree {
       tree = node.directory
     }
     if (Object.hasOwn(tree, name) && "directory" in tree[name]) throw webContainerErrorDiagnostics.WEB_CONTAINER_FILE_PATH_INVALID({ part: name, path, reason: "replaces-directory" })
-    Object.defineProperty(tree, name, { value: { file: { contents } }, enumerable: true, configurable: true, writable: true })
+    Object.defineProperty(tree, name, { value: { file: typeof contents === "object" && "symlink" in contents ? contents : { contents } }, enumerable: true, configurable: true, writable: true })
   }
   return root
 }
@@ -256,7 +275,7 @@ function createPreviewReadiness() {
   }
 }
 
-function wrapProcess(spawned: Awaited<ReturnType<StackBlitzWebContainer["spawn"]>>, signal?: AbortSignal): WebContainerRun {
+function wrapProcess(spawned: WebContainerRuntimeProcess, signal?: AbortSignal): WebContainerRun {
   let captured = ""
   let outputCancelled = false
   let outputController!: ReadableStreamDefaultController<string>
@@ -294,7 +313,7 @@ function wrapProcess(spawned: Awaited<ReturnType<StackBlitzWebContainer["spawn"]
   }
 }
 
-async function restoreSnapshotLinks(container: StackBlitzWebContainer): Promise<void> {
+async function restoreSnapshotLinks(container: WebContainerRuntimeContainer): Promise<void> {
   const listed = await container.fs.readFile(`node_modules/${snapshotLinksFile}`, "utf8").then(() => true, () => false)
   if (!listed) return
   const script = "node_modules/.vitehub-restore-links.cjs"
@@ -313,6 +332,16 @@ interface SnapshotCache {
 
 function isCacheStorage(value: unknown): value is { open: (name: string) => Promise<SnapshotCache> } {
   return typeof value === "object" && value !== null && "open" in value && typeof value.open === "function"
+}
+
+/**
+ * Reads a tar or tar.gz archive, such as the built output of a Node server, into files for `bootWebContainer({ files })`.
+ * Symlinks stay symlinks. Directories are left out, because files create them. Throws `WEB_CONTAINER_FILE_PATH_INVALID`
+ * for an entry with an absolute path or `..`, and for a link that points outside the archive.
+ */
+export async function unpackArchive(data: Response | ArrayBuffer | Uint8Array): Promise<WebContainerFiles> {
+  const { readArchive } = await import("./archive.ts")
+  return await readArchive(data)
 }
 
 export interface FetchSnapshotOptions {
@@ -435,6 +464,24 @@ function isLockManager(value: unknown): value is { request: (name: string, callb
   return typeof value === "object" && value !== null && "request" in value && typeof value.request === "function"
 }
 
+const stackBlitzRuntime: WebContainerRuntime = {
+  async boot(options) {
+    const { WebContainer } = await import("@webcontainer/api")
+    const container = await WebContainer.boot(options)
+    return {
+      fs: container.fs,
+      mount: async tree => await container.mount(tree),
+      mountSnapshot: async snapshot => await container.mount(snapshot),
+      setPreviewScript: async script => await container.setPreviewScript(script),
+      spawn: async (...args) => await container.spawn(...args),
+      export: async (path, exportOptions) => await container.export(path, { ...exportOptions, format: "binary" }),
+      onServerReady: listener => container.on("server-ready", listener),
+      onError: listener => container.on("error", listener),
+      teardown: () => container.teardown(),
+    }
+  },
+}
+
 /**
  * Boots a WebContainer in this browser tab and mounts an app into it.
  *
@@ -450,19 +497,18 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
     throw error
   }
 
-  let booted: StackBlitzWebContainer | undefined
+  let booted: WebContainerRuntimeContainer | undefined
   try {
     status.enter("booting")
     const loading = Promise.allSettled([options.snapshot])
-    const { WebContainer } = await import("@webcontainer/api")
-    booted = await WebContainer.boot({ coep: options.coep ?? "credentialless", workdirName: options.workdirName })
+    booted = await (options.runtime ?? stackBlitzRuntime).boot({ coep: options.coep ?? "credentialless", workdirName: options.workdirName })
     if (options.previewScript) await booted.setPreviewScript(options.previewScript)
     if (options.snapshot || options.files) {
       status.enter("mounting")
       const [loaded] = await loading
       if (loaded.status === "rejected") throw loaded.reason
       if (loaded.value) {
-        await booted.mount(loaded.value)
+        await booted.mountSnapshot(loaded.value)
         await restoreSnapshotLinks(booted)
       }
       if (options.files) await booted.mount(toFileSystemTree(options.files))
@@ -491,7 +537,7 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
   }
   const defaultPort = String(options.port ?? 3000)
   const previewPorts = new Map<number, number>()
-  container.on("server-ready", (port, url) => {
+  container.onServerReady((port, url) => {
     if (!previewPorts.has(port)) return
     serverReadyCount++
     server = { port, url }
@@ -499,7 +545,7 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
     if (activeDevRun?.port === port) activeDevRun.readiness.settle({ status: "fulfilled", value: server })
     if (status.current.stage === "starting") status.enter("ready")
   })
-  container.on("error", ({ message }) => {
+  container.onError(({ message }) => {
     const error = new Error(message)
     activeDevRun?.readiness.settle({ status: "rejected", reason: error })
     fail(error)
@@ -515,7 +561,7 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
     fs: container.fs,
     async run(command, runOptions = {}) {
       const [file, ...args] = typeof command === "string" ? commandLines[command] : command
-      const stage = typeof command === "string" ? commandStages[command] : undefined
+      const stage = runOptions.preview ? "starting" : typeof command === "string" ? commandStages[command] : undefined
       if (stage === "starting") {
         if (devRunning) throw webContainerErrorDiagnostics.WEB_CONTAINER_DEV_RUNNING()
         devRunning = true
@@ -532,7 +578,7 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
         if (remaining) previewPorts.set(previewPort, remaining)
         else previewPorts.delete(previewPort)
       }
-      let spawned: Awaited<ReturnType<StackBlitzWebContainer["spawn"]>>
+      let spawned: WebContainerRuntimeProcess
       try {
         spawned = await container.spawn(file, args, { cwd: runOptions.cwd, env })
       }
@@ -563,7 +609,7 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
         void run.exit.then((code) => {
           devRunning = false
           if (activeDevRun === devEntry) activeDevRun = undefined
-          const error = new Error(`The dev server exited with code ${code} before it was ready.`)
+          const error = new Error(`The ${command === "dev" ? "dev " : ""}server exited with code ${code} before it was ready.`)
           devEntry.readiness.settle({ status: "rejected", reason: error })
           if (serverReadyCount === readyCountAtStart) fail(error)
         }, (cause: unknown) => {
@@ -581,7 +627,7 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
     },
     export(exportOptions = {}) {
       const { path = ".", ...rest } = exportOptions
-      return container.export(path, { ...rest, format: "binary" })
+      return container.export(path, rest)
     },
     on(...args:
       | [event: "status", listener: (status: WebContainerStatus) => void]
@@ -589,7 +635,7 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
     ) {
       if (args[0] === "server-ready") {
         const listener = args[1]
-        return container.on("server-ready", (port, url) => listener({ port, url }))
+        return container.onServerReady((port, url) => listener({ port, url }))
       }
       const listener = args[1]
       status.listeners.add(listener)
