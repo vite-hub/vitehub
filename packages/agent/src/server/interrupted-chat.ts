@@ -244,7 +244,7 @@ export async function resumeInterruptedChatInvocation(options: {
   if (isRuntimeRecord(summary) && summary.status === "completed") return true
   const message = Message.fromJSON(record.message)
   const thread = chat.thread(record.threadId)
-  const exhausted = Boolean(record.recoveryToken) || interruptedChatRetryAttempt(record.message.id) >= 1
+  const exhausted = interruptedChatRetryAttempt(record.message.id) >= 1
   const notice = await interruptedChatFallbackText(chatOptions, thread, message, exhausted ? "exhausted" : "pending")
   if (notice && !record.recoveryNoticeId) {
     const recorder = transcriptRecorders.get(chat)

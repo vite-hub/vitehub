@@ -1468,7 +1468,8 @@ async function resumeInterruptedChatInvocations(
       let claimed = false
       await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, (current) => {
         const existing = current[record.runId]
-        if (!existing || existing.recoveryToken || existing.startedAt !== record.startedAt) return
+        if (!existing || existing.recoveryToken !== record.recoveryToken || existing.startedAt !== record.startedAt) return
+        if (existing.recoveryToken && Date.parse(existing.startedAt) > Date.now() - agentRecoverySweepGraceMs) return
         current[record.runId] = { ...existing, recoveryToken, startedAt: new Date().toISOString() }
         claimed = true
       })
@@ -4299,8 +4300,9 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             await recoverInterruptedWebhookAgentInvocations(agent, context, Date.now() - agentRecoverySweepGraceMs, queues, { waitForBlocked: false, canRecover, onFailed: invocation => failed.add(invocation.id), discoveredJournalNames, recoverSharedJournal })
           }
           finally {
-            if (resumesChat && failed.size) {
-              resumeInterruptedChatInvocations(agent, context, handlerOptions, async (_invocations, name, record) => failed.has(await agentInvocationId(record.runId, name)))
+            if (resumesChat && canRecover()) {
+              resumeInterruptedChatInvocations(agent, context, handlerOptions, async (invocations, name, record) =>
+                failed.has(await agentInvocationId(record.runId, name)) || Boolean(record.recoveryToken && await isInterruptedChatRecord(invocations, name, record, Date.now() - agentRecoverySweepGraceMs)))
                 .catch(error => reportAgentRecoveryFailure("[vitehub] Interrupted chat invocation resume failed.", error))
             }
           }
