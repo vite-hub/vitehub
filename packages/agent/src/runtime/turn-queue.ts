@@ -26,10 +26,12 @@ export async function runQueuedAgentTurn(job: { attempts: number, payload: Agent
     return record !== undefined && terminalStatus(record.status)
   }
   if (await ended()) return
+  let cause: unknown
   try {
     await runAgentWorkflowDefinition(agent, { driver: "vercel", id, lastAttempt: job.attempts > agentTurnQueueRetryLimit, name, payload }, runAgentInline)
   }
   catch (error) {
-    if (!await ended()) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ cause: error, step: "record the end of the queued Workflow turn" })
+    cause = error
   }
+  if (!await ended()) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ cause, step: "record the end of the queued Workflow turn" })
 }

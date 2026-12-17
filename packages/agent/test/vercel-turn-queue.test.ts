@@ -275,6 +275,29 @@ it("asks for a new delivery when the store cannot say whether the turn ended", a
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
 })
 
+it("retries a successful turn until the store confirms completion", async () => {
+  const backing = createMemoryAgentInvocationStore()
+  let stale = true
+  const turn = queuedTurn({
+    steps: ["Done."],
+    store: {
+      ...backing,
+      async get(...args) {
+        const record = await backing.get(...args)
+        return stale && record?.status === "completed" ? { ...record, status: "running" as const } : record
+      },
+    },
+  })
+  await turn.start()
+
+  await expect(turn.deliver()).rejects.toThrow("record the end of the queued Workflow turn")
+  stale = false
+  await turn.deliver(2)
+
+  expect(turn.model.prompts).toHaveLength(1)
+  await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
 it("does not end a turn that another delivery still runs", async () => {
   const lookup = hangsOnce()
   const turn = queuedTurn({ leaseMs: 3_600_000, steps: [{ id: "call-1", tool: "lookup" }, "Done."], tools: { lookup: { execute: lookup.execute, replay: "safe" } } })
