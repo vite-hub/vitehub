@@ -152,7 +152,7 @@ it("bypasses the default Valibot schema cache when libraryOptions are provided",
 })
 
 it("preserves an own __proto__ tool when preparing schemas", () => {
-  const tools = { ["__proto__"]: { inputSchema: v.string() } }
+  const tools = { ["__proto__"]: { inputSchema: v.string(), name: "__proto__" } }
   const normalized = withAgentToolJsonSchemas(tools)
   const prepared = prepareAgentTools(tools, { normalizeSchema: withAgentToolJsonSchema })
   expect(Object.keys(normalized)).toEqual(["__proto__"])
