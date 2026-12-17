@@ -6,7 +6,7 @@ export default defineConfig({
   pack: {
     ...packDefaults,
     deps: {
-      neverBundle: ["vite", "vue", "@webcontainer/api", "@msgpack/msgpack", "modern-tar"],
+      neverBundle: ["vite", "vue", "@webcontainer/api", "@msgpack/msgpack", "modern-tar", "@vivari/core"],
       alwaysBundle: [/^@vite-hub\/internal/],
       onlyBundle: false,
     },
@@ -16,6 +16,8 @@ export default defineConfig({
       "src/env.ts",
       "src/snapshot.ts",
       "src/vite.ts",
+      "src/vivari.ts",
+      "src/vivari-assets.ts",
       "src/vue.ts",
     ],
   },

@@ -14,11 +14,13 @@ const codes = [
   "WEB_CONTAINER_SNAPSHOT_LINKS_FAILED",
   "WEB_CONTAINER_SNAPSHOT_PART_BYTES_INVALID",
   "WEB_CONTAINER_SNAPSHOT_PART_FAILED",
+  "WEB_CONTAINER_VIVARI_PATCH_FAILED",
+  "WEB_CONTAINER_VIVARI_UNSUPPORTED",
 ] as const
 
 it.each(codes)("gives %s a fix and its own docs page", (code) => {
-  const create = webContainerErrorDiagnostics[code] as (params: { choices: string, code: number, detail: string, name: string, path: string, reason: "invalid", status: number, url: string }) => Error & { docs?: string, fix?: string }
-  const error = create({ choices: "github", code: 1, detail: "m", name: "gitlab", path: "/a", reason: "invalid", status: 404, url: "/parts/0" })
+  const create = webContainerErrorDiagnostics[code] as (params: { choices: string, code: number, detail: string, file: string, found: number, name: string, path: string, reason: "invalid", status: number, text: string, url: string, version: string }) => Error & { docs?: string, fix?: string }
+  const error = create({ choices: "github", code: 1, detail: "m", file: "sw.js", found: 0, name: "gitlab", path: "/a", reason: "invalid", status: 404, text: "x", url: "/parts/0", version: "1.0.0" })
   expect(error.fix).toMatch(/\S/)
   expect(error.docs).toBe(`https://vitehub.dev/docs/web-container/diagnostics/${code.toLowerCase()}`)
 })

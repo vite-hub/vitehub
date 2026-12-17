@@ -60,5 +60,13 @@ export const webContainerErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "createNodeModulesSnapshot requires a POSIX host (Linux, macOS, or WSL).",
       fix: "Run `createNodeModulesSnapshot()` on Linux or macOS, or in WSL on Windows.",
     },
+    WEB_CONTAINER_VIVARI_PATCH_FAILED: {
+      why: ({ file, found, text, version }: { file: string, found: number, text: string, version: string }) => `@vivari/core ${version}: expected 1 match in ${file}, found ${found}: ${text}`,
+      fix: "Install the `@vivari/core` version that `@vite-hub/web-container` lists as its peer dependency. Each patch matches exact text of that version.",
+    },
+    WEB_CONTAINER_VIVARI_UNSUPPORTED: {
+      why: ({ detail }: { detail: string }) => detail,
+      fix: "Use the StackBlitz runtime for this feature, or change the call as the message says. The Vivari runtime docs list what it cannot do.",
+    },
   },
 })

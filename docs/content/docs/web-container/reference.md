@@ -2,11 +2,11 @@
 title: WebContainer API reference
 description: Every export of @vite-hub/web-container, with its options and return values.
 navigation.title: API reference
-navigation.order: 5
+navigation.order: 6
 icon: i-lucide-book-open
 ---
 
-Each `vite-hub/web-container/*` path re-exports the same path of `@vite-hub/web-container`. The Vite plugin and Vue composable have only the `@vite-hub/web-container/vite` and `@vite-hub/web-container/vue` paths.
+Each `vite-hub/web-container/*` path re-exports the same path of `@vite-hub/web-container`. The Vite plugin, the Vue composable, and the Vivari runtime have only the `@vite-hub/web-container/vite`, `@vite-hub/web-container/vue`, `@vite-hub/web-container/vivari`, and `@vite-hub/web-container/vivari-assets` paths.
 
 ## `vite-hub/web-container`
 
@@ -24,7 +24,7 @@ Boots a WebContainer, mounts the snapshot and the files, and resolves with a con
 | `workdirName` | `string` | | Folder name of the working directory. |
 | `port` | `number` | `3000` | The port of the server to preview. `run()` passes it to every process as `PORT`. |
 | `previewScript` | `string` | | JavaScript that runs first in every HTML page of the preview. |
-| `runtime` | `WebContainerRuntime` | StackBlitz | The runtime that runs the container. Left out, it is StackBlitz's `@webcontainer/api`, which loads when the container boots. A runtime has one method, `boot({ coep, workdirName })`, that resolves with the container operations that `bootWebContainer()` calls. |
+| `runtime` | `WebContainerRuntime` | StackBlitz | The runtime that runs the container. Left out, it is StackBlitz's `@webcontainer/api`, which loads when the container boots. Pass `vivari()` from `@vite-hub/web-container/vivari` to run it with [Vivari](/docs/web-container/vivari). A runtime has one method, `boot({ coep, workdirName })`, that resolves with the container operations that `bootWebContainer()` calls. |
 | `onStatus` | `(status) => void` | | Called on every status change, from the first check on. |
 
 ### The container
@@ -124,6 +124,29 @@ Compresses a snapshot with gzip and splits it into parts of at most `partBytes` 
 | `connectEnv(connect, credentials)` | Maps credentials keyed by provider name to the `env` variable of each provider. |
 
 `config` takes `vercel` (`true` or `{ clientId }`), `github` (`true` or `{ app }`), `netlify`, `openai`, and `anthropic` (`true`), and `cloudflare` (`{ relay: "reader" }`). The [provider table](/docs/web-container/configure#describe-connectable-accounts) lists each `env` variable.
+
+## `@vite-hub/web-container/vivari`
+
+Runs in the browser. Needs the `@vivari/core` peer dependency. See [Vivari runtime](/docs/web-container/vivari).
+
+### `vivari(options?)`
+
+Returns a runtime for `bootWebContainer({ runtime })`.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `base` | `string` | `"/__vitehub/vivari/"` | The URL folder of the files of `prepareVivariAssets()`. |
+| `documentIsolationPolicy` | `"isolate-and-require-corp" \| "isolate-and-credentialless" \| "none"` | | The `Document-Isolation-Policy` of the page, if it uses one in place of COOP and COEP. |
+| `localhostSubdomains` | `"vm" \| "host"` | `"vm"` | Where requests to `*.localhost` names go: to the servers in the container, or to the browser's network. Use `"host"` when the page itself is on a `*.localhost` name that those servers must reach. |
+
+## `@vite-hub/web-container/vivari-assets`
+
+Runs in Node.
+
+| Export | Description |
+| --- | --- |
+| `prepareVivariAssets({ base?, networkPaths? })` | Reads `@vivari/core`, patches it, and resolves with `{ version, files }`. Each file has a `path` below `base`, its `contents`, and the `headers` to serve it with. A preview page's request for a path that starts with one of `networkPaths` goes to your server instead of the container. Throws `WEB_CONTAINER_VIVARI_PATCH_FAILED` when a patch does not match the installed Vivari. |
+| `vivariVitePlugin({ base?, networkPaths? })` | Serves the files in `vite dev` and `vite preview`, and writes them into the client build. |
 
 ## `@vite-hub/web-container/vue`
 
