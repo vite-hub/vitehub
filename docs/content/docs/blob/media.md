@@ -343,7 +343,7 @@ export async function cover(pathname: string) {
 
 Render one `<source>` for each entry in `sources`, in order, followed by `<img>` with the attributes in `img`, inside a `<picture>`. Pass a second argument to `mediaPicture(record, url)` if the store has no URL.
 
-Set `images.screens` for the whole project or call `media.update(pathname, { screens: { phone: 480, desktop: 1920 }, quality: 80 })` for one file. Use one to eight distinct whole widths from 1 to 10000. Output sizes snap to `images.sizes`. A crop with the same name supplies that screen's framing or replacement. Quality accepts 1 to 100 when preparation is on. Pass `null` for either setting to restore the project default.
+Set `images.screens` for the whole project or call `media.update(pathname, { screens: { phone: 480, desktop: 1920 }, quality: 80 })` for one file. Use one to eight distinct whole widths from 1 to 10000. Output sizes snap to `images.sizes`. A crop with the same name supplies that screen's framing or replacement. Quality accepts 1 to 100 with Sharp and Cloudflare Images. Photon writes lossless WebP, so the Console hides the quality control. If a screen uses AVIF or exceeds Photon’s input limits, it serves the selected file unchanged. Other screens can still use WebP. Pass `null` for either setting to restore the project default.
 
 ## Responsive images
 

@@ -140,7 +140,7 @@ async function remove(name: string): Promise<void> {
           >
           <div class="grid min-w-0 flex-1">
             <span class="truncate text-sm capitalize" :title="name">{{ name }}</span>
-            <span class="text-xs text-muted">{{ file.crops?.[name]?.replacement ? 'Custom image' : file.quality ? 'WebP' : 'Original' }}</span>
+            <span class="text-xs text-muted">{{ file.crops?.[name]?.replacement ? 'Custom image' : file.optimizedScreens?.includes(name) ? 'WebP' : 'Original' }}</span>
           </div>
           <ConsoleInput v-model="screens[name]" class="w-20" type="number" min="1" max="10000" required :aria-label="`${name} width in pixels`" />
           <ConsoleMenu
@@ -168,6 +168,9 @@ async function remove(name: string): Promise<void> {
           WebP quality (1–100)
           <ConsoleInput v-model="quality" type="number" min="1" max="100" required class="w-20" />
         </label>
+        <p v-else-if="file.optimizedScreens" class="text-xs text-muted">
+          {{ file.optimizedScreens.length ? 'Lossless WebP uses a fixed quality.' : 'The image processor cannot resize these files. Each screen uses its source file.' }}
+        </p>
         <ConsoleTooltip v-else text="Set blob.images.onUpload to true with an image transformer to prepare WebP files. The original stays in Blob.">
           <span tabindex="0" class="flex w-fit items-center gap-1 text-xs text-muted"><Icon name="i-lucide-info" class="size-3.5" />Automatic optimization is off</span>
         </ConsoleTooltip>
