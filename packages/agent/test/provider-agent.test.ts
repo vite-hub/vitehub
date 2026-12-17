@@ -1997,7 +1997,7 @@ describe("Provider Agent Driver", () => {
     const initialGetCalls = durableStore.take.mock.calls.length
     let releaseConsume!: () => void
     const consumeBlocked = new Promise<void>(resolve => releaseConsume = resolve)
-    durableStore.take.mockImplementationOnce(async (key, replacement) => {
+    durableStore.take.mockImplementationOnce(async (key: string, replacement: (cursor: unknown) => unknown) => {
       await consumeBlocked
       await take(key, replacement)
     })
