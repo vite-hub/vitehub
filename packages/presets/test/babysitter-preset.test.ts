@@ -939,7 +939,11 @@ describe("Babysitter preset runtime", () => {
     ["another pull request", { kind: "pull-request", repository: "acme/app", number: 13 }, false],
   ] as const)("retries an external wait on %s after two hours unless it waits for another PR", async (_name, wake, retried) => {
     const reason = "Needs a maintainer";
-    const f = await fixture(false, false, { result: { disposition: "park", text: reason, wait: { kind: "external", reason, ...wake ? { wake } : {} } } });
+    const f = await fixture();
+    const result = JSON.stringify({ disposition: "park", text: reason, wait: { kind: "external", reason, ...wake ? { wake } : {} } });
+    const pass = vi.fn(async () => {});
+    openSession.mockImplementation(async (options: OpenFixtureOptions) => fixtureSession(options, pass, result));
+    vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const started = Date.now();
       await f.reconcile();
@@ -949,11 +953,12 @@ describe("Babysitter preset runtime", () => {
         expect(waiting?.wait?.retryAt).toBeUndefined();
         return;
       }
-      expect(waiting?.wait?.retryAt).toBeGreaterThanOrEqual(started + 2 * 60 * 60_000);
-      const now = vi.spyOn(Date, "now").mockReturnValue(waiting!.wait!.retryAt! + 1);
-      try { await f.reconcile(); } finally { now.mockRestore(); }
-      expect(f.passes).toHaveLength(2);
-    } finally { await f.runtime.inbox.close(); }
+      const retryAt = started + 2 * 60 * 60_000;
+      expect(waiting?.wait?.retryAt).toBe(retryAt);
+      vi.setSystemTime(retryAt + 1);
+      await f.reconcile();
+      expect(pass).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); await f.runtime.inbox.close(); }
   });
 
   it("retries an exhausted external wait for a service outage without a GitHub event", async () => {

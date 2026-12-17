@@ -152,6 +152,8 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
     expect(lookup.execute).toHaveBeenCalledTimes(2)
     expect(lookup.execute.mock.calls[1]).toEqual(expect.arrayContaining([{ query: "saved" }]))
     expect(turn.model.prompts).toHaveLength(3)
+    const history = (await turn.record())?.observations.map(entry => entry.name)
+    expect(history).toEqual(expect.arrayContaining(["agent.replay.resumed", "agent.replay.model", "agent.replay.repair"]))
   })
 
   it("replays the final value of a streamed tool", async () => {
@@ -215,6 +217,7 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
     expect(turn.model.prompts).toHaveLength(3)
     expect(lookup).toHaveBeenCalledOnce()
     expect(charge.execute).toHaveBeenCalledOnce()
+    expect((await turn.record())?.observations.map(entry => entry.name)).toContain("agent.replay.blocked")
     expect(turn.model.prompts[2]).toContain("order-42")
     expect(turn.model.prompts[2]).toContain("AGENT_TOOL_CALL_INTERRUPTED")
     await expect(turn.record()).resolves.toMatchObject({ status: "completed" })

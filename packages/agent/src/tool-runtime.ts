@@ -336,10 +336,10 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
     const safe = tool.replay === "safe"
     const policyOwner = agentToolPolicyOwners.get(tool)
     const wrappedExecute = async (input: unknown, context?: AgentToolExecutionContext) => {
-      const call = context?.toolCallId ? log.toolCall(context.toolCallId) : undefined
+      const call = context?.toolCallId ? log.toolCall(context.toolCallId, safe) : undefined
       if (!call) return await execute.call(tool, input, context)
       if (call.replay) return call.replay()
-      if (call.interrupted && (!safe || !call.startedSafe)) throw invocationDiagnostics.AGENT_TOOL_CALL_INTERRUPTED({ name })
+      if (call.blocked) throw invocationDiagnostics.AGENT_TOOL_CALL_INTERRUPTED({ name })
       let started = false
       const start = async () => {
         await call.start(!safe)
