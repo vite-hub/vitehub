@@ -33,6 +33,19 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals() })
 
 describe("run with preview", () => {
+  it("keeps starting when a different command listens on another port", async () => {
+    const { runtime, ready, exit } = fakeRuntime()
+    const app = await bootWebContainer({ runtime })
+    await app.run(["node", "worker.js"], { env: { PORT: "4000" } })
+    const run = await app.run(["node", "server.js"], { preview: true })
+    ready(4000, "https://worker.example")
+    expect(app.status.stage).toBe("starting")
+    expect(app.preview.url).toBeUndefined()
+    exit(1)
+    await expect(run.previewReady).rejects.toThrow("The server exited with code 1 before it was ready.")
+    expect(app.status.stage).toBe("error")
+  })
+
   it("previews any command: starting, then ready", async () => {
     const { runtime, ready } = fakeRuntime()
     const stages: string[] = []

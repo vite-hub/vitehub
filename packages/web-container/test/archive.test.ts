@@ -43,6 +43,7 @@ describe("unpackArchive", () => {
   })
 
   it.each([
+    ["a directory outside the root", { header: { name: "../outside/", size: 0, type: "directory" } }],
     ["an absolute path", { header: { name: "/etc/passwd", size: 1, type: "file" }, body: "x" }],
     ["a path with ..", { header: { name: "a/../../x", size: 1, type: "file" }, body: "x" }],
     ["an absolute link", { header: { name: "link", type: "symlink", size: 0, linkname: "/etc" } }],

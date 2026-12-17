@@ -538,11 +538,11 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
   const defaultPort = String(options.port ?? 3000)
   const previewPorts = new Map<number, number>()
   container.onServerReady((port, url) => {
-    if (!previewPorts.has(port)) return
+    if (activeDevRun ? activeDevRun.port !== port : !previewPorts.has(port)) return
     serverReadyCount++
     server = { port, url }
     readiness.settle({ status: "fulfilled", value: server })
-    if (activeDevRun?.port === port) activeDevRun.readiness.settle({ status: "fulfilled", value: server })
+    activeDevRun?.readiness.settle({ status: "fulfilled", value: server })
     if (status.current.stage === "starting") status.enter("ready")
   })
   container.onError(({ message }) => {

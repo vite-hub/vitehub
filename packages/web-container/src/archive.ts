@@ -48,8 +48,8 @@ export async function readArchive(data: Response | ArrayBuffer | Uint8Array): Pr
   const entries = await unpackTar(await inflate(await readBytes(data)), { strict: true })
   const files: ArchiveFiles = new Map()
   for (const { header, data: contents } of entries) {
-    if (header.type !== "file" && header.type !== "symlink" && header.type !== "link") continue
     const path = relativePath(header.name)
+    if (header.type !== "file" && header.type !== "symlink" && header.type !== "link") continue
     if (!path) continue
     if (header.type === "file") {
       files.set(path, contents ?? new Uint8Array())
