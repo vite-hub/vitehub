@@ -18,7 +18,8 @@ import type { AgentTurnQueueMessage } from "../internal/turn-queue.ts"
  * A delivery is acknowledged when the turn ended, also when it failed. A delivery that could not record an end throws
  * an error that the queue retries.
  */
-export async function runQueuedAgentTurn(job: { attempts: number, payload: AgentTurnQueueMessage }): Promise<void> {
+export async function runQueuedAgentTurn(job: { attempts: number, payload: AgentTurnQueueMessage, signal?: AbortSignal }): Promise<void> {
+  job.signal?.throwIfAborted()
   const { agent: agentName, id, name, payload } = job.payload
   await loadAgentHost()
   const agent = await loadAgent(agentName)
@@ -32,7 +33,8 @@ export async function runQueuedAgentTurn(job: { attempts: number, payload: Agent
   if (await ended()) return
   if (invocations && !payload.invocationClaimToken && await agentInvocationClaimState(invocations, await agentInvocationId(runId, journalAgentName)) === "held") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
   try {
-    await runAgentWorkflowDefinition(agent, { driver: "vercel", id, lastAttempt: job.attempts > agentTurnQueueRetryLimit, name, payload }, runAgentInline)
+    const input = job.signal ? { ...payload.input, abortSignal: job.signal } : payload.input
+    await runAgentWorkflowDefinition(agent, { driver: "vercel", id, lastAttempt: job.attempts > agentTurnQueueRetryLimit, name, payload: { ...payload, input } }, runAgentInline)
   }
   catch (error) {
     if (await ended()) return
