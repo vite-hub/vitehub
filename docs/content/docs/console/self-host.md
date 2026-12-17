@@ -239,7 +239,7 @@ If the Console runs a signed call to itself, such as for its own Comments, set `
 
 ## Upgrade
 
-Upgrade the Console before upgrading `@vite-hub/cli`. The new `vitehub whoami`, `vitehub teams list`, and `vitehub apps` commands require a Console image that serves `POST /api/operations/<name>`. Keep the older CLI pinned until the new image is running. It works with both images through the legacy API. If you roll back to an image without the operations endpoint, pin the older CLI again.
+Upgrade the Console before upgrading `@vite-hub/cli`. The new `vitehub whoami`, `vitehub teams list`, and `vitehub apps` commands require a Console image that serves `POST /api/operations/<name>`. Keep the older CLI pinned until the new image is running. The answer of this route holds the result in `output` and an error in `failure`, so upgrade the CLI right after the Console: an older CLI that reads `value` prints no result. A CLI that uses only the legacy API works with both images. If you roll back to an image without the operations endpoint, pin the older CLI again.
 
 ### Check the candidate
 

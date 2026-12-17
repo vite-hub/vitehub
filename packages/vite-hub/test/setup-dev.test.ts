@@ -62,7 +62,7 @@ async function start(allowedHosts: readonly string[] | true = [], listenHost = "
   if (typeof hook !== "function") throw new TypeError("Expected a configureServer hook.")
   await hook.call(undefined as never, fake as unknown as ViteDevServer)
   const http: Server = createServer((req, res) => {
-    if (req.url === `${base}/_vitehub/rpc`) {
+    if (req.url?.startsWith(`${base}/_vitehub/rpc/`)) {
       void (async () => {
         const chunks: Buffer[] = []
         for await (const chunk of req) chunks.push(Buffer.from(chunk))

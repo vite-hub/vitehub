@@ -154,6 +154,7 @@ function journalSchema(table: string) {
   const claimsTable = `${table}_claims`
   const supersededTable = `${table}_superseded_claims`
   const observationTable = `${table}_observations`
+  const stepsTable = `${table}_steps`
   return {
     tables: [
       `CREATE TABLE IF NOT EXISTS ${table} (
@@ -184,6 +185,12 @@ function journalSchema(table: string) {
         id TEXT NOT NULL,
         claim_id TEXT NOT NULL,
         PRIMARY KEY (id, claim_id)
+      )`,
+      `CREATE TABLE IF NOT EXISTS ${stepsTable} (
+        id TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (id, key)
       )`,
       `CREATE TABLE IF NOT EXISTS ${table}_schema (id INTEGER PRIMARY KEY CHECK (id = 1), fingerprint TEXT NOT NULL)`,
     ],
@@ -235,6 +242,17 @@ function journalSchema(table: string) {
         BEGIN
           DELETE FROM ${supersededTable} WHERE id = OLD.id;
         END`,
+      `CREATE TRIGGER IF NOT EXISTS ${stepsTable}_delete
+        AFTER DELETE ON ${table}
+        BEGIN
+          DELETE FROM ${stepsTable} WHERE id = OLD.id;
+        END`,
+      `CREATE TRIGGER IF NOT EXISTS ${stepsTable}_terminal
+        AFTER UPDATE OF status ON ${table}
+        WHEN NEW.status IN ('completed', 'failed', 'cancelled')
+        BEGIN
+          DELETE FROM ${stepsTable} WHERE id = NEW.id;
+        END`,
     ],
     columns: {
       [table]: ["search", "agent_name", "search_version", "summary", "capability_ids", "updated_at"],
@@ -247,7 +265,7 @@ async function hasCurrentJournalSchema(client: Client, table: string): Promise<b
   const schema = journalSchema(table)
   const [objects, ...columns] = await client.batch([
     `SELECT type, lower(name) AS name FROM sqlite_master
-      WHERE tbl_name COLLATE NOCASE IN ('${table}', '${table}_claims', '${table}_superseded_claims', '${table}_observations')`,
+      WHERE tbl_name COLLATE NOCASE IN ('${table}', '${table}_claims', '${table}_superseded_claims', '${table}_observations', '${table}_steps')`,
     ...Object.keys(schema.columns).map(name => `PRAGMA table_info(${name})`),
   ], "read")
   const names = new Set(objects!.rows.map(row => `${row.type}:${row.name}`))
@@ -891,6 +909,11 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       return typeof claimToken === "string" ? claimToken : undefined
     },
     get: read,
+    async getSteps(id) {
+      const client = await initialize()
+      const result = await client.execute({ args: [id], sql: `SELECT key, value FROM ${table}_steps WHERE id = ? ORDER BY rowid` })
+      return result.rows.map(row => ({ key: String(row.key), value: String(row.value) }))
+    },
     getSummary: readSummary,
     async list(input: AgentInvocationListOptions = {}): Promise<AgentInvocationListResult> {
       const client = await initialize()
@@ -1063,6 +1086,19 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           args: [id, claimId],
           sql: `DELETE FROM ${table}_claims WHERE id = ? AND claim_id = ?`,
         })
+      })
+    },
+    async putStep(id, claimId, step) {
+      return write(async () => {
+        await initialize()
+        await prepareWrite()
+        const result = await executeWrite({
+          args: [id, step.key, step.value, id, claimId, id],
+          sql: `INSERT OR IGNORE INTO ${table}_steps (id, key, value)
+            SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM ${table}_claims WHERE id = ? AND claim_id = ?)
+              AND EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND status NOT IN ('completed', 'failed', 'cancelled'))`,
+        })
+        return result.rowsAffected > 0
       })
     },
     async update(id, input, claimId) {

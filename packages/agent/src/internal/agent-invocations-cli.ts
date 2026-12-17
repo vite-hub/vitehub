@@ -5,7 +5,6 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { resolveViteHubProjectRoot } from "@vite-hub/internal/build/vite"
 import { isRuntimeRecord } from "./runtime-type.ts"
 import { askOnTerminal, discoverViteHubDevServer, fetchViteHubDevEndpoint, findViteHubDevServerUrl, isViteHubDevServerUrl, readViteHubDevTargetOption } from "@vite-hub/internal/cli"
-import { callOperationRpc, type OperationRpcOutcome } from "@vite-hub/internal/operation-rpc"
 import { invocationOperationNames, operationCredentialHint, operationRpcPath, signedOperationHeaders } from "@vite-hub/internal/operations"
 import { agentInvocationsDevGuard, agentInvocationsDevRoute, agentInvocationsDevRuntimeUnavailableMessage, agentInvocationsDevTokenServerHeader } from "../invocations-dev.ts"
 import { readWorkspaceDevToken, workspaceDevTokenHeader } from "@vite-hub/workspace/server"
@@ -509,37 +508,36 @@ function hasConsoleCredentials(env: NodeJS.ProcessEnv): boolean {
 }
 
 async function consoleCall<T>(target: ConsoleTarget, operation: string, input: Record<string, unknown>, parseResponse: ResponseParser<T>): Promise<T> {
-  const url = new URL(operationRpcPath.slice(1), target.base)
-  let outcome: OperationRpcOutcome<{ body: unknown, response: Response }>
+  const url = new URL(`${operationRpcPath.slice(1)}/${operation}`, target.base)
+  const body = JSON.stringify(input)
+  let response: Response
+  let json: unknown
   try {
-    outcome = await callOperationRpc(operation, input, async (body) => {
-      const response = await target.fetch(url.href, {
-        body,
-        headers: await signedOperationHeaders(target.env, url, body),
-        method: "POST",
-        redirect: "manual",
-        signal: AbortSignal.timeout(target.timeout),
-      })
-      const text = await response.text()
-      let json: unknown
-      try {
-        json = text ? JSON.parse(text) : undefined
-      }
-      catch {
-        json = undefined
-      }
-      return { body: json, response }
+    response = await target.fetch(url.href, {
+      body,
+      headers: await signedOperationHeaders(target.env, url, body),
+      method: "POST",
+      redirect: "manual",
+      signal: AbortSignal.timeout(target.timeout),
     })
+    const text = await response.text()
+    try {
+      json = text ? JSON.parse(text) : undefined
+    }
+    catch {
+      json = undefined
+    }
   }
   catch (error) {
     throw agentDiagnostics.AGENT_R0511({ message: `Console request to ${url.origin} failed: ${error instanceof Error ? error.message : String(error)}` })
   }
-  if (outcome.ok) return parseResponse(outcome.value)
-  const { body: json, response } = outcome.answer
-  const failure: unknown = outcome.error ?? json
-  const answered = outcome.error !== undefined || (isRuntimeRecord(json) && json.ok === false)
-  const message = isRuntimeRecord(failure) && typeof failure.message === "string" && failure.message ? failure.message.replace(/\.$/, "") : undefined
-  const status = outcome.error?.status ?? (response.ok && isRuntimeRecord(json) && typeof json.status === "number" ? json.status : response.status)
+  if (isRuntimeRecord(json) && json.ok === true) return parseResponse(json.output)
+  const result = isRuntimeRecord(json) && json.ok === false && isRuntimeRecord(json.failure) ? json.failure : undefined
+  const failure: unknown = result ?? json
+  const answered = result !== undefined || (isRuntimeRecord(json) && json.ok === false)
+  const text = isRuntimeRecord(failure) ? failure.why ?? failure.message : undefined
+  const message = typeof text === "string" && text ? text.replace(/\.$/, "") : undefined
+  const status = typeof result?.status === "number" ? result.status : response.ok && isRuntimeRecord(json) && typeof json.status === "number" ? json.status : response.status
   if (status === 401 || (status >= 300 && status < 400)) {
     throw agentDiagnostics.AGENT_R0511({ message: `Console authentication failed with HTTP ${status}${message ? `: ${message}` : ""}. ${operationCredentialHint}` })
   }

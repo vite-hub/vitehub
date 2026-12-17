@@ -435,6 +435,23 @@ describe("Agent Invocation stores against one model", () => {
     expect(await reclaimAfterTakeover(await harness.fresh())).toEqual([false, undefined])
   })
 
+  it.each(harnesses.map(harness => [harness.name, harness] as const))("%s adds a step only for the claim that holds a running Invocation, and only once for each key", async (_name, harness) => {
+    const store = await harness.fresh()
+    await store.create({ createdAt: at(0), id: "a", observations: [], status: "pending", traceId: "a", updatedAt: at(0) })
+    expect(await store.claim("a", "w1", 60_000)).toBe(true)
+
+    expect(await store.putStep!("a", "w1", { key: "model:0", value: "first" })).toBe(true)
+    expect(await store.putStep!("a", "w1", { key: "model:0", value: "second" })).toBe(false)
+    expect(await store.putStep!("a", "w2", { key: "model:1", value: "third" })).toBe(false)
+    expect(await store.claim("a", "w2", 60_000, { replaceExisting: true })).toBe(true)
+    expect(await store.putStep!("a", "w1", { key: "model:1", value: "fourth" })).toBe(false)
+    expect(await store.getSteps!("a")).toEqual([{ key: "model:0", value: "first" }])
+
+    await store.update("a", { status: "failed", timestamp: at(1) }, "w2")
+    expect(await store.getSteps!("a")).toEqual([])
+    expect(await store.putStep!("a", "w2", { key: "model:2", value: "fifth" })).toBe(false)
+  })
+
   it.each(harnesses.map(harness => [harness.name, harness] as const))("%s pages a list past cursor 9 in numeric order", async (_name, harness) => {
     const store = await harness.fresh()
     const created = Array.from({ length: 11 }, (_, index) => `r${index}`)

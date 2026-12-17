@@ -1650,7 +1650,7 @@ describe("agent CLI", () => {
     const serverId = `${process.pid + 1}:5173`
     const token = await refreshWorkspaceDevToken(rootDir, { serverId })
     try {
-      const fetchInvocations = vi.fn(async (target: string | URL | Request, init?: RequestInit) => String(target).endsWith("/_vitehub/rpc")
+      const fetchInvocations = vi.fn(async (target: string | URL | Request, init?: RequestInit) => String(target).includes("/_vitehub/rpc/")
         ? new Response(null, { status: 403 })
         : Response.json(init?.method === "POST"
           ? { id: "invocation-1", outcome: "requested" }
@@ -1697,7 +1697,7 @@ describe("agent CLI", () => {
         const result = { id: "invocation-1", outcome, ...(outcome === "terminal" ? { status: "cancelled" } : {}) }
         const exitCode = await runAgentInvocationsCli([
           "cancel", "invocation-1", ...(json ? ["--json"] : []),
-        ], { env: { ...devServerEnv }, rootDir, stderr, stdout }, { fetch: async (_url, init) => Response.json(init?.method === "POST"
+        ], { env: { ...devServerEnv }, rootDir, stderr, stdout }, { fetch: async (url, init) => Response.json(init?.method === "POST"
           ? result
           : { root: rootDir, runtime: "nitro", workspaceDevTokenServerId: serverId }) })
 
@@ -1747,7 +1747,7 @@ describe("agent CLI", () => {
         { id: "invocation-1", outcome: "terminal", status: "completed" },
         { delivery: "journal", id: "invocation-1", outcome: "requested", status: "running" },
       ]
-      const fetchCancel = vi.fn(async (url: string | URL | Request, init?: RequestInit) => String(url).endsWith("/_vitehub/rpc")
+      const fetchCancel = vi.fn(async (url: string | URL | Request, init?: RequestInit) => String(url).includes("/_vitehub/rpc/")
         ? new Response("Not found", { status: 404 })
         : init?.method === "POST"
           ? Response.json(results.shift())
@@ -1770,7 +1770,7 @@ describe("agent CLI", () => {
       expect(json.exitCode).toBe(0)
       expect(JSON.parse(json.stdout)).toEqual({ id: "invocation-1", outcome: "terminal", status: "cancelled" })
       expect(json.stderr).toBe("")
-      expect(fetchCancel.mock.calls[2]?.[0]).toBe("http://127.0.0.1:5174/_vitehub/rpc")
+      expect(fetchCancel.mock.calls[2]?.[0]).toBe("http://127.0.0.1:5174/_vitehub/rpc/invocations.cancel")
       expect(fetchCancel.mock.calls[3]?.[0]).toBe("http://127.0.0.1:5174/__vitehub/agent/invocations/dev")
 
       expect(await run(["cancel", "invocation-1"])).toEqual({ exitCode: 1, stderr: "", stdout: "invocation-1 already completed\n" })
@@ -1865,7 +1865,7 @@ describe("agent CLI", () => {
   it("shows a wrapped invocation detail record", async () => {
     const stdout = stream()
     const timestamp = "2026-08-22T10:00:00.000Z"
-    const fetchInvocations = vi.fn(async (_url: string, init?: RequestInit) => operationRpcResponse(init?.body, { ok: true, value: {
+    const fetchInvocations = vi.fn(async (url: string) => operationRpcResponse(url, { ok: true, output: {
       invocation: {
         createdAt: timestamp,
         cursor: "1",
@@ -1919,7 +1919,7 @@ describe("agent CLI", () => {
         ],
       },
     ]
-    const fetchInvocations = vi.fn(async (_url: string, init?: RequestInit) => operationRpcResponse(init?.body, { ok: true, value: details.shift() }))
+    const fetchInvocations = vi.fn(async (url: string) => operationRpcResponse(url, { ok: true, output: details.shift() }))
 
     const exitCode = await runAgentInvocationsCli(["tail", "invocation-1", "--url", "https://app.example.com", "--json"], {
       env: { ...devServerEnv },

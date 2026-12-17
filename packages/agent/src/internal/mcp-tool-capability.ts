@@ -551,6 +551,7 @@ export function defineMcpToolCapability<
             ? serverOverrides[toolName]
             : undefined
           tools[name] = {
+            ...(mcpToolReplaysSafely(definition.metadata?.annotations) ? { replay: "safe" as const } : {}),
             ...definition,
             ...(override ? mcpToolOverride(override) : {}),
             metadata: {
@@ -588,6 +589,10 @@ export function defineMcpToolCapability<
     },
   })
   return Object.assign(capability, { [workspaceMaterializationPathsSymbol]: [mcpSkillsRoot] })
+}
+
+function mcpToolReplaysSafely(annotations: unknown): boolean {
+  return isRuntimeRecord(annotations) && (annotations.readOnlyHint === true || annotations.idempotentHint === true)
 }
 
 function mcpToolOverride(override: McpToolOverride): Pick<AgentToolDefinition, "description" | "inputSchema" | "title"> {

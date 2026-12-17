@@ -1,10 +1,10 @@
 import { validateViteHubNitroDevRequest } from "./dev-endpoint.ts"
 import { isViteHubLoopbackPeer } from "./dev-peer.ts"
 import { internalErrorDiagnostics } from "./error-diagnostics.ts"
-import { answerOperationRpc, operationRpcRefusal, readOperationRpcCall } from "./operation-rpc.ts"
-import { assertOperationProject, createOperationRegistry, operationRootHeader, operationRpcHeader, operationsOf, projectRootHash, runOperation, toOperationFailure } from "./operations.ts"
+import { assertOperationProject, createOperationRegistry, operationRootHeader, operationRpcBase, operationRpcHeader, operationsOf, projectRootHash, toOperationFailure } from "./operations.ts"
+import { createHttpHandler } from "whocalls/http"
 
-import type { OperationContext } from "./operations.ts"
+import type { OperationApp } from "./operations.ts"
 
 function readPath(value: unknown, ...path: string[]): unknown {
   for (const key of path) value = value !== null && typeof value === "object" ? Reflect.get(value, key) : undefined
@@ -43,10 +43,9 @@ function reject(status: number, message: string): never {
  * `context.event`, so owner hooks such as `identify` of Comments read its Standard Context.
  */
 export function createStandaloneOperationHandler(sources: { operations: unknown, plugin: string }[], root: string): { fetch(request: Request): Promise<Response> } {
-  const registry = createOperationRegistry(sources.map(source => ({ ...source, operations: operationsOf(source.operations) })))
-  const defaultLimit = 64 * 1_024
-  const maximum = Math.max(defaultLimit, ...registry.list().map(operation => operation.maxRequestBytes ?? defaultLimit))
-  const operations = Object.fromEntries(registry.list().map(operation => [operation.name, operation]))
+  const registry = createOperationRegistry(sources.map(source => ({ ...source, operations: operationsOf(source.operations) })), {
+    unknown: name => ({ why: internalErrorDiagnostics.INTERNAL_R0021({ message: `No operation is named ${JSON.stringify(name)}.` }).message }),
+  })
   return {
     async fetch(request) {
       const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff", [operationRootHeader]: projectRootHash(root) }
@@ -59,51 +58,19 @@ export function createStandaloneOperationHandler(sources: { operations: unknown,
         const checked = await validateViteHubNitroDevRequest(request, { header: operationRpcHeader, headerValue: "1", label: "Operation RPC" })
         if (checked.rejection) reject(checked.rejection.status, await checked.rejection.text())
         assertOperationProject(request, root)
-        const reader = request.body?.getReader()
-        const decoder = new TextDecoder()
-        let text = ""
-        let bytes = 0
-        try {
-          if (reader) while (true) {
-            const chunk = await reader.read()
-            if (chunk.done) break
-            bytes += chunk.value.byteLength
-            if (bytes > maximum) reject(413, "Operation request exceeds the byte limit.")
-            text += decoder.decode(chunk.value, { stream: true })
-          }
-          text += decoder.decode()
-        }
-        catch (error) {
-          await reader?.cancel()
-          throw error
-        }
-        finally { reader?.releaseLock() }
-        let payload: unknown
-        try { payload = JSON.parse(text) }
-        catch { reject(400, "Malformed operation request.") }
-        const call = readOperationRpcCall(payload)
-        if (!call) reject(400, "Invalid operation request.")
-        if (bytes > (registry.get(call.m)?.maxRequestBytes ?? defaultLimit)) reject(413, "Operation request exceeds the byte limit.")
-        const response: { status?: number } = {}
-        const context: OperationContext = {
-          access: { mode: "local", sections: "all" }, development: true, projectRoot: root, surface: "cli", user: null, request, event: request, response,
+        const base = operationRpcBase(new URL(request.url).pathname)
+        if (!base || request.method !== "POST") reject(404, "Operation RPC endpoint not found.")
+        const app: OperationApp = {
+          access: { mode: "local", sections: "all" }, development: true, projectRoot: root, surface: "cli", user: null, request, event: request,
           env: requestEnv(request), waitUntil: requestWaitUntil(request),
         }
-        const reply = await answerOperationRpc(call, {
-          failure: toOperationFailure,
-          operations,
-          run: async (operation, input) => {
-            const result = await runOperation(registry, operation.name, input, context)
-            if (!result.ok) throw Object.assign(new Error(result.message), result)
-            return result.value
-          },
-          unknown: name => Object.assign(internalErrorDiagnostics.INTERNAL_R0021({ message: `No operation is named ${JSON.stringify(name)}.` }), { status: 404 }),
-        })
-        return Response.json(reply, { headers, status: "e" in reply ? reply.e.status : response.status ?? 200 })
+        const answer = await createHttpHandler(registry, { base, caller: () => "http", context: () => ({ app }), maxBytes: 64 * 1_024 }).fetch(request)
+        for (const [name, value] of Object.entries(headers)) answer.headers.set(name, value)
+        return answer
       }
       catch (error) {
         const failure = toOperationFailure(error)
-        return Response.json(operationRpcRefusal(failure), { headers, status: failure.status })
+        return Response.json({ ok: false, operation: "", changed: "no", failure, durationMs: 0 }, { headers, status: failure.status })
       }
     },
   }

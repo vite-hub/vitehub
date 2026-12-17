@@ -19,8 +19,9 @@ const appTasks: Partial<Record<ConsoleDiagnosticCode, string>> = {
   CONSOLE_KEY_NOT_CONFIGURED: keyTask("CONSOLE_KEY_NOT_CONFIGURED", "set"),
   CONSOLE_KEY_MALFORMED: keyTask("CONSOLE_KEY_MALFORMED", "replace"),
   CONSOLE_LOOPBACK_ONLY: "Fix `CONSOLE_LOOPBACK_ONLY`: use the ViteHub CLI on the dev server's machine or, for remote access, remove `console.auth` if set, configure a `VITEHUB_CONSOLE_KEY_<NAME>` public key, and use signed calls.",
-  CONSOLE_FEATURE_DISABLED: "Fix `CONSOLE_FEATURE_DISABLED` by enabling this section’s ViteHub feature and redeploying.",
 }
+
+const unknownOperationTask = "Fix `WHOCALLS_UNKNOWN_OPERATION` by turning on the ViteHub feature that serves this operation and redeploying."
 
 const linkCodes = new Set<string>(["CONSOLE_DEVELOPMENT_ONLY", "CONSOLE_SIGNATURE_INVALID", "CONSOLE_KEY_UNKNOWN", "CONSOLE_KEY_NOT_CONFIGURED", "CONSOLE_KEY_MALFORMED"])
 
@@ -47,7 +48,7 @@ export function consoleFixPrompt(diagnostic: ConsoleFix): string | undefined {
 }
 
 export function consoleProblemPrompt(problem: Pick<ConsoleProblem, "code" | "docs"> & ConsoleFix): string | undefined {
-  const task = (appTasks as Partial<Record<string, string>>)[problem.code]
+  const task = problem.code === "WHOCALLS_UNKNOWN_OPERATION" ? unknownOperationTask : (appTasks as Partial<Record<string, string>>)[problem.code]
   if (!task) return isConsoleDiagnosticCode(problem.code) ? undefined : consoleFixPrompt(problem)
   const docs = linkCodes.has(problem.code) ? consoleLinkDocs : problem.code === "CONSOLE_LOOPBACK_ONLY" ? loopbackDocs : problem.docs
   if (!docs?.startsWith(agentPromptDocsBase)) return undefined

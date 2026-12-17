@@ -4,7 +4,7 @@ import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 
 import { runContentCli } from "../src/cli.ts"
 import { documents } from "../src/collections.ts"
@@ -42,9 +42,9 @@ async function setup(files: Record<string, string>) {
   const registry = createOperationRegistry([{ operations: contentOperations }])
   Reflect.set(globalThis, Symbol.for("vitehub.content.module"), async () => ({ default: content }))
   cleanup.push(() => { Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.module")) })
-  const fetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-    const { input, operation } = operationRpcRequest(init?.body)
-    return operationRpcResponse(init?.body, await runOperation(registry, operation, input, { access: { mode: "local", sections: "all" }, development: true, surface: "cli", user: null }))
+  const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    const { input, operation } = operationRpcRequest(url, init?.body)
+    return operationRpcResponse(url, await registry.call(operation, input, { app: { access: { mode: "local", sections: "all" }, development: true, user: null, surface: "cli" }, caller: "http" }))
   })
   const run = async (...args: string[]) => {
     let stdout = ""
@@ -103,7 +103,7 @@ describe("vitehub content import", { timeout: 30_000 }, () => {
       issues: [expect.objectContaining({ field: "title" })],
       outcome: "unchanged",
     }))
-    expect(fetch.mock.calls.map(([, init]) => operationRpcRequest(init?.body).operation)).not.toContain("content.save")
+    expect(fetch.mock.calls.map(([url, init]) => operationRpcRequest(url, init?.body).operation)).not.toContain("content.save")
     expect((await posts.raw("hello", { ref: "draft" }))?.digest).toBe(digest)
   })
 

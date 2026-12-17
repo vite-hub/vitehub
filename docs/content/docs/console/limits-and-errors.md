@@ -46,6 +46,7 @@ A failed request returns JSON with a stable `code`, a `message`, a `fix` and a `
 | `CONSOLE_ACCESS_NOT_CONFIGURED` | `500` | Build the app with the ViteHub plugin. |
 | `CONSOLE_REQUEST_INVALID` | `400`, `405`, `413` | Check the request body, and update `vite-hub` in the app when the Console is newer. |
 | `CONSOLE_NOT_FOUND` | `404` | Reload the Console. |
+| `CONSOLE_FORWARD_APP_OUTDATED` | `502` | Upgrade `vite-hub` in the app and deploy it again. The app is older than the Console that calls it. |
 | `CONSOLE_CONFLICT` | `409` | Reload, then try again. |
 | `CONSOLE_UNAVAILABLE` | `408`, `429`, `502` to `504` | Wait, then try again. |
 | `CONSOLE_REQUEST_FAILED` | `500` | Try again, then read the server logs. |

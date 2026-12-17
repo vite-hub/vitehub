@@ -229,7 +229,7 @@ describe("a Console app without Comments", () => {
       installConsoleSections(root, JSON.parse(registration![1]!))
       expect(generated).toContain("siteAccessOperations")
       installConsoleOperations([{ operations: siteAccessOperations, plugin: "vite-hub" }])
-      const project = await readConsoleProject({ access: { mode: "token", sections: "all" }, surface: "console", user: null })
+      const project = await readConsoleProject({ app: { access: { mode: "token", sections: "all" }, user: null }, caller: "ui" })
       expect(project.operations).toContain("site.access")
       await writeConsoleAppModule({ file, projectRoot: root, sections: ["kv"], catalog: { agents: [], content: {} }, blobStores: [], access: { mode: "token", hiddenSections: ["site"] }, site: true })
       expect(await readFile(file, "utf8")).toContain(`installConsoleSections(${JSON.stringify(root)}, ["kv"])`)

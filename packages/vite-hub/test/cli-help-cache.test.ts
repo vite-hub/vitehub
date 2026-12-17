@@ -34,7 +34,7 @@ const operation = `
 import { defineOperation } from '@vite-hub/runtime/operations'
 import { object } from 'valibot'
 import { description } from '../shared'
-export default defineOperation({ description, input: object({}), kind: 'read', name: 'reports.list', run: () => [], section: 'reports' })
+export default defineOperation({ description, input: object({}), kind: 'read', mcp: { catalog: true }, name: 'reports.list', run: () => [], section: 'reports' })
 `
 
 const viteConfig = (modules: string[]) => `
