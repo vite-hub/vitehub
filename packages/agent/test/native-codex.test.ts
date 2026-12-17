@@ -129,3 +129,70 @@ it.runIf(Boolean(process.env.VITEHUB_TEST_REAL_CODEX))("resumes a SQLite cursor 
     await rm(root, { force: true, recursive: true })
   }
 }, 60_000)
+
+it.runIf(Boolean(process.env.VITEHUB_TEST_REAL_CODEX))("resumes the thread of a turn after Codex was killed in that turn", async () => {
+  const root = await mkdtemp(join(tmpdir(), "codex-killed-"))
+  const pidFile = join(root, "pid")
+  const launcher = join(root, "codex.sh")
+  await writeFile(launcher, `#!/bin/sh\necho $$ > ${pidFile}\nexec codex "$@"\n`, { mode: 0o700 })
+  const requests: string[] = []
+  const item = { type: "message", role: "assistant", id: "msg", phase: "final_answer", content: [{ type: "output_text", text: "Ready" }] }
+  const server = createServer(async (request, response) => {
+    let body = ""
+    for await (const chunk of request) body += chunk
+    requests.push(body)
+    response.writeHead(200, { "content-type": "text/event-stream" })
+    const events = [
+      { type: "response.created", response: { id: "r1" } },
+      { type: "response.output_item.added", item: { ...item, content: [] } },
+      { type: "response.output_text.delta", delta: "Ready" },
+      { type: "response.output_item.done", item },
+      { type: "response.completed", response: { id: "r1", status: "completed", output: [item] } },
+    ]
+    for (const event of events.slice(0, requests.length === 1 ? 3 : events.length)) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+    if (requests.length > 1) response.end()
+  })
+  try {
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+    const address = server.address()
+    if (!address || typeof address === "string") throw new Error("Missing test server address")
+    const store = await openProviderSessionStore(join(root, "sessions.db"), "app", "codex")
+    const open = async (cursor?: unknown) => await driverHarness("codex").open({
+      cwd: root, threadId: "app", cursor, runtimeMode: "approval-required", model: "gpt-5.4",
+      environment: { HOME: root, PATH: process.env.PATH, CODEX_HOME: root },
+      settings: { binaryPath: launcher, homePath: root, launchArgs: `-c 'model_provider="fixture"' -c 'model_providers.fixture={name="fixture",base_url="http://127.0.0.1:${address.port}/v1",wire_api="responses"}'` },
+      onConnect() {},
+    })
+    const killed = await open()
+    await store.begin({ cursor: killed.cursor })
+    const first = await killed.start({ text: "Remember the word marmalade" })
+    for await (const event of first.events) {
+      if (event.type === "text") break
+    }
+    process.kill(Number(await readFile(pidFile, "utf8")), "SIGKILL")
+    await killed.close()
+
+    const cursor = (await store.consume({ retry: true }))?.cursor
+    expect(cursor).toBe(killed.cursor)
+    const session = await open(cursor)
+    try {
+      expect(session.resumed).toBe(true)
+      const turn = await session.start({ text: "Continue" })
+      let outcome
+      for await (const event of turn.events) {
+        if (event.type === "terminal") outcome = event.outcome
+      }
+      expect(outcome).toBe("completed")
+      expect(requests).toHaveLength(2)
+      expect(requests[1]).toContain("Remember the word marmalade")
+    }
+    finally {
+      await session.close()
+    }
+  }
+  finally {
+    server.closeAllConnections()
+    server.close()
+    await rm(root, { force: true, recursive: true })
+  }
+}, 60_000)

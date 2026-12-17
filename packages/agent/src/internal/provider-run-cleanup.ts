@@ -25,6 +25,7 @@ import { chmod, lstat, readFile, rm, rmdir, symlink, writeFile } from "node:fs/p
 import { tmpdir } from "node:os"
 import { basename, dirname } from "node:path"
 import { stopMarkedProcesses } from "@vite-hub/internal/process-sweep"
+import { getViteHubErrorShape } from "@vite-hub/runtime"
 import { resolveWorkspaceAutoCommit } from "@vite-hub/workspace/internal/workspace"
 import type { Session, Turn } from "ai-harnesses"
 import type { WorkspaceSession } from "@vite-hub/workspace"
@@ -92,8 +93,11 @@ export interface ProviderResumeState {
 }
 
 export interface PartitionedProviderSessionStore {
+  /** Saves the cursor of a turn that starts now. */
+  begin: (state: ProviderResumeState) => Promise<void>
   commit: (state: ProviderResumeState) => Promise<void>
-  consume: () => Promise<ProviderResumeState | undefined>
+  /** `retry` marks the one retry of a turn that a host restart interrupted. */
+  consume: (options?: { retry?: boolean }) => Promise<ProviderResumeState | undefined>
   invalidate: () => Promise<void>
 }
 
@@ -242,6 +246,7 @@ export interface ProviderRunState {
   chatgptTransport?: Awaited<ReturnType<typeof startChatGPTTransport>>
   codexCredentialHome?: CodexCredentialHome
   sessionStore?: PartitionedProviderSessionStore
+  sessionBegun?: boolean
   eventLog?: FileHandle
   restoreGeneratedGitMetadata?: () => Promise<void>
   pendingResumeCursor: unknown
@@ -581,8 +586,9 @@ export async function finishProviderRun(state: ProviderRunState): Promise<Stream
     }
     else {
       state.resumeCursors.delete(state.sessionKey)
+      const retriesTurn = state.sessionBegun && getViteHubErrorShape(state.effectiveSignal?.reason)?.code === "HOST_RESTARTED"
       try {
-        await state.sessionStore?.invalidate()
+        if (!retriesTurn) await state.sessionStore?.invalidate()
       }
       catch (error) {
         cleanupErrors.push(error)

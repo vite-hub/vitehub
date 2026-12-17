@@ -8,7 +8,8 @@ import { isRuntimeRecord } from "./runtime-type.ts"
 export const providerSessionCursorRecordKey = "__vitehubProviderSessionCursor"
 
 export interface ProviderSessionCursorRecord {
-  [providerSessionCursorRecordKey]: "invalidated" | "ready"
+  /** A `running` record belongs to a turn that did not end. After a host restart, only the retry of that turn resumes it. */
+  [providerSessionCursorRecordKey]: "invalidated" | "ready" | "running"
   /** Digest of the Codex developer instructions that started the provider session. */
   instructions?: string
   /** The Driver provider that started the session. A record without it resumes under any provider. */
@@ -18,7 +19,7 @@ export interface ProviderSessionCursorRecord {
 
 export function isProviderSessionCursorRecord(value: unknown): value is ProviderSessionCursorRecord {
   return isRuntimeRecord(value)
-    && (value[providerSessionCursorRecordKey] === "invalidated" || value[providerSessionCursorRecordKey] === "ready")
+    && ["invalidated", "ready", "running"].some(status => value[providerSessionCursorRecordKey] === status)
 }
 
 /** Returns the native thread ID in a provider runtime resume cursor, or undefined for an opaque cursor. */
