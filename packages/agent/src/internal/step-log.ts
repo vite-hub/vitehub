@@ -1,8 +1,8 @@
 /**
- * Step log of one Workflow turn of the model Driver.
+ * Step log of one Workflow turn or inline Chat turn of the model Driver.
  *
  * The log holds each finished model call and each tool call of the main loop under a key, so that a
- * Workflow retry of an interrupted turn gives the loop the recorded results and continues after them.
+ * retry of an interrupted turn gives the loop the recorded results and continues after them.
  * `put` adds a step only while this attempt holds the Invocation and the key is new. When a model step
  * or the start of a tool call is not confirmed, the call fails, so a log never has a gap that a retry
  * could run a second time. A streamed model call is one step, recorded when its stream ends, in the shape
@@ -133,7 +133,7 @@ export function createAgentStepLog(id: string, put: (key: string, value: string)
   const recorded = new Map<string, string>()
   let active = false
   let modelCalls = 0
-  const unconfirmed = () => agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record a step of the Workflow turn" })
+  const unconfirmed = () => agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record a step of the turn" })
   const stop = async (): Promise<boolean> => {
     if (!await put("incomplete", formatVersion)) return false
     active = false
@@ -149,7 +149,7 @@ export function createAgentStepLog(id: string, put: (key: string, value: string)
       const interrupted = recorded.get("begin")
       if (interrupted !== undefined && interrupted !== formatVersion && interrupted !== begin) throw Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id }), { isRetryable: false as const })
       active = interrupted !== undefined || await put("begin", begin)
-      if (!active) console.warn("[vitehub] The Invocations store did not confirm the first step of this Workflow turn, so the turn runs without a step log, and a Workflow retry cannot continue it.")
+      if (!active) console.warn("[vitehub] The Invocations store did not confirm the first step of this turn, so the turn runs without a step log, and a retry cannot continue it.")
       return active
     },
     middleware: {

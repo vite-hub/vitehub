@@ -7,7 +7,7 @@ import { Chat, Message } from "chat"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { defineChatCapability } from "../src/chat-trigger.ts"
-import { agentWorkflow, defineAgent, runAgent, startAgentInvocation } from "../src/index.ts"
+import { agentWorkflow, defineAgent, defineCapability, runAgent, startAgentInvocation } from "../src/index.ts"
 import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
 import { agentInvocationId, defineAgentInvocations } from "../src/invocations.ts"
 import { installAgentInvocationsOverride } from "../src/invocations/app.ts"
@@ -83,10 +83,61 @@ async function sharedFiles() {
   return { journal: `file:${join(directory, "journal.sqlite")}`, state: `file:${join(directory, "state.sqlite")}` }
 }
 
-async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prompts: string[], options: { blockFirstRun?: boolean; storeTimeoutMs?: number; workflow?: boolean } = {}) {
+function orderTurn(modelId = "vitehub-inline-chat-step-test") {
+  const usage = { inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 }, outputTokens: { reasoning: 0, text: 1, total: 1 } }
+  const prompts: string[] = []
+  let reachCharge = () => {}
+  const chargeStarted = new Promise<void>((resolve) => { reachCharge = resolve })
+  const lookup = vi.fn(async () => ({ found: "order-42" }))
+  const charge = vi.fn(async (_input: unknown, context?: { abortSignal?: AbortSignal }) => {
+    if (charge.mock.calls.length > 1) return { charged: true }
+    reachCharge()
+    return await new Promise<never>((_resolve, reject) => {
+      context?.abortSignal?.addEventListener("abort", () => reject(context.abortSignal?.reason), { once: true })
+    })
+  })
+  const model = {
+    async doStream(options: { prompt: unknown }) {
+      const prompt = JSON.stringify(options.prompt)
+      prompts.push(prompt)
+      const parts = prompt.includes("\"type\":\"tool-result\"")
+        ? [{ id: "text-1", type: "text-start" }, { delta: "Done.", id: "text-1", type: "text-delta" }, { id: "text-1", type: "text-end" }, { finishReason: { raw: "stop", unified: "stop" }, type: "finish", usage }]
+        : [...["lookup", "charge"].map(toolName => ({ input: "{}", toolCallId: `call-${toolName}`, toolName, type: "tool-call" })), { finishReason: { raw: "tool_calls", unified: "tool-calls" }, type: "finish", usage }]
+      return {
+        stream: new ReadableStream({
+          start(controller) {
+            for (const part of [{ type: "stream-start", warnings: [] }, ...parts]) controller.enqueue(part)
+            controller.close()
+          },
+        }),
+      }
+    },
+    modelId,
+    provider: "test",
+    specificationVersion: "v3",
+    supportedUrls: {},
+  }
+  const inputSchema = { properties: {}, type: "object" as const }
+  const tools = defineCapability({
+    id: "order-tools",
+    tools: {
+      charge: { execute: charge, inputSchema, name: "charge" },
+      lookup: { execute: lookup, inputSchema, name: "lookup", replay: "safe" },
+    },
+  })
+  return { charge, chargeStarted, lookup, model, prompts, tools }
+}
+
+async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prompts: string[], options: { blockFirstRun?: boolean; leaseMs?: number; order?: ReturnType<typeof orderTurn>; stepLog?: boolean; storeTimeoutMs?: number; workflow?: boolean } = {}) {
   const state = createLibsqlAgentState({ url: files.state })
   const store = createLibsqlAgentInvocationStore({ url: files.journal })
-  const journal = { ...store, getClaimToken: async () => undefined }
+  let stopped: Promise<void> | undefined
+  let wake = () => {}
+  const journal = {
+    ...Object.fromEntries(Object.entries(store).map(([name, operation]) => [name, (...args: unknown[]) => stopped ? stopped.then(() => Reflect.apply(operation, store, args)) : Reflect.apply(operation, store, args)])) as typeof store,
+    claim: (...[id, claimId, leaseMs, claimOptions]: Parameters<typeof store.claim>) => stopped ? stopped.then(() => false) : store.claim(id, claimId, options.leaseMs ?? leaseMs, claimOptions),
+    getClaimToken: async () => undefined,
+  }
   const adapter = telegramAdapter()
   const agent = defineAgent({
     capabilities: [
@@ -94,8 +145,9 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
         platforms: { telegram: () => adapter as unknown as Adapter },
         webhooks: { telegram: {} },
       }),
+      ...(options.order ? [options.order.tools] : []),
     ],
-    driver: {
+    driver: options.order ? { model: options.order.model as never } : {
       run: async ({ input }: { input: { abortSignal?: AbortSignal } }) => {
         prompts.push(JSON.stringify(input))
         if (options.blockFirstRun && prompts.length === 1) {
@@ -106,7 +158,7 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
         return "done"
       },
     },
-    invocations: defineAgentInvocations({ store: journal, storeTimeoutMs: options.storeTimeoutMs }),
+    invocations: defineAgentInvocations({ stepLog: options.stepLog, store: journal, storeTimeoutMs: options.storeTimeoutMs }),
     name: "support",
     runtime: options.workflow ? agentWorkflow("support") : false,
   })
@@ -129,6 +181,10 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
       }), "telegram", { ...routeOptions, waitUntil: () => undefined })
       expect(response.status).toBe(200)
     },
+    stop() {
+      stopped = new Promise((resolve) => { wake = resolve })
+    },
+    wake: () => wake(),
     boot({ recoverAtStartup = true, ...options }: { recoverySweep?: { leases: LeaseStore, intervalMs?: number, withoutQueue?: boolean }, discoveredJournalNames?: string[], recoverAtStartup?: boolean } = {}) {
       stops.push(handler.resume({ ...routeOptions, ...options, recoverInterruptedBefore: recoverAtStartup ? Date.now() : undefined }))
     },
@@ -402,5 +458,110 @@ describe("recovery at boot on processes that share one journal and one State", (
     expect(await restarted.store.getSummary(otherRouteAgentRun)).toMatchObject({ status: "running" })
     expect(await restarted.store.getSummary(queuedInlineRun)).toMatchObject({ status: "running" })
     expect(await restarted.store.getSummary(legacyRun)).toMatchObject({ status: "running" })
+  })
+})
+
+describe("step log of an inline Chat turn", () => {
+  const leaseMs = 300
+  const stepKeys = ["begin", "model:0", "tool-end:0:call-lookup", "tool-start:0:call-charge", "tool-start:0:call-lookup"]
+
+  async function interruptOrderTurn(stepLog: boolean, leaseMs?: number, deployed?: ReturnType<typeof orderTurn>) {
+    const files = await sharedFiles()
+    const order = orderTurn()
+    const first = await startProcess(files, [], { leaseMs, order, stepLog })
+    const restarted = await startProcess(files, [], { order: deployed ?? order, stepLog })
+    const locks = vi.spyOn(first.state, "acquireLock")
+    await first.say(2101, "charge the order")
+    await order.chargeStarted
+    const id = await agentInvocationId(Object.keys((await first.state.get<Record<string, unknown>>(indexKey))!)[0]!, "support")
+    const steps = async () => (await restarted.store.getSteps(id)).map(step => step.key).sort()
+    await vi.waitFor(async () => expect(await steps()).toEqual(stepLog ? stepKeys : []), { timeout: 5_000 })
+    const turns = async () => (await restarted.store.list({ agentName: "support" })).invocations
+    return { files, first, id, locks, order, restarted, steps, turns }
+  }
+
+  it.each(["a hard stop", "a shutdown drain"])("continues the turn in the next process after %s", async (stop) => {
+    const { first, id, locks, order, restarted, steps, turns } = await interruptOrderTurn(true, stop === "a hard stop" ? leaseMs : undefined)
+    if (stop === "a hard stop") {
+      first.stop()
+      for (const [key] of locks.mock.calls) await first.state.forceReleaseLock(key)
+      await new Promise(resolve => setTimeout(resolve, leaseMs * 2))
+    }
+    else {
+      await expect(drainInlineChatInvocations({ timeoutMs: 0 })).resolves.toMatchObject({ interrupted: 1, unsettled: 0 })
+      await vi.waitFor(async () => expect(await restarted.store.claim(id, "next-process", 1)).toBe(true), { timeout: 5_000 })
+    }
+    expect(await restarted.store.getSummary(id)).toMatchObject({ status: "running" })
+    expect(await steps()).toEqual(stepKeys)
+
+    restarted.boot()
+    await vi.waitFor(async () => expect((await turns()).map(turn => turn.status).sort()).toEqual(["completed", "failed"]), { timeout: 10_000 })
+    expect(order.prompts).toHaveLength(2)
+    expect(order.prompts[1]).toContain("[Retry after interruption]")
+    expect(order.prompts[1]).toContain("order-42")
+    expect(order.prompts[1]).toContain("AGENT_TOOL_CALL_INTERRUPTED")
+    expect(order.lookup).toHaveBeenCalledOnce()
+    expect(order.charge).toHaveBeenCalledOnce()
+    for (const turn of await turns()) expect(await restarted.store.getSteps(turn.id)).toEqual([])
+    first.wake()
+  })
+
+  it("keeps the steps when another starting process claims the Chat retry", async () => {
+    const { files, id, order, restarted, turns } = await interruptOrderTurn(true)
+    const other = await startProcess(files, [], { order, stepLog: true })
+    await drainInlineChatInvocations({ timeoutMs: 0 })
+    await vi.waitFor(async () => expect(await restarted.store.claim(id, "next-process", 1)).toBe(true), { timeout: 5_000 })
+    const release = restarted.store.release
+    let released = false
+    let resume = () => {}
+    const paused = new Promise<void>((resolve) => { resume = resolve })
+    vi.spyOn(restarted.store, "release").mockImplementation(async (...args) => {
+      const result = await release(...args)
+      if (args[0] === id) {
+        released = true
+        await paused
+      }
+      return result
+    })
+    try {
+      restarted.boot()
+      await vi.waitFor(() => expect(released).toBe(true), { timeout: 5_000 })
+      expect(await other.store.getSummary(id)).toMatchObject({ status: "failed" })
+      other.boot()
+      await vi.waitFor(async () => expect((await turns()).map(turn => turn.status).sort()).toEqual(["completed", "failed"]), { timeout: 10_000 })
+      expect(order.prompts[1]).toContain("AGENT_TOOL_CALL_INTERRUPTED")
+      expect(order.lookup).toHaveBeenCalledOnce()
+      expect(order.charge).toHaveBeenCalledOnce()
+    }
+    finally {
+      resume()
+    }
+  })
+
+  it("fails the retry when the next process has another model", async () => {
+    const deployed = orderTurn("vitehub-inline-chat-step-test-2")
+    const { id, restarted, turns } = await interruptOrderTurn(true, undefined, deployed)
+    await expect(drainInlineChatInvocations({ timeoutMs: 0 })).resolves.toMatchObject({ interrupted: 1, unsettled: 0 })
+    await vi.waitFor(async () => expect(await restarted.store.claim(id, "next-process", 1)).toBe(true), { timeout: 5_000 })
+
+    restarted.boot()
+    await vi.waitFor(async () => expect((await turns()).map(turn => turn.status)).toEqual(["failed", "failed"]), { timeout: 10_000 })
+    expect(JSON.stringify(await turns())).toContain("AGENT_INVOCATION_DRIVER_INTERRUPTED")
+    expect(deployed.prompts).toEqual([])
+    for (const turn of await turns()) expect(await restarted.store.getSteps(turn.id)).toEqual([])
+  })
+
+  it("starts the turn again in the next process without a step log", async () => {
+    const { id, order, restarted, turns } = await interruptOrderTurn(false)
+    await expect(drainInlineChatInvocations({ timeoutMs: 0 })).resolves.toMatchObject({ interrupted: 1, unsettled: 0 })
+    await vi.waitFor(async () => expect(await restarted.store.getSummary(id)).toMatchObject({ status: "cancelled" }), { timeout: 5_000 })
+
+    restarted.boot()
+    await vi.waitFor(async () => expect((await turns()).map(turn => turn.status).sort()).toEqual(["cancelled", "completed"]), { timeout: 10_000 })
+    expect(order.prompts).toHaveLength(3)
+    expect(order.prompts[1]).toContain("[Retry after interruption]")
+    expect(order.prompts[2]).toContain("\"charged\":true")
+    expect(order.lookup).toHaveBeenCalledTimes(2)
+    expect(order.charge).toHaveBeenCalledTimes(2)
   })
 })

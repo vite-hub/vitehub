@@ -1078,7 +1078,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0693: withFix("Do not change TMPDIR while the server runs, and remove the directory that the message names by hand."),
     AGENT_R0694: withFix("Check that the server can delete files in TMPDIR, then remove the vitehub-provider- directory in TMPDIR by hand."),
     AGENT_R0695: withFix("Give each tool of a Provider Agent Driver an inputSchema that converts to JSON Schema, such as a Zod or Valibot object schema or a JSON Schema object."),
-    AGENT_R0696: withFix("Give the Agent tool that the message names an inputSchema that implements Standard Schema, such as a Zod or Valibot schema, or a JSON Schema object."),
+    AGENT_R0696: withFix("Give the Agent tool that the message names an inputSchema that implements Standard Schema, such as a Zod or Valibot schema, or a JSON Schema object. Set the replay of the tool to \"safe\" or \"never\", or remove it."),
     AGENT_R0697: withFix("Change the tool call input so it matches the inputSchema of the Agent tool that the message names, or change that inputSchema."),
     AGENT_R0698: withFix("Change the tool call input so it matches the inputSchema of the Agent tool that the message names. The message lists the schema errors."),
     AGENT_R0700: withFix("Give the Agent a Workspace whose driver supports Workspace Sessions (startSession), or use a model-backed Driver."),
@@ -1297,7 +1297,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0979: withFix("Remove the variables that the message names from driver.env, because driver.gateway sets them."),
     AGENT_R0981: withFix("Name only MCP servers that mcp({ servers }) defines in mcp({ toolOverrides })."),
     AGENT_R0982: withFix("Name only tools that the MCP server lists in mcp({ toolOverrides }), or remove the override."),
-    AGENT_R0983: withFix("Give each mcp({ toolOverrides }) input schema a plain JSON Schema object with type: \"object\", without transforms."),
+    AGENT_R0983: withFix("Give each mcp({ toolOverrides }) input schema a plain JSON Schema object with type: \"object\", without transforms. Set replay to \"safe\" or \"never\", or remove it."),
     AGENT_R0924: withFix("Remove --append-system-prompt-file from the Claude launchArgs and put its content in driver.instructions, or remove title({ reasoningEffort }) when the Driver is not Codex."),
     AGENT_R0925: withFix("Set title({ model }) to a non-empty model id, or remove it."),
     AGENT_R0950: withFix("Remove the file that the message names from sandbox.home.files. The provider Driver writes it."),
@@ -2061,7 +2061,7 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Check that the Invocations store in `defineAgentInvocations({ store })` is reachable and answers in time. A retry helps when the store was only slow.",
     },
     AGENT_INVOCATION_STORE_UNCONFIRMED: {
-      why: ({ step }: { step: "confirm the accepted Workflow Invocation" | "confirm the Workflow Invocation dispatch" | "confirm the Workflow Invocation handoff" | "persist the claimed Invocation run metadata" | "persist the Invocation running state" | "persist the Workflow dispatch intent" | "record a step of the Workflow turn" | "transfer the Invocation execution claim" }) => `Could not ${step}.`,
+      why: ({ step }: { step: "confirm the accepted Workflow Invocation" | "confirm the Workflow Invocation dispatch" | "confirm the Workflow Invocation handoff" | "persist the claimed Invocation run metadata" | "persist the Invocation running state" | "persist the Workflow dispatch intent" | "record a step of the turn" | "transfer the Invocation execution claim" }) => `Could not ${step}.`,
       fix: "Check that the Invocations store of the Agent is reachable and can write, then retry the Invocation. Strict enforcement and Channel replay wait for the store to confirm each step.",
     },
     AGENT_INVOCATION_TOOL_NAME_TAKEN: {
