@@ -56,7 +56,7 @@ async function setup() {
 }
 
 function call(projectId: string): Promise<Response> {
-  return forward.fetch(new Request(`https://console.test/p/${projectId}/_vitehub/rpc`, { body: "{}", headers: { "content-type": "application/json" }, method: "POST" }))
+  return forward.fetch(new Request(`https://console.test/p/${projectId}/_vitehub/rpc/project.get`, { body: "{}", headers: { "content-type": "application/json" }, method: "POST" }))
 }
 
 describe("Console forward budget", () => {
@@ -80,7 +80,7 @@ describe("Console forward budget", () => {
     const retryAfter = Number(limited.headers.get("retry-after"))
     expect(retryAfter).toBeGreaterThanOrEqual(1)
     expect(retryAfter).toBeLessThanOrEqual(60)
-    expect(await limited.json()).toMatchObject({ code: "CONSOLE_FORWARD_RATE_LIMITED", fix: expect.stringContaining("Retry-After"), status: 429 })
+    expect(await limited.json()).toMatchObject({ failure: { code: "CONSOLE_FORWARD_RATE_LIMITED", fix: expect.stringContaining("Retry-After"), status: 429 }, ok: false, operation: "project.get" })
     expect(sent).toHaveLength(forwardBudget.limit)
 
     expect((await call(other.id)).status).toBe(200)

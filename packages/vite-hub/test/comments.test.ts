@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { commentsOperations } from "../../comments/dist/operations.js"
 import { commentsOperationsConsoleSection as commentsConsoleSection } from "@vite-hub/comments/vite"
 import { describeViteHubConsoleSection } from "@vite-hub/internal/console"
-import { createOperationRegistry, runOperation } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 import { createRpcTransport } from "@vite-hub/comments/rpc"
 import { commentsTables } from "@vite-hub/comments/database"
 import { createCommentsStore, installCommentsRuntime } from "@vite-hub/comments/server"
@@ -25,7 +25,7 @@ import { installConsoleOperations } from "../src/console/runtime/server/operatio
 import { installConsoleProjectRoot } from "../src/console/runtime/server/project-root.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 import { signedConsoleAccess } from "./support/console-signature.ts"
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationResultOf, operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 import type { Comments, CommentsPeople, CommentUser, DefineCommentsOptions } from "@vite-hub/comments"
 import type { CommentsStore } from "@vite-hub/comments/server"
@@ -55,8 +55,8 @@ function signed(request: Request): Promise<Request> {
 }
 
 async function call(operation: string, input: unknown = {}) {
-  return handleConsoleRpcRequest(await signed(new Request("http://localhost/_vitehub/rpc", {
-    body: operationRpcBody(operation, input),
+  return handleConsoleRpcRequest(await signed(new Request(`http://localhost/_vitehub/rpc/${operation}`, {
+    body: JSON.stringify(input),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
     method: "POST",
   })), { waitUntil: task => void pending.push(task) })
@@ -184,8 +184,8 @@ describe("comment operations over the Console RPC", () => {
   it("keeps empty and too long text out", async () => {
     await setup()
     expect(await failure("comments.create", { anchor: { kind: "page" }, body: "   ", subject: page })).toMatchObject({ code: "COMMENTS_R0005", status: 400 })
-    expect(await failure("comments.create", { anchor: { kind: "page" }, body: "x".repeat(10_001), subject: page })).toMatchObject({ code: "INTERNAL_R0022", status: 400 })
-    expect(await failure("comments.create", { anchor: { kind: "area", height: 600, selector: "#a", width: 600, x: 600, y: 0 }, body: "x", subject: page })).toMatchObject({ code: "INTERNAL_R0022" })
+    expect(await failure("comments.create", { anchor: { kind: "page" }, body: "x".repeat(10_001), subject: page })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT", status: 400 })
+    expect(await failure("comments.create", { anchor: { kind: "area", height: 600, selector: "#a", width: 600, x: 600, y: 0 }, body: "x", subject: page })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
   })
 
   it("checks mentions against real people named in the text, and announces them after the commit", async () => {
@@ -279,7 +279,7 @@ describe("comments in the CLI, the Console, and the browser transport", () => {
       stdout: { write: (chunk: string | Uint8Array) => { output += String(chunk); return true } },
     })
     expect(code, errors || output).toBe(0)
-    const result: unknown = JSON.parse(output)
+    const result = (JSON.parse(output) as { output: unknown }).output
     if (command === "list") expect(result).toEqual([thread])
     else if (command === "get") expect(result).toEqual(thread)
     else expect(result).toMatchObject({ id: thread.id, status: "resolved" })
@@ -320,8 +320,8 @@ describe("comments in the CLI, the Console, and the browser transport", () => {
     installConsoleDevelopment("/test/app", true)
     for (const mode of ["local", "open"] as const) {
       installConsoleAccess({ mode })
-      const response = await handleConsoleRpcRequest(new Request("http://localhost:5173/_vitehub/rpc", {
-        body: operationRpcBody("comments.create", { anchor: { kind: "page" }, body: `From ${mode}`, subject: page }),
+      const response = await handleConsoleRpcRequest(new Request("http://localhost:5173/_vitehub/rpc/comments.create", {
+        body: JSON.stringify({ anchor: { kind: "page" }, body: `From ${mode}`, subject: page }),
         headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
         method: "POST",
       }), { remoteAddress: "127.0.0.1" })
@@ -346,7 +346,7 @@ describe("comments in the CLI, the Console, and the browser transport", () => {
       }) as typeof fetch,
     })
     const thread = await transport.create({ anchor: { kind: "page" }, body: "Hi", subject: page })
-    expect(seen[0]).toBe("/portal/_vitehub/rpc")
+    expect(seen[0]).toBe("/portal/_vitehub/rpc/comments.create")
     expect(await transport.list({ page: "/pricing" })).toEqual([thread])
     expect(await transport.get({ n: 1, scope: "site" })).toEqual(thread)
     expect((await transport.reply({ body: "Again", threadId: thread.id })).messages).toHaveLength(2)
@@ -384,7 +384,7 @@ const agent = { id: "agent-1", label: "Reviewer" }
 
 async function asAgent<T>(name: string, input: unknown, user: CommentUser | null = ana): Promise<{ ok: boolean, value?: T, code?: string }> {
   const registry = createOperationRegistry([{ operations: commentsOperations }])
-  const result = await runOperation(registry, name, input, { access: { mode: "open", sections: "all" } as never, actor: agent, surface: "agent", user: user as never })
+  const result = operationResultOf(await registry.call(name, input, { app: { access: { mode: "open", sections: "all" } as never, actor: agent, user: user as never }, caller: "agent" }))
   return result as never
 }
 
@@ -485,7 +485,7 @@ describe("mention suggestions", () => {
     expect(await value("comments.users", { query: "a" })).toEqual([])
     expect(await value("comments.users", { query: " a " })).toEqual([])
     expect(await value("comments.users", { query: "an" })).toEqual([ana])
-    expect(await failure("comments.users", { query: "an", limit: 11 })).toMatchObject({ code: "INTERNAL_R0022" })
+    expect(await failure("comments.users", { query: "an", limit: 11 })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
     await setup(defineComments({ authorize: ({ action }) => action === "read" }))
     expect(await failure("comments.users", { query: "an" })).toMatchObject({ code: "COMMENTS_R0009", status: 403 })
   })
@@ -625,8 +625,8 @@ describe("listing threads", () => {
     const last = first.at(-1)!
     const second = await value<CommentThread[]>("comments.list", { before: { id: last.id, updatedAt: last.updatedAt }, limit: 3 })
     expect([...first, ...second].map(thread => thread.id)).toEqual(all.slice(0, 6).map(thread => thread.id))
-    expect(await failure("comments.list", { limit: 501 })).toMatchObject({ code: "INTERNAL_R0022" })
-    expect(await failure("comments.list", { limit: 0 })).toMatchObject({ code: "INTERNAL_R0022" })
+    expect(await failure("comments.list", { limit: 501 })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
+    expect(await failure("comments.list", { limit: 0 })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
   })
 
   it("fills a page with readable threads and asks authorize for at most 16 at once", async () => {
@@ -656,7 +656,7 @@ describe("what a page subject may be", () => {
     for (const id of ["//evil.com/x", "/\\evil.com", "/a b", "/a?b", "/a#b", "pricing", `/${"x".repeat(600)}`]) {
       expect(await failure("comments.create", { anchor: { kind: "page" }, body: "x", subject: { id, kind: "page" } }), id).toMatchObject({ status: 400 })
     }
-    expect(await failure("comments.list", { page: "//evil.com/x" })).toMatchObject({ code: "INTERNAL_R0022" })
+    expect(await failure("comments.list", { page: "//evil.com/x" })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
     const view = commentsConsoleSection.view
     const row = (id: string) => ({ n: 3, subject: { id, kind: "page" } })
     expect(operationLink(row("//evil.com/x"), view as never)).toBeUndefined()
@@ -697,6 +697,6 @@ describe("the overlay session", () => {
     install(defineComments({ authorize: ({ thread }) => thread!.author.id === "ana" } satisfies DefineCommentsOptions), store)
     expect(await value("comments.session")).toEqual({ canRead: false, canWrite: false, user: ana })
     expect(await failure("comments.session", { threadId: "x" })).toMatchObject({ code: "COMMENTS_R0002", status: 404 })
-    expect(await failure("comments.session", { thread: "x" })).toMatchObject({ code: "INTERNAL_R0022" })
+    expect(await failure("comments.session", { thread: "x" })).toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
   })
 })

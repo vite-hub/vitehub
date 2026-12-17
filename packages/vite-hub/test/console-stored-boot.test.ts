@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createFakeBrowser, createFakeDisk } from "../../device/test/support.ts"
-import { operationRpcFetch, operationRpcRequest } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcFetch, operationRpcRequest } from "./support/operation-rpc.ts"
 
 import type { ConsoleAccount } from "../src/console/runtime/client/account.ts"
 
@@ -33,9 +33,9 @@ function server() {
   const mcp: unknown[] = []
   const held: (() => void)[] = []
   const fetch = vi.fn(operationRpcFetch(async (url: string, init: RequestInit) => {
-    const call = url === "/api/account" ? "account" : `${operationRpcRequest(init.body).operation} ${url}`
+    const call = url === "/api/account" ? "account" : `${operationRpcRequest(url, init.body).operation} ${url.slice(0, url.lastIndexOf("/"))}`
     if (call === "mcp-client.list /api/mcp-client") {
-      mcp.push(operationRpcRequest(init.body).input)
+      mcp.push(operationRpcRequest(url, init.body).input)
       return Response.json({ ok: true, value: { connections: [], servers: answers.mcpServer ? [{ label: "Shop", url: "https://app.example.com/mcp" }] : [] } })
     }
     sent.push(call)

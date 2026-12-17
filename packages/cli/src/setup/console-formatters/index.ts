@@ -6,20 +6,19 @@ import * as keys from "./keys.ts"
 import * as members from "./members.ts"
 import * as teams from "./teams.ts"
 
-import type { ConsoleNamespaceDescriptions, ConsolePresenters } from "./call.ts"
+import type { ConsoleFormatters, ConsoleNamespaceDescriptions } from "./formatter.ts"
 
-export { callConsole, write } from "./call.ts"
-export type { ConsoleCall } from "./call.ts"
+export type { AnsweringConsole } from "./formatter.ts"
 
-/** The presenters of every group. A group file of this folder adds its own, and this module needs no edit. */
-export const consolePresenters: ConsolePresenters = {
-  ...account.presenters,
-  ...apps.presenters,
-  ...teams.presenters,
-  ...members.presenters,
-  ...keys.presenters,
-  ...appEnv.presenters,
-  ...access.presenters,
+/** The formatters of every group. A group file of this folder adds its own, and this module needs no edit. */
+export const consoleFormatters: ConsoleFormatters = {
+  ...account.formatters,
+  ...apps.formatters,
+  ...teams.formatters,
+  ...members.formatters,
+  ...keys.formatters,
+  ...appEnv.formatters,
+  ...access.formatters,
 }
 
 /** The help text of each CLI namespace of every group. */

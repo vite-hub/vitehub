@@ -4,7 +4,7 @@ import { join } from "node:path"
 
 import * as v from "valibot"
 import { afterEach, describe, expect, it } from "vitest"
-import { defineOperation, runOperation } from "@vite-hub/internal/operations"
+import { defineOperation } from "@vite-hub/internal/operations"
 
 import { discoverConsoleBuildCatalog, withConsoleDocumentEditorSections } from "../src/console/build.ts"
 import { consoleStateKey } from "../src/console/internal.ts"
@@ -16,8 +16,9 @@ import { installConsoleSections } from "../src/console/runtime/server/sections.t
 import { requestEvent } from "./console-event.ts"
 import { consoleAccess } from "./support/console-access.ts"
 
-import type { AnyOperation, OperationContext } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationApp, OperationRegistry } from "@vite-hub/internal/operations"
 import type { OperationConsoleSection } from "@vite-hub/internal/operation-definition"
+import { operationResultOf } from "./support/operation-rpc.ts"
 
 const roots: string[] = []
 
@@ -36,6 +37,7 @@ const listReports = defineOperation({
   description: "List the reports.",
   input: v.strictObject({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "reports.list",
   run: () => reports.map(({ id, state, title }) => ({ id, state, title })),
 })
@@ -44,6 +46,7 @@ const getReport = defineOperation({
   description: "Read one report.",
   input: v.strictObject({ id: v.string() }),
   kind: "read",
+  mcp: { catalog: true },
   name: "reports.get",
   run: ({ id }) => reports.find(report => report.id === id) ?? null,
 })
@@ -52,7 +55,9 @@ const deleteReport = defineOperation({
   description: "Delete a report.",
   input: v.strictObject({ id: v.string() }),
   kind: "write",
+  mcp: { catalog: true },
   name: "reports.delete",
+  report: () => "Deleted the report.",
   run: () => null,
 })
 
@@ -101,8 +106,12 @@ async function accessFor(grant: string) {
   return await consoleAccess(requestEvent(new Request("https://app.example/_vitehub/api/sections")))
 }
 
-function context(sections: readonly string[]): OperationContext {
-  return { access: { mode: "open", sections }, surface: "console", user: { id: "reader" } }
+function app(sections: readonly string[]): OperationApp {
+  return { access: { mode: "open", sections }, user: { id: "reader" } }
+}
+
+async function call(registry: OperationRegistry, name: string, input: unknown, reader: OperationApp) {
+  return operationResultOf(await registry.call(name, input, { app: reader, caller: "ui" }))
 }
 
 describe("plugin Console sections in the build", () => {
@@ -118,14 +127,14 @@ describe("plugin Console sections in the build", () => {
     const section = reportsSection({ view: { ...reportsSection().view, component: entry, detail: undefined } })
     const catalog = await discoverConsoleBuildCatalog({ discoveryRoot: root, plugins: [reportsPlugin([section])], projectRoot: root, sections: [] })
     const registry = installConsoleOperations([{ operations: [listReports, getReport], plugin: "fixture-reports" }], { sections: catalog.pluginSections, viewers: catalog.viewers })
-    const reader = { ...context([]), access: await accessFor("reports:read") }
-    const other = { ...context([]), access: await accessFor("other") }
+    const reader = { ...app([]), access: await accessFor("reports:read") }
+    const other = { ...app([]), access: await accessFor("other") }
     const input = { section: "reports", entry }
-    const result = await runOperation(registry, "sections.viewer", input, reader)
+    const result = await call(registry, "sections.viewer", input, reader)
     expect(result).toMatchObject({ ok: true, value: { ...input, code: expect.stringContaining("export default function (Vue)"), css: expect.stringContaining(".report") } })
     expect(JSON.stringify(catalog.sectionOverrides)).not.toContain("Weekly")
-    expect(await runOperation(registry, "sections.viewer", input, other)).toMatchObject({ ok: false, status: 403 })
-    expect(await runOperation(registry, "sections.viewer", { ...input, entry: "other/console" }, reader)).toMatchObject({ ok: false, status: 404 })
+    expect(await call(registry, "sections.viewer", input, other)).toMatchObject({ ok: false, status: 403 })
+    expect(await call(registry, "sections.viewer", { ...input, entry: "other/console" }, reader)).toMatchObject({ ok: false, status: 404 })
     expect(installConsoleOperations([]).get("sections.viewer")).toBeUndefined()
   })
 
@@ -193,14 +202,14 @@ describe("plugin Console sections on the server", () => {
       const listed = await listConsoleSections(await accessFor(grant))
       expect(listed.sections).toEqual(["reports"])
       expect(listed.contributions?.map(section => section.id)).toEqual(["reports"])
-      expect(await runOperation(registry, "reports.list", {}, context([grant]))).toEqual({ ok: true, value: [{ id: "r1", state: "done", title: "Weekly" }, { id: "r2", state: "failed", title: "Monthly" }] })
-      expect(await runOperation(registry, "reports.get", { id: "r2" }, context([grant]))).toMatchObject({ ok: true, value: { summary: "Second report" } })
+      expect(await call(registry, "reports.list", {}, app([grant]))).toEqual({ ok: true, value: [{ id: "r1", state: "done", title: "Weekly" }, { id: "r2", state: "failed", title: "Monthly" }] })
+      expect(await call(registry, "reports.get", { id: "r2" }, app([grant]))).toMatchObject({ ok: true, value: { summary: "Second report" } })
     }
 
     const denied = await listConsoleSections(await accessFor("audits"))
     expect(denied.sections).toEqual([])
     expect(denied.contributions).toBeUndefined()
-    expect(await runOperation(registry, "reports.list", {}, context(["audits"]))).toMatchObject({ ok: false, status: 403 })
-    expect(await runOperation(registry, "reports.get", { id: "r1" }, context(["audits"]))).toMatchObject({ ok: false, status: 403 })
+    expect(await call(registry, "reports.list", {}, app(["audits"]))).toMatchObject({ ok: false, status: 403 })
+    expect(await call(registry, "reports.get", { id: "r1" }, app(["audits"]))).toMatchObject({ ok: false, status: 403 })
   })
 })

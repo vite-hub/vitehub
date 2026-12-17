@@ -10,30 +10,32 @@ import { installConsoleOperations } from "../src/console/runtime/server/operatio
 import { installConsoleSections } from "../src/console/runtime/server/sections.ts"
 import { consoleVitePlugin } from "../src/console/vite.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
-import { operationRpcBody } from "../../internal/test-utils/operation-rpc.ts"
+
 
 const greet = defineOperation({
   description: "Greet someone.",
   input: v.strictObject({ name: v.string() }),
   kind: "read",
+  mcp: { catalog: true },
   name: "fixture.greet",
   run: ({ name }) => ({ greeting: `Hello ${name}` }),
   section: "fixture",
 })
 
 const rpcPath = "/_vitehub/rpc"
+const callPath = `${rpcPath}/fixture.greet`
 const remote = "192.168.0.38"
 const forgedLocal = { "host": "localhost:3000", "x-forwarded-for": "127.0.0.1", "x-forwarded-host": "localhost:3000", "x-real-ip": "127.0.0.1" }
 
-async function throughFront(remoteAddress: string | undefined, headers: Record<string, string> = {}, path = rpcPath): Promise<Record<string, string>> {
+async function throughFront(remoteAddress: string | undefined, headers: Record<string, string> = {}, path = callPath): Promise<Record<string, string>> {
   const req = { headers: { host: "localhost:3000", ...headers }, method: "POST", socket: { remoteAddress }, url: path }
   await viteHubDevPeerDevHandler({ runtime: { node: { req } } })
   return Object.fromEntries(Object.entries(req.headers).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
 }
 
 function rpc(headers: Record<string, string>, remoteAddress?: string, path = rpcPath) {
-  return handleConsoleRpcRequest(new Request(`http://localhost:3000${path}`, {
-    body: operationRpcBody("fixture.greet", { name: "Ada" }),
+  return handleConsoleRpcRequest(new Request(`http://localhost:3000${path}/fixture.greet`, {
+    body: JSON.stringify({ name: "Ada" }),
     headers: { "content-type": "application/json", [consoleRpcHeader]: "1", ...headers },
     method: "POST",
   }), { remoteAddress })
@@ -71,7 +73,7 @@ describe.each(["local", "open"] as const)("the %s development Console behind a d
   })
 
   it("strips evidence that a client sends, even valid evidence", async () => {
-    const stolen = await signViteHubDevPeer(useViteHubDevPeerKey(), { method: "POST", path: rpcPath })
+    const stolen = await signViteHubDevPeer(useViteHubDevPeerKey(), { method: "POST", path: callPath })
     const forwarded = await throughFront(remote, { ...forgedLocal, [viteHubDevPeerHeader]: stolen })
     expect(forwarded).not.toHaveProperty(viteHubDevPeerHeader)
     expect((await rpc(forwarded)).status).toBe(403)
@@ -86,7 +88,7 @@ describe.each(["local", "open"] as const)("the %s development Console behind a d
     const tampered = `${evidence.slice(0, -2)}${evidence.at(-2) === "A" ? "B" : "A"}${evidence.at(-1)}`
     expect((await rpc({ ...fresh, [viteHubDevPeerHeader]: tampered })).status).toBe(403)
     expect((await rpc(await throughFront("127.0.0.1", {}, "/_vitehub/mcp"))).status).toBe(403)
-    const otherKey = await signViteHubDevPeer("x".repeat(43), { method: "POST", path: rpcPath })
+    const otherKey = await signViteHubDevPeer("x".repeat(43), { method: "POST", path: callPath })
     expect((await rpc({ [viteHubDevPeerHeader]: otherKey })).status).toBe(403)
   })
 
@@ -124,7 +126,7 @@ describe("the development Console without a front process", () => {
 
   it("refuses an unknown peer, and ignores evidence that nothing can check", async () => {
     expect((await rpc(forgedLocal)).status).toBe(403)
-    const evidence = await signViteHubDevPeer(useViteHubDevPeerKey(), { method: "POST", path: rpcPath })
+    const evidence = await signViteHubDevPeer(useViteHubDevPeerKey(), { method: "POST", path: callPath })
     vi.stubEnv(viteHubDevPeerKeyEnv, undefined)
     expect((await rpc({ [viteHubDevPeerHeader]: evidence })).status).toBe(403)
   })
