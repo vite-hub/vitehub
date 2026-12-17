@@ -18,4 +18,4 @@ Search engines and site audits flag these pages. A sitemap URL that redirects or
 
 ## Fix it
 
-Set `seo.title` or `seo.description` in the frontmatter to change what search engines show and keep the heading. Pages with `noindex` or a canonical link to another page are left out.
+Set `seo.title` or `seo.description` in the frontmatter to change what search engines show and keep the heading. Pages with `noindex` or a canonical link to another page are left out. A `layout: playground` page needs no 150 words, because its content is the editor.

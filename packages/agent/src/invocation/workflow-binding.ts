@@ -269,13 +269,18 @@ export function agentInvocationSnapshotFromJournal(
   id: string,
   record: Pick<AgentInvocationRecord, "error" | "observations" | "status">,
 ): AgentInvocationSnapshot<AgentRunResult> {
-  const text = agentInvocationResultText(record)
-  const output = record.observations.findLast(observation => observation.name === "agent.invocation.finish")?.attributes?.["result.output"]
-  return {
+  const snapshot = {
     ...(record.error ? { error: record.error } : {}),
     id,
-    ...(text !== undefined || output !== undefined ? { output: { ...(output !== undefined ? { output } : {}), ...(text !== undefined ? { text } : {}) } } : {}),
     status: record.status,
+  }
+  if (record.status !== "completed") return snapshot
+  const text = agentInvocationResultText(record)
+  const output = record.observations.findLast(observation => observation.name === "agent.invocation.finish")?.attributes?.["result.output"]
+  if (text === undefined && output === undefined) return snapshot
+  return {
+    ...snapshot,
+    output: { ...(output !== undefined ? { output } : {}), ...(text !== undefined ? { text } : {}) },
   }
 }
 

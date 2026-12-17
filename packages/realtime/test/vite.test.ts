@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events"
-import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -687,5 +687,44 @@ describe("hubRealtime", () => {
     const registry = await import("node:fs/promises").then(fs => fs.readFile(join(root, ".vitehub/nitro/realtime/registry.mjs"), "utf8"))
     expect(registry).toContain("server/realtime/content.ts")
     expect(registry).not.toContain("generated.mjs")
+  })
+})
+
+describe("inline Workspace of a Realtime Definition", () => {
+  const inline = "import { defineRealtime } from \"vite-hub/realtime\"\nexport default defineRealtime({ access: \"public\", document: { workspace: { store: { driver: \"memory\" } } } })\n"
+  const named = "import { defineRealtime } from \"vite-hub/realtime\"\nexport default defineRealtime({ access: \"public\", document: { workspace: \"docs\" } })\n"
+
+  async function project(files: Record<string, string>) {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-realtime-inline-"))
+    tempDirs.push(root)
+    await mkdir(join(root, "server/realtime"), { recursive: true })
+    await Promise.all(Object.entries(files).map(([name, source]) => writeFile(join(root, "server/realtime", name), source)))
+    return root
+  }
+
+  it("contributes one Workspace with the name of each Definition that declares it inline", async () => {
+    const root = await project({ "notes.ts": inline, "shared.ts": named })
+    const { hubRealtime } = await import("../src/vite.ts")
+    const contributions = await hubRealtime({ driver: "memory" }).vitehub.workspaces({ projectRoot: root, root })
+    const module = join(root, ".vitehub/realtime/workspaces/notes.mjs")
+    expect(contributions).toEqual([{ definition: { module }, name: "notes", reason: "Stores the documents of the Realtime Definition \"notes\"." }])
+    expect(await readFile(module, "utf8")).toContain("import definition from \"../../../server/realtime/notes.ts\"\n\nexport default definition.document.workspace\n")
+  })
+
+  it("fails the build when Workspace is not enabled", async () => {
+    const root = await project({ "notes.ts": inline })
+    const { hubRealtime } = await import("../src/vite.ts")
+    const plugin = hubRealtime({ driver: "memory" })
+    const hook = plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>
+    await expect(hook({ plugins: [plugin], root })).rejects.toMatchObject({ code: "REALTIME_WORKSPACE_DISABLED", message: expect.stringContaining("\"notes\"") })
+    await expect(hook({ plugins: [[plugin, { name: "@vite-hub/workspace/vite" }]], root })).resolves.toBeUndefined()
+  })
+
+  it("needs no Workspace plugin for a Workspace that the Definition names", async () => {
+    const root = await project({ "shared.ts": named })
+    const { hubRealtime } = await import("../src/vite.ts")
+    const plugin = hubRealtime({ driver: "memory" })
+    const hook = plugin.config as unknown as (config: Record<string, unknown>) => Promise<void>
+    await expect(hook({ plugins: [plugin], root })).resolves.toBeUndefined()
   })
 })
