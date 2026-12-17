@@ -88,6 +88,11 @@ export interface McpToolOverride {
   description?: string
   /** JSON Schema describes the arguments sent to the remote server unchanged. */
   inputSchema?: McpToolInputSchema
+  /**
+   * What a Workflow retry does with an interrupted call of this tool. See `replay` of a tool definition.
+   * This value wins over the `readOnlyHint` and `idempotentHint` annotations of the server.
+   */
+  replay?: "safe" | "never"
   title?: string
 }
 
@@ -100,8 +105,8 @@ export interface McpCapabilityOptions<
 > {
   integrity?: Record<string, McpToolFingerprints>
   /**
-   * Application-owned descriptions and schemas for discovered tools. Use this
-   * when an MCP server's advertised contract is incomplete or unstable. The
+   * Application-owned descriptions, schemas, and replay policies for discovered tools. Use this
+   * when an MCP server's advertised contract is incomplete, unstable, or wrong. The
    * override does not change the arguments sent to the remote server.
    */
   toolOverrides?: McpToolOverrides

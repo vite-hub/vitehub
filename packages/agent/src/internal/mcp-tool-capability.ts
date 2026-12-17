@@ -595,10 +595,11 @@ function mcpToolReplaysSafely(annotations: unknown): boolean {
   return isRuntimeRecord(annotations) && (annotations.readOnlyHint === true || annotations.idempotentHint === true)
 }
 
-function mcpToolOverride(override: McpToolOverride): Pick<AgentToolDefinition, "description" | "inputSchema" | "title"> {
+function mcpToolOverride(override: McpToolOverride): Pick<AgentToolDefinition, "description" | "inputSchema" | "replay" | "title"> {
   return {
     ...(override.description === undefined ? {} : { description: override.description }),
     ...(override.inputSchema === undefined ? {} : { inputSchema: override.inputSchema }),
+    ...(override.replay === undefined ? {} : { replay: override.replay }),
     ...(override.title === undefined ? {} : { title: override.title }),
   }
 }

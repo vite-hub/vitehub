@@ -92,6 +92,7 @@ describe("agent public types", () => {
               required: ["id"],
               type: "object",
             },
+            replay: "never",
           },
         },
       },
