@@ -21,5 +21,13 @@ export const invocationDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "[vitehub] Agent Invocation listing returned a repeated pagination cursor.",
       fix: "Make the `list()` method of the custom Invocations store return a new cursor for each page and no cursor on the last page.",
     },
+    AGENT_INVOCATION_STEP_LOG_UNSUPPORTED: {
+      why: "[vitehub] Agent Invocations `stepLog` needs a store that keeps steps, and this store has no `putStep()` and `getSteps()`.",
+      fix: "Use the memory, libSQL, D1, or Database store, or add `putStep()` and `getSteps()` to the custom store. Remove `stepLog` to run without a step log.",
+    },
+    AGENT_TOOL_CALL_INTERRUPTED: {
+      why: ({ name }: { name: string }) => `[vitehub] The call of tool "${name}" was interrupted before it returned a result, and ViteHub did not run it again. The call can have finished, and it can still be in progress.`,
+      fix: "Check what the call did before you call the tool again with the same input. If a second run with the same input does no harm, set `replay: \"safe\"` on the tool, and a Workflow retry runs the call again.",
+    },
   },
 })
