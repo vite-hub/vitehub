@@ -246,7 +246,8 @@ describe("vitehub deploy provisions the host", () => {
 
     it("keeps `wrangler versions upload` for a Worker without OIDC bindings and `wrangler deploy` for production", async () => {
       const { federated_credentials: _claude, oidc_tokens: _token, ...plain } = worker
-      const root = await builtProject("cloudflare", { ".output/server/wrangler.json": JSON.stringify({ ...plain, previews: { kv_namespaces: [{ binding: "CACHE", id: "preview-kv" }] } }) })
+      const previews = { kv_namespaces: [{ binding: "CACHE", id: "preview-kv" }], containers: [{ class_name: "JobRunner", image: "registry.example/jobs:1" }] }
+      const root = await builtProject("cloudflare", { ".output/server/wrangler.json": JSON.stringify({ ...plain, previews }) })
       const preview = await fakeHosts(cloudflareEnv)
       const uploaded = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--no-provision", "--yes", "--json", "--allow-shared", "kv:CACHE"], root, preview.env)
       expect(uploaded.exitCode, uploaded.stdout + uploaded.stderr).toBe(0)

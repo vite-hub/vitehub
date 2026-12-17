@@ -93,20 +93,19 @@ async function deploymentBindings(outputDir: string, file: string, environment: 
   const wranglerConfig = await readWranglerConfig(outputDir, file)
   const named = environment && isRecord(wranglerConfig.env) && Object.hasOwn(wranglerConfig.env, environment) ? wranglerConfig.env[environment] : undefined
   const config = isRecord(named) ? named : wranglerConfig
-  const previews = [config.previews, wranglerConfig.previews].find(isRecord)
+  const oidcBindings = oidcSections.flatMap(section => bindingNames(config, section).map(binding => ({ binding, section })))
+  const previews = preview && oidcBindings.length ? [config.previews, wranglerConfig.previews].find(isRecord) : undefined
   if (preview && [config, wranglerConfig, previews ?? {}].some(scope => Array.isArray(scope.containers) && scope.containers.length > 0)) {
     throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PREVIEW_CONTAINERS(), setupExitCodes.conflict)
   }
-  const oidcBindings = oidcSections.flatMap(section => bindingNames(config, section).map(binding => ({ binding, section })))
   const missingPreviews = oidcBindings.filter(({ binding, section }) => !previews || !bindingNames(previews, section).includes(binding))
   if (preview && missingPreviews.length) {
     const bindings = missingPreviews.map(({ binding, section }) => `${section}.${binding}`).join(", ")
     throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PREVIEW_OIDC_BINDINGS({ bindings }), setupExitCodes.conflict)
   }
-  const previewConfig = preview && oidcBindings.length ? previews : undefined
-  const missingIds = d1BindingsWithoutId(previewConfig ?? config)
+  const missingIds = d1BindingsWithoutId(previews ?? config)
   if (missingIds.length) {
-    const managed = isRecord(named) || previewConfig ? [] : await readManagedD1Bindings(outputDir, file)
+    const managed = isRecord(named) || previews ? [] : await readManagedD1Bindings(outputDir, file)
     const unprovisioned = missingIds.filter(entry => managed.some(item => isRecord(item) && item.binding === entry.binding && item.database_name === entry.database_name))
     if (unprovisioned.length) {
       throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: unprovisioned.map(entry => entry.binding).join(", ") }), setupExitCodes.error)
@@ -115,7 +114,7 @@ async function deploymentBindings(outputDir: string, file: string, environment: 
       throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: missingIds.map(entry => entry.binding).join(", "), wranglerOwned: true }), setupExitCodes.error)
     }
   }
-  return { config, previews: previewConfig, wranglerConfig }
+  return { config, previews, wranglerConfig }
 }
 
 export async function previewBindings(outputDir: string, environment: string | undefined) {
