@@ -344,7 +344,6 @@ function assertKeylessOptions(store: S3BlobStoreConfig | GcsBlobStoreConfig, pat
   if (conflict) throw invalid(`sets \`${conflict}\` with \`${set[0]}\`. A store without stored keys reaches the provider host with the OIDC identity only.`)
   if (store.driver === "s3") {
     if (!store.region) throw invalid(`sets \`${set[0]}\` without \`region\`. Set the region of the bucket.`)
-    // Both values enter the AWS hostname, including for conditional writes.
     if (!isAwsRegionName(store.region)) throw invalid("requires an AWS region name.")
     if (!store.bucket || !/^[a-z0-9.-]+$/.test(store.bucket)) throw invalid("requires an S3 bucket name.")
   }
