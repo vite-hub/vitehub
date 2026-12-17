@@ -76,6 +76,20 @@ it('pending, skipped, success and old-head checks never fetch job metadata or lo
  await hydrateFailedCiEvidence(inbox, claim, { readJson: async () => assert.fail('no metadata request'), readLog: async () => assert.fail('no log request') })
  assert.deepEqual(claim.snapshot.ciEvidence, [])
 })
+it('shares a run listing across failed checks only within the current pass', async () => {
+ const html_url = `https://github.com/${repository}/actions/runs/1`
+ const { inbox, claim } = await fixture([check({ id: 21, html_url }), check({ id: 22, html_url })])
+ let listings = 0
+ const readers = {
+  readJson: async () => { listings++; return [job(), job({ id: 12, status: 'in_progress' })] },
+  readLog: async () => 'failed',
+ }
+ await hydrateFailedCiEvidence(inbox, claim, readers, 1000)
+ assert.equal(listings, 1)
+ assert.equal(claim.snapshot.ciEvidence?.length, 1)
+ await hydrateFailedCiEvidence(inbox, claim, readers, 121_000)
+ assert.equal(listings, 2)
+})
 it('failed run mapping downloads only completed failed current-head jobs and deduplicates direct job', async () => {
  const { inbox, claim } = await fixture([check({ id: 100, app: undefined, html_url: `https://github.com/${repository}/actions/runs/1` }), check()]); let logs = 0, json = 0
  await hydrateFailedCiEvidence(inbox, claim, { readJson: async path => { json++; assert.ok(path.includes('/runs/1/jobs?')); return [job(), job({ id: 12, conclusion: 'success' }), job({ id: 13, status: 'in_progress' }), job({ id: 14, head_sha: 'old' })] }, readLog: async () => { logs++; return 'failed' } })
