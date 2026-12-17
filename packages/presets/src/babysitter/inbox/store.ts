@@ -1077,23 +1077,27 @@ export class PullRequestInbox {
     try {
       await this.init()
       while (this.ingestQueue.length) {
-        const batch = this.ingestQueue.splice(0, maxIngestBatchSize)
-        try {
-          const outcomes = await this.ingestBatch(batch)
-          for (let i = 0; i < batch.length; i++) {
-            const outcome = outcomes[i]!
-            if (outcome.aborted) batch[i]!.reject(outcome.error)
-            else batch[i]!.resolve(outcome.result)
-          }
-        } catch (error) {
-          for (const item of batch) item.reject(error)
-        }
+        await this.settleIngestBatch(this.ingestQueue.splice(0, maxIngestBatchSize))
       }
     } catch (error) {
       for (const item of this.ingestQueue.splice(0)) item.reject(error)
     } finally {
       this.ingestFlushing = false
       if (this.ingestQueue.length) this.scheduleIngestFlush()
+    }
+  }
+  /** A batch that fails rolls back as one. Its deliveries then run one at a time, so one bad delivery does not fail the others. */
+  private async settleIngestBatch(batch: PendingIngest[]): Promise<void> {
+    try {
+      const outcomes = await this.ingestBatch(batch)
+      for (let i = 0; i < batch.length; i++) {
+        const outcome = outcomes[i]!
+        if (outcome.aborted) batch[i]!.reject(outcome.error)
+        else batch[i]!.resolve(outcome.result)
+      }
+    } catch (error) {
+      if (batch.length === 1) batch[0]!.reject(error)
+      else for (const item of batch) await this.settleIngestBatch([item])
     }
   }
   private async ingestBatch(batch: PendingIngest[]): Promise<IngestBatchOutcome[]> {

@@ -178,6 +178,27 @@ it('rolls back every delivery in a failed batch commit and commits cleanly on re
   await inbox.close()
 })
 
+it('commits the other deliveries of a batch when one delivery cannot be stored', async () => {
+  const probe = tracked()
+  const baseTx = probe.storage.transaction
+  probe.storage.transaction = run => baseTx(tx => run({
+    ...tx,
+    execute: async (sql: string, args: unknown[] = []) => {
+      if (/INSERT OR REPLACE INTO \w*pull_requests/.test(sql) && args.includes(3)) throw new Error('row too large')
+      return await tx.execute(sql, args)
+    },
+  }))
+  const inbox = new PullRequestInbox({ storage: probe.storage, repositories: [repository] })
+  await inbox.get(repository, 1)
+
+  const settled = await Promise.allSettled([1, 2, 3, 4, 5].map(number => inbox.ingest(`poison-${number}`, 'pull_request', {
+    repository: { full_name: repository }, action: 'opened', pull_request: pr(number),
+  })))
+  expect(settled.map(entry => entry.status)).toEqual(['fulfilled', 'fulfilled', 'rejected', 'fulfilled', 'fulfilled'])
+  expect((await inbox.summary()).map(entry => entry.number).sort()).toEqual([1, 2, 4, 5])
+  await inbox.close()
+})
+
 it('isolates an aborted delivery from sibling deliveries in the same batch', async () => {
   const probe = tracked()
   const inbox = new PullRequestInbox({ storage: probe.storage, repositories: [repository] })
