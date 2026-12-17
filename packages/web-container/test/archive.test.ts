@@ -56,6 +56,19 @@ describe("unpackArchive", () => {
     await expect(unpackArchive(new Response("Not found", { status: 404 }))).rejects.toMatchObject({ code: "WEB_CONTAINER_ARCHIVE_FAILED" })
   })
 
+  it("checks parent steps after resolving aliases declared later", async () => {
+    const bytes = await archive(
+      { header: { name: "entry", type: "symlink", size: 0, linkname: "alias/../outside" } },
+      { header: { name: "alias", type: "symlink", size: 0, linkname: "." } },
+    )
+    await expect(unpackArchive(bytes)).rejects.toMatchObject({ code: "WEB_CONTAINER_FILE_PATH_INVALID" })
+  })
+
+  it("keeps a file named __proto__ as an own entry", async () => {
+    const files = await unpackArchive(await archive({ header: { name: "__proto__", type: "file", size: 2 }, body: "ok" }))
+    expect(Object.hasOwn(files, "__proto__")).toBe(true)
+  })
+
   it("refuses data that is not a tar archive", async () => {
     await expect(unpackArchive(text("not a tar archive".repeat(100)))).rejects.toThrow()
   })
