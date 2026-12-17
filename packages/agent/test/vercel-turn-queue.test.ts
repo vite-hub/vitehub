@@ -145,7 +145,7 @@ function queuedTurn(options: { content?: "content", invocations?: AgentInvocatio
     agent,
     deliver: (attempts = 1) => runQueuedAgentTurn({ attempts, payload: sent[0]!.message }),
     model,
-    record: () => invocations!.getByRunId(sent[0]!.message.id, "queued-turn"),
+    record: (runId = sent[0]!.message.id) => invocations!.getByRunId(runId, "queued-turn"),
     start: () => startAgentInvocation(agent, runtime(), { prompt: "hello" }),
   }
 }
@@ -346,6 +346,21 @@ it.each([
   await turn.deliver()
   expect(turn.model.prompts).toHaveLength(0)
   await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
+})
+
+it("records a failed channel delivery under its original run ID when the queue needs a portable ID", async () => {
+  sendError = () => withRetryable(providerFailed(), false)
+  const turn = queuedTurn({ steps: ["Done."] })
+  const runId = "telegram:delivery-id"
+  const context = { "vitehub.channelDelivery": { deliveryId: "delivery-id", provider: "telegram", state: "chat" } }
+
+  await expect(startAgentInvocation(turn.agent, { ...runtime(), run: { runId } }, { context, prompt: "hello" })).rejects.toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
+
+  expect(sent[0]!.message.id).not.toBe(runId)
+  expect(sent[0]!.message.payload.run?.runId).toBe(runId)
+  await expect(turn.record(runId)).resolves.toMatchObject({ status: "failed" })
+  await turn.deliver()
+  expect(turn.model.prompts).toHaveLength(0)
 })
 
 it("does not send the turn again when the queue says that a new send cannot work", async () => {

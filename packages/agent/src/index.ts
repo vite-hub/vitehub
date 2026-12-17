@@ -1132,9 +1132,11 @@ async function runAgentAsWorkflow<
     await activity?.update(status, error)
     const ambiguous = Boolean(replayJournal && (workflowConfig && workflowConfig.driver) === "vercel" && inputHandedOff)
       || isAmbiguousAgentWorkflowStartFailure(error)
-    const failedRunId = !options.fresh && context.run?.runId
-      ? context.run.runId
-      : workflowRunId || queuedTurn?.id || (ambiguous ? undefined : createTraceId())
+    const failedRunId = queuedTurn
+      ? queuedTurn.payload.run?.runId ?? queuedTurn.id
+      : !options.fresh && context.run?.runId
+        ? context.run.runId
+        : workflowRunId || (ambiguous ? undefined : createTraceId())
     if (hasAgentDefinition(agent) && failedRunId) {
       const recoveryAccepted = !ambiguous
         || !(workflowConfig && workflowConfig.driver === "cloudflare" && workflowRunId)
