@@ -126,6 +126,8 @@ catalogs:
     "@comark/html": ^0.10.1
     "@comark/plugin-shiki": ^0.10.1
     comark: ^0.10.1
+    # Use the first release once https://github.com/onmax/comark-ui/pull/578 ships.
+    comark-blocks: https://pkg.pr.new/onmax/comark-ui/comark-blocks@0a448120f3bc1f267125d222d3a084a9e57caa22
     comark-content: 0.7.0
     comark-ui: ^0.15.4 || ^0.16.0
     comark-zoom: ^0.15.4
