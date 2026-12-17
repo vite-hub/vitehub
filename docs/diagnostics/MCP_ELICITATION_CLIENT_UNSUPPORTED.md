@@ -3,11 +3,11 @@ description: "Fix MCP_ELICITATION_CLIENT_UNSUPPORTED in ViteHub. A tool calls el
 seo.title: "MCP_ELICITATION_CLIENT_UNSUPPORTED"
 ---
 
-`elicit()` of an MCP tool throws `MCP_ELICITATION_CLIENT_UNSUPPORTED`. The tool wants to ask the person for values, but the MCP client did not declare the `elicitation` capability when it connected. The Agent reads the code and the message as a tool error.
+`elicit()` of an MCP tool throws `MCP_ELICITATION_CLIENT_UNSUPPORTED`. The tool wants to ask the person for values, but the MCP client did not declare the `elicitation` capability. The Agent reads the code and the message as a tool error. A client with MCP `2026-07-28` gets JSON-RPC `-32021` with the same text.
 
 ## Why it happens
 
-A client that can show a form to the person says so in `initialize` with `capabilities.elicitation`. MCP does not let a server send `elicitation/create` to a client that did not declare it. Some clients, and most scripts, do not declare it.
+A client that can show a form to the person says so with the `elicitation` capability: in `initialize`, or on `2026-07-28` in the `_meta` of each request. MCP does not let a server send `elicitation/create` to a client that did not declare it. Some clients, and most scripts, do not declare it.
 
 ## Fix it
 

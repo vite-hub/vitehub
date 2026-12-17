@@ -240,23 +240,14 @@ Register `vite-hub/nuxt`:
 // nuxt.config.ts
 export default defineNuxtConfig({
   modules: ["vite-hub/nuxt"],
-  css: ["~/assets/css/main.css"],
 });
 ```
 
-Load the kit style family before the package styles:
-
-```css
-/* assets/css/main.css */
-@layer theme, base, kit, comark, components, utilities;
-@import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/default.css" layer(kit);
-@import "@vite-hub/ui/styles.css";
-```
+When the app installs `@vite-hub/kit`, `vite-hub/nuxt` loads the kit tokens (in the `theme` layer), the kit style family (in the `kit` layer), and `@vite-hub/ui/styles/core.css`, before the app's own `css`. With the `@nuxt/ui` module it loads the scoped family, `default.scoped.css`. A stylesheet that still imports these files keeps working.
 
 Nuxt UI is optional. The parts render the ui-sdk components, so they need the kit styles also in an app with Nuxt UI. For that app, see [Nuxt UI apps](#nuxt-ui-apps).
 
-`vite-hub/nuxt` auto-imports public components such as `Chat`, `Markdown`, and `TraceRun`. No separate Vue plugin registration is needed. The stylesheet stays an explicit import.
+`vite-hub/nuxt` auto-imports public components such as `Chat`, `Markdown`, and `TraceRun`. No separate Vue plugin registration is needed. Each component also loads its own stylesheet. Import `@vite-hub/ui/styles.css` yourself to have the chat and workspace styles in the first paint too.
 
 If the app enables `@nuxt/icon`, `vite-hub/nuxt` adds the component icons to its client bundle and registers the `vitehub` collection for names such as `<Icon name="i-vitehub-kv" />`. Install `@iconify-json/lucide` if the app uses Lucide names through `@nuxt/icon`. The default ViteHub parts do not need that collection installed in the app.
 

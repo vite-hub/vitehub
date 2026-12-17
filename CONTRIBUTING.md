@@ -55,7 +55,7 @@ Reopen the latest issue, PR, screenshot, or consumer. State the input, action, a
 
 Trace only the parts the feature uses: interface or CLI, server entry, runtime, persistence, background work, and external services. For state or resource owners, cover applicable failure, abort, cancellation, timeout, cleanup, restart, and concurrent reuse behavior. A mock proves only the boundary it controls.
 
-Keep one owner responsible for integration and completion. Record commands and interventions in the PR; do not add a separate tracking system. Separate blocking defects from optional improvements. Add process only when this work shows why it is needed.
+Keep one owner responsible for integration and completion. Keep what the next person needs in the pull request; do not add a separate tracking system. Separate blocking defects from optional improvements. Add process only when this work shows why it is needed.
 
 ## Verify the changed behavior
 
@@ -339,8 +339,7 @@ Do not move, delete, or create again a release tag. The publish job stops when t
 - Keep one concern per pull request unless the task asks to combine work.
 - When an issue shows app code that copies what a ViteHub built-in does, the fix pull request also adds a `VHUB0037` case to `vitehub/prefer-built-ins` that points to the built-in.
 - Use the repository's conventional title style, for example `fix(workspace): preserve source grants`.
-- Start the body with the problem, then explain the fix in plain language. Omit commit hashes and boilerplate sections unless they help the reviewer.
-- End the body with the model and harness used.
+- Write the body as [Write the body](#write-the-body) describes.
 - Interface pull requests need before and after images. Changes to motion or timing need a short video. Attach this evidence to the pull request, as an upload or a linked page. Do not commit pull-request-only media.
 - When monitoring a pull request, inspect checks and comments newer than the last push. Verify bot findings against the source. Fix real issues and explain false positives. Separate code failures from infrastructure failures. Stay quiet when nothing changed. Stop when review bots and required checks are green on the latest commit.
 - Merge only when the task gives that authority.
@@ -351,5 +350,25 @@ Pull request work belongs in a dedicated worktree. Reuse an isolated task worktr
 Before you open a pull request that removes public API, commit the change and run `vp run consumers:check`. It finds the package subpaths and exported names that the branch removes compared with `origin/main`, and searches your own projects for them, in the working tree and on the default branch. Add `--name <text>` for what the diff cannot find, such as a config key, a CLI flag, an env var, or a diagnostic code. The list of projects stays on your machine: put one path per line in `~/.config/vitehub/consumer-roots`, or set `VITEHUB_CONSUMER_ROOTS`. The check fails with the project, file, and line of each use. A hit inside `patches/` does not fail, but read the patch: a patch that edits the removed feature is a use. CI does not run this check, because it has no consumer checkouts.
 
 When an entry loses its default export, the check searches its module specifier, since default imports can use any local name. Missing roots or failed searches exit 2. Fix the setup and run the check again.
+
+### Write the body
+
+Keep the body short and plain. The reader is a maintainer who has not seen the task or the code, and after one read they know what the pull request is.
+
+Write normal paragraphs, without headings. The first says what was wrong or missing, as a person using ViteHub saw it. The second says what changes for that person. Most bodies need two short paragraphs and fewer than 100 words:
+
+> On vitehub.dev, `list-pages` with the query `agent` returns 20 pages out of at least 120, and nothing in the answer says so. A JSON array of 20 looks like the complete list, so a model can decide that no better page exists.
+>
+> When pages remain, the answer now has a second text item, such as `Pages 1 to 20 of 120. Pass offset 20 for the next ones.` The first item is the same JSON array as before, and an answer that holds every page is unchanged.
+>
+> Claude Fable 5.2 in Claude Code implemented and wrote the body.
+
+Use short sentences and everyday words. Describe behavior, and name a file or a function only when the reviewer needs it to follow the change. The diff shows the code and CI shows the checks, so the body repeats neither. One sentence on something you could not test is enough.
+
+A breaking change or a large feature can take more room. Say what breaks and what an app must do, in a list when there are several things.
+
+End with one line that names every model that worked on the pull request, with its harness and what it did: orchestrated, implemented, reviewed, or wrote the body. For example, `Claude Fable 5.2 in Claude Code orchestrated and implemented. Gemini 4 Neon in Antigravity wrote the body.` It is the only attribution.
+
+A Gemini 4 Neon subagent is the preferred writer of the body when your harness can start one. Give it the request, the diff, and this section. It has not seen your work, so it writes for a reader who has not seen it either. This is optional: without Neon, write the body yourself.
 
 Do not commit temporary plans, raw thread exports, or scratch files. Keep durable, cited research in the issue or pull request that supports a project decision. Remove task-created temporary files and worktrees after their remote state is safe; never remove pre-existing work without authorization.
