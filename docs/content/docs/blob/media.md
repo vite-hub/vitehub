@@ -211,7 +211,7 @@ export default defineConfig({
 
 - `sharp` fails the build when sharp is not installed.
 - `cloudflare-images` fails variant requests with `BLOB_IMAGE_TRANSFORMER_MISSING` when the binding is missing.
-- `images: false` always serves originals.
+- `images: false` disables transforms. A named crop can still serve its uploaded replacement.
 
 For another image service, pass `{ name, transform(input, operation) }` as `images` to `createBlobStorage()`. The operation has the region to cut, the output size, the format, and the quality.
 
@@ -309,6 +309,41 @@ const [resetError] = await blob.media.replaceCrop('posts/cover.jpg', 'mobile', n
 ```
 
 Replacements must be JPEG, PNG, WebP, or AVIF images. They crop from their center when their aspect differs from the crop.
+
+## Screen versions in the Console
+
+Open **Content → Media** and select a JPEG, PNG, WebP or AVIF file. Under **Screen versions**, choose a file for a screen or change its maximum viewport width. The widest screen also covers larger viewports. Each screen uses the original until you add a replacement or enable automatic optimization.
+
+Keep public uploads in a separate store. Anyone who knows a file URL can read it as soon as the upload finishes, even if the document is still a draft.
+
+```ts [vite.config.ts]
+vitehub({
+  blob: {
+    stores: { default: { driver: 'fs' }, media: { driver: 'fs' } },
+    serve: { store: 'media', route: '/uploads', access: 'public' },
+    images: process.env.VITEHUB_MEDIA_OPTIMIZE === 'true'
+      ? { transformer: 'sharp', onUpload: true, quality: 75, screens: { mobile: 640, tablet: 1080, desktop: 1920 } }
+      : false,
+  },
+})
+```
+
+For this Node example, install `sharp` and set `VITEHUB_MEDIA_OPTIMIZE=true` before building to opt in. Blob keeps the original and prepares WebP files in the variant cache on upload and when the framing or screen settings change. This adds processing time and storage. If preparation fails, Blob logs the error and keeps the upload. A later request can retry. Leaving out `onUpload` skips preparation. Use `images: false` to disable on-demand transforms too. Videos, PDFs, SVGs and GIFs stay in their original format.
+
+```ts [server/utils/cover.ts]
+import { blob } from 'vite-hub/blob'
+import { mediaPicture } from 'vite-hub/blob/media'
+
+export async function cover(pathname: string) {
+  const [error, record] = await blob.store('media').media.get(pathname)
+  if (error) throw error
+  if (record) return mediaPicture(record)
+}
+```
+
+Render one `<source>` for each entry in `sources`, in order, followed by `<img>` with the attributes in `img`, inside a `<picture>`. Pass a second argument to `mediaPicture(record, url)` if the store has no URL.
+
+Set `images.screens` for the whole project or call `media.update(pathname, { screens: { phone: 480, desktop: 1920 }, quality: 80 })` for one file. Use one to eight distinct whole widths from 1 to 10000. Output sizes snap to `images.sizes`. A crop with the same name supplies that screen's framing or replacement. Quality accepts 1 to 100 when preparation is on. Pass `null` for either setting to restore the project default.
 
 ## Responsive images
 
