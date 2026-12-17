@@ -37,7 +37,7 @@ beforeEach(() => {
     if (path === "/api/sign-in-methods") return Response.json({ github: true })
     const name = decodeURIComponent(path.slice("/api/operations/".length))
     sent.push({ name, input: JSON.parse(String(init?.body)) })
-    return Response.json({ ok: true, value: responses[name] })
+    return Response.json({ ok: true, output: responses[name] })
   })
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn(async () => {}) } })
   account.value = {

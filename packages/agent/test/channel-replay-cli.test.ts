@@ -200,10 +200,10 @@ describe("vitehub channels replay", () => {
     const stdout = output()
     const requests: Array<{ body: Record<string, unknown>, headers: Headers, url: string }> = []
     const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
-      const body = operationRpcRequest(init?.body) as { input: Record<string, unknown>, operation: string }
+      const body = operationRpcRequest(url, init?.body) as { input: Record<string, unknown>, operation: string }
       requests.push({ body, headers: new Headers(init?.headers), url: String(url) })
-      if (body.input.describe) return operationRpcResponse(init?.body, { ok: true, value: { channel: "mailbox", query: querySchema, trigger: "received" } })
-      return operationRpcResponse(init?.body, { ok: true, value: { failed: 1, items: [{ error: "Invalid input", key: "m1", status: "failed" }], nextCursor: null, processed: 0, skipped: 0 } })
+      if (body.input.describe) return operationRpcResponse(url, { ok: true, output: { channel: "mailbox", query: querySchema, trigger: "received" } })
+      return operationRpcResponse(url, { ok: true, output: { failed: 1, items: [{ error: "Invalid input", key: "m1", status: "failed" }], nextCursor: null, processed: 0, skipped: 0 } })
     })
     const code = await runAgentChannelReplayCli(
       ["--agent", "labeller", "--channel", "mailbox", "--url", `${origin}/app`, "--dry-run", "--folder", "inbox"],
@@ -224,7 +224,7 @@ describe("vitehub channels replay", () => {
       { input: { agent: "labeller", channel: "mailbox", describe: true }, operation: "channels.replay" },
       { input: { agent: "labeller", channel: "mailbox", dryRun: true, limit: 10, query: { folder: "inbox" } }, operation: "channels.replay" },
     ])
-    expect(requests[1]?.url).toBe(`${origin}/app/_vitehub/rpc`)
+    expect(requests[1]?.url).toBe(`${origin}/app/_vitehub/rpc/channels.replay`)
     expect(requests[1]?.headers.has("authorization")).toBe(false)
     expect(requests[1]?.headers.get("x-vitehub-signature")).toContain("key=CI")
     expect(stdout.chunks.join("")).toContain("failed    m1: Invalid input")
@@ -233,7 +233,7 @@ describe("vitehub channels replay", () => {
 
   it("reports a failed operation with its status and message", async () => {
     const stderr = output()
-    const fetcher = vi.fn(async () => Response.json({ code: "CONSOLE_REQUEST_NOT_FOUND", message: "Channel replay is not available. Enable Console invocation for this Agent.", ok: false, status: 404 }, { status: 404 }))
+    const fetcher = vi.fn(async () => Response.json({ failure: { code: "CONSOLE_REQUEST_NOT_FOUND", why: "Channel replay is not available. Enable Console invocation for this Agent.", status: 404 }, ok: false }, { status: 404 }))
     await expect(runAgentChannelReplayCli(["--agent", "a", "--channel", "c", "--url", "https://example.com"], { env: devServer, rootDir, stderr, stdout: output() }, { fetch: fetcher as typeof fetch })).resolves.toBe(1)
     expect(stderr.chunks.join("")).toContain("Channel replay failed with HTTP 404: Channel replay is not available. Enable Console invocation for this Agent.")
   })

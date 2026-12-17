@@ -30,11 +30,11 @@ function localApp(options: { console?: (operation: string) => unknown, root?: st
   const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? "GET"
-    if (url.endsWith("/_vitehub/rpc") && method === "POST") {
-      const operation = operationRpcRequest(init?.body).operation
+    if (url.includes("/_vitehub/rpc/") && method === "POST") {
+      const operation = operationRpcRequest(input, init?.body).operation
       calls.push({ method, operation, url })
       if (!options.console) return new Response("<!doctype html><title>Not found</title>", { headers: { "content-type": "text/html" }, status: 404 })
-      return operationRpcResponse(init?.body, { ok: true, value: options.console(operation) })
+      return operationRpcResponse(input, { ok: true, output: options.console(operation) })
     }
     calls.push({ method, url })
     if (url.includes("/__vitehub/agent/invocations/dev")) {
@@ -55,8 +55,8 @@ async function run(args: string[], fetch: typeof globalThis.fetch, rootDir = pro
 
 describe("vitehub agent invocations --url is the app URL", () => {
   it.each([
-    ["http://localhost:3000", "http://localhost:3000/_vitehub/rpc"],
-    ["http://localhost:3000/portal/", "http://localhost:3000/portal/_vitehub/rpc"],
+    ["http://localhost:3000", "http://localhost:3000/_vitehub/rpc/invocations.list"],
+    ["http://localhost:3000/portal/", "http://localhost:3000/portal/_vitehub/rpc/invocations.list"],
   ])("lists through the Console of the local app at %s, like the generated commands", async (url, endpoint) => {
     const app = localApp({ console: () => ({ invocations: [] }) })
     const result = await run(["list", "--url", url], app.fetch)
@@ -70,7 +70,7 @@ describe("vitehub agent invocations --url is the app URL", () => {
     const result = await run(["cancel", "ainv_1", "--url", "http://localhost:3000"], app.fetch)
 
     expect(result).toEqual({ exitCode: 0, stderr: "", stdout: "ainv_1 cancel requested\n" })
-    expect(app.calls).toEqual([{ method: "POST", operation: "invocations.cancel", url: "http://localhost:3000/_vitehub/rpc" }])
+    expect(app.calls).toEqual([{ method: "POST", operation: "invocations.cancel", url: "http://localhost:3000/_vitehub/rpc/invocations.cancel" }])
   })
 
   it.each([
@@ -116,7 +116,7 @@ describe("vitehub agent invocations --url is the app URL", () => {
 
       expect(result).toEqual({ exitCode: 0, stderr: "", stdout: "ainv_1 cancel requested\n" })
       expect(app.calls.at(-1)).toEqual({ method: "POST", url: "http://localhost:5173/__vitehub/agent/invocations/dev" })
-      expect(app.calls.some(call => call.url.endsWith("/_vitehub/rpc"))).toBe(!discovered)
+      expect(app.calls.some(call => call.url.includes("/_vitehub/rpc/"))).toBe(!discovered)
     }
     finally {
       await rm(rootDir, { force: true, recursive: true })
@@ -141,7 +141,7 @@ describe("vitehub agent invocations without --url", () => {
       const result = await run(["list"], app.fetch, rootDir)
 
       expect(result).toEqual({ exitCode: 0, stderr: "", stdout: "" })
-      expect(app.calls).toEqual([{ method: "POST", operation: "invocations.list", url: "http://localhost:4741/_vitehub/rpc" }])
+      expect(app.calls).toEqual([{ method: "POST", operation: "invocations.list", url: "http://localhost:4741/_vitehub/rpc/invocations.list" }])
     }
     finally {
       await rm(rootDir, { force: true, recursive: true })
@@ -172,7 +172,7 @@ describe("vitehub agent invocations through the Console of the app", () => {
     expect(capabilities).toEqual({ exitCode: 0, stderr: "", stdout: `${JSON.stringify({ capabilities: [{ name: "fetch" }] }, null, 2)}\n` })
     expect((await run(["workspace", "ainv_1", "--path", "README.md", "--ref=main", "--revision", "rev_1", "--cursor", "next", "--history", "false", "--url", "http://localhost:3000"], app.fetch)).exitCode).toBe(0)
     expect(app.calls.map(call => call.operation)).toEqual(["invocations.capabilities", "invocations.workspace"])
-    expect(operationRpcRequest(vi.mocked(app.fetch).mock.calls[1]?.[1]?.body).input).toEqual({ cursor: "next", history: false, id: "ainv_1", path: "README.md", ref: "main", revision: "rev_1" })
+    expect(operationRpcRequest(String(vi.mocked(app.fetch).mock.calls[1]?.[0]), vi.mocked(app.fetch).mock.calls[1]?.[1]?.body).input).toEqual({ cursor: "next", history: false, id: "ainv_1", path: "README.md", ref: "main", revision: "rev_1" })
     expect((await run(["workspace", "--url", "http://localhost:3000"], app.fetch)).stderr).toContain("workspace requires an invocation id")
   })
 

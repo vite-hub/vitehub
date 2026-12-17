@@ -80,8 +80,8 @@ export const membersList = defineConsoleOperation<{ members: ConsoleMemberEntry[
   kind: "read",
   description: "List the members of a team, each with the member id that update_member and remove_member take, the name, the email, the role (owner, admin, or member), access (read: reads every app and changes nothing; write: changes every app; apps: only the apps in projectIds), and projectIds: the apps that the member may reach, or null for every app. Any member of the team may list. Pass team (see list_teams) to choose the team.",
   input: v.object({ team: teamInput }),
-  mcp: { name: "list_members", title: "List members", idempotent: true },
-  cli: { namespace: "members", command: "list" },
+  mcp: { tool: "list_members", title: "List members" },
+  idempotent: true,
 })
 
 export const membersUpdate = defineConsoleOperation<{ member: ConsoleMemberEntry }>()({
@@ -93,12 +93,14 @@ export const membersUpdate = defineConsoleOperation<{ member: ConsoleMemberEntry
     id: memberId,
     role: v.optional(v.pipe(teamRole, v.description("The new role: owner, admin, or member"))),
     access: v.optional(memberAccess),
-    projectIds: v.optional(v.nullable(v.pipe(v.array(v.string()), v.description("The ids of the apps of the team that the member may reach. An empty list gives no app, and null reads every app. Only for the role member.")))),
+    projectIds: v.optional(v.pipe(v.nullable(v.array(v.string())), v.description("The ids of the apps of the team that the member may reach. An empty list gives no app, and null reads every app. Only for the role member."))),
     projectSections: v.optional(projectSections),
   }),
   oauthScope: "teams:write",
-  mcp: { name: "update_member", title: "Change a member's role or apps", idempotent: true },
-  cli: { namespace: "members", command: "update", positional: ["id"] },
+  mcp: { tool: "update_member", title: "Change a member's role or apps" },
+  idempotent: true,
+  cli: { positional: ["id"] },
+  report: output => `Updated the member ${output.member.name ?? output.member.id}.`,
 })
 
 export const membersRemove = defineConsoleOperation<{ removed: string, member: ConsoleMemberEntry }>()({
@@ -107,8 +109,10 @@ export const membersRemove = defineConsoleOperation<{ removed: string, member: C
   description: "Remove a member from a team. Only owners and admins may remove. Only an owner can remove an owner, and the last owner cannot be removed. The person loses access to the apps of the team at once.",
   input: v.object({ team: teamInput, id: memberId, confirm: v.optional(confirmInput) }),
   oauthScope: "teams:write",
-  mcp: { name: "remove_member", title: "Remove a member", idempotent: true },
-  cli: { namespace: "members", command: "remove", positional: ["id"] },
+  mcp: { tool: "remove_member", title: "Remove a member" },
+  idempotent: true,
+  cli: { positional: ["id"] },
+  report: output => `Removed the member ${output.member.name ?? output.removed} from the team.`,
 })
 
 export const invitationsList = defineConsoleOperation<{ invitations: ConsoleInvitation[], team: { id: string, name: string, role: string } }>()({
@@ -116,8 +120,8 @@ export const invitationsList = defineConsoleOperation<{ invitations: ConsoleInvi
   kind: "read",
   description: "List the pending invitations of a team, each with its id, invitee (an email, or @login when it was made from a GitHub login), role, access (read, write, or apps), projectIds (the apps that the person will reach, or null for every app), expiry, and the link that the invited person opens to accept. Only owners and admins may list.",
   input: v.object({ team: teamInput, includeExpired: v.optional(v.pipe(v.boolean(), v.description("Include expired invitations that can still be renewed"))) }),
-  mcp: { name: "list_invitations", title: "List invitations", idempotent: true },
-  cli: { namespace: "invitations", command: "list" },
+  mcp: { tool: "list_invitations", title: "List invitations" },
+  idempotent: true,
 })
 
 export const invitationsCreate = defineConsoleOperation<{ invitation: ConsoleInvitation, created: boolean, next: string }>()({
@@ -130,12 +134,12 @@ export const invitationsCreate = defineConsoleOperation<{ invitation: ConsoleInv
     github: v.optional(v.pipe(v.string(), v.description("The GitHub login of the person, such as octocat. Pass email or github, not both."))),
     role: v.optional(v.pipe(teamRole, v.description("The role of the new member: member (default), admin, or owner")), "member"),
     access: v.optional(memberAccess),
-    projectIds: v.optional(v.nullable(v.pipe(v.array(v.string()), v.description("The ids of the apps of the team that the new member may reach. An empty list gives no app, and null or no value reads every app. Only for the role member.")))),
+    projectIds: v.optional(v.pipe(v.nullable(v.array(v.string())), v.description("The ids of the apps of the team that the new member may reach. An empty list gives no app, and null or no value reads every app. Only for the role member."))),
     projectSections: v.optional(projectSections),
   }),
   oauthScope: "teams:write",
-  mcp: { name: "invite_member", title: "Invite a person to a team" },
-  cli: { namespace: "invitations", command: "create" },
+  mcp: { tool: "invite_member", title: "Invite a person to a team" },
+  report: output => output.created ? `Invited ${output.invitation.invitee} to the team.` : `${output.invitation.invitee} already has an invitation to the team.`,
 })
 
 export const invitationsResend = defineConsoleOperation<{ invitation: ConsoleInvitation, next: string }>()({
@@ -144,8 +148,10 @@ export const invitationsResend = defineConsoleOperation<{ invitation: ConsoleInv
   description: "Give a pending invitation a new expiry, and return its link to send again. The Console sends no email. Only owners and admins may resend, and only an owner can resend an invitation for the owner role.",
   input: v.object({ team: teamInput, id: invitationId }),
   oauthScope: "teams:write",
-  mcp: { name: "resend_invitation", title: "Resend an invitation", idempotent: true },
-  cli: { namespace: "invitations", command: "resend", positional: ["id"] },
+  mcp: { tool: "resend_invitation", title: "Resend an invitation" },
+  idempotent: true,
+  cli: { positional: ["id"] },
+  report: output => `Sent the invitation ${output.invitation.id} again.`,
 })
 
 export const invitationsCancel = defineConsoleOperation<{ canceled: string, invitation: ConsoleInvitation }>()({
@@ -154,8 +160,10 @@ export const invitationsCancel = defineConsoleOperation<{ canceled: string, invi
   description: "Cancel a pending invitation of a team. Its link stops working. Only owners and admins may cancel.",
   input: v.object({ team: teamInput, id: invitationId, confirm: v.optional(confirmInput) }),
   oauthScope: "teams:write",
-  mcp: { name: "cancel_invitation", title: "Cancel an invitation", idempotent: true },
-  cli: { namespace: "invitations", command: "cancel", positional: ["id"] },
+  mcp: { tool: "cancel_invitation", title: "Cancel an invitation" },
+  idempotent: true,
+  cli: { positional: ["id"] },
+  report: output => `Canceled the invitation ${output.canceled}.`,
 })
 
 export const invitationsMine = defineConsoleOperation<{ invitations: ConsoleMyInvitation[] }>()({
@@ -163,8 +171,8 @@ export const invitationsMine = defineConsoleOperation<{ invitations: ConsoleMyIn
   kind: "read",
   description: "List the pending invitations that were sent to the email of your Console account, each with the team name and the id that accept_invitation takes.",
   input: v.object({}),
-  mcp: { name: "list_my_invitations", title: "List my invitations", idempotent: true },
-  cli: { namespace: "invitations", command: "mine" },
+  mcp: { tool: "list_my_invitations", title: "List my invitations" },
+  idempotent: true,
 })
 
 export const invitationsAccept = defineConsoleOperation<{ invitation: ConsoleInvitation, member: ConsoleMemberEntry, team: { id: string, name: string } }>()({
@@ -173,8 +181,10 @@ export const invitationsAccept = defineConsoleOperation<{ invitation: ConsoleInv
   description: "Accept an invitation that was sent to the email of your Console account, and join its team. The invitation id is the last part of its link, /invite/<id>, or comes from list_my_invitations.",
   input: v.object({ id: invitationId }),
   oauthScope: "teams:write",
-  mcp: { name: "accept_invitation", title: "Accept an invitation" },
-  cli: { namespace: "invitations", command: "accept", positional: ["id"] },
+  mcp: { tool: "accept_invitation", title: "Accept an invitation" },
+  additive: true,
+  cli: { positional: ["id"] },
+  report: output => `Joined the team ${output.team.name}.`,
 })
 
 export const membersOperations = [membersList, membersUpdate, membersRemove, invitationsList, invitationsCreate, invitationsResend, invitationsCancel, invitationsMine, invitationsAccept] as const

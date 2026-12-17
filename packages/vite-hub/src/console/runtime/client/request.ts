@@ -1,4 +1,4 @@
-import { callOperationRpc, operationRpcPath } from "@vite-hub/internal/operation-rpc"
+import { createClient, operationRpcPath } from "@vite-hub/internal/operation-rpc"
 import { Diagnostic } from "nostics"
 
 import { consoleRpcHeader } from "../rpc"
@@ -6,6 +6,8 @@ import { consoleProject, projectFetch, projectUrl } from "./project"
 
 import { consoleDiagnostic, consoleDiagnosticAction, consoleStatusDiagnosticCode, isConsoleDiagnosticCode, type ConsoleDiagnosticData } from "../diagnostics"
 import { consoleBootErrorDiagnostics } from "../../../console-client-diagnostics.ts"
+
+import type { Failure, OperationRegistry } from "@vite-hub/internal/operations"
 
 const consoleApiMarker = "/_vitehub/api/"
 
@@ -71,23 +73,33 @@ export function consoleErrorFields(value: unknown): ConsoleErrorFields {
   const body = record(value)
   const authRefusal = record(body?.data)?.code
   if (body?.code === undefined && (authRefusal === "SIGNED_OUT" || authRefusal === "FORBIDDEN")) return {}
-  const nested = record(body?.error)
+  const nested = record(body?.failure) ?? record(body?.error)
   const source = nested ?? body
   const docs = textField(source?.docs)
   return {
     code: textField(source?.code),
     docs: docs?.startsWith("https://") ? docs : undefined,
     fix: textField(source?.fix),
-    message: textField(source?.message),
+    message: textField(source?.why) ?? textField(source?.message),
   }
 }
 
 function consoleFailureFields(value: unknown): { code?: string, details?: Record<string, unknown> } {
-  const body = record(value)
+  const envelope = record(value)
+  const body = record(envelope?.failure) ?? envelope
   return {
     code: typeof body?.code === "string" ? body.code : undefined,
     details: record(body?.details),
   }
+}
+
+/**
+ * The `ConsoleRequestError` of a failed whocalls call. An error `answer` gives its status and fields, also when a Console
+ * route refused the call before an operation ran and answered `{ ok: false, code, message }`, which has no `failure`.
+ */
+export async function consoleFailureError(failure: Failure, answer: Response | undefined): Promise<ConsoleRequestError> {
+  if (answer && !answer.ok) return await consoleResponseError(answer)
+  return new ConsoleRequestError(failure.status ?? 502, consoleErrorFields(failure), consoleFailureFields(failure))
 }
 
 /** Read a failed response into a `ConsoleRequestError`. A short plain-text body, such as one from host middleware, becomes the why. */
@@ -382,48 +394,38 @@ export async function requestConsoleOperation(
   const cacheKey = readOnly ? rpcCacheKey(options.account ? rpcPath : projectUrl(rpcPath), operation, input) : undefined
   if (options.force && cacheKey) rpcEtagCache.delete(cacheKey)
   const cached = cacheKey && !options.force ? readRpcCache(cacheKey) : undefined
-  const outcome = await callOperationRpc(operation, input, async (body) => {
-    if (consoleProject() !== project) throw new DOMException("The selected project changed.", "AbortError")
-    const baseHeaders = { "content-type": "application/json", [consoleRpcHeader]: "1" }
-    const headers = cached ? { ...baseHeaders, "if-none-match": cached.etag } : baseHeaders
-    let response: Response
-    try {
-      const init = {
-        body,
-        cache: "no-store",
-        headers,
-        ...(options.keepalive ? { keepalive: true } : {}),
-        method: "POST",
-        signal: options.signal,
-      } as const
-      response = options.account ? await fetch(rpcPath, { ...init, credentials: "same-origin" }) : await projectFetch(rpcPath, init)
-    }
-    catch (error) {
-      if (error instanceof Error && error.name === "AbortError") throw error
-      throw consoleNetworkError(error)
-    }
-    if (response.status === 304 && cached && cacheKey) {
-      const nextEtag = response.headers.get("etag") ?? cached.etag
-      writeRpcCache(cacheKey, { etag: nextEtag, value: cached.value })
-      const callId: unknown = Reflect.get(Object(JSON.parse(body)), "i")
-      return { body: { t: "s", i: callId, r: structuredClone(cached.value) }, response }
-    }
-    return { body: await response.clone().json().catch(() => undefined), response }
+  let answer: Response | undefined
+  const client = createClient<OperationRegistry>({
+    baseUrl: rpcPath,
+    fetch: async (url, init) => {
+      if (consoleProject() !== project) throw new DOMException("The selected project changed.", "AbortError")
+      const headers = { "content-type": "application/json", [consoleRpcHeader]: "1", ...(cached ? { "if-none-match": cached.etag } : {}) }
+      let response: Response
+      try {
+        const request = { ...init, cache: "no-store", headers, ...(options.keepalive ? { keepalive: true } : {}) } as const
+        response = options.account ? await fetch(url, { ...request, credentials: "same-origin" }) : await projectFetch(String(url), request)
+      }
+      catch (error) {
+        if (error instanceof Error && error.name === "AbortError") throw error
+        throw consoleNetworkError(error)
+      }
+      if (consoleProject() !== project) throw new DOMException("The selected project changed.", "AbortError")
+      answer = response.clone()
+      if (response.status !== 304 || !cached || !cacheKey) return response
+      writeRpcCache(cacheKey, { etag: response.headers.get("etag") ?? cached.etag, value: cached.value })
+      return Response.json({ changed: "no", durationMs: 0, ok: true, operation, output: structuredClone(cached.value) })
+    },
   })
-  if (outcome.ok) {
-    if (readOnly && cacheKey && outcome.answer.response.status !== 304) {
-      const etag = outcome.answer.response.headers.get("etag")
-      if (etag) writeRpcCache(cacheKey, { etag, value: structuredClone(outcome.value) })
+  const result = await client.call(operation, input, options.signal ? { signal: options.signal } : {})
+  if (result.ok) {
+    if (readOnly && cacheKey && answer?.status !== 304) {
+      const etag = answer?.headers.get("etag")
+      if (etag) writeRpcCache(cacheKey, { etag, value: structuredClone(result.output) })
       else rpcEtagCache.delete(cacheKey)
     }
-    return outcome.value
+    return result.output
   }
-  const { response } = outcome.answer
-  if (outcome.error) {
-    const status = !response.ok ? response.status : outcome.error.status >= 400 ? outcome.error.status : 502
-    throw new ConsoleRequestError(status, consoleErrorFields(outcome.error), consoleFailureFields(outcome.error))
-  }
-  throw await consoleResponseError(response)
+  throw await consoleFailureError(result.failure, answer)
 }
 
 /**
@@ -438,7 +440,7 @@ export async function requestConsoleUsage(
     return await requestConsole(usagePath.replace(/\/usage$/, "/invocations-usage"), options)
   }
   catch (error) {
-    if (!(error instanceof ConsoleRequestError) || error.status !== 404 || error.code !== "CONSOLE_NOT_FOUND") throw error
+    if (!(error instanceof ConsoleRequestError) || error.status !== 404 || error.code !== "WHOCALLS_UNKNOWN_OPERATION") throw error
     return await requestConsole(usagePath, options)
   }
 }

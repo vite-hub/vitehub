@@ -31,7 +31,7 @@ function deferredResponse() {
 }
 
 function answer(id: string, label: string | null) {
-  return Response.json({ ok: true, value: { team: { id, role: "member" }, apps: [{ id: "app-" + id, url: "https://app.example.com", label }] } })
+  return Response.json({ ok: true, output: { team: { id, role: "member" }, apps: [{ id: "app-" + id, url: "https://app.example.com", label }] } })
 }
 
 afterEach(async () => {
@@ -47,7 +47,7 @@ it("browses teams in one dialog and refreshes the selected team's apps without c
   const fresh = deferredResponse()
   const list = vi.fn().mockReturnValueOnce(slow.promise).mockResolvedValueOnce(answer("Studio", "News")).mockReturnValueOnce(fresh.promise)
   const fetch = vi.fn((path: string, init: RequestInit) => {
-    if (path.endsWith("apps.check")) return Response.json({ ok: true, value: { linked: true, status: 200 } })
+    if (path.endsWith("apps.check")) return Response.json({ ok: true, output: { linked: true, status: 200 } })
     if (JSON.parse(String(init.body)).team === "Personal") return answer("Personal", "New app")
     return list()
   })
@@ -88,7 +88,7 @@ it("browses teams in one dialog and refreshes the selected team's apps without c
 it("uses the completed prefetch and discards a stored result when the team refuses a refresh", async () => {
   const { wrapper, team } = await open()
   const list = vi.fn().mockResolvedValueOnce(answer("Shop", null)).mockResolvedValueOnce(answer("Studio", "News")).mockResolvedValueOnce(Response.json({}, { status: 403 }))
-  const fetch = vi.fn((path: string) => path.endsWith("apps.check") ? Response.json({ ok: true, value: { linked: true, answer: { name: "Books" }, status: 200 } }) : list())
+  const fetch = vi.fn((path: string) => path.endsWith("apps.check") ? Response.json({ ok: true, output: { linked: true, answer: { name: "Books" }, status: 200 } }) : list())
   vi.stubGlobal("fetch", fetch)
   await team("Shop").trigger("focus")
   await flushPromises()
@@ -113,7 +113,7 @@ it.each([
 ])("shows $label for a browsed app reporting $code", async ({ status, code, label }) => {
   const { wrapper, team } = await open()
   vi.stubGlobal("fetch", vi.fn((path: string) => path.endsWith("apps.check")
-    ? Response.json({ ok: true, value: { linked: false, status, answer: { code } } })
+    ? Response.json({ ok: true, output: { linked: false, status, answer: { code } } })
     : answer("Shop", "Store")))
   await team("Shop").trigger("click")
   await vi.waitFor(() => expect(wrapper.get("[role=option] .vitehub-switcher__status").text()).toBe(label))
@@ -127,7 +127,7 @@ it("activates a team only when Enter opens an app in it", async () => {
   const activation = deferredResponse()
   const fetch = vi.fn((url: string | URL) => {
     if (String(url).endsWith("apps.list")) return rows.promise
-    if (String(url).endsWith("apps.check")) return Response.json({ ok: true, value: { linked: true, status: 200 } })
+    if (String(url).endsWith("apps.check")) return Response.json({ ok: true, output: { linked: true, status: 200 } })
     return activation.promise
   })
   vi.stubGlobal("fetch", fetch)

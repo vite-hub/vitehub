@@ -49,7 +49,7 @@ export type ConsoleOperationOf<Name extends ConsoleOperationName> = Extract<Oper
 export type ConsoleOperationInput<Name extends ConsoleOperationName> = StandardSchemaV1.InferOutput<ConsoleOperationOf<Name>["input"]>
 
 /** The answer of a Console account operation. */
-export type ConsoleOperationOutput<Name extends ConsoleOperationName> = ConsoleOperationOf<Name> extends ConsoleOperation<Name, infer _Input, infer Output> ? Output : never
+export type ConsoleOperationOutput<Name extends ConsoleOperationName> = ConsoleOperationOf<Name> extends ConsoleOperation<Name, infer _Input, infer Output, infer _Accepts> ? Output : never
 
 /** The Console account operation of a name, or nothing for an unknown name. */
 export function findConsoleOperation(name: string): Operations | undefined {

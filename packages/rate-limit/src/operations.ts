@@ -1,7 +1,7 @@
 import { defineOperation } from "@vite-hub/internal/operations"
 import * as v from "valibot"
 
-import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
 import type { RateLimitPeekInspection, RateLimitResetInspection } from "./counters.ts"
 
 const runtime = () => import("./runtime/operations.ts")
@@ -11,8 +11,8 @@ const target = v.object({
   name: v.pipe(v.string(), v.check(name => name.trim() !== "", "Name the stable ID of `requireRateLimit()`.")),
 })
 
-function defineRateLimitOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "section" | "user">): OperationDefinition<Input, Output> {
-  return defineOperation({ ...definition, cli: { namespace: "rate-limit", ...definition.cli }, section: "rate-limits", user: false })
+function defineRateLimitOperation<Input, Output>(definition: Omit<OperationInit<Input, Output> & { name: string }, "section" | "user">): OperationDefinition<Input, Output> {
+  return defineOperation({ ...definition, section: "rate-limits", user: false })
 }
 
 const peek = defineRateLimitOperation<{ key: string, name: string }, RateLimitPeekInspection>({
@@ -20,6 +20,7 @@ const peek = defineRateLimitOperation<{ key: string, name: string }, RateLimitPe
   description: "Show the counter of one key without consuming a token.",
   input: target,
   kind: "read",
+  mcp: { catalog: true },
   name: "rate-limit.peek",
   run: async input => await (await runtime()).peekRateLimitOperation(input.name, input.key),
 })
@@ -29,8 +30,10 @@ const reset = defineRateLimitOperation<{ key: string, name: string }, RateLimitR
   description: "Delete the counter of one key, where the provider supports it.",
   input: target,
   kind: "destructive",
+  mcp: { catalog: true },
   name: "rate-limit.reset",
   run: async input => await (await runtime()).resetRateLimitOperation(input.name, input.key),
+  report: (_output, input) => `Reset the counter of ${input.key} for ${input.name}.`,
 })
 
 /** The `rate-limit.*` operations: peek and reset. The Console, `vitehub rate-limit`, and agents run them. */

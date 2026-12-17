@@ -34,6 +34,7 @@ async function createProject(name: string): Promise<string> {
     "    description: 'List the reports of a team.',",
     "    section: 'reports',",
     "    kind: 'read',",
+    "    mcp: { catalog: true },",
     "    input: v.object({ team: v.string() }),",
     "    run: ({ team }) => listReports(team),",
     "  }),",

@@ -41,13 +41,13 @@ const app = "https://agent.example.com"
 
 function appConsole(records: Summary[], observations: Record<string, Observation[]> = {}) {
   const details: string[] = []
-  const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
-    const { input, operation } = operationRpcRequest(init?.body) as { input: { id?: string }, operation: string }
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    const { input, operation } = operationRpcRequest(url, init?.body) as { input: { id?: string }, operation: string }
     if (operation === "invocations.get" && input.id) {
       details.push(input.id)
-      return operationRpcResponse(init?.body, { ok: true, value: { invocation: records.find(record => record.id === input.id), observations: observations[input.id] ?? [] } })
+      return operationRpcResponse(url, { ok: true, output: { invocation: records.find(record => record.id === input.id), observations: observations[input.id] ?? [] } })
     }
-    return operationRpcResponse(init?.body, { ok: true, value: { invocations: records } })
+    return operationRpcResponse(url, { ok: true, output: { invocations: records } })
   })
   return { details, fetch: fetch as unknown as typeof globalThis.fetch }
 }
@@ -160,11 +160,11 @@ describe("vitehub agent invocations export", () => {
       { invocations: [summary("b", { status: "cancelled" })] },
     ]
     const methods: string[] = []
-    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
-      const { input, operation } = operationRpcRequest(init?.body) as { input: { id: string }, operation: string }
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const { input, operation } = operationRpcRequest(url, init?.body) as { input: { id: string }, operation: string }
       methods.push(operation)
-      if (operation === "invocations.get") return operationRpcResponse(init?.body, { ok: true, value: { invocation: summary(input.id, { status: input.id === "a" ? "running" : "cancelled" }), observations: [] } })
-      return operationRpcResponse(init?.body, { ok: true, value: pages.shift() })
+      if (operation === "invocations.get") return operationRpcResponse(url, { ok: true, output: { invocation: summary(input.id, { status: input.id === "a" ? "running" : "cancelled" }), observations: [] } })
+      return operationRpcResponse(url, { ok: true, output: pages.shift() })
     })
     const result = await run(["export", "--url", app], fetch as unknown as typeof globalThis.fetch)
 

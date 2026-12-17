@@ -14,7 +14,10 @@ const treeCSS = `
 [data-item-git-status="modified"] > [data-item-section="git"] > span { background: var(--vh-muted); border-radius: 50%; flex: none; height: 6px; margin-inline-end: 2px; width: 6px; }
 `;
 
-/** The file list of a workspace, with an icon per file type and a dot on each edited file. */
+/**
+ * The file list of a workspace, with an icon per file type and a dot on each edited file. The rows are 22px, and 44px
+ * on a touch screen.
+ */
 export const WorkspaceFileTree = defineComponent({
   name: "WorkspaceFileTree",
   props: {
@@ -37,7 +40,7 @@ export const WorkspaceFileTree = defineComponent({
       icons: fileTreeIcons,
       initialExpansion: "open",
       initialSelectedPaths: props.selected ? [props.selected] : undefined,
-      itemHeight: 22,
+      itemHeight: globalThis.matchMedia?.("(pointer: coarse)").matches ? 44 : 22,
       paths: props.paths,
       unsafeCSS: treeCSS,
       onSelectionChange(paths) {

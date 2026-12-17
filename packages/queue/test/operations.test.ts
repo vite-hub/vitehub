@@ -12,11 +12,12 @@ import { closeLocalQueues, createLocalQueueRuntimeClient, startLocalQueue } from
 import { setQueueRuntimeConfig, setQueueRuntimeRegistry } from "../src/internal/runtime/state.ts"
 import { createVercelQueueClient } from "../src/drivers/vercel.ts"
 
-import { operationCliOptions, operationCliPath, parseOperationInput } from "@vite-hub/internal/operations"
+import { createOperationRegistry } from "@vite-hub/internal/operations"
 
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationApp } from "@vite-hub/internal/operations"
 
-const context: OperationContext = { access: { mode: "local", sections: "all" }, surface: "cli", user: null }
+const context: OperationApp = { access: { mode: "local", sections: "all" }, user: null }
+const operationRegistry = createOperationRegistry([{ operations: queueOperations }])
 const registry = { welcome: async () => ({ run: async () => {} }), digest: async () => ({ run: async () => {} }) }
 
 function operation(name: string) {
@@ -25,8 +26,10 @@ function operation(name: string) {
   return found
 }
 
-function run(name: string, input: unknown): unknown {
-  return Promise.resolve((operation(name).run as (input: unknown, context: OperationContext) => unknown)(input, context))
+async function run(name: string, input: unknown): Promise<unknown> {
+  const result = await operationRegistry.call(name, input, { app: context, caller: "cli" })
+  if (!result.ok) throw result.failure
+  return result.output
 }
 
 afterEach(() => {
@@ -50,21 +53,21 @@ describe("queue operations", () => {
   })
 
   it("keeps the CLI commands under `vitehub queue`", () => {
-    expect(queueOperations.map(operation => operationCliPath(operation))).toEqual([
-      { command: "list", namespace: "queue" },
-      { command: "send", namespace: "queue" },
-      { command: "jobs list", namespace: "queue" },
-      { command: "jobs get", namespace: "queue" },
-      { command: "jobs retry", namespace: "queue" },
-      { command: "jobs clear", namespace: "queue" },
-      { command: "outbox list", namespace: "queue" },
-      { command: "outbox sweep", namespace: "queue" },
-      { command: "outbox retry", namespace: "queue" },
+    expect(queueOperations.map(operation => operation.cli?.command ?? operation.name.split("."))).toEqual([
+      ["queue", "list"],
+      ["queue", "send"],
+      ["queue", "jobs", "list"],
+      ["queue", "jobs", "get"],
+      ["queue", "jobs", "retry"],
+      ["queue", "jobs", "clear"],
+      ["queue", "outbox", "list"],
+      ["queue", "outbox", "sweep"],
+      ["queue", "outbox", "retry"],
     ])
   })
 
   it("prints the jobs storage driver separately from the delivery rules", () => {
-    const format = operationCliOptions(operation("queue.jobs-list"))?.format
+    const format = operation("queue.jobs-list").cli?.format
     expect(format?.({ base: "/jobs", driver: "local", jobs: [], rules: "cloudflare" } as never)).toBe(
       "Jobs in /jobs (cloudflare rules)\n  driver: local\nNo jobs.\n",
     )
@@ -283,13 +286,12 @@ describe("queue job operations", () => {
     const cli = operation("queue.jobs-list").cli
     expect(cli && cli.format?.(first as never)).toContain(`Keep any --queue and --state filters unchanged.\nNext page: --cursor ${first.cursor}\n`)
     await expect(run("queue.jobs-list", { cursor: "nope" })).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID", status: 400 })
-    const emptyCursor = await parseOperationInput(operation("queue.jobs-list"), { cursor: "" })
-    await expect(run("queue.jobs-list", emptyCursor)).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID", status: 400 })
-    await expect(parseOperationInput(operation("queue.jobs-list"), { limit: 1001 })).rejects.toMatchObject({ status: 400 })
+    await expect(run("queue.jobs-list", { cursor: "" })).rejects.toMatchObject({ code: "QUEUE_JOBS_CURSOR_INVALID", status: 400 })
+    await expect(run("queue.jobs-list", { limit: 1001 })).rejects.toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
   })
 
   it.each([{}, { queue: "welcome" }, { state: "dead" }, { id: "job-1", queue: "welcome" }, { id: "job-1", state: "dead" }, { queue: "welcome", state: "pending" }])("rejects the retry input %j", async (input) => {
-    await expect(parseOperationInput(operation("queue.jobs-retry"), input)).rejects.toMatchObject({ status: 400 })
+    await expect(run("queue.jobs-retry", input)).rejects.toMatchObject({ code: "WHOCALLS_INVALID_INPUT" })
   })
 
   it("fails with a reason on a hosted provider, which does not let the app read its jobs", async () => {

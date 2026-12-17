@@ -40,6 +40,7 @@ const listReports = defineOperation({
   description: 'List team reports, newest first.',
   kind: 'read',
   input: v.object({}),
+  mcp: { catalog: true },
   run: async () => reports.map(({ id, title, status, owner, updatedAt }) => ({
     id,
     title,
@@ -55,6 +56,7 @@ const getReport = defineOperation({
   description: 'Read one team report by id.',
   kind: 'read',
   input: v.object({ id: v.string() }),
+  mcp: { catalog: true },
   run: ({ id }) => reports.find(report => report.id === id) ?? null,
 })
 
@@ -247,7 +249,7 @@ The Console owns the Vue components for `detail.spec`. Plugin code imports neith
 
 Give the plugin a unique name. Use a unique lowercase route segment for the section ID. All section operations must come from the same plugin, have `kind: 'read'`, use the section ID as a fixed `section` and start with `<id>.`. Leave `invoke` off. A section that conflicts with an existing route or calls another plugin's operation fails validation with `INTERNAL_CONSOLE_SECTION_INVALID`.
 
-To give someone read access, return `{ sections: ['reports:read'] }` from [`console.authorize`](/docs/console/access). The server checks each call. If people may only see some reports, filter the list and check the requested ID inside `run` using `context.user`.
+To give someone read access, return `{ sections: ['reports:read'] }` from [`console.authorize`](/docs/console/access). The server checks each call. If people may only see some reports, filter the list and check the requested ID inside `run` using `ctx.app.user`.
 
 ## Limits
 

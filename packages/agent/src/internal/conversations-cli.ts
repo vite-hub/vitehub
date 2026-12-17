@@ -85,11 +85,11 @@ export async function runConversationsExportCli(args: string[], context: Pick<Vi
       thread: parsed.thread,
     })
     if (!result.ok) {
-      context.stderr.write([`${result.code}: ${result.message}`, ...(result.fix ? [`Fix: ${result.fix}`] : []), ""].join("\n"))
+      context.stderr.write([`${result.failure.code}: ${result.failure.why}`, ...(result.failure.fix ? [`Fix: ${result.failure.fix}`] : []), ""].join("\n"))
       return 1
     }
     // SAFETY: The operation returns this shape.
-    const exported = result.value as ConversationExport
+    const exported = result.output as ConversationExport
     if (!parsed.output) {
       context.stdout.write(exported.text)
       if (exported.retention.warning) context.stderr.write(`${exported.retention.warning}\n`)

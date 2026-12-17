@@ -13,7 +13,7 @@
  *   thread gets the `exhausted` notice and no retry.
  * - At start, a record is interrupted only when it started before this process and no live run holds its journal
  *   claim. When the journal check fails, the start time decides.
- * - A recovery sweep retries a record only when that sweep failed the Invocation of the record. A live run releases
+ * - A sweep retries newly failed Invocations and expired recovery claims. A live run releases
  *   its claim before it removes its record, so a free claim alone does not show an interrupted record.
  * - When the journal shows that the Invocation completed, the record gets no notice and no retry.
  * - The drain waits `timeoutMs` (default 0), interrupts the rest, then waits `settleMs` (default 15 seconds).
@@ -34,7 +34,7 @@ import { transcriptRecorders } from "./chat-transcripts.ts"
 import { chatErrorHookArgs } from "./chat-delivery.ts"
 import type { Adapter, Message as ChatSdkMessage, StateAdapter, Thread } from "chat"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { reportAgentRecoveryFailure } from "./recovery-sweep.ts"
+import { agentRecoverySweepGraceMs, reportAgentRecoveryFailure } from "./recovery-sweep.ts"
 
 export interface InlineChatInvocation {
   interrupted: boolean
@@ -53,7 +53,7 @@ export interface InterruptedChatRecord {
   placeholderId?: string
   /** A failed retry dispatch must not deliver or record this recovery notice again. */
   recoveryNoticeId?: string
-  /** Durable, one-shot replay reservation. It must never expire into another dispatch. */
+  /** The recovery owner renews this claim until the retry replaces the record. */
   recoveryToken?: string
   runId: string
   startedAt: string
@@ -231,6 +231,7 @@ export async function resumeInterruptedChatInvocation(options: {
   chat: Chat
   chatOptions: AgentChatOptions | undefined
   record: InterruptedChatRecord
+  renew: () => Promise<boolean>
   persistNotice: (messageId: string) => Promise<void>
   waitUntil: ViteAgentRouteRuntimeContext["waitUntil"]
 }): Promise<boolean> {
@@ -247,6 +248,7 @@ export async function resumeInterruptedChatInvocation(options: {
   const exhausted = interruptedChatRetryAttempt(record.message.id) >= 1
   const notice = await interruptedChatFallbackText(chatOptions, thread, message, exhausted ? "exhausted" : "pending")
   if (notice && !record.recoveryNoticeId) {
+    if (!await options.renew()) return false
     const recorder = transcriptRecorders.get(chat)
     const editedId = typeof record.placeholderId === "string"
       ? await Promise.resolve(adapter.editMessage(record.threadId, record.placeholderId, notice)).then(() => record.placeholderId, () => undefined)
@@ -261,6 +263,13 @@ export async function resumeInterruptedChatInvocation(options: {
     id: `${record.message.id}${interruptedChatRetrySuffix}`,
     text: `${interruptedChatRetryNote}\n\n${record.message.text ?? ""}`,
   })
+  if (!await options.renew()) return false
+  const heartbeat = setInterval(() => {
+    options.renew().then((owned) => {
+      if (!owned) clearInterval(heartbeat)
+    }).catch(error => reportAgentRecoveryFailure("[vitehub] Chat retry claim renewal failed.", error))
+  }, agentRecoverySweepGraceMs / 3)
+  heartbeat.unref?.()
   try {
     await chat.processMessage(adapter, record.threadId, retry, { deduplicate: false, waitUntil })
     return true
@@ -268,6 +277,9 @@ export async function resumeInterruptedChatInvocation(options: {
   catch (error) {
     console.error("[vitehub] Interrupted chat invocation retry failed.", error)
     return false
+  }
+  finally {
+    clearInterval(heartbeat)
   }
 }
 

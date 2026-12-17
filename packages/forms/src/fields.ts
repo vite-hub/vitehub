@@ -1,4 +1,5 @@
 import { isPlainRecord } from "@vite-hub/internal/object"
+import { standardIssuePath } from "@vite-hub/internal/standard-schema"
 
 import { formSubmitError, type FormSubmitError } from "./client.ts"
 import { formsDiagnostics } from "./errors.ts"
@@ -295,13 +296,6 @@ export function coerceFormFields(schema: StandardSchemaV1, values: Record<string
   }
 }
 
-function issuePath(path: StandardSchemaV1.Issue["path"]): (string | number)[] {
-  return (path ?? []).map((segment) => {
-    const key = typeof segment === "object" ? segment.key : segment
-    return typeof key === "number" ? key : String(key)
-  })
-}
-
 function jsonData<T>(value: T): { value: T } | undefined {
   const ancestors = new Set<object>()
   const valid = (value: unknown): boolean => {
@@ -331,7 +325,7 @@ export async function checkForm<TSchema extends StandardSchemaV1>(source: FormSo
   const schema = schemaOf(source)
   const result = await schema["~standard"].validate(values)
   if (result.issues) {
-    return [formSubmitError("Check the form and try again.", 400, result.issues.map((issue): FormIssue => ({ message: issue.message, path: issuePath(issue.path) }))), undefined]
+    return [formSubmitError("Check the form and try again.", 400, result.issues.map((issue): FormIssue => ({ message: issue.message, path: standardIssuePath(issue) }))), undefined]
   }
   const data = jsonData(result.value as StandardSchemaV1.InferOutput<TSchema>)
   if (!data) return [formSubmitError("Check the form and try again.", 400, [{ message: "The form schema must return JSON data: plain objects, arrays, strings, finite numbers, booleans, or null.", path: [] }]), undefined]
