@@ -3,7 +3,7 @@ import { loadAgentHost } from "#vitehub/agent/registry"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { loadAgent } from "../index.ts"
 import { runAgentInline } from "../internal/agent-run.ts"
-import { agentTurnQueueRetryLimit } from "../internal/turn-queue.ts"
+import { agentTurnQueueRetryLimit, openAgentTurn } from "../internal/turn-queue.ts"
 import { hasAgentDefinition } from "../invocation/workflow-binding.ts"
 import { agentInvocationClaimState, agentInvocationId, recoverInterruptedAgentInvocations, terminalStatus } from "../invocations.ts"
 import { runAgentWorkflowDefinition } from "./workflow.ts"
@@ -20,7 +20,8 @@ import type { AgentTurnQueueMessage } from "../internal/turn-queue.ts"
  */
 export async function runQueuedAgentTurn(job: { attempts: number, payload: AgentTurnQueueMessage, signal?: AbortSignal }): Promise<void> {
   job.signal?.throwIfAborted()
-  const { agent: agentName, id, name, payload } = job.payload
+  const { agent: agentName, id, name } = job.payload
+  const payload = await openAgentTurn(job.payload)
   await loadAgentHost()
   const agent = await loadAgent(agentName)
   const invocations = hasAgentDefinition(agent) ? agent.invocations : undefined
