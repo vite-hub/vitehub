@@ -31,15 +31,18 @@ function runQueuePlugin(source: string, options: { dev?: boolean, env?: Record<s
   const drainChat = vi.fn(async (_options: { timeoutMs: number }) => ({ active: 1, interrupted: 0, unsettled: 0 }))
   const queueStop = vi.fn(async () => {})
   const webhookQueueShutdown = vi.fn(async () => {})
+  const resumeWebhookQueues = vi.fn(() => queueStop)
+  const loadRoutes = vi.fn(async () => ({ resumeWebhookQueues, warmWebhookRoutes: async () => {}, waitUntilFromContext: () => undefined }))
+  type RequestHook = (event: { path: string }) => Promise<void> | undefined
+  const hooks = new Map<string, RequestHook>()
   const body = source
+    .replace('import("./chat-webhook-route")', 'loadRoutes()')
     .replace(/^import .*\n/gm, "")
     .replaceAll("import.meta.dev", String(Boolean(options.dev)))
     .replaceAll("import.meta.prerender", "false")
     .replace("export default ", "return ")
-  const plugin = new Function("resumeWebhookQueues", "warmWebhookRoutes", "waitUntilFromContext", "drainInlineChatInvocations", "onShutdown", "webhookQueueShutdown", "process", "setTimeout", "onAgentRoutesLoad", "registerChannelTaskQueueStarter", body)(
-    () => queueStop,
-    async () => {},
-    () => undefined,
+  const plugin = new Function("loadRoutes", "drainInlineChatInvocations", "onShutdown", "webhookQueueShutdown", "process", "setTimeout", "onAgentRoutesLoad", "registerChannelTaskQueueStarter", body)(
+    loadRoutes,
     drainChat,
     (_app: unknown, name: string, drain: Drain) => drains.set(name, drain),
     webhookQueueShutdown,
@@ -47,14 +50,31 @@ function runQueuePlugin(source: string, options: { dev?: boolean, env?: Record<s
     (callback: () => void) => callback(),
     () => {},
     () => () => {},
-  ) as (app: { hooks: { hook: () => void } }) => void
-  plugin({ hooks: { hook: () => {} } })
-  return { drainChat, drains, queueStop, webhookQueueShutdown }
+  ) as (app: { hooks: { hook: (name: string, handler: RequestHook) => void } }) => void
+  plugin({ hooks: { hook: (name, handler) => hooks.set(name, handler) } })
+  return { drainChat, drains, queueStop, webhookQueueShutdown, loadRoutes, resumeWebhookQueues, request: hooks.get("request") }
 }
 
 const context = (timeoutMs: number) => ({ signal: new AbortController().signal, timeoutMs })
 
 describe("generated Agent shutdown drains", () => {
+  it("loads routes once for concurrent webhooks and skips unrelated requests", async () => {
+    const { request, loadRoutes, resumeWebhookQueues } = runQueuePlugin(await generateQueuePlugin({ host: "vercel" }))
+    await request!({ path: "/api/health" })
+    expect(loadRoutes).not.toHaveBeenCalled()
+    const webhook = { path: "/_vitehub/agents/support/webhooks/telegram" }
+    await Promise.all([request!(webhook), request!(webhook)])
+    expect(loadRoutes).toHaveBeenCalledOnce()
+    expect(resumeWebhookQueues).toHaveBeenCalledOnce()
+  })
+
+  it("does not start queues when shutdown races the route import", async () => {
+    const { drains, loadRoutes, resumeWebhookQueues } = runQueuePlugin(await generateQueuePlugin({}))
+    expect(loadRoutes).toHaveBeenCalledOnce()
+    await drains.get("agent.webhook-queues")!(context(0))
+    expect(resumeWebhookQueues).not.toHaveBeenCalled()
+  })
+
   it("registers the chat and queue drains with ViteHub shutdown on a persistent server", async () => {
     const source = await generateQueuePlugin({ shutdown: { drainMs: 45_000 } })
     expect(source).toContain(`import { drainInlineChatInvocations, onAgentRoutesLoad, registerChannelTaskQueueStarter, onShutdown } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
