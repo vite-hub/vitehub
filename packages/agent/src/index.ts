@@ -187,6 +187,7 @@ import {
   portableAgentWorkflowRunId,
   portableAgentWorkflowInput,
   assertAgentRunsInApp,
+  agentInvocationSnapshotFromJournal,
   agentInvocationSnapshotFromWorkflow,
   workflowOperationOutcome,
   type AgentWorkflowInvocationPayload,
@@ -3906,11 +3907,11 @@ async function runAgentInlineWithContext<
 function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
   started: StartedAgentWorkflow<CALL_OPTIONS, TOutput>,
   parentAbortSignal?: AbortSignal,
-): AgentInvocationController<TOutput | Response, CALL_OPTIONS> {
+): AgentInvocationController<TOutput | AgentRunResult | Response, CALL_OPTIONS> {
   const { activity, handle, invocationJournal, queuedTurnJournal, run, settled } = started
   // SAFETY: The Agent workflow returns its output as `TOutput`. The run view types it as the JSON value of it.
   const snapshotOf = (found: AgentWorkflowRun<unknown>) => agentInvocationSnapshotFromWorkflow(found) as AgentInvocationSnapshot<TOutput> | undefined
-  const reconcileJournal = async (snapshot: AgentInvocationSnapshot<TOutput> | undefined) => {
+  const reconcileJournal = async (snapshot: AgentInvocationSnapshot<TOutput | AgentRunResult> | undefined) => {
     if (snapshot?.status === "cancelled" || snapshot?.status === "completed" || snapshot?.status === "failed") {
       await activity?.update(
         snapshot.status,
@@ -3921,11 +3922,11 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
     }
     return snapshot
   }
-  const journalSnapshot = async (): Promise<AgentInvocationSnapshot<TOutput> | undefined> => {
-    const record = invocationJournal && await queuedTurnJournal?.get(invocationJournal.id)
-    return record && { ...(record.error ? { error: record.error } : {}), id: run.id, status: record.status }
+  const journalSnapshot = async () => {
+    const record = invocationJournal && await queuedTurnJournal?.get(invocationJournal.id, { observationNames: ["agent.invocation.finish"] })
+    return record && agentInvocationSnapshotFromJournal(run.id, record)
   }
-  const controllerOptions: BackedAgentInvocationOptions<TOutput | Response> = {
+  const controllerOptions: BackedAgentInvocationOptions<TOutput | AgentRunResult | Response> = {
     cancel: async () => {
       if (queuedTurnJournal && invocationJournal) {
         await queuedTurnJournal.cancel(invocationJournal.id)
