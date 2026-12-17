@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { PullRequestInbox } from '../src/babysitter/inbox/store.ts'
-import { snapshotPrompt, assertPromptFits } from '../src/babysitter/inbox/snapshot-prompt.ts'
+import { snapshotPrompt, snapshotTurn, assertPromptFits } from '../src/babysitter/inbox/snapshot-prompt.ts'
 
 async function snapshot() {
   const inbox = new PullRequestInbox({ path: ':memory:', repositories: ['acme/repo'] })
@@ -163,4 +163,39 @@ test('transport limits reject oversized UTF-8 without silently truncating feedba
   expect(() => assertPromptFits('x'.repeat(950_000))).not.toThrow()
   expect(() => assertPromptFits('x'.repeat(950_001))).toThrow(/950001 characters, 950001 UTF-8 bytes/)
   expect(() => assertPromptFits('é'.repeat(475_001))).toThrow(/950002 UTF-8 bytes/)
+})
+
+test('inherited fingerprints cannot hide current feedback', async () => {
+  const value = await snapshot()
+  value.comments.a = { id: 1, body: 'current comment' }
+  const previous = Object.setPrototypeOf({}, snapshotTurn(value).fingerprints)
+  expect(snapshotTurn(value, previous).prompt).toContain('current comment')
+})
+
+test('continued turns include edits, removals and changed thread state while cold starts retain every current body', async () => {
+  const value = await snapshot()
+  value.comments.a = { id: 1, body: 'unchanged comment' }
+  value.comments.b = { id: 2, body: 'old comment' }
+  value.comments.c = { id: 3, body: 'removed comment' }
+  value.reviewComments.a = { id: 4, body: 'finding' }
+  value.threads = [{ id: 'thread', isResolved: false, comments: [{ databaseId: 4 }] }]
+  const first = snapshotTurn(value)
+  expect(first.prompt).toBe(snapshotPrompt(value))
+  expect(JSON.stringify(first.fingerprints)).not.toContain('unchanged comment')
+  value.comments.b.body = 'edited comment'
+  delete value.comments.c
+  value.comments.d = { body: 'without an id' }
+  value.reviews.a = { id: 5, body: 'new review' }
+  value.threads[0]!.isResolved = true
+  const next = snapshotTurn(value, first.fingerprints)
+  expect(next.prompt).not.toContain('unchanged comment')
+  expect(next.prompt).not.toContain('Full body')
+  expect(next.history).toContain('unchanged comment')
+  expect(next.history).toContain('Full body')
+  expect(next.prompt).toContain('edited comment')
+  expect(next.prompt).toContain('comments:3')
+  expect(next.prompt).toContain('without an id')
+  expect(next.prompt).toContain('new review')
+  expect(next.prompt).toContain('<resolution>resolved</resolution>')
+  expect(next.history + next.prompt).not.toContain('removed comment')
 })
