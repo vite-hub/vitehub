@@ -202,6 +202,14 @@ describe("Babysitter PR workspaces", () => {
     expect(providerSessionDecision(previous, "warm", { base: "b", release: "2" })).toEqual({ resume: false, reason: "new-release" });
   });
 
+  it("refreshes the base tip in the same session unless the PR changed base or needs a merge", () => {
+    const previous = { head: "a", base: "b", baseBranch: "main", ok: true, resumable: true, session: "run-1" };
+    expect(providerSessionDecision(previous, "warm", { base: "c", baseBranch: "main" }).resume).toBe(true);
+    expect(providerSessionDecision(previous, "warm", { base: "c", baseBranch: "main", conflicting: true }).resume).toBe(false);
+    expect(providerSessionDecision(previous, "warm", { base: "b", baseBranch: "other" }).resume).toBe(false);
+    expect(providerSessionDecision(previous, "warm", { baseBranch: "main" }).resume).toBe(false);
+  });
+
   it("starts a new thread when the repair model changes in a warm workspace", () => {
     const previous = { head: "a", base: "b", ok: true, resumable: true, session: "run-1", model: "regular" };
     expect(providerSessionDecision(previous, "warm", { base: "b", model: "retry" })).toEqual({ resume: false, reason: "model-changed" });
