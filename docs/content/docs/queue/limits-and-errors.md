@@ -8,7 +8,7 @@ icon: i-lucide-circle-alert
 
 ## Handle Queue errors
 
-`send()` and `sendBatch()` on `useQueue(name)` return `[error, result]`. `sendBatch()` reports per-job failures in `result` (`{ sent, errors }`, where each error carries `code`, `index`, and `message`) and sets `error` only when the whole call fails. Each `error` contains:
+`send()` and `sendBatch()` on `useQueue(name)` return `[error, result]`. `sendBatch()` reports per-job failures in `result` (`{ sent, errors }`, where each error carries `code`, `index`, `message`, and `retryable`) and sets `error` only when the whole call fails. Each `error` contains:
 
 - `code`: the failure name
 - `why`: what went wrong
@@ -56,7 +56,7 @@ Read `error.retryable` before you send a job again:
 - `false`: the call or the configuration causes the error. Examples are a payload that the `schema` refuses, an option that the driver does not support, a `delay` that is too long, and `QUEUE_NETLIFY_SEND_REFUSED`. A `QUEUE_PROVIDER_FAILED` error is also `false` when the provider gives a permanent answer. On Vercel, these are a bad request, a missing or refused credential, and a payload that is too large. Change the call or the configuration first.
 - `true`: the provider failed, did not answer, or limited the rate, or ViteHub cannot tell. `QUEUE_PROVIDER_INVALID_RESPONSE` is also `true`. The provider can have the job, so send again with the same `idempotencyKey`. Then the provider does not enqueue the job two times.
 
-The per-job `errors` of `sendBatch()` have no `retryable`.
+Each entry of the per-job `errors` of `sendBatch()` has `retryable` too, with the same meaning. When it is `true`, send that job again with the same `idempotencyKey`.
 
 Configuration errors (such as an unknown queue name or missing Cloudflare binding) throw on the first `send()` or `sendBatch()` because retries cannot fix them. `useQueue(name).defer()` returns nothing; it logs failures and forwards them to `onDispatchError`.
 

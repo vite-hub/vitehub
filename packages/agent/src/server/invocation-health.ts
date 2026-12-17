@@ -27,6 +27,8 @@ export async function failInterruptedAgentInvocations(
     /** Waits `recoveryTimeoutMs` and retries Invocations that a claim blocked. The periodic sweep turns it off. */
     waitForBlocked?: boolean
     canRecover?: () => boolean
+    /** Runs with each Invocation that recovery failed. */
+    onFailed?: (invocation: AgentInvocationSummary) => void
     recover: (invocation: AgentInvocationSummary) => boolean | Promise<boolean>
     /** Gets the steps of each Invocation that has a step log, before the `failed` status deletes them. */
     interruptedSteps?: (id: string, steps: AgentInvocationStep[]) => Promise<void>
@@ -63,6 +65,7 @@ export async function failInterruptedAgentInvocations(
       await store.release(invocation.id, claimId)
     }
     if (updated?.status !== "failed") return false
+    options.onFailed?.(updated)
     await emitRunFailed({ event: "invocation.failed", agent: invocation.agentName ?? null, invocationId: invocation.id, error: { message }, failedAt: timestamp })
     return true
   }

@@ -11,8 +11,10 @@
  *   `AGENT_CHAT_RECOVERY_INDEX_CONFLICT`.
  * - A record is retried at most once. The retry message ID ends with the retry suffix. After a second restart, the
  *   thread gets the `exhausted` notice and no retry.
- * - A record is interrupted only when it started before this process and no live run holds its journal claim. When
- *   the journal check fails, the start time decides.
+ * - At start, a record is interrupted only when it started before this process and no live run holds its journal
+ *   claim. When the journal check fails, the start time decides.
+ * - A recovery sweep retries a record only when that sweep failed the Invocation of the record. A live run releases
+ *   its claim before it removes its record, so a free claim alone does not show an interrupted record.
  * - When the journal shows that the Invocation completed, the record gets no notice and no retry.
  * - The retry of a record gets the steps that recovery took from its Invocation. The steps stay in memory from the
  *   retry message until the retry turn takes them, and are dropped when no turn takes them.

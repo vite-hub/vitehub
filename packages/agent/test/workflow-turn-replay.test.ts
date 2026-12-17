@@ -459,3 +459,10 @@ it.each(["safe", "never", undefined] as const)("accepts the replay value %j on a
   expect(lookup).toHaveBeenCalledOnce()
   await expect(invocations.getByRunId(attempt.id, "replayed-turn")).resolves.toMatchObject({ status: "completed" })
 })
+
+it("does not dispatch a completed Workflow turn again", async () => {
+  const { agent, attempt, model } = workflowTurn({ steps: ["Done.", "Repeated."], store: createMemoryAgentInvocationStore(), tools: {} })
+  await runAgentWorkflowDefinition(agent, attempt, runAgentInline)
+  await expect(runAgentWorkflowDefinition(agent, attempt, runAgentInline)).resolves.toEqual({})
+  expect(model.prompts).toHaveLength(1)
+})
