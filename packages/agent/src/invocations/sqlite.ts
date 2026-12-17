@@ -1,6 +1,6 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 
-import { applyAgentInvocationStoreUpdate } from "../invocations.ts"
+import { applyAgentInvocationStoreUpdate, markInstanceLocalAgentInvocationStore } from "../invocations.ts"
 import { countRetentionDue, createSizeRetentionCadence } from "./retention.ts"
 import { normalizeRetention } from "../internal/retention-policy.ts"
 import { searchableAgentInvocationText } from "./search.ts"
@@ -355,7 +355,8 @@ export async function createOwnedLibsqlClientAsync(config: Config): Promise<Clie
 }
 
 export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationStoreOptions = {}): Required<AgentInvocationStore> {
-  return createSqliteJournalStore(options)
+  const store = createSqliteJournalStore(options)
+  return options.url !== undefined && /^file:/i.test(options.url) ? markInstanceLocalAgentInvocationStore(store) : store
 }
 
 export function createFileBackedWasmJournalStore(options: LibsqlAgentInvocationStoreOptions & { client: Client }, backingFile: string): Required<AgentInvocationStore> {
