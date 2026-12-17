@@ -30,7 +30,7 @@ const stores: Array<[string, () => Promise<AgentInvocationStore>]> = [
   }],
 ]
 
-type ModelStep = string | { tool: string, id: string }
+type ModelStep = string | { tool: string, id: string, input?: string }
 
 function scriptedModel(steps: ModelStep[]) {
   const prompts: string[] = []
@@ -43,7 +43,7 @@ function scriptedModel(steps: ModelStep[]) {
       return {
         content: typeof step === "string"
           ? [{ text: step, type: "text" }]
-          : [{ input: "{}", toolCallId: step.id, toolName: step.tool, type: "tool-call" }],
+          : [{ input: step.input ?? "{}", toolCallId: step.id, toolName: step.tool, type: "tool-call" }],
         finishReason: typeof step === "string" ? { raw: "stop", unified: "stop" } : { raw: "tool_calls", unified: "tool-calls" },
         response: { id: `response-${prompts.length}`, modelId: "vitehub-replay-test", timestamp: new Date(0) },
         usage: {
@@ -140,6 +140,20 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
   }
 
   const leaseExpired = () => new Promise(resolve => setTimeout(resolve, leaseMs * 2))
+  it("reuses repaired arguments without a second repair request", async () => {
+    const lookup = hangsOnce()
+    const turn = await interruptTurn({
+      reached: lookup.reached,
+      steps: [{ id: "lookup", tool: "lookup", input: "{" }, '{"query":"saved"}', "Done."],
+      tools: { lookup: { execute: lookup.execute, replay: "safe" } },
+    })
+    await leaseExpired()
+    await turn.retry()
+    expect(lookup.execute).toHaveBeenCalledTimes(2)
+    expect(lookup.execute.mock.calls[1]).toEqual(expect.arrayContaining([{ query: "saved" }]))
+    expect(turn.model.prompts).toHaveLength(3)
+  })
+
   it("replays the final value of a streamed tool", async () => {
     const search = vi.fn(async function* () {
       yield "waiting"
