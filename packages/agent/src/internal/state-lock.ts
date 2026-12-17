@@ -6,7 +6,7 @@ export interface DurableAgentStateAdapter extends StateAdapter {
   readonly durable: true
 }
 
-export type AgentStateCacheMutation = { key: string, type: "delete" } | { key: string, type: "set", value: unknown }
+export type AgentStateCacheMutation = { key: string, type: "delete" } | { key: string, type: "set", value: unknown, ttlMs?: number }
 
 /** Cache mutations and the live lease check must commit in one backend transaction. */
 export interface AtomicAgentStateLockAdapter extends StateAdapter {

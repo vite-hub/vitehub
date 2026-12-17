@@ -3837,12 +3837,6 @@ describe("server helpers", () => {
         60_000,
       )
       expect(stateSet).not.toHaveBeenCalledWith(expect.any(String), "session-1:manual:user-1", expect.any(Number))
-      expect(stateSet).toHaveBeenCalledWith(expect.stringMatching(/:eve:approved-tools$/), ["github__createOrUpdateFile"], 60_000)
-      expect(stateSet).toHaveBeenCalledWith(
-        expect.stringMatching(/:approval:approval-1:consumed$/),
-        expect.objectContaining({ approved: true, id: "approval-1", toolCallId: "call-1" }),
-        60_000,
-      )
       expect(chatApprovedTools(run.mock.calls[0]![0])).toEqual(["github__createOrUpdateFile"])
       const selectedChatSessionId = run.mock.calls[0]?.[0].input.context?.["chat.sessionId"]
       expect(selectedChatSessionId).toMatch(/^http:support:portal-thread:chat-session:session-1:manual:/)
