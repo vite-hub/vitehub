@@ -5757,7 +5757,7 @@ describe("Babysitter preset runtime", () => {
     expect(openSession.mock.lastCall?.[0].cursor).toBe(resumeThreads ? "pr-cursor" : undefined);
     expect(f.passes[1]?.prompt.includes("<unchangedContext>")).toBe(resumeThreads && !providerResumes);
     expect(f.passes[1]?.prompt.includes("<pullRequestChanges>")).toBe(resumeThreads);
-    expect(f.passes[1]?.prompt).toContain("Check this follow-up");
+    expect(f.passes[1]?.prompt).toContain("<review><id>41</id>");
     await f.runtime.inbox.close();
   });
 
