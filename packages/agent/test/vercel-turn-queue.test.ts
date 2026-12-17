@@ -31,21 +31,23 @@ const workflowLoaders = {
   state: () => import("../../workflow/src/runtime/state.ts"),
   workflow: () => import("../../workflow/src/index.ts"),
 }
-let expirations: AgentTurnQueueMessage[] = []
+let expiryError: (sends: number) => ResultError | undefined = () => undefined
 let sent: Array<{ message: AgentTurnQueueMessage, options: { idempotencyKey: string } }> = []
+let expirations: typeof sent = []
 let sendError: (sends: number) => ResultError | undefined = () => undefined
 
 beforeEach(() => {
   sent = []
   expirations = []
+  expiryError = () => undefined
   sendError = () => undefined
   setWorkflowRuntimeConfig({ driver: "vercel" })
   setAgentWorkflowRuntimeLoaders({
     ...workflowLoaders,
     turnQueue: async (message, options) => {
       if (message.expiresRunId) {
-        expirations.push(message)
-        return [undefined, { status: "accepted" }]
+        expirations.push({ message, options })
+        return [expiryError(expirations.length), { status: "accepted" }]
       }
       sent.push({ message: JSON.parse(JSON.stringify(message)), options })
       return [sendError(sent.length), { status: "accepted" }]
@@ -380,6 +382,30 @@ it("asks for a new delivery at once when another delivery still runs the turn", 
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
 })
 
+it("retries the expiry check with the same options before sending the turn once", async () => {
+  expiryError = sends => sends === 1 ? providerFailed() : undefined
+  const turn = queuedTurn({ steps: ["Done."] })
+
+  await withoutResendDelay(turn.start)
+
+  expect(sent).toHaveLength(1)
+  expect(expirations.map(send => send.options)).toEqual(Array(2).fill({
+    delay: "25h",
+    idempotencyKey: `expire-${sent[0]!.options.idempotencyKey}`,
+    retention: "2d",
+  }))
+})
+
+it("does not dispatch the turn when expiry retries run out", async () => {
+  expiryError = providerFailed
+  const turn = queuedTurn({ steps: ["Unexpected."] })
+
+  await expect(withoutResendDelay(turn.start)).rejects.toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
+
+  expect(expirations).toHaveLength(agentTurnQueueSendLimit)
+  expect(sent).toHaveLength(0)
+})
+
 it("sends the turn again with the same key when the first send fails", async () => {
   sendError = sends => sends === 1 ? providerFailed() : undefined
   const turn = queuedTurn({ steps: ["Done."] })
@@ -594,10 +620,10 @@ it("ends a turn that the queue never delivered without sending its input twice",
   const turn = queuedTurn({ steps: ["Unexpected."] })
   await turn.start()
   expect(expirations).toHaveLength(1)
-  expect(expirations[0]!.payload.input).toBeUndefined()
+  expect(expirations[0]!.message.payload.input).toBeUndefined()
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000)
-  await runQueuedAgentTurn({ attempts: 1, payload: expirations[0]! })
+  await runQueuedAgentTurn({ attempts: 1, payload: expirations[0]!.message })
   await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
   await turn.deliver()
   expect(turn.model.prompts).toHaveLength(0)
