@@ -74,7 +74,7 @@ Read the nearest package README. Trace a contract change from configuration thro
 ## Pull requests
 
 - One concern per pull request, in an isolated worktree. Never remove work that was there before. Build related pull requests as a stack with the `gh stack` extension.
-- Use a conventional title, and start the body with the user-visible problem and result. Include focused validation.
+- Use a conventional title. In the body, say what a user saw and what changes, then only what the diff and CI do not show. See [Write the body](CONTRIBUTING.md#write-the-body).
 - Push each fix to the branch of the open pull request for that change. Open a new pull request only for a new concern.
 - The Babysitter (`vite-hub[bot]`) merges a pull request once a maintainer approves it. Do not merge, force push, or deploy yourself without explicit authorization.
 
