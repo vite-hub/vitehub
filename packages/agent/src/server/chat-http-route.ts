@@ -581,7 +581,6 @@ export function createChannelChatRouteHandler(
           : {}),
       } as never, invoker) as AgentChatMessageTriggerInput, invoker)
       if (resumableClaim?.sharedId && triggerInput.run) {
-        // Admission can add per-request values or mutate the parsed body in place.
         const runId = await boundedIdentity(JSON.stringify([resumableClaim.sharedId, invoker.id, parsed.rawBody]))
         triggerInput.run = { ...triggerInput.run, runId, annotations: { "vitehub.sharedChat": true, ...triggerInput.run.annotations } }
         Object.assign(context, { [sharedChatInvocation]: true })
