@@ -135,3 +135,41 @@ The default heading of the session, for a custom `heading` slot.
 | `label` | `string` | | Summary text; otherwise shows the step count. |
 | `entries` | `AgentSessionWorkEntry[]` | Required | Tool calls in display order. |
 | `defaultOpen` | `boolean` | `false` | Initial expanded state. |
+
+### Workbench
+
+Import `Workbench` from `vite-hub/ui` to use the resizable panel in an editor or review page. Put the main content in the default slot. When the panel opens, the main content shrinks to make room.
+
+For a review page, give the surfaces the IDs `review` and `comments`. Set `pinned: true` on both to keep the tabs in that order. Use `#surface-review` for the review form and `#surface-comments` for the threads. Set `keepMounted` to preserve an unsent draft when the panel closes.
+
+#### Props
+
+| Prop | Type | Default | Description |
+| --- | --- | --- | --- |
+| `surfaces` | `WorkbenchSurface[]` | `[]` | Each surface has an `id`, a `label`, an `icon` component, and optional `shortcut` and `pinned` fields. |
+| `storageKey` | `string` | | Local storage key for the panel width, visibility, open tabs, and selection. |
+| `surface` | `string \| null` | | Controls the selection. With a launcher, `null` shows it. |
+| `defaultSurface` | `string \| null` | `null` | Initial selection. Without a launcher, the first surface opens by default. |
+| `panelOpen` | `boolean` | | Controls panel visibility. |
+| `defaultPanelOpen` | `boolean` | `false` | Initial visibility when the app or a saved layout does not set it. |
+| `defaultWidth` | `number` | `560` | Initial panel width in pixels. |
+| `minWidth` | `number` | `320` | Minimum panel width in pixels. |
+| `mainMinWidth` | `number` | `380` | Width in pixels to reserve for the main content during resize. |
+| `keepMounted` | `boolean` | `false` | Keeps the closed panel mounted and inert. |
+| `floatingToggle` | `boolean` | `false` | Shows a button over the main content to reopen the panel. |
+| `panelLabel` | `string` | `"Right panel"` | Accessible name of the panel. |
+
+#### Events
+
+| Event | Payload | Description |
+| --- | --- | --- |
+| `update:surface` | `string \| null` | The selection changed. |
+| `update:panelOpen` | `boolean` | Panel visibility changed. |
+
+#### Slots
+
+Use `surface-<id>` for one tab or `surface` for all tabs. Both receive `{ surface }`. The optional `launcher` slot replaces the add menu with a view where users can choose a surface. Use `panel-controls` to add actions beside the panel toggle.
+
+#### Methods
+
+Call `openSurface(id)` to select a tab and open the panel. Use `closeSurface(id)` to close an unpinned tab. With a launcher, closing the last tab returns to it. Call `togglePanel()` to change visibility.
