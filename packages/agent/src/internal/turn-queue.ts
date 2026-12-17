@@ -51,7 +51,7 @@ export async function openAgentTurn(message: AgentTurnQueueMessage): Promise<Age
 }
 
 /** Sends one turn to the queue. It returns the `[error, result]` of `useQueue().send()`. */
-export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { idempotencyKey: string, delay?: "25h", retention?: "2d" }) => Promise<readonly [error: ResultError | undefined, result?: unknown]>
+export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { idempotencyKey: string, delay?: "25h" | "5m", retention?: "2d" }) => Promise<readonly [error: ResultError | undefined, result?: unknown]>
 
 /**
  * Sends one turn with its Agent and turn ID as the idempotency key. After an error it sends the turn again with the same key, so the

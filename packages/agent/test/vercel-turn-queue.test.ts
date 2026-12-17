@@ -592,6 +592,26 @@ it("does not start the Driver after losing the queue claim", async () => {
   expect(turn.model.prompts).toHaveLength(0)
 })
 
+it("schedules another expiry check while a worker still owns the turn", async () => {
+  const filing = hangsOnce("Done.")
+  const turn = queuedTurn({ leaseMs: 3_600_000, run: filing.execute, steps: [] })
+  await turn.start()
+  const first = turn.deliver()
+  await filing.reached
+  try {
+    await runQueuedAgentTurn({ attempts: agentTurnQueueRetryLimit + 1, payload: expirations[0]! })
+    expect(expirations).toHaveLength(2)
+    expect(expirations[1]).toEqual(expirations[0])
+  }
+  finally {
+    filing.release()
+    await first
+  }
+  await runQueuedAgentTurn({ attempts: 1, payload: expirations[1]! })
+  expect(expirations).toHaveLength(2)
+  expect(filing.execute).toHaveBeenCalledOnce()
+})
+
 it("ends a turn that the queue never delivered without sending its input twice", async () => {
   const turn = queuedTurn({ steps: ["Unexpected."] })
   await turn.start()
