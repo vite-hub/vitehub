@@ -61,6 +61,8 @@ iframe.src = (await server.previewReady).url
 
 Use the same `base` in `vivari({ base })` and `prepareVivariAssets({ base })` if you move the files from `/__vitehub/vivari/`.
 
+A preview page shares its origin with the page that boots the container, and its requests go to the server in the container. To let it reach a path of your own server, such as a gateway, name the path: `prepareVivariAssets({ networkPaths: ["/_gateway/"] })`. `vivariVitePlugin()` takes the same option.
+
 `prepareVivariAssets()` patches three defects of Vivari as it reads the files. Each patch must match its text exactly once. With another Vivari version, it throws [`WEB_CONTAINER_VIVARI_PATCH_FAILED`](/docs/web-container/diagnostics/web_container_vivari_patch_failed) with that version, instead of serving a runtime that fails later.
 
 ## Headers

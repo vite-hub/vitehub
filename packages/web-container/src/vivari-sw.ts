@@ -4,7 +4,7 @@ export const vivariCacheName = "vitehub-vivari"
 /**
  * Returns the source of the service worker that `prepareVivariAssets()` serves in front of Vivari's own `sw.js`.
  *
- * Its fetch listener runs before Vivari's, and it does three things for previews on the same origin as the page:
+ * Its fetch listener runs before Vivari's, and it does four things for previews on the same origin as the page:
  * - It serves the preview script from Cache Storage, where the `vivari()` runtime writes it, and puts a tag for it at
  *   the start of the `<head>` of every preview HTML page, so the script runs before the page's own scripts. Vivari has
  *   already put inline scripts in the page, and their text has a `<head>` in it, so only a tag before the first script
@@ -16,13 +16,14 @@ export const vivariCacheName = "vitehub-vivari"
  *   goes to the network.
  * - A request from such a page for a path without `/preview/<port>` goes to the server of that port, as Vivari does for
  *   a page whose address still has the prefix.
+ * - A request for one of the `networkPaths` goes to the network, so a preview page reaches what the host serves there.
  *
  * The port of each preview frame is kept in Cache Storage, so a service worker that the browser stopped and started
  * again still knows it.
  */
-export function vivariServiceWorkerSource(options: { assets: string, base: string, vivari: string }): string {
+export function vivariServiceWorkerSource(options: { assets: string, base: string, networkPaths: readonly string[], vivari: string }): string {
   return `const CACHE = ${JSON.stringify(vivariCacheName)}
-const BASE = ${JSON.stringify(options.base)}
+const NETWORK_PATHS = ${JSON.stringify([options.base, ...options.networkPaths])}
 const PREVIEW_SCRIPT = ${JSON.stringify(`${options.assets}preview.js`)}
 const STATE = new URL(${JSON.stringify(`${options.assets}state.json`)}, location.origin).href
 const PREVIEW_PATH = /^\\/preview\\/(\\d+)(?=\\/|$)/
@@ -107,7 +108,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(previewScript())
     return
   }
-  if (url.pathname.startsWith(BASE)) {
+  if (NETWORK_PATHS.some(path => url.pathname.startsWith(path))) {
     event.stopImmediatePropagation()
     return
   }

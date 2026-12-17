@@ -47,6 +47,8 @@ export default createWebContainerGateway({
 
 The code in the container now calls `https://your-site.example.com/_gateway/crm/contacts?page=2`, and the gateway sends `GET https://api.crm.example.com/v2/contacts?page=2` with the `Authorization` header of the connection. A WebSocket to the same address goes to `wss://api.crm.example.com/v2/contacts`.
 
+With the [Vivari runtime](/docs/web-container/vivari), the app's pages are on your origin, and their requests go to the server in the container. Pass `networkPaths: ["/_gateway/"]` to `prepareVivariAssets()` or `vivariVitePlugin()` to let the pages call the gateway too.
+
 A header value can be a function. The gateway calls it for each request, so a token can rotate without a restart.
 
 To accept WebSockets, turn on Nitro WebSockets:

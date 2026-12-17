@@ -92,7 +92,7 @@ async function originalVivariFile(name) {
 }
 
 async function assetFiles() {
-  const { files } = await prepareVivariAssets()
+  const { files } = await prepareVivariAssets({ networkPaths: ["/_gateway/"] })
   for (const file of files) {
     const name = file.path.split("/").pop()
     if (disabled === "live-bindings" && name.startsWith("process-worker-")) file.contents = await originalVivariFile(`assets/${name}`)
@@ -145,6 +145,7 @@ async function startServers(t) {
     const asset = assets.get(path)
     if (asset) return response.writeHead(200, asset.headers).end(asset.contents)
     if (bundle.has(path)) return response.writeHead(200, { "content-type": "text/javascript" }).end(bundle.get(path))
+    if (path === "/_gateway/who") return response.writeHead(200, { "content-type": "text/plain" }).end("the host")
     if (path === "/app.tar.gz") return response.writeHead(200, { "content-type": "application/gzip" }).end(archive)
     if (path === "/runner.html") {
       response.writeHead(200, { "content-type": "text/html", "cache-control": "no-store", ...layout(request).runner })
@@ -211,6 +212,7 @@ async function runCase(t, engine, layoutName) {
   result.previewScript = await home.evaluate(() => window.previewScriptRuns)
   result.checks = await home.evaluate(() => document.querySelector("#checks")?.textContent)
   result.post = await home.evaluate(async () => await (await fetch("/echo", { method: "POST", body: "hello" })).text())
+  result.gateway = await home.evaluate(async () => await (await fetch("/_gateway/who")).text())
   result.cookies = await home.evaluate(async () => {
     const read = async path => await (await fetch(path)).text()
     await read("/set-cookie")
@@ -244,6 +246,7 @@ async function runCase(t, engine, layoutName) {
   assert.equal(result.previewScript, 1)
   assert.equal(result.checks, "cycle 7 late 1 dep linked [object process]")
   assert.equal(result.post, "POST hello")
+  assert.equal(result.gateway, "the host")
   assert.deepEqual(result.cookies, { both: "server=1; client=2", scoped: "scoped=3; server=1; client=2", deleted: "server=1" })
   assert.equal(result.link, "/about")
   assert.deepEqual(result.reload, { app: "about", previewScript: 1 })
