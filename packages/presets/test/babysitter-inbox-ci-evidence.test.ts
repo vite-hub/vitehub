@@ -53,6 +53,11 @@ it('the cached job log drops color codes and fetch branch listings', async () =>
  assert.equal(evidence.excerpt, 'FAIL test/a.test.ts\n FAIL  test/b.test.ts')
  assert.equal(((await inbox.meta(String(evidence.cacheKey))) as { value: { log: string } }).value.log, evidence.excerpt)
 })
+it('filters fetch listings after stripping color and preserves ordinary log line endings', () => {
+ const log = 'setup\r\n\r\nfinished\n'
+ assert.equal(compactCiLog(log), log)
+ assert.equal(compactCiLog('  * \u001b[32m[new tag]\u001b[0m v1 -> v1\n' + log), log)
+})
 it('an oversized job log keeps its tail and counts the lines it dropped', () => {
  const log = `${Array.from({ length: 1000 }, (_, n) => `built chunk ${n}`).join('\n')}\nERR_PNPM_PEER_DEP_ISSUES Unmet peer dependencies`
  const compact = compactCiLog(log, 2000)

@@ -8,7 +8,7 @@ const maxRangeLines = 1000
 export function compactCiLog(log: string, limit: number = compactLimit): string {
   // eslint-disable-next-line no-control-regex -- color codes start with the ESC control character.
   const plain = log.replace(/(?:\x1b|\^\[)\[[0-9;?]*[ -/]*[@-~]/g, "")
-  const compact = plain.split("\n").filter(line => !/\s\* \[new (?:branch|tag)\]\s/.test(line)).join("\n")
+  const compact = plain.includes("* [new ") ? plain.split("\n").filter(line => !/\s\* \[new (?:branch|tag)\]\s/.test(line)).join("\n") : plain
   if (compact.length <= limit) return compact
   const cutoff = compact.length - limit
   const nextLine = compact.indexOf("\n", cutoff - 1) + 1
