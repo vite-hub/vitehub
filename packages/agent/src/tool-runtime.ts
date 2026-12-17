@@ -309,11 +309,12 @@ export function withAgentToolExecutionBudget<TTools extends AgentToolSet>(tools:
 }
 
 /**
- * Give the tools of a Workflow turn the results that the step log holds, and record the calls that run.
+ * Give the tools of a turn the results that its step log holds, and record the calls that run.
  *
  * A call with a recorded end returns that end and runs nothing. A call that an interrupted attempt started
  * runs again only when the tool sets `replay: "safe"`. The start is recorded after the tool policy allowed
- * the call, so a call that the policy stopped is not reported as interrupted.
+ * the call, so a call that the policy stopped is not reported as interrupted. A call that fails after the
+ * turn was aborted gets no recorded end, because the abort interrupted it.
  */
 export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, log?: AgentStepLog): TTools {
   if (!log) return tools
@@ -345,7 +346,7 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
         return output
       }
       catch (error) {
-        if (started) await call.fail(error)
+        if (started && !context?.abortSignal?.aborted) await call.fail(error)
         throw error
       }
     }

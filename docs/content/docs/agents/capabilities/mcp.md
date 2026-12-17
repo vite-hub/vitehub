@@ -38,7 +38,7 @@ mcp({
 
 - They do not make an unavailable server available or change server-side validation.
 - Input overrides use object JSON Schema, without transforms or coercion.
-- `replay: 'safe'` or `replay: 'never'` sets what a Workflow retry does with an interrupted call of the tool when the journal sets [`stepLog`](/docs/agents/invocation-storage#continue-an-interrupted-workflow-turn). It wins over the `readOnlyHint` and `idempotentHint` annotations of the server. Set `'never'` when a hint of the server is wrong. Set `'safe'` only when a second call with the same input does no harm.
+- `replay: 'safe'` or `replay: 'never'` sets what the retry of an interrupted turn does with an interrupted call of the tool when the journal sets [`stepLog`](/docs/agents/invocation-storage#continue-an-interrupted-workflow-turn). It wins over the `readOnlyHint` and `idempotentHint` annotations of the server. Set `'never'` when a hint of the server is wrong. Set `'safe'` only when a second call with the same input does no harm.
 - An unknown server name makes resolution fail.
 - An unknown tool name fails only for servers whose discovery succeeded.
 

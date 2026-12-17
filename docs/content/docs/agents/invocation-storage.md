@@ -327,7 +327,7 @@ On a Postgres Database, the adapter uses three tables, and shared resumable web 
 | --- | --- |
 | `vitehub_agent_invocations` | One row for each Invocation: the record and its summary as JSON text, the status, Agent name, and other columns that lists filter on, a revision, the claim of the run that owns it (`claim_id`, `claim_token`, `claim_expires_at`), and the claim IDs that another claim replaced (`superseded_claim_ids`). |
 | `vitehub_agent_invocations_observations` | The observations that a running Invocation appends, one row each. When the Invocation ends, the store moves them into its record and deletes the rows. Deleting an Invocation deletes its rows. |
-| `vitehub_agent_invocations_steps` | The [step log](#continue-an-interrupted-workflow-turn) of a running Workflow turn, one row for each step, when the journal sets `stepLog`. The store deletes the rows when the Invocation ends, and with the Invocation. |
+| `vitehub_agent_invocations_steps` | The [step log](#continue-an-interrupted-workflow-turn) of a running turn, one row for each step, when the journal sets `stepLog`. The store deletes the rows when the Invocation ends, and with the Invocation. |
 | `vitehub_agent_chat_streams` and `vitehub_agent_chat_stream_chunks` | The streams of web chat routes with [`resumable.scope: 'shared'`](/docs/ui/web-chat#resume-a-web-chat): one row for each stream, and its bytes as chunk rows. |
 
 The store does not create these tables, because the Database user can lack the `CREATE` privilege. ViteHub adds them to the schema of the target Database, the Database of `agent.invocations` or `default`, when that Database uses Postgres. The default journal of a Node build uses separate tables, `vitehub_default_agent_invocations` and `vitehub_default_agent_invocations_observations`, in the `default` Database. It keeps no step log, so it has no steps table. Its retention policy does not prune explicit journals. Write and apply their migration with the other tables:
@@ -430,7 +430,7 @@ A journal keeps only metadata by default.
 
 - `configuration: 'content'` keeps resolved instructions and tool descriptions and schemas, apart from other trace content. The default is `'metadata'`. The default Agent journal turns it on. Older records cannot get it back. It follows the observation limits and marks truncated values.
 - `content: 'content'` keeps prompts, messages, reasoning, tool inputs and outputs, and result text. Set it only when your app must keep them.
-- [`stepLog: true`](#continue-an-interrupted-workflow-turn) keeps the model responses and the tool outputs of a Workflow turn while the turn runs. `content` and `redact` do not change these steps. The store deletes them when the Invocation ends.
+- [`stepLog: true`](#continue-an-interrupted-workflow-turn) keeps the model responses and the tool outputs of a Workflow turn or an inline Chat turn while the turn runs. `content` and `redact` do not change these steps. The store deletes them when the Invocation ends.
 
 ::warning
 `content: 'content'` puts sensitive model content in a durable store, and `stepLog` does too while a turn runs. Give the store the same access control, retention, and encryption as the source data.
@@ -713,7 +713,7 @@ A built-in tool that writes, sends, or runs a command keeps the default. The too
 
 Know these limits before you set `stepLog`:
 
-- **Model Drivers on a Workflow only.** Inline turns, Codex, Claude Code, and function Drivers keep no step log.
+- **Model Drivers on a Workflow or in an inline Chat turn.** An [inline Chat turn](#continue-an-interrupted-inline-chat-turn) has its own limits. Other inline turns, such as `runAgent()` in a route or a Schedule, keep no step log. Codex, Claude Code, and function Drivers keep none.
 - **Explicit journals only.** The default journal keeps no step log. Set `invocations` on the Agent.
 - **Stores.** The memory, libSQL, D1, and Database stores keep steps. With a custom store that has no `putStep()` and `getSteps()`, `defineAgentInvocations()` throws `AGENT_INVOCATION_STEP_LOG_UNSUPPORTED`.
 - **Only a `running` record continues.** When the record already ended, for example because the recovery run closed it, the retry does not start the Driver.
@@ -723,6 +723,20 @@ Know these limits before you set `stepLog`:
 - **After the last step.** A retry of an attempt that stopped after its last model step ends the turn from the log. It calls no model and runs no tool, and the record ends `completed` with the recorded text, tool results, and usage. The log holds only the loop. The work after the loop runs in the retry also when the stopped attempt did it, such as a correction call for a structured output, the `workspaceFallback` answer, a Channel delivery, and the `agent:finish` hook.
 - **Approval.** An interrupted `'safe'` call that needs approval asks for approval again.
 - **A changed Agent.** The first step of the log holds a fingerprint of the model and of the name and input schema of each tool. When a deploy between the two attempts changes one of them, the retry does not continue and fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`, because a recorded tool call can be invalid for the new tools. The result is the same when the tool list is different in each attempt, for example when an MCP server adds a tool. The fingerprint does not cover the instructions, the description or the code of a tool, or the `execution` settings of the Driver. After a change of these, the turn continues with the recorded steps and the new definition. A log that an earlier ViteHub version wrote has no fingerprint, and its retry continues too.
+
+### Continue an interrupted inline Chat turn
+
+With `stepLog: true`, an inline Chat turn of a model Driver keeps a step log too. When a persistent server stops during the turn, the next process [retries the message once](#recover-interrupted-invocations). The recovery at the start of that process reads the steps of the interrupted turn before it marks the record `failed`. The retry is a new Invocation. It gets these steps and continues after them, and each call of the stopped turn gets the result of the table above. The store deletes the steps when the retry ends.
+
+A [shutdown](/docs/agents/process-hosts) that interrupts an inline Chat turn keeps its record `running` when the turn has recorded steps and the next process retries the message. The next process then handles the turn as it handles a turn of a crashed process, so the record ends `failed`, not `cancelled`. A tool call that fails after the shutdown aborted the turn gets no recorded end, and the retry handles it as a call that did not end. A turn without recorded steps ends `cancelled`, as it does without `stepLog`.
+
+The limits of a Workflow turn apply, with these differences:
+
+- **Only the recovery at start continues a turn.** That recovery gives the steps to the retry in the memory of the process. When the [sweep](#recover-interrupted-invocations) of another instance fails the record first, the store deletes the steps, and the retry starts the turn from zero.
+- **A log that cannot continue.** When the turn stopped before its first step, or the log is not complete, for example after a large step, the retry starts the turn from zero, as it does without `stepLog`. A Workflow retry fails in this case.
+- **A changed Agent.** When the fingerprint of the new process is different, the retry fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`, as a Workflow retry does.
+- **One retry.** A retry that stops too is not retried. The store deletes its steps.
+- **The retry note.** The message of the retry still starts with a note that tells the model about the interruption. The recorded steps come after it.
 
 ## Store invocations in Cloudflare D1
 
@@ -849,7 +863,7 @@ Every Node instance with a default or sole ViteHub Database sweeps the journal o
 
 Each instance has an owner label: `VITEHUB_INSTANCE_ID` when it is set, else `<hostname>:<pid>:<random>`, made once per process. Leases store it as their `owner`, and journal claims start with it. Give each instance its own value, such as the pod or machine name, so you can see which instance holds a Lease or runs an Invocation.
 
-Then it retries each interrupted inline Chat turn once. A turn is interrupted when it started before the process and no live run holds the journal claim of its Invocation. A run renews its claim every 10 seconds, and a claim expires 30 seconds after its last renewal. Thus, when several processes share one journal and one Agent state, a process that starts does not run again a turn that another process still runs. When the journal has no record for the turn, or the journal check fails, the start time is the only test.
+Then it retries each interrupted inline Chat turn once. A turn is interrupted when it started before the process and no live run holds the journal claim of its Invocation. A run renews its claim every 10 seconds, and a claim expires 30 seconds after its last renewal. Thus, when several processes share one journal and one Agent state, a process that starts does not run again a turn that another process still runs. When the journal has no record for the turn, or the journal check fails, the start time is the only test. With `stepLog: true`, the retry [continues from the steps](#continue-an-interrupted-inline-chat-turn) of the interrupted turn.
 
 ## Next steps
 
