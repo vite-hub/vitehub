@@ -8,14 +8,14 @@ import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 import { agentTurnQueueName, agentTurnQueueRetryLimit, agentTurnQueueVisibilityTimeoutSeconds } from "../internal/turn-queue.ts"
 
 /** `queueModule` is the Queue root and `runtimeModule` is the Agent module that exports `runQueuedAgentTurn`. */
-export async function contributeAgentTurnQueue(projectRoot: string, queueModule: string, runtimeModule: string) {
+export async function contributeAgentTurnQueue(projectRoot: string, queueModule: string, runtimeModule: string, host?: "netlify") {
   const module = resolve(projectRoot, ".vitehub/agent/turn-queue.mjs")
   await writeFileIfChanged(module, [
     `import { defineQueue } from ${JSON.stringify(queueModule)}`,
     `import { runQueuedAgentTurn } from ${JSON.stringify(runtimeModule)}`,
     "",
     "export default defineQueue({",
-    `  callbackOptions: { visibilityTimeoutSeconds: ${agentTurnQueueVisibilityTimeoutSeconds} },`,
+    ...(host === "netlify" ? [] : [`  callbackOptions: { visibilityTimeoutSeconds: ${agentTurnQueueVisibilityTimeoutSeconds} },`]),
     `  retries: { limit: ${agentTurnQueueRetryLimit} },`,
     "  run: runQueuedAgentTurn,",
     "})",

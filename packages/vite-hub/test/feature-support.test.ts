@@ -131,12 +131,12 @@ describe("feature catalog host checks", () => {
     }
   })
 
-  it.each(["node", "cloudflare", "vercel"] as const)("adds the Agent turn queue on Vercel only, for %s", async (host) => {
+  it.each(["node", "cloudflare", "vercel", "netlify"] as const)("adds the Agent turn queue for %s", async (host) => {
     const projectRoot = await mkdtemp(join(tmpdir(), "agent-turn-queue-host-"))
     try {
-      const agent = findPlugin(vitehub({ agent: true, host, queue: true, workflow: true }), "@vite-hub/agent/vite") as ReturnType<typeof hubAgent>
+      const agent = findPlugin(vitehub({ agent: host === "netlify" ? { invocations: false } : true, host, queue: true, workflow: host !== "netlify" }), "@vite-hub/agent/vite") as ReturnType<typeof hubAgent>
       const queues = await agent.vitehub?.queues?.({ projectRoot, root: projectRoot })
-      expect(queues).toMatchObject(host === "vercel" ? [{ name: "vitehub/agent-turns" }] : [])
+      expect(queues).toMatchObject(host === "vercel" || host === "netlify" ? [{ name: "vitehub/agent-turns" }] : [])
     }
     finally {
       await rm(projectRoot, { recursive: true, force: true })

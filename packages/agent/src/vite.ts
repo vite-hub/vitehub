@@ -304,6 +304,7 @@ interface InternalAgentModuleOptions extends AgentOptions {
 export interface AgentWorkflowModules {
   index: string
   queue?: string
+  turnQueueHost?: "netlify"
   state: string
 }
 
@@ -647,7 +648,8 @@ function generatedAgentWorkflowRuntime(options: AgentGeneratedImportOptions) {
     setup: options.workflowModules === false ? ["vitehubSetAgentWorkflowRuntimeLoaders(false)", ""] : [
       "vitehubSetAgentWorkflowRuntimeLoaders({",
       `  state: () => import(${JSON.stringify(options.workflowModules.state)}),`,
-      ...(options.workflowModules.queue ? [`  turnQueue: async (message, options) => (await import(${JSON.stringify(options.workflowModules.queue)})).useQueue(${JSON.stringify(agentTurnQueueName)}).send(message, options),`] : []),
+      ...(options.workflowModules.turnQueueHost ? ['  turnQueueHost: "netlify",'] : []),
+      ...(options.workflowModules.queue ? [`  turnQueue: async (message, options) => (await import(${JSON.stringify(options.workflowModules.queue)})).useQueue(${JSON.stringify(agentTurnQueueName)}).send(message, ${options.workflowModules.turnQueueHost ? "options.delay ? { delay: options.delay } : {}" : "options"}),`] : []),
       `  workflow: () => import(${JSON.stringify(options.workflowModules.index)}),`,
       "})",
       "",
@@ -3375,7 +3377,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
       },
       async queues(context) {
         const workflowModules = getWorkflowModules(agent, frameworkOptions)
-        return workflowModules && workflowModules.queue ? await contributeAgentTurnQueue(context.projectRoot, workflowModules.queue, agentRuntimeModule("server/internal")) : []
+        return workflowModules && workflowModules.queue ? await contributeAgentTurnQueue(context.projectRoot, workflowModules.queue, agentRuntimeModule("server/internal"), workflowModules.turnQueueHost) : []
       },
       async daemons(context) {
         const channelRoot = frameworkOptions?.channelProjectRoot
