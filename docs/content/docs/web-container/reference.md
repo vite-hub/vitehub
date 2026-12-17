@@ -137,6 +137,7 @@ Returns a runtime for `bootWebContainer({ runtime })`.
 | --- | --- | --- | --- |
 | `base` | `string` | `"/__vitehub/vivari/"` | The URL folder of the files of `prepareVivariAssets()`. |
 | `documentIsolationPolicy` | `"isolate-and-require-corp" \| "isolate-and-credentialless" \| "none"` | | The `Document-Isolation-Policy` of the page, if it uses one in place of COOP and COEP. |
+| `localhostSubdomains` | `"vm" \| "host"` | `"vm"` | Where requests to `*.localhost` names go: to the servers in the container, or to the browser's network. Use `"host"` when the page itself is on a `*.localhost` name that those servers must reach. |
 
 ## `@vite-hub/web-container/vivari-assets`
 

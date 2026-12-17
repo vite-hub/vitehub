@@ -35,6 +35,12 @@ export interface VivariRuntimeOptions {
    * same policy to the preview pages, so the page can reach them. Left out, Vivari reads it from the page response.
    */
   documentIsolationPolicy?: "isolate-and-require-corp" | "isolate-and-credentialless" | "none"
+  /**
+   * Where the container's requests to `*.localhost` names go: `"vm"` to its own servers, `"host"` to the browser's
+   * network. A page served on a `*.localhost` name needs `"host"` for its servers to reach the page's origin.
+   * @default "vm"
+   */
+  localhostSubdomains?: "vm" | "host"
 }
 
 interface VivariEntry {
@@ -104,6 +110,7 @@ export function vivari(options: VivariRuntimeOptions = {}): WebContainerRuntime 
         serviceWorkerUrl: entry.serviceWorkerUrl,
         depCache: false,
         ...options.documentIsolationPolicy && { documentIsolationPolicy: options.documentIsolationPolicy },
+        ...options.localhostSubdomains && { localhostSubdomains: options.localhostSubdomains },
       })
       const workdir = `/home/${workdirName ?? "project"}`
       const resolve = (path: string) => {
