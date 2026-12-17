@@ -1580,7 +1580,7 @@ async function createAgent(
     : typeof execution?.repairToolCall === "function"
       ? execution.repairToolCall
       : configuredRepairToolCall
-  const repairToolCall = execution?.repairToolCall === false
+  const repair = execution?.repairToolCall === false
     ? undefined
     : customRepairToolCall
       ? async (input: Parameters<ToolCallRepairFunction<ToolSet>>[0]) => {
@@ -1589,6 +1589,9 @@ async function createAgent(
           return await (customRepairToolCall as ToolCallRepairFunction<ToolSet>)(input)
         }
       : builtInRepairToolCall
+  const repairToolCall: ToolCallRepairFunction<ToolSet> | undefined = loggedSteps && repair
+    ? async input => await loggedSteps.repair(input.toolCall.toolCallId, async () => await repair(input))
+    : repair
   const maxOutputAttempts = context.output && context.nativeStructuredOutput !== false
     ? outputMaxAttempts(context.output)
     : 1
