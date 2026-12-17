@@ -1140,3 +1140,5 @@ The callback is skipped when provider shutdown fails or exceeds the cleanup dead
 Inside a Workflow on OpenWorkflow or Cloudflare, call `await runAgentStep(step, "review", reviewer, { prompt })`. The parent stores the child's JSON output and text. Keep the step order stable. A replay reuses a completed child. The default allows one attempt. A worker can stop before it saves a result, so give external writes an idempotency key. Only pass results you can store in Workflow history.
 
 Vercel compiles direct calls to `step.do()`. Use a literal step with `runAgent()` there and throw the returned error so the Workflow does not save it as a success.
+
+Pass a fifth argument to bound child attempts. For example, `{ timeout: "2 minutes", retries: { limit: 2, delay: "5 seconds", backoff: "exponential" } }` allows three attempts in total. The Driver receives the attempt signal. Custom Drivers must stop when it aborts. Enable retries only for work that can safely repeat.

@@ -27,3 +27,32 @@ it("does not checkpoint a failure or retry a child by default", async () => {
   expect(memo.size).toBe(0)
   await expect(runAgentStep(steps(memo), "review", agent, { prompt: "one" })).resolves.toMatchObject({ text: "ready" })
 })
+
+it("honors the step retry budget and backoff", async () => {
+  const run = vi.fn(async () => { throw new Error("offline") })
+  const agent = defineAgent({ driver: { run }, runtime: false })
+  const provider = createMemoryWorkflowStep()
+  const execute = vi.spyOn(provider, "do")
+  const step = createWorkflowStep(provider, { driver: "openworkflow" })
+  await expect(runAgentStep(step, "review", agent, { prompt: "one" }, {
+    retries: { limit: 2, delay: "1ms", backoff: "exponential" },
+  })).rejects.toThrow()
+  expect(run).toHaveBeenCalledTimes(3)
+  expect(execute.mock.calls[0]?.[1].retries.limit).toBe(2)
+})
+
+it("aborts the child at the attempt timeout", async () => {
+  const aborted = vi.fn()
+  const agent = defineAgent({
+    runtime: false,
+    driver: { run: async ({ input }) => {
+      await new Promise<void>(resolve => input.abortSignal?.addEventListener("abort", () => {
+        aborted()
+        resolve()
+      }, { once: true }))
+      return "late"
+    } },
+  })
+  await expect(runAgentStep(steps(new Map()), "review", agent, { prompt: "one" }, { timeout: "100ms" })).rejects.toMatchObject({ code: "WORKFLOW_STEP_TIMEOUT" })
+  expect(aborted).toHaveBeenCalledOnce()
+})
