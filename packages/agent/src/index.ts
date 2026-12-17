@@ -58,7 +58,7 @@ import { agentInspectedInvocationContextKey, agentInvocationCallbackContextValue
 import { agentInvocationCallerAbortSignal, copyAgentInvocationCallerAbortSignal, markAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { bindAgentRunEvents, type AgentRunEventPublisher } from "./run-events.ts"
 import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, resolveAgentInvocationsSetting, resolveFallbackAgentInvocations, type AgentInvocationsSetting } from "./invocations/app.ts"
-import { agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
+import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
 import { type Message } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
@@ -1111,7 +1111,8 @@ async function runAgentAsWorkflow<
     replayJournal?.abortSignal.throwIfAborted()
     if (sendTurn && queuedAgentName) {
       const id = workflowRunId ?? crypto.randomUUID()
-      const [error] = await sendTurn({ agent: queuedAgentName, id, name: workflowName, payload }, { idempotencyKey: id })
+      const idempotencyKey = await agentInvocationId(id, queuedAgentName)
+      const [error] = await sendTurn({ agent: queuedAgentName, id, name: workflowName, payload }, { idempotencyKey })
       if (error) throw error
       workflowEvent.onDispatch()
       run = { driver: "vercel", id, metadata: { mode: "queue" }, payload, status: "queued" }

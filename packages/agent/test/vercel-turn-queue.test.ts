@@ -107,7 +107,7 @@ function runtime(): AgentRuntimeContext {
 
 const leaseExpired = () => new Promise(resolve => setTimeout(resolve, shortLeaseMs * 2))
 
-function queuedTurn(options: { content?: "content", invocations?: AgentInvocations | false, leaseMs?: number, run?: () => unknown, steps: ModelStep[], stepLog?: boolean, store?: AgentInvocationStore, tools?: Record<string, Omit<AgentToolDefinition, "name">> }) {
+function queuedTurn(options: { agentName?: string, content?: "content", invocations?: AgentInvocations | false, leaseMs?: number, run?: () => unknown, steps: ModelStep[], stepLog?: boolean, store?: AgentInvocationStore, tools?: Record<string, Omit<AgentToolDefinition, "name">> }) {
   const interruptible = interruptibleStore(options.store || createMemoryAgentInvocationStore(), options.leaseMs ?? shortLeaseMs)
   const invocations = options.invocations === false ? undefined : options.invocations ?? defineAgentInvocations({ content: options.content ?? "metadata", store: interruptible.store, stepLog: options.stepLog ?? true })
   const model = scriptedModel(options.steps)
@@ -119,14 +119,15 @@ function queuedTurn(options: { content?: "content", invocations?: AgentInvocatio
     driver: options.run ? { run: options.run } : { model: model as never },
     ...(invocations ? { invocations } : {}),
   })
-  markDiscoveredAgentName(agent, "queued-turn")
-  installAgentRegistry({ default: { "queued-turn": async () => ({ default: agent }) }, metadata: {} })
+  const agentName = options.agentName ?? "queued-turn"
+  markDiscoveredAgentName(agent, agentName)
+  installAgentRegistry({ default: { [agentName]: async () => ({ default: agent }) }, metadata: {} })
   return {
     ...interruptible,
     agent,
     deliver: (attempts = 1) => runQueuedAgentTurn({ attempts, payload: sent[0]!.message }),
     model,
-    record: () => invocations!.getByRunId(sent[0]!.message.id, "queued-turn"),
+    record: () => invocations!.getByRunId(sent[0]!.message.id, agentName),
     start: () => startAgentInvocation(agent, runtime(), { prompt: "hello" }),
   }
 }
@@ -148,7 +149,7 @@ it("sends the turn to the queue and runs it in the delivery", async () => {
   const invocation = await turn.start()
 
   expect(sent).toHaveLength(1)
-  expect(sent[0]).toMatchObject({ message: { agent: "queued-turn", id: invocation.id, name: "queued-turn" }, options: { idempotencyKey: invocation.id } })
+  expect(sent[0]).toMatchObject({ message: { agent: "queued-turn", id: invocation.id, name: "queued-turn" }, options: { idempotencyKey: expect.any(String) } })
   expect(turn.model.prompts).toHaveLength(0)
   await expect(invocation.inspect()).resolves.toMatchObject({ invocation: { id: invocation.id, status: "pending" }, outcome: "available" })
 
@@ -179,6 +180,18 @@ it("returns a queued run from a run that does not wait", async () => {
   expect(run).toMatchObject({ driver: "vercel", id: "nightly-report", metadata: { mode: "queue" }, status: "queued" })
   await turn.deliver()
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
+it("deduplicates the same run ID separately for each Agent on the shared queue", async () => {
+  for (const agentName of ["reports", "alerts", "reports"]) {
+    const turn = queuedTurn({ agentName, steps: ["Done."] })
+    await runAgentWithContext(turn.agent, { ...runtime(), run: { runId: "nightly" } }, { prompt: "hello" })
+  }
+
+  expect(sent).toHaveLength(3)
+  const keys = sent.map(job => job.options.idempotencyKey)
+  expect(keys[0]).not.toBe(keys[1])
+  expect(keys[0]).toBe(keys[2])
 })
 
 it("continues from the step log when a new delivery follows a dead function", async () => {
@@ -273,6 +286,31 @@ it("asks for a new delivery when the store cannot say whether the turn ended", a
 
   down = false
   await turn.deliver(2)
+  await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
+it("retries a successful turn until the store confirms completion", async () => {
+  const backing = createMemoryAgentInvocationStore()
+  let stale = true
+  const turn = queuedTurn({
+    content: "content",
+    steps: ["Done."],
+    store: {
+      ...backing,
+      async get(...args) {
+        const record = await backing.get(...args)
+        return stale && record?.status === "completed" ? { ...record, status: "running" as const } : record
+      },
+    },
+  })
+  const invocation = await turn.start()
+
+  await expect(turn.deliver()).rejects.toThrow("record the end of the queued Workflow turn")
+  await expect(invocation.inspect()).resolves.toEqual({ invocation: { id: invocation.id, status: "running" }, outcome: "available" })
+  stale = false
+  await turn.deliver(2)
+
+  expect(turn.model.prompts).toHaveLength(1)
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
 })
 
