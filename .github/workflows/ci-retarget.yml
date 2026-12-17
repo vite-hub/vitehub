@@ -1,0 +1,29 @@
+name: ci retarget
+
+# GitHub starts no pull request run when a pull request changes its base, for example when its parent merges and it
+# moves to main. Its head then has only the "stacked / ..." checks, so main's required checks never report. This
+# starts ci.yml on the branch, which runs the whole suite on the same commit. A title or body edit skips the job.
+on:
+  pull_request:
+    types:
+      - edited
+    branches:
+      - main
+      - "release/**"
+
+permissions: {}
+
+jobs:
+  dispatch:
+    name: run ci after a base change
+    if: ${{ github.event.changes.base != null && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Start ci on the head branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$HEAD_REF"

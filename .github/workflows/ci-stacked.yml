@@ -1,0 +1,23 @@
+name: ci stacked
+
+# A pull request into another pull request's branch lands in its parent, and the parent runs the whole suite before
+# main. So the child runs only the fast checks. GitHub prefixes a called workflow's checks with the calling job's name
+# ("stacked / ci"), so none of them is the "ci" or the "publish preview packages" that main requires: a child that is
+# retargeted to main cannot merge on these results. ci-retarget.yml starts the whole suite for it.
+on:
+  pull_request:
+    branches-ignore:
+      - main
+      - "release/**"
+
+permissions: {}
+
+jobs:
+  stacked:
+    name: stacked
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      stacked: true
