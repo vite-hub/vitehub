@@ -5,6 +5,7 @@
  * `@vite-hub/agent` do not change. Those modules never import this file.
  */
 import "./channel-extensions.ts"
+import { abortable } from "@vite-hub/internal/abort"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
 import { withForgeAccess } from "./internal/forge-access.ts"
 export type { AgentPresetConfig, AgentPresetOptions, ConfiguredAgentDefinition } from "./agent-presets.ts"
@@ -172,7 +173,7 @@ import type {
   ReadonlyWorkspaceFacade,
   WorkspaceName,
 } from "@vite-hub/workspace"
-import type { WorkflowClient, WorkflowDefinition, WorkflowDuration, WorkflowStep, WorkflowStepOptions, WorkflowWaitForEventOptions } from "@vite-hub/workflow"
+import type { WorkflowClient, WorkflowDefinition, WorkflowDuration, WorkflowJson, WorkflowStep, WorkflowStepOptions, WorkflowWaitForEventOptions } from "@vite-hub/workflow"
 import type { TraceActivityContext, TraceEventLogEntry } from "@vite-hub/runtime"
 import {
   agentWorkflowNames,
@@ -4087,12 +4088,12 @@ export async function runAgentStep<
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
   input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
   { delay, waitForEvent, ...options }: AgentStepOptions = {},
-) {
+): Promise<WorkflowJson<{ text: string | undefined, output: TOutput | undefined }> | null> {
   input.abortSignal?.throwIfAborted()
-  if (delay !== undefined) await step.sleep(`${name} delay`, delay)
+  if (delay !== undefined) await abortable(input.abortSignal, "Agent delay cancelled.", () => step.sleep(`${name} delay`, delay))
   if (waitForEvent) {
+    const event = await abortable(input.abortSignal, "Agent event wait cancelled.", () => step.waitForEvent(`${name} event`, waitForEvent))
     input.abortSignal?.throwIfAborted()
-    const event = await step.waitForEvent(`${name} event`, waitForEvent)
     if (!event) return null
     input = { ...input, context: { ...input.context, workflowEvent: event } }
   }

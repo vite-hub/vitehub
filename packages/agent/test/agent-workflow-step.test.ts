@@ -93,3 +93,18 @@ it("returns null without starting the child when the event times out", async () 
   })).resolves.toBeNull()
   expect(run).not.toHaveBeenCalled()
 })
+
+it.each(["sleep", "event"])("stops a pending %s on caller cancellation", async (kind) => {
+  const controller = new AbortController()
+  const pending = () => new Promise<never>(() => {})
+  const step = createWorkflowStep({
+    ...createMemoryWorkflowStep(), sleep: pending, waitForEvent: pending,
+  }, { driver: "openworkflow" })
+  const run = vi.fn(async () => "unexpected")
+  const agent = defineAgent({ driver: { run }, runtime: false })
+  const result = runAgentStep(step, "review", agent, { prompt: "read", abortSignal: controller.signal },
+    kind === "sleep" ? { delay: "1 day" } : { waitForEvent: { type: "ready" } })
+  controller.abort(new Error("cancelled"))
+  await expect(result).rejects.toThrow("cancelled")
+  expect(run).not.toHaveBeenCalled()
+}, 1000)
