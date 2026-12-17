@@ -174,7 +174,8 @@ import type {
   ReadonlyWorkspaceFacade,
   WorkspaceName,
 } from "@vite-hub/workspace"
-import type { WorkflowClient, WorkflowDefinition, WorkflowDuration, WorkflowJson, WorkflowStep, WorkflowStepOptions, WorkflowWaitForEventOptions } from "@vite-hub/workflow"
+import type { WorkflowClient, WorkflowDefinition } from "@vite-hub/workflow"
+import type { WorkflowDuration, WorkflowJson, WorkflowStep, WorkflowStepOptions, WorkflowWaitForEventOptions } from "@vite-hub/runtime/grammar"
 import type { TraceActivityContext, TraceEventLogEntry } from "@vite-hub/runtime"
 import {
   agentWorkflowNames,
@@ -4139,9 +4140,13 @@ export async function runAgentStep<
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity))
   callerSignal?.throwIfAborted()
   const fingerprint = btoa(String.fromCharCode(...new Uint8Array(hash)))
+  const delivery = await step.do(`${name} delivery`, () => ({ fingerprint, key: crypto.randomUUID() }))
+  if (delivery.fingerprint !== fingerprint) throw invocationDiagnostics.AGENT_WORKFLOW_CHILD_CHANGED()
+  callerSignal?.throwIfAborted()
   const checkpoint = await step.do(name, { ...options, retries: options.retries ?? { limit: 0 } }, async ({ signal }) => {
     const abortSignal = callerSignal ? AbortSignal.any([signal, callerSignal]) : signal
-    const [error, result] = await runAgent<TRuntimeConfig, CALL_OPTIONS, TOutput, TData>(agent, { ...snapshot, abortSignal })
+    const context = { ...snapshot.context, workflowIdempotencyKey: delivery.key }
+    const [error, result] = await runAgent<TRuntimeConfig, CALL_OPTIONS, TOutput, TData>(agent, { ...snapshot, context, abortSignal })
     if (error) throw error
     return { fingerprint, result: { text: result.text, output: result.output } }
   })
