@@ -221,6 +221,19 @@ describe("Agent Chat approval custody", () => {
     )
   })
 
+  it("restores a consumed approval only for the same shared submission", async () => {
+    const fixture = approvalState()
+    const owner = custody(fixture.state)
+    await issueApproval(owner)
+    const original = await owner.authorize(approvalResponse(), "first")
+    const retry = custody(fixture.state)
+    await expect(retry.authorize(approvalResponse(), "second")).rejects.toThrow("not issued")
+    await expect(retry.authorize(approvalResponse("approval-1", false), "first")).rejects.toThrow("not issued")
+    const recovered = await retry.authorize(approvalResponse(), "first")
+    expect(recovered.messages).toEqual(original.messages)
+    await expect(retry.authorize(approvalResponse())).rejects.toThrow("not issued")
+  })
+
   it("rehydrates a historical decision from the consumed record and drops expired history", async () => {
     const fixture = approvalState()
     const owner = custody(fixture.state)

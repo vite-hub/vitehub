@@ -14,6 +14,7 @@ interface AgentChatPendingApproval {
 }
 
 interface AgentChatConsumedApproval extends AgentChatPendingApproval {
+  submissionRunId?: string
   approved: boolean
   reason?: string
 }
@@ -155,6 +156,7 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
 
   async function authorize(
     messages: UIMessageLike[],
+    submissionRunId?: string,
   ): Promise<{ grant: AgentChatApprovalGrant | undefined; messages: UIMessageLike[] }> {
     const submitted = messages.flatMap((message, messageIndex) =>
       (message.parts || []).flatMap((part) => {
@@ -189,7 +191,7 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
       const historical = new Map(
         await Promise.all(
           submitted
-            .filter((part) => part.historical)
+            .filter((part) => part.historical || submissionRunId)
             .map((part) => part.approval.id)
             .filter((id, index, ids) => ids.indexOf(id) === index)
             .map(async (id) => {
@@ -218,9 +220,12 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
               if (!submittedPart) return part
               const id = submittedPart.approval.id
               const historicalDecision = historical.get(id)
+              const sameSubmission = submissionRunId && historicalDecision?.submissionRunId === submissionRunId
+                && submittedPart.record.state === "approval-responded"
+                && submittedPart.approval.approved === historicalDecision.approved
               const request =
                 pending.get(id) ??
-                (messageIndex < messages.length - 1 ? historicalDecision : undefined)
+                (messageIndex < messages.length - 1 || sameSubmission ? historicalDecision : undefined)
               if (!request)
                 throw approvalError(
                   400,
@@ -308,6 +313,7 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
               {
                 ...request,
                 approved: decision.approved,
+                ...(submissionRunId ? { submissionRunId } : {}),
                 ...(typeof decision.reason === "string" ? { reason: decision.reason } : {}),
               } satisfies AgentChatConsumedApproval,
               ttlMs,

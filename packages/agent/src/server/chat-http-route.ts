@@ -643,7 +643,7 @@ export function createChannelChatRouteHandler(
           })
         : undefined
       if (approvalCustody) {
-        const authorized = await approvalCustody.authorize(triggerInput.messages)
+        const authorized = await approvalCustody.authorize(triggerInput.messages, resumableClaim?.sharedId ? triggerInput.run?.runId : undefined)
         context = withAgentChatApprovalGrant(context, authorized.grant)
         triggerInput = { ...triggerInput, messages: authorized.messages }
       }
