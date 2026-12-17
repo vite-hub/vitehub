@@ -2,6 +2,7 @@ import { H3, readValidatedBody } from "h3"
 import * as v from "valibot"
 
 import { useWorkflow } from "@vite-hub/workflow"
+import agentRetry from "../server/api/tests/agent-retry.post"
 
 const app = new H3()
 const workflowName = "welcome"
@@ -37,5 +38,7 @@ app.get("/api/workflows/welcome/:id", async (event) => {
   if (error) throw error
   return run
 })
+
+app.post("/api/tests/agent-retry", agentRetry)
 
 export default app
