@@ -1402,10 +1402,10 @@ function createEmulatorToolFilter(context: AgentAdapterRunContext, source: Emula
   }
 }
 
-async function stepLogDefinition(instructions: string | undefined, model: unknown, tools: Record<string, unknown>): Promise<string> {
+async function stepLogDefinition(model: unknown, tools: Record<string, unknown>): Promise<string> {
   const identity = isRuntimeRecord(model) ? [model.provider, model.modelId] : model
-  const visibleTools = inspectAgentTools(tools)?.map(({ description, inputSchema, name }) => [name, description, inputSchema])
-  return await boundedIdentity(JSON.stringify([instructions, identity, visibleTools]))
+  const visibleTools = inspectAgentTools(tools)?.map(({ inputSchema, name }) => [name, inputSchema])
+  return await boundedIdentity(JSON.stringify([identity, visibleTools]))
 }
 
 async function createAgent(
@@ -1471,7 +1471,7 @@ async function createAgent(
     type: "provider",
   }]))
   const modelTools = { ...resolvedTools, ...providerTools }
-  const loggedSteps = stepLog && typeof aiSdk.wrapLanguageModel === "function" && await stepLog.begin(await stepLogDefinition(instructions, model, modelTools)) ? stepLog : undefined
+  const loggedSteps = stepLog && typeof aiSdk.wrapLanguageModel === "function" && await stepLog.begin(await stepLogDefinition(model, modelTools)) ? stepLog : undefined
   const toolSet = withAgentToolReplay(withAgentToolExecutionBudget(emulatorTools ? await emulatorTools.tools(modelTools) : modelTools, context.executionBudgetActive ? context.executionBudget : undefined), loggedSteps)
   const inspectedTools = inspectAgentTools(toolSet)
   const telemetryModel = model && typeof model === "object" ? model as { modelId?: unknown, provider?: unknown } : undefined

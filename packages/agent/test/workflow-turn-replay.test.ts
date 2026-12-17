@@ -278,7 +278,7 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
     expect(await turn.backing.getSteps!(turn.recordId)).toEqual([])
   })
 
-  it("keeps the interrupted failure when the instructions changed after the stopped attempt", async () => {
+  it("continues when only the instructions changed after the stopped attempt", async () => {
     const lookup = hangsOnce({ found: "order-42" })
     const turn = await interruptTurn({
       reached: lookup.reached,
@@ -287,10 +287,11 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
     })
     await leaseExpired()
 
-    await expect(turn.retry({ instructions: "Answer in French." })).rejects.toMatchObject(interrupted)
-    expect(turn.model.prompts).toHaveLength(1)
-    expect(lookup.execute).toHaveBeenCalledOnce()
-    await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
+    await turn.retry({ instructions: "Answer in French." })
+
+    expect(turn.model.prompts).toHaveLength(2)
+    expect(lookup.execute).toHaveBeenCalledTimes(2)
+    await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
   })
 
   it("keeps the interrupted failure when the input schema of a tool changed after the stopped attempt", async () => {
@@ -306,6 +307,7 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
     await expect(turn.retry({ tools: { lookup: { execute: lookup.execute, inputSchema, replay: "safe" } } })).rejects.toMatchObject(interrupted)
     expect(turn.model.prompts).toHaveLength(1)
     expect(lookup.execute).toHaveBeenCalledOnce()
+    await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
   })
 
   it("continues from a log that has no fingerprint of the Agent", async () => {
@@ -318,7 +320,8 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
     })
     await leaseExpired()
 
-    await turn.retry({ instructions: "Answer in French." })
+    const inputSchema = { properties: { order: { type: "string" as const } }, type: "object" as const }
+    await turn.retry({ tools: { lookup: { execute: lookup.execute, inputSchema, replay: "safe" } } })
 
     expect(turn.model.prompts).toHaveLength(2)
     expect(lookup.execute).toHaveBeenCalledTimes(2)

@@ -5,10 +5,11 @@
  * Workflow retry of an interrupted turn gives the loop the recorded results and continues after them.
  * `put` adds a step only while this attempt holds the Invocation and the key is new. When a model step
  * or the start of a tool call is not confirmed, the call fails, so a log never has a gap that a retry
- * could run a second time. The first step holds a fingerprint of what the model gets: the instructions,
- * the model, and the tools. A retry with another fingerprint does not continue. The log does not hold
- * the calls after the loop, such as an output repair call. A retry of an attempt that stopped after the
- * loop replays the loop and makes those calls again.
+ * could run a second time. The first step holds a fingerprint of the model and of the name and input
+ * schema of each tool, because a recorded step is valid only for them. A retry with another fingerprint
+ * does not continue. Instructions are not in the fingerprint: they can be different in each attempt. The
+ * log does not hold the calls after the loop, such as an output repair call. A retry of an attempt that
+ * stopped after the loop replays the loop and makes those calls again.
  */
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { readAgentErrorProperty } from "../agent-error.ts"
