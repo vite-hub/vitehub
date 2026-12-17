@@ -361,13 +361,13 @@ Write normal paragraphs, without headings. The first says what was wrong or miss
 >
 > When pages remain, the answer now has a second text item, such as `Pages 1 to 20 of 120. Pass offset 20 for the next ones.` The first item is the same JSON array as before, and an answer that holds every page is unchanged.
 >
-> Claude Fable 5.2 in Claude Code.
+> Claude Fable 5.2 in Claude Code implemented and wrote the body.
 
 Use short sentences and everyday words. Describe behavior, and name a file or a function only when the reviewer needs it to follow the change. The diff shows the code and CI shows the checks, so the body repeats neither. One sentence on something you could not test is enough.
 
 A breaking change or a large feature can take more room. Say what breaks and what an app must do, in a list when there are several things.
 
-End with one line that names every model that worked on the pull request, each with its harness, such as `Claude Fable 5.2 in Claude Code and Gemini 4 Neon in Antigravity.` A model that wrote code, reviewed it, or wrote the body counts. It is the only attribution.
+End with one line that names every model that worked on the pull request, with its harness and what it did: orchestrated, implemented, reviewed, or wrote the body. For example, `Claude Fable 5.2 in Claude Code orchestrated and implemented. Gemini 4 Neon in Antigravity wrote the body.` It is the only attribution.
 
 A Gemini 4 Neon subagent is the preferred writer of the body when your harness can start one. Give it the request, the diff, and this section. It has not seen your work, so it writes for a reader who has not seen it either. This is optional: without Neon, write the body yourself.
 
