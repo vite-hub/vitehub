@@ -452,6 +452,18 @@ describe("SQLite invocation journal", () => {
     expect(saved?.observations.map(observation => observation.sequence)).toEqual(Array.from({ length: 40 }, (_, index) => index + 1))
   })
 
+  it("isolates cached observations from callers across updates", async () => {
+    const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
+    await store.create(invocation("run"))
+    const first = await store.update("run", { observation: step(1), timestamp: at(1) })
+    Object.assign(first!.observations[0]!, { name: "changed" })
+    const second = await store.update("run", { observation: step(2), timestamp: at(2) })
+    expect(second?.observations).toEqual((await store.get("run"))?.observations)
+    Object.assign(second!.observations[0]!, { name: "changed again" })
+    const third = await store.update("run", { observation: step(3), timestamp: at(3) })
+    expect(third?.observations).toEqual((await store.get("run"))?.observations)
+  })
+
   it("reloads observations when another store or SQL writer modifies a running invocation", async () => {
     const first = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
     const second = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })

@@ -343,8 +343,8 @@ interface CachedActiveInvocation {
   maxPosition: number
   observationBytes: number
   rawRecord: string
-  rows: ObservationRow[]
-  stored: AgentInvocationRecord
+  rows: { observation: string, position: number }[]
+  id: string
 }
 
 const ownedClients = new WeakSet<Client>()
@@ -488,7 +488,7 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   }
   const forgetActiveInvocationById = (id: string) => {
     for (const [sequence, entry] of activeObservations) {
-      if (entry.stored.id === id) forgetActiveInvocation(sequence)
+      if (entry.id === id) forgetActiveInvocation(sequence)
     }
   }
   const pendingUpdates = new Map<string, Map<string | undefined, PendingUpdate[]>>()
@@ -524,13 +524,13 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           && cached.rawRecord === rawRecord
           && cached.rows.length === obsCount
           && cached.maxPosition === obsMaxPosition
-        const stored = cacheHit ? cached.stored : deserialize(row.record, row.sequence)
+        const stored = deserialize(row.record, row.sequence)
         if (!stored) {
           await transaction.commit()
           return inputs.map(() => undefined)
         }
         const rows = cacheHit
-          ? cached.rows
+          ? cached.rows.map(item => ({ observation: parsedObservation(item.observation)!, position: item.position }))
           : obsCount === 0
             ? []
             : observationRows((await transaction.execute({
@@ -605,18 +605,18 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         await transaction.commit()
         if (canCacheAfterCommit && insertedPositions.length === addedObservations.length) {
           const removedSet = changes.removed.length ? new Set(changes.removed) : undefined
-          const nextRows = removedSet
-            ? rows.filter(item => !removedSet.has(item.position))
-            : rows.slice()
+          const previous = cacheHit ? cached.rows : rows.map(item => ({ observation: stringify(item.observation), position: item.position }))
+          const nextRows = removedSet ? previous.filter(item => !removedSet.has(item.position)) : previous.slice()
           for (let index = 0; index < addedObservations.length; index++) {
-            nextRows.push({ observation: addedObservations[index]!, position: insertedPositions[index]! })
+            const added = addedObservations[index]!
+            nextRows.push({ observation: serializedAdded.get(added) ?? stringify(added), position: insertedPositions[index]! })
           }
           rememberActiveInvocation(sequence, {
             maxPosition: nextRows.length ? nextRows.at(-1)!.position : 0,
             observationBytes: budgetState.bytes!,
             rawRecord: serializedRow,
             rows: nextRows,
-            stored: { ...recordRow, cursor: String(sequence) },
+            id,
           })
         }
         else {
