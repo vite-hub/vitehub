@@ -47,6 +47,10 @@ function discoverDefinitionFeatures(options: DefinitionFeatureOptions, project: 
     const file = id === "auth" ? findAuthActivationFile(project) : findDefinitionActivations(featureDiscovery(id), project.projectRoot, serverDirs)[0]
     if (file) found.set(id, relative(project.projectRoot, file))
   }
+  if (options.workspace === undefined && !found.has("workspace") && options.realtime !== false) {
+    const inline = ownerModules.realtimeVite?.findInlineWorkspaceDefinition(project.projectRoot, project.serverDirs?.map(directory => resolve(project.projectRoot, directory)))
+    if (inline) found.set("workspace", relative(project.projectRoot, inline.handler))
+  }
   const channels = found.has("channels") || (options.channels !== undefined && options.channels !== false)
   if (!channels) return found
   const channelRoot = typeof options.channels === "object" ? options.channels.projectRoot : undefined

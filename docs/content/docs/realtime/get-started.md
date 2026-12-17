@@ -38,7 +38,14 @@ import { defineRealtime } from 'vite-hub/realtime'
 
 export default defineRealtime({
   access: 'public',
-  document: { workspace: 'docs' },
+  document: {
+    workspace: {
+      store: { driver: 'memory' },
+      rules: {
+        '/**': { write: true, mediaType: 'text/markdown' },
+      },
+    },
+  },
   history: {
     checkpoint: { message: 'Save collaborative document' },
   },
@@ -46,24 +53,12 @@ export default defineRealtime({
 ```
 
 - `access: 'public'` lets anyone who opens the app read and edit each document. Before deploying, replace it with `authorize: true` or `authorize()`. See [Identity and authorization](/docs/realtime/server-api#identity-and-authorization).
-- `document: { workspace: 'docs' }` saves each document as a Markdown file in the `docs` Workspace.
-- `history.checkpoint` lets the client call `realtime.history.checkpoint()` to save a version in the Workspace history. `message` is the text of that version.
-
-Create `server/workspaces/docs.ts` to define the `docs` Workspace where Realtime saves files:
-
-```ts [server/workspaces/docs.ts]
-import { defineWorkspace } from 'vite-hub/workspace'
-
-export default defineWorkspace({
-  store: { driver: 'memory' },
-  rules: {
-    '/**': { write: true, mediaType: 'text/markdown' },
-  },
-})
-```
-
+- `document.workspace` declares the Workspace where Realtime saves each document as a Markdown file. The Workspace takes the name of the room setup: `docs`.
 - `driver: 'memory'` keeps files in memory, matching the rooms.
 - `write: true` allows Realtime to write any Markdown file in the Workspace.
+- `history.checkpoint` lets the client call `realtime.history.checkpoint()` to save a version in the Workspace history. `message` is the text of that version.
+
+To share one Workspace between room setups, or with an Agent, define it in `server/workspaces/` and use its name. See [Workspace documents and history](/docs/realtime/server-api#workspace-documents-and-history).
 
 With `access: 'public'`, anyone can connect to the room. Replace it with `authorize: true` in `server/realtime/docs.ts` to accept only users who have signed in with ViteHub Auth.
 

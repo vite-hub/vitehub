@@ -10,18 +10,22 @@ import { createNitroServerKit, ownAccessRouteMeta } from "@vite-hub/internal/nit
 import { getHostingProvider, resolveHost } from "@vite-hub/internal/hosting"
 import { isWebContainer } from "@vite-hub/web-container/env"
 import { cloneRecord as record } from "@vite-hub/internal/object"
+import { flattenPluginOptions } from "@vite-hub/internal/contributions"
 
 import { realtimeDeploymentEnv } from "./deployment-env.ts"
 import { realtimeServerEnv } from "./server-env.ts"
 import { discoverRealtimeDefinitions } from "./discovery.ts"
+import { contributeInlineWorkspaces, declaresInlineWorkspace } from "./inline-workspace.ts"
 import { writeRealtimeTypes } from "./registry-types.ts"
 export { discoverRealtimeDefinitions } from "./discovery.ts"
+export { findInlineWorkspaceDefinition } from "./inline-workspace.ts"
 import { realtimeKeepalivePing, realtimeKeepalivePong } from "./protocol.ts"
 import { summarizeRealtimeDefinitions } from "./inspect.ts"
 
 import type { DeploymentEnvContribution } from "@vite-hub/internal/build/deployment-plan-output"
 import type { DurabilityPluginMetadata } from "@vite-hub/internal/durability"
 import type { ViteHubDefinitionSummary, ViteHubInspectionPluginMetadata } from "@vite-hub/internal/inspect"
+import type { WorkspaceContributionFactory } from "@vite-hub/workspace/vite"
 import type { NitroModule } from "nitro/types"
 import type { Plugin } from "vite"
 import type { RealtimeInspectionDriver } from "./inspect.ts"
@@ -69,7 +73,10 @@ export interface RealtimeVitePluginOptions extends RealtimeOptions {
 export type RealtimeVitePlugin = Plugin & {
   /** The variables that Realtime reads on the deployed host. See `realtimeDeploymentEnv()`. */
   api: { deploymentEnv: DeploymentEnvContribution }
-  vitehub: ViteHubInspectionPluginMetadata & DurabilityPluginMetadata
+  vitehub: ViteHubInspectionPluginMetadata & DurabilityPluginMetadata & {
+    /** The Workspaces that Realtime Definitions declare inline with `document: { workspace: { ... } }`. */
+    workspaces: WorkspaceContributionFactory
+  }
 }
 
 export interface RealtimeInspectionOptions {
@@ -236,6 +243,10 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       durability: () => handlerFiles
         ? [{ export: "realtimeDurability", input: { driver: inspectionDriver, postgresDatabase: handlerFiles.postgres }, module: durabilityModuleFile(import.meta.url), primitive: "realtime" }]
         : [],
+      workspaces: context => contributeInlineWorkspaces(
+        context.projectRoot,
+        discoverRealtimeDefinitions(context.projectRoot, context.serverDirs ? [...context.serverDirs] : undefined),
+      ),
       inspect: () => ({
         definitions: [{
           kind: "realtime",
@@ -265,6 +276,10 @@ export function hubRealtime(options: RealtimeVitePluginOptions = {}): RealtimeVi
       inspectionRoot = root
       inspectionServerDirs = serverDirs
       const discovered = discoverRealtimeDefinitions(root, serverDirs)
+      const inline = discovered.find(definition => declaresInlineWorkspace(definition.handler))
+      if (inline && !(await flattenPluginOptions(config.plugins)).some(plugin => Reflect.get(plugin, "name") === "@vite-hub/workspace/vite")) {
+        throw realtimeErrorDiagnostics.REALTIME_WORKSPACE_DISABLED({ name: inline.name })
+      }
       // SAFETY: Vite's config contract exposes Nitro options through this optional property.
       const nitro = { ...(config as { nitro?: NitroConfig }).nitro }
       const host = resolveHost({ nitro })
