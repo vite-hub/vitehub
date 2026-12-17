@@ -22,10 +22,10 @@ watch(() => props.image, () => { failed.value = false; });
       </label>
       <figure v-for="network in ['WhatsApp', 'LinkedIn', 'X']" :key="network" class="grid min-w-0 gap-2">
         <figcaption class="text-sm font-medium text-highlighted">{{ network }}</figcaption>
-        <div class="overflow-hidden rounded-xl border border-default text-sm wrap-anywhere" :class="network === 'WhatsApp' ? 'bg-green-50 p-2 dark:bg-green-950' : 'bg-default'">
+        <div class="overflow-hidden rounded-xl border border-default text-sm wrap-anywhere" :class="network === 'WhatsApp' ? 'bg-success/10 p-2' : 'bg-default'">
           <p v-if="message && network !== 'WhatsApp'" class="p-3 whitespace-pre-wrap">{{ message }}</p>
           <div class="relative overflow-hidden" :class="network === 'WhatsApp' ? 'flex items-center rounded-lg bg-black/5 dark:bg-white/5' : 'grid bg-elevated'">
-            <div class="relative grid shrink-0 place-items-center bg-muted text-dimmed" :class="network === 'WhatsApp' ? 'w-20 self-stretch' : 'aspect-[1.91/1]'">
+            <div class="relative grid shrink-0 place-items-center bg-muted text-dimmed" :class="network === 'WhatsApp' ? 'w-20 self-stretch' : 'aspect-191/100'">
               <img v-if="image && !failed" :src="image" alt="" class="absolute inset-0 size-full object-cover" @error="failed = true">
               <Icon v-else name="i-lucide-image" class="size-5" :aria-label="image ? 'Image unavailable' : 'No image'" />
             </div>
@@ -34,7 +34,7 @@ watch(() => props.image, () => { failed.value = false; });
               <p v-if="network === 'WhatsApp' && description" class="line-clamp-2 text-xs text-muted">{{ description }}</p>
               <p class="truncate text-xs text-muted">{{ url?.host ?? host }}</p>
             </div>
-            <p v-else class="absolute inset-x-3 bottom-3 w-fit max-w-[90%] truncate rounded bg-black/75 px-2 py-1 text-xs text-white">{{ title || "Untitled" }}</p>
+            <p v-else class="absolute inset-x-3 bottom-3 w-fit max-w-9/10 truncate rounded bg-black/75 px-2 py-1 text-xs text-white">{{ title || "Untitled" }}</p>
           </div>
           <div v-if="network === 'WhatsApp'" class="px-1 pt-2">
             <p v-if="message" class="whitespace-pre-wrap">{{ message }}</p>

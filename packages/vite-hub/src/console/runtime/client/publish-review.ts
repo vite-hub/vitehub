@@ -1,4 +1,4 @@
-import { consoleFieldLabel, consoleItemTitle, consoleValueSummary } from "./schema-form"
+import { consoleFieldLabel, consoleItemTitle, consoleOwn, consoleValueSummary } from "./schema-form"
 
 import type { Node } from "comark"
 import type { ConsoleSchemaField } from "./schema-form"
@@ -90,7 +90,7 @@ export function consoleReviewText(before: string, after: string): ConsoleReviewP
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
-  return value instanceof Object && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? Object.fromEntries(Object.entries(value)) : undefined
 }
 
 const same = (before: unknown, after: unknown) => JSON.stringify(before ?? null) === JSON.stringify(after ?? null)
@@ -119,8 +119,8 @@ function itemChanges(label: string, item: ConsoleSchemaField | undefined, before
  */
 export function consoleReviewChanges(fields: readonly ConsoleSchemaField[], before: Record<string, unknown> | undefined, after: Record<string, unknown> | undefined, prefix = "", image?: string): ConsoleReviewChange[] {
   return fields.flatMap((field): ConsoleReviewChange[] => {
-    const old = before?.[field.name]
-    const next = after?.[field.name]
+    const old = before && consoleOwn(before, field.name)
+    const next = after && consoleOwn(after, field.name)
     if (same(old, next)) return []
     const label = `${prefix}${field.label}`
     if (field.kind === "blob") return [{ after: String(record(next)?.pathname ?? ""), before: String(record(old)?.pathname ?? ""), kind: "media", label }]

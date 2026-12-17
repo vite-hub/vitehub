@@ -527,6 +527,7 @@ function notifyChanged(): void {
   emit("changed");
 }
 
+// SAFETY: The value of an SEO field is an object of settings, or absent before the first edit.
 const seoPanel = computed(() => seoField.value && ({
   ...seoField.value,
   modelValue: consoleOwn(draft.value.data, seoField.value.name) as Record<string, unknown> | undefined,
@@ -2097,7 +2098,7 @@ const menuItems = computed(() => [[
                 ref="titleInput"
                 :value="String(consoleOwn(draft.data, titleField.name) ?? '')"
                 rows="1"
-                class="block w-full field-sizing-content resize-none bg-transparent text-[32px]/[38px] font-semibold tracking-[-0.02em] text-highlighted placeholder:text-dimmed disabled:cursor-default"
+                class="block w-full field-sizing-content resize-none bg-transparent text-3xl/9 font-semibold tracking-tight text-highlighted placeholder:text-dimmed disabled:cursor-default"
                 :placeholder="`${noun} title`"
                 :disabled="!editable"
                 :aria-invalid="titleErrors ? 'true' : undefined"
