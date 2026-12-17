@@ -17,6 +17,15 @@ it("marks the words that changed and keeps the rest of the sentence", () => {
   ])
 })
 
+it("shows both versions when a rewrite exceeds the comparison limit", () => {
+  const before = "alpha ".repeat(40_000).trimEnd()
+  const after = "bravo ".repeat(40_000).trimEnd()
+  expect(consoleReviewText(before, after)).toEqual([
+    { kind: "removed", text: before },
+    { kind: "added", text: after },
+  ])
+})
+
 it("shortens the unchanged text around a change", () => {
   const words = Array.from({ length: 60 }, (_, index) => `w${index}`)
   const parts = consoleReviewText(words.join(" "), words.with(30, "changed").join(" "))
