@@ -133,6 +133,8 @@ describe("MCP 2026-07-28 requests", () => {
     ["another Mcp-Method", {}, { "mcp-method": "tools/call" }, -32020, 400],
     ["no MCP-Protocol-Version", {}, { "mcp-protocol-version": undefined }, -32020, 400],
     ["an older MCP-Protocol-Version", {}, { "mcp-protocol-version": "2025-11-25" }, -32020, 400],
+    ["a base64 Mcp-Method", {}, { "mcp-method": `=?base64?${btoa("tools/list")}?=` }, -32020, 400],
+    ["a base64 MCP-Protocol-Version", {}, { "mcp-protocol-version": `=?base64?${btoa(version)}?=` }, -32020, 400],
   ])("refuses a request with %s", async (_case, params, headers, code, status) => {
     const { body, response } = await post(server(), "tools/list", params, headers)
     expect(body.error?.code).toBe(code)
@@ -195,6 +197,12 @@ describe("MCP 2026-07-28 elicitation", () => {
     expect(declined.body.result).toMatchObject({ content: [{ text: "Did not share notes: decline." }], resultType: "complete" })
   })
 
+  it("asks again when the answer has no accept, decline, or cancel action", async () => {
+    const { body } = await post(server(), "tools/call", call)
+    const again = await post(server(), "tools/call", { ...call, inputResponses: { "question-1": { action: "maybe" } }, requestState: body.result?.requestState })
+    expect(again.body.result).toMatchObject({ inputRequests: { "question-1": { method: "elicitation/create" } }, resultType: "input_required" })
+  })
+
   it("refuses a state that was changed, or that belongs to another call or caller", async () => {
     const first = await post(server(), "tools/call", call)
     const requestState = first.body.result!.requestState!
@@ -204,6 +212,7 @@ describe("MCP 2026-07-28 elicitation", () => {
     const attempts = [
       post(server(), "tools/call", { ...call, inputResponses: accept, requestState: forged }),
       post(server(), "tools/call", { ...call, inputResponses: accept, requestState: payload }),
+      post(server(), "tools/call", { ...call, inputResponses: accept, requestState: `${requestState}.more` }),
       post(server(), "tools/call", { ...call, arguments: { drop: "salaries" }, inputResponses: accept, requestState }),
       post(server({ verify: verify as unknown as NonNullable<McpHandlerOptions["verify"]> }), "tools/call", { ...call, inputResponses: accept, requestState }),
     ]

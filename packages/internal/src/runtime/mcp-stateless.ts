@@ -22,6 +22,7 @@ const cacheableMethods = new Set(["server/discover", "tools/list", "prompts/list
 const nameParams = new Map([["prompts/get", "name"], ["resources/read", "uri"], ["tools/call", "name"]])
 const errorStatuses: Readonly<Record<number, number>> = { [-32601]: 404, [-32020]: 400, [-32021]: 400, [-32022]: 400 }
 const answerTimeMs = 10 * 60_000
+const answerActions: ReadonlySet<unknown> = new Set(["accept", "decline", "cancel"])
 
 /** Whether a request uses the stateless protocol. A request without a known revision in `_meta` uses `initialize`. */
 export function isStatelessMcpRequest(request: Request, method: string, params: Record<string, unknown>, initializeVersions: readonly string[]): boolean {
@@ -37,7 +38,8 @@ export interface McpRequestProblem {
   data?: unknown
 }
 
-function headerValue(value: string | null): string | undefined {
+/** The value of `Mcp-Name`, which a client may send as `=?base64?…?=` when the name has characters a header cannot carry. */
+function nameHeaderValue(value: string | null): string | undefined {
   const encoded = value === null ? undefined : /^=\?base64\?(.*)\?=$/.exec(value)?.[1]
   if (encoded === undefined) return value ?? undefined
   try {
@@ -60,7 +62,7 @@ export function statelessRequestProblem(request: Request, method: string, params
   const name = params[nameParams.get(method) ?? ""]
   const expected = { "MCP-Protocol-Version": version, "Mcp-Method": method, ...(typeof name === "string" ? { "Mcp-Name": name } : {}) }
   for (const [header, value] of Object.entries(expected)) {
-    const sent = headerValue(request.headers.get(header))
+    const sent = header === "Mcp-Name" ? nameHeaderValue(request.headers.get(header)) : request.headers.get(header) ?? undefined
     if (sent !== value) return { code: -32020, message: `Header mismatch: ${header} ${sent === undefined ? "is missing or not valid" : `is ${JSON.stringify(sent)}`}, and the body has ${JSON.stringify(value)}.` }
   }
 }
@@ -114,7 +116,8 @@ async function sealQuestions(root: string | undefined, binding: string, question
 
 async function openQuestions(root: string | undefined, binding: string, state: unknown): Promise<McpAskedQuestion[] | undefined> {
   if (typeof state !== "string") return undefined
-  const [payload = "", sealed = ""] = state.split(".")
+  const [payload = "", sealed = "", ...rest] = state.split(".")
+  if (rest.length) return undefined
   const signature = decodeConsoleBase64url(sealed)
   const bytes = decodeConsoleBase64url(payload)
   if (!signature || !bytes || !await crypto.subtle.verify("HMAC", await stateKey(root), signature, new TextEncoder().encode(`${binding}\n${payload}`))) return undefined
@@ -153,7 +156,7 @@ export async function startQuestionRun(request: Request, binding: string, params
     const responses = isRecord(params.inputResponses) ? params.inputResponses : {}
     questions = opened.map((entry, index) => {
       const response = responses[questionKey(index)]
-      return entry.response || !isRecord(response) ? entry : { ...entry, response }
+      return entry.response || !isRecord(response) || !answerActions.has(response.action) ? entry : { ...entry, response }
     })
   }
   const requests: Record<string, object> = {}
