@@ -62,7 +62,7 @@ export function agentTurnQueueSend(): AgentTurnQueueSend | undefined {
   return workflowRuntimeLoaders === false ? undefined : workflowRuntimeLoaders.turnQueue
 }
 
-export function agentTurnQueueHost() {
+export function agentTurnQueueHost(): AgentWorkflowRuntimeLoaders["turnQueueHost"] | false {
   return workflowRuntimeLoaders && workflowRuntimeLoaders.turnQueueHost
 }
 
