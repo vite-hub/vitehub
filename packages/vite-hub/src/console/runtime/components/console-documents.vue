@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { Button } from "@ui-sdk/vue/button";
+import { useDocumentVisibility, useIntervalFn } from "@vueuse/core";
 import { computed, defineAsyncComponent, h, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { consoleDiagnostic } from "../diagnostics";
 import { isConsoleEmbed, tellConsoleEmbedParent } from "../client/embed";
 
 import { consoleErrorMessage, consoleListQueryFor, createConsoleDocumentsClient } from "../client/documents";
+import { consoleInitials } from "../client/format";
 import { provideConsoleMediaPicker } from "../client/media";
 import { provideConsoleReferences } from "../client/references";
 import { consoleMediaBase, consoleMediaFileUrl, consoleMediaTransformable, consoleMediaUrl, consoleMediaVariantUrl, createConsoleMediaClient, isConsoleMediaPathname } from "../client/media-library";
@@ -16,6 +17,7 @@ import { parseConsoleSectionContent } from "../definitions";
 import { consoleSectionPageRouteName, consoleSectionPageSegment, consoleSectionRouteName, rememberConsoleSection } from "../sections";
 import ConsoleDocumentDashboard from "./console-document-dashboard.vue";
 import ConsoleDocumentList from "./console-document-list.vue";
+import ConsoleDocumentPublish from "./console-document-publish.vue";
 import ConsoleDocumentSettings from "./console-document-settings.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleMediaLibrary from "./console-media-library.vue";
@@ -156,7 +158,9 @@ function param(value: unknown): string | undefined {
 
 const listCollections = computed(() => collections.value.filter(entry => entry.kind !== "singleton"));
 const singletons = computed(() => collections.value.filter(entry => entry.kind === "singleton"));
-const pages = computed<readonly ConsoleSectionPage[]>(() => (props.details.pages ?? []).filter(page => page.view.kind !== "document-settings" || singletons.value.length || (loading.value && !collections.value.length)));
+const sitePages = computed(() => singletons.value.filter(entry => entry.url));
+const settings = computed(() => singletons.value.filter(entry => !entry.url));
+const pages = computed<readonly ConsoleSectionPage[]>(() => (props.details.pages ?? []).filter(page => page.view.kind !== "document-settings" || settings.value.length || (loading.value && !collections.value.length)));
 const settingsPage = computed(() => pages.value.find(page => page.view.kind === "document-settings"));
 const showCollections = computed(() => loading.value || Boolean(error.value) || listCollections.value.length > 0 || !singletons.value.length);
 const indexPage = computed(() => pages.value.find(page => page.index));
@@ -170,14 +174,24 @@ const page = computed<ConsoleSectionPage | undefined>(() => {
   if (String(id) === id) return pages.value.find(entry => entry.id === id);
   return collectionName.value ? undefined : indexPage.value;
 });
+const reviewing = computed(() => page.value?.view.kind === "document-dashboard" && route.query.review !== undefined);
 const counts = computed(() => new Map((overview.value?.collections ?? []).map(entry => [entry.name, entry.states])));
-const marks = computed(() => {
-  const initials = listCollections.value.map(entry => entry.label.trim().slice(0, 1).toUpperCase());
-  return new Map(listCollections.value.map((entry, index) => {
-    const shared = initials.filter(initial => initial === initials[index]).length > 1;
-    return [entry.name, shared ? `${initials[index]}${entry.label.trim().slice(1, 2).toLowerCase()}` : initials[index]!];
+const reviewCount = computed(() => (overview.value?.collections ?? []).reduce((total, entry) => total + entry.changes.length, 0));
+
+function collectionMarks(entries: readonly ConsoleDocumentCollection[]) {
+  const initials = entries.map(entry => consoleInitials(entry.label));
+  return new Map(entries.map((entry, index) => {
+    const letters = initials[index]!;
+    const shared = initials.some((other, i) => i !== index && other.startsWith(letters[0]!));
+    const mark = initials.indexOf(letters) !== initials.lastIndexOf(letters)
+      ? entry.label.trim().slice(0, 3)
+      : letters.slice(0, shared ? 2 : 1);
+    return [entry.name, mark.charAt(0).toUpperCase() + mark.slice(1).toLowerCase()];
   }));
-});
+}
+
+const marks = computed(() => collectionMarks(listCollections.value));
+const pageMarks = computed(() => collectionMarks(sitePages.value));
 const leadingPages = computed(() => pages.value.filter(entry => !entry.group));
 const pageGroups = computed(() => {
   const groups = new Map<string, ConsoleSectionPage[]>();
@@ -195,6 +209,10 @@ function pageRoute(entry: ConsoleSectionPage) {
   return entry.index
     ? { name: mainRouteName(), params: { collection: "", document: [] }, query: {} }
     : { name: resolveConsoleRouteName(route.name, consoleSectionPageRouteName(section.value, entry.id)), query: {} };
+}
+
+function reviewRoute() {
+  return { name: mainRouteName(), params: { collection: "", document: [] }, query: { review: "1" } };
 }
 
 function collectionRoute(name: string) {
@@ -288,6 +306,16 @@ watch(section, () => {
   void reload();
 });
 watch(changes, () => void loadOverview());
+
+const visibility = useDocumentVisibility();
+watch(visibility, (state) => {
+  if (state !== "visible") return;
+  void loadCollections();
+  void loadOverview();
+});
+useIntervalFn(() => {
+  if (visibility.value === "visible") void loadOverview();
+}, 30_000);
 onBeforeUnmount(() => {
   ++collectionsRequest;
   ++overviewRequest;
@@ -310,11 +338,8 @@ onBeforeUnmount(() => {
       resizable
     >
       <template #header="{ collapsed }">
-        <div v-if="!collapsed" class="vitehub-console__panel-title">
+        <div v-if="!collapsed" class="vitehub-console__panel-title flex-1">
           <span class="min-w-0 flex-1 truncate">{{ details.label }}</span>
-          <ConsoleTooltip text="Reload">
-            <Button aria-label="Reload collections and counts" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="reload"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
-          </ConsoleTooltip>
           <ConsoleTooltip text="Collapse sidebar">
             <ConsoleDashboardCollapse class="hidden lg:inline-flex" size="xs" aria-label="Collapse sidebar" />
           </ConsoleTooltip>
@@ -330,7 +355,7 @@ onBeforeUnmount(() => {
             <RouterLink
               :to="pageRoute(entry)"
               class="vitehub-console__section-link"
-              :aria-current="page?.id === entry.id ? 'page' : undefined"
+              :aria-current="page?.id === entry.id && !reviewing ? 'page' : undefined"
               :aria-label="collapsed ? entry.label : undefined"
               @click="sidebarOpen = false"
             >
@@ -338,6 +363,34 @@ onBeforeUnmount(() => {
               <span v-if="!collapsed" class="truncate">{{ entry.label }}</span>
             </RouterLink>
           </ConsoleTooltip>
+
+          <template v-if="sitePages.length">
+            <p v-if="!collapsed" class="vitehub-console__section-heading">Pages</p>
+            <div v-else class="vitehub-console__section-rule" aria-hidden="true" />
+            <ConsoleTooltip v-for="entry in sitePages" :key="entry.name" :text="entry.label" side="right" :disabled="!collapsed">
+              <RouterLink
+                :to="collectionRoute(entry.name)"
+                class="vitehub-console__section-link"
+                :aria-current="!page && entry.name === collectionName ? 'page' : undefined"
+                :aria-label="collapsed ? entry.label : undefined"
+                @click="sidebarOpen = false"
+              >
+                <template v-if="!collapsed">
+                  <span class="min-w-0 flex-1 truncate">{{ entry.label }}</span>
+                  <ConsoleTooltip v-if="pendingLabel(counts.get(entry.name))" :text="counts.get(entry.name)!.draft ? 'Draft, not on the site yet' : 'Changed since it was published'">
+                    <span class="vitehub-console__pill">
+                      <span class="vitehub-console__pill-dot" :class="counts.get(entry.name)!.draft ? 'is-draft' : 'is-changed'" aria-hidden="true" />
+                      <span class="sr-only">{{ counts.get(entry.name)!.draft ? "Draft" : "Changed" }}</span>
+                    </span>
+                  </ConsoleTooltip>
+                </template>
+                <template v-else>
+                  <span class="vitehub-console__collection-mark" aria-hidden="true">{{ pageMarks.get(entry.name) }}</span>
+                  <span v-if="pendingLabel(counts.get(entry.name))" class="vitehub-console__collapsed-dot" aria-hidden="true" />
+                </template>
+              </RouterLink>
+            </ConsoleTooltip>
+          </template>
 
           <p v-if="!collapsed && pages.length && showCollections" class="vitehub-console__section-heading">Collections</p>
           <div v-else-if="pages.length && showCollections" class="vitehub-console__section-rule" aria-hidden="true" />
@@ -367,9 +420,9 @@ onBeforeUnmount(() => {
             <ConsoleTooltip
               v-for="entry in listCollections"
               :key="entry.name"
-              :text="collapsed ? [entry.label, pendingLabel(counts.get(entry.name))].filter(Boolean).join(' · ') : pendingLabel(counts.get(entry.name)) ?? ''"
+              :text="[entry.label, pendingLabel(counts.get(entry.name))].filter(Boolean).join(' · ')"
               side="right"
-              :disabled="!collapsed && !pendingLabel(counts.get(entry.name))"
+              :disabled="!collapsed"
             >
               <RouterLink
                 :to="collectionRoute(entry.name)"
@@ -383,16 +436,18 @@ onBeforeUnmount(() => {
                 <template v-if="!collapsed">
                   <span class="min-w-0 flex-1 truncate">{{ entry.label }}</span>
                   <span v-if="!entry.access.write" class="vitehub-console__section-hint">Read-only</span>
-                  <span v-else-if="counts.get(entry.name)" class="vitehub-console__pills">
-                    <span v-if="counts.get(entry.name)!.draft" class="vitehub-console__pill">
-                      <span class="vitehub-console__pill-dot is-draft" aria-hidden="true" />{{ counts.get(entry.name)!.draft }}
-                      <span class="sr-only">{{ counts.get(entry.name)!.draft === 1 ? "draft" : "drafts" }}</span>
+                  <ConsoleTooltip v-else-if="pendingLabel(counts.get(entry.name))" :text="pendingLabel(counts.get(entry.name))">
+                    <span class="vitehub-console__pills">
+                      <span v-if="counts.get(entry.name)!.draft" class="vitehub-console__pill">
+                        <span class="vitehub-console__pill-dot is-draft" aria-hidden="true" />{{ counts.get(entry.name)!.draft }}
+                        <span class="sr-only">{{ counts.get(entry.name)!.draft === 1 ? "draft" : "drafts" }}</span>
+                      </span>
+                      <span v-if="counts.get(entry.name)!.changed + counts.get(entry.name)!.deleted" class="vitehub-console__pill">
+                        <span class="vitehub-console__pill-dot is-changed" aria-hidden="true" />{{ counts.get(entry.name)!.changed + counts.get(entry.name)!.deleted }}
+                        <span class="sr-only">changed</span>
+                      </span>
                     </span>
-                    <span v-if="counts.get(entry.name)!.changed + counts.get(entry.name)!.deleted" class="vitehub-console__pill">
-                      <span class="vitehub-console__pill-dot is-changed" aria-hidden="true" />{{ counts.get(entry.name)!.changed + counts.get(entry.name)!.deleted }}
-                      <span class="sr-only">changed</span>
-                    </span>
-                  </span>
+                  </ConsoleTooltip>
                 </template>
                 <span v-else-if="pendingLabel(counts.get(entry.name))" class="vitehub-console__collapsed-dot" aria-hidden="true" />
               </RouterLink>
@@ -416,7 +471,7 @@ onBeforeUnmount(() => {
               <RouterLink
                 :to="pageRoute(entry)"
                 class="vitehub-console__section-link"
-                :aria-current="page?.id === entry.id || (!page && entry.view.kind === 'document-settings' && collection?.kind === 'singleton') ? 'page' : undefined"
+                :aria-current="page?.id === entry.id || (!page && entry.view.kind === 'document-settings' && collection?.kind === 'singleton' && !collection.url) ? 'page' : undefined"
                 :aria-label="collapsed ? entry.label : undefined"
                 @click="sidebarOpen = false"
               >
@@ -426,6 +481,31 @@ onBeforeUnmount(() => {
             </ConsoleTooltip>
           </template>
         </nav>
+        <div v-if="overview" class="mt-auto shrink-0 p-2">
+          <ConsoleTooltip v-if="reviewCount" :text="`Review ${reviewCount === 1 ? '1 change' : `${reviewCount} changes`}`" side="right" :disabled="!collapsed">
+            <RouterLink
+              data-slot="button"
+              data-variant="outline"
+              data-size="sm"
+              :data-square="collapsed || undefined"
+              class="w-full justify-center"
+              :to="reviewRoute()"
+              :aria-current="reviewing ? 'page' : undefined"
+              :aria-label="`Review ${reviewCount === 1 ? '1 change' : `${reviewCount} changes`}`"
+              @click="sidebarOpen = false"
+            >
+              <Icon v-if="collapsed" name="i-lucide-list-checks" data-slot="leadingIcon" />
+              <template v-else>
+                <span data-slot="label">Review changes</span>
+                <span class="tabular-nums opacity-70">{{ reviewCount }}</span>
+              </template>
+            </RouterLink>
+          </ConsoleTooltip>
+          <p v-else-if="!collapsed" class="flex h-8 items-center gap-1.5 px-2 text-xs text-dimmed">
+            <Icon name="i-lucide-circle-check" class="size-3.5 shrink-0" aria-hidden="true" />
+            <span class="truncate">Everything is published</span>
+          </p>
+        </div>
       </template>
     </ConsoleDashboardSidebar>
 
@@ -448,17 +528,28 @@ onBeforeUnmount(() => {
         title="No document here"
         description="This window shows one document. Open the Console to see the rest."
       />
+      <ConsoleDocumentPublish
+        v-else-if="reviewing"
+        :client="client"
+        :collections="collections"
+        :error="overviewError ?? error"
+        :loading="overviewLoading || loading"
+        :overview="overview"
+        :section="section"
+        @changed="changes++"
+        @reload="reload"
+      />
       <ConsoleDocumentDashboard
         v-else-if="page?.view.kind === 'document-dashboard'"
         :client="client"
         :collections="collections"
         :error="overviewError ?? error"
         :label="page.label"
+        :site-pages="sitePages"
         :loading="overviewLoading || loading"
         :overview="overview"
         :section="section"
         :setup="setup"
-        @changed="changes++"
         @reload="reload"
       />
       <ConsoleDocumentSettings
@@ -468,7 +559,7 @@ onBeforeUnmount(() => {
         :loading="loading"
         :overview="overview"
         :section="section"
-        :singletons="singletons"
+        :singletons="settings"
         @reload="reload"
       />
       <ConsoleMediaLibrary
@@ -500,7 +591,7 @@ onBeforeUnmount(() => {
           :document-id="editorDocumentId"
           :locale="editorLocale"
           :source-client="editorLocale ? client : undefined"
-          :parent="collection.kind === 'singleton' && settingsPage ? { label: settingsPage.label, to: pageRoute(settingsPage) } : undefined"
+          :parent="collection.kind === 'singleton' && !collection.url && settingsPage ? { label: settingsPage.label, to: pageRoute(settingsPage) } : undefined"
           :changes="changes"
           :setup="setup"
           @changed="onEditorChanged"

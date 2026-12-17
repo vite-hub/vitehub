@@ -433,7 +433,7 @@ ViteHub generates these routes from `server/content.ts` like the sitemap, when `
 
 ## Console
 
-When a collection has a `seo()` field, the [Console editor](/docs/content/console) shows an **SEO** group below the document fields. It folds while empty, shows how many values are set, and opens when a value has an issue. It has:
+When a collection has a `seo()` field, the [Console editor](/docs/content/console) shows an **SEO** tab next to **Content** for Markdown, YAML, and JSON. If an SEO value fails validation, the editor opens the tab so you can correct it. The tab includes the following controls and previews.
 
 - Title and description counters that turn amber past the recommended length.
 - Placeholders that show the `contentHead()` fallback, such as the document title, summary, and URL.

@@ -6,9 +6,9 @@ import { Button } from "@ui-sdk/vue/button";
 import { DateInput, DateInputSegment } from "@ui-sdk/vue/date-input";
 import { useShortcut } from "@ui-sdk/vue/shortcuts";
 import { TimeInput, TimeInputSegment } from "@ui-sdk/vue/time-input";
-import { useElementSize, useMediaQuery } from "@vueuse/core";
+import { useMediaQuery } from "@vueuse/core";
 import { computed, defineAsyncComponent, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
-import { AvatarStack, ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel, CopyButton, Status, StatusIndicator, StatusLabel, useCopy } from "@vite-hub/ui";
+import { AvatarStack, ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel, CopyButton, DocumentHeader, DocumentHeaderRow, Status, StatusIndicator, StatusLabel, useCopy, Workbench } from "@vite-hub/ui";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import {
   consoleDocumentSlug,
@@ -42,6 +42,7 @@ import {
 } from "../client/documents"
 import {
   compactConsoleFieldValues,
+  consolePairedFields,
   consoleSchemaDefaults,
   describeConsoleSchemaFields,
   consoleOwn,
@@ -53,10 +54,12 @@ import { consoleMarkdownFieldsKey, splitConsoleFrontmatter, type ConsoleMarkdown
 import { contentDraftShareUrl } from "@vite-hub/content/client";
 import { consoleAppOrigin, isRemoteProject, projectAppUrl, resolveProjectUrl } from "../client/project";
 import { consoleLiveDefinition, consoleLiveLabel, consoleLiveUnavailable, consoleTabSession, useConsoleDocumentPresence } from "../client/presence";
-import { clearConsoleLocalDraft, consoleEditorMinWidth, consolePreviewMinWidth, consolePreviewUrl, consolePreviewWidth, consolePublishPreviewUrl, readConsoleLocalDraft, writeConsoleLocalDraft } from "../client/preview";
+import { clearConsoleLocalDraft, consolePreviewUrl, consolePublishPreviewUrl, readConsoleLocalDraft, writeConsoleLocalDraft } from "../client/preview";
 import { useConsoleToast } from "../client/toast";
 import ConsoleDocumentDiff from "./console-document-diff.vue";
 import ConsoleDocumentHistory from "./console-document-history.vue";
+import ConsoleDocumentOutline from "./console-document-outline.vue";
+import ConsoleDocumentPill from "./console-document-pill.vue";
 import ConsoleDocumentPreview from "./console-document-preview.vue";
 import ConsoleSchemaForm from "./console-schema-form.vue";
 import type ConsoleMarkdownEditorComponent from "./console-markdown-editor.vue";
@@ -67,6 +70,7 @@ import ConsolePageHeader from "./console-page-header.vue";
 import ConsolePresenceAvatars from "./console-presence-avatars.vue";
 import ConsoleRelativeTime from "./console-relative-time.vue";
 import ConsoleSeoPanel from "./console-seo-panel.vue";
+import ConsoleTabs from "./console-tabs.vue";
 
 import type { RouteLocationRaw } from "vue-router";
 
@@ -78,6 +82,7 @@ import ConsoleConfirm from "./console-confirm.vue";
 import ConsoleEmpty from "./console-empty.vue";
 import ConsoleField from "./console-field.vue";
 import Icon from "./console-icon.vue";
+import { useDocumentPanel } from "./console-document-surfaces";
 import ConsoleDialog from "./console-dialog.vue";
 import ConsoleInput from "./console-input.vue";
 import ConsoleMenu from "./console-menu.vue";
@@ -85,7 +90,6 @@ import ConsoleSelect from "./console-select.vue";
 import ConsoleTextarea from "./console-textarea.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleAlert from "./console-alert.vue";
-import ConsoleTabs from "./console-tabs.vue";
 
 const loadMarkdownEditor = () => import("./console-markdown-editor.vue");
 const ConsoleMarkdownEditor = defineAsyncComponent(() => loadMarkdownEditor().then(module => module.default));
@@ -342,7 +346,7 @@ if (live) {
     savedAt.value = at;
     void refreshState();
     notifyChanged();
-    if (revisions.value.length || historyOpen.value || panel.value === "history") void loadRevisions();
+    if (revisions.value.length || historyOpen.value || (panelOpen.value && activeSurface.value === "history")) void loadRevisions();
   });
   watch(() => live.issues.value, (issues) => {
     if (!liveActive.value || !live.saveStatus.value?.savedAt) return;
@@ -466,6 +470,13 @@ const title = computed(() => {
 const fileExtension = computed(() => /\.[\w-]+$/.exec(props.collection.path)?.[0] ?? ".md");
 const fileName = computed(() => base.value?.path.split("/").pop() ?? `${id.value}${fileExtension.value}`);
 const errorCount = computed(() => Object.values(fieldErrors.value).reduce((count, messages) => count + messages.length, 0));
+const publishHint = computed(() => {
+  if (errorCount.value) return consoleFixFieldsLabel(errorCount.value);
+  if (conflict.value) return "Resolve the conflict before publishing.";
+  if (!publishable.value && !joiningLive.value) return "No changes to publish.";
+  return undefined;
+});
+const publishDisabled = computed(() => !publishable.value || Boolean(publishHint.value) || scheduling.value || publishing.value);
 const idError = computed(() => (creating.value && newId.value && !isConsoleDocumentId(newId.value.trim()) ? "Id can use letters, numbers, dashes, and slashes, such as hello-world or 2026/launch." : fieldErrors.value[""]?.join(" ")));
 const autosaves = computed(() => !liveRoom.value && !local.value && canWrite.value && !creating.value && (Boolean(base.value) || Boolean(untranslated.value) || (single.value && state.value !== "deleted")) && !conflict.value && !publishing.value && !restoring.value && session.mayWrite.value);
 const sourceParts = computed(() => (storedFile.value === undefined ? undefined : splitConsoleFrontmatter(storedFile.value.text)));
@@ -515,6 +526,14 @@ function notifyChanged(): void {
   ownChanges++;
   emit("changed");
 }
+
+const seoPanel = computed(() => seoField.value && ({
+  ...seoField.value,
+  modelValue: consoleOwn(draft.value.data, seoField.value.name) as Record<string, unknown> | undefined,
+  fallbacks: consoleSeoFallbacks(draft.value.data, props.collection.titleField, base.value?.url),
+  errors: fieldErrors.value,
+  disabled: !editable.value,
+}));
 
 function updateSeo(value: Record<string, unknown> | undefined): void {
   if (!seoField.value) return;
@@ -756,7 +775,7 @@ async function save(options: { auto?: boolean, ifDigest?: string | null, sourceD
       toast.show({ title: "Draft changed after scheduling. Cancel the schedule and schedule again to publish this version." });
     }
     if (creating.value) await router.replace({ ...documentRoute(saved.id), state: { vitehubDocumentSavedAt: savedAt.value } });
-    if (revisions.value.length || historyOpen.value || panel.value === "history") void loadRevisions();
+    if (revisions.value.length || historyOpen.value || (panelOpen.value && activeSurface.value === "history")) void loadRevisions();
     if (mode.value === "source") void loadStoredFile();
   }
   catch (error) {
@@ -951,7 +970,7 @@ async function reviewForPublish(): Promise<ConsoleDocumentPublishExpectation | u
 }
 
 async function publish(): Promise<void> {
-  if (!canPublish.value || publishing.value || errorCount.value) return;
+  if (publishDisabled.value) return;
   if (local.value) {
     await openSharedPublish();
     return;
@@ -1104,7 +1123,7 @@ async function applyLocal(ifDigest: string | null = localBase.value): Promise<vo
     savedAt.value = new Date().toISOString();
     notifyChanged();
     toast.show({ title: editedDuringApply ? "Local edits saved to the shared draft. Edits made since stay local." : "Local edits saved to the shared draft" });
-    if (revisions.value.length || historyOpen.value || panel.value === "history") void loadRevisions();
+    if (revisions.value.length || historyOpen.value || (panelOpen.value && activeSurface.value === "history")) void loadRevisions();
   }
   catch (error) {
     const issues = consoleFieldIssues(error);
@@ -1495,13 +1514,30 @@ async function saveFromShortcut(): Promise<void> {
 
 async function changeMode(next: "rich" | "source"): Promise<void> {
   if (next === "source") await commitEditors();
+  pageTab.value = "content";
   mode.value = next;
 }
 
-const modeItems = [{ label: "Rich", value: "rich" }, { label: "Source", value: "source" }];
-const modeTab = computed({
-  get: () => mode.value,
-  set: (next: string | number) => void changeMode(next === "source" ? "source" : "rich"),
+const pageTab = ref("content");
+const showBody = computed(() => mode.value === "rich" && pageTab.value === "content");
+const metaExpanded = ref(false);
+const bodySchemaFields = computed(() => fields.value.filter(field => field.name !== titleField.value?.name && field.name !== seoField.value?.name));
+const primaryMetaFields = computed(() => {
+  if (!hasBody.value || (single.value && seoField.value)) return [];
+  const fields = bodySchemaFields.value;
+  const paired = consolePairedFields(fields);
+  const splitPair = fields[1] && paired.has(fields[1].name) && !paired.has(fields[0]!.name);
+  return fields.slice(0, splitPair ? 3 : 2).map(field => field.name);
+});
+const secondaryMetaFields = computed(() => (hasBody.value ? bodySchemaFields.value.filter(field => !primaryMetaFields.value.includes(field.name)).map(field => field.name) : []));
+watch(fieldErrors, (errors) => {
+  const paths = Object.keys(errors);
+  if (seoField.value && paths.length) {
+    mode.value = "rich";
+    pageTab.value = paths.some(key => key.split(".")[0] === seoField.value?.name) ? "seo" : "content";
+  }
+  const hidden = new Set(secondaryMetaFields.value);
+  if (paths.some(key => hidden.has(key.split(".")[0] ?? ""))) metaExpanded.value = true;
 });
 
 function toggleMode(): void {
@@ -1682,28 +1718,52 @@ async function openPreviewTab(): Promise<void> {
     openingPreview.value = false;
   }
 }
-const previewOpen = computed(() => route.query.preview !== undefined && !creating.value && Boolean(previewUrl.value));
-watch(() => route.query.draft, (draft) => {
-  if (draft === undefined || !props.documentId || props.locale) return;
-  const query = { ...route.query };
-  delete query.draft;
-  query.preview = null;
-  void router.replace({ query });
+const desktop = useMediaQuery("(min-width: 1024px)");
+const { workbench, panelOpen, activeSurface, pillSurfaces, workbenchSurfaces, userClosedPanel, onPanelOpenChange, onPillSurface } = useDocumentPanel(() => ({
+  live: Boolean(!creating.value && previewUrl.value && base.value),
+  social: Boolean(seoField.value && !missing.value),
+  outline: hasBody.value && !creating.value && !missing.value,
+  history: !creating.value && !missing.value,
+}));
+
+const canPreview = computed(() => Boolean(previewUrl.value && base.value && !creating.value));
+watch([() => route.query.panel, () => route.query.preview, () => route.query.draft, canPreview, desktop], ([panel, preview, draft, available], [previousPanel, previousPreview]) => {
+  if (draft !== undefined && props.documentId && !props.locale) {
+    const query = { ...route.query };
+    delete query.draft;
+    query.preview = null;
+    void router.replace({ query });
+  }
+  const openPanel = (panel === "history" || panel === "outline") && panel !== previousPanel;
+  const openPreview = preview !== undefined && preview !== previousPreview;
+  if (openPanel || openPreview) userClosedPanel.value = false;
+  if (userClosedPanel.value) return;
+  if (openPanel) {
+    activeSurface.value = panel;
+    panelOpen.value = true;
+  }
+  else if (available && (desktop.value || preview !== undefined)) {
+    if (!panelOpen.value || !activeSurface.value || openPreview) activeSurface.value = "browser";
+    panelOpen.value = true;
+  }
+  else if (!available && activeSurface.value === "browser") {
+    activeSurface.value = workbenchSurfaces.value[0]?.id ?? null;
+    if (!activeSurface.value) panelOpen.value = false;
+  }
 }, { immediate: true });
+
+const previewOpen = computed(() => panelOpen.value && activeSurface.value === "browser" && !creating.value && Boolean(previewUrl.value));
 const previewView = ref<ConsolePreviewView>("draft");
 const previewViewport = ref<ConsolePreviewViewport>("desktop");
 const previewReloads = ref(0);
 const previewHighlight = ref<string>();
-const previewWidthKey = "vitehub:console:preview-width";
-const preferredWidth = ref(Number(window.localStorage.getItem(previewWidthKey)) || 560);
-const splitRoot = ref<HTMLElement>();
-const sidePanel = ref<HTMLElement>();
-const { width: splitWidth } = useElementSize(splitRoot);
-const { width: panelWidth } = useElementSize(sidePanel);
-const desktop = useMediaQuery("(min-width: 1024px)");
-const availableWidth = computed(() => splitWidth.value - panelWidth.value);
-const wide = computed(() => desktop.value && availableWidth.value >= consoleEditorMinWidth + consolePreviewMinWidth);
-const previewWidth = computed(() => consolePreviewWidth(preferredWidth.value, availableWidth.value));
+const previewBlock = shallowRef<string[]>();
+function showInLive(text: string[]): void {
+  userClosedPanel.value = false;
+  previewView.value = "draft";
+  workbench.value?.openSurface("browser");
+  previewBlock.value = text;
+}
 const liveBody = ref<string>();
 let liveBodyTimer: ReturnType<typeof setTimeout> | undefined;
 let liveBodyRead = 0;
@@ -1714,13 +1774,6 @@ watch([liveActive, previewOpen, liveEpoch, () => props.documentId], () => {
   liveBody.value = undefined;
   if (liveActive.value && previewOpen.value) void readLiveBody();
 });
-
-function setPreview(open: boolean): void {
-  const query = { ...route.query };
-  if (open) query.preview = null;
-  else delete query.preview;
-  void router.replace({ query });
-}
 
 const previewDocument = computed(() => ({
   collection: props.collection.name,
@@ -1743,8 +1796,14 @@ async function readLiveBody(): Promise<void> {
   liveBody.value = markdown;
 }
 
+async function showOutlineEntry(pos: number): Promise<void> {
+  await changeMode("rich");
+  bodyEditor.value?.scrollTo(pos);
+}
+
 async function onPreviewSelect(field: string): Promise<void> {
-  if (!wide.value) return;
+  if (!desktop.value) return;
+  pageTab.value = "content";
   const inPlace = previewTextFields.value.includes(field);
   if (field === "body") {
     if (!inPlace) bodyEditor.value?.focus("start");
@@ -1756,6 +1815,7 @@ async function onPreviewSelect(field: string): Promise<void> {
     return;
   }
   if (mode.value !== "rich") await changeMode("rich");
+  if (secondaryMetaFields.value.includes(field)) metaExpanded.value = true;
   await nextTick();
   const row = document.querySelector<HTMLElement>(`.vitehub-document-editor [data-vitehub-field="field-${field.replace(/[^a-zA-Z0-9_-]/g, "-")}"]`);
   if (!row) return;
@@ -1767,39 +1827,6 @@ async function onPreviewSelect(field: string): Promise<void> {
 function onPreviewEdit(field: string, value: string): void {
   if (!editable.value || !previewTextFields.value.includes(field)) return;
   draft.value = { ...draft.value, data: { ...draft.value.data, [field]: value } };
-}
-
-function setPreviewWidth(width: number): void {
-  preferredWidth.value = consolePreviewWidth(width, availableWidth.value);
-  window.localStorage.setItem(previewWidthKey, String(preferredWidth.value));
-}
-
-const resizing = ref(false);
-function onSplitterPointerDown(event: PointerEvent): void {
-  if (event.button !== 0 || !(event.currentTarget instanceof HTMLElement)) return;
-  event.preventDefault();
-  const handle = event.currentTarget;
-  handle.setPointerCapture(event.pointerId);
-  resizing.value = true;
-  const right = splitRoot.value?.getBoundingClientRect().right ?? window.innerWidth;
-  const move = (next: PointerEvent) => setPreviewWidth(right - next.clientX);
-  const stop = () => {
-    resizing.value = false;
-    handle.removeEventListener("pointermove", move);
-    handle.removeEventListener("pointerup", stop);
-    handle.removeEventListener("pointercancel", stop);
-  };
-  handle.addEventListener("pointermove", move);
-  handle.addEventListener("pointerup", stop);
-  handle.addEventListener("pointercancel", stop);
-}
-
-function onSplitterKeydown(event: KeyboardEvent): void {
-  const step = event.shiftKey ? 96 : 32;
-  const next = { ArrowLeft: previewWidth.value + step, ArrowRight: previewWidth.value - step, Home: availableWidth.value, End: 0 }[event.key];
-  if (next === undefined) return;
-  event.preventDefault();
-  setPreviewWidth(next);
 }
 
 const editingItems = computed(() => [[
@@ -1821,20 +1848,11 @@ const editingItems = computed(() => [[
   },
 ]]);
 
-const panel = computed<"history" | "outline" | undefined>(() => (route.query.panel === "history" || route.query.panel === "outline" ? route.query.panel : undefined));
-function setPanel(next: "history" | "outline" | undefined): void {
-  const query = { ...route.query };
-  if (next) query.panel = next;
-  else delete query.panel;
-  void router.replace({ query });
-}
-const panelItems = computed(() => [...(hasBody.value ? [{ label: "Outline", value: "outline" }] : []), { label: "History", value: "history" }]);
-const panelTab = computed({
-  get: () => panel.value,
-  set: (next: string | number | undefined) => setPanel(next === "outline" ? "outline" : "history"),
-});
 function openHistory(): void {
-  if (window.matchMedia("(min-width: 1024px)").matches) setPanel("history");
+  if (desktop.value) {
+    userClosedPanel.value = false;
+    workbench.value?.openSurface("history");
+  }
   else historyOpen.value = true;
 }
 
@@ -1845,8 +1863,8 @@ watch(historyOpen, (open) => {
   if (open && !revisions.value.length) void loadRevisions();
   if (!open) preview.value = undefined;
 });
-watch(panel, (value) => {
-  if (value === "history") void loadRevisions();
+watch([panelOpen, activeSurface], ([open, surface]) => {
+  if (open && surface === "history") void loadRevisions();
 }, { immediate: true });
 watch(mode, (value) => {
   if (value === "source") void loadStoredFile();
@@ -1913,177 +1931,28 @@ const menuItems = computed(() => [[
 </script>
 
 <template>
-  <!-- A singleton named like its page, such as Settings, shows the name once. -->
-  <ConsolePageHeader class="@container" :title="title" :back="back" :trail="back && back.label !== title ? [back] : []">
-    <template v-if="schedule || localeOptions.length" #title-trailing>
-      <nav v-if="localeOptions.length" class="flex shrink-0 items-center rounded-md p-0.5 ring-1 ring-default ring-inset" aria-label="Locales">
-        <ConsoleTooltip v-for="option in localeOptions" :key="option.locale" :text="option.hint">
-          <RouterLink
-            :to="localeRoute(option.locale)"
-            class="flex h-6 items-center gap-1.5 rounded-[4px] px-2 text-xs font-normal uppercase"
-            :class="option.active ? 'bg-elevated text-highlighted' : 'text-muted hover:text-highlighted'"
-            :aria-current="option.active ? 'page' : undefined"
-            :aria-label="option.hint"
-          >
-            {{ option.locale }}
-            <span
-              v-if="option.state"
-              class="size-1.5 shrink-0 rounded-full"
-              :class="option.state === 'current' ? 'bg-success' : option.state === 'stale' ? 'bg-warning' : 'ring-1 ring-(--ui-text-dimmed) ring-inset'"
-              aria-hidden="true"
-            />
-          </RouterLink>
-        </ConsoleTooltip>
-      </nav>
-      <ConsoleTooltip v-if="schedule" :text="scheduleHint">
-        <Status class="shrink-0" :tone="consoleDocumentScheduleTone(schedule)" :label="consoleDocumentScheduleLabel(schedule)" />
-      </ConsoleTooltip>
-    </template>
-    <template #right>
-      <template v-if="liveActive">
-        <AvatarStack v-if="liveOthers.length" class="me-1" :people="liveOthers" :max="4" size="sm" variant="outline" />
-        <ConsoleTooltip text="Everyone here edits together. The draft saves a few seconds after typing stops.">
-          <ConnectionStatus class="me-1 hidden sm:inline-flex" :status="liveStatus">
-            <ConnectionStatusIndicator />
-            <ConnectionStatusLabel v-slot="{ state }">{{ state === "connected" ? "Live" : state === "reconnecting" ? "Reconnecting…" : "Connecting…" }}</ConnectionStatusLabel>
-          </ConnectionStatus>
-        </ConsoleTooltip>
-      </template>
-      <ConsolePresenceAvatars v-else-if="sessionOthers.length" class="me-1" :sessions="sessionOthers" :user="sessionPresence?.user" />
-      <ConsoleTooltip v-if="!liveActive && liveUnavailableReason && sessionOthers.length" :text="liveUnavailableReason">
-        <span class="me-1 hidden @min-[72rem]:inline-flex"><Status :label="consoleLiveUnavailable" /></span>
-      </ConsoleTooltip>
-      <ConsoleTooltip v-if="sessionsUnchecked" :text="sessionPresence?.reason ?? 'The Console could not reach the server. Saves still refuse to overwrite a newer version.'">
-        <span class="me-1 hidden @min-[72rem]:inline-flex"><Status label="Can't check who else is editing" /></span>
-      </ConsoleTooltip>
-      <span class="me-1 inline-flex" role="status" aria-live="polite">
-        <Button
-          v-if="headerStatus?.action && !savingVisible"
-          data-variant="ghost"
-          data-size="xs"
-          @click="onHeaderAction(headerStatus.action)"
-        >
-          <Status :label="headerStatus.label" :tone="headerStatus.tone" class="underline decoration-dotted underline-offset-4" />
-        </Button>
-        <ConsoleTooltip v-else-if="headerStatus" :text="creating ? 'Create saves the first draft' : 'Drafts save as you type. ⌘S saves now.'">
-          <!-- On a phone only the dot shows, so the title keeps its place. Screen readers still hear the label. -->
-          <Status :tone="headerStatus.tone" :pulse="headerStatus.pending">
-            <StatusIndicator />
-            <StatusLabel><span class="@max-[53rem]:sr-only">{{ headerStatus.label }}<template v-if="headerStatus.savedAt">
-              · <ConsoleRelativeTime :value="headerStatus.savedAt" prefix="Saved" seconds />
-            </template></span></StatusLabel>
-          </Status>
-        </ConsoleTooltip>
-      </span>
-      <ConsoleMenu
-        v-if="canWrite && (base || local) && !creating && !missing && !deleted && !loadError && !locale"
-        :items="editingItems"
-        :content="{ align: 'end' }"
-        :ui="{ content: 'w-72', itemDescription: 'whitespace-normal!' }"
-      >
-        <Button
-          :aria-label="`Editing: ${local ? 'Local only' : 'Collaborative'}`"
-          data-variant="ghost"
-          data-size="sm"
-          :disabled="applyingLocal"
-          :aria-busy="applyingLocal || undefined"
-        >
-          <Icon v-if="applyingLocal" name="i-lucide-loader-circle" data-slot="spinner" />
-          <Icon v-else :name="local ? 'i-lucide-laptop' : 'i-lucide-users'" data-slot="leadingIcon" />
-          <span class="hidden @min-[53rem]:inline">{{ local ? "Local only" : "Collaborative" }}</span>
-          <Icon name="i-lucide-chevron-down" data-slot="trailingIcon" />
-        </Button>
-      </ConsoleMenu>
-      <!-- A remote Console also opens the page in a new tab, where the page has its own cookies and full browser. -->
-      <ConsoleTooltip v-if="remote && base && !creating && !missing && !locale" :text="base.url ? 'Open the page with the saved draft in a new tab' : 'Set url on the collection to preview its pages'">
-        <Button
-          aria-label="Open the preview in a new tab"
-          data-variant="ghost"
-          data-size="sm"
-          data-square
-          :disabled="!base.url || openingPreview"
-          :aria-busy="openingPreview || undefined"
-          @click="openPreviewTab()"
-        >
-          <Icon v-if="openingPreview" name="i-lucide-loader-circle" data-slot="spinner" />
-          <Icon v-else name="i-lucide-external-link" data-slot="leadingIcon" />
-        </Button>
-      </ConsoleTooltip>
-      <ConsoleTooltip v-if="base && !creating && !missing && !locale" :text="previewUrl ? 'Preview the page' : 'Set url on the collection to preview its pages'">
-        <Button
-          aria-label="Preview the page"
-          :aria-pressed="previewOpen"
-          data-variant="ghost"
-          data-size="sm"
-          data-square
-          :disabled="!previewUrl"
-          @click="setPreview(!previewOpen)"
-        >
-          <Icon name="i-lucide-app-window" data-slot="leadingIcon" />
-        </Button>
-      </ConsoleTooltip>
-      <ConsoleTooltip
-        v-if="hasBody && !creating && !loading && !missing && !deleted && !loadError"
-        text="Rich edits the page. Source shows the stored Markdown file."
-        :kbds="['meta', '/']"
-      >
-        <ConsoleTabs
-          v-model="modeTab"
-          :items="modeItems"
-          v-show="!previewOpen"
-          class="self-end @max-[48rem]:hidden"
-          aria-label="Editing mode"
-        />
-      </ConsoleTooltip>
-      <Button v-if="creating && canWrite" data-variant="solid" data-size="sm" :disabled="saving" :aria-busy="saving || undefined" @click="save()"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create</span></Button>
-      <Button v-else-if="publishable && base?.pendingRename" data-variant="outline" data-size="sm" aria-description="Publish the new draft and the old id’s deletion together in the collection." @click="router.push(listRoute())"><span data-slot="label">Review rename in collection</span></Button>
-      <!-- A split button: Publish now, or Schedule… from the arrow. A deleted document publishes its deletion now only. -->
-      <div v-else-if="publishable" class="relative inline-flex -space-x-px" data-orientation="horizontal">
-        <ConsoleTooltip :text="errorCount ? consoleFixFieldsLabel(errorCount) : undefined" :disabled="!errorCount">
-          <Button
-            class="not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]"
-            :aria-description="errorCount ? consoleFixFieldsLabel(errorCount) : undefined"
-            data-variant="solid"
-            data-size="sm"
-            :disabled="(Boolean(conflict) || scheduling || Boolean(errorCount)) || publishing"
-            :aria-busy="publishing || undefined"
-            @click="publish"
-          >
-            <Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" />
-            <span data-slot="label">{{ state === 'deleted' ? 'Publish deletion' : local ? 'Publish shared draft' : 'Publish' }}</span>
-          </Button>
-        </ConsoleTooltip>
-        <ConsoleMenu
-          v-if="state !== 'deleted' && !local && !locale"
-          :items="publishMenu"
-          :content="{ align: 'end' }"
-          :ui="{ content: 'max-w-72', itemDescription: 'whitespace-normal!' }"
-        >
-          <Button class="border-s border-(--ui-bg)/25 not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]" aria-label="More publish options" data-variant="solid" data-size="sm" data-square :disabled="(Boolean(conflict) || publishing || Boolean(errorCount)) || scheduling" :aria-busy="scheduling || undefined"><Icon v-if="scheduling" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-chevron-down" data-slot="leadingIcon" /></Button>
-        </ConsoleMenu>
-      </div>
-      <ConsoleTooltip v-if="!creating && !missing" text="Outline and history">
-        <Button
-          class="hidden lg:inline-flex"
-          aria-label="Toggle the side panel"
-          :aria-pressed="Boolean(panel)"
-          data-variant="ghost"
-          data-size="sm"
-          data-square
-          @click="setPanel(panel ? undefined : hasBody ? 'outline' : 'history')"
-        >
-          <Icon name="i-lucide-panel-right" data-slot="leadingIcon" />
-        </Button>
-      </ConsoleTooltip>
-      <ConsoleMenu v-if="!missing" :items="menuItems" :content="{ align: 'end' }">
-        <Button aria-label="More actions" data-variant="ghost" data-size="sm" data-square><Icon name="i-lucide-ellipsis" data-slot="leadingIcon" /></Button>
-      </ConsoleMenu>
-    </template>
-  </ConsolePageHeader>
+  <!-- On phones, keep a compact top bar for section navigation. Desktop opens straight into the document header. -->
+  <ConsolePageHeader class="sm:hidden" :title="title" :back="back" :trail="[]" />
 
   <p class="sr-only" role="status">{{ loading ? 'Loading document…' : '' }}</p>
-  <div ref="splitRoot" class="relative flex min-h-0 flex-1">
-    <div class="vitehub-document-editor flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto" :aria-busy="loading">
+  <ConsoleLoading v-if="loading" label="Loading document…" />
+  <Workbench
+    v-else
+    ref="workbench"
+    :panel-open="panelOpen"
+    :surface="activeSurface"
+    class="min-h-0 flex-1"
+    :surfaces="workbenchSurfaces"
+    :default-width="560"
+    :min-width="320"
+    :main-min-width="360"
+    floating-toggle
+    panel-label="Page panel"
+    storage-key="vitehub-console:content-workbench"
+    @update:panel-open="onPanelOpenChange"
+    @update:surface="activeSurface = $event"
+  >
+    <div class="vitehub-document-editor relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
       <ConsoleState
         v-if="loadError"
         class="m-4"
@@ -2091,7 +1960,6 @@ const menuItems = computed(() => [[
         :error="loadError"
         :retry="load"
       />
-      <ConsoleLoading v-else-if="loading" label="Loading document…" />
       <ConsoleEmpty
         v-else-if="missing"
         class="flex-1 py-16"
@@ -2100,7 +1968,7 @@ const menuItems = computed(() => [[
         :title="`This ${noun.toLowerCase()} does not exist`"
         description="It may have been deleted and published, or the id is wrong."
         :actions="[{ label: `Back to ${collection.label}`, to: listRoute() }]"
-       />
+      />
       <ConsoleEmpty
         v-else-if="deleted"
         class="flex-1 py-16"
@@ -2109,8 +1977,8 @@ const menuItems = computed(() => [[
         title="Deleted from the draft"
         description="It stays on the published site until you publish the deletion. Open History to restore an earlier version."
         :actions="[{ label: 'History', icon: 'i-lucide-history', variant: 'outline', onClick: () => (historyOpen = true) }]"
-       />
-      <article v-else class="mx-auto w-full max-w-[52rem] px-6 pt-10 pb-8 sm:px-16 sm:pt-14">
+      />
+      <article v-else class="mx-auto w-full max-w-[52rem] px-6 pt-8 pb-24 sm:px-12 sm:pt-12">
         <ConsoleAlert
           v-if="liveUnsaved"
           class="mb-6"
@@ -2186,65 +2054,198 @@ const menuItems = computed(() => [[
           Read-only. You can read drafts of this collection but not change them.
         </p>
 
-        <template v-if="mode === 'rich'">
-          <h1 v-if="single" class="mb-4 text-[32px]/[40px] font-semibold tracking-[-0.015em] text-highlighted">{{ collection.label }}</h1>
-          <div v-else-if="titleField" class="mb-4">
-            <label :for="`field-${titleField.name}`" class="sr-only">{{ titleField.label }}</label>
-            <textarea
-              :id="`field-${titleField.name}`"
-              ref="titleInput"
-              :value="String(consoleOwn(draft.data, titleField.name) ?? '')"
-              rows="1"
-              class="block w-full field-sizing-content resize-none bg-transparent text-[32px]/[40px] font-semibold tracking-[-0.015em] text-highlighted placeholder:text-dimmed disabled:cursor-default"
-              :placeholder="`${noun} title`"
-              :disabled="!editable"
-              :aria-invalid="titleErrors ? 'true' : undefined"
-              :aria-describedby="titleErrors ? `field-${titleField.name}-error` : undefined"
-              @input="onTitleInput"
-              @keydown="onTitleKeydown"
-              @focus="onFieldFocus"
-              @blur="onFieldBlur"
-            />
-            <span v-if="fieldPeople[`field-${titleField.name}`]" class="-mt-1" role="img" :aria-label="fieldPeople[`field-${titleField.name}`]!.map(person => `${person.name} is editing this field`).join(', ')">
-              <AvatarStack aria-hidden="true" :style="{ '--vh-avatar-size': '1rem' }" :people="fieldPeople[`field-${titleField.name}`]!" variant="outline" />
+        <DocumentHeader v-model:expanded="metaExpanded" :class="{ 'mb-0 border-b-0 pb-1': mode === 'rich' && seoPanel }">
+          <template v-if="back || localeOptions.length || schedule" #eyebrow>
+            <RouterLink
+              v-if="back"
+              :to="back.to"
+              class="inline-flex items-center gap-1.5 rounded-md text-xs text-muted transition-colors hover:text-highlighted"
+            >
+              <Icon name="i-lucide-arrow-left" class="size-3.5" aria-hidden="true" />
+              <span>{{ back.label }}</span>
+            </RouterLink>
+            <nav v-if="localeOptions.length" class="flex shrink-0 items-center rounded-md p-0.5 ring-1 ring-default ring-inset" aria-label="Locales">
+              <ConsoleTooltip v-for="option in localeOptions" :key="option.locale" :text="option.hint">
+                <RouterLink
+                  :to="localeRoute(option.locale)"
+                  class="flex h-6 items-center gap-1.5 rounded-[4px] px-2 text-xs font-normal uppercase"
+                  :class="option.active ? 'bg-elevated text-highlighted' : 'text-muted hover:text-highlighted'"
+                  :aria-current="option.active ? 'page' : undefined"
+                  :aria-label="option.hint"
+                >
+                  {{ option.locale }}
+                  <span
+                    v-if="option.state"
+                    class="size-1.5 shrink-0 rounded-full"
+                    :class="option.state === 'current' ? 'bg-success' : option.state === 'stale' ? 'bg-warning' : 'ring-1 ring-(--ui-text-dimmed) ring-inset'"
+                    aria-hidden="true"
+                  />
+                </RouterLink>
+              </ConsoleTooltip>
+            </nav>
+            <ConsoleTooltip v-if="schedule" :text="scheduleHint">
+              <Status class="shrink-0" :tone="consoleDocumentScheduleTone(schedule)" :label="consoleDocumentScheduleLabel(schedule)" />
+            </ConsoleTooltip>
+          </template>
+
+          <template #title>
+            <h1 v-if="single || mode === 'source'" data-slot="document-header-title">{{ single ? collection.label : title }}</h1>
+            <div v-else-if="titleField">
+              <label :for="`field-${titleField.name}`" class="sr-only">{{ titleField.label }}</label>
+              <textarea
+                :id="`field-${titleField.name}`"
+                ref="titleInput"
+                :value="String(consoleOwn(draft.data, titleField.name) ?? '')"
+                rows="1"
+                class="block w-full field-sizing-content resize-none bg-transparent text-[32px]/[38px] font-semibold tracking-[-0.02em] text-highlighted placeholder:text-dimmed disabled:cursor-default"
+                :placeholder="`${noun} title`"
+                :disabled="!editable"
+                :aria-invalid="titleErrors ? 'true' : undefined"
+                :aria-describedby="titleErrors ? `field-${titleField.name}-error` : undefined"
+                @input="onTitleInput"
+                @keydown="onTitleKeydown"
+                @focus="onFieldFocus"
+                @blur="onFieldBlur"
+              />
+              <span v-if="fieldPeople[`field-${titleField.name}`]" class="-mt-1" role="img" :aria-label="fieldPeople[`field-${titleField.name}`]!.map(person => `${person.name} is editing this field`).join(', ')">
+                <AvatarStack aria-hidden="true" :style="{ '--vh-avatar-size': '1rem' }" :people="fieldPeople[`field-${titleField.name}`]!" variant="outline" />
+              </span>
+              <p v-if="titleErrors" :id="`field-${titleField.name}-error`" class="mt-1 text-xs text-error">{{ titleErrors.join(" ") }}</p>
+            </div>
+            <h1 v-else data-slot="document-header-title">{{ title }}</h1>
+          </template>
+
+          <template v-if="creating ? canWrite : (canWrite || canPublish) && !sharedGone" #actions>
+            <Button v-if="!creating && editable && !local && state !== 'deleted'" data-variant="outline" data-size="sm" :disabled="saving || publishing || (!dirty && !liveActive)" :aria-busy="saving || undefined" @click="save()">
+              <Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" />
+              <span data-slot="label">Save draft</span>
+            </Button>
+            <Button v-if="creating && canWrite" data-variant="solid" data-size="sm" :disabled="saving" :aria-busy="saving || undefined" @click="save()"><Icon v-if="saving" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Create</span></Button>
+            <Button v-else-if="publishable && base?.pendingRename" data-variant="outline" data-size="sm" aria-description="Publish the new draft and the old id’s deletion together in the collection." @click="router.push(listRoute())"><span data-slot="label">Review rename in collection</span></Button>
+            <ConsoleTooltip v-else-if="canPublish" :text="publishHint" :disabled="!publishHint" :delay="300">
+              <div role="group" aria-label="Publishing" :tabindex="publishHint ? 0 : undefined" class="relative inline-flex -space-x-px rounded-md" :class="{ '[&_button]:pointer-events-none': publishDisabled }" data-orientation="horizontal">
+                <Button
+                  class="not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]"
+                  data-variant="solid"
+                  data-size="sm"
+                  :disabled="publishDisabled"
+                  :aria-busy="publishing || undefined"
+                  @click="publish"
+                >
+                  <Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" />
+                  <span data-slot="label">{{ state === 'deleted' ? 'Publish deletion' : local ? 'Publish shared draft' : 'Publish' }}</span>
+                </Button>
+                <ConsoleMenu
+                  v-if="state !== 'deleted' && !local && !locale"
+                  :items="publishMenu"
+                  :disabled="publishDisabled"
+                  :content="{ align: 'end' }"
+                  :ui="{ content: 'max-w-72', itemDescription: 'whitespace-normal!' }"
+                >
+                  <Button class="border-s border-(--ui-bg)/25 not-only:first:rounded-e-none not-only:last:rounded-s-none not-last:not-first:rounded-none focus-visible:z-[1]" aria-label="More publish options" data-variant="solid" data-size="sm" data-square :disabled="publishDisabled" :aria-busy="scheduling || undefined"><Icon v-if="scheduling" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-chevron-down" data-slot="leadingIcon" /></Button>
+                </ConsoleMenu>
+              </div>
+            </ConsoleTooltip>
+          </template>
+
+          <DocumentHeaderRow v-if="headerStatus || liveActive || sessionOthers.length || sessionsUnchecked" label="Status">
+            <template #icon><Icon name="i-lucide-circle-dot" /></template>
+            <span class="inline-flex flex-wrap items-center gap-2" role="status" aria-live="polite">
+              <Button
+                v-if="headerStatus?.action && !savingVisible"
+                data-variant="ghost"
+                data-size="xs"
+                @click="onHeaderAction(headerStatus.action)"
+              >
+                <Status :label="headerStatus.label" :tone="headerStatus.tone" class="underline decoration-dotted underline-offset-4" />
+              </Button>
+              <ConsoleTooltip v-else-if="headerStatus" :text="creating ? 'Create saves the first draft' : 'Drafts save as you type. ⌘S saves now.'">
+                <Status :tone="headerStatus.tone" :pulse="headerStatus.pending">
+                  <StatusIndicator />
+                  <StatusLabel>{{ headerStatus.label }}</StatusLabel>
+                  <span v-if="headerStatus.savedAt" class="inline-flex items-center gap-2 text-muted">
+                    <span class="ms-0.5 text-dimmed" aria-hidden="true">·</span>
+                    <ConsoleRelativeTime :value="headerStatus.savedAt" prefix="Saved" seconds />
+                  </span>
+                </Status>
+              </ConsoleTooltip>
+              <template v-if="liveActive">
+                <AvatarStack v-if="liveOthers.length" :people="liveOthers" :max="4" size="sm" variant="outline" />
+                <ConsoleTooltip text="Everyone here edits together. The draft saves a few seconds after typing stops.">
+                  <ConnectionStatus :status="liveStatus">
+                    <ConnectionStatusIndicator />
+                    <ConnectionStatusLabel v-slot="{ state: liveState }">{{ liveState === "connected" ? "Live" : liveState === "reconnecting" ? "Reconnecting…" : "Connecting…" }}</ConnectionStatusLabel>
+                  </ConnectionStatus>
+                </ConsoleTooltip>
+              </template>
+              <ConsolePresenceAvatars v-else-if="sessionOthers.length" :sessions="sessionOthers" :user="sessionPresence?.user" />
+              <ConsoleTooltip v-if="!liveActive && liveUnavailableReason && sessionOthers.length" :text="liveUnavailableReason">
+                <Status :label="consoleLiveUnavailable" />
+              </ConsoleTooltip>
+              <ConsoleTooltip v-if="sessionsUnchecked" :text="sessionPresence?.reason ?? 'The Console could not reach the server. Saves still refuse to overwrite a newer version.'">
+                <Status label="Can't check who else is editing" />
+              </ConsoleTooltip>
             </span>
-            <p v-if="titleErrors" :id="`field-${titleField.name}-error`" class="mt-1 text-xs text-error">{{ titleErrors.join(" ") }}</p>
-          </div>
+          </DocumentHeaderRow>
+
+          <ConsolePropertyRow v-if="creating && folders.length > 1" icon="i-lucide-folder" label="Folder" control="field-folder">
+            <ConsoleSelect
+              id="field-folder"
+              v-model="folderIndex"
+              class="w-full font-mono"
+              variant="ghost"
+              :items="folders.map((entry, index) => ({ label: entry.folder || '/', value: index }))"
+            />
+          </ConsolePropertyRow>
+          <ConsolePropertyRow v-if="creating" icon="i-lucide-file" label="Id" control="field-id" :error="idError" :missing="!newId.trim() && !idError">
+            <ConsoleInput
+              id="field-id"
+              v-model="newId"
+              class="w-full font-mono"
+              variant="ghost"
+              placeholder="hello-world"
+              :aria-invalid="idError ? 'true' : undefined"
+              :aria-describedby="idError ? 'field-id-error' : 'field-id-hint'"
+              @update:model-value="idEdited = true"
+            />
+            <p id="field-id-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs wrap-anywhere text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</p>
+          </ConsolePropertyRow>
 
           <ConsoleSchemaForm
+            v-if="mode === 'rich' && hasBody && primaryMetaFields.length"
             v-model="draft.data"
             :schema="collection.schema"
-            :exclude="[titleField?.name, seoField?.name].filter(name => name !== undefined)"
+            :only="primaryMetaFields"
             :errors="fieldErrors"
             :disabled="!editable"
-            :unfolded="!hasBody"
+            unfolded
             @submit="saveFromShortcut"
             @focusin="onFieldFocus"
             @focusout="onFieldBlur"
-          >
-            <ConsolePropertyRow v-if="creating && folders.length > 1" icon="i-lucide-folder" label="Folder" control="field-folder">
-              <ConsoleSelect
-                id="field-folder"
-                v-model="folderIndex"
-                class="w-full font-mono"
-                variant="ghost"
-                :items="folders.map((entry, index) => ({ label: entry.folder || '/', value: index }))"
-              />
-            </ConsolePropertyRow>
-            <ConsolePropertyRow v-if="creating" icon="i-lucide-file" label="Id" control="field-id" :error="idError" :missing="!newId.trim() && !idError">
-              <ConsoleInput
-                id="field-id"
-                v-model="newId"
-                class="w-full font-mono"
-                variant="ghost"
-                placeholder="hello-world"
-                :aria-invalid="idError ? 'true' : undefined"
-                :aria-describedby="idError ? 'field-id-error' : 'field-id-hint'"
-                @update:model-value="idEdited = true"
-              />
-              <p id="field-id-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs wrap-anywhere text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</p>
-            </ConsolePropertyRow>
-            <ConsolePropertyRow v-else-if="base" icon="i-lucide-file" label="File" :control="renaming ? 'field-file' : undefined" :error="renaming ? renameError : undefined">
+          />
+
+          <template v-if="mode === 'rich' && (base || (hasBody && secondaryMetaFields.length) || (canWrite && !creating && !missing && !deleted && !loadError && !locale))" #more>
+            <DocumentHeaderRow v-if="base?.url" label="URL">
+              <template #icon><Icon name="i-lucide-link" /></template>
+              <span class="truncate font-mono text-xs text-muted">{{ base.url }}</span>
+              <ConsoleTooltip v-if="remote && previewUrl" text="Open the page with the saved draft in a new tab">
+                <Button
+                  aria-label="Open the preview in a new tab"
+                  data-variant="ghost"
+                  data-size="xs"
+                  data-square
+                  :disabled="openingPreview"
+                  :aria-busy="openingPreview || undefined"
+                  @click="openPreviewTab()"
+                >
+                  <Icon v-if="openingPreview" name="i-lucide-loader-circle" data-slot="spinner" />
+                  <Icon v-else name="i-lucide-external-link" data-slot="leadingIcon" />
+                </Button>
+              </ConsoleTooltip>
+            </DocumentHeaderRow>
+
+            <DocumentHeaderRow v-if="!creating && base" label="File" :control="renaming ? 'field-file' : undefined" :error="renaming ? renameError : undefined">
+              <template #icon><Icon name="i-lucide-file" /></template>
               <template v-if="renaming">
                 <ConsoleInput
                   id="field-file"
@@ -2264,35 +2265,80 @@ const menuItems = computed(() => [[
               <button
                 v-else-if="canRename"
                 type="button"
-                class="flex h-8 w-full min-w-0 items-center rounded-md px-2.5 text-start font-mono text-xs text-muted hover:bg-elevated"
+                class="flex h-7 min-w-0 items-center rounded-md px-1.5 -ms-1.5 text-start font-mono text-xs text-muted hover:bg-elevated"
                 :title="`${base.path}. Click to rename.`"
                 @click="startRename"
               >
                 <span class="truncate">{{ base.path }}</span>
               </button>
-              <span v-else class="flex h-8 min-w-0 items-center px-2.5 font-mono text-xs text-muted" :title="base.path">
-                <span class="truncate">{{ base.path }}</span>
+              <span v-else class="truncate font-mono text-xs text-muted" :title="base.path">
+                {{ base.path }}
               </span>
-            </ConsolePropertyRow>
-          </ConsoleSchemaForm>
+            </DocumentHeaderRow>
 
-          <ConsoleSeoPanel
-            v-if="seoField"
-            :model-value="consoleOwn(draft.data, seoField.name) as Record<string, unknown> | undefined"
-            :name="seoField.name"
-            :schema="seoField.schema"
-            :hint="seoField.hint"
-            :fallbacks="consoleSeoFallbacks(draft.data, collection.titleField, base?.url)"
+            <DocumentHeaderRow v-if="canWrite && (base || local) && !creating && !missing && !deleted && !loadError && !locale" label="Editing">
+              <template #icon><Icon :name="local ? 'i-lucide-laptop' : 'i-lucide-users'" /></template>
+              <ConsoleMenu
+                :items="editingItems"
+                :content="{ align: 'start' }"
+                :ui="{ content: 'w-72', itemDescription: 'whitespace-normal!' }"
+              >
+                <Button
+                  class="-ms-2"
+                  :aria-label="`Editing: ${local ? 'Local only' : 'Collaborative'}`"
+                  data-variant="ghost"
+                  data-size="xs"
+                  :disabled="applyingLocal"
+                  :aria-busy="applyingLocal || undefined"
+                >
+                  <Icon v-if="applyingLocal" name="i-lucide-loader-circle" data-slot="spinner" />
+                  <span data-slot="label">{{ local ? "Local only" : "Collaborative" }}</span>
+                  <Icon name="i-lucide-chevron-down" data-slot="trailingIcon" />
+                </Button>
+              </ConsoleMenu>
+            </DocumentHeaderRow>
+
+            <ConsoleSchemaForm
+              v-if="hasBody && secondaryMetaFields.length"
+              v-model="draft.data"
+              class="mt-1"
+              :schema="collection.schema"
+              :only="secondaryMetaFields"
+              :errors="fieldErrors"
+              :disabled="!editable"
+              unfolded
+              @submit="saveFromShortcut"
+              @focusin="onFieldFocus"
+              @focusout="onFieldBlur"
+            />
+          </template>
+        </DocumentHeader>
+
+        <template v-if="mode === 'rich'">
+          <template v-if="seoPanel">
+            <ConsoleTabs v-model="pageTab" segmented :items="[{ value: 'content', label: 'Content' }, { value: 'seo', label: 'SEO' }]" aria-label="Page editor" class="mb-5 w-fit" />
+            <section v-if="pageTab === 'seo'" class="vitehub-document-seo" aria-label="Page SEO">
+              <p class="mb-4 text-sm text-muted">Leave a field empty to use the page default.</p>
+              <ConsoleSeoPanel v-bind="seoPanel" embedded @update:model-value="updateSeo" />
+            </section>
+          </template>
+          <ConsoleSchemaForm
+            v-if="!hasBody"
+            v-show="showBody"
+            v-model="draft.data"
+            :schema="collection.schema"
+            :exclude="[titleField?.name, seoField?.name].filter(name => name !== undefined)"
             :errors="fieldErrors"
             :disabled="!editable"
-            @update:model-value="updateSeo"
+            unfolded
+            @submit="saveFromShortcut"
+            @focusin="onFieldFocus"
+            @focusout="onFieldBlur"
           />
-
-          <div v-if="hasBody" class="h-10" aria-hidden="true" />
         </template>
 
         <section v-else class="mb-4 grid gap-3" aria-label="Stored file">
-          <div class="flex items-center gap-2 text-xs text-muted">
+          <div class="flex flex-wrap items-center gap-2 text-xs text-muted">
             <Icon name="i-lucide-file-code" class="size-4 shrink-0" aria-hidden="true" />
             <span class="font-mono text-highlighted">{{ base?.path }}</span>
             <span class="ms-auto">{{ liveActive ? "Read-only during a live session. Edit in Rich." : dataDirty ? "Fields are saving…" : "Fields are read-only here. Edit them in Rich." }}</span>
@@ -2307,7 +2353,7 @@ const menuItems = computed(() => [[
         <!-- Live: the body is the room. Each new room seed mounts a new editor. -->
         <ConsoleMarkdownEditor
           v-if="hasBody && liveBinding"
-          v-show="mode === 'rich'"
+          v-show="showBody"
           :key="`live-${liveEpoch}`"
           ref="bodyEditor"
           :model-value="draft.body"
@@ -2315,6 +2361,7 @@ const menuItems = computed(() => [[
           :active="mode === 'rich'"
           :collection="collection.name"
           :components="collection.components"
+          :reveal="previewUrl && base ? showInLive : undefined"
           :document-id="id"
           :page="base?.url ?? undefined"
           :disabled="!editable"
@@ -2322,18 +2369,19 @@ const menuItems = computed(() => [[
           @change="onBodyChange"
           @outline="outline = $event"
         />
-        <div v-else-if="hasBody && liveRoom" v-show="mode === 'rich'" class="flex min-h-[40vh] items-start gap-2 text-[13px] text-muted" role="status">
+        <div v-else-if="hasBody && liveRoom" v-show="showBody" class="flex min-h-[40vh] items-start gap-2 text-[13px] text-muted" role="status">
           <Icon name="i-lucide-loader-circle" class="mt-0.5 size-4 animate-spin" aria-hidden="true" />
           Joining the live session…
         </div>
         <ConsoleMarkdownEditor
           v-else-if="hasBody"
-          v-show="mode === 'rich'"
+          v-show="showBody"
           ref="bodyEditor"
           v-model="draft.body"
           :active="mode === 'rich'"
           :collection="collection.name"
           :components="collection.components"
+          :reveal="previewUrl && base ? showInLive : undefined"
           :document-id="creating ? undefined : id"
           :page="base?.url ?? undefined"
           :disabled="!editable"
@@ -2356,32 +2404,61 @@ const menuItems = computed(() => [[
           aria-label="Markdown body"
         />
       </article>
+
+      <ConsoleDocumentPill
+        v-if="!loading && !loadError && !missing && !deleted"
+        :active-surface="activeSurface"
+        :can-edit-mode="canWrite && Boolean(base || local) && !creating && !locale"
+        :can-source="hasBody && !creating"
+        :editing-items="editingItems"
+        :surfaces="pillSurfaces"
+        :local="local"
+        :menu-items="menuItems"
+        :mode="mode"
+        :panel-open="panelOpen"
+        :pending="Boolean(publishable)"
+        :show-more="!missing"
+        @open-surface="onPillSurface"
+        @toggle-mode="toggleMode"
+      />
     </div>
 
-    <aside v-if="panel && !creating && !missing" ref="sidePanel" class="hidden w-72 shrink-0 flex-col border-s border-default lg:flex" aria-label="Side panel">
-      <div class="flex h-11 shrink-0 items-end gap-1 border-b border-default px-2">
-        <ConsoleTabs v-model="panelTab" :items="panelItems" class="min-w-0" aria-label="Side panel" />
-        <Button class="ms-auto self-center" aria-label="Close the side panel" data-variant="ghost" data-size="xs" data-square @click="setPanel(undefined)"><Icon name="i-lucide-x" data-slot="leadingIcon" /></Button>
-      </div>
-      <div class="min-h-0 flex-1 overflow-y-auto p-2">
-        <nav v-if="panel === 'outline'" aria-label="Outline">
-          <ConsoleEmpty v-if="!outline.length" variant="naked" size="sm" icon="i-lucide-list-tree" title="No headings yet" description="Headings in the body show here." />
-          <ol v-else class="grid">
-            <li v-for="heading in outline" :key="`${heading.pos}`">
-              <Button
-                class="w-full"
-                :style="{ paddingInlineStart: `${0.5 + (heading.level - 1) * 0.75}rem` }"
-                data-variant="ghost"
-                data-size="xs"
-                @click="bodyEditor?.scrollTo(heading.pos)"
-              >
-                <span data-slot="label">{{ heading.text }}</span>
-              </Button>
-            </li>
-          </ol>
-        </nav>
+    <template #surface-browser>
+      <ConsoleDocumentPreview
+        v-if="previewUrl && base"
+        id="vitehub-document-preview"
+        v-model:view="previewView"
+        v-model:viewport="previewViewport"
+        class="min-h-0 flex-1"
+        :client="client"
+        :collection="collection"
+        :document-id="id"
+        :url="previewUrl"
+        :document="previewDocument"
+        :text-fields="previewTextFields"
+        :local="local"
+        :highlight="previewHighlight"
+        :block="previewBlock"
+        :reloads="previewReloads"
+        :overlay="false"
+        embedded
+        @close="onPanelOpenChange(false)"
+        @select="onPreviewSelect"
+        @edit="onPreviewEdit"
+      />
+    </template>
+
+    <template #surface-social>
+      <ConsoleSeoPanel v-if="seoPanel" v-bind="seoPanel" social />
+    </template>
+
+    <template #surface-outline>
+      <ConsoleDocumentOutline :outline="outline" @select="showOutlineEntry" />
+    </template>
+
+    <template #surface-history>
+      <div class="min-h-0 flex-1 overflow-y-auto p-3">
         <ConsoleDocumentHistory
-          v-else
           :revisions="revisions"
           :cursor="revisionsCursor"
           :loading="revisionsLoading"
@@ -2392,49 +2469,8 @@ const menuItems = computed(() => [[
           @more="loadRevisions(true)"
         />
       </div>
-    </aside>
-
-  <template v-if="previewOpen && previewUrl && base">
-    <div
-      v-if="wide"
-      class="relative z-10 -mx-1 w-2 shrink-0 cursor-col-resize touch-none"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Resize the preview"
-      aria-controls="vitehub-document-preview"
-      :aria-valuenow="previewWidth"
-      :aria-valuemin="consolePreviewMinWidth"
-      :aria-valuetext="`Preview ${previewWidth} pixels wide`"
-      tabindex="0"
-      @pointerdown="onSplitterPointerDown"
-      @keydown="onSplitterKeydown"
-    >
-      <div class="mx-auto h-full w-px bg-(--border) transition-colors hover:bg-(--ui-border-accented)" :class="resizing ? 'w-0.5 bg-primary' : ''" />
-    </div>
-    <ConsoleDocumentPreview
-      id="vitehub-document-preview"
-      v-model:view="previewView"
-      v-model:viewport="previewViewport"
-      :class="wide ? 'shrink-0' : 'absolute inset-0 z-20'"
-      :style="wide ? { width: `${previewWidth}px` } : undefined"
-      :client="client"
-      :collection="collection"
-      :document-id="id"
-      :url="previewUrl"
-      :document="previewDocument"
-      :text-fields="previewTextFields"
-      :local="local"
-      :highlight="previewHighlight"
-      :reloads="previewReloads"
-      :overlay="!wide"
-      @close="setPreview(false)"
-      @select="onPreviewSelect"
-      @edit="onPreviewEdit"
-    />
-    <!-- While the divider moves, the page must not take the pointer. -->
-    <div v-if="resizing" class="absolute inset-0 z-30 cursor-col-resize" />
-  </template>
-  </div>
+    </template>
+  </Workbench>
 
   <ConsoleDialog
     :open="conflictOpen && Boolean(conflict)"
