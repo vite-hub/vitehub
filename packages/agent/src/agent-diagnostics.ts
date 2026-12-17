@@ -1297,7 +1297,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0979: withFix("Remove the variables that the message names from driver.env, because driver.gateway sets them."),
     AGENT_R0981: withFix("Name only MCP servers that mcp({ servers }) defines in mcp({ toolOverrides })."),
     AGENT_R0982: withFix("Name only tools that the MCP server lists in mcp({ toolOverrides }), or remove the override."),
-    AGENT_R0983: withFix("Give each mcp({ toolOverrides }) input schema a plain JSON Schema object with type: \"object\", without transforms."),
+    AGENT_R0983: withFix("Give each mcp({ toolOverrides }) input schema a plain JSON Schema object with type: \"object\", without transforms. Set replay to \"safe\" or \"never\", or remove it."),
     AGENT_R0924: withFix("Remove --append-system-prompt-file from the Claude launchArgs and put its content in driver.instructions, or remove title({ reasoningEffort }) when the Driver is not Codex."),
     AGENT_R0925: withFix("Set title({ model }) to a non-empty model id, or remove it."),
     AGENT_R0950: withFix("Remove the file that the message names from sandbox.home.files. The provider Driver writes it."),

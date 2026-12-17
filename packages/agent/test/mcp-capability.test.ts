@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import type { Mock } from "vitest"
 import type { JSONRPCMessage, MCPClient, MCPTransport } from "@ai-sdk/mcp"
-import type { McpToolInputSchema } from "../src/mcp/types.ts"
+import type { McpToolInputSchema, McpToolOverride } from "../src/mcp/types.ts"
 
 const runtime = () => ({
   agentIdentity: createAgentEnvIdentity({ name: "agent" }),
@@ -591,6 +591,21 @@ describe("mcp capability", () => {
       mcp_test_send: undefined,
     })
     await resolved.close()
+  })
+
+  it.each(["Safe", "always", true])("refuses the toolOverrides replay value %j", async (replay) => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { mcp } = await import("../src/capabilities.ts")
+    const { isAgentTypeDiagnostic } = await import("../src/agent-diagnostics.ts")
+    const resolved = resolveAgentCapabilities({ capabilities: [mcp({
+      servers: { docs: createClient({ read: { execute: vi.fn() } }) },
+      toolOverrides: { docs: { read: { replay: replay as McpToolOverride["replay"] } } },
+    })] }, runtime(), {})
+    await expect(resolved.catch(isAgentTypeDiagnostic)).resolves.toBe(true)
+    await expect(resolved).rejects.toMatchObject({
+      code: "AGENT_R0983",
+      message: "mcp({ toolOverrides }) replay of tool \"read\" on MCP server \"docs\" must be \"safe\" or \"never\".",
+    })
   })
 
   it("resolves server factories that return clients or config objects", async () => {
