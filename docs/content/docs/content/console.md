@@ -25,7 +25,7 @@ The sidebar lists **Overview**, then three groups:
 - **Collections** has each collection with its draft and changed counts.
 - **Manage** has **Media** and **Settings**. **Settings** appears when you define a singleton without a `url`, and lists each one with its state. **Media** appears when Blob is on and opens the [media library](#media-library).
 
-**Publish** at the foot of the sidebar counts the unpublished changes and opens **Review changes**. Each change shows what it adds and removes. Untick a document to leave it for later, then publish the rest. Writers see the changes without the button.
+**Review changes** at the foot of the sidebar counts and opens the unpublished changes you can read. Each change shows what it adds and removes. Untick a document to leave it for later, then publish the rest. If a draft changes or appears while you review it, select it before publishing. Writers can review changes without a **Publish** button.
 
 When the app lacks something a feature needs, the Console shows the fix in its place:
 
@@ -46,7 +46,7 @@ When the app lacks something a feature needs, the Console shows the fix in its p
 | Edit settings | Open **Settings**, or find the singleton with <kbd>⌘</kbd> <kbd>K</kbd>. It opens straight into its editor with field defaults until the first edit saves it. The Console cannot delete it. |
 | See the file | **Source** (<kbd>⌘</kbd> <kbd>/</kbd>) shows the stored file, with read-only frontmatter and an editable body. |
 | Save | Drafts save one second after typing stops. <kbd>⌘</kbd> <kbd>S</kbd> saves at once. A new document saves on **Create**, because its id names the file. |
-| Publish | **Publish** on a document, **Publish N changes** on a collection, **Publish** in the sidebar for all collections, or select documents and publish those. |
+| Publish | **Publish** on a document, **Publish N changes** on a collection, **Review changes** in the sidebar for all collections, or select documents and publish those. |
 | Schedule | The arrow next to **Publish** opens **Schedule…**. The on-screen draft publishes at the date and time you pick. If you save again before then, the schedule fails, so unreviewed changes never publish. See [Scheduling](/docs/content/scheduling#console). |
 | Undo a change | **History** lists a document's saves and publishes. One person's saves in a row show as one entry, such as **Saved · 12 edits**, that expands. Open one to compare it with the saved draft, then restore it as a new draft. Invalid versions still open. On wide screens, the side panel shows History or the body's outline. |
 | Create and delete | **New** starts at the title. The id follows the title until you edit it. **Delete** removes the document from the draft. It stays published until you publish the deletion. When [`reference()` fields](/docs/content/configure#references) of other documents name it, the dialog counts those documents and links to each version that refers to it. Deleting one language version can leave the other versions available. |

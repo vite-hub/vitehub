@@ -48,15 +48,21 @@ const router = useRouter();
 const toast = useConsoleToast();
 const picker = useConsoleMediaPicker();
 const publishing = ref(false);
-const excluded = ref(new Set<string>());
+const selectedVersions = shallowRef<Set<string>>();
 const versions = shallowRef(new Map<string, { after: ConsoleDocument | null, before: ConsoleDocument | null } | "failed">());
 
 const entries = computed(() => (props.overview?.collections ?? [])
   .flatMap(entry => entry.changes.map(change => ({ change, collection: props.collections.find(collection => collection.name === entry.name) })))
   .filter((entry): entry is Entry => Boolean(entry.collection))
   .sort((left, right) => (right.change.updatedAt ?? "").localeCompare(left.change.updatedAt ?? "")));
-const publishable = computed(() => entries.value.filter(entry => entry.collection.access.publish && !entry.change.issues));
-const selected = computed(() => publishable.value.filter(entry => !excluded.value.has(key(entry))));
+const canPublish = (entry: Entry) => entry.collection.access.publish && !entry.change.issues;
+const publishable = computed(() => entries.value.filter(canPublish));
+watch(publishable, (list) => {
+  if (!props.overview || !props.collections.length) return;
+  const previous = selectedVersions.value;
+  selectedVersions.value = new Set(list.map(version).filter(id => !previous || previous.has(id)));
+}, { immediate: true });
+const selected = computed(() => publishable.value.filter(entry => selectedVersions.value?.has(version(entry))));
 const firstLoad = computed(() => props.loading && !props.overview);
 const failed = computed(() => Boolean(props.error) && !props.loading && !props.overview);
 
@@ -91,7 +97,8 @@ async function load(entry: Entry): Promise<void> {
     const components = entry.collection.components;
     if (!components?.length || before?.body === after?.body) return { before, after };
     const readable = async (doc: ConsoleDocument | null) => doc && { ...doc, body: await consoleReviewBody(doc.body, components) };
-    return { before: await readable(before), after: await readable(after) };
+    const [left, right] = await Promise.all([readable(before), readable(after)]);
+    return (left?.body ?? "") === (right?.body ?? "") ? { before, after } : { before: left, after: right };
   }).catch(() => "failed" as const);
   versions.value = new Map(versions.value).set(id, loaded);
 }
@@ -118,10 +125,11 @@ const reviews = computed(() => new Map(entries.value.map((entry): [string, Conso
   return [key(entry), changes];
 })));
 
-function toggle(entry: Entry): void {
-  const next = new Set(excluded.value);
-  if (!next.delete(key(entry))) next.add(key(entry));
-  excluded.value = next;
+function select(entry: Entry, checked: boolean): void {
+  const next = new Set(selectedVersions.value);
+  if (checked) next.add(version(entry));
+  else next.delete(version(entry));
+  selectedVersions.value = next;
 }
 
 const image = (src: string) => (/\.(?:avif|gif|jpe?g|png|svg|webp)$/i.test(src) ? picker?.resolveSrc?.(src) ?? src : undefined);
@@ -156,7 +164,7 @@ async function publish(): Promise<void> {
   <ConsolePageHeader title="Review changes" :back="{ label: 'Overview', to: dashboard }">
     <template #right>
       <span v-if="selected.length < publishable.length" class="hidden text-xs text-muted tabular-nums sm:inline">{{ selected.length }} of {{ publishable.length }} selected</span>
-      <Button data-variant="solid" data-size="sm" :disabled="publishing || !selected.length" :aria-busy="publishing || undefined" @click="publish">
+      <Button v-if="publishable.length" data-variant="solid" data-size="sm" :disabled="publishing || !selected.length" :aria-busy="publishing || undefined" @click="publish">
         <Icon v-if="publishing" name="i-lucide-loader-circle" data-slot="spinner" />
         <span data-slot="label">{{ selected.length ? `Publish ${count(selected.length)}` : "Publish" }}</span>
       </Button>
@@ -177,22 +185,22 @@ async function publish(): Promise<void> {
         :actions="[{ label: 'Open Overview', color: 'neutral', variant: 'outline', to: dashboard }]"
       />
       <template v-else>
-        <p class="text-[13px] text-pretty text-muted">
+        <p v-if="publishable.length" class="text-[13px] text-pretty text-muted">
           Publishing makes these changes on the site. Untick a document to leave it for later.
         </p>
         <article
           v-for="entry in entries"
           :key="key(entry)"
           class="vitehub-review rounded-lg border border-default"
-          :class="{ 'is-new': entry.change.state === 'draft', 'is-excluded': excluded.has(key(entry)) }"
+          :class="{ 'is-new': entry.change.state === 'draft', 'is-excluded': canPublish(entry) && !selectedVersions?.has(version(entry)) }"
           :aria-label="entry.change.title"
         >
           <header class="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
             <ConsoleCheckbox
-              v-if="entry.collection.access.publish && !entry.change.issues"
-              :model-value="!excluded.has(key(entry))"
+              v-if="canPublish(entry)"
+              :model-value="selectedVersions?.has(version(entry))"
               :aria-label="`Publish ${entry.change.title}`"
-              @update:model-value="toggle(entry)"
+              @update:model-value="select(entry, $event)"
             />
             <Status :tone="consoleDocumentStateColor(entry.change.state)" :label="consoleDocumentStateLabel(entry.change.state)" />
             <RouterLink

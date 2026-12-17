@@ -176,8 +176,7 @@ const page = computed<ConsoleSectionPage | undefined>(() => {
 });
 const reviewing = computed(() => page.value?.view.kind === "document-dashboard" && route.query.review !== undefined);
 const counts = computed(() => new Map((overview.value?.collections ?? []).map(entry => [entry.name, entry.states])));
-const canPublish = computed(() => collections.value.some(entry => entry.access.publish));
-const publishCount = computed(() => (overview.value?.collections ?? []).reduce((total, entry) => total + (collections.value.find(item => item.name === entry.name)?.access.publish ? entry.changes.length : 0), 0));
+const reviewCount = computed(() => (overview.value?.collections ?? []).reduce((total, entry) => total + entry.changes.length, 0));
 
 function collectionMarks(entries: readonly ConsoleDocumentCollection[]) {
   const initials = entries.map(entry => consoleInitials(entry.label));
@@ -482,8 +481,8 @@ onBeforeUnmount(() => {
             </ConsoleTooltip>
           </template>
         </nav>
-        <div v-if="canPublish && overview" class="mt-auto shrink-0 p-2">
-          <ConsoleTooltip v-if="publishCount" :text="`Review ${publishCount === 1 ? '1 change' : `${publishCount} changes`}`" side="right" :disabled="!collapsed">
+        <div v-if="overview" class="mt-auto shrink-0 p-2">
+          <ConsoleTooltip v-if="reviewCount" :text="`Review ${reviewCount === 1 ? '1 change' : `${reviewCount} changes`}`" side="right" :disabled="!collapsed">
             <RouterLink
               data-slot="button"
               data-variant="outline"
@@ -492,13 +491,13 @@ onBeforeUnmount(() => {
               class="w-full justify-center"
               :to="reviewRoute()"
               :aria-current="reviewing ? 'page' : undefined"
-              :aria-label="`Review ${publishCount === 1 ? '1 change' : `${publishCount} changes`}`"
+              :aria-label="`Review ${reviewCount === 1 ? '1 change' : `${reviewCount} changes`}`"
               @click="sidebarOpen = false"
             >
               <Icon v-if="collapsed" name="i-lucide-list-checks" data-slot="leadingIcon" />
               <template v-else>
                 <span data-slot="label">Review changes</span>
-                <span class="tabular-nums opacity-70">{{ publishCount }}</span>
+                <span class="tabular-nums opacity-70">{{ reviewCount }}</span>
               </template>
             </RouterLink>
           </ConsoleTooltip>
