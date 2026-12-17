@@ -1867,7 +1867,13 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         ...runtimeCapabilityImports,
         auth: "vite-hub/auth/agent",
       },
-      workflowModules: workflowEnabled ? { index: "vite-hub/workflow", state: requireOptionalOwner(workflowVite, "workflow").workflowRuntimeModule("state") } : false,
+      workflowModules: workflowEnabled
+        ? {
+            index: "vite-hub/workflow",
+            ...(plan.host === "vercel" && queueEnabled && plan.services.queue.supported ? { queue: "vite-hub/queue" } : {}),
+            state: requireOptionalOwner(workflowVite, "workflow").workflowRuntimeModule("state"),
+          }
+        : false,
       workspaceDependencyRuntimeImports,
     } as AgentPluginOptions))
   }
