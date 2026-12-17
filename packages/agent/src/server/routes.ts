@@ -28,7 +28,7 @@ import { createAgentInvocationContextStore } from "../invocation-context.ts"
 import { withAgentInvocationResponseOwner } from "../internal/agent-invocation-response-owner.ts"
 import { sameInlineInvoker } from "../internal/inline-invoker.ts"
 import { isResponse } from "../internal/response.ts"
-import { agentInvocationId, queuedAgentInvocation, recoverInterruptedAgentInvocations, runInvocationReference } from "../invocations.ts"
+import { agentInvocationId, isAgentInvocations, queuedAgentInvocation, recoverInterruptedAgentInvocations, runInvocationReference } from "../invocations.ts"
 import { resolveFallbackAgentInvocations } from "../invocations/app.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
 import { finalChannelOutputContextKey, requireAgentWorkflowContextKey } from "../internal/final-channel-output.ts"
@@ -3200,6 +3200,7 @@ async function recoverInterruptedWebhookAgentInvocations(
   }
   await recoverInterruptedAgentInvocations(journal, {
     ...recoveryOptions,
+    failureCode: "AGENT_HOST_INTERRUPTED",
     before,
     recover: invocation => {
       if (invocation.executionMode === "workflow" || invocation.workflow || resumed.has(invocation.id)) return false
@@ -4312,8 +4313,20 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       }
       finally {
         if (resumesChat && canRecover()) {
-          const retry = resumeInterruptedChatInvocations(agent, context, handlerOptions, async (invocations, name, record) =>
-            failed.has(await agentInvocationId(record.runId, name)) || Boolean(record.recoveryToken && await isInterruptedChatRecord(invocations, name, record, Date.now() - agentRecoverySweepGraceMs)))
+          const retry = resumeInterruptedChatInvocations(agent, context, handlerOptions, async (invocations, name, record) => {
+            const id = await agentInvocationId(record.runId, name)
+            if (failed.has(id)) return true
+            if (record.recoveryToken) return await isInterruptedChatRecord(invocations, name, record, Date.now() - agentRecoverySweepGraceMs)
+            if (!isAgentInvocations(invocations)) return false
+            try {
+              const prior = await invocations.getSummary(id)
+              return prior?.status === "failed" && prior.error?.code === "AGENT_HOST_INTERRUPTED"
+            }
+            catch (error) {
+              reportAgentRecoveryFailure("[vitehub] Interrupted chat invocation summary lookup failed.", error)
+              return false
+            }
+          })
             .catch(error => reportAgentRecoveryFailure("[vitehub] Interrupted chat invocation resume failed.", error))
           context.waitUntil?.(retry)
         }
