@@ -944,6 +944,42 @@ describe("ViteHub Nuxt integration", () => {
     expect(viteHubUIIcons).toEqual(expect.arrayContaining(["lucide:arrow-left", "lucide:check", "lucide:pencil", "lucide:trash-2", "lucide:x"]))
   })
 
+  it.each([
+    ["without Nuxt UI", [], "default.css"],
+    ["next to Nuxt UI", [{ meta: { name: "@nuxt/ui" } }], "default.scoped.css"],
+  ])("loads the kit styles and the ViteHub UI core styles of an app with @vite-hub/kit %s", async (_, installedModules, family) => {
+    const rootDir = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-ui-styles-"))
+    onTestFinished(() => rm(rootDir, { force: true, recursive: true }))
+    const kit = resolve(rootDir, "node_modules/@vite-hub/kit")
+    await mkdir(resolve(kit, "dist/styles"), { recursive: true })
+    const files = ["tokens.css", "default.css", "default.scoped.css"]
+    await writeFile(resolve(kit, "package.json"), JSON.stringify({ name: "@vite-hub/kit", exports: Object.fromEntries(files.map(name => [`./styles/${name}`, `./dist/styles/${name}`])) }))
+    for (const name of files) await writeFile(resolve(kit, "dist/styles", name), "")
+    const { nuxt, runModulesDoneHook } = createNuxt()
+    Object.assign(nuxt.options, { rootDir, buildDir: resolve(rootDir, ".nuxt"), css: ["~/assets/main.css"], _installedModules: installedModules })
+    await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
+    runModulesDoneHook()
+    const styles = resolve(rootDir, ".nuxt/vitehub/ui.css")
+    expect(Reflect.get(nuxt.options, "css")).toEqual([styles, "~/assets/main.css"])
+    expect((await readFile(styles, "utf8")).split("\n")).toEqual([
+      "@layer theme, base, kit, comark, components, utilities;",
+      `@import ${JSON.stringify(resolve(kit, "dist/styles/tokens.css"))} layer(theme);`,
+      `@import ${JSON.stringify(resolve(kit, "dist/styles", family))} layer(kit);`,
+      expect.stringMatching(/^@import ".+\/ui\/dist\/styles\/core\.css";$/),
+      "",
+    ])
+  })
+
+  it("adds no styles when the app did not install @vite-hub/kit", async () => {
+    const rootDir = await mkdtemp(resolve(tmpdir(), "vitehub-nuxt-ui-styles-"))
+    onTestFinished(() => rm(rootDir, { force: true, recursive: true }))
+    const { nuxt, runModulesDoneHook } = createNuxt()
+    Object.assign(nuxt.options, { rootDir, buildDir: resolve(rootDir, ".nuxt") })
+    await viteHubNuxtModule({ console: false, env: false, host: "node" }, nuxt)
+    runModulesDoneHook()
+    expect(Reflect.get(nuxt.options, "css")).toBeUndefined()
+  })
+
   it("installs the Email resolver for Nitro Console output", async () => {
     const defaultPlugins = mocks.vitehub()
     const resolveId = vi.fn(function(this: unknown, id: string) {
@@ -1923,7 +1959,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
     expect(nitroOptions(development.nuxt).handlers).toContainEqual(expect.objectContaining({ route: "/_vitehub/**", handler: expect.stringMatching(/server\/entry\.js$/) }))
     expect(nitroOptions(development.nuxt).publicAssets ?? []).toEqual([])
     expect(development.nuxt.options.nitro).toMatchObject({
-      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc" }, { route: "/_vitehub/site" }],
+      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc/**" }, { route: "/_vitehub/site" }],
       alias: { "#vitehub/console/app": `${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs` },
     })
     expect(nitroOptions(development.nuxt).plugins ?? []).not.toContainEqual(expect.stringContaining("/nitro/console/"))
@@ -1954,7 +1990,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       production.nuxt,
     )
     expect(production.nuxt.options.nitro).toMatchObject({
-      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc" }, { route: "/_vitehub/site" }],
+      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc/**" }, { route: "/_vitehub/site" }],
       alias: { "#vitehub/console/app": `${tmp}/vitehub-nuxt/.vitehub/nitro/console/app.mjs` },
     })
     expect(Object.keys(production.nuxt.options.routeRules ?? {})).not.toContain("/_vitehub/**")
@@ -1980,7 +2016,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       vitehub: {
         operations: [{
           module: "fixture-reports/operations",
-          load: async () => [defineOperation({ description: "List reports.", input: strictObject({}), kind: "read", name: "reports.list", run: () => [] })],
+          load: async () => [defineOperation({ description: "List reports.", input: strictObject({}), kind: "read", mcp: { catalog: true }, name: "reports.list", run: () => [] })],
         }],
         consoleSections: [{
           description: "Review reports.",
@@ -2661,7 +2697,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
       host: "node",
     }, development.nuxt)
     expect(development.nuxt.options.nitro).toMatchObject({
-      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc" }, { route: "/_vitehub/site" }],
+      handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc/**" }, { route: "/_vitehub/site" }],
     })
     expect(development.nuxt.options.vite.plugins).not.toContainEqual(expect.objectContaining({ name: "vite-hub/console-invocation-root" }))
     const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
@@ -3180,7 +3216,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
 
       await viteHubNuxtModule({ comments: false, console: productionConsole, database: true, host: "node" }, development.nuxt)
       expect(development.nuxt.options.nitro).toMatchObject({
-        handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc" }, { route: "/_vitehub/site" }],
+        handlers: [{ route: "/_vitehub/**" }, { route: "/_vitehub" }, { route: "/_vitehub/rpc/**" }, { route: "/_vitehub/site" }],
       })
       await development.runNitroConfigHook(nitroOptions(development.nuxt))
       const generated = await readFile(`${tmp}/vitehub-nuxt/.vitehub/nitro/console/app-dev.mjs`, "utf8")
@@ -3262,7 +3298,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
           { handler: "server/handler.ts", route: "/api/example" },
           { route: "/_vitehub/**" },
           { route: "/_vitehub" },
-          { route: "/_vitehub/rpc" },
+          { route: "/_vitehub/rpc/**" },
           { route: "/_vitehub/site" },
         ],
       })
@@ -3449,7 +3485,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
           { handler: "server/handler.ts", route: "/api/example" },
           { route: "/_vitehub/**" },
           { route: "/_vitehub" },
-          { route: "/_vitehub/rpc" },
+          { route: "/_vitehub/rpc/**" },
           { route: "/_vitehub/site" },
         ],
       })
@@ -3485,7 +3521,7 @@ export default defineChannel({ adapter: webhook({ secret: false }), on: { webhoo
           { handler: "server/handler.ts", route: "/api/example" },
           { route: "/_vitehub/**" },
           { route: "/_vitehub" },
-          { route: "/_vitehub/rpc" },
+          { route: "/_vitehub/rpc/**" },
           { route: "/_vitehub/site" },
         ],
       })

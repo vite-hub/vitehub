@@ -656,10 +656,11 @@ export interface QueueSendBatchItem<TPayload = unknown> extends Omit<QueueSendBa
 
 /**
  * The result of `sendBatch()`. A job that fails is in `errors` with its `index`, and the other jobs are sent. `sent`
- * holds the `index` of each job that the driver accepted.
+ * holds the `index` of each job that the driver accepted. `retryable` of a failed job is `true` when a second send of
+ * that job can work, as on a send error.
  */
 export interface QueueSendBatchResult {
-  errors: Array<{ code: QueueErrorCode, index: number, message: string }>
+  errors: Array<{ code: QueueErrorCode, index: number, message: string, retryable: boolean }>
   sent: Array<QueueSendResult & { index: number }>
 }
 

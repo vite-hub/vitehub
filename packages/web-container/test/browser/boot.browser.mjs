@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { fileURLToPath } from "node:url"
 import { test } from "node:test"
+import { packTar } from "modern-tar"
 import { chromium } from "playwright-core"
 import { createServer } from "vite"
 
@@ -171,5 +172,33 @@ test("previews the vite dev server of a ViteHub app, not the Nitro workers", { t
   const frame = await waitForFrame(page, result.preview.url)
   await frame.waitForFunction(() => document.body?.textContent?.includes("hello"), undefined, { timeout: 120_000 })
   assert.deepEqual(JSON.parse(await frame.evaluate(() => document.body.textContent)), { hello: "from vite dev" })
+  await page.evaluate(() => window.dev.kill())
+})
+
+test("previews a plain Node server from an archive, with a symlinked entry", { timeout: 5 * 60_000 }, async (t) => {
+  const page = await startPage(t)
+  const archive = await packTar([
+    { header: { name: "server/index.mjs", size: files["server.js"].length, type: "file" }, body: files["server.js"] },
+    { header: { name: "main.mjs", type: "symlink", size: 0, linkname: "server/index.mjs" } },
+  ])
+  const result = await page.evaluate(async (bytes) => {
+    const { bootWebContainer, unpackArchive } = window.webContainer
+    const container = await bootWebContainer({ files: await unpackArchive(new Uint8Array(bytes)), workdirName: "archive" })
+    const run = await container.run(["node", "main.mjs"], { env: { GREETING: "from an archive" }, preview: true })
+    const server = await run.previewReady
+    window.container = container
+    window.dev = run
+    return { stage: container.status.stage, url: server.url }
+  }, Array.from(archive))
+  assert.equal(result.stage, "ready")
+
+  await page.evaluate((url) => {
+    const frame = document.createElement("iframe")
+    frame.src = new URL("/check", url).href
+    document.body.append(frame)
+  }, result.url)
+  const frame = await waitForFrame(page, result.url)
+  await frame.waitForFunction(() => document.body?.textContent?.includes("greeting"), undefined, { timeout: 60_000 })
+  assert.equal(JSON.parse(await frame.evaluate(() => document.body.textContent)).greeting, "from an archive")
   await page.evaluate(() => window.dev.kill())
 })

@@ -8,7 +8,7 @@ import { consoleRpcHeader } from "../src/console/runtime/rpc.ts"
 import { createProject } from "./support/content-cms.ts"
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts"
 
-import { operationRpcBody } from "../../internal/test-utils/operation-rpc.ts"
+
 
 import type { ConsoleOptions } from "../src/index.ts"
 
@@ -94,7 +94,7 @@ async function nitroInventory(consoleOptions: true | ConsoleOptions): Promise<{ 
 const consoleRoutes = [
   "route ALL /_vitehub console/server/entry-site-access.js",
   "route ALL /_vitehub/** console/server/entry-site-access.js",
-  "route ALL /_vitehub/rpc console/server/entry-site-access.js",
+  "route ALL /_vitehub/rpc/** console/server/entry-site-access.js",
   "route ALL /_vitehub/site console/server/entry-site-access.js",
 ]
 
@@ -148,16 +148,16 @@ describe("Nitro routes of a production build with every Console section on", () 
 })
 
 describe("paths that the Console RPC route serves", () => {
-  it("answers only POST /_vitehub/rpc, every other path is 404", async () => {
+  it("answers only POST /_vitehub/rpc/<operation>, every other path is 404", async () => {
     const served: string[] = []
-    for (const path of ["/_vitehub/rpc", "/_vitehub/rpc/", "/_vitehub/rpc/__call", "/_vitehub/rpc/__upload", "/_vitehub/rpc/__other"]) {
+    for (const path of ["/_vitehub/rpc", "/_vitehub/rpc/", "/_vitehub/rpc/sections.list", "/_vitehub/rpc//sections.list", "/_vitehub/rpc/__call/sections.list", "/_vitehub/rpcx/sections.list"]) {
       const response = await handleConsoleRpcRequest(new Request(`http://app.test${path}`, {
-        body: operationRpcBody("sections.list"),
+        body: "{}",
         headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
         method: "POST",
       }))
       if (response.status !== 404) served.push(path)
     }
-    expect(served).toEqual(["/_vitehub/rpc"])
+    expect(served).toEqual(["/_vitehub/rpc/sections.list"])
   })
 })

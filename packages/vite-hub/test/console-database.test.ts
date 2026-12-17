@@ -20,7 +20,7 @@ import { installConsoleSections } from "../src/console/runtime/server/sections.t
 import { installViteHubConsoleOperations } from "./support/console-operations.ts";
 import { handleConsoleRpcRequest } from "./support/console-rpc.ts";
 import { installConsoleDatabase } from "../src/console/runtime/server/database.ts";
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts";
+import { operationRpcResponseResult } from "./support/operation-rpc.ts";
 
 const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -109,8 +109,8 @@ describe("Console database inspection", () => {
       ["databases.tables", {}, { tables: [expect.objectContaining({ name: "posts" }), expect.objectContaining({ name: "users" })] }],
       ["databases.browse", { table: "users" }, { table: "users", total: 3 }],
     ] as const) {
-      const response = await handleConsoleRpcRequest(new Request("http://localhost/_vitehub/rpc", {
-        body: operationRpcBody(operation, input),
+      const response = await handleConsoleRpcRequest(new Request(`http://localhost/_vitehub/rpc/${operation}`, {
+        body: JSON.stringify(input),
         headers: { "content-type": "application/json", [consoleRpcHeader]: "1" },
         method: "POST",
       }), { remoteAddress: "127.0.0.1" });

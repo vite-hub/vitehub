@@ -142,6 +142,8 @@ const lowLevelOwnerExports = new Set([
   "@vite-hub/ui/editor",
   "@vite-hub/ui/markdown",
   "@vite-hub/ui/message-parts",
+  "@vite-hub/web-container/vivari",
+  "@vite-hub/web-container/vivari-assets",
   "@vite-hub/web-container/vue",
   "@vite-hub/workspace/source-metadata",
 ]);
@@ -778,7 +780,7 @@ describe("framework package contract", () => {
     expect(consoleRail).toContain("open('vitehub-console')");
     expect(consoleRail).toContain("subscribeConsoleNavigation(props.sectionsBase");
     expect(consoleRail).not.toContain("@nuxt/ui");
-    expect(consoleRail).toContain('window.addEventListener("keydown", onGoToKeydown)');
+    expect(consoleRail).toContain("useShortcut(consoleGoToKey");
     expect(existsSync(`${packageRoot}/dist/console/runtime/components/console-usage.vue`)).toBe(
       true,
     );
@@ -827,7 +829,7 @@ describe("framework package contract", () => {
       if (!Array.isArray(handlers)) {
         throw new TypeError("Expected the distributed Console Nitro configuration.");
       }
-      expect(handlers.map((registration) => Reflect.get(Object(registration), "route"))).toEqual(["/_vitehub/**", "/_vitehub", "/_vitehub/rpc", "/_vitehub/site"]);
+      expect(handlers.map((registration) => Reflect.get(Object(registration), "route"))).toEqual(["/_vitehub/**", "/_vitehub", "/_vitehub/rpc/**", "/_vitehub/site"]);
       for (const registration of handlers) {
         const handler = Reflect.get(Object(registration), "handler");
         if (String(handler) !== handler) throw new TypeError("Expected a Console handler path.");

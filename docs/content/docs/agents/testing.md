@@ -268,8 +268,8 @@ operation of the Console endpoint for the Agent:
 ```bash
 curl -X POST \
   -H 'Content-Type: application/json' -H 'x-vitehub-console: 1' \
-  --data '{"m":"status.get","a":[{"agent":"support"}],"t":"q","i":"1"}' \
-  'http://localhost:5173/_vitehub/rpc'
+  --data '{"agent":"support"}' \
+  'http://localhost:5173/_vitehub/rpc/status.get'
 ```
 
 The dev server takes this call without a signature when the app has no

@@ -2949,7 +2949,7 @@ async function startProviderDriver<
     : undefined
   const durableResumeState = state.sessionStore
     ? await waitForProviderOperation(
-        state.sessionStore.consume(),
+        state.sessionStore.consume(context.runtime.run?.messageId),
         effectiveSignal,
         () => undefined,
         cleanup => deferSessionConsume(state, cleanup),
@@ -3100,7 +3100,6 @@ async function startProviderDriver<
     .some(args => typeof args === "string" && args.includes("developer_instructions")
       && !(auxiliary && args.includes(generatedCodexInstructionsArg ?? "\u0000")))
   const codexDeveloperInstructions = options.provider === "codex"
-    && !options.sandbox
     && instructions
     && materializeInstructions
     && !preserveNativeInstructions
@@ -3150,7 +3149,7 @@ async function startProviderDriver<
       claudeSandboxPromptFile = ".claude/vitehub-system-prompt.md"
       providerSandboxHomeFiles[claudeSandboxPromptFile] = instructions
     }
-    else {
+    else if (codexDeveloperInstructions === undefined) {
       const { homeInstructionFile } = providerHarnessProfile(options.provider)
       if (homeInstructionFile) providerSandboxHomeFiles[homeInstructionFile] = instructions
       else turnInstructions = instructions
@@ -3379,6 +3378,10 @@ async function startProviderDriver<
   const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? "Inspect the attached image." : undefined)
   if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or image attachment." })
   effectiveSignal?.throwIfAborted()
+  if (state.sessionStore && session.cursor !== undefined && context.runtime.run?.messageId) {
+    await state.sessionStore.begin({ cursor: session.cursor, instructions: state.developerInstructionsDigest }, context.runtime.run.messageId)
+    state.sessionBegun = true
+  }
   return { attachmentReport, attachments, gateway, prompt, resumed, session, turnInstructions }
 }
 

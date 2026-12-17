@@ -492,6 +492,7 @@ Provider cursors resume threads in memory while the process stays up. Set `sessi
 - With `credentials`, also set `credentialProfile` because ViteHub deletes a temporary Codex Home after each run.
 - Relative paths resolve from the process working directory. Use one file per provider Agent on one persistent host, because the store does not coordinate two workers on the same thread.
 - Chat cursors stay isolated by origin, invoker, and Chat Session so a new session never inherits old context.
+- The store saves the cursor of a turn when the turn starts. When the host stops during that turn, the [retry of the Chat message](/docs/agents/process-hosts#drain-agent-work-on-stop-signals) continues in the same provider thread, so the provider keeps the work it did before the stop. Any other message after a turn that did not end starts a new thread with the full history.
 - If the provider cannot resume (for example, after its session files are deleted), ViteHub replays the full history into a new thread and records `agent.provider.session.resume-failed`.
 - Cursors record the provider ID. Moving a thread to another provider, such as through a [Channel `driver`](/docs/channels/agent-channels#run-one-channel-with-its-own-driver), starts a new session with the full history.
 

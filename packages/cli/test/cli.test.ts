@@ -1928,7 +1928,7 @@ export default function (_options, nuxt) {
     const entry = resolve(import.meta.dirname, "../dist/index.js")
     const source = await readFile(entry, "utf8")
     const staticImports = [...source.matchAll(/^import\s+[^\n]+from\s+["']([^"']+)["'];?$/gm)].map(match => match[1]!)
-    expect(staticImports.every(specifier => specifier.startsWith("node:") || specifier.startsWith("./routing-args-"))).toBe(true)
+    expect(staticImports.every(specifier => /^(node:|\.\/(routing-args|package-version)-)/.test(specifier))).toBe(true)
 
     const { stdout } = await execFileAsync(process.execPath, [
       "--input-type=module",

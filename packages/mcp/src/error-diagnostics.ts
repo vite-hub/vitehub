@@ -28,7 +28,7 @@ export const mcpErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     MCP_ELICITATION_HOST_UNSUPPORTED: {
       why: ({ host, tool }: { host: string, tool: string }) => `The MCP tool ${tool} asks the person for input, but the app runs on ${host}. There, the answer of the client can reach another server instance than the waiting tool call.`,
-      fix: "Deploy the MCP server as one Node, Bun, or Deno server process. Or take the values as tool arguments.",
+      fix: "Set `VITEHUB_SECRET`, so a client with MCP 2026-07-28 can answer on each instance. For older clients, deploy the MCP server as one Node, Bun, or Deno server process. Or take the values as tool arguments.",
     },
     MCP_EVAL_RUN_INVALID: {
       ...dynamicError,

@@ -36,5 +36,5 @@ it("serves consecutive calls from different handler instances", async () => {
       .resolves.toEqual({ projectName: "Stateless Console", sections: ["agents", "usage"] })
   }
   await expect(requestConsole("/_vitehub/api/definitions"))
-    .rejects.toMatchObject({ code: "INTERNAL_R0022", message: expect.stringContaining("section"), name: "ConsoleRequestError", status: 400 })
+    .rejects.toMatchObject({ code: "WHOCALLS_INVALID_INPUT", message: expect.stringContaining("section"), name: "ConsoleRequestError", status: 400 })
 })

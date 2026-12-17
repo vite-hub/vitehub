@@ -187,7 +187,7 @@ A method that the host cannot run returns `WORKFLOW_OPERATION_UNSUPPORTED`. `err
 
 ## CLI
 
-The `vitehub workflow` commands call the same operations on the running app. Add `--json` to get JSON output.
+The `vitehub workflow` commands call the same operations on the running app. Add `--json` to get the [result document](/docs/cli/inspect#result-document).
 
 | Command | Same as |
 | --- | --- |

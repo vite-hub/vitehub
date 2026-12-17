@@ -267,8 +267,8 @@ async function runOutboxCommand(command: OutboxCommand, args: string[], context:
     ...(parsed.timeout ? { timeout: parsed.timeout } : {}),
     ...(parsed.url ? { url: parsed.url } : {}),
   }, `email.${command.operation}`, parsed.id === undefined ? {} : { id: parsed.id })
-  if (!called.ok) return writeCliFailure(parsed.json, context, { code: called.code, message: called.message, ...(called.fix ? { fix: called.fix } : {}) })
-  const result = parseOutboxResult(command.operation, called.value)
+  if (!called.ok) return writeCliFailure(parsed.json, context, { code: called.failure.code, message: called.failure.why, ...(called.failure.fix ? { fix: called.failure.fix } : {}) })
+  const result = parseOutboxResult(command.operation, called.output)
   if (!result) return writeCliFailure(parsed.json, context, { message: "The email operation answered with an invalid result." })
   context.stdout.write(formatOutboxResult(parsed, result))
   return 0

@@ -190,6 +190,7 @@ const runner = webContainer({ port: 3000, connect, snapshot: () => hello });
   - `guide-top`: the `#guide` pane over the code, with a draggable line between them, and the output at the side.
   - `guide-side`: the `#guide` pane on the left is up to 360px wide and takes at most half the available width. On the right, the output takes 40% at the top and the code sits under it.
 - The `#bar` slot is 44px high. The `#editor-head` row and the output tab bar are 32px high, so their bottom lines align. The `#status` line is 24px high. The draggable lines also move with the arrow keys, Home, and End. Split sizes are kept in localStorage under `storageKey`. Hidden tab panels stay mounted and are `inert`.
+- A shell narrower than 640px, such as on a phone, shows one pane at a time. Its tab bar spans the shell, with a tab for the guide, the files, and the code before the tabs of the output. The tab bar, the `#editor-head` row, and the buttons of the bar are 44px high there. `v-model:pane` holds the visible pane: `guide`, `files`, `code`, or `output`. `defaultPane` sets the first one. `Workspace` shows the code when the reader picks a file.
 - `tabs` sets the tabs and their order, with a label and an optional `badge` each. For custom tabs, use `#tab-<value>` (for example, `#tab-status`). A slot named by the value alone still works if it is not a layout slot and does not start with `tab-`.
 - The preview origin does not answer a `fetch()` from the page, so `WorkspacePreview` shows it only in an iframe. The page cannot read the address or the history of that cross-origin frame either, so pass `previewScript: workspacePreviewScript` to `useWebContainer()`. The script reports the address of each preview page, and Back and Forward work. Without it, the bar shows the path that it opened, and Back and Forward stay disabled. `webContainer()` passes it.
 - `webContainer({ initialPreview: example => previews.get(example.id) })` can show a trusted Vue component while the original project starts. It receives `local: true` and can emit a `state` string. The first source edit switches to the ready server. Its page can read that string once with `await window.vitehubPreviewState`. Shared source edits always run in the container.
@@ -240,23 +241,14 @@ Register `vite-hub/nuxt`:
 // nuxt.config.ts
 export default defineNuxtConfig({
   modules: ["vite-hub/nuxt"],
-  css: ["~/assets/css/main.css"],
 });
 ```
 
-Load the kit style family before the package styles:
-
-```css
-/* assets/css/main.css */
-@layer theme, base, kit, comark, components, utilities;
-@import "@vite-hub/kit/styles/tokens.css";
-@import "@vite-hub/kit/styles/default.css" layer(kit);
-@import "@vite-hub/ui/styles.css";
-```
+When the app installs `@vite-hub/kit`, `vite-hub/nuxt` loads the kit tokens (in the `theme` layer), the kit style family (in the `kit` layer), and `@vite-hub/ui/styles/core.css`, before the app's own `css`. With the `@nuxt/ui` module it loads the scoped family, `default.scoped.css`. A stylesheet that still imports these files keeps working.
 
 Nuxt UI is optional. The parts render the ui-sdk components, so they need the kit styles also in an app with Nuxt UI. For that app, see [Nuxt UI apps](#nuxt-ui-apps).
 
-`vite-hub/nuxt` auto-imports public components such as `Chat`, `Markdown`, and `TraceRun`. No separate Vue plugin registration is needed. The stylesheet stays an explicit import.
+`vite-hub/nuxt` auto-imports public components such as `Chat`, `Markdown`, and `TraceRun`. No separate Vue plugin registration is needed. Each component also loads its own stylesheet. Import `@vite-hub/ui/styles.css` yourself to have the chat and workspace styles in the first paint too.
 
 If the app enables `@nuxt/icon`, `vite-hub/nuxt` adds the component icons to its client bundle and registers the `vitehub` collection for names such as `<Icon name="i-vitehub-kv" />`. Install `@iconify-json/lucide` if the app uses Lucide names through `@nuxt/icon`. The default ViteHub parts do not need that collection installed in the app.
 

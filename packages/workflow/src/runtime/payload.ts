@@ -1,3 +1,4 @@
+import { standardIssuePath, standardIssueText } from "@vite-hub/internal/standard-schema"
 import { workflowErrorDiagnostics } from "../error-diagnostics.ts"
 import type { StandardSchemaV1 } from "../types.ts"
 
@@ -68,10 +69,6 @@ export async function readValidatedPayload<T>(request: Request, schema: PayloadV
   return await validatePayload<T>(await readRequestPayload(request), schema)
 }
 
-function issuePath(path: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined): string {
-  return (path ?? []).map(segment => String(typeof segment === "object" ? segment.key : segment)).join(".")
-}
-
 /**
  * Checks `payload` with the Standard Schema of a Workflow and returns the schema output, such as a `Date` from a
  * string. Throws `WORKFLOW_PAYLOAD_INVALID` with each issue and its path.
@@ -81,7 +78,7 @@ export async function validateWorkflowPayload<TPayload>(name: string, schema: St
   if (!schema) return payload as TPayload
   const result = await schema["~standard"].validate(payload)
   if (!result.issues) return result.value
-  const paths = result.issues.map(issue => ({ message: issue.message, path: issuePath(issue.path) }))
-  const issues = paths.map(({ message, path }) => path ? `${path}: ${message}` : message).join("; ")
+  const paths = result.issues.map(issue => ({ message: issue.message, path: standardIssuePath(issue).join(".") }))
+  const issues = result.issues.map(standardIssueText).join("; ")
   throw workflowErrorDiagnostics.WORKFLOW_PAYLOAD_INVALID({ issues, name, paths })
 }

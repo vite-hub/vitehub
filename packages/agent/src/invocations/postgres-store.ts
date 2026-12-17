@@ -113,20 +113,22 @@ function observationRows(rows: readonly PostgresRow[]): ObservationRow[] {
 
 /**
  * Agent Invocation journal on a Postgres Database. The tables come from `postgresAgentInvocationTables()` and the
- * Database migrations. The store does not create them. Claims expire by the database clock, and each update locks
+ * Database migrations. The store does not create them. A Database without the steps table keeps no step log. Claims expire by the database clock, and each update locks
  * its record row in a transaction.
  */
 export function createPostgresAgentInvocationStore(options: PostgresAgentInvocationStoreOptions): Required<Omit<AgentInvocationStore, "open">> {
   const names = postgresAgentInvocationTableNames(options.tablePrefix)
   const table = names.invocations
   const observationTable = names.observations
+  const stepTable = names.steps
   const { maxAgeMs, maxRecords } = d1AgentInvocationRetention(options)
   const checked = new WeakSet<AgentInvocationPostgresClient>()
+  const withSteps = new WeakSet<AgentInvocationPostgresClient>()
   const client = async () => {
     const sql = await options.client()
     if (checked.has(sql)) return sql
-    const [row] = await sql.unsafe(`SELECT to_regclass($1) IS NOT NULL AS invocations, to_regclass($2) IS NOT NULL AS observations,
-      EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'superseded_claim_ids' AND NOT attisdropped) AS fenced`, [table, observationTable])
+    const [row] = await sql.unsafe(`SELECT to_regclass($1) IS NOT NULL AS invocations, to_regclass($2) IS NOT NULL AS observations, to_regclass($3) IS NOT NULL AS steps,
+      EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'superseded_claim_ids' AND NOT attisdropped) AS fenced`, [table, observationTable, stepTable])
     const missing = [
       row?.invocations === true ? undefined : table,
       row?.invocations === true && row.fenced !== true ? `${table}.superseded_claim_ids` : undefined,
@@ -134,6 +136,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
     ].filter(name => name !== undefined)
     if (missing.length) throw agentDiagnostics.AGENT_INVOCATION_POSTGRES_TABLES_MISSING({ database: options.database ?? "default", tables: missing })
     checked.add(sql)
+    if (row?.steps === true) withSteps.add(sql)
     return sql
   }
 
@@ -297,9 +300,24 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
           await transaction.unsafe(`DELETE FROM ${observationTable} WHERE invocation_sequence = $1::bigint`, [sequence])
         }
         await insertObservations(transaction, sequence, ended ? [] : changes ? changes.added : updated.observations)
+        if (ended && withSteps.has(sql)) await transaction.unsafe(`DELETE FROM ${stepTable} WHERE invocation_sequence = $1::bigint`, [sequence])
         if (ended) await prune(transaction, count)
         return updated
       })
+    },
+    async putStep(id, claimId, step) {
+      const sql = await client()
+      if (!withSteps.has(sql)) throw agentDiagnostics.AGENT_INVOCATION_POSTGRES_TABLES_MISSING({ database: options.database ?? "default", tables: [stepTable] })
+      const rows = await sql.unsafe(`INSERT INTO ${stepTable} (invocation_sequence, key, value)
+        SELECT sequence, $3, $4 FROM ${table} WHERE id = $1 AND claim_id = $2 AND status NOT IN (${terminal}) FOR SHARE
+        ON CONFLICT DO NOTHING RETURNING 1 AS put`, [id, claimId, step.key, step.value])
+      return rows.length > 0
+    },
+    async getSteps(id) {
+      const sql = await client()
+      if (!withSteps.has(sql)) return []
+      const rows = await sql.unsafe(`SELECT s.key, s.value FROM ${stepTable} s JOIN ${table} r ON r.sequence = s.invocation_sequence WHERE r.id = $1`, [id])
+      return rows.flatMap(row => typeof row.key === "string" && typeof row.value === "string" ? [{ key: row.key, value: row.value }] : [])
     },
     async list(input = {}) {
       const listOptions = normalizeAgentInvocationListOptions(input, {
