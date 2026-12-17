@@ -193,7 +193,10 @@ describe("shared resumable chat on SQLite", () => {
     } finally {
       client.close()
     }
-    await sharedHandler(current.b, run)(chatRequest("POST"), { agentName: "support" }).catch(() => undefined)
+    const retry = chatRequest("POST")
+    const body = await retry.clone().json()
+    const reordered = new Request(retry, { method: "POST", body: JSON.stringify({ messages: body.messages, ...body }) })
+    await sharedHandler(current.b, run)(reordered, { agentName: "support" }).catch(() => undefined)
     expect(run).toHaveBeenCalledTimes(1)
   })
 

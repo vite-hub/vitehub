@@ -1,3 +1,4 @@
+import { canonical } from "./canonical.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { devModelFallbackUrlEnv, emulatorUrlEnv, modelEmulationEnv } from "./agent-emulation.ts"
 import { startAiEmulator } from "./ai-emulator.ts"
@@ -29,12 +30,6 @@ function setEnv(values: Record<string, string | undefined>): void {
     if (value === undefined) delete process.env[name]
     else process.env[name] = value
   }
-}
-
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical)
-  if (!value || typeof value !== "object") return value
-  return Object.fromEntries(Object.keys(value).sort().map(name => [name, canonical((value as Record<string, unknown>)[name])]))
 }
 
 function serialized<T>(task: () => Promise<T>): Promise<T> {
