@@ -137,22 +137,22 @@ const collapsed = ref(false);
 .vh-doc-pill {
   align-items: center;
   backdrop-filter: blur(12px);
-  background: rgb(17 17 17 / 92%);
-  border: 1px solid rgb(255 255 255 / 12%);
+  background: color-mix(in oklab, var(--ui-bg-inverted) 92%, transparent);
+  border: 1px solid var(--vh-doc-pill-line);
   border-radius: 0.75rem;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 25%), 0 1px 2px rgb(0 0 0 / 18%);
-  color: #d4d4d4;
-  color-scheme: dark;
+  box-shadow: var(--vh-shadow-floating);
+  color: var(--vh-doc-pill-text);
   display: inline-flex;
   gap: 0.125rem;
   max-width: 100%;
   padding: 0.25rem;
   pointer-events: auto;
-  transition: transform 150ms ease-out;
+  --vh-doc-pill-line: color-mix(in oklab, var(--ui-text-inverted) 12%, transparent);
+  --vh-doc-pill-text: color-mix(in oklab, var(--ui-text-inverted) 82%, transparent);
 }
 
 .vh-doc-pill__sep {
-  background: rgb(255 255 255 / 12%);
+  background: var(--vh-doc-pill-line);
   flex: none;
   height: 1rem;
   margin-inline: 0.125rem;
@@ -164,7 +164,7 @@ const collapsed = ref(false);
   background: transparent;
   border: 0;
   border-radius: 0.5rem;
-  color: #d4d4d4;
+  color: inherit;
   cursor: pointer;
   display: inline-flex;
   flex: none;
@@ -176,7 +176,7 @@ const collapsed = ref(false);
   min-width: 1.75rem;
   padding: 0 0.375rem;
   position: relative;
-  transition: background-color 140ms ease-out, color 140ms ease-out, transform 120ms ease-out;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
   user-select: none;
   white-space: nowrap;
 }
@@ -186,30 +186,21 @@ const collapsed = ref(false);
 }
 
 .vh-doc-pill__btn:hover {
-  background: rgb(255 255 255 / 10%);
-  color: #fafafa;
-}
-
-.vh-doc-pill__btn:active {
-  transform: scale(0.96);
-}
-
-.vh-doc-pill__btn:focus-visible {
-  outline: 2px solid rgb(255 255 255 / 55%);
-  outline-offset: 1px;
+  background: var(--vh-doc-pill-line);
+  color: var(--ui-text-inverted);
 }
 
 .vh-doc-pill__btn[data-active] {
-  background: #fafafa;
-  color: #0a0a0a;
+  background: var(--ui-text-inverted);
+  color: var(--ui-bg-inverted);
 }
 
 .vh-doc-pill__btn[data-tone="warning"] {
-  color: #fbbf24;
+  color: var(--ui-warning);
 }
 
 .vh-doc-pill__mark {
-  color: #fafafa;
+  color: var(--ui-text-inverted);
 }
 
 .vh-doc-pill__hex {
@@ -218,9 +209,9 @@ const collapsed = ref(false);
 }
 
 .vh-doc-pill__dot {
-  background: #f59e0b;
+  background: var(--ui-warning);
   border-radius: 999px;
-  box-shadow: 0 0 0 2px #111;
+  box-shadow: 0 0 0 2px var(--ui-bg-inverted);
   height: 0.4375rem;
   inset-block-start: 0.1875rem;
   inset-inline-end: 0.1875rem;
@@ -250,7 +241,6 @@ const collapsed = ref(false);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .vh-doc-pill,
   .vh-doc-pill__btn {
     transition: none;
   }
