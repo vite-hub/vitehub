@@ -1078,7 +1078,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0693: withFix("Do not change TMPDIR while the server runs, and remove the directory that the message names by hand."),
     AGENT_R0694: withFix("Check that the server can delete files in TMPDIR, then remove the vitehub-provider- directory in TMPDIR by hand."),
     AGENT_R0695: withFix("Give each tool of a Provider Agent Driver an inputSchema that converts to JSON Schema, such as a Zod or Valibot object schema or a JSON Schema object."),
-    AGENT_R0696: withFix("Give the Agent tool that the message names an inputSchema that implements Standard Schema, such as a Zod or Valibot schema, or a JSON Schema object."),
+    AGENT_R0696: withFix("Give the Agent tool that the message names an inputSchema that implements Standard Schema, such as a Zod or Valibot schema, or a JSON Schema object. Set the replay of the tool to \"safe\" or \"never\", or remove it."),
     AGENT_R0697: withFix("Change the tool call input so it matches the inputSchema of the Agent tool that the message names, or change that inputSchema."),
     AGENT_R0698: withFix("Change the tool call input so it matches the inputSchema of the Agent tool that the message names. The message lists the schema errors."),
     AGENT_R0700: withFix("Give the Agent a Workspace whose driver supports Workspace Sessions (startSession), or use a model-backed Driver."),
