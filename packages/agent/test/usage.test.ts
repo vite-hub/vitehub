@@ -108,7 +108,7 @@ describe("usage Capability", () => {
     }), runtime(), { prompt: "hello" })
 
     const results = await Promise.all([run(), run()])
-    for (const result of results) expect(result.usageRecord?.cost?.usd).toBe("0.000001")
+    for (const result of results) expect(result).toMatchObject({ usageRecord: { cost: { usd: "0.000001" } } })
     expect(fetch).toHaveBeenCalledOnce()
     vi.setSystemTime(Date.now() + 3_600_000)
     await run()
