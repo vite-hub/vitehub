@@ -145,8 +145,8 @@ Runs in Node.
 
 | Export | Description |
 | --- | --- |
-| `prepareVivariAssets({ base? })` | Reads `@vivari/core`, patches it, and resolves with `{ version, files }`. Each file has a `path` below `base`, its `contents`, and the `headers` to serve it with. Throws `WEB_CONTAINER_VIVARI_PATCH_FAILED` when a patch does not match the installed Vivari. |
-| `vivariVitePlugin({ base? })` | Serves the files in `vite dev` and `vite preview`, and writes them into the client build. |
+| `prepareVivariAssets({ base?, networkPaths? })` | Reads `@vivari/core`, patches it, and resolves with `{ version, files }`. Each file has a `path` below `base`, its `contents`, and the `headers` to serve it with. A preview page's request for a path that starts with one of `networkPaths` goes to your server instead of the container. Throws `WEB_CONTAINER_VIVARI_PATCH_FAILED` when a patch does not match the installed Vivari. |
+| `vivariVitePlugin({ base?, networkPaths? })` | Serves the files in `vite dev` and `vite preview`, and writes them into the client build. |
 
 ## `@vite-hub/web-container/vue`
 

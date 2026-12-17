@@ -31,6 +31,11 @@ export interface VivariAssetOptions {
    * @default "/__vitehub/vivari/"
    */
   base?: string
+  /**
+   * Path prefixes that your server answers, such as `/_gateway/`. A preview page that requests one of them gets your
+   * server's response, not that of the server in the container.
+   */
+  networkPaths?: readonly string[]
 }
 
 export interface VivariAsset {
@@ -57,6 +62,7 @@ const immutable = "public, max-age=31536000, immutable"
 /** Reads `@vivari/core`, patches it, and returns the files to serve with their headers. */
 export async function prepareVivariAssets(options: VivariAssetOptions = {}): Promise<VivariAssets> {
   const base = `/${(options.base ?? defaultVivariBase).replace(/^\/+|\/+$/g, "")}/`.replace(/^\/\/$/, "/")
+  const networkPaths = options.networkPaths ?? []
   const packageJson = createRequire(import.meta.url).resolve("@vivari/core/package.json")
   const manifest: unknown = JSON.parse(await readFile(packageJson, "utf8"))
   const version = typeof manifest === "object" && manifest !== null ? Reflect.get(manifest, "version") : undefined
@@ -77,11 +83,11 @@ export async function prepareVivariAssets(options: VivariAssetOptions = {}): Pro
   const [missing] = patches.keys()
   if (missing) throw webContainerErrorDiagnostics.WEB_CONTAINER_VIVARI_PATCH_FAILED({ file: `assets/${missing}-*.js`, found: 0, text: "a file to patch", version })
 
-  const hash = createHash("sha256").update(vivariServiceWorkerSource({ assets: "", base, vivari: "" }))
+  const hash = createHash("sha256").update(vivariServiceWorkerSource({ assets: "", base, networkPaths, vivari: "" }))
   for (const [file, source] of sources) hash.update(`\0${file}\0${source}`)
   const folder = `${version}-${hash.digest("hex").slice(0, 8)}`
   const assets = `${base}${folder}/`
-  sources.set("sw.js", vivariServiceWorkerSource({ assets, base, vivari: `${assets}assets/sw.js` }))
+  sources.set("sw.js", vivariServiceWorkerSource({ assets, base, networkPaths, vivari: `${assets}assets/sw.js` }))
 
   const encoder = new TextEncoder()
   const files: VivariAsset[] = [...sources].map(([file, source]) => ({
