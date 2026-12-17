@@ -39,4 +39,5 @@ export async function runQueuedAgentTurn(job: { attempts: number, payload: Agent
     if (agentDiagnostics.is(error) && error.code === "AGENT_INVOCATION_CLAIM_CONFLICT") throw error
     throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ cause: error, step: "record the end of the queued Workflow turn" })
   }
+  if (!await ended()) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record the end of the queued Workflow turn" })
 }

@@ -526,3 +526,16 @@ it.each([
   expect(turn.run).toHaveBeenCalledOnce()
   expect(turn.label.mock.calls).toEqual([["m1", "Filed."]])
 })
+
+it("requires a confirmed end before acknowledging successful delivery", async () => {
+  const store = createMemoryAgentInvocationStore()
+  const turn = queuedTurn({ steps: ["Done."], store: {
+    ...store,
+    get: async (...args) => {
+      const record = await store.get(...args)
+      return record?.status === "completed" ? undefined : record
+    },
+  } })
+  await turn.start()
+  await expect(turn.deliver()).rejects.toMatchObject({ code: "AGENT_INVOCATION_STORE_UNCONFIRMED" })
+})
