@@ -14,12 +14,19 @@ function clock(start: number) {
 }
 
 describe("awsWebIdentityCredentials", () => {
+  it("rejects a region that changes the STS host before reading the token", () => {
+    const token = vi.fn(async () => "oidc")
+    expect(() => awsWebIdentityCredentials({ fail, region: "example.invalid/path", roleArn: "arn", token })).toThrow("AWS region name")
+    expect(token).not.toHaveBeenCalled()
+  })
+
   it("sends the current identity token to the regional STS endpoint", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(stsXml("AKIA1", "2026-01-01T01:00:00Z")))
     const credentials = awsWebIdentityCredentials({ fail, fetch, now: () => Date.parse("2026-01-01T00:00:00Z"), region: "eu-west-1", roleArn: "arn:aws:iam::1:role/app", token: async () => "oidc-1" })
     await expect(credentials()).resolves.toEqual({ accessKeyId: "AKIA1", expiresAt: Date.parse("2026-01-01T01:00:00Z"), secretAccessKey: "secret-AKIA1", sessionToken: "session-AKIA1" })
     const [url, init] = fetch.mock.calls[0]!
     expect(url).toBe("https://sts.eu-west-1.amazonaws.com/")
+    expect(init?.redirect).toBe("error")
     const body = new URLSearchParams(String(init?.body))
     expect(Object.fromEntries(body)).toMatchObject({ Action: "AssumeRoleWithWebIdentity", DurationSeconds: "3600", RoleArn: "arn:aws:iam::1:role/app", WebIdentityToken: "oidc-1" })
   })

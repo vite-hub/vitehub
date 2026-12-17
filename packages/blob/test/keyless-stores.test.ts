@@ -256,6 +256,16 @@ describe("stores that exchange the Vercel OIDC token", () => {
 
 describe("keyless store config", () => {
   it.each([
+    { binding: "MEDIA_AWS", bucket: "media", driver: "s3", region: "eu-west-1" },
+    { bucket: "media", driver: "s3", region: "eu-west-1", roleArn },
+    { binding: "MEDIA_GCP", bucket: "archive", driver: "gcs" },
+    { bucket: "archive", driver: "gcs", workloadIdentityProvider },
+    { bucket: "archive", driver: "gcs", serviceAccount: "blob@app.iam.gserviceaccount.com", workloadIdentityProvider },
+  ] as const)("keeps literal identity settings in %o without requiring secret variables", (store) => {
+    expect(normalizeBlobOptions(store, { env: {} })?.store).toEqual(store)
+  })
+
+  it.each([
     [{ binding: "", bucket: "media", driver: "s3", region: "eu-west-1" }, "non-empty `binding`"],
     [{ bucket: "media", driver: "s3", region: "eu-west-1", roleArn: "" }, "non-empty `roleArn`"],
     [{ binding: "  ", bucket: "media", driver: "gcs" }, "non-empty `binding`"],
@@ -263,6 +273,8 @@ describe("keyless store config", () => {
     [{ bucket: "media", driver: "gcs", serviceAccount: "", workloadIdentityProvider }, "non-empty `serviceAccount`"],
     [{ binding: "MEDIA", bucket: "media", driver: "s3", roleArn, region: "eu-west-1" }, "sets both `binding` and `roleArn`"],
     [{ binding: "MEDIA", bucket: "media", driver: "s3" }, "without `region`"],
+    [{ bucket: "media", driver: "s3", region: "example.invalid/path", roleArn }, "AWS region name"],
+    [{ bucket: "example.invalid/path", driver: "s3", region: "eu-west-1", roleArn }, "S3 bucket name"],
     [{ bucket: "media", driver: "s3", endpoint: "https://s3.example", region: "eu-west-1", roleArn }, "sets `endpoint` with `roleArn`"],
     [{ bucket: "media", defaultUrlExpiresIn: 7200, driver: "s3", region: "eu-west-1", roleArn }, "above 3300"],
     [{ binding: "MEDIA", bucket: "media", driver: "gcs", keyFilename: "key.json" }, "sets `keyFilename` with `binding`"],
