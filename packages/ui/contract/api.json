@@ -122,28 +122,16 @@
         "agent-session-launcher-title",
         "agent-session-main",
         "agent-session-maximize",
-        "agent-session-new-tab",
-        "agent-session-panel",
-        "agent-session-panel-body",
-        "agent-session-panel-header",
         "agent-session-panel-toggle",
         "agent-session-provider",
         "agent-session-provider-logo",
-        "agent-session-resizer",
         "agent-session-scroll",
-        "agent-session-subtitle",
-        "agent-session-tab",
-        "agent-session-tab-button",
-        "agent-session-tab-close",
-        "agent-session-tab-icon",
-        "agent-session-tabs"
+        "agent-session-subtitle"
       ],
       "rootDataSlots": [
         "agent-session"
       ],
       "dataAttributes": [
-        "data-active",
-        "data-closable",
         "data-details",
         "data-maximized",
         "data-panel-open",
@@ -6697,6 +6685,132 @@
       "dataAttributes": [],
       "types": [
         "UnresolvedFileProps"
+      ]
+    },
+    {
+      "name": "Workbench",
+      "entries": [
+        "."
+      ],
+      "source": "registry/workbench/Workbench.vue",
+      "props": [
+        {
+          "name": "defaultPanelOpen",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "defaultSurface",
+          "type": "string | null | undefined",
+          "required": false,
+          "default": "null"
+        },
+        {
+          "name": "defaultWidth",
+          "type": "number | undefined",
+          "required": false,
+          "default": "560"
+        },
+        {
+          "name": "floatingToggle",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "keepMounted",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "mainMinWidth",
+          "type": "number | undefined",
+          "required": false,
+          "default": "WORKBENCH_MAIN_MIN_WIDTH"
+        },
+        {
+          "name": "minWidth",
+          "type": "number | undefined",
+          "required": false,
+          "default": "WORKBENCH_MIN_WIDTH"
+        },
+        {
+          "name": "panelLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Right panel\""
+        },
+        {
+          "name": "panelOpen",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "storageKey",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "surface",
+          "type": "string | null | undefined",
+          "required": false
+        },
+        {
+          "name": "surfaces",
+          "type": "WorkbenchSurface[] | undefined",
+          "required": false,
+          "default": "[]"
+        }
+      ],
+      "events": [
+        {
+          "name": "update:panelOpen",
+          "type": "[open: boolean]"
+        },
+        {
+          "name": "update:surface",
+          "type": "[surface: string | null]"
+        }
+      ],
+      "slots": [
+        "default",
+        "launcher",
+        "panel-controls",
+        "surface",
+        "surface-*"
+      ],
+      "dataSlots": [
+        "workbench",
+        "workbench-controls",
+        "workbench-main",
+        "workbench-new-tab",
+        "workbench-panel",
+        "workbench-panel-body",
+        "workbench-panel-header",
+        "workbench-panel-toggle",
+        "workbench-resize-shield",
+        "workbench-resizer",
+        "workbench-tab",
+        "workbench-tab-button",
+        "workbench-tab-close",
+        "workbench-tab-icon",
+        "workbench-tabs"
+      ],
+      "rootDataSlots": [
+        "workbench"
+      ],
+      "dataAttributes": [
+        "data-active",
+        "data-closable",
+        "data-motion",
+        "data-panel-open",
+        "data-resizing"
+      ],
+      "types": [
+        "WorkbenchProps",
+        "WorkbenchEmits",
+        "WorkbenchSlots"
       ]
     },
     {

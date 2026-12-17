@@ -20,14 +20,14 @@ it("holds a controlled panel closed until the parent accepts the update", async 
   const wrapper = session({ panelOpen: false });
   await wrapper.get("[data-slot='agent-session-panel-toggle']").trigger("click");
   expect(wrapper.emitted("update:panelOpen")).toEqual([[true]]);
-  expect(wrapper.find("[data-slot='agent-session-panel']").exists()).toBe(false);
+  expect(wrapper.find("[data-slot='workbench-panel']").exists()).toBe(false);
   await wrapper.setProps({ panelOpen: true });
-  expect(wrapper.find("[data-slot='agent-session-panel']").exists()).toBe(true);
+  expect(wrapper.find("[data-slot='workbench-panel']").exists()).toBe(true);
   expect(wrapper.emitted("update:panelOpen")).toEqual([[true]]);
-  await wrapper.get("[data-slot='agent-session-panel-toggle']").trigger("click");
+  await wrapper.get("[data-slot='workbench-panel-toggle']").trigger("click");
   expect(wrapper.emitted("update:panelOpen")).toEqual([[true], [false]]);
   expect(wrapper.emitted("update:maximized")).toBeUndefined();
-  expect(wrapper.find("[data-slot='agent-session-panel']").exists()).toBe(true);
+  expect(wrapper.find("[data-slot='workbench-panel']").exists()).toBe(true);
   wrapper.unmount();
 });
 
@@ -81,7 +81,7 @@ it("moves between surface tabs with the keyboard and labels the active panel", a
     const trace = wrapper.get("[role='tab'][aria-selected='true']");
     expect(trace.text()).toBe("Trace");
     expect(document.activeElement).toBe(trace.element);
-    const panel = wrapper.get("[role='tabpanel']");
+    const panel = wrapper.get("[role='tabpanel']:not([hidden])");
     expect(panel.attributes("id")).toBe(trace.attributes("aria-controls"));
     expect(panel.attributes("aria-labelledby")).toBe(trace.attributes("id"));
   } finally {
@@ -97,7 +97,7 @@ it("keeps uncontrolled user changes in stored layout", async () => {
   wrapper.unmount();
   wrapper = session({ storageKey: "session-layout" });
   await flushPromises();
-  expect(wrapper.find("[data-slot='agent-session-panel']").exists()).toBe(true);
+  expect(wrapper.find("[data-slot='workbench-panel']").exists()).toBe(true);
   expect(wrapper.attributes("data-maximized")).toBe("");
   expect(wrapper.get("[role='tab'][aria-selected='true']").text()).toBe("Workspace");
   wrapper.unmount();
