@@ -1089,7 +1089,14 @@ async function runAgentAsWorkflow<
     }
   }
   const turnStore = workflowConfig && workflowConfig.driver === "vercel" && hasAgentDefinition(agent) && agentTurnQueueSend() ? agent.invocations : undefined
-  const sendTurn = turnStore && !agentInvocationsAreInstanceLocal(turnStore) ? agentTurnQueueSend() : undefined
+  let sendTurn: ReturnType<typeof agentTurnQueueSend>
+  try {
+    if (turnStore && !await agentInvocationsAreInstanceLocal(turnStore)) sendTurn = agentTurnQueueSend()
+  }
+  catch (error) {
+    await recordPreparationFailure(error)
+    throw error
+  }
   const queuedAgentName = turnStore ? readDiscoveredAgentName(agent) : undefined
   if (queuedAgentName && !sendTurn) warnAgentTurnOfOneInstanceStore(queuedAgentName)
   const queuedTurn = sendTurn && queuedAgentName ? { agent: queuedAgentName, id: workflowRunId ?? crypto.randomUUID(), name: workflowName, payload } : undefined
