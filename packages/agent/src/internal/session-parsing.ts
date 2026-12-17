@@ -1,5 +1,5 @@
 /**
- * Single-pass NDJSON line scanning, guarded JSON parsing, copy-on-write content bounding,
+ * Single-pass NDJSON line scanning, guarded JSON parsing, content bounding,
  * and diff/patch normalization for `@vite-hub/agent/sessions`.
  *
  * Invariants:
@@ -33,10 +33,6 @@ function isLineJsonWhitespace(code: number): boolean {
   return code === 32 || code === 9 || code === 13
 }
 
-function isAsciiTrimWhitespace(code: number): boolean {
-  return code === 32 || code === 9 || code === 13 || code === 11 || code === 12
-}
-
 function isJsonWhitespace(code: number): boolean {
   return code === 32 || code === 9 || code === 10 || code === 13
 }
@@ -52,17 +48,8 @@ export function firstNonEmptyLine(text: string): { line: string, nextOffset: num
     const newline = text.indexOf("\n", start)
     const end = newline === -1 ? length : newline
     const nextOffset = newline === -1 ? length : newline + 1
-    let left = start
-    while (left < end && isAsciiTrimWhitespace(text.charCodeAt(left))) left++
-    if (left < end) {
-      if (text.charCodeAt(left) > 127) {
-        const trimmed = text.slice(left, end).trim()
-        if (trimmed) return { line: trimmed, nextOffset }
-      }
-      else {
-        return { line: text.slice(left, end), nextOffset }
-      }
-    }
+    const line = text.slice(start, end)
+    if (line.trim()) return { line, nextOffset }
     if (newline === -1) break
     start = nextOffset
   }
@@ -216,36 +203,11 @@ export function bounded(value: string, limit = MAX_CONTENT_LENGTH): string {
 
 export function boundedValue(value: unknown): unknown {
   if (typeof value === "string") return bounded(value)
-  if (Array.isArray(value)) {
-    let copy: unknown[] | undefined
-    for (let index = 0; index < value.length; index++) {
-      const item = value[index]
-      const next = boundedValue(item)
-      if (copy) copy.push(next)
-      else if (next !== item) {
-        copy = value.slice(0, index)
-        copy.push(next)
-      }
-    }
-    return copy ?? value
-  }
+  if (Array.isArray(value)) return value.map(boundedValue)
   if (isRecord(value)) {
-    let copy: JsonRecord | undefined
-    for (const key in value) {
-      if (!Object.hasOwn(value, key)) continue
-      const item = value[key]
-      const next = boundedValue(item)
-      if (copy) copy[key] = next
-      else if (next !== item) {
-        copy = {}
-        for (const prior in value) {
-          if (prior === key) break
-          if (Object.hasOwn(value, prior)) copy[prior] = value[prior]
-        }
-        copy[key] = next
-      }
-    }
-    return copy ?? value
+    const copy = { ...value }
+    for (const key of Object.keys(copy)) copy[key] = boundedValue(copy[key])
+    return copy
   }
   return value
 }

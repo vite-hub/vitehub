@@ -361,6 +361,23 @@ describe("importAgentSession", () => {
     expect(stored?.observations.find(observation => observation.name === "agent.invocation.start")?.attributes).toMatchObject({ "session.provider": "claude-code" })
   })
 
+  it("keeps imported tool values independent and preserves own __proto__ fields", async () => {
+    const session = readProviderRuntimeSession(jsonl(
+      { type: "meta", kind: "codex", threadId: "t-copy" },
+      { type: "tool-start", id: "tool-1", name: "custom", input: { items: [{ id: 1 }] }, turnId: "turn-1" },
+      { type: "tool-end", id: "tool-1", name: "custom", output: { ["__proto__"]: { id: 2 }, body: "x".repeat(40_000) }, turnId: "turn-1" },
+      { type: "terminal", outcome: "completed", turnId: "turn-1" },
+    ))
+    const record = await agentSessionInvocation(session, options)
+    const input = record.observations.find(obs => obs.name === "agent.tool.start")?.attributes?.["tool.input"]
+    const output = record.observations.find(obs => obs.name === "agent.tool.finish")?.attributes?.["tool.output"]
+    const source = session.steps[0] as { input: { items: { id: number }[] } }
+    source.input.items[0]!.id = 3
+    expect(input).toEqual({ items: [{ id: 1 }] })
+    expect(Object.keys(output ?? {})).toContain("__proto__")
+    expect(Object.getPrototypeOf(output)).toBe(Object.prototype)
+  })
+
   it("truncates oversized nested tool values without mutating the source session", async () => {
     const huge = "x".repeat(40_000)
     const session = readProviderRuntimeSession(jsonl(
