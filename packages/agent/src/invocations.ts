@@ -467,7 +467,7 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
   readonly reusedTerminal: boolean
   /**
    * An earlier attempt of this turn reached `running`, so its Driver may have started, even if the record is now `failed`.
-   * An expired claim does not prove that the Driver stopped. Only set when the bind used `driverAtMostOnce`; the Driver must not start.
+   * An expired claim does not prove that the Driver stopped. The Driver must not start when `driverAtMostOnce` guards an interrupted attempt or an inline Chat retry cannot resume its supplied steps.
    */
   readonly driverInterrupted: boolean
   readonly claimStatus?: "owned" | "conflict" | "unavailable"
@@ -2780,8 +2780,11 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         pendingObservations.push(queuedObservation)
         writeNextObservation()
       }
-      const interruptedSteps = stepLog && bindOptions.inlineChatTurn?.steps
-      if (interruptedSteps && stepLog.resume(interruptedSteps)) {
+      const interruptedSteps = bindOptions.inlineChatTurn?.steps
+      if (interruptedSteps && !stepLog?.resume(interruptedSteps)) {
+        driverInterrupted = true
+      }
+      else if (interruptedSteps) {
         for (const step of interruptedSteps) await recordStep(step)
       }
       const releaseClaim = async () => {

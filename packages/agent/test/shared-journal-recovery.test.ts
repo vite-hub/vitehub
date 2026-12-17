@@ -83,12 +83,12 @@ async function sharedFiles() {
   return { journal: `file:${join(directory, "journal.sqlite")}`, state: `file:${join(directory, "state.sqlite")}` }
 }
 
-function orderTurn(modelId = "vitehub-inline-chat-step-test") {
+function orderTurn(modelId = "vitehub-inline-chat-step-test", oversized = false) {
   const usage = { inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 }, outputTokens: { reasoning: 0, text: 1, total: 1 } }
   const prompts: string[] = []
   let reachCharge = () => {}
   const chargeStarted = new Promise<void>((resolve) => { reachCharge = resolve })
-  const lookup = vi.fn(async () => ({ found: "order-42" }))
+  const lookup = vi.fn(async () => ({ found: oversized ? "x".repeat(1_048_577) : "order-42" }))
   const charge = vi.fn(async (_input: unknown, context?: { abortSignal?: AbortSignal }) => {
     if (charge.mock.calls.length > 1) return { charged: true }
     reachCharge()
@@ -122,7 +122,7 @@ function orderTurn(modelId = "vitehub-inline-chat-step-test") {
     id: "order-tools",
     tools: {
       charge: { execute: charge, inputSchema, name: "charge" },
-      lookup: { execute: lookup, inputSchema, name: "lookup", replay: "safe" },
+      lookup: { execute: lookup, inputSchema, name: "lookup", replay: oversized ? "never" : "safe" },
     },
   })
   return { charge, chargeStarted, lookup, model, prompts, tools }
@@ -569,9 +569,10 @@ describe("step log of an inline Chat turn", () => {
   const leaseMs = 300
   const stepKeys = ["begin", "model:0", "tool-end:0:call-lookup", "tool-start:0:call-charge", "tool-start:0:call-lookup"]
 
-  async function interruptOrderTurn(stepLog: boolean, leaseMs?: number, deployed?: ReturnType<typeof orderTurn>) {
+  async function interruptOrderTurn(stepLog: boolean, options: { leaseMs?: number, deployed?: ReturnType<typeof orderTurn>, oversized?: boolean } = {}) {
+    const { leaseMs, deployed, oversized } = options
     const files = await sharedFiles()
-    const order = orderTurn()
+    const order = orderTurn(undefined, oversized)
     const first = await startProcess(files, [], { leaseMs, order, stepLog })
     const restarted = await startProcess(files, [], { order: deployed ?? order, stepLog })
     const locks = vi.spyOn(first.state, "acquireLock")
@@ -579,13 +580,14 @@ describe("step log of an inline Chat turn", () => {
     await order.chargeStarted
     const id = await agentInvocationId(Object.keys((await first.state.get<Record<string, unknown>>(indexKey))!)[0]!, "support")
     const steps = async () => (await restarted.store.getSteps(id)).map(step => step.key).sort()
-    await vi.waitFor(async () => expect(await steps()).toEqual(stepLog ? stepKeys : []), { timeout: 5_000 })
+    if (oversized) await vi.waitFor(async () => expect(await steps()).toContain("incomplete"), { timeout: 5_000 })
+    else await vi.waitFor(async () => expect(await steps()).toEqual(stepLog ? stepKeys : []), { timeout: 5_000 })
     const turns = async () => (await restarted.store.list({ agentName: "support" })).invocations
     return { files, first, id, locks, order, restarted, steps, turns }
   }
 
   it.each(["a hard stop", "a shutdown drain"])("continues the turn in the next process after %s", async (stop) => {
-    const { first, id, locks, order, restarted, steps, turns } = await interruptOrderTurn(true, stop === "a hard stop" ? leaseMs : undefined)
+    const { first, id, locks, order, restarted, steps, turns } = await interruptOrderTurn(true, { leaseMs: stop === "a hard stop" ? leaseMs : undefined })
     if (stop === "a hard stop") {
       first.stop()
       for (const [key] of locks.mock.calls) await first.state.forceReleaseLock(key)
@@ -647,9 +649,22 @@ describe("step log of an inline Chat turn", () => {
     }
   })
 
+  it("fails before calling the model again when a non-replayable result exceeded the step limit", async () => {
+    const { id, order, restarted, turns } = await interruptOrderTurn(true, { oversized: true })
+    await expect(drainInlineChatInvocations({ timeoutMs: 0 })).resolves.toMatchObject({ interrupted: 1, unsettled: 0 })
+    await vi.waitFor(async () => expect(await restarted.store.claim(id, "next-process", 1)).toBe(true), { timeout: 5_000 })
+
+    restarted.boot()
+    await vi.waitFor(async () => expect((await turns()).map(turn => turn.status)).toEqual(["failed", "failed"]), { timeout: 10_000 })
+    expect(JSON.stringify(await turns())).toContain("AGENT_INVOCATION_DRIVER_INTERRUPTED")
+    expect(order.prompts).toHaveLength(1)
+    expect(order.lookup).toHaveBeenCalledOnce()
+    expect(order.charge).toHaveBeenCalledOnce()
+  })
+
   it("fails the retry when the next process has another model", async () => {
     const deployed = orderTurn("vitehub-inline-chat-step-test-2")
-    const { id, restarted, turns } = await interruptOrderTurn(true, undefined, deployed)
+    const { id, restarted, turns } = await interruptOrderTurn(true, { deployed })
     await expect(drainInlineChatInvocations({ timeoutMs: 0 })).resolves.toMatchObject({ interrupted: 1, unsettled: 0 })
     await vi.waitFor(async () => expect(await restarted.store.claim(id, "next-process", 1)).toBe(true), { timeout: 5_000 })
 
