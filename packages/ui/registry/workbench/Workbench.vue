@@ -5,39 +5,26 @@ import { PanelRight, Plus, X } from "@lucide/vue";
 import { MenuTrigger } from "@ui-sdk/vue/menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut } from "../dropdown-menu/index.ts";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/vue/tabs";
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch, type PropType } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 import { readWorkbenchLayout, WORKBENCH_MAIN_MIN_WIDTH, WORKBENCH_MIN_WIDTH, writeWorkbenchLayout } from "./layout.ts";
 import type { WorkbenchEmits, WorkbenchExposed, WorkbenchProps, WorkbenchSlots } from "./types.ts";
 
 defineOptions({ name: "Workbench", inheritAttrs: false });
 
 const {
-  surfaces,
+  surfaces = [],
   storageKey,
   surface,
-  defaultSurface,
-  panelOpen: panelOpenProp,
-  defaultPanelOpen,
-  defaultWidth,
-  minWidth,
-  mainMinWidth,
+  defaultSurface = null,
+  panelOpen: panelOpenProp = undefined,
+  defaultPanelOpen = false,
+  defaultWidth = 560,
+  minWidth = WORKBENCH_MIN_WIDTH,
+  mainMinWidth = WORKBENCH_MAIN_MIN_WIDTH,
   keepMounted,
-  floatingToggle,
-  panelLabel,
-} = defineProps({
-  surfaces: { type: Array as PropType<WorkbenchProps["surfaces"]>, default: () => [] },
-  storageKey: String,
-  surface: { type: [String, null] as PropType<WorkbenchProps["surface"]> },
-  defaultSurface: { type: [String, null] as PropType<WorkbenchProps["defaultSurface"]>, default: null },
-  panelOpen: { type: Boolean, default: undefined },
-  defaultPanelOpen: { type: Boolean, default: false },
-  defaultWidth: { type: Number, default: 560 },
-  minWidth: { type: Number, default: WORKBENCH_MIN_WIDTH },
-  mainMinWidth: { type: Number, default: WORKBENCH_MAIN_MIN_WIDTH },
-  keepMounted: Boolean,
-  floatingToggle: { type: Boolean, default: false },
-  panelLabel: { type: String, default: "Right panel" },
-});
+  floatingToggle = false,
+  panelLabel = "Right panel",
+} = defineProps<WorkbenchProps>();
 
 const emit = defineEmits<WorkbenchEmits>();
 const slots = defineSlots<WorkbenchSlots>();
@@ -60,7 +47,11 @@ const initialTabs = (defaultSurface ? [defaultSurface] : []).filter(known);
 const tabs = ref<string[]>(initialTabs);
 const localActive = ref<string | null>(initialTabs[0] ?? (slots.launcher ? null : surfaces[0]?.id ?? null));
 const active = computed({
-  get: () => (surface !== undefined ? surface : localActive.value),
+  get: () => {
+    const id = surface !== undefined ? surface : localActive.value;
+    if (known(id)) return id;
+    return slots.launcher ? null : surfaces[0]?.id ?? null;
+  },
   set: (id: string | null) => {
     if (id === (surface !== undefined ? surface : localActive.value)) return;
     if (surface === undefined) localActive.value = id;
@@ -120,7 +111,7 @@ function openSurface(id: string) {
 }
 
 function closeSurface(id: string) {
-  if (!closable(id)) return;
+  if (surfaceById.value.get(id)?.pinned || (!slots.launcher && visibleTabs.value.length === 1)) return;
   const index = visibleTabs.value.indexOf(id);
   tabs.value = visibleTabs.value.filter(tab => tab !== id);
   if (active.value === id) active.value = tabs.value[Math.max(0, index - 1)] ?? null;
@@ -134,7 +125,8 @@ defineExpose<WorkbenchExposed>({ openSurface, closeSurface, togglePanel });
 
 function startResize(event: PointerEvent) {
   if (event.button !== 0) return;
-  const handle = event.currentTarget as HTMLElement;
+  const handle = event.currentTarget;
+  if (!(handle instanceof HTMLElement)) return;
   const startX = event.clientX;
   const startWidth = width.value;
   resizing.value = true;
@@ -207,7 +199,6 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
         type="button"
         data-slot="workbench-panel-toggle"
         class="workbench-floating-toggle"
-        :style="{ position: 'absolute', insetBlockStart: '0.75rem', insetInlineEnd: '0.75rem', zIndex: 20 }"
         :aria-label="toggleTitle"
         :title="toggleTitle"
         aria-pressed="false"

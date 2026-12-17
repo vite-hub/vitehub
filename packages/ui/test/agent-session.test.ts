@@ -217,3 +217,23 @@ it("draws a details row icon from its slot and leaves a neutral row without a to
   neutral.unmount();
   failed.unmount();
 });
+
+it("shows the launcher if the selected surface disappears between invocations", async () => {
+  const wrapper = session({ panelOpen: true, surface: "workspace" });
+  await wrapper.setProps({ surface: "trace" });
+  await wrapper.setProps({ surfaces: surfaces.slice(0, 1) });
+  expect(wrapper.get('[data-slot="agent-session-launcher"]').text()).toContain("Workspace");
+  expect(wrapper.find('[role="tab"][aria-selected="true"]').exists()).toBe(false);
+  await wrapper.setProps({ surfaces });
+  expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe("Trace");
+  wrapper.unmount();
+});
+
+it("allows callers to close the final tab and return to the launcher", async () => {
+  const wrapper = session({ defaultPanelOpen: true, defaultSurface: "workspace" });
+  wrapper.vm.closeSurface("workspace");
+  await nextTick();
+  expect(wrapper.find('[role="tab"]').exists()).toBe(false);
+  expect(wrapper.get('[data-slot="agent-session-launcher"]').text()).toContain("Workspace");
+  wrapper.unmount();
+});

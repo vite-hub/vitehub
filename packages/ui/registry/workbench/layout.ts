@@ -8,11 +8,19 @@ export interface StoredWorkbenchLayout {
 export const WORKBENCH_MIN_WIDTH = 320;
 export const WORKBENCH_MAIN_MIN_WIDTH = 380;
 
+function isWorkbenchLayout(value: unknown): value is StoredWorkbenchLayout {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return (!("panelOpen" in value) || typeof value.panelOpen === "boolean")
+    && (!("width" in value) || typeof value.width === "number")
+    && (!("tabs" in value) || (Array.isArray(value.tabs) && value.tabs.every(id => typeof id === "string")))
+    && (!("active" in value) || value.active === null || typeof value.active === "string");
+}
+
 export function readWorkbenchLayout(key: string | undefined): StoredWorkbenchLayout {
   if (!key || typeof localStorage === "undefined") return {};
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
-    return value && typeof value === "object" ? (value as StoredWorkbenchLayout) : {};
+    return isWorkbenchLayout(value) ? value : {};
   }
   catch {
     return {};
