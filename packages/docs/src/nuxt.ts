@@ -150,9 +150,9 @@ export interface DocsModuleOptions {
    * Checks every prerendered page as a site audit does: a sitemap URL that is not a prerendered page, a missing or
    * duplicate title or description, a title outside 10 to 60 characters or a description outside 70 to 160, not exactly
    * one `h1`, a skipped heading level, fewer than 150 words, or a page that no other page links to. Pages with `noindex`
-   * or a canonical link to another page are left out. `"warn"`, the default, reports one hint for each kind of problem,
-   * such as `DOCS_SEO_TITLE_INVALID`, in the build output and in `.vitehub/hints.json`. `"error"` or `true` stops the
-   * build with `DOCS_SEO_FAILED`. `false` turns the check off.
+   * or a canonical link to another page are left out, and a `layout: playground` page needs no words. `"warn"`, the
+   * default, reports one hint for each kind of problem, such as `DOCS_SEO_TITLE_INVALID`, in the build output and in
+   * `.vitehub/hints.json`. `"error"` or `true` stops the build with `DOCS_SEO_FAILED`. `false` turns the check off.
    */
   seoAudit?: "warn" | "error" | boolean
   /** The docs assistant: an Agent that answers from these pages. `true` uses the Agent named `docs`. */
@@ -1036,6 +1036,7 @@ const docsNuxtModule: DocsNuxtModule = defineNuxtModule<DocsModuleOptions>({
           const candidates = appReplacesDocs ? [] : docsManifestPages(manifest).filter(page => rendered.has(page.path) && !appPage(page.path) && !(page.source && adapted.has(page.source)))
           const problems = docsSeoProblems(pages, sitemap, {
             endpoints: config.mcp ? ["/mcp"] : [],
+            playgrounds: docsManifestPages(manifest).filter(page => page.layout === "playground").map(page => page.path),
             siteUrl: Boolean(config.site.url),
             withSourceLocation: candidates.length ? docsContentSeoLocation(await checkContent(), new Map(candidates.map(page => [page.path, page])), config.appBase) : undefined,
           })
