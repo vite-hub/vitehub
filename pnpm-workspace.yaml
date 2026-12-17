@@ -167,7 +167,6 @@ catalogs:
   runtime:
     "@standard-schema/spec": ^1.1.0
     "@valibot/to-json-schema": ^1.8.1
-    birpc: ^4.2.0
     diff: ^9.0.0
     nostics: 1.4.0
     ocache: ^0.3.2
@@ -175,6 +174,7 @@ catalogs:
     my-bad: 1.3.1
     readerly: 0.2.1
     whoacted: 0.1.0
+    whocalls: ^0.1.0
     standard-context: 0.0.4
     valibot: ^1.6.0
     zod: ^4.6.7
@@ -293,6 +293,10 @@ patchedDependencies:
   # Remove each hunk when the kit moves to a release with its fix.
   "@ui-sdk/core@0.1.0-beta.25": patches/@ui-sdk__core@0.1.0-beta.25.patch
   "@vercel/blob@2.9.0": patches/@vercel__blob@2.9.0.patch
+  # Rolldown resolves the entries while it loads modules, so an entry that another entry imports first can start as a
+  # non-entry. The dts plugin of `vp pack` then emits no declaration file for it, and publint fails on the missing
+  # `types` file. The patch reads the entry list that the plugin resolves in `buildStart`. See UPSTREAM.md.
+  "@voidzero-dev/vite-plus-core@8.4.2000": patches/@voidzero-dev__vite-plus-core@8.4.2000.patch
   # Cloudflare dev (Nitro 3 `miniflare` runner) served `require("*.json")` as CommonJS, so workerd failed to parse it
   # and @nuxt/icon's dev server bundle returned 500. The patch serves .json files as JSON modules. Remove it when an
   # env-runner release has the fix (https://github.com/unjs/env-runner/pull/111, for unjs/env-runner#110) and Nitro
@@ -312,6 +316,7 @@ patchedDependencies:
   vite-doctor@0.3.3: patches/vite-doctor@0.3.3.patch
 minimumReleaseAgeExclude:
   - whoacted@0.1.0
+  - whocalls@0.1.0
   - whoasks@0.1.0
   - "@ai-sdk/mcp@2.0.103 || 2.0.114"
   - "@cloudflare/workers-types@5.20261123.1"

@@ -93,7 +93,7 @@ pnpm dev
 ```
 
 1. Open `http://localhost:3000/api/status` in your browser to see `{"ok":true}`.
-2. In a second terminal, run `pnpm vitehub logs list --json`. Find the event with the message `Status checked`. It has your `message` and `deployment` fields, and the `path` `/api/status`.
+2. In a second terminal, run `pnpm vitehub logs list --json`. In `output`, find the event with the message `Status checked`. It has your `message` and `deployment` fields, and the `path` `/api/status`.
 3. Refresh `/api/status` and run the command again to see the new event.
 
 The Logs section of the [Console](/docs/console) reads the same events with the `logs.list` operation, in its Explorer and Stream views.

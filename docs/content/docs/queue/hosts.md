@@ -79,7 +79,7 @@ pnpm vitehub queue jobs clear --state dead --yes
 - `queue jobs retry` runs a job now. A dead job gets new attempts. With `--queue <name> --state dead`, it retries every dead job of that queue in batches of 500. It skips a dead job when a live job, or a newer dead job, holds its `idempotencyKey`, and prints the skipped message IDs.
 - `queue jobs clear` removes pending and dead jobs. It asks to confirm on a terminal and needs `--yes` elsewhere.
 
-Each command takes `--json`, and `--url` for a deployed app. The Console and agents run the same `queue.jobs-*` operations.
+Each command takes `--json`, which prints the [result document](/docs/cli/inspect#result-document), and `--url` for a deployed app. The Console and agents run the same `queue.jobs-*` operations.
 
 With `host: 'node'` and no Postgres Database, the built server also uses the local provider, in Docker and in a StackBlitz WebContainer too. Jobs survive a restart on the same disk. In Docker, mount `.vitehub/data` as a volume, or a new container loses them. Run one server process per folder. [Local delivery](/docs/queue/limits-and-errors#local-delivery) lists the retry and dead-job rules.
 

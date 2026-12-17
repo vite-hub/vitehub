@@ -17,6 +17,6 @@ export interface FakeGroup<State extends object = object> {
   state: State
 }
 
-export const failure = (status: number, code: string, message: string) => Response.json({ code, message, ok: false, status }, { status })
+export const failure = (status: number, code: string, message: string) => Response.json({ ok: false, failure: { code, why: message, status } }, { status })
 
-export const ok = (value: unknown, status = 200) => Response.json({ ok: true, value }, { status })
+export const ok = (output: unknown, status = 200) => Response.json({ ok: true, output }, { status })

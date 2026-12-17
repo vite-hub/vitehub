@@ -30,15 +30,15 @@ const roles = ["comments-read", "comments-write"].map(id => ({ id, label: id }))
 const clients: ReturnType<typeof createClient>[] = []
 
 function stubApp(deniedSurface?: "cli" | "mcp") {
-  vi.stubGlobal("fetch", vi.fn(async (_target: Request | string | URL, init?: RequestInit) => {
-    const body: unknown = JSON.parse(init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : String(init?.body ?? "{}"))
-    const { operation } = operationRpcRequest(body)
+  vi.stubGlobal("fetch", vi.fn(async (target: Request | string | URL, init?: RequestInit) => {
+    const body = init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : String(init?.body ?? "")
+    const { operation } = operationRpcRequest(target, body)
     const headers = new Headers(init?.headers)
     const caller: unknown = JSON.parse(Buffer.from(headers.get("x-vitehub-caller") ?? "", "base64url").toString())
     if (deniedSurface && operation === "site.access" && caller instanceof Object && Reflect.get(caller, "surface") === deniedSurface) {
-      return operationRpcResponse(body, { code: "CONSOLE_ACCESS_DENIED", message: "This surface is not allowed.", ok: false, status: 403 })
+      return operationRpcResponse(target, { failure: { code: "CONSOLE_ACCESS_DENIED", status: 403, why: "This surface is not allowed." }, ok: false })
     }
-    return operationRpcResponse(body, { ok: true, value: operation === "project.get" ? { reference: [] } : { write: true, roles } })
+    return operationRpcResponse(target, { ok: true, output: operation === "project.get" ? { reference: [] } : { write: true, roles } })
   }))
 }
 
@@ -83,7 +83,7 @@ describe("app env operations", () => {
     const listed = await ada("app-env.list")
     expect(listed).toMatchObject({ canReveal: true, variables: [{ name: "API_TOKEN" }] })
     expect(JSON.stringify(listed)).not.toContain(canary)
-    await expect(ada("app-env.reveal", { names: ["API_TOKEN"] })).resolves.toEqual({ stage: "production", values: { API_TOKEN: canary } })
+    await expect(ada("app-env.reveal", { names: ["API_TOKEN"] }, "cli")).resolves.toEqual({ stage: "production", values: { API_TOKEN: canary } })
     await expect(ada("app-env.delete", { confirm: true, name: "API_TOKEN" })).resolves.toEqual({ deleted: "API_TOKEN", stage: "production" })
     await expect(ada("app-env.delete", { confirm: true, name: "API_TOKEN" })).rejects.toMatchObject({ code: "CONSOLE_ENV_NOT_FOUND", status: 404 })
   })
@@ -93,7 +93,7 @@ describe("app env operations", () => {
     await ada("app-env.set", { name: "API_TOKEN", value: canary })
     await expect(bob("app-env.list")).resolves.toMatchObject({ canReveal: false, variables: [{ name: "API_TOKEN" }] })
     for (const [name, input] of [["app-env.set", { name: "API_TOKEN", value: "x" }], ["app-env.delete", { confirm: true, name: "API_TOKEN" }], ["app-env.reveal", {}]] as const) {
-      await expect(bob(name, input), name).rejects.toMatchObject({ code: "CONSOLE_ENV_FORBIDDEN", status: 403 })
+      await expect(bob(name, input, "cli"), name).rejects.toMatchObject({ code: "CONSOLE_ENV_FORBIDDEN", status: 403 })
     }
   })
 
@@ -104,7 +104,8 @@ describe("app env operations", () => {
     await expect(ada("app-env.delete", { confirm: false, name: "API_TOKEN" })).rejects.toMatchObject({ status: 400 })
     await expect(ada("app-env.list")).resolves.toMatchObject({ variables: [{ name: "API_TOKEN" }] })
     const reveal = consoleOperations.find(operation => operation.name === "app-env.reveal")
-    expect(reveal).toMatchObject({ mcp: false, reason: expect.stringContaining("context") })
+    expect(reveal).toMatchObject({ exclude: { mcp: expect.stringContaining("context") } })
+    await expect(ada("app-env.reveal")).rejects.toMatchObject({ code: "WHOCALLS_EXCLUDED", status: 404 })
   })
 })
 

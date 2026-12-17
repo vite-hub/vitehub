@@ -8,7 +8,7 @@ import { decodeAgentRouteParam, encodeAgentRouteParam } from "../../console/runt
 import { agentConsole } from "../../console/runtime/server/agent-console.ts"
 import { consoleAgentInvokerProfiles, getConsoleAgentCapabilities, getConsoleAgentDefinition } from "../../console/runtime/server/agents.ts"
 import { consoleAccessInvoker, consoleRequest, withConsoleAccess, type ConsoleAccess, type ConsoleAccessRoute } from "../../console/runtime/server/access.ts"
-import { assertConsoleRequest, consoleRequestJSON, consoleRequestURL, setConsoleResponseStatus } from "../../console/runtime/server/request.ts"
+import { assertConsoleRequest, consoleRequestJSON, consoleRequestURL } from "../../console/runtime/server/request.ts"
 import { consoleHttpError } from "../../console/runtime/server/http-error.ts"
 
 import type { Message } from "@vite-hub/agent"
@@ -145,7 +145,6 @@ const agentInvocationsHandler: (event: ConsoleRequestEvent, access: ConsoleAcces
   }
   context.waitUntil(waitForInvocation(controller))
   const id = await agentInvocationId(controller.id, name)
-  setConsoleResponseStatus(event, 202)
   return {
     agent: name,
     id,

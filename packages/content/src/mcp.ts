@@ -101,6 +101,13 @@ function json(value: unknown): McpToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value) }], isError: false }
 }
 
+function pageList(pages: ContentPageSummary[], skip: number, limit: number): McpToolResult {
+  const result = json(pages.slice(skip, skip + limit))
+  const end = skip + limit
+  if (pages.length > end) result.content.push({ type: "text", text: `Pages ${skip + 1} to ${end} of ${pages.length}. Pass offset ${end} for the next ones.` })
+  return result
+}
+
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
 
 const contentPageQueryCharacters = 200
@@ -155,10 +162,10 @@ Pass query, a few words such as "rate limit" or an error code, to get the ${cont
     },
     handler: async ({ query, offset }) => {
       const skip = Number(offset ?? 0)
-      if (typeof query !== "string") return json(await content.pages({ site, offset: skip, limit: contentPageListLimit }))
+      const pages = await allPages(content, site)
+      if (typeof query !== "string") return pageList(pages, skip, contentPageListLimit)
       const words = queryWords(query)
-      if (!words.length) return json([])
-      return json(matchingPages(await allPages(content, site), words).slice(skip, skip + contentPageMatchesLimit))
+      return pageList(words.length ? matchingPages(pages, words) : [], skip, contentPageMatchesLimit)
     },
   }
   const getPage: McpTool = {

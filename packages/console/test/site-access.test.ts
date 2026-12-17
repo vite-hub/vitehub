@@ -44,7 +44,7 @@ const lanAppUrl = "http://192.168.0.43:4749"
 let rpcAppUrl = appUrl
 const clients: ReturnType<typeof createClient>[] = []
 const commentRoles = ["comments-read", "comments-write", "comments-resolve", "comments-delete"].map(id => ({ id, label: id }))
-const app: { answer: OperationRpcTestResult, mcp: string[], name?: string, calls: { operation: string, user: string }[] } = { answer: { ok: true, value: { write: true, roles: commentRoles } }, mcp: [], calls: [] }
+const app: { answer: OperationRpcTestResult, mcp: string[], name?: string, calls: { operation: string, user: string }[] } = { answer: { ok: true, output: { write: true, roles: commentRoles } }, mcp: [], calls: [] }
 
 function callerOf(headers: Headers): string {
   const caller: unknown = JSON.parse(Buffer.from(headers.get("x-vitehub-caller") ?? "", "base64url").toString())
@@ -53,23 +53,23 @@ function callerOf(headers: Headers): string {
 
 beforeEach(() => {
   vi.stubEnv("VITEHUB_CONSOLE_SECRET", consoleSecret)
-  app.answer = { ok: true, value: { write: true, roles: commentRoles } }
+  app.answer = { ok: true, output: { write: true, roles: commentRoles } }
   app.mcp = []
   delete app.name
   app.calls.length = 0
   rpcAppUrl = appUrl
   vi.stubGlobal("fetch", vi.fn(async (target: Request | string | URL, init?: RequestInit) => {
-    expect(String(target)).toBe(`${rpcAppUrl}/_vitehub/rpc`)
-    const body: unknown = JSON.parse(init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : String(init?.body ?? "{}"))
-    const { operation } = operationRpcRequest(body)
+    const body = init?.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : String(init?.body ?? "")
+    const { operation } = operationRpcRequest(target, body)
+    expect(String(target)).toBe(`${rpcAppUrl}/_vitehub/rpc/${operation}`)
     const headers = new Headers(init?.headers)
     app.calls.push({ operation, user: callerOf(headers) })
     if (operation === "project.get") {
       const caller: unknown = JSON.parse(Buffer.from(headers.get("x-vitehub-caller") ?? "", "base64url").toString())
       expect(caller).toMatchObject({ surface: "mcp" })
-      return operationRpcResponse(body, { ok: true, value: { ...(app.name ? { name: app.name } : {}), reference: app.mcp.map(name => ({ name })) } })
+      return operationRpcResponse(target, { ok: true, output: { ...(app.name ? { name: app.name } : {}), reference: app.mcp.map(name => ({ name })) } })
     }
-    return operationRpcResponse(body, app.answer)
+    return operationRpcResponse(target, app.answer)
   }))
 })
 afterEach(() => {
@@ -342,18 +342,18 @@ describe("Site access in the Console", () => {
   })
 
   it("limits comments on visits and pass renewal without requiring Site management", async () => {
-    app.answer = { ok: true, value: { write: true, signedRoles: true, roles: commentRoles } }
+    app.answer = { ok: true, output: { write: true, signedRoles: true, roles: commentRoles } }
     const { client, project } = await setup()
     await client.execute("insert into member (id, organization_id, user_id, role, created_at) values ('m2', 't-ada', 'u-bob', 'member', 0)")
     await client.execute({ sql: "insert into console_member_apps (member_id, project_ids, project_sections) values ('m2', ?, ?)", args: [JSON.stringify([project.id]), JSON.stringify({ [project.id]: ["comments:read"] })] })
-    vi.stubGlobal("fetch", async (_target: unknown, init?: RequestInit) => {
-      const body: unknown = JSON.parse(new TextDecoder().decode(init?.body as ArrayBuffer))
-      const { operation } = operationRpcRequest(body)
+    vi.stubGlobal("fetch", async (target: Request | string | URL, init?: RequestInit) => {
+      const body = new TextDecoder().decode(init?.body as ArrayBuffer)
+      const { operation } = operationRpcRequest(target, body)
       const caller: unknown = JSON.parse(Buffer.from(new Headers(init?.headers).get("x-vitehub-caller") ?? "", "base64url").toString())
-      if (operation === "project.get") return operationRpcResponse(body, { ok: true, value: { reference: [] } })
+      if (operation === "project.get") return operationRpcResponse(target, { ok: true, output: { reference: [] } })
       expect(operation).toBe("site.access")
-      return operationRpcResponse(body, Object.hasOwn(Object(caller), "sections")
-        ? { ok: false, code: "CONSOLE_ACCESS_DENIED", message: "No Site section.", status: 403 }
+      return operationRpcResponse(target, Object.hasOwn(Object(caller), "sections")
+        ? { failure: { code: "CONSOLE_ACCESS_DENIED", status: 403, why: "No Site section." }, ok: false }
         : app.answer)
     })
     state.user = { id: "u-bob" }
@@ -380,17 +380,17 @@ describe("Site access in the Console", () => {
     await client.execute({ sql: "update console_member_apps set project_sections = ? where member_id = 'm2'", args: [JSON.stringify({ [project.id]: ["logs"] })] })
     const limited = await visitApp(pass)
     expect(await verifyAt(project, limited.location, limited.appState)).toMatchObject({ ok: true, claims: { roles: ["console"] } })
-    app.answer = { ok: true, value: { write: true, roles: commentRoles } }
+    app.answer = { ok: true, output: { write: true, roles: commentRoles } }
     expect((await token()).status).toBe(403)
 
-    app.answer = { ok: true, value: { write: false, roles: commentRoles } }
+    app.answer = { ok: true, output: { write: false, roles: commentRoles } }
     expect((await token()).status).toBe(403)
     expect((await visitApp(pass)).location).toMatch(/^\/open\?/)
   })
 
   it("asks the app for its Site access policy before each action, and gives only the roles of that policy", async () => {
     const { project, api } = await setup()
-    app.answer = { ok: true, value: { write: false, roles: commentRoles.slice(0, 1) } }
+    app.answer = { ok: true, output: { write: false, roles: commentRoles.slice(0, 1) } }
     const overview = await api("GET", "")
     expect(overview.status).toBe(200)
     expect(overview.body).not.toHaveProperty("members")
@@ -399,13 +399,13 @@ describe("Site access in the Console", () => {
       expect(await api("POST", path, body), path).toMatchObject({ status: 403, body: { code: "CONSOLE_SITE_FORBIDDEN" } })
     }
 
-    app.answer = { ok: true, value: { write: true, roles: commentRoles.slice(0, 1) } }
+    app.answer = { ok: true, output: { write: true, roles: commentRoles.slice(0, 1) } }
     expect(await api("POST", "/invites", { name: "Grace", grants: ["comments-write"] })).toMatchObject({ status: 400, body: { message: expect.stringContaining("no role comments-write") } })
     const appState = createSiteState()
     const token = await api("POST", "/token", { path: "/docs", state: await siteStateHash(appState) })
     expect(await verifyAt(project, String(token.body.url), appState)).toMatchObject({ ok: true, claims: { roles: ["console", "comments-read"] } })
 
-    app.answer = { ok: false, code: "CONSOLE_ACCESS_DENIED", message: "Only admins manage Site access.", status: 403 }
+    app.answer = { failure: { code: "CONSOLE_ACCESS_DENIED", status: 403, why: "Only admins manage Site access." }, ok: false }
     expect(await api("GET", "")).toMatchObject({ status: 403, body: { code: "CONSOLE_ACCESS_DENIED" } })
     state.user = { id: "u-ada" }
     expect((await visitApp(undefined)).location).toMatch(/^\/open\?/)
@@ -473,23 +473,23 @@ describe("Site access in the Console", () => {
   it("checks the app policy of a code's member before it uses the code", async () => {
     const { api } = await setup()
     const code = await api("POST", "/codes", {})
-    app.answer = { ok: false, code: "CONSOLE_ACCESS_DENIED", message: "No Site access.", status: 403 }
+    app.answer = { failure: { code: "CONSOLE_ACCESS_DENIED", status: 403, why: "No Site access." }, ok: false }
     const refused = await codePage.fetch(new Request(String(code.body.url)))
     expect(refused.status).toBe(403)
     expect(refused.headers.getSetCookie()).toEqual([])
-    app.answer = { ok: true, value: { write: true, roles: commentRoles } }
+    app.answer = { ok: true, output: { write: true, roles: commentRoles } }
     expect((await codePage.fetch(new Request(String(code.body.url)))).status).toBe(303)
   })
 
   it("checks the app policy of the inviter before it uses an invite", async () => {
     const { api } = await setup()
     const created = await api("POST", "/invites", { name: "Grace", grants: ["comments-write"] })
-    app.answer = { ok: true, value: { write: true, roles: commentRoles.slice(0, 1) } }
+    app.answer = { ok: true, output: { write: true, roles: commentRoles.slice(0, 1) } }
     const refused = await invitePage.fetch(new Request(String(created.body.url)))
     expect(refused.status).toBe(403)
     expect(refused.headers.getSetCookie()).toEqual([])
     expect((await api("GET", "")).body.invites).toMatchObject([{ name: "Grace" }])
-    app.answer = { ok: true, value: { write: true, roles: commentRoles } }
+    app.answer = { ok: true, output: { write: true, roles: commentRoles } }
     expect((await invitePage.fetch(new Request(String(created.body.url)))).status).toBe(303)
   })
 
@@ -500,15 +500,15 @@ describe("Site access in the Console", () => {
     app.calls.length = 0
     expect((await visitApp(cookie)).location).toMatch(/^https:\/\/app\.example\.com\//)
     expect(app.calls).toEqual([{ operation: "site.access", user: "u-ada" }])
-    app.answer = { ok: true, value: { write: true, roles: commentRoles.slice(0, 1) } }
+    app.answer = { ok: true, output: { write: true, roles: commentRoles.slice(0, 1) } }
     expect((await visitApp(cookie)).location).toMatch(/^\/open\?/)
-    app.answer = { ok: true, value: { write: false, roles: commentRoles } }
+    app.answer = { ok: true, output: { write: false, roles: commentRoles } }
     expect((await visitApp(cookie)).location).toMatch(/^\/open\?/)
   })
 
   it("refuses a guest invite with a membersOnly role", async () => {
     const { api } = await setup()
-    app.answer = { ok: true, value: { write: true, roles: [...commentRoles, { id: "site-admin", label: "Site admin", membersOnly: true }] } }
+    app.answer = { ok: true, output: { write: true, roles: [...commentRoles, { id: "site-admin", label: "Site admin", membersOnly: true }] } }
     expect(await api("POST", "/invites", { name: "Grace", grants: ["site-admin"] })).toMatchObject({ status: 400, body: { message: expect.stringContaining("Only members get site-admin") } })
   })
 
@@ -527,7 +527,7 @@ describe("Site access in the Console", () => {
     const code = await api("POST", "/codes", {})
     const cookie = cookieOf(await codePage.fetch(new Request(String(code.body.url))))
     await visitApp(cookie)
-    app.answer = { ok: true, value: { write: true, roles: commentRoles.slice(0, 1) } }
+    app.answer = { ok: true, output: { write: true, roles: commentRoles.slice(0, 1) } }
     expect((await api("GET", "")).body.sessions).toMatchObject([{ kind: "member", grants: ["console", ...commentRoles.map(role => role.id)] }])
   })
 
@@ -582,7 +582,7 @@ describe("Impersonation and Content preview in the Console", () => {
 
   it("checks the action with the app as the member, keeps it in this browser for 60 seconds, and signs a token of its kind at /visit", async () => {
     const { project, open } = await setup()
-    app.answer = { ok: true, value: { path: "/" } }
+    app.answer = { ok: true, output: { path: "/" } }
     const opened = await open(start)
     expect(opened.status).toBe(201)
     const body = await opened.json() as { url: string, expiresAt: string }
@@ -612,7 +612,7 @@ describe("Impersonation and Content preview in the Console", () => {
 
   it("opens an action only from a JSON request of the Console origin, and /visit uses the intent only with GET", async () => {
     const { open } = await setup()
-    app.answer = { ok: true, value: { path: "/" } }
+    app.answer = { ok: true, output: { path: "/" } }
     expect((await open(start, { "content-type": "text/plain" })).status).toBe(415)
     expect((await open(start, { "sec-fetch-site": "same-site" })).status).toBe(403)
     expect(app.calls).toEqual([])
@@ -626,7 +626,7 @@ describe("Impersonation and Content preview in the Console", () => {
 
   it("answers the path of a document preview from the app", async () => {
     const { open } = await setup()
-    app.answer = { ok: true, value: { path: "/blog/hello?draft=1" } }
+    app.answer = { ok: true, output: { path: "/blog/hello?draft=1" } }
     const opened = await open({ kind: "preview", target: { collection: "posts", id: "hello", section: "content" } })
     expect(opened.status).toBe(201)
     expect(new URL((await opened.json() as { url: string }).url).searchParams.get("return")).toBe("/blog/hello?draft=1")
@@ -641,18 +641,18 @@ describe("Impersonation and Content preview in the Console", () => {
       expect(await response.json()).toMatchObject({ code: "CONSOLE_SITE_ACTION_INVALID" })
       expect(response.headers.getSetCookie()).toEqual([])
     }
-    app.answer = { ok: false, code: "CONSOLE_ACCESS_DENIED", message: "Impersonation is off.", status: 404 }
+    app.answer = { failure: { code: "CONSOLE_ACCESS_DENIED", status: 404, why: "Impersonation is off." }, ok: false }
     const refused = await open(start)
     expect(refused.status).toBe(404)
     expect(await refused.json()).toMatchObject({ code: "CONSOLE_ACCESS_DENIED", message: "The app refused it: Impersonation is off." })
     expect(refused.headers.getSetCookie()).toEqual([])
-    app.answer = { ok: true, value: { path: "https://evil.example/" } }
+    app.answer = { ok: true, output: { path: "https://evil.example/" } }
     expect((await open(start)).status).toBe(502)
   })
 
   it("signs no token for another Console account, another app, or after the app refuses the action at /visit", async () => {
     const { open } = await setup()
-    app.answer = { ok: true, value: { path: "/" } }
+    app.answer = { ok: true, output: { path: "/" } }
     const opened = await open(start)
     const { url } = await opened.json() as { url: string }
     const cookie = cookieOf(opened)
@@ -667,7 +667,7 @@ describe("Impersonation and Content preview in the Console", () => {
     expect(elsewhere.response.status).toBe(400)
     expect(elsewhere.location).toBe("")
 
-    app.answer = { ok: false, code: "CONSOLE_ACCESS_DENIED", message: "Only admins impersonate.", status: 403 }
+    app.answer = { failure: { code: "CONSOLE_ACCESS_DENIED", status: 403, why: "Only admins impersonate." }, ok: false }
     const refused = await intentVisit(url, cookie)
     expect(refused.response.status).toBe(403)
     expect(await refused.response.text()).toContain("Only admins impersonate. (CONSOLE_ACCESS_DENIED)")
@@ -695,7 +695,7 @@ describe("Impersonation and Content preview in the Console", () => {
       const other = (await (kind === "site" ? store.registerSite(input) : store.create(input)))!
       await client.execute({ sql: "update console_projects set created_at = 0 where id = ?", args: [other.id] })
       state.user = { id: "u-ada" }
-      app.answer = { ok: true, value: { path: "/blog/hello" } }
+      app.answer = { ok: true, output: { path: "/blog/hello" } }
       return { project, other }
     }
 
@@ -721,14 +721,14 @@ describe("Impersonation and Content preview in the Console", () => {
       expect(await verifyAt(project, location, appState, "preview")).toMatchObject({ ok: true, claims: { target } })
       expect(fetchApp).toHaveBeenCalledTimes(3)
 
-      app.answer = { ok: false, code: "CONSOLE_ACCESS_DENIED", message: "No draft access.", status: 403 }
+      app.answer = { failure: { code: "CONSOLE_ACCESS_DENIED", status: 403, why: "No draft access." }, ok: false }
       expect((await draftVisit(appUrl)).response.status).toBe(403)
       expect(fetchApp).toHaveBeenCalledTimes(4)
     })
 
     it("signs the preview token for a signed-in member in one answer, with no intent cookie", async () => {
       const { project } = await setup()
-      app.answer = { ok: true, value: { path: "/blog/hello" } }
+      app.answer = { ok: true, output: { path: "/blog/hello" } }
       state.user = { id: "u-ada" }
       const visited = await draftVisit("https://app.example.com/portal")
       expect(visited.response.status).toBe(303)
@@ -756,12 +756,12 @@ describe("Impersonation and Content preview in the Console", () => {
 
     it("signs nothing for a person who is not a member, an app that is not linked, or a document that the app refuses", async () => {
       await setup()
-      app.answer = { ok: true, value: { path: "/blog/hello" } }
+      app.answer = { ok: true, output: { path: "/blog/hello" } }
       state.user = { id: "u-bob" }
       expect((await draftVisit("https://app.example.com/portal")).response.status).toBe(403)
       state.user = { id: "u-ada" }
       expect((await draftVisit("https://other.example.com")).response.status).toBe(403)
-      app.answer = { ok: false, code: "CONSOLE_ACCESS_DENIED", message: "No draft access.", status: 403 }
+      app.answer = { failure: { code: "CONSOLE_ACCESS_DENIED", status: 403, why: "No draft access." }, ok: false }
       const refused = await draftVisit("https://app.example.com/portal")
       expect(refused.response.status).toBe(403)
       expect(refused.location).toBe("")

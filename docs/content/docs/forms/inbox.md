@@ -49,7 +49,7 @@ ID                                    FORM     STATUS  SENT AT                  
 | `--form <name>` | `list` | Filter by form name, such as `contact`. |
 | `--status <status>` | `list` | Filter by `open`, `done`, or `spam`. |
 | `--limit <n>` | `list` | Number of messages to return (`1` to `500`). |
-| `--json` | `list`, `get`, `mark` | Print machine-readable JSON. |
+| `--json` | `list`, `get`, `mark` | Print the [result document](/docs/cli/inspect#result-document). |
 
 ## Browse in the Console
 

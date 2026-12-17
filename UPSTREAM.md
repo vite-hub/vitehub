@@ -19,6 +19,7 @@ The upstream issue or pull request is still open.
 | --- | --- | --- | --- |
 | `packages/browser/vite.config.ts` | `browser` | Not reported. | A combined `vp pack` build emits `drivers/cdp.d.ts` even when `internal/host-driver` imports the driver before its entry resolves. |
 | `packages/i18n/vite.config.ts` | `i18n` | Not reported. | A combined `vp pack` build emits `runtime.d.ts` even when `index` imports the runtime before its entry resolves. |
+| `patches/@voidzero-dev__vite-plus-core@8.4.2000.patch` | `createGeneratePlugin` (`isEntry`) | Not reported. | The dts plugin of `vp pack` emits the declaration file of every entry, also when another entry imports it before Rolldown resolves the entry. |
 
 ### babel/babel
 
@@ -125,6 +126,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/vite-hub/src/nuxt.ts` | `installNitroBuildPlugins` (the `createFileUrlPlugin()` entry, from `packages/internal/src/build/rolldown.ts`) | Not reported. | The WASI binding of Rolldown (`@rolldown/binding-wasm32-wasi`, used in WebContainers) resolves `file://` import specifiers. It keeps them as external imports now, with no warning, so a Nitro dev server loads the app file with Node and fails on an extensionless import. |
+| `packages/docs/src/nuxt.ts` | `docsNuxtModule` (the `nitro.rolldownConfig` default in the `nitro:config` hook) | [rolldown#12386](https://github.com/rolldown/rolldown/pull/12386) (open) reserves the public export names first, and the reproduction builds on its branch. [Reproduction](https://github.com/onmax/repros/tree/repro/rolldown-duplicated-export/rolldown-duplicated-export): with `output.minifyInternalExports: false`, which Nitro sets, Rolldown 1.5.1 writes a chunk that exports two values under one name. In a docs site it is the `comark-ui` chart chunk, and the prerender build stops on `Duplicated export`. | The Rolldown of the lowest supported Nuxt and Nitro includes rolldown#12386 and builds the reproduction with `minifyInternalExports: false`. Then Nitro's own default can apply again. |
 
 ### nuxt/test-utils
 
@@ -159,6 +161,12 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `vitest.shared.ts` | `keepConfigWorkerLimit` | Not reported (Vitest 5.1.2 applies `VITEST_MAX_WORKERS` after the config, so a higher value overrides `fileParallelism: false` and a lower `maxWorkers`, and suites that must run serial run in parallel). | `VITEST_MAX_WORKERS` no longer overrides `fileParallelism: false` or a lower `maxWorkers` in the config. |
+
+### vercel-labs/ui
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/vite-hub/src/console/runtime/components/console-rail.vue` | `goToPending`, `endGoTo`, `cancelGoTo` | [ui#2259](https://github.com/vercel-labs/ui/pull/2259) adds key sequences such as `g then i`. | The lowest supported `@ui-sdk/vue` runs key sequences. Then register each "Go to" chord as one shortcut. |
 
 ### words-with-agents/vite-doctor
 

@@ -1,4 +1,4 @@
-import { operationRpcPath } from "@vite-hub/internal/operation-rpc"
+import { operationRpcBase, operationRpcPath } from "@vite-hub/internal/operation-rpc"
 
 import { consoleState } from "../../internal.ts"
 import { consoleAccessWrites, readConsoleOperationUser, withConsoleAccess, type ConsoleAccess, type ConsoleAccessRoute } from "./access.ts"
@@ -77,9 +77,7 @@ function readActionFailure(error: unknown): ConsoleActionFailure | undefined {
 
 /** A Console request error that the RPC response returns with its code and details. */
 export function consoleActionError(failure: ConsoleActionFailure): Error {
-  const error = Object.assign(consoleRequestError(failure.status, failure.message), { consoleCode: failure.code })
-  if (failure.details) Object.assign(error, { consoleDetails: failure.details })
-  return error
+  return Object.assign(consoleRequestError(failure.status, failure.message), { code: failure.code, details: failure.details, docs: undefined, fix: undefined })
 }
 
 /** Install the document editor sections of one project. Generated Console output calls this. */
@@ -192,7 +190,7 @@ export async function checkConsoleDocumentPreview(
   const page = new URL(url, "http://vitehub.invalid")
   const rpc = context.request ? new URL(context.request.url) : undefined
   if (page.origin !== "http://vitehub.invalid" && page.origin !== rpc?.origin) throw consoleRequestError(409, "The page URL of the document is not on this app.")
-  const base = rpc?.pathname.endsWith(operationRpcPath) ? rpc.pathname.slice(0, -operationRpcPath.length) : ""
+  const base = rpc ? operationRpcBase(rpc.pathname)?.slice(0, -operationRpcPath.length) ?? "" : ""
   const below = base && (page.pathname === base || page.pathname.startsWith(`${base}/`)) ? page.pathname.slice(base.length) || "/" : page.pathname
   return { path: `${below}${page.search}` }
 }

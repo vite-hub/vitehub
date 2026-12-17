@@ -51,7 +51,7 @@ function mount() {
       await nextTick()
     },
     submit: () => form.dispatchEvent(new Event("submit", { cancelable: true })),
-    finish: () => resolveRename(Response.json({ ok: true, value: {} })),
+    finish: () => resolveRename(Response.json({ ok: true, output: {} })),
   }
 }
 

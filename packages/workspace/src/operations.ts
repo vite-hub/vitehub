@@ -3,7 +3,7 @@ import * as v from "valibot"
 
 import { workspaceCommitRequestBytes, workspaceHistoryDefaultLimit, workspaceHistoryMaximumLimit } from "./results.ts"
 
-import type { AnyOperation, OperationDefinition } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationDefinition, OperationInit } from "@vite-hub/internal/operations"
 import type { WorkspaceChanges, WorkspaceCommitResult, WorkspaceStaleList, WorkspaceHistoryDetails, WorkspaceHistoryFile, WorkspaceHistoryList, WorkspaceHistoryRefs, WorkspaceHistoryRevision } from "./results.ts"
 
 const runtime = () => import("./runtime/operations.ts")
@@ -11,7 +11,7 @@ const runtime = () => import("./runtime/operations.ts")
 const name = v.pipe(v.string(), v.check(value => value.trim() !== "", "Name a Workspace."))
 const nonEmpty = (message: string) => v.pipe(v.string(), v.check(value => value !== "", message))
 
-function defineWorkspaceOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "kind" | "section" | "user">, kind: "read" | "write" = "read"): OperationDefinition<Input, Output> {
+function defineWorkspaceOperation<Input, Output>(definition: Omit<OperationInit<Input, Output> & { name: string }, "kind" | "section" | "user">, kind: "read" | "write" = "read"): OperationDefinition<Input, Output> {
   return defineOperation({ ...definition, kind, section: "workspaces", ...(kind === "read" ? { user: false as const } : {}) })
 }
 
@@ -69,7 +69,7 @@ function formatShow(result: WorkspaceHistoryDetails): string {
 }
 
 const history = defineWorkspaceOperation<{ cursor?: string, limit?: number, ref?: string, workspace: string }, WorkspaceHistoryList>({
-  cli: { command: "history", format: formatHistory, namespace: "workspace", positional: ["workspace"] },
+  cli: { format: formatHistory, positional: ["workspace"] },
   description: `List the retained revisions of a Workspace, newest first. Without \`ref\`, the list merges every ref. \`limit\` defaults to ${workspaceHistoryDefaultLimit}.`,
   input: v.object({
     cursor: v.optional(nonEmpty("The cursor cannot be empty.")),
@@ -77,26 +77,29 @@ const history = defineWorkspaceOperation<{ cursor?: string, limit?: number, ref?
     ref: v.optional(nonEmpty("The ref cannot be empty.")),
     workspace: name,
   }),
+  mcp: { catalog: true },
   name: "workspace.history",
   run: async input => await (await runtime()).runWorkspaceOperation("history", input),
 })
 
 const refs = defineWorkspaceOperation<{ workspace: string }, WorkspaceHistoryRefs>({
-  cli: { command: "refs", format: formatRefs, namespace: "workspace", positional: ["workspace"] },
+  cli: { format: formatRefs, positional: ["workspace"] },
   description: "List the history refs of a Workspace and the head revision of each ref.",
   input: v.object({ workspace: name }),
+  mcp: { catalog: true },
   name: "workspace.refs",
   run: async input => await (await runtime()).runWorkspaceOperation("refs", input),
 })
 
 const show = defineWorkspaceOperation<{ path?: string, target: string, workspace: string }, WorkspaceHistoryDetails>({
-  cli: { command: "get", format: formatShow, namespace: "workspace", positional: ["workspace", "target", "path"] },
+  cli: { command: ["workspace", "get"], format: formatShow, positional: ["workspace", "target", "path"] },
   description: "Show one revision of a Workspace by ref or revision id, with its files. With `path`, return that file as it was in the revision.",
   input: v.object({
     path: v.optional(nonEmpty("The path cannot be empty.")),
     target: nonEmpty("Name a ref or revision."),
     workspace: name,
   }),
+  mcp: { catalog: true },
   name: "workspace.show",
   run: async input => await (await runtime()).runWorkspaceOperation("show", input),
 })
@@ -110,7 +113,7 @@ function formatChanges(result: WorkspaceChanges): string {
 const encodedFile = v.object({ content: v.string(), encoding: v.picklist(["base64", "utf8"]) })
 
 const changes = defineWorkspaceOperation<{ content?: boolean, ref?: string, since?: string | null, workspace: string }, WorkspaceChanges>({
-  cli: { command: "changes", format: formatChanges, namespace: "workspace", positional: ["workspace"] },
+  cli: { format: formatChanges, positional: ["workspace"] },
   description: "List the files of a ref that changed since a revision, with their content at the head and at that revision. Without `since`, list every file of the head. `vitehub pull` reads it.",
   input: v.object({
     content: v.optional(v.boolean()),
@@ -118,12 +121,13 @@ const changes = defineWorkspaceOperation<{ content?: boolean, ref?: string, sinc
     since: v.optional(v.nullable(nonEmpty("The revision cannot be empty."))),
     workspace: name,
   }),
+  mcp: { catalog: true },
   name: "workspace.changes",
   run: async input => await (await runtime()).runWorkspaceChanges(input),
 })
 
 const commit = defineWorkspaceOperation<{ delete?: string[], ifHead: string | null, lease?: "override", message?: string, put?: Record<string, { content: string, encoding: "base64" | "utf8" }>, ref?: string, workspace: string }, WorkspaceCommitResult>({
-  cli: { command: "commit", namespace: "workspace", positional: ["workspace"] },
+  cli: { positional: ["workspace"] },
   description: "Commit files to a ref when its head is still `ifHead`, else fail with WORKSPACE_CONFLICT. `put` writes files and `delete` removes paths; other files keep their content. A replaced file keeps its media type and metadata. The revision records the signed-in user as its author. Workspace write rules and validators run, and a file that someone else holds an edit lease on fails the commit unless lease is override. `vitehub push` calls it.",
   input: v.object({
     delete: v.optional(v.array(nonEmpty("A path cannot be empty."))),
@@ -134,9 +138,11 @@ const commit = defineWorkspaceOperation<{ delete?: string[], ifHead: string | nu
     ref: v.optional(nonEmpty("The ref cannot be empty.")),
     workspace: name,
   }),
-  maxRequestBytes: workspaceCommitRequestBytes,
+  http: { maxBytes: workspaceCommitRequestBytes },
+  mcp: { catalog: true },
   name: "workspace.commit",
-  run: async (input, context) => await (await runtime()).runWorkspaceCommit(input, context),
+  report: (output, input) => `Committed to the ref ${input.ref ?? "main"} of the Workspace ${output.workspace}.`,
+  run: async (input, ctx) => await (await runtime()).runWorkspaceCommit(input, ctx),
 }, "write")
 
 function formatStale(result: WorkspaceStaleList): string {
@@ -146,9 +152,10 @@ function formatStale(result: WorkspaceStaleList): string {
 }
 
 const stale = defineWorkspaceOperation<{ ref?: string, workspace: string }, WorkspaceStaleList>({
-  cli: { command: "stale", format: formatStale, namespace: "workspace", positional: ["workspace"] },
+  cli: { format: formatStale, positional: ["workspace"] },
   description: "List the derived files on a ref, such as translations, whose `derivedFrom` source changed or is gone. Each changed entry has `sourceDigest`: write it as `derivedFrom.digest` after you update the file.",
   input: v.object({ ref: v.optional(nonEmpty("The ref cannot be empty.")), workspace: name }),
+  mcp: { catalog: true },
   name: "workspace.stale",
   run: async input => await (await runtime()).runWorkspaceStale(input),
 })

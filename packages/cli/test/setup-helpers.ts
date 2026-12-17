@@ -4,6 +4,7 @@ import { isBuiltin, registerHooks } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
+import { stripVTControlCharacters } from "node:util"
 
 import { afterEach, vi } from "vitest"
 
@@ -12,6 +13,7 @@ import { runViteHubCli } from "../src/index.ts"
 import type { ViteHubCliSpawn } from "@vite-hub/internal/cli"
 import type { HostCliRun } from "@vite-hub/internal/host-credentials"
 import type { ProvisionStep } from "@vite-hub/internal/provision"
+import type { Result } from "whocalls"
 
 const directories: string[] = []
 const packageResolvers: ReturnType<typeof registerHooks>[] = []
@@ -107,6 +109,7 @@ interface SetupRunOptions {
   provisionSteps?: () => readonly ProvisionStep[]
   runHostCli?: HostCliRun
   spawn?: ViteHubCliSpawn
+  terminal?: boolean
 }
 
 export async function runSetup<T = Record<string, unknown>>(args: string[], cwd: string, env: NodeJS.ProcessEnv = {}, options: SetupRunOptions = {}): Promise<SetupRun<T>> {
@@ -127,8 +130,14 @@ export async function runSetup<T = Record<string, unknown>>(args: string[], cwd:
     runHostCli: options.runHostCli ?? noHostCli,
     spawn: options.spawn ?? noSpawn,
     stderr: { write: (chunk: string | Uint8Array) => { stderr += String(chunk) } },
-    stdout: { write: (chunk: string | Uint8Array) => { stdout += String(chunk) } },
+    stdout: { isTTY: options.terminal, write: (chunk: string | Uint8Array) => { stdout += String(chunk) } },
   })
   const json = (args.includes("--json") ? JSON.parse(stdout) : {}) as T
   return { exitCode, json, loadConfig, stderr, stdout }
+}
+
+export async function runOperationCommand<T = Record<string, unknown>>(args: string[], cwd: string, env: NodeJS.ProcessEnv = {}, options: SetupRunOptions = {}) {
+  const run = await runSetup<Result<T>>(args, cwd, env, { ...options, terminal: true })
+  const text = stripVTControlCharacters(run.stdout).replace(/^✔ .*\n\n/u, "").replace(/^changed: \w+\n$/mu, "")
+  return { ...run, failure: run.json.ok ? undefined : run.json.failure, json: (run.json.ok ? run.json.output : undefined) as T, text }
 }

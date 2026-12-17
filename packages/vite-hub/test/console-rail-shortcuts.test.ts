@@ -1,11 +1,9 @@
-import { createRenderer, nextTick, reactive, ssrContextKey } from "vue"
+// @vitest-environment happy-dom
+import { mount } from "@vue/test-utils"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { nextTick, reactive } from "vue"
 
-const mocks = vi.hoisted(() => ({ push: vi.fn(), shortcuts: vi.fn(), closeDrawer: vi.fn() }))
-vi.mock("@ui-sdk/vue/shortcuts", async importOriginal => ({
-  ...await importOriginal<typeof import("@ui-sdk/vue/shortcuts")>(),
-  useShortcut: mocks.shortcuts,
-}))
+const mocks = vi.hoisted(() => ({ push: vi.fn(), closeDrawer: vi.fn() }))
 vi.mock("../src/console/runtime/client/project-session", () => ({
   useConsoleProjects: () => ({ mode: "embedded" }),
 }))
@@ -27,119 +25,116 @@ import Rail from "../src/console/runtime/components/console-rail.vue"
 import Sidebar from "../src/console/runtime/components/console-sidebar.vue"
 import { consoleSidebarOpen, setConsoleSidebarOpen } from "../src/console/runtime/client/sidebar"
 
-const renderer = createRenderer({
-  createComment: () => ({}), createElement: () => ({}), createText: () => ({}),
-  insert() {}, nextSibling: () => null, parentNode: () => null,
-  patchProp() {}, remove() {}, setElementText() {}, setText() {},
-})
+import Dialog from "../src/console/runtime/components/console-dialog.vue"
 
-class EditingElement {
-  constructor(readonly tagName: string, readonly isContentEditable = false) {}
-  matches() { return ["INPUT", "TEXTAREA", "SELECT"].includes(this.tagName) }
+function press(key: string, target: EventTarget = document.body, init: KeyboardEventInit = {}): KeyboardEvent {
+  const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, composed: true, ...init })
+  target.dispatchEvent(event)
+  return event
 }
 
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
+function add(html: string): HTMLElement {
+  document.body.insertAdjacentHTML("beforeend", html)
+  return document.body.lastElementChild as HTMLElement
+}
 
-describe("Console Go to chord focus", () => {
-  it.each([
-    new EditingElement("INPUT"),
-    new EditingElement("TEXTAREA"),
-    new EditingElement("DIV", true),
-    new EditingElement("SPAN", true),
-    new EditingElement("SELECT"),
-  ])("rejects chords that start in or cross an editor: %o", async (editor) => {
-    const target = new EventTarget()
-    const document = { activeElement: new EditingElement("BODY") }
-    vi.stubGlobal("window", target)
-    vi.stubGlobal("document", document)
-    vi.stubGlobal("HTMLElement", EditingElement)
-    const app = renderer.createApp({ ...Rail, render: () => null }, { sectionsBase: "/sections" })
-    app.provide(ssrContextKey, {})
-    app.mount({})
-    await nextTick()
-    await nextTick()
-    mocks.closeDrawer.mockClear()
-    route.fullPath = "/auth"
-    await nextTick()
-    route.fullPath = "/"
-    await nextTick()
-    expect(mocks.closeDrawer).toHaveBeenCalledTimes(2)
-    let now = 1_000
-    function key(key: string, after = 10, origin = document.activeElement) {
-      now += after
-      const event = Object.assign(new Event("keydown", { cancelable: true }), { key, composedPath: () => [origin, document.activeElement, target] })
-      Object.defineProperty(event, "timeStamp", { value: now })
-      target.dispatchEvent(event)
-      return event
-    }
-    function focus(element: EditingElement) {
-      document.activeElement = element
-      target.dispatchEvent(new Event("focusin"))
-    }
-    const body = document.activeElement
+async function mountRail() {
+  const wrapper = mount({ ...Rail, render: () => null }, { props: { sectionsBase: "/sections" } })
+  await expect.poll(() => {
+    press("g")
+    press("k")
+    return mocks.push.mock.calls.length
+  }).toBeGreaterThan(0)
+  mocks.push.mockClear()
+  return wrapper
+}
+
+afterEach(() => {
+  document.body.innerHTML = ""
+  vi.clearAllMocks()
+})
+
+describe("Console Go to chord", () => {
+  it("opens the section of the second key and closes the drawer on each route change", async () => {
+    const wrapper = await mountRail()
     try {
-      focus(editor)
-      key("g")
-      focus(body)
-      key("a")
-      expect(mocks.push).not.toHaveBeenCalled()
+      mocks.closeDrawer.mockClear()
+      route.fullPath = "/auth"
+      await nextTick()
+      route.fullPath = "/"
+      await nextTick()
+      expect(mocks.closeDrawer).toHaveBeenCalledTimes(2)
 
-      focus(body)
-      key("g", 10, editor)
-      expect(key("o", 10, editor).defaultPrevented).toBe(false)
-      key("g")
-      expect(key("o", 10, editor).defaultPrevented).toBe(false)
-      expect(mocks.push).not.toHaveBeenCalled()
-
-      key("g")
-      focus(editor)
-      focus(body)
-      key("a")
-      expect(mocks.push).not.toHaveBeenCalled()
-
-      focus(editor)
-      key("g")
-      key("a")
-      expect(mocks.push).not.toHaveBeenCalled()
-
-      focus(body)
-      key("g")
-      key("a", 801)
-      expect(mocks.push).not.toHaveBeenCalled()
-
-      key("g")
-      key("a")
-      expect(mocks.push).toHaveBeenCalledExactlyOnceWith({ name: "vitehub-console-agents" })
-      key("g")
-      key("o")
+      press("g")
+      expect(press("a").defaultPrevented).toBe(true)
+      expect(mocks.push).toHaveBeenLastCalledWith({ name: "vitehub-console-agents" })
+      press("g")
+      press("g", document.body, { repeat: true })
+      press("o")
       expect(mocks.push).toHaveBeenLastCalledWith({ name: "vitehub-console" })
-      key("g")
-      key("k")
-      expect(mocks.push).toHaveBeenLastCalledWith({ name: "vitehub-console-kv" })
-      key("g")
-      key("z")
-      key("o")
-      expect(mocks.push).toHaveBeenCalledTimes(3)
+      press("o")
+      expect(mocks.push).toHaveBeenCalledTimes(2)
     }
-    finally { app.unmount() }
+    finally { wrapper.unmount() }
+  })
+
+  it("stops after another key, a focus change, or the delay", async () => {
+    const wrapper = await mountRail()
+    try {
+      press("g")
+      press("z")
+      press("o")
+      press("g")
+      add("<button>Other</button>").focus()
+      press("o")
+      press("g")
+      await new Promise(resolve => setTimeout(resolve, 850))
+      press("o")
+      expect(mocks.push).not.toHaveBeenCalled()
+    }
+    finally { wrapper.unmount() }
+  })
+
+  it.each(["<input>", "<textarea></textarea>", "<select></select>", "<div contenteditable='true' tabindex='0'></div>"])("ignores chords that start in or cross %s", async (html) => {
+    const wrapper = await mountRail()
+    try {
+      const editor = add(html)
+      press("g", editor)
+      press("a")
+      press("g")
+      expect(press("o", editor).defaultPrevented).toBe(false)
+      press("g", editor)
+      press("a", editor)
+      expect(mocks.push).not.toHaveBeenCalled()
+    }
+    finally { wrapper.unmount() }
+  })
+
+  it("does not navigate behind a modal dialog", async () => {
+    const wrapper = await mountRail()
+    const dialog = mount(Dialog, { props: { open: true, title: "Edit" }, attachTo: document.body })
+    try {
+      await expect.poll(() => document.querySelector("[role=dialog]")).not.toBeNull()
+      const content = document.querySelector("[role=dialog]")!
+      press("g", content)
+      press("a", content)
+      expect(mocks.push).not.toHaveBeenCalled()
+    }
+    finally {
+      dialog.unmount()
+      wrapper.unmount()
+    }
   })
 })
 
-it("registers the sidebar toggle in the shared shell for app and team pages", () => {
-  vi.stubGlobal("document", new EventTarget())
-  vi.stubGlobal("requestAnimationFrame", vi.fn())
+it("toggles the sidebar in the shared shell for app and team pages", () => {
   setConsoleSidebarOpen(false)
-  const app = renderer.createApp({ ...Sidebar, render: () => null }, { homeHref: "/", homeLabel: "Apps", search: false })
-  app.provide(ssrContextKey, {})
-  app.mount({})
+  const wrapper = mount({ ...Sidebar, render: () => null }, { props: { homeHref: "/", homeLabel: "Apps", search: false } })
   try {
-    expect(mocks.shortcuts).toHaveBeenCalledTimes(1)
-    const [keys, toggle] = mocks.shortcuts.mock.calls[0]! as [string, () => void]
-    expect(keys).toBe("[")
-    toggle()
+    press("[")
     expect(consoleSidebarOpen.value).toBe(true)
-    toggle()
+    press("[")
     expect(consoleSidebarOpen.value).toBe(false)
   }
-  finally { app.unmount(); setConsoleSidebarOpen(false) }
+  finally { wrapper.unmount(); setConsoleSidebarOpen(false) }
 })

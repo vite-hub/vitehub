@@ -6,9 +6,9 @@ import { consoleAttachmentRequestBytes, consoleMediaUploadRequestBytes, maximumC
 import { consoleRequestError } from "./request.ts"
 import { loadConsoleRuntime } from "./runtime.ts"
 
-import type { AnyOperation, OperationContext, OperationDefinition } from "@vite-hub/internal/operations"
+import type { AnyOperation, OperationDefinition, OperationInit, OperationSection } from "@vite-hub/internal/operations"
 import type { ConsoleViewerBundle } from "../definitions.ts"
-import type { ConsoleAccess } from "./access.ts"
+import type { ConsoleOperationContext } from "./access.ts"
 import type { ConsoleRequestEvent } from "./request.ts"
 
 type QueryValue = string | number | boolean | readonly string[] | undefined
@@ -20,11 +20,8 @@ interface LegacyRequest {
   query?: Record<string, QueryValue>
 }
 
-/** The operation context with the Console access of the caller. */
-export type ConsoleOperationContext = Omit<OperationContext, "access"> & { access: ConsoleAccess }
-
 /** Builds the request event that a Console route handler reads, for a call of an operation. */
-export function legacyEvent(route: string, method: "GET" | "POST", request: LegacyRequest, context: ConsoleOperationContext): ConsoleRequestEvent {
+export function legacyEvent(route: string, method: "GET" | "POST", request: LegacyRequest, { app }: ConsoleOperationContext): ConsoleRequestEvent {
   const id = request.id ? `/${encodeURIComponent(request.id)}` : ""
   const url = new URL(`/_vitehub/api/${route}${id}`, "http://vitehub.local")
   for (const [key, value] of Object.entries(request.query ?? {})) {
@@ -40,13 +37,13 @@ export function legacyEvent(route: string, method: "GET" | "POST", request: Lega
     context: Object.keys(params).length ? { params } : undefined,
     "~standard": {
       vendor: "vitehub-console",
-      req: new Request(url, { headers: context.request?.headers, ...(method === "POST" ? { method, body } : {}), signal: context.request?.signal }),
-      res: context.response ?? {},
-      runtime: context.env ? { cloudflare: { env: context.env } } : {},
-      ...(context.waitUntil ? { waitUntil: context.waitUntil } : {}),
+      req: new Request(url, { headers: app.request?.headers, ...(method === "POST" ? { method, body } : {}), signal: app.request?.signal }),
+      res: {},
+      runtime: app.env ? { cloudflare: { env: app.env } } : {},
+      ...(app.waitUntil ? { waitUntil: app.waitUntil } : {}),
     },
   }
-  return bindConsoleAccess(context.access, event)
+  return bindConsoleAccess(app.access, event)
 }
 
 /** A string input field. */
@@ -78,56 +75,57 @@ export const consoleOperationRequestBytes = {
 } as const
 
 /** Defines an operation that checks the Console access of the caller and loads the Console runtime before it runs. */
-export function defineConsoleOperation<Input, Output>(definition: Omit<OperationDefinition<Input, Output>, "run"> & { run: (input: Input, context: ConsoleOperationContext) => Output | Promise<Output> }): OperationDefinition<Input, Output> {
+export function defineConsoleOperation<const Name extends string, Input, Output, Accepts = Input>(definition: Omit<OperationInit<Input, Output, Accepts>, "run" | "section"> & { name: Name, section: OperationSection<Input>, run: (input: Input, ctx: ConsoleOperationContext) => Output | Promise<Output> }): OperationDefinition<Input, Output, Name, Accepts> {
   return defineOperation({
     ...definition,
     user: false,
-    async run(input, context) {
-      const access = await consoleOperationAccess(context)
+    async run(input, ctx) {
+      const access = await consoleOperationAccess(ctx)
       if (!operationAccessAllows(access, operationSection(definition, input), operationCall(definition, input))) {
         throw consoleRequestError(403, "This Console access does not include this operation.")
       }
       await loadConsoleRuntime()
-      return definition.run(input, { ...context, access })
+      return definition.run(input, { ...ctx, app: { ...ctx.app, access } })
     },
   })
 }
 
 const definitionsList = defineConsoleOperation({
-  cli: false,
   description: "Read the definitions of one Console section.",
+  exclude: { cli: "The Console page reads it to show a section. Use `vitehub inspect` for definitions in a terminal." },
   input: v.strictObject({ section: text }),
   kind: "read",
+  mcp: { catalog: true },
   name: "definitions.list",
-  run: async ({ section }, context) => {
+  run: async ({ section }, ctx) => {
     if (!section) throw selectionError()
-    return (await import("./definitions.get.ts")).listConsoleDefinitions({ section }, context.access)
+    return (await import("./definitions.get.ts")).listConsoleDefinitions({ section }, ctx.app.access)
   },
   section: input => input.section,
 })
 
 const projectGet = defineConsoleOperation({
-  cli: { command: "get", namespace: "project" },
   description: "Read the project: its name, the vite-hub version, the time and Git commit of its production build, its open Comments threads, and the sections and operations that this access may use.",
   input: v.strictObject({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "project.get",
-  run: async (_input, context) => (await import("./project.ts")).readConsoleProject(context, { navigation: context.surface === "console" }),
+  run: async (_input, ctx) => (await import("./project.ts")).readConsoleProject(ctx, { navigation: ctx.caller === "ui" }),
   section: false,
 })
 
 /** Only the generated project runtime registers the viewers built from its installed plugins. */
-export function consoleViewerOperation(viewers: readonly ConsoleViewerBundle[]): OperationDefinition<{ section: string, entry: string }, ConsoleViewerBundle> {
+export function consoleViewerOperation(viewers: readonly ConsoleViewerBundle[]): OperationDefinition<{ section: string, entry: string }, ConsoleViewerBundle, "sections.viewer"> {
   return defineConsoleOperation({
-    cli: false,
     description: "Read the compiled Vue viewer of a Console section.",
+    exclude: { cli: "Only the Console page renders a viewer.", mcp: "Only the Console page renders a viewer." },
     input: v.strictObject({ section: text, entry: text }),
     kind: "read",
     name: "sections.viewer",
     section: input => input.section,
-    run({ section, entry }, context) {
+    run({ section, entry }, ctx) {
       const viewer = viewers.find(item => item.section === section && item.entry === entry)
-      if (!viewer || context.surface !== "console") throw consoleRequestError(404, "Console viewer not found.")
+      if (!viewer || ctx.caller !== "ui") throw consoleRequestError(404, "Console viewer not found.")
       return viewer
     },
   })
@@ -137,8 +135,9 @@ const sectionsList = defineConsoleOperation({
   description: "List the Console sections that this access may open.",
   input: v.strictObject({}),
   kind: "read",
+  mcp: { catalog: true },
   name: "sections.list",
-  run: async (_input, context) => (await import("./sections.get.ts")).listConsoleSections(context.access),
+  run: async (_input, ctx) => (await import("./sections.get.ts")).listConsoleSections(ctx.app.access),
   section: false,
 })
 

@@ -106,9 +106,9 @@ describe("vitehub agent invocations usage", () => {
   it("asks the app for invocations.usage with --url", async () => {
     const answer = { agents: [{ agent: "bot", costAvailable: true, costEstimated: false, costUsd: "0.25", invocations: 1, totalTokens: 101, totalTokensAvailable: true }], from: "2026-11-22T00:00:00.000Z", partial: false, to: "2026-11-23T00:00:00.000Z", totals: { costAvailable: true, costEstimated: false, costUsd: "0.25", invocations: 1, totalTokens: 101, totalTokensAvailable: true } }
     const calls: Array<{ input: unknown, operation: string }> = []
-    const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
-      calls.push(operationRpcRequest(init?.body))
-      return operationRpcResponse(init?.body, { ok: true, value: answer })
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push(operationRpcRequest(url, init?.body))
+      return operationRpcResponse(url, { ok: true, output: answer })
     })
     const stdout = stream()
     const stderr = stream()
