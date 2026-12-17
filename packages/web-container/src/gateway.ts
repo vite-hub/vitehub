@@ -12,6 +12,9 @@
  * - The caller's cookies, credentials, forwarding and hop-by-hop headers never reach the upstream, except
  *   `Authorization` on a connection with `forwardAuthorization`. The connection's own headers always win. Upstream
  *   cookies, CORS and caching headers never reach the reader.
+ * - Headers that a proxy sets for the app behind it, such as who signed in and the original URL, never reach the
+ *   upstream, also with `_` for `-`, which some servers read as the same header.
+ * - A name that the grant does not include gets the same answer whether it is defined or not.
  * - Redirects are not followed. A redirect inside the connection becomes a gateway path; any other one is refused
  *   without its target.
  * - Responses, close reasons and logs name the connection and an error code, never a URL or a header value.
@@ -84,7 +87,6 @@ export interface WebContainerGateway {
 
 const hopByHop = ["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"]
 const droppedRequestHeaders = new Set([...hopByHop, "accept-encoding", "content-length", "cookie", "expect", "forwarded", "host", "origin", "referer", "true-client-ip", "x-client-ip", "x-real-ip"])
-// Headers that a proxy sets for the app behind it: where the request came from, who signed in, and the original URL.
 const droppedRequestPrefixes = ["cf-", "remote-", "sec-", "x-auth-request-", "x-forwarded-", "x-original-", "x-remote-", "x-rewrite-", "x-webauth-"]
 const droppedResponseHeaders = new Set([...hopByHop, "age", "alt-svc", "cache-control", "clear-site-data", "content-encoding", "content-length", "content-security-policy", "content-security-policy-report-only", "expires", "location", "pragma", "set-cookie", "set-cookie2", "strict-transport-security", "surrogate-control", "vary"])
 const droppedResponsePattern = /^access-control-|cdn-cache-control$/
@@ -210,10 +212,9 @@ export function createWebContainerGateway(options: WebContainerGatewayOptions): 
     const headers = new Headers()
     const listed = new Set((request.headers.get("connection") ?? "").split(",").map(value => value.trim().toLowerCase()))
     for (const [header, value] of request.headers) {
-      // Some servers read `x_remote_user` as `x-remote-user`.
-      const read = header.replaceAll("_", "-")
-      const dropped = read === "authorization" ? header !== read || !entry.connection.forwardAuthorization : droppedRequestHeaders.has(read)
-      if (dropped || listed.has(header) || droppedRequestPrefixes.some(prefix => read.startsWith(prefix))) continue
+      const dashed = header.replaceAll("_", "-")
+      const dropped = dashed === "authorization" ? header !== dashed || !entry.connection.forwardAuthorization : droppedRequestHeaders.has(dashed)
+      if (dropped || listed.has(header) || droppedRequestPrefixes.some(prefix => dashed.startsWith(prefix))) continue
       headers.set(header, value)
     }
     try {

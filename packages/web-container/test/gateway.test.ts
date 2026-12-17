@@ -201,7 +201,6 @@ describe("HTTP", () => {
     const cookie = grant("good", { connections: ["api", "__proto__", "missing"] })
     expect((await raw("/gw/__proto__/x", { cookie, origin })).status).toBe(404)
     expect((await raw("/gw/missing/x", { cookie, origin })).status).toBe(404)
-    // The answer is the same for a name that is not defined, so a grant cannot find out which names are.
     expect((await raw("/gw/other/x", { cookie, origin })).status).toBe(403)
     expect((await raw("/gw/undefined/x", { cookie, origin })).status).toBe(403)
     expect(seen).toEqual([])
