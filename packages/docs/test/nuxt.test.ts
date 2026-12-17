@@ -1590,6 +1590,11 @@ describe("docs Comments", () => {
     expect(explicit.rolldownConfig.output).toEqual({ minifyInternalExports: false, sourcemap: true })
   })
 
+  it("stops setup when Nuxt 4 builds the server with Nitro 2, and names the nitro package to add", async () => {
+    await expect(setupDocs({}, "/", false, [], { _nitroMajor: 2 })).rejects.toMatchObject({ code: "DOCS_NITRO_3_MISSING", fix: expect.stringContaining("pnpm add nitro") })
+    await expect(setupDocs({}, "/", false, [], { _nitroMajor: 3 })).resolves.toBeDefined()
+  })
+
   it("caps default prerender concurrency without overriding an explicit value", async () => {
     const defaulted = await setupDocs({}) as Awaited<ReturnType<typeof setupDocs>> & { nitro?: { prerender?: { concurrency?: number } } }
     expect(defaulted.nitro?.prerender?.concurrency).toBe(4)
