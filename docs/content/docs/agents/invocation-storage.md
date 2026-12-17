@@ -703,7 +703,7 @@ const searchTicketsTool = {
 }
 ```
 
-The default is `'never'`. Console Operations with `kind: 'read'` are `'safe'` as Agent tools.
+The default is `'never'`. Console Operations with `kind: 'read'` are `'safe'` as Agent tools. A tool of an [`mcp()`](/docs/agents/capabilities/mcp) server is `'safe'` when the server lists it with the annotation `readOnlyHint: true` or `idempotentHint: true`. These hints are a claim of the server, and ViteHub does not check them.
 
 Know these limits before you set `stepLog`:
 
