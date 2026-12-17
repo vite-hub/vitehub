@@ -73,6 +73,7 @@ describe("hubConnections", () => {
     await mkdir(join(root, "server/connections"), { recursive: true });
     await writeFile(join(root, "server/connections/gmail.ts"), "import { google } from \"@vite-hub/connections/google\"\nexport default { provider: google({ clientId: () => process.env.MY_ID, clientSecret: () => process.env.MY_SECRET }), access: {} }\n");
     await writeFile(join(root, "server/connections/github.ts"), "export default {}\n");
+    await writeFile(join(root, "server/connections/analytics.ts"), "import { googleCloud as google } from \"@vite-hub/connections/google-cloud\"\nexport default { provider: google({ binding: \"ANALYTICS_GCP\", origins: [\"https://bigquery.googleapis.com\"] }), access: {} }\n");
     const config: Record<PropertyKey, unknown> = { nitro: {}, root, [VITEHUB_NITRO_CONFIG_CONTEXT]: true };
     await (hubConnections().config as unknown as ConfigHook)(config, { command: "build", mode: "production" });
     expect(config[VITEHUB_ENV_SERVER]).toBeUndefined();

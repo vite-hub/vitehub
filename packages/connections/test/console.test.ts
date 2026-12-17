@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 
 import { apiKey } from "../src/api-key.ts"
+import { aws } from "../src/aws.ts"
 import { bluesky } from "../src/bluesky.ts"
 import { chatgpt } from "../src/chatgpt.ts"
 import { connectionsConsoleSection } from "../src/console.ts"
@@ -68,6 +69,22 @@ describe("Connections in the Console", () => {
     expect(rows.find(row => row.name === "chat")).toMatchObject({ credentialLabel: "ChatGPT", setupCommand: "vitehub connections connect 'chat'" })
     expect(rows.find(row => row.name === "team's $feed")).toMatchObject({ setupCommand: `printf %s "$APP_PASSWORD" | vitehub connections set-key 'team'"'"'s $feed'` })
     expect(rows.find(row => row.name === "mail")).not.toHaveProperty("setupCommand")
+  })
+
+  it("shows an identity that the host signs with, and offers no action for it", async () => {
+    setConnectionsRuntimeConfig({
+      definitions: { orders: defineConnection({ provider: aws({ binding: "ORDERS_AWS", origins: ["https://dynamodb.eu-west-1.amazonaws.com"] }) }) },
+      store: createStore(),
+    })
+    const [row] = await operation("connections.list")({}, consoleCall()) as Array<Record<string, unknown>>
+    expect(row).toMatchObject({ account: "Worker binding ORDERS_AWS", credentialLabel: "Signed by the host", status: "connected" })
+    expect(row).not.toHaveProperty("setupCommand")
+    const { view } = connectionsConsoleSection
+    const actions = view.kind === "operation-view" ? view.actions ?? [] : []
+    const shown = (credential: string) => actions.filter(action => Object.entries(action.when ?? {}).every(([key, values]) => values.includes({ credential, status: "connected" }[key] ?? ""))).map(action => action.label)
+    expect(shown("federated")).toEqual([])
+    expect(shown("oauth2")).toEqual(["Reconnect", "Revoke"])
+    expect(shown("api-key")).toEqual(["Revoke"])
   })
 
   it("connects through the app's callback without an app session", async () => {

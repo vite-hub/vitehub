@@ -16,6 +16,7 @@ import { createConnectionTransport, isMcpEndpoint } from "./transport.ts"
 import type { StartProviderAttempt } from "./transport.ts"
 import { isApiKeyProvider } from "./api-key.ts"
 import { isBlueskyProvider } from "./bluesky.ts"
+import { isFederatedProvider } from "./federated.ts"
 import { blueskyGrantSchema, blueskySessionEnded, blueskyTokenResponse, createBlueskySession, credentialExpired, refreshBlueskySession, requireBlueskyBinding } from "./internal/bluesky-session.ts"
 import { isConnectionError, isEnvBridgeError } from "./errors.ts"
 import { connectionsErrorDiagnostics } from "./error-diagnostics.ts"
@@ -37,6 +38,7 @@ import type {
   ConnectionApprovalPage,
   ConnectionApprovalStatus,
   ConnectionDefinition,
+  ConnectionFederatedProvider,
   ConnectionFetchInit,
   ConnectionInspection,
   ConnectionInstancesDefinition,
@@ -270,6 +272,14 @@ function usesKey(definition: ConnectionDefinition): boolean {
   return isApiKeyProvider(definition.provider) || isBlueskyProvider(definition.provider)
 }
 
+function federatedRefusal(connection: string, { identity, revokeAt }: ConnectionFederatedProvider) {
+  return connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ connection, identity, problem: "federated", revokeAt })
+}
+
+function federatedGrant(provider: ConnectionFederatedProvider): string {
+  return `${provider.id}:${provider.identity}`
+}
+
 function rejectsCredential(definition: ConnectionDefinition, url: string, response: Response): boolean {
   if (response.status !== 401) return false
   if (isMcpEndpoint(definition.provider.mcp, url)) return true
@@ -460,6 +470,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       tokenEndpoint: `${chatgptIssuer}/api/accounts/oauth/token`,
       identityScopes: chatgptScopes,
     }
+    if (isFederatedProvider(provider)) throw federatedRefusal(name, provider)
     if (isApiKeyProvider(provider) || isBlueskyProvider(provider)) throw connectionsErrorDiagnostics.CONNECTIONS_NOT_CONNECTED({ apiKey: true, connection: name })
     const clientId = await resolveValue(provider.clientId)
     if (!clientId && !provider.mcp) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_DEFINITION({ problem: "client-id", provider: provider.id })
@@ -734,7 +745,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return key === undefined ? undefined : { connections, key }
   }
 
-  async function dispatch(context: CallContext, providerRequest: ProviderRequest, init: SendInit, token: { accessToken: string, tokenType: string }, startAttempt?: StartProviderAttempt): Promise<Response> {
+  async function dispatch(context: CallContext, providerRequest: ProviderRequest, init: SendInit, token?: { accessToken: string, tokenType: string }, startAttempt?: StartProviderAttempt): Promise<Response> {
     const execution = providerRequest.write ? context.providerExecution : undefined
     const markDispatched = () => {
       if (execution) {
@@ -788,9 +799,13 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
       const [response] = await Promise.all([pending, release()])
       return response
     } : undefined
+    return await recordUse(context, providerRequest, connections, FALLBACK_GRANT, () => dispatch(context, providerRequest, init, { accessToken: fallback.key, tokenType: "api-key" }, startAttempt))
+  }
+
+  async function recordUse(context: CallContext, providerRequest: ProviderRequest, connections: ConnectionStore | undefined, revision: string, run: () => Promise<Response>): Promise<Response> {
     const operationId = crypto.randomUUID()
     const record = async (outcome: EnvActivity["outcome"]) => {
-      await fallback.connections?.access.append({
+      await connections?.access.append({
         action: "use",
         actor: envActor(context.actor),
         id: crypto.randomUUID(),
@@ -798,7 +813,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
         operation: providerRequest.action,
         operationId,
         outcome,
-        revision: FALLBACK_GRANT,
+        revision,
         timestamp: new Date(now()).toISOString(),
         traceId: context.options.traceId,
         invocationId: context.options.invocationId,
@@ -807,7 +822,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     await record("started")
     let response: Response
     try {
-      response = await checkResponse(providerRequest, await dispatch(context, providerRequest, init, { accessToken: fallback.key, tokenType: "api-key" }, startAttempt))
+      response = await checkResponse(providerRequest, await run())
     }
     catch (error) {
       await record("failed").catch(() => undefined)
@@ -817,7 +832,19 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     return response
   }
 
+  async function sendFederated(context: CallContext, provider: ConnectionFederatedProvider, providerRequest: ProviderRequest, init: SendInit): Promise<Response> {
+    const grant = federatedGrant(provider)
+    if (context.approved && context.approvedGrantId !== grant) throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_APPROVAL({ problem: "previous-grant" })
+    const connections = await getStore().catch((error: unknown) => {
+      if (isConnectionError(error, ["CONNECTIONS_NOT_CONFIGURED"])) return undefined
+      throw error
+    })
+    return await recordUse(context, providerRequest, connections, grant, () => dispatch(context, providerRequest, init, undefined, start => start()))
+  }
+
   async function send(context: CallContext, providerRequest: ProviderRequest, init: SendInit = {}): Promise<Response> {
+    const provider = context.definition.provider
+    if (isFederatedProvider(provider)) return await sendFederated(context, provider, providerRequest, init)
     const fallback = await fallbackFor(context)
     if (fallback) return await sendWithFallback(context, providerRequest, init, fallback)
     const connections = await getStore()
@@ -871,6 +898,8 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   }
 
   async function approvalGrant(context: CallContext): Promise<string> {
+    const provider = context.definition.provider
+    if (isFederatedProvider(provider)) return federatedGrant(provider)
     if (await fallbackFor(context)) return FALLBACK_GRANT
     const apiKey = usesKey(context.definition)
     await requireConnected(context.name, apiKey)
@@ -991,6 +1020,18 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function inspect(name: string): Promise<ConnectionInspection> {
     const loaded = await definition(name)
     const provider = loaded.provider
+    if (isFederatedProvider(provider)) {
+      return {
+        account: { id: provider.identity },
+        actions: connectionActions(loaded),
+        credential: "federated",
+        ...await connectionDocs(name, loaded),
+        name,
+        provider: provider.id,
+        scopes: { declared: [], granted: [], missing: [] },
+        status: "connected",
+      }
+    }
     const apiKeyProvider = isApiKeyProvider(provider)
     const hasFallback = isApiKeyProvider(provider) && provider.fallback !== undefined
     let connections: ConnectionStore | undefined
@@ -1050,6 +1091,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function authorize(input: { actor: string, name: string, redirectUri: string, via?: "console" }): Promise<{ expiresAt: string, state: string, url: string }> {
     const actor = decisionActor(input.actor)
     const loaded = await definition(input.name)
+    if (isFederatedProvider(loaded.provider)) throw federatedRefusal(input.name, loaded.provider)
     const chatgpt = isChatGPTProvider(loaded.provider)
     if (chatgpt && input.via === "console") throw connectionsErrorDiagnostics.CONNECTIONS_CHATGPT_LOOPBACK()
     const connections = await getStore()
@@ -1222,6 +1264,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
   async function revoke(input: { actor: string, name: string }): Promise<ConnectionInspection> {
     const actor = decisionActor(input.actor)
     const loaded = await definition(input.name)
+    if (isFederatedProvider(loaded.provider)) throw federatedRefusal(input.name, loaded.provider)
     const connections = await getStore()
     const key = tokenKey(input.name)
     const bluesky = isBlueskyProvider(loaded.provider)
@@ -1351,6 +1394,7 @@ export function createConnectionsRuntime(options: ConnectionsRuntimeOptions): Co
     const actor = decisionActor(input.actor)
     const name = input.name
     const loaded = await definition(name)
+    if (isFederatedProvider(loaded.provider)) throw federatedRefusal(name, loaded.provider)
     const bluesky = isBlueskyProvider(loaded.provider) ? loaded.provider : undefined
     if (!isApiKeyProvider(loaded.provider) && !bluesky) {
       throw connectionsErrorDiagnostics.CONNECTIONS_INVALID_REQUEST({ connection: name, problem: "oauth-key" })

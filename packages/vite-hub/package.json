@@ -377,6 +377,11 @@
       "import": "./dist/connections.js",
       "default": "./dist/connections.js"
     },
+    "./connections/aws": {
+      "types": "./dist/connections/aws.d.ts",
+      "import": "./dist/connections/aws.js",
+      "default": "./dist/connections/aws.js"
+    },
     "./connections/bluesky": {
       "types": "./dist/connections/bluesky.d.ts",
       "import": "./dist/connections/bluesky.js",
@@ -391,6 +396,11 @@
       "types": "./dist/connections/google.d.ts",
       "import": "./dist/connections/google.js",
       "default": "./dist/connections/google.js"
+    },
+    "./connections/google-cloud": {
+      "types": "./dist/connections/google-cloud.d.ts",
+      "import": "./dist/connections/google-cloud.js",
+      "default": "./dist/connections/google-cloud.js"
     },
     "./connections/operations": {
       "types": "./dist/connections/operations.d.ts",

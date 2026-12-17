@@ -46,6 +46,10 @@ Use these after [Installation](/docs/getting-started/installation). End-to-end a
 - [Use Cloudflare Queues](/docs/queue/cloudflare-queues).
 - [Use Vercel Cron Jobs](/docs/schedule/vercel-cron-jobs).
 
+## Connect to cloud providers
+
+- [Call AWS, Google Cloud, Anthropic, and OpenAI without stored keys](/docs/guides/keyless-provider-access).
+
 ## Call GitHub, GitLab, or Forgejo
 
 - [Call GitHub as your GitHub App with useForge()](/docs/forge/get-started).
