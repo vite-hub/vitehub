@@ -18,6 +18,6 @@ Pass `hostedConsoleUrl()` a Console path that starts with one `/`, such as `/kv`
 
 ## Source
 
-`RUNTIME_CONSOLE_PATH_INVALID` belongs to the `runtime` package. Its catalog entry is in [`src/error-diagnostics.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/error-diagnostics.ts#L86). It is raised in [`src/hosted-console.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/hosted-console.ts#L66), [`src/hosted-console.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/hosted-console.ts#L92).
+`RUNTIME_CONSOLE_PATH_INVALID` belongs to the `runtime` package. Its catalog entry is in [`src/error-diagnostics.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/error-diagnostics.ts#L86). It is raised in [`src/hosted-console.ts`](https://github.com/vite-hub/vitehub/blob/main/packages/runtime/src/hosted-console.ts#L66).
 
 See [all Runtime diagnostics](/docs/development/runtime-diagnostics).
