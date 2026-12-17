@@ -185,7 +185,7 @@ async function publish(): Promise<void> {
         :actions="[{ label: 'Open Overview', color: 'neutral', variant: 'outline', to: dashboard }]"
       />
       <template v-else>
-        <p v-if="publishable.length" class="text-[13px] text-pretty text-muted">
+        <p v-if="publishable.length" class="text-sm text-pretty text-muted">
           Publishing makes these changes on the site. Untick a document to leave it for later.
         </p>
         <article
@@ -219,13 +219,13 @@ async function publish(): Promise<void> {
           </header>
 
           <div class="border-t border-default">
-            <p v-if="entry.change.state === 'deleted'" class="px-3 py-2.5 text-[13px] text-muted">Publishing removes this document from the site.</p>
+            <p v-if="entry.change.state === 'deleted'" class="px-3 py-2.5 text-sm text-muted">Publishing removes this document from the site.</p>
             <div v-else-if="!reviews.get(key(entry))" data-slot="skeleton" aria-hidden="true" class="m-3 h-10" />
-            <p v-else-if="reviews.get(key(entry)) === 'failed'" class="flex items-center gap-2 px-3 py-2.5 text-[13px] text-muted">
+            <p v-else-if="reviews.get(key(entry)) === 'failed'" class="flex items-center gap-2 px-3 py-2.5 text-sm text-muted">
               Couldn't load what changed.
               <Button data-variant="outline" data-size="xs" @click="load(entry)"><span data-slot="label">Try again</span></Button>
             </p>
-            <p v-else-if="!reviews.get(key(entry))!.length" class="px-3 py-2.5 text-[13px] text-muted">No field changed. The file differs only in how it is written.</p>
+            <p v-else-if="!reviews.get(key(entry))!.length" class="px-3 py-2.5 text-sm text-muted">No field changed. The file differs only in how it is written.</p>
             <dl v-else class="divide-y divide-default">
               <div
                 v-for="change in (reviews.get(key(entry)) as ConsoleReviewChange[])"
@@ -233,7 +233,7 @@ async function publish(): Promise<void> {
                 class="grid grid-cols-1 gap-x-4 gap-y-1 px-3 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)]"
               >
                 <dt class="text-xs/5 text-muted">{{ change.label }}</dt>
-                <dd class="min-w-0 text-[13px]/5 text-default">
+                <dd class="min-w-0 text-sm/5 text-default">
                   <p v-if="change.kind === 'text'" class="break-words whitespace-pre-wrap">
                     <template v-for="(part, index) in change.parts" :key="index">
                       <del v-if="part.kind === 'removed'" class="vitehub-review__removed">{{ part.text }}</del>

@@ -35,8 +35,8 @@ function select(pos: number): void {
         title="No headings yet"
         description="Headings in the body show here."
       />
-      <ol v-else class="grid text-[13px]/5">
-        <li v-for="row in rows" :key="row.pos" :style="{ marginInlineStart: `${row.depth * 1.125}rem` }">
+      <ol v-else class="grid text-sm/5">
+        <li v-for="row in rows" :key="row.pos" :style="{ '--vitehub-outline-depth': row.depth }" class="vitehub-outline-item">
           <button
             type="button"
             class="vitehub-outline-link block w-full px-3 py-1.5 text-start break-words hover:bg-elevated"
@@ -53,6 +53,9 @@ function select(pos: number): void {
 </template>
 
 <style>
+.vitehub-outline-item {
+  margin-inline-start: calc(var(--vitehub-outline-depth) * 1.125rem);
+}
 .vitehub-outline-link {
   border-inline-start: 2px solid var(--ui-border);
 }
