@@ -1848,7 +1848,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         : undefined
       const callInput = await getCallInput(context, execution?.attachments) as Record<string, unknown>
       const steering = openAgentSteering(context)
-      const { agent, model } = await createAgent(options, context, fallbackCapture, steering).catch((error: unknown) => {
+      const { agent, model } = await createAgent(options, context, fallbackCapture, steering, context.stepLog).catch((error: unknown) => {
         steering?.close()
         throw error
       })
