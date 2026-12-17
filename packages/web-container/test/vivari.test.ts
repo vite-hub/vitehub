@@ -42,6 +42,13 @@ describe("prepareVivariAssets", () => {
     expect(text(workers.find(name => name.includes("kernel-worker-")) ?? "")).toContain("req.cookieWrites")
   })
 
+  it("sends only its own files and the network paths to the host when the base is the root", async () => {
+    const { files } = await prepareVivariAssets({ base: "/", networkPaths: ["/_gateway/"] })
+    const worker = files.find(file => "service-worker-allowed" in file.headers)!
+    const paths = JSON.parse(/NETWORK_PATHS = (\[.*\])/.exec(new TextDecoder().decode(worker.contents))![1]!) as string[]
+    expect(paths).toEqual([worker.path.replace("sw.js", ""), "/vivari.js", "/_gateway/"])
+  })
+
   it("serves the files in the Vite dev server", async () => {
     const server = await createServer({ configFile: false, logLevel: "silent", plugins: [vivariVitePlugin()], server: { port: 0 } })
     await server.listen()
