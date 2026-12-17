@@ -92,6 +92,17 @@ describe("docsSeoProblems", () => {
     ])
   })
 
+  it("asks a playground page for its h1 and not for text", () => {
+    const linked = page("/", { title: "Acme: storage for Vite apps", description: "Acme adds storage, queues, and jobs to Vite apps, and runs the same code on Node, Cloudflare, and Vercel.", body: `<h1>Acme</h1><p>${words(200)}</p><a href="/try">Try</a><a href="/docs/short">Short</a>` })
+    const playground = page("/try", { title: "Playground for Acme apps · Acme", description: "Edit an Acme app in the browser, run it, and read the output next to the code, with no install.", body: "<p>Starting the playground</p>" })
+    const short = page("/docs/short", { title: "A short page about Acme · Acme", description: "A page with too few words, which the audit names while it leaves the playground page of the site alone.", body: `<h1>Short</h1><p>${words(20)}</p>` })
+    expect(messages([linked, playground, short], [], { playgrounds: ["/try"] })).toEqual([
+      "/try has 0 h1 headings. Give it one.",
+      "/docs/short has 21 words. Write at least 150, or merge it into another page.",
+    ])
+    expect(messages([linked, playground], [])).toContain("/try has 3 words. Write at least 150, or merge it into another page.")
+  })
+
   it("gives each kind of problem a code, and one hint for each code", () => {
     const thin = page("/docs/thin", { title: "Thin", description: "Too short.", body: `<h1>One</h1><h1>Two</h1><h4>Deep</h4><p>${words(20)}</p>` })
     const problems = docsSeoProblems([home, page("/docs/kv"), thin], ["/playground"])

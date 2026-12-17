@@ -103,7 +103,7 @@ it.runIf(Boolean(process.env.VITEHUB_TEST_REAL_CODEX))("resumes a SQLite cursor 
       const session = await driverHarness("codex").open({
         cwd: root, threadId: "app", cursor, runtimeMode: "approval-required", model: "gpt-5.4",
         environment: { HOME: root, PATH: process.env.PATH, CODEX_HOME: root },
-        settings: { homePath: root, launchArgs: `-c 'model_provider="fixture"' -c 'model_providers.fixture={name="fixture",base_url="http://127.0.0.1:${address.port}/v1",wire_api="responses"}'` },
+        settings: { homePath: root, launchArgs: `-c 'features.plugins=false' -c 'model_provider="fixture"' -c 'model_providers.fixture={name="fixture",base_url="http://127.0.0.1:${address.port}/v1",wire_api="responses"}'` },
         onConnect() {},
       })
       try {
