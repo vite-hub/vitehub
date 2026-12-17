@@ -487,11 +487,13 @@ describe("shared release verifier", () => {
     }
   })
 
-  it("gives the source checks the heap of the CI vite-hub shard", () => {
-    const ci: { jobs: { "package-tests": { strategy: { matrix: { shard: { name: string, "node-options"?: string }[] } } } } } = parse(readFileSync(resolve(root, ".github/workflows/ci.yml"), "utf8"))
-    const shard = ci.jobs["package-tests"].strategy.matrix.shard.find(candidate => candidate.name === "vite-hub")
-    expect(shard?.["node-options"]).toBeDefined()
-    expect(verifier.runs.steps.find(candidate => candidate.run === "vp run verify:source")?.env?.NODE_OPTIONS).toBe(shard?.["node-options"])
+  it("gives the source checks the same heap as every CI vite-hub shard", () => {
+    const ci: { jobs: { "package-tests": { strategy: { matrix: { shard: { args: string, "node-options"?: string }[] } } } } } = parse(readFileSync(resolve(root, ".github/workflows/ci.yml"), "utf8"))
+    const shards = ci.jobs["package-tests"].strategy.matrix.shard.filter(candidate => candidate.args === "--packages vite-hub")
+    const nodeOptions = steps.find(candidate => candidate.run === "vp run verify:source")?.env?.NODE_OPTIONS
+    expect(nodeOptions).toBeDefined()
+    expect(shards.length).toBeGreaterThan(0)
+    for (const shard of shards) expect(shard["node-options"]).toBe(nodeOptions)
   })
 
   it("runs the same source checks as the local verify gate", () => {
