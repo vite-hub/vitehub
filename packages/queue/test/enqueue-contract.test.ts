@@ -297,6 +297,36 @@ it("says that a second send cannot help when the call or the configuration cause
   expect(await queue.send(job)).toMatchObject([{ code: "QUEUE_PROVIDER_INVALID_RESPONSE", retryable: true }, undefined])
 })
 
+it("says that a second send cannot help a batch job that the call refuses", async () => {
+  const sendBatch = vi.fn(async () => [{ messageId: "provider-id", status: "sent" as const }])
+  setQueueRuntimeConfig({ driver: "vercel" }, async () => createVercelQueueClient({ driver: "vercel", topic: "audit", client: { send: vi.fn(), sendBatch, handleCallback: vi.fn() } }))
+  const audit = defineQueue({ schema: v.object({ email: v.string() }), run: () => {} })
+  setQueueRuntimeRegistry({ audit: async () => audit as QueueDefinition })
+  const job = { email: "ada@example.com" }
+
+  const [error, result] = await namedQueueHandle("audit").sendBatch([{ payload: { email: 1 } }, { payload: job }, { contentType: "json", payload: job }, { delay: "8d", payload: job }])
+  expect(error).toBeUndefined()
+  expect(result?.errors).toEqual([
+    { code: "QUEUE_PAYLOAD_INVALID", index: 0, message: expect.any(String), retryable: false },
+    { code: "QUEUE_OPERATION_UNSUPPORTED", index: 2, message: expect.any(String), retryable: false },
+    { code: "QUEUE_DELAY_TOO_LONG", index: 3, message: expect.any(String), retryable: false },
+  ])
+  expect(result?.sent).toEqual([{ index: 1, messageId: "provider-id", status: "queued" }])
+})
+
+it.each([
+  [503, true],
+  [413, false],
+] as const)("tells if a second send can work for a batch job that Vercel fails with %s: %s", async (statusCode, retryable) => {
+  const sendBatch = vi.fn(async () => [{ messageId: "provider-id", status: "sent" as const }, { error: "Not accepted", retryable, status: "failed" as const, statusCode }])
+  setQueueRuntimeConfig({ driver: "vercel" }, async () => createVercelQueueClient({ driver: "vercel", topic: "audit", client: { send: vi.fn(), sendBatch, handleCallback: vi.fn() } }))
+  setQueueRuntimeRegistry({ audit: async () => defineQueue({ run: () => {} }) })
+
+  const [error, result] = await namedQueueHandle("audit").sendBatch([{ idempotencyKey: "turn-1", payload: "first" }, { idempotencyKey: "turn-2", payload: "second" }])
+  expect(error).toBeUndefined()
+  expect(result).toEqual({ errors: [{ code: "QUEUE_PROVIDER_FAILED", index: 1, message: "Not accepted", retryable }], sent: [{ index: 0, messageId: "provider-id", status: "accepted" }] })
+})
+
 it("honors a provider error that says a retry cannot help, and does not retry an event that Netlify refuses", async () => {
   const cause = Object.assign(new Error("Queue is deleted"), { retryable: false })
   setQueueRuntimeConfig({ driver: "cloudflare" }, () => createCloudflareQueueClient({ driver: "cloudflare", binding: { send: async () => { throw cause }, sendBatch: vi.fn() } }))
