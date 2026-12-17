@@ -4320,8 +4320,14 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
             if (failed.has(id)) return true
             if (record.recoveryToken) return await isInterruptedChatRecord(invocations, name, record, Date.now() - agentRecoverySweepGraceMs)
             if (!isAgentInvocations(invocations)) return false
-            const prior = await invocations.getSummary(id)
-            return prior?.status === "failed" && prior.error?.code === "AGENT_HOST_INTERRUPTED"
+            try {
+              const prior = await invocations.getSummary(id)
+              return prior?.status === "failed" && prior.error?.code === "AGENT_HOST_INTERRUPTED"
+            }
+            catch (error) {
+              reportAgentRecoveryFailure("[vitehub] Interrupted chat invocation summary lookup failed.", error)
+              return false
+            }
           })
             .catch(error => reportAgentRecoveryFailure("[vitehub] Interrupted chat invocation resume failed.", error))
           context.waitUntil?.(retry)
