@@ -169,8 +169,12 @@ html:where(.vh-docs).dark .shiki span {
   overflow-wrap: break-word;
 }
 
-/* A guide sits in a `ui-sdk` scope root, where the kit underlines plain links and boxes code. Its prose keeps the docs look. */
+/* The docs sit in a `ui-sdk` scope root, where the kit underlines plain links and boxes code. Only a plain link in prose keeps the underline, and the prose of a guide keeps the docs look. */
 @layer kit {
+  .vh-docs-root a:where([data-slot], [class], :not(.docs-content a)) {
+    text-decoration: none;
+  }
+
   .vh-docs-workspace .vh-ws-guide-content a:not([data-slot]) {
     color: inherit;
     text-decoration: inherit;
