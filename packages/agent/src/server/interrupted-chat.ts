@@ -75,7 +75,7 @@ export interface DrainInlineChatInvocationsResult {
 
 const inlineChatInvocations = new Set<InlineChatInvocation>()
 
-const interruptedChatRetryNote = "[Retry after interruption] A server restart interrupted the previous attempt at this request. Before creating branches, commits, pull requests, comments, or messages, check whether the previous attempt already did it and reuse its results."
+const interruptedChatRetryNote = "[Retry after interruption] A server restart interrupted the previous attempt at this request. Before creating branches, commits, pull requests, comments, or messages, check whether the previous attempt already did it and reuse its results. Files that the previous attempt changed can be missing."
 
 export function hostRestartedError(retry: "pending" | "exhausted"): ViteHubError<"HOST_RESTARTED", { retry: "pending" | "exhausted" }> {
   return new ViteHubError("HOST_RESTARTED", retry === "exhausted"
