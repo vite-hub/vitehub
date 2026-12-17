@@ -354,10 +354,10 @@ describe("POST /api/operations/:name", () => {
     const outsider = await send("apps.list", { team: "t-ada" }, asKey((await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t-bob", userId: "u-bob" }))!.key))
     expect(missing.status).toBe(403)
     expect(outsider.status).toBe(403)
-    const { durationMs: missingDuration, ...missingResult } = await missing.json() as Result
-    const { durationMs: outsiderDuration, ...outsiderResult } = await outsider.json() as Result
-    expect(missingDuration).toBeTypeOf("number")
-    expect(outsiderDuration).toBeTypeOf("number")
+    const { durationMs: missingMs, ...missingResult } = await missing.json() as Result
+    const { durationMs: outsiderMs, ...outsiderResult } = await outsider.json() as Result
+    expect(missingMs).toBeTypeOf("number")
+    expect(outsiderMs).toBeTypeOf("number")
     expect(missingResult).toEqual(outsiderResult)
   })
 
