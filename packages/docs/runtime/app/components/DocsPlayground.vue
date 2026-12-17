@@ -61,6 +61,8 @@ function exampleHref(id: string) {
 
 <template>
   <div class="vh-docs-workspace ui-sdk" :data-path="page.path">
+    <!-- An app playground shows the title over its examples until it opens. The open workspace has no place for a title. -->
+    <h1 v-if="load || open" class="sr-only">{{ page.sourceTitle }}</h1>
     <Workspace
       v-model:open="open"
       :examples="examples"

@@ -11,6 +11,7 @@ import { normalizeQueueOptions } from "../config.ts"
 import { readQueueTimes } from "../duration.ts"
 import { isQueueError, normalizePublicQueueIdentifier, queueBatchEntryOptionsError, queueUnsupportedOptionsError, unsupportedQueueOperation } from "../errors.ts"
 import { queueDelayError } from "../internal/delay-limit.ts"
+import { isRetryableSendError } from "../internal/delivery-error.ts"
 import { resolveVercelQueueRegion } from "../internal/vercel-region.ts"
 import { getCloudflareQueueBindingName } from "../integrations/cloudflare.ts"
 import { getNetlifyQueueEventName } from "../integrations/netlify.ts"
@@ -21,7 +22,7 @@ import { queueOutboxStore, sendInTransaction, stageForBatch, sweepQueueOutbox } 
 import { createTestQueueClient } from "./test-client.ts"
 import { getOrCreateQueueClient, getQueueRuntimeClientFactory, getQueueRuntimeIdempotency, getQueueRuntimeConfig, hasQueueRuntimeOutbox, getQueueRuntimeEvent, loadQueueDefinition, runWithQueueRuntimeEvent } from "../internal/runtime/state.ts"
 
-import { toResultError } from "@vite-hub/runtime"
+import { toResultError, withRetryable } from "@vite-hub/runtime"
 
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { Result } from "@vite-hub/runtime"
@@ -164,7 +165,15 @@ export async function sendToNamedQueue(name: string, payload: unknown, options?:
   return result
 }
 
+function markSendError<TData>(result: Result<TData, QueueErrorCode>): Result<TData, QueueErrorCode> {
+  return result[0] ? [withRetryable(result[0], isRetryableSendError(result[0])), undefined] : result
+}
+
 async function sendQueueJob(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
+  return markSendError(await dispatchQueueJob(name, payload, options))
+}
+
+async function dispatchQueueJob(name: string, payload: unknown, options?: QueueEnqueueOptions): Promise<Result<QueueSendResult, QueueErrorCode>> {
   const [error, queue] = await loadQueueClientForSend(name)
   if (error) return [error, undefined]
   const [invalid, value] = await validateQueuePayload(name, (await loadNamedQueueDefinition(name))?.schema, payload)
@@ -356,7 +365,7 @@ export function namedQueueHandle(name: string): QueueHandle<unknown> {
     jobs: namedQueueJobs(name, activeQueueCapabilities),
     name,
     send: (payload, options) => sendToNamedQueue(name, payload, options),
-    sendBatch: (items, options) => sendBatchToNamedQueue(name, items, options),
+    sendBatch: async (items, options) => markSendError(await sendBatchToNamedQueue(name, items, options)),
     stage: (payload, options) => stageForNamedQueue(name, payload, options),
     stats: namedQueueStats(name, activeQueueCapabilities),
   }

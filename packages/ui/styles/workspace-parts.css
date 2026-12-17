@@ -80,8 +80,26 @@
   /* Hidden panels stay mounted, so the terminal keeps its output and the preview keeps its page. */
   .vh-ws-tab-panel.is-hidden { visibility: hidden; }
 
+  /*
+   * A shell under 640px, such as on a phone, shows one pane at a time. The tab bar spans the shell and has a tab for
+   * each pane. All panes share the cell under it, so a hidden pane keeps its size, its scroll, and its page. The rows
+   * that hold controls grow to 44px, the size of a touch target.
+   */
+  .vh-ws-shell[data-compact] { --vh-ws-control: 2.75rem; --vh-ws-head: calc(var(--vh-ws-control) + 1px); }
+  .vh-ws-shell[data-compact] > .vh-ws-body { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .vh-ws-shell[data-compact] :is(.vh-ws-column, .vh-ws-stack, .vh-ws-code, .vh-ws-pane--output) { display: contents; }
+  .vh-ws-shell[data-compact] .vh-ws-separator { display: none; }
+  .vh-ws-shell[data-compact] .vh-ws-tab-list { grid-area: 1 / 1; }
+  /* More tabs than the shell is wide scroll in the bar. */
+  .vh-ws-shell[data-compact] .vh-ws-tab-list :is([data-slot="list"], [data-slot="tabs-list"]) { overflow-x: auto; scrollbar-width: none; }
+  .vh-ws-shell[data-compact] .vh-ws-tab-list :is([data-slot="trigger"], [data-slot="tabs-tab"]) { flex: none; height: 100%; }
+  .vh-ws-shell[data-compact] :is(.vh-ws-guide, .vh-ws-pane--files, .vh-ws-pane--editor, .vh-ws-tab-panels) { border: 0; grid-area: 2 / 1; }
+  .vh-ws-shell[data-compact] :is(.vh-ws-guide, .vh-ws-pane--files, .vh-ws-pane--editor, .vh-ws-tab-panels)[inert] { visibility: hidden; }
+  /* The tab names the files, so the pane needs no head. */
+  .vh-ws-shell[data-compact] .vh-ws-pane--files > .vh-ws-head { display: none; }
+
   /* File tree, editor, terminal */
-  /* The rows of the tree: 22px, 13px text, 12px per level, the selected file on the elevated surface. */
+  /* The rows of the tree: 22px (44px on a touch screen), 13px text, 12px per level, the selected file on the elevated surface. */
   .vh-ws-file-tree {
     --trees-bg-override: var(--vh-bg-muted);
     --trees-border-radius-override: 0px;
@@ -118,7 +136,7 @@
   /* A file that the example marks read-only. The mark stays whole, and the breadcrumb shrinks first. */
   .vh-ws-readonly { align-items: center; color: var(--vh-muted); display: inline-flex; flex: none; font-size: 12px; gap: 4px; margin-left: 8px; white-space: nowrap; }
   .vh-ws-readonly-icon { height: 12px; stroke-width: 1.5; width: 12px; }
-  .vh-ws-wrap-button.vh-ws-wrap-button { border-radius: var(--vh-ws-r-control); color: var(--vh-muted); flex: none; height: 24px; justify-content: center; min-height: 0; padding: 0; width: 24px; }
+  .vh-ws-wrap-button.vh-ws-wrap-button { border-radius: var(--vh-ws-r-control); color: var(--vh-muted); flex: none; height: var(--vh-ws-control, 24px); justify-content: center; min-height: 0; padding: 0; width: var(--vh-ws-control, 24px); }
   .vh-ws-wrap-button svg { height: 15px; stroke-width: 1.5; width: 15px; }
   .vh-ws-wrap-button[aria-pressed="true"] { background: var(--vh-bg-elevated); color: var(--vh-highlighted); }
   /* The status line items. The shell gives the line its height, its gap, and its padding. */
@@ -261,9 +279,9 @@
   .vh-ws-bar > .vh-ws-topbar { background: none; border: 0; flex: 1; height: 100%; padding: 0; }
   .vh-ws-spacer { flex: 1; }
   /* ui-sdk buttons have data-slot="button" and Nuxt UI buttons have data-slot="base". */
-  .vh-ws-topbar :is([data-slot="button"], :is(button, a)[data-slot="base"], .vh-ws-bar-button) { border-radius: var(--vh-ws-r-control); font-size: 0.8125rem; gap: 5px; height: 30px; min-height: 30px; padding-inline: 8px; }
+  .vh-ws-topbar :is([data-slot="button"], :is(button, a)[data-slot="base"], .vh-ws-bar-button) { border-radius: var(--vh-ws-r-control); font-size: 0.8125rem; gap: 5px; height: var(--vh-ws-control, 30px); min-height: var(--vh-ws-control, 30px); padding-inline: 8px; }
   .vh-ws-topbar :is([data-slot="button"], :is(button, a)[data-slot="base"], .vh-ws-bar-button) :is(svg, .iconify) { height: 0.875rem; width: 0.875rem; }
-  .vh-ws-topbar :is(.vh-ws-bar-icon, :is([data-slot="button"], :is(button, a)[data-slot="base"])[aria-label]:has(> :is(svg, [data-slot="leadingIcon"]):only-child)) { justify-content: center; padding: 0; width: 30px; }
+  .vh-ws-topbar :is(.vh-ws-bar-icon, :is([data-slot="button"], :is(button, a)[data-slot="base"])[aria-label]:has(> :is(svg, [data-slot="leadingIcon"]):only-child)) { justify-content: center; padding: 0; width: var(--vh-ws-control, 30px); }
   .vh-ws-topbar :is([data-slot="button"], :is(button, a)[data-slot="base"])[aria-expanded="true"] { background: var(--vh-bg-elevated); color: var(--vh-highlighted); }
   .vh-ws-bar-title { color: var(--vh-highlighted); font-size: 0.8125rem; font-weight: 500; padding-inline: 6px; white-space: nowrap; }
   .vh-ws-bar-step { color: var(--vh-muted); font-size: 0.8125rem; margin-inline: 6px; white-space: nowrap; }
