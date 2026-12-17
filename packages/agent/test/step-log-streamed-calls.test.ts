@@ -212,3 +212,18 @@ it("records a streamed call under the key of the call that the AI SDK tried agai
   expect(model.doStream).toHaveBeenCalledTimes(2)
   expect([...steps.keys()]).toEqual(["begin", "model:0"])
 })
+
+it("replays the final generated step after the AI SDK retried the provider", async () => {
+  const steps = new Map<string, string>()
+  const model = scriptedModel(["Done."])
+  const { APICallError } = await import("ai")
+  model.doGenerate = vi.fn(model.doGenerate).mockRejectedValueOnce(new APICallError({ isRetryable: true, message: "Busy.", requestBodyValues: {}, url: "https://example.com" }))
+
+  await expect(attempt({ model, steps }).generate()).resolves.toMatchObject({ text: "Done." })
+  expect(model.doGenerate).toHaveBeenCalledTimes(2)
+  expect([...steps.keys()]).toEqual(["begin", "model:0"])
+
+  const retry = scriptedModel([])
+  await expect(attempt({ model: retry, steps }).generate()).resolves.toMatchObject({ text: "Done." })
+  expect(retry.prompts).toHaveLength(0)
+})
