@@ -51,7 +51,7 @@ import { resolveInstalledProviderExecutable } from "./internal/provider-runtime-
 import { codexLaunchArgsEnv, providerHarnessProfile, providerHarnessProfiles } from "./internal/provider-profiles.ts"
 import type { ProviderHarness } from "./internal/provider-profiles.ts"
 import { providerLaunchRetryDelaysMs, retryProviderLaunch } from "./internal/provider-launch-retry.ts"
-import { getAgentTelemetryConfiguration, observeAgentWorkspaceRevision, updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
+import { getAgentTelemetryConfiguration, hasAgentTelemetryConfiguration, observeAgentWorkspaceRevision, updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
 import { inspectAgentTools } from "./tool-inspection.ts"
 import { agentToolJsonSchema, hasAgentToolStandardSchema } from "./tool-schema.ts"
 import { agentOutputInstructions } from "./internal/agent-structured-output.ts"
@@ -3128,8 +3128,8 @@ async function startProviderDriver<
     resumeCursor = undefined
     state.pendingResumeCursor = undefined
   }
-  const inspectedTools = inspectAgentTools(context.tools)
-  if (!isAuxiliaryAgentAdapterContext(context)) {
+  if (!isAuxiliaryAgentAdapterContext(context) && hasAgentTelemetryConfiguration(context.context)) {
+    const inspectedTools = inspectAgentTools(context.tools)
     const workspace = getAgentTelemetryConfiguration(context.context)?.source.workspace
     const revision = preparedWorkspace?.pullRequestCheckout ? undefined : state.workspaceSession?.revision
     const head = revision && context.workspace ? await observeAgentWorkspaceRevision(context.workspace) : undefined
