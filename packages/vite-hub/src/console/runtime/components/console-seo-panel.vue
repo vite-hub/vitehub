@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/vue/button";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 import { consoleImageUrl, consoleSeoSummary, consoleTruncate } from "../client/documents"
+import { resolveProjectUrl } from "../client/project";
 import { describeConsoleSchemaFields } from "../client/schema-form";
 import { useConsoleMediaPicker } from "../client/media";
 import ConsolePropertyRow from "./console-property-row.vue";
@@ -52,7 +53,7 @@ function update(key: string, value: unknown): void {
 
 const controlId = (key: string) => `field-${props.name}-${key}`;
 const imageField = computed(() => describeConsoleSchemaFields(props.schema).find(field => field.name === "image"));
-const host = computed(() => globalThis.location?.host || "example.com");
+const host = computed(() => URL.parse(resolveProjectUrl("/"))?.host || globalThis.location?.host || "example.com");
 const title = computed(() => text(values.value.title).trim() || props.fallbacks.title || "");
 const description = computed(() => text(values.value.description).trim() || props.fallbacks.description || "");
 const path = computed(() => text(values.value.canonical) || props.fallbacks.url || "/");
@@ -66,7 +67,8 @@ const imageUrl = computed(() => {
   const image = values.value.image ?? props.fallbacks.image;
   const pathname = record(image).pathname;
   const served = String(pathname) === pathname ? picker?.resolveSrc?.(pathname) : undefined;
-  return served ?? consoleImageUrl(image);
+  const url = served ?? consoleImageUrl(image);
+  return url && resolveProjectUrl(url);
 });
 const imageFailed = ref(false);
 watch(imageUrl, () => {

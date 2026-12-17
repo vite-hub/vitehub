@@ -1531,12 +1531,13 @@ const primaryMetaFields = computed(() => {
 });
 const secondaryMetaFields = computed(() => (hasBody.value ? bodySchemaFields.value.filter(field => !primaryMetaFields.value.includes(field.name)).map(field => field.name) : []));
 watch(fieldErrors, (errors) => {
-  if (hasBody.value && seoField.value && Object.keys(errors).some(key => key.split(".")[0] === seoField.value?.name)) {
+  const paths = Object.keys(errors);
+  if (seoField.value && paths.length) {
     mode.value = "rich";
-    pageTab.value = "seo";
+    pageTab.value = paths.some(key => key.split(".")[0] === seoField.value?.name) ? "seo" : "content";
   }
   const hidden = new Set(secondaryMetaFields.value);
-  if (Object.keys(errors).some(key => hidden.has(key.split(".")[0] ?? ""))) metaExpanded.value = true;
+  if (paths.some(key => hidden.has(key.split(".")[0] ?? ""))) metaExpanded.value = true;
 });
 
 function toggleMode(): void {
@@ -1720,7 +1721,7 @@ async function openPreviewTab(): Promise<void> {
 const desktop = useMediaQuery("(min-width: 1024px)");
 const { workbench, panelOpen, activeSurface, pillSurfaces, workbenchSurfaces, userClosedPanel, onPanelOpenChange, onPillSurface } = useDocumentPanel(() => ({
   live: Boolean(!creating.value && previewUrl.value && base.value),
-  social: Boolean(hasBody.value && seoField.value && !missing.value),
+  social: Boolean(seoField.value && !missing.value),
   outline: hasBody.value && !creating.value && !missing.value,
   history: !creating.value && !missing.value,
 }));
@@ -2053,7 +2054,7 @@ const menuItems = computed(() => [[
           Read-only. You can read drafts of this collection but not change them.
         </p>
 
-        <DocumentHeader v-model:expanded="metaExpanded" :class="{ 'mb-0 border-b-0 pb-1': mode === 'rich' && hasBody && seoPanel }">
+        <DocumentHeader v-model:expanded="metaExpanded" :class="{ 'mb-0 border-b-0 pb-1': mode === 'rich' && seoPanel }">
           <template v-if="back || localeOptions.length || schedule" #eyebrow>
             <RouterLink
               v-if="back"
@@ -2314,27 +2315,26 @@ const menuItems = computed(() => [[
         </DocumentHeader>
 
         <template v-if="mode === 'rich'">
-          <template v-if="hasBody && seoPanel">
+          <template v-if="seoPanel">
             <ConsoleTabs v-model="pageTab" segmented :items="[{ value: 'content', label: 'Content' }, { value: 'seo', label: 'SEO' }]" aria-label="Page editor" class="mb-5 w-fit" />
             <section v-if="pageTab === 'seo'" class="vitehub-document-seo" aria-label="Page SEO">
               <p class="mb-4 text-sm text-muted">Leave a field empty to use the page default.</p>
               <ConsoleSeoPanel v-bind="seoPanel" embedded @update:model-value="updateSeo" />
             </section>
           </template>
-          <template v-if="!hasBody">
-            <ConsoleSchemaForm
-              v-model="draft.data"
-              :schema="collection.schema"
-              :exclude="[titleField?.name, seoField?.name].filter(name => name !== undefined)"
-              :errors="fieldErrors"
-              :disabled="!editable"
-              unfolded
-              @submit="saveFromShortcut"
-              @focusin="onFieldFocus"
-              @focusout="onFieldBlur"
-            />
-            <ConsoleSeoPanel v-if="seoPanel" v-bind="seoPanel" @update:model-value="updateSeo" />
-          </template>
+          <ConsoleSchemaForm
+            v-if="!hasBody"
+            v-show="showBody"
+            v-model="draft.data"
+            :schema="collection.schema"
+            :exclude="[titleField?.name, seoField?.name].filter(name => name !== undefined)"
+            :errors="fieldErrors"
+            :disabled="!editable"
+            unfolded
+            @submit="saveFromShortcut"
+            @focusin="onFieldFocus"
+            @focusout="onFieldBlur"
+          />
         </template>
 
         <section v-else class="mb-4 grid gap-3" aria-label="Stored file">
@@ -2449,7 +2449,7 @@ const menuItems = computed(() => [[
     </template>
 
     <template #surface-social>
-      <ConsoleSeoPanel v-if="hasBody && seoPanel" v-bind="seoPanel" social />
+      <ConsoleSeoPanel v-if="seoPanel" v-bind="seoPanel" social />
     </template>
 
     <template #surface-outline>

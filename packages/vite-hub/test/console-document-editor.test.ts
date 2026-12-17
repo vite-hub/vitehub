@@ -152,12 +152,14 @@ describe("Document publishing", () => {
 })
 
 describe("Document SEO", () => {
-  it("edits page SEO in the main tabs and shares overrides and defaults with social previews", async () => {
+  it.each(["markdown", "yaml", "json"] as const)("edits %s page SEO in the main tabs and shares overrides and defaults with social previews", async (format) => {
+    setConsoleProject({ origin: "", base: "/p/1", app: { origin: "https://site.test", base: "" }, remote: true })
     const properties = { title: { type: "string" }, seo: { type: "object", "x-vitehub-seo": {} } }
-    const markdown: ConsoleDocumentCollection = { ...collection, format: "markdown", path: "posts/*.md", schema: { type: "object", properties } }
-    const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async () => ({ ...site, path: "posts/hello.md" })) }
+    const path = format === "markdown" ? "index.md" : `index.${format}`
+    const page: ConsoleDocumentCollection = { ...collection, format, path, kind: "singleton", document: "index", url: "/", schema: { type: "object", properties } }
+    const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async () => ({ ...site, path, id: "index" })) }
     const wrapper = shallowMount(ConsoleDocumentEditor, {
-      props: { changes: 0, client, collection: markdown, documentId: "hello" },
+      props: { changes: 0, client, collection: page, documentId: "index" },
       global: { stubs: { ...stubs, ConsoleSeoPanel: false } },
     })
     wrappers.push(wrapper)
@@ -171,9 +173,9 @@ describe("Document SEO", () => {
     await flushPromises()
     const panel = wrapper.get('[aria-label="Page SEO"]').getComponent(ConsoleSeoPanel)
     expect(panel.props()).toMatchObject({ embedded: true })
-    panel.vm.$emit("update:modelValue", { title: "Search title", canonical: "https://example.com/post" })
+    panel.vm.$emit("update:modelValue", { title: "Search title", canonical: "https://example.com/post", image: "/og.png" })
     await flushPromises()
-    expect(preview.props()).toMatchObject({ title: "Search title", path: "https://example.com/post" })
+    expect(preview.props()).toMatchObject({ title: "Search title", path: "https://example.com/post", host: "site.test", image: "https://site.test/og.png" })
     expect(panel.props()).toMatchObject({ fallbacks: { title: "Site version" } })
     panel.vm.$emit("update:modelValue", undefined)
     await flushPromises()
