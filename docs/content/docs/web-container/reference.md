@@ -153,7 +153,7 @@ Runs in Node.
 
 | Option | Description |
 | --- | --- |
-| `connections` | Connections keyed by a lowercase name. Each one is `{ type: "http", url, headers? }`. A header value is a string or a function that returns one. |
+| `connections` | Connections keyed by a lowercase name. Each one is `{ type: "http", url, headers?, forwardAuthorization? }`. A header value is a string or a function that returns one. `forwardAuthorization: true` sends the caller's `Authorization` header to the upstream. |
 | `authorize(request)` | Returns the request's grant, `{ id, origin, connections, expiresAt }`, or `undefined` to refuse it. |
 | `base` | The path where the gateway answers. Default `/`. |
 | `limits` | `{ sockets, messageBytes }`. Defaults `16` and 1 MiB. |

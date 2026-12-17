@@ -8,8 +8,9 @@
  *   matches the request's `Origin`. A WebSocket must send an `Origin`.
  * - The upstream URL is the connection URL plus path segments that cannot leave it: no `.` or `..`, no encoded `/` or
  *   `\`, and no empty segment before the last one.
- * - The caller's cookies, credentials, forwarding and hop-by-hop headers never reach the upstream, and the connection's
- *   own headers always win. Upstream cookies, CORS and caching headers never reach the reader.
+ * - The caller's cookies, credentials, forwarding and hop-by-hop headers never reach the upstream, except
+ *   `Authorization` on a connection with `forwardAuthorization`. The connection's own headers always win. Upstream
+ *   cookies, CORS and caching headers never reach the reader.
  * - Redirects are not followed. A redirect inside the connection becomes a gateway path; any other one is refused
  *   without its target.
  * - Responses, close reasons and logs name the connection and an error code, never a URL or a header value.
@@ -32,6 +33,12 @@ export interface WebContainerHttpConnection {
   url: string
   /** Headers that the gateway sets on each upstream request and WebSocket handshake. The caller cannot replace them. */
   headers?: Readonly<Record<string, WebContainerGatewayValue>>
+  /**
+   * Sends the caller's `Authorization` header to the upstream, for an API whose users sign in with their own token.
+   * Default `false`. Set it only when the grant travels in a cookie, or the upstream gets the grant. A WebSocket
+   * handshake never carries the header.
+   */
+  forwardAuthorization?: boolean
 }
 
 /** A connection that the gateway offers under its name. */
@@ -75,7 +82,7 @@ export interface WebContainerGateway {
 }
 
 const hopByHop = ["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"]
-const droppedRequestHeaders = new Set([...hopByHop, "accept-encoding", "authorization", "content-length", "cookie", "expect", "forwarded", "host", "origin", "referer", "x-real-ip"])
+const droppedRequestHeaders = new Set([...hopByHop, "accept-encoding", "content-length", "cookie", "expect", "forwarded", "host", "origin", "referer", "x-real-ip"])
 const droppedRequestPrefixes = ["cf-", "sec-", "x-forwarded-"]
 const droppedResponseHeaders = new Set([...hopByHop, "age", "alt-svc", "cache-control", "clear-site-data", "content-encoding", "content-length", "content-security-policy", "content-security-policy-report-only", "expires", "location", "pragma", "set-cookie", "set-cookie2", "strict-transport-security", "surrogate-control", "vary"])
 const droppedResponsePattern = /^access-control-|cdn-cache-control$/
@@ -201,7 +208,8 @@ export function createWebContainerGateway(options: WebContainerGatewayOptions): 
     const headers = new Headers()
     const listed = new Set((request.headers.get("connection") ?? "").split(",").map(value => value.trim().toLowerCase()))
     for (const [header, value] of request.headers) {
-      if (droppedRequestHeaders.has(header) || listed.has(header) || droppedRequestPrefixes.some(prefix => header.startsWith(prefix))) continue
+      const dropped = header === "authorization" ? !entry.connection.forwardAuthorization : droppedRequestHeaders.has(header)
+      if (dropped || listed.has(header) || droppedRequestPrefixes.some(prefix => header.startsWith(prefix))) continue
       headers.set(header, value)
     }
     try {

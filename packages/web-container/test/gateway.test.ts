@@ -80,6 +80,8 @@ async function start(options: Partial<WebContainerGatewayOptions> = {}) {
     connections: {
       api: { type: "http", url: `${upstreamUrl}/v1/`, headers: { "X-Api-Key": secret, "x-rotating": () => `token-${++rotation}` } },
       other: { type: "http", url: `${upstreamUrl}/v1` },
+      people: { type: "http", url: `${upstreamUrl}/v1`, forwardAuthorization: true },
+      service: { type: "http", url: `${upstreamUrl}/v1`, headers: { authorization: secret }, forwardAuthorization: true },
     },
     authorize: request => grants.get(/(?:^|;\s*)grant=([^;]+)/.exec(request.headers.get("cookie") ?? "")?.[1] ?? ""),
     ...options,
@@ -233,6 +235,13 @@ describe("HTTP", () => {
     const headers = seen[0]!.headers
     for (const name of ["authorization", "cookie", "forwarded", "origin", "proxy-authorization", "x-forwarded-for", "x-hop"]) expect(headers[name], name).toBeUndefined()
     expect(headers["x-kept"]).toBe("yes")
+  })
+
+  it("sends the caller's Authorization only on a connection that forwards it and does not set its own", async () => {
+    const cookie = grant("good", { connections: ["api", "people", "service"] })
+    for (const name of ["api", "people", "service"]) await raw(`/gw/${name}/x`, { authorization: "Bearer reader", cookie, origin })
+    expect(seen.map(request => request.headers.authorization)).toEqual([undefined, "Bearer reader", secret])
+    expect(seen[1]!.headers.cookie).toBeUndefined()
   })
 
   it("keeps the headers of the connection when the caller sends the same names", async () => {

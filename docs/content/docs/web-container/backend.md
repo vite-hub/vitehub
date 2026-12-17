@@ -80,6 +80,8 @@ The gateway is a `{ fetch(request) }` object, so it also runs outside Nitro. For
 
 `authorize()` gets each request and returns its grant, or `undefined` to refuse it. Send the grant token in a cookie or in the `Authorization` header. The gateway removes both before the request leaves your server, so the upstream never sees them. A browser WebSocket cannot set headers, so a WebSocket needs the cookie. When the container page and the gateway are on different sites, set the cookie with `SameSite=None; Secure; Partitioned`.
 
+When the users of an API sign in with their own token, set `forwardAuthorization: true` on its connection. The gateway then sends the caller's `Authorization` header to that upstream, unless the connection sets its own. Send the grant in a cookie in that case, because a grant in `Authorization` would reach the upstream too.
+
 Do not put the token in the query string. The gateway sends the query to the upstream.
 
 ## Security model
@@ -90,7 +92,7 @@ The gateway assumes that the code in the container is hostile.
 - **The path stays inside the connection.** The gateway refuses a path with `.` or `..` segments, encoded or not, an encoded `/` or `\`, a double slash, or a control character, with `400`. `/_gateway/crm/../admin` cannot reach `/admin`, and `/_gateway/crm//other.example.com` cannot reach another host.
 - **Grants expire.** A request after `expiresAt` gets `401`. A response that still streams ends at `expiresAt`, and an open WebSocket closes with code `1008`.
 - **Origin is checked.** `origin` is the exact origin that the requests come from. A request with another `Origin` gets `403`. A WebSocket without an `Origin` is refused. An HTTP request without an `Origin` is accepted only when it is not from a browser, or when the browser marks it `Sec-Fetch-Site: same-origin`. The gateway trusts every page on the granted origin, so give each container its own origin when you can.
-- **Your headers win.** The gateway removes the caller's `Cookie`, `Authorization`, `Origin`, `Referer`, forwarding, `Sec-*` and hop-by-hop headers, and then sets the headers of the connection. The caller cannot replace them.
+- **Your headers win.** The gateway removes the caller's `Cookie`, `Authorization`, `Origin`, `Referer`, forwarding, `Sec-*` and hop-by-hop headers, and then sets the headers of the connection. The caller cannot replace them. Only a connection with `forwardAuthorization` keeps the caller's `Authorization`.
 - **The upstream cannot set state on your site.** The gateway removes `Set-Cookie`, CORS, caching, `Strict-Transport-Security`, `Clear-Site-Data` and `Content-Security-Policy` headers from the upstream response. It sends `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, and `Content-Security-Policy: sandbox; default-src 'none'`, so an upstream HTML page cannot run as your site.
 - **Redirects are not followed.** A redirect to a URL inside the connection becomes a gateway path. Any other redirect gets `502`, and the gateway does not show its target, because a target can contain a credential.
 - **Secrets stay out of errors.** Error responses, close reasons and logs name the connection and an error code. They never contain a URL or a header value. A connection URL with a user name or password is refused when the gateway starts: put credentials in `headers`.
