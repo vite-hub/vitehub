@@ -56,3 +56,40 @@ it("aborts the child at the attempt timeout", async () => {
   await expect(runAgentStep(steps(new Map()), "review", agent, { prompt: "one" }, { timeout: "100ms" })).rejects.toMatchObject({ code: "WORKFLOW_STEP_TIMEOUT" })
   expect(aborted).toHaveBeenCalledOnce()
 })
+
+it("delegates a multi-day pause and event wait to the host before starting the child", async () => {
+  const order: string[] = []
+  const step = createWorkflowStep({
+    ...createMemoryWorkflowStep(),
+    sleep: async (_name, ms) => { order.push(`sleep ${ms}`) },
+    waitForEvent: async (_name, options) => {
+      order.push(`wait ${options.type} ${options.timeout}`)
+      return { type: "ready", payload: "report", timestamp: new Date(0) }
+    },
+  }, { driver: "cloudflare" })
+  const agent = defineAgent({
+    runtime: false,
+    driver: { run: async ({ input }) => {
+      order.push("run")
+      expect(input.context?.workflowEvent).toMatchObject({ type: "ready", payload: "report" })
+      return "done"
+    } },
+  })
+  await runAgentStep(step, "review", agent, { prompt: "read" }, {
+    delay: "2 days", waitForEvent: { type: "ready", timeout: "1 hour" },
+  })
+  expect(order).toEqual(["sleep 172800000", "wait ready 3600000", "run"])
+})
+
+it("returns null without starting the child when the event times out", async () => {
+  const step = createWorkflowStep({
+    ...createMemoryWorkflowStep(),
+    waitForEvent: async () => null,
+  }, { driver: "openworkflow" })
+  const run = vi.fn(async () => "unexpected")
+  const agent = defineAgent({ driver: { run }, runtime: false })
+  await expect(runAgentStep(step, "review", agent, { prompt: "read" }, {
+    waitForEvent: { type: "ready", timeout: "1 day" },
+  })).resolves.toBeNull()
+  expect(run).not.toHaveBeenCalled()
+})

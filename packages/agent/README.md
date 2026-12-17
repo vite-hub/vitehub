@@ -1142,3 +1142,5 @@ Inside a Workflow on OpenWorkflow or Cloudflare, call `await runAgentStep(step, 
 Vercel compiles direct calls to `step.do()`. Use a literal step with `runAgent()` there and throw the returned error so the Workflow does not save it as a success.
 
 Pass a fifth argument to bound child attempts. For example, `{ timeout: "2 minutes", retries: { limit: 2, delay: "5 seconds", backoff: "exponential" } }` allows three attempts in total. The Driver receives the attempt signal. Custom Drivers must stop when it aborts. Enable retries only for work that can safely repeat.
+
+Use `{ delay: "2 days", waitForEvent: { type: "ready", timeout: "1 hour" } }` to sleep and then wait before starting the child. Either option can stand alone. The parent Workflow holds the wait and frees the worker. Send the event to the parent with `useWorkflow(name).sendEvent(id, { type: "ready", payload })`. The child receives the event in `input.context.workflowEvent`. Validate its payload before use. On event timeout, `runAgentStep` returns `null` and skips the child. The child's own timeout starts after the wait.
