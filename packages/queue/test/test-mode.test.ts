@@ -68,7 +68,7 @@ it("does not record transactional sends with Postgres rules", async () => {
   setQueueRuntimeConfig({ driver: "postgres" }, createClient)
   const transaction = { $query: async () => [], rollback: () => { throw new Error("rollback") } }
   const queue = namedQueueHandle("welcome")
-  await expect(queue.send({}, { transaction })).resolves.toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED" }, undefined])
+  await expect(queue.send({}, { transaction })).resolves.toMatchObject([{ code: "QUEUE_OPERATION_UNSUPPORTED", retryable: false }, undefined])
   await expect(Reflect.apply(queue.sendBatch, queue, [[{ payload: {}, transaction }]])).resolves.toMatchObject([undefined, { errors: [{ code: "QUEUE_OPERATION_UNSUPPORTED", index: 0 }], sent: [] }])
   expect(mode.peek("queue")).toBeUndefined()
   expect(createClient).not.toHaveBeenCalled()

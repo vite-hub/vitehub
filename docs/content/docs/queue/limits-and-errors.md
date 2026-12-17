@@ -15,6 +15,7 @@ icon: i-lucide-circle-alert
 - `fix`: what to do
 - `docs`: a link to the code in [Queue diagnostics](/docs/queue/diagnostics)
 - `cause`: the provider error
+- `retryable`: `true` when a second send can work, `false` when it cannot
 
 ```ts [server/queues/welcome-email.ts]
 import { defineQueue } from 'vite-hub/queue'
@@ -48,7 +49,14 @@ A number, an invalid `delay`, or an invalid value for supported `retention` retu
 
 `stage()` and transactional outbox sends return `QUEUE_OUTBOX_PAYLOAD_UNSUPPORTED` for payloads that do not round-trip as JSON, or for Cloudflare `bytes` and `v8` content types. `stage()` rejects `dedupeFor` with `QUEUE_OPERATION_UNSUPPORTED` because a `db.batch()` statement cannot release an old key. A send with `transaction` supports `dedupeFor` and returns the same errors as a plain send.
 
-`JSON.stringify(error)` keeps only `name`, `code`, `why`, `fix`, and `docs`, dropping `cause` and `stack` so provider credentials never leak. Log `cause` on the server only.
+`JSON.stringify(error)` keeps only `name`, `code`, `why`, `fix`, `docs`, and `retryable`, dropping `cause` and `stack` so provider credentials never leak. Log `cause` on the server only.
+
+Read `error.retryable` before you send a job again:
+
+- `false`: the call or the configuration causes the error. Examples are a payload that the `schema` refuses, an option that the driver does not support, a `delay` that is too long, and `QUEUE_NETLIFY_SEND_REFUSED`. A `QUEUE_PROVIDER_FAILED` error is also `false` when the provider gives a permanent answer. On Vercel, these are a bad request, a missing or refused credential, and a payload that is too large. Change the call or the configuration first.
+- `true`: the provider failed, did not answer, or limited the rate, or ViteHub cannot tell. `QUEUE_PROVIDER_INVALID_RESPONSE` is also `true`. The provider can have the job, so send again with the same `idempotencyKey`. Then the provider does not enqueue the job two times.
+
+The per-job `errors` of `sendBatch()` have no `retryable`.
 
 Configuration errors (such as an unknown queue name or missing Cloudflare binding) throw on the first `send()` or `sendBatch()` because retries cannot fix them. `useQueue(name).defer()` returns nothing; it logs failures and forwards them to `onDispatchError`.
 
@@ -81,7 +89,7 @@ new ViteHubError('WELCOME_EMAIL_REJECTED', 'Welcome email was rejected.', {
 Use `error.why` and `error.cause` to identify why the Queue provider rejected this app's operation, then fix that issue before retrying. Follow https://vitehub.dev/docs/queue/limits-and-errors#queue_provider_failed
 ::
 
-The provider rejected a send, a batch send, or a client start. `error.why` names the provider and operation, and `error.cause` holds the provider error. A retry can help once the provider is back. On Vercel, pass `idempotencyKey` so a retry does not send the job twice.
+The provider rejected a send, a batch send, or a client start. `error.why` names the provider and operation, and `error.cause` holds the provider error. When `error.retryable` is `true`, a retry can help once the provider is back. On Vercel, pass `idempotencyKey` so a retry does not send the job twice. When it is `false`, the provider refused the request, and a retry of the same call fails again.
 
 ### QUEUE_PROVIDER_INVALID_RESPONSE
 
