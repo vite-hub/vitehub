@@ -380,8 +380,8 @@ catalogs:
       specifier: ^0.10.1
       version: 0.10.1
     comark-blocks:
-      specifier: https://pkg.pr.new/onmax/comark-ui/comark-blocks@0a448120f3bc1f267125d222d3a084a9e57caa22
-      version: https://pkg.pr.new/onmax/comark-ui/comark-blocks@0a448120f3bc1f267125d222d3a084a9e57caa22
+      specifier: https://pkg.pr.new/onmax/comark-ui/comark-blocks@a3e8e7b8a4c5245b8951135055e55b21eb16fba5
+      version: https://pkg.pr.new/onmax/comark-ui/comark-blocks@a3e8e7b8a4c5245b8951135055e55b21eb16fba5
     comark-content:
       specifier: 0.7.0
       version: 0.7.0
@@ -2450,7 +2450,7 @@ importers:
         version: 0.10.1
       comark-blocks:
         specifier: catalog:markdown-ui
-        version: https://pkg.pr.new/onmax/comark-ui/comark-blocks@0a448120f3bc1f267125d222d3a084a9e57caa22(comark@0.10.1)
+        version: https://pkg.pr.new/onmax/comark-ui/comark-blocks@a3e8e7b8a4c5245b8951135055e55b21eb16fba5(comark@0.10.1)
       comark-ui:
         specifier: https://pkg.pr.new/onmax/comark-ui/comark-ui@ecb78af
         version: https://pkg.pr.new/onmax/comark-ui/comark-ui@ecb78af(@comark/html@0.10.1)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/extension-image@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0)))(@tiptap/extension-list@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@tiptap/extension-table@3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(@tiptap/starter-kit@3.35.0)(@tiptap/vue-3@3.35.0(@floating-ui/dom@1.8.0)(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(vue@3.5.47(typescript@6.0.3)))(comark@0.10.1)(katex@0.19.1)(react@19.3.1)(shiki@4.6.1)(vue@3.5.47(typescript@6.0.3))
@@ -13918,8 +13918,8 @@ packages:
       vue:
         optional: true
 
-  comark-blocks@https://pkg.pr.new/onmax/comark-ui/comark-blocks@0a448120f3bc1f267125d222d3a084a9e57caa22:
-    resolution: {integrity: sha512-vOp1eBgh6Fn5OOVZANdO4jitw3DKIBx19ArHfuL/KCuV6Hi2oBAlvUuIt+P0kWcNvDy0wM6AaF9hNMWGF+h0Ig==, tarball: https://pkg.pr.new/onmax/comark-ui/comark-blocks@0a448120f3bc1f267125d222d3a084a9e57caa22}
+  comark-blocks@https://pkg.pr.new/onmax/comark-ui/comark-blocks@a3e8e7b8a4c5245b8951135055e55b21eb16fba5:
+    resolution: {integrity: sha512-Q5Dz3uUDB8W0qGmuXKP+EinwSkuS3FIfIiDtmnINIUVWXlHHsZcAvEOC9Lq93CZ/YEuTavAzOvFcwE2qmemKag==, tarball: https://pkg.pr.new/onmax/comark-ui/comark-blocks@a3e8e7b8a4c5245b8951135055e55b21eb16fba5}
     version: 0.16.1
     engines: {node: '>=22.12.0'}
     peerDependencies:
@@ -36011,7 +36011,7 @@ snapshots:
       react: 19.3.1
       vue: 3.5.47(typescript@6.0.3)
 
-  comark-blocks@https://pkg.pr.new/onmax/comark-ui/comark-blocks@0a448120f3bc1f267125d222d3a084a9e57caa22(comark@0.10.1):
+  comark-blocks@https://pkg.pr.new/onmax/comark-ui/comark-blocks@a3e8e7b8a4c5245b8951135055e55b21eb16fba5(comark@0.10.1):
     dependencies:
       comark: 0.10.1
 

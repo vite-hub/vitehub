@@ -37,10 +37,10 @@ Use a boolean, a number, a fixed choice or a string with a format. For repeating
 
 ## Add a block to the insert menu
 
-Start with the [Content store](/docs/content/get-started). Install `comark` and `comark-blocks`. If your version of Comark UI already exports `defineBlocks`, you can import it from `comark-ui/blocks`. Until the first standalone release, install the [package preview](https://github.com/onmax/comark-ui/pull/578).
+Start with the [Content store](/docs/content/get-started). Install `comark` and `comark-blocks`. If your version of Comark UI already exports `defineBlocks`, you can import it from `comark-ui/blocks`. Until the first standalone release, install the [package preview](https://github.com/onmax/comark-ui/pull/579).
 
 ```sh
-pnpm add comark https://pkg.pr.new/onmax/comark-ui/comark-blocks@0a448120f3bc1f267125d222d3a084a9e57caa22
+pnpm add comark https://pkg.pr.new/onmax/comark-ui/comark-blocks@a3e8e7b8a4c5245b8951135055e55b21eb16fba5
 ```
 
 Define the note once. Give the collection `notes.componentInfo` for the insert menu and Agents. Give the parser `notes.plugin` to fill the slots when the page renders.
