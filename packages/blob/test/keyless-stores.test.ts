@@ -256,6 +256,11 @@ describe("stores that exchange the Vercel OIDC token", () => {
 
 describe("keyless store config", () => {
   it.each([
+    [{ binding: "", bucket: "media", driver: "s3", region: "eu-west-1" }, "non-empty `binding`"],
+    [{ bucket: "media", driver: "s3", region: "eu-west-1", roleArn: "" }, "non-empty `roleArn`"],
+    [{ binding: "  ", bucket: "media", driver: "gcs" }, "non-empty `binding`"],
+    [{ bucket: "media", driver: "gcs", workloadIdentityProvider: "" }, "non-empty `workloadIdentityProvider`"],
+    [{ bucket: "media", driver: "gcs", serviceAccount: "", workloadIdentityProvider }, "non-empty `serviceAccount`"],
     [{ binding: "MEDIA", bucket: "media", driver: "s3", roleArn, region: "eu-west-1" }, "sets both `binding` and `roleArn`"],
     [{ binding: "MEDIA", bucket: "media", driver: "s3" }, "without `region`"],
     [{ bucket: "media", driver: "s3", endpoint: "https://s3.example", region: "eu-west-1", roleArn }, "sets `endpoint` with `roleArn`"],

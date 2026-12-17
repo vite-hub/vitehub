@@ -329,6 +329,11 @@ function assertKeylessOptions(store: S3BlobStoreConfig | GcsBlobStoreConfig, pat
   const identities = store.driver === "s3" ? ["binding", "roleArn"] as const : ["binding", "workloadIdentityProvider"] as const
   const set = identities.filter(option => Reflect.get(store, option) !== undefined)
   const invalid = (message: string) => blobErrorDiagnostics.BLOB_KEYLESS_OPTIONS_INVALID({ message: `\`${path}\` ${message}` })
+  const blank = set.find(option => !trimmed(Reflect.get(store, option)))
+  if (blank) throw invalid(`requires a non-empty \`${blank}\`.`)
+  if (store.driver === "gcs" && store.serviceAccount !== undefined && !trimmed(store.serviceAccount)) {
+    throw invalid("requires a non-empty `serviceAccount`.")
+  }
   if (store.driver === "gcs" && store.serviceAccount !== undefined && store.workloadIdentityProvider === undefined) {
     throw invalid("sets `serviceAccount` without `workloadIdentityProvider`. A Cloudflare binding names its service account in the Wrangler config.")
   }
