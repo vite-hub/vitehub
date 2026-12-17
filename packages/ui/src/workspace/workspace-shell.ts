@@ -11,6 +11,8 @@ import { ViteHubTabs } from "../ui-sdk/components.ts";
 export type WorkspaceLayout = "side" | "guide-top" | "guide-side";
 /** A built-in panel or the value of a panel that the page adds. */
 export type WorkspaceTab = "preview" | "terminal" | "connect" | (string & {});
+/** The pane that a narrow shell shows. `output` is the visible tab of the output. */
+export type WorkspacePane = "guide" | "files" | "code" | "output";
 
 /** One tab of the panel group. */
 export interface WorkspaceTabItem {
@@ -42,6 +44,7 @@ const limits: Record<keyof WorkspaceSplits, [number, number, number]> = {
   guide: [15, 75, 5],
 };
 const editorReserve = 120;
+const compactWidth = 640;
 
 const builtInTabs: readonly WorkspaceTabItem[] = [
   { label: "Preview", value: "preview" },
@@ -133,6 +136,9 @@ function separator(options: {
  * `editor-head` (32px, over the editor), `editor`, `status` (24px, under the editor), `guide`, one slot per tab
  * (`preview`, `terminal`, `connect`, or `tab-<value>` for a custom tab), and `overlay` (over the body). The tab bar is
  * 32px too, so its bottom line meets the bottom line of `editor-head`.
+ *
+ * A shell narrower than 640px, such as on a phone, shows one pane at a time. Its tab bar moves over the panes and gets
+ * a tab for the guide, the files, and the code, and its controls grow to 44px.
  */
 export const WorkspaceShell = defineComponent({
   name: "WorkspaceShell",
@@ -144,6 +150,10 @@ export const WorkspaceShell = defineComponent({
      * The tabs of the output, in order. Defaults to Preview, Terminal, and Connect, for the slots that are set.
      */
     tabs: { default: undefined, type: Array as PropType<readonly WorkspaceTabItem[]> },
+    /** The pane that a narrow shell shows. Use `v-model:pane`. */
+    pane: { default: undefined, type: String as PropType<WorkspacePane> },
+    /** The first pane of a narrow shell without `v-model:pane`. Defaults to the guide, or to the code without a guide. */
+    defaultPane: { default: undefined, type: String as PropType<WorkspacePane> },
     /** The localStorage key for split sizes. `false` keeps them in memory. Defaults to one key per layout. */
     storageKey: { default: undefined, type: [String, Boolean] as PropType<string | false> },
     /** The accessible name of the workspace region. */
@@ -152,6 +162,7 @@ export const WorkspaceShell = defineComponent({
   },
   emits: {
     "update:tab": (tab: WorkspaceTab) => typeof tab === "string",
+    "update:pane": (pane: WorkspacePane) => typeof pane === "string",
   },
   setup(props, { emit, slots }) {
     const root = ref<HTMLElement | null>(null);
@@ -160,6 +171,8 @@ export const WorkspaceShell = defineComponent({
     const key = computed(() => props.storageKey === false ? false : props.storageKey ?? `vitehub:workspace:${props.layout}`);
     const splits = ref<WorkspaceSplits>({ ...defaultSplits[props.layout] });
     const localTab = ref<WorkspaceTab>();
+    const localPane = ref(props.defaultPane);
+    const compact = ref(false);
 
     onMounted(() => { splits.value = readSplits(key.value, props.layout); });
     watch(() => props.layout, () => { splits.value = readSplits(key.value, props.layout); });
@@ -174,6 +187,14 @@ export const WorkspaceShell = defineComponent({
         if (entry) measure(entry.contentRect.width);
       });
       observer.observe(pane);
+      onCleanup(() => observer.disconnect());
+    }, { flush: "post" });
+    watch(root, (shell, _, onCleanup) => {
+      if (!shell || typeof ResizeObserver === "undefined") return;
+      const observer = new ResizeObserver(([entry]) => {
+        if (entry) compact.value = entry.contentRect.width < compactWidth;
+      });
+      observer.observe(shell);
       onCleanup(() => observer.disconnect());
     }, { flush: "post" });
 
@@ -198,12 +219,43 @@ export const WorkspaceShell = defineComponent({
       emit("update:tab", tab);
     }
 
+    const guided = () => props.layout !== "side" && !!slots.guide;
+    const pane = computed(() => props.pane ?? localPane.value ?? (guided() ? "guide" : "code"));
+    /** The attributes of a pane of a narrow shell: only the pane of the selected tab shows. */
+    const panel = (name: WorkspacePane, label?: string) => compact.value
+      ? { "aria-label": label, inert: pane.value === name ? undefined : "", role: label && "tabpanel" }
+      : undefined;
+
     const slotProps = () => ({ layout: props.layout, tab: active.value, showTab: select });
 
     function panelContent(name: WorkspaceTab) {
       const custom = slots[`tab-${name}`];
       if (custom) return custom(slotProps());
       if (!layoutSlots.has(name) && !name.startsWith("tab-")) return renderSlot(slots, name, slotProps());
+    }
+
+    /** The tab bar: the tabs of the output, and in a narrow shell a tab for each other pane before them. */
+    function strip(): VNode {
+      const paneTab = (name: WorkspacePane, label: string) => ({ badge: undefined, label, pane: name, tab: undefined, value: `pane:${name}` });
+      const outputs = items.value.map(({ badge, label, value }) => ({ badge: badge === "" ? undefined : badge, label, pane: "output" as const, tab: value, value: compact.value ? `tab:${value}` : value }));
+      const entries = compact.value
+        ? [...guided() ? [paneTab("guide", "Guide")] : [], ...slots.files ? [paneTab("files", "Files")] : [], paneTab("code", "Code"), ...outputs]
+        : outputs;
+      return h(ViteHubTabs, {
+        "aria-label": "Workspace panels",
+        class: "vh-ws-tab-list",
+        items: entries.map(({ badge, label, value }) => ({ badge, label, value })),
+        modelValue: entries.find(entry => compact.value && pane.value !== "output" ? entry.pane === pane.value : entry.tab === active.value)?.value,
+        "onUpdate:modelValue": (value: string | number) => {
+          const entry = entries.find(item => item.value === value);
+          if (!entry) return;
+          if (entry.tab) select(entry.tab);
+          if (compact.value) {
+            localPane.value = entry.pane;
+            emit("update:pane", entry.pane);
+          }
+        },
+      });
     }
 
     function output(): VNode | undefined {
@@ -217,17 +269,8 @@ export const WorkspaceShell = defineComponent({
         role: "tabpanel",
       }, panelContent(name)));
       return h("div", { class: "vh-ws-pane vh-ws-pane--output" }, [
-        h(ViteHubTabs, {
-          "aria-label": "Workspace panels",
-          class: "vh-ws-tab-list",
-          items: items.value.map(({ badge, label, value }) => ({ badge: badge === "" ? undefined : badge, label, value })),
-          modelValue: active.value,
-          "onUpdate:modelValue": (value: string | number) => {
-            const tab = tabs.value.find(name => name === value);
-            if (tab) select(tab);
-          },
-        }),
-        h("div", { class: "vh-ws-tab-panels" }, panels),
+        compact.value ? undefined : strip(),
+        h("div", { class: "vh-ws-tab-panels", ...panel("output") }, panels),
       ]);
     }
 
@@ -239,7 +282,7 @@ export const WorkspaceShell = defineComponent({
       const code = (style?: Record<string, string>) => h("div", { class: "vh-ws-pane vh-ws-code", ref: codePane, style }, [
         ...slots.files
           ? [
-              h("div", { class: "vh-ws-pane vh-ws-pane--files", style: { flexBasis: `${s.files}px` } }, renderSlot(slots, "files", slotProps())),
+              h("div", { class: "vh-ws-pane vh-ws-pane--files", ...panel("files", "Files"), style: { flexBasis: `${s.files}px` } }, renderSlot(slots, "files", slotProps())),
               separator({
                 container: () => codePane.value,
                 label: "Resize files",
@@ -252,14 +295,14 @@ export const WorkspaceShell = defineComponent({
               }),
             ]
           : [],
-        h("div", { class: "vh-ws-pane vh-ws-pane--editor" }, [
+        h("div", { class: "vh-ws-pane vh-ws-pane--editor", ...panel("code", "Code") }, [
           slots["editor-head"] ? h("div", { class: "vh-ws-head vh-ws-editor-head" }, renderSlot(slots, "editor-head", slotProps())) : undefined,
           h("div", { class: "vh-ws-pane vh-ws-editor-body" }, renderSlot(slots, "editor", slotProps())),
           slots.status ? h("div", { class: "vh-ws-status" }, renderSlot(slots, "status", slotProps())) : undefined,
         ]),
       ]);
       const guide = (style?: Record<string, string>) => slots.guide
-        ? h("div", { class: "vh-ws-pane vh-ws-guide", style }, renderSlot(slots, "guide", slotProps()))
+        ? h("div", { class: "vh-ws-pane vh-ws-guide", ...panel("guide", "Guide"), style }, renderSlot(slots, "guide", slotProps()))
         : undefined;
       const codeSeparator = () => separator({
         container: body,
@@ -299,12 +342,13 @@ export const WorkspaceShell = defineComponent({
       return h("section", {
         "aria-label": props.label,
         class: ["vh-ws-shell", `vh-ws-shell--${layout}`],
+        "data-compact": compact.value ? "" : undefined,
         "data-layout": layout,
         ref: root,
       }, [
         slots.bar ? h("div", { class: "vh-ws-bar" }, renderSlot(slots, "bar", slotProps())) : undefined,
         slots.banner ? h("div", { class: "vh-ws-banner" }, renderSlot(slots, "banner", slotProps())) : undefined,
-        h("div", { class: "vh-ws-body", inert: props.covered ? "" : undefined }, children),
+        h("div", { class: "vh-ws-body", inert: props.covered ? "" : undefined }, [compact.value ? strip() : undefined, ...children]),
         slots.overlay ? h("div", { class: "vh-ws-overlay" }, renderSlot(slots, "overlay", slotProps())) : undefined,
       ]);
     };
