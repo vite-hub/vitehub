@@ -106,7 +106,7 @@ function runtime(): AgentRuntimeContext {
 
 const leaseExpired = () => new Promise(resolve => setTimeout(resolve, shortLeaseMs * 2))
 
-function queuedTurn(options: { invocations?: AgentInvocations | false, leaseMs?: number, steps: ModelStep[], stepLog?: boolean, store?: AgentInvocationStore, tools?: Record<string, Omit<AgentToolDefinition, "name">> }) {
+function queuedTurn(options: { agentName?: string, invocations?: AgentInvocations | false, leaseMs?: number, steps: ModelStep[], stepLog?: boolean, store?: AgentInvocationStore, tools?: Record<string, Omit<AgentToolDefinition, "name">> }) {
   const interruptible = interruptibleStore(options.store || createMemoryAgentInvocationStore(), options.leaseMs ?? shortLeaseMs)
   const invocations = options.invocations === false ? undefined : options.invocations ?? defineAgentInvocations({ store: interruptible.store, stepLog: options.stepLog ?? true })
   const model = scriptedModel(options.steps)
@@ -118,14 +118,15 @@ function queuedTurn(options: { invocations?: AgentInvocations | false, leaseMs?:
     driver: { model: model as never },
     ...(invocations ? { invocations } : {}),
   })
-  markDiscoveredAgentName(agent, "queued-turn")
-  installAgentRegistry({ default: { "queued-turn": async () => ({ default: agent }) }, metadata: {} })
+  const agentName = options.agentName ?? "queued-turn"
+  markDiscoveredAgentName(agent, agentName)
+  installAgentRegistry({ default: { [agentName]: async () => ({ default: agent }) }, metadata: {} })
   return {
     ...interruptible,
     agent,
     deliver: (attempts = 1) => runQueuedAgentTurn({ attempts, payload: sent[0]!.message }),
     model,
-    record: () => invocations!.getByRunId(sent[0]!.message.id, "queued-turn"),
+    record: () => invocations!.getByRunId(sent[0]!.message.id, agentName),
     start: () => startAgentInvocation(agent, runtime(), { prompt: "hello" }),
   }
 }
@@ -147,7 +148,7 @@ it("sends the turn to the queue and runs it in the delivery", async () => {
   const invocation = await turn.start()
 
   expect(sent).toHaveLength(1)
-  expect(sent[0]).toMatchObject({ message: { agent: "queued-turn", id: invocation.id, name: "queued-turn" }, options: { idempotencyKey: invocation.id } })
+  expect(sent[0]).toMatchObject({ message: { agent: "queued-turn", id: invocation.id, name: "queued-turn" }, options: { idempotencyKey: expect.any(String) } })
   expect(turn.model.prompts).toHaveLength(0)
   await expect(invocation.inspect()).resolves.toMatchObject({ invocation: { id: invocation.id, status: "pending" }, outcome: "available" })
 
@@ -165,6 +166,18 @@ it("returns a queued run from a run that does not wait", async () => {
   expect(run).toMatchObject({ driver: "vercel", id: "nightly-report", metadata: { mode: "queue" }, status: "queued" })
   await turn.deliver()
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
+it("deduplicates the same run ID separately for each Agent on the shared queue", async () => {
+  for (const agentName of ["reports", "alerts", "reports"]) {
+    const turn = queuedTurn({ agentName, steps: ["Done."] })
+    await runAgentWithContext(turn.agent, { ...runtime(), run: { runId: "nightly" } }, { prompt: "hello" })
+  }
+
+  expect(sent).toHaveLength(3)
+  const keys = sent.map(job => job.options.idempotencyKey)
+  expect(keys[0]).not.toBe(keys[1])
+  expect(keys[0]).toBe(keys[2])
 })
 
 it("continues from the step log when a new delivery follows a dead function", async () => {
