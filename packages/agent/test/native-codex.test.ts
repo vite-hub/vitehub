@@ -164,7 +164,7 @@ it.runIf(Boolean(process.env.VITEHUB_TEST_REAL_CODEX))("resumes the thread of a 
       onConnect() {},
     })
     const killed = await open()
-    await store.begin({ cursor: killed.cursor })
+    await store.begin({ cursor: killed.cursor }, "first")
     const first = await killed.start({ text: "Remember the word marmalade" })
     for await (const event of first.events) {
       if (event.type === "text") break
@@ -172,7 +172,7 @@ it.runIf(Boolean(process.env.VITEHUB_TEST_REAL_CODEX))("resumes the thread of a 
     process.kill(Number(await readFile(pidFile, "utf8")), "SIGKILL")
     await killed.close()
 
-    const cursor = (await store.consume({ retry: true }))?.cursor
+    const cursor = (await store.consume("first#vitehub-retry"))?.cursor
     expect(cursor).toBe(killed.cursor)
     const session = await open(cursor)
     try {
