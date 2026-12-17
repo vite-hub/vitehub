@@ -132,7 +132,7 @@ import type { AgentChannelDeliveryTracker, AgentChannelDeliveryWorkflowBinding }
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { channelConversationArchive, channelConversationPeople, stitchChannelConversation, type ChannelTranscriptEntry } from "../internal/channel-conversation.ts"
 import { acquireRequiredStateLock, mergeDurableSteerInput, type DurableSteerQueueMessage, type DurableSteerErrorDelivery, type DurableSteerQueueEntry, restoreDurableSteerRuntimeContext, durableSteerRecoveryStartMaximumAttempts, durableSteerPendingQueue, peekDurableSteerEntry, replaceDurableSteerQueueHead, enqueueDurableSteerEntry, claimDurableSteerPending, acknowledgeDurableSteerPending, durableSteerInvokerKey, durableSteerDeliveryIds, durableSteerMergedDeliveryIds, mergeDurableSteerErrorDeliveries, recordDurableSteerTerminalFailure, failDurableSteerQueue, restoreDurableSteerQueue } from "./durable-steer.ts"
-import { type InlineChatInvocation, type InterruptedChatRecord, hostRestartedError, interruptedChatIndexKey, updateInterruptedChatIndex, interruptedChatRetryAttempt, registerInlineChatInvocation, resumeInterruptedChatInvocation, isInterruptedChatRecord } from "./interrupted-chat.ts"
+import { type InlineChatInvocation, type InterruptedChatRecord, hostRestartedError, interruptedChatIndexKey, interruptedChatStepsKey, updateInterruptedChatIndex, interruptedChatRetryAttempt, registerInlineChatInvocation, resumeInterruptedChatInvocation, isInterruptedChatRecord } from "./interrupted-chat.ts"
 export { createChannelChatRouteHandler } from "./chat-http-route.ts"
 export { drainInlineChatInvocations } from "./interrupted-chat.ts"
 
@@ -1451,9 +1451,12 @@ async function saveInterruptedChatSteps(
     const records = await state.get<Record<string, InterruptedChatRecord>>(interruptedChatIndexKey(titleKeyPrefix))
     for (const record of Object.values(records ?? {})) {
       if (record.agentName !== agentName || record.channelId !== registration.channelId || await agentInvocationId(record.runId, agentName) !== id) continue
-      await updateInterruptedChatIndex(state, titleKeyPrefix, (current) => {
+      await updateInterruptedChatIndex(state, titleKeyPrefix, (current, mutations) => {
         const existing = current[record.runId]
-        if (existing && !existing.recoveryToken && existing.startedAt === record.startedAt) existing.steps = steps
+        if (!existing || existing.recoveryToken || existing.startedAt !== record.startedAt) return
+        mutations.push({ type: "set", key: interruptedChatStepsKey(titleKeyPrefix, record.runId), value: steps })
+        existing.hasSteps = true
+        delete existing.steps
       })
       return
     }
@@ -1494,17 +1497,24 @@ async function resumeInterruptedChatInvocations(
     await Promise.all(records.map(async (record) => {
       const recoveryToken = randomToken()
       let claimed = false
-      await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, (current) => {
+      let steps: readonly AgentInvocationStep[] | undefined
+      await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, async (current) => {
         const existing = current[record.runId]
         if (!existing || existing.recoveryToken !== record.recoveryToken || existing.startedAt !== record.startedAt) return
         if (existing.recoveryToken && Date.parse(existing.startedAt) > Date.now() - agentRecoverySweepGraceMs) return
-        record.steps = existing.steps
+        if (existing.hasSteps) {
+          const saved = await state.state.get<AgentInvocationStep[]>(interruptedChatStepsKey(state.titleKeyPrefix, record.runId))
+          if (!Array.isArray(saved)) throw invariantError("An interrupted chat with saved steps requires its step log.")
+          steps = saved
+        }
+        else steps = existing.steps
+        record.hasSteps = existing.hasSteps
         current[record.runId] = { ...existing, recoveryToken, startedAt: new Date().toISOString() }
         claimed = true
       })
       if (!claimed) return
       const accepted = await resumeInterruptedChatInvocation({
-        adapter, agent, agentName, chat, chatOptions, record, waitUntil: context.waitUntil,
+        adapter, agent, agentName, chat, chatOptions, record: { ...record, steps }, waitUntil: context.waitUntil,
         async renew() {
           let owned = false
           await updateInterruptedChatIndex(state.state, state.titleKeyPrefix, (current) => {
