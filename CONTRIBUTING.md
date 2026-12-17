@@ -369,6 +369,6 @@ A breaking change or a large feature can take more room. Say what breaks and wha
 
 End with the model and harness on the last line, as the only attribution.
 
-When your harness can start a Gemini 4 Neon subagent, have it write the body. Give it the request, the diff, and this section. It has not seen your work, so it writes for a reader who has not seen it either.
+A Gemini 4 Neon subagent is the preferred writer of the body when your harness can start one. Give it the request, the diff, and this section. It has not seen your work, so it writes for a reader who has not seen it either. This is optional: without Neon, write the body yourself.
 
 Do not commit temporary plans, raw thread exports, or scratch files. Keep durable, cited research in the issue or pull request that supports a project decision. Remove task-created temporary files and worktrees after their remote state is safe; never remove pre-existing work without authorization.
