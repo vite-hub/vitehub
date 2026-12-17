@@ -557,11 +557,47 @@ it("recognizes local libSQL URLs and injected file clients", async () => {
   try {
     for (const options of [{ url: ":memory:" }, { client }]) {
       const journal = defineAgentInvocations({ store: createLibsqlAgentInvocationStore(options) })
-      expect(agentInvocationsAreInstanceLocal(journal)).toBe(true)
+      expect(await agentInvocationsAreInstanceLocal(journal)).toBe(true)
     }
   }
   finally {
     client.close()
+  }
+})
+
+it("keeps an in-memory default libSQL journal local", async () => {
+  const { createDefaultAgentInvocations } = await import("../src/invocations/default.ts")
+  const { agentInvocationsAreInstanceLocal } = await import("../src/invocations.ts")
+  const journal = createDefaultAgentInvocations({ databaseUrl: ":memory:", env: {} })
+  expect(await agentInvocationsAreInstanceLocal(journal)).toBe(true)
+})
+
+it("queues a Database turn only when the active libSQL client is shared", async () => {
+  const { createClient } = await import("@libsql/client")
+  const { drizzle } = await import("drizzle-orm/libsql")
+  const { installAgentInvocations, resolveAgentInvocationsSetting } = await import("../src/invocations/app.ts")
+  const local = createClient({ url: ":memory:" })
+  const shared = createClient({ url: "https://journal.example.com" })
+  const sqlite = drizzle({ client: local })
+  const db = { $client: local, all: sqlite.all.bind(sqlite), batch: sqlite.batch.bind(sqlite) }
+  vi.doMock("@vite-hub/database", () => ({ useDatabase: () => ({ db }) }))
+  installAgentInvocations({ database: () => import("../src/invocations/database.ts") })
+  try {
+    const invocations = resolveAgentInvocationsSetting("database")!
+    const turn = queuedTurn({ invocations, steps: ["Done."] })
+    const run = await runAgentWithContext(turn.agent, runtime(), { prompt: "hello" })
+    expect(run).toMatchObject({ metadata: { mode: "inline" } })
+    expect(sent).toHaveLength(0)
+
+    db.$client = shared
+    await runAgentWithContext(turn.agent, runtime(), { prompt: "again" })
+    expect(sent).toHaveLength(1)
+  }
+  finally {
+    installAgentInvocations({})
+    vi.doUnmock("@vite-hub/database")
+    local.close()
+    shared.close()
   }
 })
 
