@@ -324,7 +324,21 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
   const { getWorkflowRuntimeConfig, getWorkflowRuntimeEvent } = await loadAgentWorkflowRuntimeStateModule()
   const config = getWorkflowRuntimeConfig()
   const context = { ...turn, driver: turn.driver ?? (config ? config.driver : "vercel") }
-  const cloudflareEnv = context.driver === "cloudflare" ? getActiveCloudflareEnv() || getCloudflareEnv(getWorkflowRuntimeEvent()) : undefined
+  const run = () => executeWorkflowTurn(agent, context, runAgentInline, getWorkflowRuntimeEvent())
+  if (context.driver === "cloudflare" && context.step && !payload.invocationRecovery) {
+    return await context.step.do("run agent turn", run)
+  }
+  return await run()
+}
+
+async function executeWorkflowTurn<TRuntimeConfig extends AgentRuntimeConfig, CALL_OPTIONS>(
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>>,
+  context: AgentWorkflowTurn<CALL_OPTIONS> & { driver: WorkflowDriver },
+  runAgentInline: AgentWorkflowRunner<TRuntimeConfig, CALL_OPTIONS>,
+  event: unknown,
+) {
+  const payload = context.payload || {}
+  const cloudflareEnv = context.driver === "cloudflare" ? getActiveCloudflareEnv() || getCloudflareEnv(event) : undefined
   const channelDeliveryBinding = payload.input?.context?.[agentChannelDeliveryWorkflowContextKey]
   const runId = isAgentChannelDeliveryWorkflowBinding(channelDeliveryBinding) ? payload.run?.runId || context.id : context.id || payload.run?.runId
   const backgroundTasks: Promise<unknown>[] = []
