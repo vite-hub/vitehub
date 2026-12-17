@@ -706,7 +706,7 @@ const searchTicketsTool = {
 The default is `'never'`. These tools are `'safe'` without a setting:
 
 - Console Operations with `kind: 'read'`.
-- A tool of an [`mcp()`](/docs/agents/capabilities/mcp) server that the server lists with the annotation `readOnlyHint: true` or `idempotentHint: true`. These hints are a claim of the server, and ViteHub does not check them.
+- A tool of an [`mcp()`](/docs/agents/capabilities/mcp) server that the server lists with the annotation `readOnlyHint: true` or `idempotentHint: true`. These hints are a claim of the server, and ViteHub does not check them. To set the policy of one tool yourself, use `replay` in [`toolOverrides`](/docs/agents/capabilities/mcp); it wins over the hints.
 - The tools of a built-in Capability that only read: `web_search`, `web_read`, `kv_read`, `blob_read`, `db_query`, `db_schema`, `memory_search`, `memory_read`, `gmail_search`, `gmail_read`, `page_snapshot`, `page_query`, and the `i18n_*`, `content_*`, and `forge_*` tools that read or list.
 
 A built-in tool that writes, sends, or runs a command keeps the default. The tools of `fetch()` and `openapi()` and the Git `shell` tool also keep the default.
@@ -722,7 +722,7 @@ Know these limits before you set `stepLog`:
 - **Large steps.** A step of more than 1,048,576 characters is not stored. The turn continues without a step log, and a retry fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`.
 - **After the last step.** A retry of an attempt that stopped after its last model step ends the turn from the log. It calls no model and runs no tool, and the record ends `completed` with the recorded text, tool results, and usage. The log holds only the loop. The work after the loop runs in the retry also when the stopped attempt did it, such as a correction call for a structured output, the `workspaceFallback` answer, a Channel delivery, and the `agent:finish` hook.
 - **Approval.** An interrupted `'safe'` call that needs approval asks for approval again.
-- **A changed Agent.** The retry does not compare its instructions and tools with those of the stopped attempt. After a deploy between the two attempts, the turn continues with the recorded steps and the new definition.
+- **A changed Agent.** The first step of the log holds a fingerprint of the model and of the name and input schema of each tool. When a deploy between the two attempts changes one of them, the retry does not continue and fails with `AGENT_INVOCATION_DRIVER_INTERRUPTED`, because a recorded tool call can be invalid for the new tools. The result is the same when the tool list is different in each attempt, for example when an MCP server adds a tool. The fingerprint does not cover the instructions, the description or the code of a tool, or the `execution` settings of the Driver. After a change of these, the turn continues with the recorded steps and the new definition. A log that an earlier ViteHub version wrote has no fingerprint, and its retry continues too.
 
 ## Store invocations in Cloudflare D1
 

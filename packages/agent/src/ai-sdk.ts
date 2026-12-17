@@ -15,6 +15,7 @@ import {
   applyCapabilityToolTransforms,
 } from "./capability-runtime.ts"
 import { agentInvocationCallbackContextValues } from "./invocation-context.ts"
+import { boundedIdentity } from "./invocations.ts"
 import { composeInstructionDocument } from "./instruction-composition.ts"
 import { agentOutputInstructions, agentOutputJsonSchema, nativeAgentOutputValidationFailure, normalizeNativeAgentOutputError, validateAgentOutput } from "./internal/agent-structured-output.ts"
 import { synthesizedAgentOutputSymbol } from "./internal/synthesized-agent-output.ts"
@@ -28,6 +29,7 @@ import { updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts
 import { isAuxiliaryAgentAdapterContext } from "./internal/channels.ts"
 import { ownedAgentInvocationControlId } from "./internal/agent-invocation-response-owner.ts"
 import { openModelSteering, type ModelSteering } from "./internal/model-steering.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 import { inspectAgentTools } from "./tool-inspection.ts"
@@ -1400,6 +1402,12 @@ function createEmulatorToolFilter(context: AgentAdapterRunContext, source: Emula
   }
 }
 
+async function stepLogDefinition(model: unknown, tools: Record<string, unknown>): Promise<string> {
+  const identity = isRuntimeRecord(model) ? [model.provider, model.modelId] : model
+  const visibleTools = inspectAgentTools(tools)?.map(({ inputSchema, name }) => [name, inputSchema])
+  return await boundedIdentity(JSON.stringify([identity, visibleTools]))
+}
+
 async function createAgent(
   options: AiSdkAdapterOptions,
   context: AgentAdapterRunContext,
@@ -1463,7 +1471,7 @@ async function createAgent(
     type: "provider",
   }]))
   const modelTools = { ...resolvedTools, ...providerTools }
-  const loggedSteps = stepLog && typeof aiSdk.wrapLanguageModel === "function" && await stepLog.begin() ? stepLog : undefined
+  const loggedSteps = stepLog && typeof aiSdk.wrapLanguageModel === "function" && await stepLog.begin(await stepLogDefinition(model, modelTools)) ? stepLog : undefined
   const toolSet = withAgentToolReplay(withAgentToolExecutionBudget(emulatorTools ? await emulatorTools.tools(modelTools) : modelTools, context.executionBudgetActive ? context.executionBudget : undefined), loggedSteps)
   const inspectedTools = inspectAgentTools(toolSet)
   const telemetryModel = model && typeof model === "object" ? model as { modelId?: unknown, provider?: unknown } : undefined

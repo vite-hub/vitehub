@@ -558,6 +558,41 @@ describe("mcp capability", () => {
     await resolved.close()
   })
 
+  it("lets a toolOverrides replay field win over the hints of the server", async () => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { mcp } = await import("../src/capabilities.ts")
+    const inputSchema = { type: "object" }
+    const resolved = await resolveAgentCapabilities({
+      capabilities: [mcp({
+        servers: {
+          test: {
+            transport: createTransport([
+              { annotations: { readOnlyHint: true }, inputSchema, name: "search" },
+              { annotations: { idempotentHint: true }, inputSchema, name: "set_status" },
+              { inputSchema, name: "lookup" },
+              { inputSchema, name: "send" },
+            ]),
+          },
+        },
+        toolOverrides: {
+          test: {
+            lookup: { replay: "safe" },
+            search: { replay: "never" },
+            send: { description: "Send one message." },
+          },
+        },
+      })],
+    }, runtime(), {})
+
+    expect(Object.fromEntries(Object.entries(resolved.tools || {}).map(([name, tool]) => [name, tool.replay]))).toStrictEqual({
+      mcp_test_search: "never",
+      mcp_test_set_status: "safe",
+      mcp_test_lookup: "safe",
+      mcp_test_send: undefined,
+    })
+    await resolved.close()
+  })
+
   it("resolves server factories that return clients or config objects", async () => {
     const configClient = createClient({ lookup: { execute: vi.fn() } })
     vi.doMock("@ai-sdk/mcp", () => ({ createMCPClient: vi.fn(async () => configClient) }))
