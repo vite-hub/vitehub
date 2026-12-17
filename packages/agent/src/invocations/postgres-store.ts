@@ -309,7 +309,7 @@ export function createPostgresAgentInvocationStore(options: PostgresAgentInvocat
       const sql = await client()
       if (!withSteps.has(sql)) throw agentDiagnostics.AGENT_INVOCATION_POSTGRES_TABLES_MISSING({ database: options.database ?? "default", tables: [stepTable] })
       const rows = await sql.unsafe(`INSERT INTO ${stepTable} (invocation_sequence, key, value)
-        SELECT sequence, $3, $4 FROM ${table} WHERE id = $1 AND claim_id = $2 AND status NOT IN (${terminal}) FOR KEY SHARE
+        SELECT sequence, $3, $4 FROM ${table} WHERE id = $1 AND claim_id = $2 AND status NOT IN (${terminal}) FOR SHARE
         ON CONFLICT DO NOTHING RETURNING 1 AS put`, [id, claimId, step.key, step.value])
       return rows.length > 0
     },

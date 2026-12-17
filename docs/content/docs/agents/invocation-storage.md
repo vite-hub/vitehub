@@ -863,7 +863,9 @@ Every Node instance with a default or sole ViteHub Database sweeps the journal o
 
 Each instance has an owner label: `VITEHUB_INSTANCE_ID` when it is set, else `<hostname>:<pid>:<random>`, made once per process. Leases store it as their `owner`, and journal claims start with it. Give each instance its own value, such as the pod or machine name, so you can see which instance holds a Lease or runs an Invocation.
 
-Then it retries each interrupted inline Chat turn once. A turn is interrupted when it started before the process and no live run holds the journal claim of its Invocation. A run renews its claim every 10 seconds, and a claim expires 30 seconds after its last renewal. Thus, when several processes share one journal and one Agent state, a process that starts does not run again a turn that another process still runs. When the journal has no record for the turn, or the journal check fails, the start time is the only test. With `stepLog: true`, the retry [continues from the steps](#continue-an-interrupted-inline-chat-turn) of the interrupted turn.
+Then it retries each interrupted inline Chat turn once. A turn is interrupted when it started before the process and no live run holds the journal claim of its Invocation. A run renews its claim every 10 seconds, and a claim expires 30 seconds after its last renewal. Thus, when several processes share one journal and one Agent state, a process that starts does not run again a turn that another process still runs. When the journal has no record for the turn, or the journal check fails, the start time is the only test. The retry needs no new message from the user. With [`sessionStorePath`](/docs/agents/agent-drivers#resume-threads-after-a-restart), a provider Driver continues the retry in the provider thread of the interrupted turn, also after a crash.
+
+With `stepLog: true`, the retry [continues from the steps](#continue-an-interrupted-inline-chat-turn) of the interrupted turn.
 
 ## Next steps
 

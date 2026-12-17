@@ -239,6 +239,32 @@ describe.each(stores)("Workflow retry of an interrupted model Driver turn (%s)",
     await expect(invocations.getByRunId(attempt.id, "replayed-turn")).resolves.toMatchObject({ status: "completed" })
   })
 
+  it("keeps the position of a model step that the AI SDK requested again after a provider error", async () => {
+    const { APICallError } = await import("ai")
+    const charge = hangsOnce({ charged: true })
+    const backing = await createStore()
+    const { store, runFirstAttempt, stop } = interruptibleStore(backing)
+    const { agent, attempt, invocations, model } = workflowTurn({ steps: [{ id: "call-1", tool: "charge" }, "Done."], store, tools: { charge: { execute: charge.execute } } })
+    const doGenerate = model.doGenerate
+    let providerFailed = false
+    model.doGenerate = async (options) => {
+      if (providerFailed) return await doGenerate(options)
+      providerFailed = true
+      throw new APICallError({ isRetryable: true, message: "The provider is overloaded.", requestBodyValues: {}, statusCode: 503, url: "https://provider.test/v1/messages" })
+    }
+    void runFirstAttempt(() => runAgentWorkflowDefinition(agent, attempt, runAgentInline)).catch(() => {})
+    await charge.reached
+    stop()
+    await leaseExpired()
+
+    await runAgentWorkflowDefinition(agent, attempt, runAgentInline)
+
+    expect(model.prompts).toHaveLength(2)
+    expect(charge.execute).toHaveBeenCalledOnce()
+    expect(model.prompts[1]).toContain("AGENT_TOOL_CALL_INTERRUPTED")
+    await expect(invocations.getByRunId(attempt.id, "replayed-turn")).resolves.toMatchObject({ status: "completed" })
+  })
+
   it("keeps the interrupted failure while the stopped attempt still holds its claim", async () => {
     const charge = hangsOnce()
     const turn = await interruptTurn({
