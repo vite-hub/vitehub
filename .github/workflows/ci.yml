@@ -319,8 +319,13 @@ jobs:
         shard:
           - name: agent
             args: --packages @vite-hub/agent
-          - name: vite-hub
+          - name: vite-hub 1/2
             args: --packages vite-hub
+            partition: 1/2
+            node-options: --max-old-space-size=6144
+          - name: vite-hub 2/2
+            args: --packages vite-hub
+            partition: 2/2
             node-options: --max-old-space-size=6144
           - name: workspace and presets
             args: --packages @vite-hub/workspace,@vite-hub/presets
@@ -350,10 +355,15 @@ jobs:
           prepare-docs: "false"
       - if: ${{ env.FULL_SUITE == 'true' || steps.changed.outputs.packages != '' }}
         uses: ./.github/actions/setup-deno
-      - if: ${{ env.FULL_SUITE == 'true' }}
+      - name: Test vite-hub partition
+        if: ${{ matrix.shard.partition && (env.FULL_SUITE == 'true' || steps.changed.outputs.packages != '') }}
+        run: corepack pnpm --dir packages/vite-hub run test --shard="$PARTITION" --maxWorkers=2
+        env:
+          PARTITION: ${{ matrix.shard.partition }}
+      - if: ${{ !matrix.shard.partition && env.FULL_SUITE == 'true' }}
         run: node test/run-package-task.mjs test --cache ${{ matrix.shard.args }}
       - name: Test changed packages
-        if: ${{ steps.changed.outputs.packages != '' }}
+        if: ${{ !matrix.shard.partition && steps.changed.outputs.packages != '' }}
         run: node test/run-package-task.mjs test --cache --packages "$PACKAGES"
         env:
           PACKAGES: ${{ steps.changed.outputs.packages }}
