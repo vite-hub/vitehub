@@ -5,6 +5,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from
 import { closeConsoleSidebarDrawer, consoleSidebarDrawer, consoleSidebarOpen, toggleConsoleSidebar } from "../client/sidebar";
 import ConsoleMark from "./console-mark.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
+import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleKbd from "./console-kbd.vue";
 
 withDefaults(defineProps<{
@@ -24,7 +25,7 @@ useShortcut("[", toggleConsoleSidebar, { description: "Open or close the sidebar
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== "Escape" || !consoleSidebarDrawer.value || !consoleSidebarOpen.value) return;
   closeConsoleSidebarDrawer();
-  document.querySelector<HTMLElement>(".vitehub-sidebar-trigger")?.focus();
+  surface.value?.querySelector<HTMLElement>(".vitehub-sidebar-trigger")?.focus();
 }
 
 watch(consoleSidebarOpen, (open) => {
@@ -59,6 +60,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
             </span>
           </template>
         </ConsoleSidebarItem>
+        <ConsoleSidebarTrigger />
       </div>
 
       <ConsoleSidebarItem v-if="search" class="vitehub-sidebar__search" label="Search" icon="i-lucide-search" :shortcut="['meta', 'k']" @click="emit('search')">
@@ -138,7 +140,6 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
   }
 }
 
-/* The brand row is as tall as the page header, so its bottom line continues the header line. */
 .vitehub-sidebar__top {
   align-items: center;
   border-bottom: 1px solid var(--border);
@@ -147,6 +148,12 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
   height: var(--ui-header-height);
   margin: 0 -0.5rem 0.375rem;
   padding: 0 0.5rem;
+}
+
+.vitehub-sidebar:not([data-open]) .vitehub-sidebar__top {
+  flex-direction: column;
+  height: auto;
+  padding-block: 0.25rem;
 }
 
 .vitehub-sidebar__item {
@@ -168,9 +175,11 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
   width: 100%;
 }
 
-.vitehub-sidebar__item:hover {
-  background: var(--muted);
-  color: var(--ui-text);
+@media (hover: hover) and (pointer: fine) {
+  .vitehub-sidebar__item:hover {
+    background: var(--muted);
+    color: var(--ui-text);
+  }
 }
 
 .vitehub-sidebar__item[aria-current="page"] {
@@ -212,6 +221,8 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
 
 .vitehub-sidebar__brand {
   color: var(--foreground);
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .vitehub-sidebar__brand:hover {
@@ -277,6 +288,18 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
   overflow-y: auto;
   padding: 0 0.5rem;
   scrollbar-width: none;
+}
+
+@media (height < 28rem) {
+  .vitehub-sidebar__surface {
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .vitehub-sidebar__scroll {
+    flex: 1 0 auto;
+    overflow: visible;
+  }
 }
 
 .vitehub-sidebar__group {

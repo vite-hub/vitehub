@@ -6,11 +6,14 @@ import { useRoute, useRouter } from "vue-router";
 import type { ConsoleNavigation } from "../client/sections";
 import type { ConsoleSectionId } from "../sections";
 import { setConsoleNavigationName, useConsoleApp } from "../client/app-identity";
+import { commentOnSiteUrl } from "../client/comment-on-site";
 import { operationItems } from "../client/operation-view";
+import { projectAppUrl } from "../client/project";
 import { showConsoleAccountPage, useConsoleProjects } from "../client/project-session";
 import { isConsoleSignInRequired, requestConsoleOperation } from "../client/request";
 import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDetails, subscribeConsoleNavigation } from "../client/sections";
 import { openConsoleAddPrimitive } from "../client/add-primitive";
+import { consoleSiteAccessProject } from "../client/site-access";
 import { closeConsoleSidebarDrawer, consoleAddPrimitiveOpen, openConsoleSearch } from "../client/sidebar";
 import { decodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
 import { consoleGoToKey, consoleOverviewShortcut, consoleSectionGroupLabels, consoleSectionPageRouteName, consoleSectionShortcut, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
@@ -46,6 +49,7 @@ const sections = computed(() =>
     return details ? [{ id: section, ...details, shortcut: consoleSectionShortcut(section) }] : [];
   }),
 );
+const commentUrl = computed(() => navigation.value?.sections.includes("comments") ? commentOnSiteUrl(undefined, consoleSiteAccessProject()) : undefined);
 const setup = computed(() => sections.value.find(section => section.id === "setup"));
 const groups = computed(() => {
   const standard = [];
@@ -228,6 +232,8 @@ onBeforeUnmount(() => {
     <ConsoleAddPrimitive v-if="addPrimitiveLoaded" :app-name="app.name" :navigation="navigation" />
 
     <template #footer>
+      <ConsoleSidebarItem v-if="projects.current.value" label="Visit site" icon="i-lucide-external-link" :href="projectAppUrl('/')" target="_blank" rel="noreferrer" />
+      <ConsoleSidebarItem v-if="commentUrl" label="Comment on site" icon="i-lucide-message-square-plus" :href="commentUrl" target="_blank" rel="noopener" />
       <!-- An `account` Console signs people in to itself, not to the app. -->
       <ConsoleAccountMenu v-if="projects.mode === 'account'" />
       <ConsoleUserMenu v-else />
