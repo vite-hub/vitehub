@@ -11,8 +11,10 @@ You write Markdown. The defaults give you a complete site. When a default does n
 ## Install
 
 ```sh
-pnpm add @vite-hub/docs nuxt comark @comark/vue @comark/html comark-ui
+pnpm add @vite-hub/docs nuxt nitro comark @comark/vue @comark/html comark-ui
 ```
+
+The docs server needs Nitro 3. Nuxt 4.7 builds the server with Nitro 3 when the app's `package.json` lists `nitro`. Without it, setup stops with `DOCS_NITRO_3_MISSING`. Nuxt 5 always runs Nitro 3, so there you can leave `nitro` out.
 
 ```ts
 // nuxt.config.ts
