@@ -194,6 +194,8 @@ export interface ContentDevPublishResult {
   pullRequest?: { number: number, url: string }
   /** With `pullRequest` and `previews: true`: the signed `/pr/<number>/<path>` link of each document with a `url`. */
   previews?: Array<{ collection: string, id: string, locale?: string, url: string, expiresAt: string }>
+  /** With `defineContent({ invalidate })`: the cache tags the publish dropped, and the ones it could not. */
+  cache?: { dropped: string[], failed: string[], warning?: { code: "CONTENT_INVALIDATE_FAILED", message: string } }
 }
 
 /** `content.share`: the app link `<app URL>/_vitehub/site?kind=preview&…` of one document, which opens its draft for a person who may read it. */
