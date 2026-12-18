@@ -146,7 +146,7 @@ function toPerson(actor: Actor): TicketPerson {
   return { id: actor.id, login: actor.login, name: actor.name, avatarUrl: actor.avatarUrl, url: actor.url }
 }
 
-function mapTasks(body: string, each: (task: TicketChecklistItem) => boolean): string {
+export function mapTasks(body: string, each: (task: TicketChecklistItem) => boolean): string {
   let fenced: string | undefined
   let comment = false
   let index = 0
