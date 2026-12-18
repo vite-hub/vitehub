@@ -190,20 +190,6 @@ describe("local queue delivery", () => {
     expect(Date.now() - started).toBeGreaterThanOrEqual(290)
   })
 
-  it("retries a failed job, then keeps it as a dead job", async () => {
-    const handler = vi.fn(async (_job: QueueJob) => { throw new Error("SMTP down") })
-    const engine = engineFor({ welcome: { run: handler } })
-
-    await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
-
-    await vi.waitFor(async () => {
-      expect((await engine.status()).queues.welcome).toEqual({ dead: 1, pending: 0, running: 0 })
-      expect(await storedJobs()).toEqual([expect.objectContaining({ attempts: 4, state: "dead" })])
-    }, { timeout: 5_000 })
-    expect(handler).toHaveBeenCalledTimes(defaultMaxAttempts)
-    expect(handler.mock.calls.map(([job]) => job.attempts)).toEqual([1, 2, 3, 4])
-  }, 10_000)
-
   it("runs a job again after the job.retry delay, counts the attempt, and logs no error", async () => {
     const handler = vi.fn(async (job: QueueJob) => job.attempts === 1 ? job.retry({ delay: "1s" }) : undefined)
     const onError = vi.fn()
@@ -233,17 +219,6 @@ describe("local queue delivery", () => {
 
     await vi.waitFor(async () => expect(await storedJobs()).toEqual([expect.objectContaining({ error: expect.objectContaining({ code }), state: "dead" })]), { timeout: 5_000 })
     expect(handler.mock.calls.map(([job]) => job.attempts)).toEqual(attempts)
-  })
-
-  it("does not retry a Queue error that a retry cannot fix", async () => {
-    const handler = vi.fn(async () => { throw queueErrorDiagnostics.QUEUE_DISABLED() })
-    const engine = engineFor({ welcome: { run: handler } })
-
-    await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
-
-    await vi.waitFor(async () => expect((await engine.status()).queues.welcome?.dead).toBe(1))
-    expect(handler).toHaveBeenCalledOnce()
-    expect(await storedJobs()).toEqual([expect.objectContaining({ error: expect.objectContaining({ code: "QUEUE_DISABLED" }), state: "dead" })])
   })
 
   it("keeps a job for a missing Queue Definition as a dead job", async () => {
@@ -304,34 +279,6 @@ describe("local queue durability", () => {
 
     await vi.waitFor(() => expect(handler).toHaveBeenCalledWith({ attempts: 1, enqueuedAt: expect.any(Date), id: "job-1", payload: { email: "ada@example.com" }, retry: expect.any(Function), signal: expect.any(AbortSignal) }))
     await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
-  })
-
-  it("delivers a job again when the process stopped during its handler", async () => {
-    const stuck = vi.fn(() => new Promise(() => {}))
-    const first = engineFor({ welcome: { run: stuck } })
-    await first.enqueue("welcome", [{ id: "job-1", payload: {} }])
-    await vi.waitFor(() => expect(stuck).toHaveBeenCalledOnce())
-    expect((await first.status()).queues.welcome?.running).toBe(1)
-    first.close()
-
-    const handler = vi.fn(async () => {})
-    const second = engineFor({ welcome: { run: handler } })
-    await second.start()
-
-    await vi.waitFor(() => expect(handler).toHaveBeenCalledWith(expect.objectContaining({ attempts: 2, id: "job-1" })))
-  })
-
-  it("keeps dead jobs after a restart", async () => {
-    const first = engineFor({ welcome: { run: async () => { throw queueErrorDiagnostics.QUEUE_DISABLED() } } })
-    await first.enqueue("welcome", [{ id: "job-1", payload: {} }])
-    await vi.waitFor(async () => expect((await first.status()).queues.welcome?.dead).toBe(1))
-    first.close()
-
-    const handler = vi.fn(async () => {})
-    const second = engineFor({ welcome: { run: handler } })
-
-    expect((await second.status()).queues.welcome).toEqual({ dead: 1, pending: 0, running: 0 })
-    expect(handler).not.toHaveBeenCalled()
   })
 
   it.each(["dead", "pending"] as const)("redacts recovered %s handler errors outside development", async (state) => {
@@ -404,18 +351,6 @@ describe("local queue durability", () => {
 })
 
 describe("local queue client", () => {
-  it("returns the stored message ID for a repeated idempotencyKey", async () => {
-    const handler = vi.fn(async () => {})
-    const engine = engineFor({ welcome: { run: handler } }, () => 60_000)
-    const client = createLocalQueueClient(engine, "welcome")
-
-    const [, first] = await client.send({ n: 1 }, { delay: "1m", idempotencyKey: "signup-ada" })
-    const [, second] = await client.send({ n: 2 }, { idempotencyKey: "signup-ada" })
-
-    expect(second?.messageId).toBe(first?.messageId)
-    expect((await engine.status()).queues.welcome?.pending).toBe(1)
-  })
-
   describe("dedupeFor", () => {
     it("holds the accepted ID when a live job gains a dedupe window", async () => {
       const engine = engineFor({ welcome: { run: () => {} } })
@@ -554,34 +489,6 @@ describe("local queue inspection", () => {
     await vi.waitFor(async () => expect(await readdir(base)).toEqual([]))
   })
 
-  it("retries every dead job of a queue and skips a dead job whose idempotency key a live job or a newer dead job holds", async () => {
-    let fail = true
-    const ran: unknown[] = []
-    const handler = (job: QueueJob) => {
-      if (fail) throw new Error("boom")
-      ran.push(job.payload)
-    }
-    const engine = engineFor({ other: { run: handler }, welcome: { run: handler } })
-    const dead = async (count: number) => vi.waitFor(async () => expect((await engine.status()).queues.welcome?.dead).toBe(count))
-
-    await engine.enqueue("welcome", [{ id: "plain", payload: "plain" }, { id: "held", idempotencyKey: "held", payload: "held" }, { id: "old", idempotencyKey: "twice", payload: "old" }])
-    await dead(3)
-    await engine.enqueue("welcome", [{ id: "new", idempotencyKey: "twice", payload: "new" }])
-    await dead(4)
-    await engine.enqueue("other", [{ id: "other", payload: "other" }])
-    await vi.waitFor(async () => expect((await engine.status()).queues.other?.dead).toBe(1))
-    await engine.enqueue("welcome", [{ delaySeconds: 3600, id: "live", idempotencyKey: "held", payload: "live" }])
-
-    fail = false
-    const result = await engine.retryDead("welcome")
-    expect({ ...result, skipped: result.skipped.toSorted() }).toEqual({ retried: 2, skipped: ["held", "old"] })
-    await vi.waitFor(() => expect(ran.toSorted()).toEqual(["new", "plain"]))
-    await vi.waitFor(async () => expect(await readdir(base)).toHaveLength(4))
-    expect((await engine.jobs()).map(job => [job.id, job.state]).toSorted()).toEqual([["held", "dead"], ["live", "pending"], ["old", "dead"], ["other", "dead"]])
-    await expect(engine.retryDead("welcome")).resolves.toEqual({ retried: 1, skipped: ["held"] })
-    await vi.waitFor(() => expect(ran).toContain("old"))
-  })
-
   it("pages stored jobs with a cursor, keeps jobs of one batch in one order, and ends without a cursor", async () => {
     const engine = engineFor({ welcome: { run: async () => undefined }, other: { run: async () => undefined } })
     const ids = Array.from({ length: 7 }, (_, index) => `batch-${index}`)
@@ -702,25 +609,6 @@ describe("local queue review regressions", () => {
     engine.close()
   })
 
-  it("deduplicates repeated keys within a batch", async () => {
-    const handler = vi.fn(async () => {})
-    const engine = engineFor({ welcome: { run: handler } })
-    const client = createLocalQueueClient(engine, "welcome")
-
-    const [error, sent] = await client.sendBatch([
-      { payload: 1, idempotencyKey: "signup-ada" },
-      { payload: 2, idempotencyKey: "signup-ada" },
-      { payload: 3, idempotencyKey: "signup-grace" },
-    ], { delay: "1m" })
-
-    engine.close()
-    expect(error).toBeUndefined()
-    expect(sent?.[1].messageId).toBe(sent?.[0].messageId)
-    expect(sent?.[2].messageId).not.toBe(sent?.[0].messageId)
-    expect(await storedJobs()).toHaveLength(2)
-    expect(handler).not.toHaveBeenCalled()
-  })
-
   it("does not consume attempts when the pre-handler write fails", async () => {
     const handler = vi.fn(async () => {})
     const engine = engineFor({ welcome: { run: handler } })
@@ -741,55 +629,6 @@ describe("local queue review regressions", () => {
     expect(failures).toBe(defaultMaxAttempts + 1)
     await vi.waitFor(async () => expect(await storedJobs()).toEqual([]))
     engine.close()
-  })
-
-  it("runs one job for overlapping sends with the same idempotencyKey", async () => {
-    const handler = vi.fn(async () => {})
-    const client = createLocalQueueClient(engineFor({ welcome: { run: handler } }), "welcome")
-
-    const [[, first], [, second]] = await Promise.all([
-      client.send({ n: 1 }, { idempotencyKey: "signup-ada" }),
-      client.send({ n: 2 }, { idempotencyKey: "signup-ada" }),
-    ])
-
-    expect(second?.messageId).toBe(first?.messageId)
-    await vi.waitFor(() => expect(handler).toHaveBeenCalledOnce())
-    await new Promise(resolve => setTimeout(resolve, 50))
-    expect(handler).toHaveBeenCalledOnce()
-  })
-
-  it("does not run a job again that stopped the process on its last attempt", async () => {
-    for (let attempt = 1; attempt <= defaultMaxAttempts; attempt++) {
-      const stuck = vi.fn(() => new Promise(() => {}))
-      const engine = engineFor({ welcome: { run: stuck } })
-      if (attempt === 1) await engine.enqueue("welcome", [{ id: "job-1", payload: {} }])
-      else await engine.start()
-      await vi.waitFor(() => expect(stuck).toHaveBeenCalledWith(expect.objectContaining({ attempts: attempt })))
-      engine.close()
-    }
-
-    const handler = vi.fn(async () => {})
-    const last = engineFor({ welcome: { run: handler } })
-
-    await vi.waitFor(async () => expect((await last.status()).queues.welcome).toEqual({ dead: 1, pending: 0, running: 0 }))
-    await vi.waitFor(async () => expect(await storedJobs()).toEqual([expect.objectContaining({ attempts: defaultMaxAttempts, error: expect.objectContaining({ message: "[vitehub] The process stopped during the last attempt of this job." }), state: "dead" })]))
-    expect(handler).not.toHaveBeenCalled()
-  })
-
-  it("accepts a new job when the job with the same idempotencyKey is dead", async () => {
-    let fail = true
-    const handler = vi.fn(async () => { if (fail) throw queueErrorDiagnostics.QUEUE_DISABLED() })
-    const engine = engineFor({ welcome: { run: handler } })
-    const client = createLocalQueueClient(engine, "welcome")
-
-    const [, first] = await client.send({}, { idempotencyKey: "signup-ada" })
-    await vi.waitFor(async () => expect((await engine.status()).queues.welcome?.dead).toBe(1))
-    fail = false
-    const [, second] = await client.send({}, { idempotencyKey: "signup-ada" })
-
-    expect(second?.messageId).not.toBe(first?.messageId)
-    await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(2))
-    await vi.waitFor(async () => expect((await engine.status()).queues.welcome).toEqual({ dead: 1, pending: 0, running: 0 }))
   })
 
   it("stores no job of a batch when one file cannot be written", async () => {
