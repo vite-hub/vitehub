@@ -2,14 +2,14 @@
 import "../core/vitehub.css";
 import "./document-editor.css";
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/vue/segmented-control";
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import { DocumentHeader } from "../document-header/index.ts";
-import { MarkdownEditor } from "../markdown-editor/index.ts";
 import type { DocumentEditorEmits, DocumentEditorMode, DocumentEditorProps, DocumentEditorSlots } from "./types.ts";
 
 defineOptions({ name: "DocumentEditor" });
-const model = defineModel<string>();
 const props = withDefaults(defineProps<DocumentEditorProps>(), {
+  modelValue: undefined,
+  defaultValue: undefined,
   mode: undefined,
   defaultMode: "rich",
   modeLabel: "Editor",
@@ -19,12 +19,13 @@ const props = withDefaults(defineProps<DocumentEditorProps>(), {
 const emit = defineEmits<DocumentEditorEmits>();
 defineSlots<DocumentEditorSlots>();
 
-const markdown = ref(model.value ?? props.defaultValue ?? "");
-watch(model, (value) => {
-  if (value !== undefined) markdown.value = value;
-});
-watch(markdown, (value) => {
-  if (value !== model.value) model.value = value;
+const localValue = ref(props.defaultValue ?? "");
+const markdown = computed({
+  get: () => props.modelValue ?? localValue.value,
+  set: (value: string) => {
+    if (props.modelValue === undefined) localValue.value = value;
+    emit("update:modelValue", value);
+  },
 });
 
 const localMode = ref(props.defaultMode);
@@ -66,9 +67,7 @@ function chooseMode(value: string | null) {
         <slot v-if="mode === 'source'" name="source">
           <textarea v-model="markdown" data-slot="document-editor-source" spellcheck="false" :aria-label="sourceLabel" />
         </slot>
-        <slot v-else name="editor">
-          <MarkdownEditor v-model="markdown" />
-        </slot>
+        <slot v-else />
       </slot>
     </div>
   </div>

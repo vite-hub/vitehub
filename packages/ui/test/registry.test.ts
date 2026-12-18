@@ -91,7 +91,7 @@ describe("@vitehub registry", () => {
     expect(item("agent-session")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/markdown", "@vitehub/workbench"]);
     expect(item("agent-session")?.dependencies).toEqual(["@lucide/vue"]);
     expect(item("document-header")?.registryDependencies).toEqual(["@vitehub/core"]);
-    expect(item("document-editor")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/document-header", "@vitehub/markdown-editor"]);
+    expect(item("document-editor")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/document-header"]);
     expect(item("workbench")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/dropdown-menu"]);
   });
 

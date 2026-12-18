@@ -1,6 +1,7 @@
 export type DocumentEditorMode = "rich" | "source";
 
 export interface DocumentEditorProps {
+  modelValue?: string;
   defaultValue?: string;
   title?: string;
   mode?: DocumentEditorMode;
@@ -24,6 +25,6 @@ export interface DocumentEditorSlots {
   more?: () => unknown;
   toolbar?: (props: { mode: DocumentEditorMode }) => unknown;
   body?: (props: { mode: DocumentEditorMode }) => unknown;
-  editor?: () => unknown;
   source?: () => unknown;
+  default?: () => unknown;
 }

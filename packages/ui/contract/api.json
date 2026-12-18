@@ -3528,7 +3528,7 @@
     {
       "name": "DocumentEditor",
       "entries": [
-        "./markdown-editor"
+        "."
       ],
       "source": "registry/document-editor/DocumentEditor.vue",
       "props": [
@@ -3597,13 +3597,13 @@
         },
         {
           "name": "update:modelValue",
-          "type": "unknown[]"
+          "type": "[value: string]"
         }
       ],
       "slots": [
         "actions",
         "body",
-        "editor",
+        "default",
         "eyebrow",
         "more",
         "properties",

@@ -22,6 +22,7 @@
     "src/components/trace-run.ts",
     "src/components/agent-session.ts",
     "src/components/document-header.ts",
+    "src/components/document-editor.ts",
     "src/components/workbench.ts",
     "test/agent-session.test.ts",
     "test/document-header.test.ts",

@@ -1,6 +1,4 @@
 export { MarkdownEditor } from "../registry/markdown-editor/index.ts";
-export { DocumentEditor } from "../registry/document-editor/index.ts";
-export type { DocumentEditorEmits, DocumentEditorMode, DocumentEditorProps, DocumentEditorSlots } from "../registry/document-editor/types.ts";
 export type { MarkdownEditorEmits, MarkdownEditorProps, MarkdownEditorSlots } from "../registry/markdown-editor/types.ts";
 export {
   blobUpload,
