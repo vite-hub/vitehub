@@ -232,7 +232,7 @@ Without a layer, give it a `client` and `subject`, or a `comments` state.
 
 The panel keeps its own open thread. A click outside does not close it, because the panel stays on screen.
 
-With `inline`, a click on a row opens the thread in that row. The other rows stay in place, and Close shows the row again. `unnumbered` leaves out the number of each row.
+With `inline`, a click on a row opens the thread in that row. The other rows stay in place, and Close shows the row again. Each list item has `data-thread-id`, also while its thread is open, so you can scroll to it. `unnumbered` leaves out the number of each row.
 
 To let a reader pick where comments come from, give `sources` a list of `{ id, label, icon }`. The panel shows one chip for each source after Open and Resolved, and `v-model:active-sources` holds the ids that are on. The panel does not know which thread belongs to a source, so filter the threads of the state you pass:
 

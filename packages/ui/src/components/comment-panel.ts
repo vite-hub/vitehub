@@ -221,7 +221,7 @@ export const CommentPanel = defineComponent({
       return found.sort((a, b) => Number(a.label !== undefined) - Number(b.label !== undefined));
     });
     const row = (thread: CommentThreadModel) =>
-      h("li", { key: thread.id }, [
+      h("li", { "data-thread-id": thread.id, key: thread.id }, [
         props.inline && opened.value?.id === thread.id ? threadView(thread) : h(
           "button",
           {

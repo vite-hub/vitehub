@@ -54,9 +54,10 @@ describe("CommentPanel inline", () => {
     const { wrapper } = await panel({ inline: true });
     const items = () => wrapper.findAll("[data-slot=comment-panel-items] > li");
     const rows = () => wrapper.findAll("[data-slot=comment-panel-item]").map(row => row.attributes("data-thread-id"));
+    const row = (id: string) => wrapper.get(`[data-slot=comment-panel-item][data-thread-id="${id}"]`);
     expect(rows()).toEqual(["thread-1", "thread-2", "thread-3"]);
 
-    await wrapper.get('[data-thread-id="thread-2"]').trigger("click");
+    await row("thread-2").trigger("click");
     await flushPromises();
     expect(wrapper.get("[data-slot=comment-panel]").attributes("data-view")).toBe("list");
     expect(wrapper.emitted("update:thread")).toEqual([["thread-2"]]);
@@ -67,7 +68,7 @@ describe("CommentPanel inline", () => {
     expect(wrapper.find("[aria-label='Back to comments']").exists()).toBe(false);
     expect(wrapper.find("[data-slot=comment-panel-composer]").exists()).toBe(true);
 
-    await wrapper.get('[data-thread-id="thread-3"]').trigger("click");
+    await row("thread-3").trigger("click");
     await flushPromises();
     expect(rows()).toEqual(["thread-1", "thread-2"]);
     expect(items()[2]!.find("[data-slot=comment-thread]").exists()).toBe(true);
@@ -78,6 +79,16 @@ describe("CommentPanel inline", () => {
     expect(rows()).toEqual(["thread-1", "thread-2", "thread-3"]);
     expect(wrapper.emitted("update:thread")?.at(-1)).toEqual([null]);
     expect(document.activeElement?.getAttribute("data-thread-id")).toBe("thread-3");
+  });
+
+  it("keeps the thread id on every list item, so an app can scroll to the open one", async () => {
+    const { wrapper } = await panel({ inline: true, thread: "thread-2" });
+    const items = () => wrapper.findAll("[data-slot=comment-panel-items] > li").map(item => item.attributes("data-thread-id"));
+    expect(items()).toEqual(["thread-1", "thread-2", "thread-3"]);
+    expect(wrapper.get('[data-thread-id="thread-2"]').find("[data-slot=comment-thread]").exists()).toBe(true);
+
+    await wrapper.setProps({ inline: false, thread: null });
+    expect(items()).toEqual(["thread-1", "thread-2", "thread-3"]);
   });
 
   it("replies and resolves from the inline thread", async () => {
