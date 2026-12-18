@@ -305,7 +305,6 @@ onBeforeUnmount(() => {
       :collapsed-size="3.5"
       :min-size="12"
       :max-size="24"
-      :menu="{ title: details.label, description: details.description }"
       collapsible
       resizable
     >

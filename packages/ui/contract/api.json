@@ -5577,8 +5577,35 @@
         "./primitive-rail"
       ],
       "source": "src/components/primitive-rail-layout.ts",
-      "props": [],
-      "events": [],
+      "props": [
+        {
+          "name": "closeLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Close\""
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "drawer",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "update:open",
+          "type": "[open: boolean]"
+        }
+      ],
       "slots": [
         "default",
         "rail",
@@ -5587,15 +5614,44 @@
       "dataSlots": [
         "primitive-rail-layout",
         "primitive-rail-layout-content",
+        "primitive-rail-layout-scrim",
         "primitive-rail-layout-sidebar"
       ],
       "rootDataSlots": [
         "primitive-rail-layout"
       ],
-      "dataAttributes": [],
+      "dataAttributes": [
+        "data-drawer",
+        "data-open",
+        "data-sidebar"
+      ],
       "types": [
         "PrimitiveRailLayoutProps",
+        "PrimitiveRailLayoutEmits",
         "PrimitiveRailLayoutSlots"
+      ]
+    },
+    {
+      "name": "PrimitiveRailSidebar",
+      "entries": [
+        "./primitive-rail"
+      ],
+      "source": "src/components/primitive-rail-layout.ts",
+      "props": [],
+      "events": [],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "primitive-rail-sidebar"
+      ],
+      "rootDataSlots": [
+        "primitive-rail-sidebar"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PrimitiveRailSidebarProps",
+        "PrimitiveRailSidebarSlots"
       ]
     },
     {
