@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest"
 import { activeProviderSandbox, agentSettings, defineAgent, withoutForgeAccess } from "../src/index.ts"
 import { github } from "./support/forge-channels.ts"
 import { readForgeAccess } from "../src/internal/forge-access.ts"
-import { setActiveProviderSandbox } from "../src/internal/provider-sandbox.ts"
+import { setActiveProviderSandbox } from "../src/internal/active-provider-sandbox.ts"
 import type { AgentCallbackContext, AgentInvocationContextStore } from "../src/types.ts"
 
 vi.mock("#vitehub/agent/registry", () => ({ default: {} }))

@@ -1,27 +1,32 @@
 <script setup lang="ts">
+import { PrimitiveRailLayout } from "@vite-hub/ui/primitive-rail";
+
 import type { ConsoleSectionId } from "../sections";
 import { isConsoleEmbed } from "../client/embed";
+import { provideConsoleDashboard } from "./console-dashboard";
 import ConsoleRail from "./console-rail.vue";
 import ConsoleToaster from "./console-toaster.vue";
-import ConsoleDashboardGroup from "./console-dashboard-group.vue";
 
 defineProps<{
   active?: ConsoleSectionId;
   sectionsBase: string;
 }>();
 const embed = isConsoleEmbed();
+const dashboard = provideConsoleDashboard("vitehub-console-v2", "rem");
 </script>
 
 <template>
-  <!-- Local storage keeps the sizes of section sidebars across reloads; the cookie storage needs Nuxt to persist. -->
-  <ConsoleDashboardGroup class="vitehub-console" unit="rem" storage-key="vitehub-console-v2">
-    <ConsoleRail v-if="!embed" :active="active" :sections-base="sectionsBase" />
+  <!-- The icon rail, the sidebar of the open section, and the page. A section puts its sidebar there with ConsoleDashboardSidebar. -->
+  <PrimitiveRailLayout v-model:open="dashboard.sidebarOpen.value" class="vitehub-console" :drawer="dashboard.sidebarDrawer.value">
+    <template v-if="!embed" #rail>
+      <ConsoleRail :active="active" :sections-base="sectionsBase" />
+    </template>
     <!-- Every page has a skip target, including pages without a main landmark or heading. -->
     <span id="vitehub-console-content" class="sr-only" tabindex="-1">Page content</span>
     <slot />
-    <!-- Console toasts render here, apart from the toaster of a host app. -->
-    <ConsoleToaster />
-  </ConsoleDashboardGroup>
+  </PrimitiveRailLayout>
+  <!-- Console toasts render here, apart from the toaster of a host app. They stay in reach while a drawer covers the page. -->
+  <ConsoleToaster />
 </template>
 
 <style>
@@ -30,8 +35,32 @@ const embed = isConsoleEmbed();
      and hairlines line up. */
   --ui-header-height: 3.25rem;
   height: 100dvh;
+  inset: 0;
   min-height: 0;
   overflow: hidden;
+  position: fixed;
+}
+
+/* The page holds its panels in a row. Each panel scrolls on its own. */
+.vitehub-console > .vh-rail-layout__content {
+  display: flex;
+  overflow: hidden;
+}
+
+/* A section sidebar sets its own width, and the handle beside it resizes it. */
+.vitehub-console:not([data-drawer]) > .vh-rail-layout__sidebar {
+  display: flex;
+  overflow: visible;
+  width: auto;
+}
+
+/* On a narrow screen the open section sidebar shows beside the icon rail, over the page. */
+.vitehub-console[data-drawer] {
+  --vh-rail-sidebar-width: 20rem;
+}
+
+.vitehub-console[data-drawer][data-open] > .vh-rail-layout__sidebar {
+  display: flex;
 }
 
 .vitehub-console__nav[data-slot="root"] {

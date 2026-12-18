@@ -1,5 +1,5 @@
-import { checkProject, consoleTeamOf, linkProject, moveProject, projectNotFound, renameProject, unlinkProject } from "../utils/console.ts"
-import { ConsoleOperationProblem, answerOf, consoleOperationTeams, problemOf } from "./context.ts"
+import { archiveProject, checkProject, consoleTeamOf, linkProject, moveProject, renameProject } from "../utils/console.ts"
+import { ConsoleOperationProblem, answerOf, consoleOperationTeams } from "./context.ts"
 import { readConsoleEnvConfig } from "../../src/env-values.ts"
 import { consoleRuntimeEnv } from "../../src/runtime-env.ts"
 
@@ -52,11 +52,9 @@ export const appsHandlers: ConsoleOperationGroup<"apps"> = {
     const result = await answerOf(response) as ConsoleOperationOutput<"apps.check">
     return { ...result, ...(readConsoleEnvConfig(consoleRuntimeEnv(request)).state === "on" ? { consoleEnvValues: true } : {}) }
   },
-  "apps.unlink": async ({ deleteHostedComments, id }, { member }) => {
-    const caller = await member()
-    const project = await caller.projects.get(id)
-    if (!project) throw await problemOf(projectNotFound())
-    await answerOf(await unlinkProject(caller, id, deleteHostedComments === true))
-    return { unlinked: id, app: project, next: project.keyVariable ? `Remove ${project.keyVariable} from the environment of ${project.url}.` : "" }
+  "apps.archive": async ({ id }, { member }) => {
+    // SAFETY: A `200` of `archiveProject()` has the project.
+    const { project } = await answerOf(await archiveProject(await member(), id)) as { project: ConsoleApp }
+    return { archived: id, app: project, next: "The app is in Trash. An owner or admin of the team can restore it there." }
   },
 }

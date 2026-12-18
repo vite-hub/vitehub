@@ -124,3 +124,32 @@ it("shows the upload progress while the picker uploads", async () => {
   finish!()
   await vi.waitFor(() => expect(host.querySelector("[role=progressbar]")).toBeNull())
 })
+
+it("keeps image fields as strings and previews a picked Blob on the project origin", async () => {
+  const { describeConsoleSchemaFields } = await import("../src/console/runtime/client/schema-form")
+  const { default: ConsoleSchemaField } = await import("../src/console/runtime/components/console-schema-field.vue")
+  const [field] = describeConsoleSchemaFields({
+    type: "object",
+    properties: { cover: { type: "object", properties: { src: { type: "string" }, alt: { type: "string" } } } },
+  })
+  const { document } = globalThis as unknown as Pick<Window, "document">
+  const host = document.createElement("div")
+  const model = ref<unknown>({ src: "/old.png", alt: "Old" })
+  const app = createApp(defineComponent({
+    setup() {
+      provideConsoleMediaPicker({
+        pick: async () => [{ ...stored, alt: "New" }],
+        resolveSrc: src => src.startsWith("/") ? undefined : `https://example.test/uploads/${src}`,
+      })
+      return () => h(ConsoleSchemaField, { field: field!, errors: {}, modelValue: model.value, "onUpdate:modelValue": (value: unknown) => { model.value = value } })
+    },
+  }))
+  app.mount(host as never)
+  cleanup = () => app.unmount()
+  host.querySelector("button")!.click()
+  await nextTick()
+  const choose = [...host.querySelectorAll("button")].find(button => button.textContent.includes("Choose image"))
+  choose!.click()
+  await vi.waitFor(() => expect(model.value).toEqual({ src: stored.src, alt: "New" }))
+  expect(host.querySelector("img")?.src).toBe("https://example.test/uploads/images/cover.png")
+})

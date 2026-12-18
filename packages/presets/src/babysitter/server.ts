@@ -27,9 +27,9 @@ import {
   createGitHubPullRequestOperations,
 } from "../github/index.ts";
 import type { GitHubHost } from "../github/index.ts";
-import { PullRequestInbox, normalizePullRequest, type Claim, type Snapshot } from "./inbox/store.ts";
+import { PullRequestInbox, normalizePullRequest, type Claim, type ClaimCandidate, type Snapshot } from "./inbox/store.ts";
 import { matchesBabysitterPullRequestFilter } from "./pull-request-filter.ts";
-import { snapshotPrompt, assertPromptFits } from "./inbox/snapshot-prompt.ts";
+import { snapshotPrompt, snapshotTurn, assertPromptFits } from "./inbox/snapshot-prompt.ts";
 import { snapshotPullRequest, createClaimStopCheck, claimStopReason, claimStateOf } from "./inbox/claim-state.ts";
 import { hydrateSnapshot, readHeadChecks, reconcileOneSnapshot, readForgePullRequestThreads, detectChangedPullRequests, probeChangedSnapshots, type ReadGraphql } from "./inbox/snapshot-sync.ts";
 import type { PullRequestInboxStorage } from "./inbox/storage.ts";
@@ -51,7 +51,7 @@ import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, ty
 import { approvalReviewers } from "./approval.ts";
 import { babysitterActivity, statusProjectionText } from "./inbox/status-delivery.ts";
 import { applyCounterpartOutcome, createCounterparts } from "./counterpart.ts";
-import { directMergeReadiness, feedbackFingerprints, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey } from "./merge.ts";
+import { directMergeReadiness, feedbackFingerprints, foldCheckPolicy, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey } from "./merge.ts";
 import { checksDependencyEvidence, checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failedConclusions, failureKeys, hasPendingChecks, humanFeedbackExemption, latestCheckSignals, missingRequiredChecks, pushCause, severeReviewSettled, reviewCheckRunning, reviewPushBudgetSpent, reviewPushBudgetWork, wakeReasons, type BabysitterWaitPolicy } from "./wait.ts";
 import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type ProgressOutcome } from "./inbox/budgets.ts";
 import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderRateLimit } from "./provider-quota.ts";
@@ -1398,7 +1398,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const base = snapshot.pr?.base?.ref ?? "";
     const defaultBranch = snapshot.pr?.base?.repo?.default_branch;
     if (!fold || !defaultBranch) return await requiredChecks.read(snapshot.repository, base);
-    return { ...await requiredChecks.read(snapshot.repository, defaultBranch), branch: base };
+    return foldCheckPolicy({ ...await requiredChecks.read(snapshot.repository, defaultBranch), branch: base }, snapshot, merge);
   }
 
   async function requiredCheckEvaluation(snapshot: Snapshot, signal: AbortSignal = AbortSignal.timeout(120_000), fold = false) {
@@ -1731,7 +1731,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   }
 
   const hostOnlyChecked = new Map<string, string>();
-  const hostOnlyStamp = (s: Snapshot) => `${s.generation}:${s.revision ?? 0}`;
+  const hostOnlyStamp = (s: Pick<Snapshot, "generation" | "revision">) => `${s.generation}:${s.revision ?? 0}`;
 
   /**
    * What the running reconcile waits on: its step, the PR of that step, and since when. The process host runs
@@ -1996,18 +1996,16 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const remainingCapacity = Math.max(0, (hostOnly ? claimLimit : Math.min(claimLimit, placementLimit)) - hostActive);
     step("claim");
     const jobs: Claim[] = [];
-    const skip = (snapshot: Snapshot) => !modelAdmission && hostOnlyChecked.get(`${snapshot.repository}#${snapshot.number}`) === hostOnlyStamp(snapshot);
+    const skipCandidate = (candidate: ClaimCandidate) => !modelAdmission && hostOnlyChecked.get(`${candidate.repository}#${candidate.number}`) === hostOnlyStamp(candidate);
     try {
       jobs.push(...await pullRequestInbox.claim(Math.min(5, remainingCapacity), {
-        only: snapshot => Boolean(snapshot.recoveryHead && snapshot.recoveryHead === snapshot.pr?.head?.sha),
-        includeBlocked: true, skip, signal,
+        recoveryOnly: true, includeBlocked: true, skipCandidate, signal,
       }));
       signal.throwIfAborted();
-      jobs.push(...await pullRequestInbox.claim(remainingCapacity - jobs.length, { skip, signal }));
+      jobs.push(...await pullRequestInbox.claim(remainingCapacity - jobs.length, { skipCandidate, signal }));
       signal.throwIfAborted();
       jobs.push(...await pullRequestInbox.claim(remainingCapacity - jobs.length, {
-        includeBlocked: true, skip, signal,
-        only: snapshot => snapshot.progressBudget?.exhausted === true && snapshot.progressBudget.head === snapshot.pr?.head?.sha,
+        onlyBlocked: true, skipCandidate, signal,
       }));
       signal.throwIfAborted();
     } catch (error) {
@@ -2070,7 +2068,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
         };
         let placementLease: BabysitterPlacementLease | undefined;
         let workspaceEntry: PullRequestWorkspaceEntry | undefined;
-        const workspaceRun: { prepared: boolean; ok: boolean; model?: string; head?: string; base?: string; reason?: string; durationMs?: number; session?: { resume: boolean; reason: string }; thread?: string } = { prepared: false, ok: false };
+        const workspaceRun: { prepared: boolean; ok: boolean; model?: string; head?: string; base?: string; reason?: string; durationMs?: number; session?: { resume: boolean; reason: string }; thread?: string; snapshot?: Record<string, string>; baseBranch?: string } = { prepared: false, ok: false };
         let dependencyRefreshes = 0;
         const hostInstall = () => presetOptions.install !== false && !placementLease?.sandbox;
         let modelWorkParked = false;
@@ -2515,6 +2513,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           const workspacePlan = workspaceEntry && workspaceDecision(workspaceEntry.previous, pullRequest.headRefOid, workspaceEntry.existed);
           workspaceRun.head = pullRequest.headRefOid;
           workspaceRun.base = pullRequest.baseRefOid;
+          workspaceRun.baseBranch = pullRequest.baseRefName;
           await github.withPullRequestCheckout(
             {
               baseRef: pullRequest.baseRefName,
@@ -3069,7 +3068,6 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 defaultBranch: isRuntimeRecord(repairRepository) ? repairRepository.default_branch : undefined,
               });
               const prompt = `Repair PR #${number} in ${repository}. Expected HEAD ${pullRequest.headRefOid}, source branch ${pullRequest.headRefName}, source repository ${pullRequest.headRepository?.nameWithOwner ?? "unavailable"}. ${pullRequest.url}`;
-              const snapshotContext = snapshotPrompt(webhookSnapshot);
               const installContext = installDefect ? `\n\n<dependency-install-failure>\nThe host's frozen dependency install rejected this head, so the checkout has no dependencies installed:\n${installDefect}\nRepair the lockfile or the manifest that the error names until the frozen install passes. For pnpm, resolve with \`pnpm install --lockfile-only\` or \`pnpm install --lockfile-only --fix-lockfile\` if needed, then finish with a plain \`pnpm install --ignore-scripts\`: \`--lockfile-only\` does not download URL tarballs, so a dependency such as a pkg.pr.new build keeps no integrity and the frozen install fails with ERR_PNPM_MISSING_TARBALL_INTEGRITY. Then call refreshDependencies, validate, include the lockfile in commitRepair and call pushRepair.\n</dependency-install-failure>` : "";
               const requiredChecksNow = dailyPushBudget === false ? undefined : await requiredCheckState(inboxClaim.snapshot);
               const pushWindow = requiredChecksNow && await repairPushWindow(inboxClaim.snapshot, requiredChecksNow, inboxClaim.snapshot.pr?.mergeable === false || inboxClaim.snapshot.pr?.mergeable_state === "dirty");
@@ -3078,9 +3076,12 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                   : pushWindow.spaced ? `\n\n<push-window>\nThis PR already has ${pushWindow.count} repair pushes in the last 24 hours. Its required checks fail, so this pass may push one commit, and the next push opens two hours later. Make that commit fix the failing required checks (setup, lockfile, lint, typecheck, build or tests) first. Leave review findings below P0 for a later pass.\n</push-window>`
                     : requiredChecksNow === "failed" ? `\n\n<required-checks-failing>\nRequired checks fail on this head. Fix them before review findings, and push the fix in this pass even when review findings remain: the PR cannot merge until they pass.\n</required-checks-failing>` : "";
               if (workspaceEntry && keptWork && workspaces?.resumeThreads) {
-                workspaceRun.session = providerSessionDecision(workspaceEntry.previous, workspaceRun.reason, { base: pullRequest.baseRefOid, release, model: workspaceRun.model });
+                workspaceRun.session = providerSessionDecision(workspaceEntry.previous, workspaceRun.reason, { base: pullRequest.baseRefOid, baseBranch: pullRequest.baseRefName, conflicting, release, model: workspaceRun.model });
               }
-              const resumeContext = workspaceRun.session?.resume ? `\n\n<resumed-pass>\nThis pass continues your previous session on this PR. The checkout is the one your last pass left at HEAD ${pullRequest.headRefOid}, with its dependencies installed. The snapshot below is the current state; where it differs from what you saw before, it wins. Assess its new comments, reviews and checks before you act.\n</resumed-pass>` : "";
+              const turn = workspaceRun.session && snapshotTurn(webhookSnapshot, workspaceRun.session.resume ? workspaceEntry?.previous?.snapshot : undefined);
+              workspaceRun.snapshot = turn?.fingerprints;
+              const snapshotContext = turn?.prompt ?? snapshotPrompt(webhookSnapshot);
+              const resumeContext = workspaceRun.session?.resume ? `\n\n<resumed-pass>\nThis pass follows a previous pass on this PR. The checkout is the one that pass left at HEAD ${pullRequest.headRefOid}, with its dependencies installed. Use the current snapshot or its changes below. The base is now ${pullRequest.baseRefName} at ${pullRequest.baseRefOid}. Recheck base-dependent evidence before acting. Assess its new comments, reviews and checks before you act.\n</resumed-pass>` : "";
               const settled = reviewPushBudgetSpent(inboxClaim.snapshot, waitPolicy);
               const reviewPushes = inboxClaim.snapshot.reviewPushBudget?.count ?? 0;
               const severityContext = minorReviewRounds !== false && !settled ? `\n\n<automated-review-severity>\nSet automatedReview in the JSON result to the highest class of valid finding in the automated reviews of HEAD ${pullRequest.headRefOid}: "P0" (security hole, data loss or a broken main path), "P1" (a real bug on a supported path or a broken documented contract), "P2" (an edge case, a missing test or a docs gap), "P3" (style or a nit), or "none" when they have no valid finding. A fixed or false finding has no class. Omit it when no automated review of that head exists yet. After ${minorReviewRounds} heads in a row with nothing above P2, bot feedback and review checks no longer start passes.\n</automated-review-severity>` : "";
@@ -3090,7 +3091,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               const attributionContext = inheritedIds.length ? `\n\n<live-base-attribution>\nThe host verified matching CI failures on the live base tip for these current-head check IDs: ${inheritedIds.join(", ")}.\n</live-base-attribution>` : "";
               const titleContext = titleNeedsRepair(pullRequest.title) ? `\n\n<pull-request-title>\nThis PR merges only when its title is a conventional commit: \`type(scope): summary\` with build, chore, ci, docs, feat, fix, perf, refactor, revert, style or test, lowercase after the colon, and \`!\` before the colon for a breaking change. The current title is not one. Rename it with updatePullRequest before you set reviewedHead. Take the type and scope from the diff and keep the meaning of the summary.\n</pull-request-title>` : "";
               const userMessage = `${prompt}${mainRepairContext}${counterpartContext}${resumeContext}\n\n${snapshotContext}${installContext}${conflictContext}${pushContext}${severityContext}${convergenceContext}${attributionContext}${titleContext}`;
-              assertPromptFits(userMessage);
+              assertPromptFits((turn?.history ?? "") + userMessage);
               schedulerEvent("babysitter.context.prepared", {
                 repository,
                 pull_request: number,
@@ -3103,7 +3104,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                 publicUrl: publicUrl ?? resolvePublicUrl({ agentName: options.agentName ?? baseAgent.name }),
               });
               workspaceRun.thread = workspaceRun.session?.resume ? workspaceEntry?.previous?.session : runId;
-              githubRun.threadId = `${githubRun.threadId}:${workspaceRun.thread}`;
+              const providerSession = `${githubRun.threadId}:${workspaceRun.thread}`;
+              if (!workspaces?.resumeThreads) githubRun.threadId = providerSession;
               inboxClaim.activity = githubRun.activity;
               let recordedPass: { at: number; exemption?: string } | undefined;
               const result = await providerQuota.run({
@@ -3133,8 +3135,11 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
                     agent,
                     {
                       abortSignal,
-                      context,
-                      messages: [createMessage({ role: "user", text: userMessage })],
+                      context: workspaces?.resumeThreads ? { ...context, "chat.sessionId": providerSession } : context,
+                      messages: [
+                        ...(turn?.history ? [createMessage({ role: "user", text: turn.history })] : []),
+                        createMessage({ role: "user", text: userMessage }),
+                      ],
                     },
                     {
                       runtimeContext: { runtime: "vite", run: githubRun, waitUntil: () => {} },
@@ -3308,7 +3313,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
           if (workspaceEntry) {
             try {
               if (workspaceRun.prepared && workspaceRun.head) {
-                await workspaceEntry.record({ head: pushedHead ?? workspaceRun.head, base: workspaceRun.base, ok: workspaceRun.ok, resumable: workspaceRun.ok && outcome === "waiting", release, model: workspaceRun.model, session: workspaceRun.thread, outcome });
+                await workspaceEntry.record({ head: pushedHead ?? workspaceRun.head, base: workspaceRun.base, baseBranch: workspaceRun.baseBranch, snapshot: workspaceRun.snapshot, ok: workspaceRun.ok, resumable: workspaceRun.ok && outcome === "waiting", release, model: workspaceRun.model, session: workspaceRun.thread, outcome });
               }
               else if (workspaceEntry.previous) await workspaceEntry.record(workspaceEntry.previous);
             } catch (error) {

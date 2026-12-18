@@ -13,6 +13,7 @@ import { useWorkspace, type WorkspaceResult } from "@vite-hub/workspace"
 import { getWorkspaceRuntimeConfig, resetWorkspaceStoreCache } from "@vite-hub/workspace/runtime"
 import { useWorkflow } from "@vite-hub/workflow"
 import { getQueueMarkerKey, getQueueMarkerValue, queueMarkerStages, resolveTrustedMarkerCallbackUrl } from "../../_shared/queue-test"
+import agentRetry from "../server/api/tests/agent-retry.post"
 
 async function data<T>(result: Promise<WorkspaceResult<T>>): Promise<T> {
   const [error, value] = await result
@@ -253,6 +254,8 @@ app.post("/api/queues/welcome-defer", async (event) => {
 
   return { ok: true }
 })
+
+app.post("/api/tests/agent-retry", agentRetry)
 
 app.post("/api/tests/kv", async () => {
   const key = "smoke"

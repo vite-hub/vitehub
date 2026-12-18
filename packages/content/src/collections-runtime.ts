@@ -557,6 +557,8 @@ export interface ContentSingleton<TFields extends ContentFields = ContentFields>
   extends ContentCollectionInfo, Collection<ContentDocumentSummary<ContentFieldsOutput<TFields>>, ArrayCollectionQuery<string>> {
   /** `singleton` for a singleton defined with `singleton()`. */
   readonly kind: "singleton"
+  /** Comark components that the body may use, keyed by tag. Editors offer them in their insert menu. */
+  readonly components: Readonly<Record<string, DocumentComponent>>
   /** The Workspace path of the file, such as `settings.json`. */
   readonly path: string
   /** The path of the file, as a list. */
@@ -2025,6 +2027,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       all: published.all,
       list,
     }
+    const components = definition.components ?? {}
     let collection: AnyContentCollection
     if (single) {
       const id = single.id
@@ -2035,6 +2038,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         path: single.path,
         paths: [single.path],
         id,
+        components,
         get: ((first?: string | ContentReadOptions, second?: ContentReadOptions) => isId(first) ? get(first, second) : get(id, first)) as ContentSingleton["get"],
         raw: ((first?: string | ContentReadOptions, second?: ContentReadOptions) => isId(first) ? raw(first, second) : raw(id, first)) as ContentSingleton["raw"],
         save: ((first: string | ContentSaveInput, second?: ContentSaveInput | ContentWriteOptions, third?: ContentWriteOptions) =>
@@ -2048,7 +2052,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       collection = singleton
     }
     else {
-      const components = (definition.kind === "documents" ? definition.components : undefined) ?? {}
       const { singularLabel, sort } = definition.kind === "documents" ? definition : {}
       collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(sort ? { sort } : {}), ...(locales ? { locales } : {}), get, raw, save, remove, rename, restore, status }
     }

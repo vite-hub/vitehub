@@ -433,6 +433,8 @@ export interface ViteHubConsoleDocumentCollection {
   kind?: "documents" | "singleton"
   /** The id of the one document when `kind` is `singleton`. */
   document?: string
+  /** The page of a singleton with a fixed `url`, such as `/about`. The Console lists these singletons as pages. */
+  url?: string
   /**
    * How documents are stored. `markdown` (default) has fields and a Markdown body. `json` and `yaml` are fields only,
    * so the editor shows no body editor.
@@ -459,11 +461,13 @@ export interface ViteHubConsoleDocumentComponent {
   kind: "block" | "inline"
   label: string
   description?: string
+  /** Starter Markdown inside a new block. */
+  template?: string
   /**
    * Each prop's Comark type and the value a new component starts with. `image` and `file` props hold a picked Media file
    * as a string, from `store` when it is set.
    */
-  props: Record<string, { type: "string" | "number" | "boolean" | "json" | "image" | "file", default?: unknown, store?: string }>
+  props: Record<string, { type: "string" | "number" | "boolean" | "json" | "image" | "file", default?: unknown, description?: string, options?: readonly string[], store?: string }>
 }
 
 /**

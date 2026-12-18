@@ -366,7 +366,7 @@ export interface BlobServeResponseOptions {
   headers?: Record<string, string>
   /**
    * Serve a resized, cropped, or re-encoded image. The generated serve route reads it from `?w=&h=&fit=&fmt=&q=&crop=`.
-   * Non-image objects, GIF, SVG, and stores without an image transformer serve the original.
+   * Non-image objects, GIF and SVG serve the original. Manual replacements also work without a transformer.
    */
   variant?: BlobImageVariant
   /** Serve and cache a derived object without exposing the original. Takes precedence over `variant`. */
@@ -621,6 +621,11 @@ export interface VercelBlobStoreConfig extends HostedBlobStoreConfig {
 }
 
 export interface S3BlobStoreConfig extends HostedBlobStoreConfig {
+  /**
+   * On Cloudflare, the name of a `federated_credentials` binding with `provider: "aws"`. The binding signs each request
+   * outside the Worker, so the store cannot sign URLs. Needs `region`.
+   */
+  binding?: string
   bucket: string
   credentials?: { accessKeyId: string, secretAccessKey: string, sessionToken?: string }
   defaultUrlExpiresIn?: number
@@ -629,9 +634,19 @@ export interface S3BlobStoreConfig extends HostedBlobStoreConfig {
   forcePathStyle?: boolean
   publicBaseUrl?: string
   region?: string
+  /**
+   * On Vercel, the ARN of an IAM role that trusts the Vercel OIDC issuer. ViteHub exchanges the OIDC token of the
+   * Function for temporary credentials. A signed URL stops working when they expire. Needs `region`.
+   */
+  roleArn?: string
 }
 
 export interface GcsBlobStoreConfig extends HostedBlobStoreConfig {
+  /**
+   * On Cloudflare, the name of a `federated_credentials` binding with `provider: "gcp"`. The binding adds the access
+   * token outside the Worker, so the store cannot sign URLs.
+   */
+  binding?: string
   bucket: string
   credentials?: { client_email: string, private_key: string }
   defaultUrlExpiresIn?: number
@@ -639,6 +654,13 @@ export interface GcsBlobStoreConfig extends HostedBlobStoreConfig {
   keyFilename?: string
   projectId?: string
   publicBaseUrl?: string
+  /** With `workloadIdentityProvider`, the service account to impersonate, such as `blob@app.iam.gserviceaccount.com`. */
+  serviceAccount?: string
+  /**
+   * On Vercel, the Workload Identity provider that trusts the Vercel OIDC issuer:
+   * `projects/<NUMBER>/locations/global/workloadIdentityPools/<POOL>/providers/<PROVIDER>`. The store cannot sign URLs.
+   */
+  workloadIdentityProvider?: string
 }
 
 export interface AzureBlobStoreConfig extends HostedBlobStoreConfig {

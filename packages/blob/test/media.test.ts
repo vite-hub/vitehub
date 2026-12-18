@@ -7,6 +7,7 @@ import sharp from "sharp"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver } from "../src/drivers/fs.ts"
+import { mediaPicture } from "../src/media/responsive.ts"
 import { createSharpImageTransformer } from "../src/media/transformers.ts"
 import { createBlobStorage } from "../src/storage.ts"
 import type { BlobImageOperation, BlobImageTransformer } from "../src/media/types.ts"
@@ -57,6 +58,42 @@ describe("media records on the fs driver", () => {
   afterEach(async () => {
     vi.restoreAllMocks()
     await rm(directory, { force: true, recursive: true })
+  })
+
+  it("serves manual screen replacements without an image engine or derived files", async () => {
+    const manual = createBlobStorage(driver, "default", { images: false, url: path => `/uploads/${path}` })
+    const original = await photo(1600, 900)
+    const portrait = await photo(400, 500)
+    ok(await manual.media.put("lake.jpg", original))
+    await expect(manual.media.update("lake.jpg", { quality: 75 })).rejects.toThrow("onUpload")
+    const record = ok(await manual.media.replaceCrop("lake.jpg", "mobile", portrait))
+    expect(mediaPicture(record)).toMatchObject({
+      img: { src: "/uploads/lake.jpg" },
+      sources: [{ media: "(max-width: 640px)", srcset: "/uploads/lake.jpg?crop=mobile" }],
+    })
+    const response = await manual.serve(request(), "lake.jpg", { variant: { crop: "mobile" } })
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(portrait)
+    expect(ok(await manual.media.variants("lake.jpg"))).toEqual([])
+    expect(Buffer.from(await (await manual.serve(request(), "lake.jpg")).arrayBuffer())).toEqual(original)
+  })
+
+  it("prepares only opted-in screen sizes and keeps the original", async () => {
+    const optimized = createBlobStorage(driver, "default", { images: { onUpload: true, transformer: "sharp", quality: 81 }, url: path => `/uploads/${path}` })
+    const original = await photo(2400, 1200)
+    const record = ok(await optimized.media.put("mountain.jpg", original))
+    expect(ok(await optimized.media.variants(record.pathname))).toHaveLength(3)
+    expect(mediaPicture(record).img.src).toBe("/uploads/mountain.jpg?w=1920&q=81")
+    const screens = { small: 320, large: 1200 }
+    ok(await optimized.media.update(record.pathname, { screens, quality: 64 }))
+    const edited = ok(await optimized.media.get(record.pathname))!
+    expect(mediaPicture(edited)).toMatchObject({
+      sources: [{ media: "(max-width: 320px)", srcset: "/uploads/mountain.jpg?w=320&q=64" }],
+      img: { src: "/uploads/mountain.jpg?w=1200&q=64" },
+    })
+    expect(ok(await optimized.media.variants(record.pathname))).toHaveLength(2)
+    await expect(optimized.media.update(record.pathname, { screens: { small: 50, large: 50 } })).rejects.toThrow("distinct widths")
+    await expect(optimized.media.update(record.pathname, { quality: 101 })).rejects.toThrow("quality")
+    expect(Buffer.from(await (await optimized.serve(request(), record.pathname)).arrayBuffer())).toEqual(original)
   })
 
   it("stores a probed, hashed record as a JSON sidecar in the same store", async () => {

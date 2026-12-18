@@ -492,6 +492,7 @@ interface DocumentGuard {
   finalNewline: boolean
   issues: RealtimeIssue[]
   readOnly: boolean
+  stored: string
 }
 
 async function verifyDocument(editor: RealtimeEditor, loaded: RealtimeLoadedDocument): Promise<DocumentGuard> {
@@ -502,6 +503,7 @@ async function verifyDocument(editor: RealtimeEditor, loaded: RealtimeLoadedDocu
     finalNewline,
     issues: result?.issues ?? [],
     readOnly: result?.writable === false,
+    stored: loaded.body,
   }
 }
 
@@ -1163,6 +1165,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         finalNewline: room.guard.finalNewline,
         issues: [],
         readOnly: false,
+        stored: stored.body,
       }
       if (record.pending) markDirty(room, undefined)
       return true
@@ -1597,10 +1600,10 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       catch {
         throw new HTTPError({ status: 422, message: invalidDocumentMessage, data: { code: realtimeInvalidDocumentCode } })
       }
-      const written = { body: await editor.toMarkdown(checked.content), fields: checked.fields }
+      const { clean, stored } = room.guard
+      const written = { body: await editor.toMarkdown(checked.content, stored), fields: checked.fields }
       const document = { body: keepRealtimeFinalNewline(written.body, room.guard.finalNewline), fields: structuredClone(written.fields) }
-      const { clean } = room.guard
-      if (room.digest !== null && document.body === clean.body && realtimeJsonEqual(document.fields, clean.fields)) {
+      if (room.digest !== null && (document.body === clean.body || document.body === stored) && realtimeJsonEqual(document.fields, clean.fields)) {
         const beforeStatus = Y.encodeStateVector(submitted)
         writeRealtimeStatus(submitted, { digest: room.digest, error: null }, serverOrigin)
         if (onStored) await onStored(room.digest, Y.encodeStateAsUpdate(submitted))
@@ -1631,6 +1634,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         finalNewline: storedBody.endsWith("\n"),
         issues: [],
         readOnly: false,
+        stored: storedBody,
       }
       if (result.stored) {
         const update = await diffRealtimeYDoc(editor, submitted, result.stored, written)

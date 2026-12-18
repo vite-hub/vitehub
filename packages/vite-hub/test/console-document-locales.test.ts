@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { documentStubs } from "./console-document-stubs"
 import { flushPromises, shallowMount } from "@vue/test-utils"
 import { defineComponent, h, ref } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -137,13 +138,14 @@ describe("Editing a translation", () => {
     id: "guide",
     locale: "en",
     path: "docs/en/guide.json",
+    url: "/guide",
     revision: "source-revision",
     state: "draft",
     translations: { es: "missing", fr: "stale" },
     updatedAt: null,
   }
   const stubs = {
-    ConsolePageHeader: { template: "<header><slot name='title-trailing' /><slot name='right' /></header>" },
+    ...documentStubs,
     ConsoleStatus: { props: ["label"], template: "<span class='status'>{{ label }}</span>" },
     RouterLink: defineComponent({
       props: { to: { type: Object, required: true } },
@@ -193,13 +195,13 @@ describe("Editing a translation", () => {
     setConsoleProject({ origin, base: "" })
     const original = mountEditor(source)
     await flushPromises()
-    expect(original.wrapper.find("button[aria-label='Preview the page']").exists()).toBe(true)
-    expect(original.wrapper.find("button[aria-label='Preview: open in the app']").exists()).toBe(false)
+    expect(original.wrapper.getComponent({ name: "Workbench" }).props("surfaces")).toContainEqual(expect.objectContaining({ id: "browser" }))
     original.wrapper.unmount()
 
     const translated = mountEditor({ ...source, locale: "es", path: "docs/es/guide.json", translations: { es: "current" } }, "es")
     await flushPromises()
-    expect(translated.wrapper.find("button[aria-label^='Preview']").exists()).toBe(false)
+    expect(translated.wrapper.getComponent({ name: "Workbench" }).props("surfaces")).not.toContainEqual(expect.objectContaining({ id: "browser" }))
+    expect(translated.wrapper.find("button[aria-label='Open the preview in a new tab']").exists()).toBe(false)
     translated.wrapper.unmount()
   })
 
