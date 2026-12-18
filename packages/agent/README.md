@@ -1134,3 +1134,9 @@ A provider that runs on the host without a Sandbox can start commands that leave
 A `launch` resolver can return `onExit({ cwd, abortSignal })` with its command. ViteHub calls this host callback once after the provider and Workspace commands stop, before it restores generated files or deletes the working directory. Auxiliary runs, such as title generation, do not call it. Use it to read the final checkout HEAD and persist evidence in host-owned state. The callback also runs after a failed or cancelled turn when shutdown completes. Cancellation can return before this deferred cleanup finishes. Its signal has a separate teardown deadline; stop all I/O when it aborts. Callback errors fail cleanup without preventing directory removal.
 
 The callback is skipped when provider shutdown fails or exceeds the cleanup deadline, and during provider inspection. Missing evidence must remain unknown. This callback does not verify model claims, grant push authority, or make closure state durable across host crashes. Validate the checkout in host code and persist the result before returning when durability is required.
+
+### Child Agents in a Workflow
+
+Inside a Workflow on OpenWorkflow or Cloudflare, call `await runAgentStep(step, "review", reviewer, { prompt })`. The parent stores the child's JSON output and text. Keep the step order stable. A replay reuses a completed child. The default allows one attempt. A worker can stop before it saves a result, so give external writes an idempotency key. Only pass results you can store in Workflow history.
+
+Vercel compiles direct calls to `step.do()`. Use a literal step with `runAgent()` there and throw the returned error so the Workflow does not save it as a success.
