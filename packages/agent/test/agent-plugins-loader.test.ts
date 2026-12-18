@@ -6,7 +6,8 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 
-import { defineWorkspace, github } from "@vite-hub/workspace"
+import { tar } from "@vite-hub/internal/tar"
+import { custom, defineWorkspace, file, github, mcpResources } from "@vite-hub/workspace"
 import { useWorkspaceFacade } from "@vite-hub/workspace/internal/workspace"
 import { registerWorkspace } from "@vite-hub/workspace/test"
 import { createEmulator } from "emulate"
@@ -187,6 +188,36 @@ describe("plugin sources", () => {
     expect(() => agentPlugins({ plugins: { remote: github({ repo: "acme/plugin", ref: "main" }) } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))
     expect(() => agentPlugins({ plugins: { remote: { source: github({ repo: "acme/plugin", ref: "0123456789abcdef0123456789abcdef01234567" }) } } })).not.toThrow()
     expect(() => agentPlugins({ plugins: { "../up": example } })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_INVALID" }))
+  })
+
+  it("rejects a Workspace Source that can change, and accepts one that reads local files", () => {
+    const unpinned = [
+      mcpResources({ server: { transport: { type: "http", url: "https://example.com/mcp" } } }),
+      custom({ files: [{ content: "{}", path: "plugin.json" }] }),
+      custom({ getItem: async key => ({ content: "{}", key }), getKeys: async () => ["plugin.json"], name: "remote" }),
+    ]
+    for (const source of unpinned) expect(() => resolvePluginSource("plugin", { source })).toThrow(expect.objectContaining({ code: "AGENT_PLUGIN_SOURCE_UNPINNED" }))
+    expect(resolvePluginSource("plugin", { source: file("plugin.json") })).toMatchObject({ kind: "source" })
+  })
+
+  it.each([
+    ["an absolute path", ["/etc/passwd"]],
+    ["a `..` path", ["../x"]],
+    ["a path that leaves the wrapper", ["pkg/plugin.json", "pkg/../x"]],
+  ])("rejects a pluginArchive() with %s", async (_name, paths) => {
+    const encoder = new TextEncoder()
+    const bytes = tar(paths.map(path => ({ bytes: encoder.encode("{}"), mode: 0o644, name: encoder.encode(path), path, prefix: new Uint8Array() })))
+    const archive = new Uint8Array(await new Response(new Response(bytes).body!.pipeThrough(new CompressionStream("gzip"))).arrayBuffer())
+    served["/unsafe.tar.gz"] = archive
+    const integrity = `sha256-${createHash("sha256").update(archive).digest("base64")}`
+    const dataDir = join(scratch, "archive-unsafe")
+    await expect(load(pluginArchive({ integrity, url: `${origin}/unsafe.tar.gz` }), { dataDir })).rejects.toMatchObject({ code: "AGENT_PLUGIN_PATH_ESCAPES_ROOT" })
+    expect(existsSync(join(dataDir, "plugins"))).toBe(false)
+  })
+
+  it.each(["", "a\0b", "/etc/passwd", "../x"])("rejects a Workspace Source item at %j", async (path) => {
+    const source = custom({ getItem: async key => ({ content: "{}", key, path }), getKeys: async () => ["plugin.json"], name: "file" })
+    await expect(load({ source }, { dataDir: join(scratch, "source-unsafe") })).rejects.toMatchObject({ code: "AGENT_PLUGIN_PATH_ESCAPES_ROOT" })
   })
 
   it("loads a pluginArchive() whose integrity matches into root@<digest>", async () => {
