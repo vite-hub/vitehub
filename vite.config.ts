@@ -166,6 +166,10 @@ export default defineConfig({
         command: "vp test --config vitest.config.ts",
         dependsOn: ["build"],
       },
+      "test:formal": {
+        cache: false,
+        command: "node scripts/formal/models.mjs",
+      },
       "test:consumer": {
         cache: false,
         command: "vp test --config test/consumer/vitest.config.ts",
@@ -184,7 +188,7 @@ export default defineConfig({
       verify: {
         cache: false,
         command:
-          "vp run verify:source && vp run test:contracts && vp run test:consumer",
+          "vp run verify:source && vp run test:contracts && vp run test:formal && vp run test:consumer",
       },
       "verify:source": {
         cache: false,

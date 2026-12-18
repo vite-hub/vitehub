@@ -356,6 +356,7 @@ exit 7
     "formal-select",
     "workflow-lint",
     "doctor",
+    "formal-models",
     "contract-tests",
     "package-tests",
     "package-tests-success",

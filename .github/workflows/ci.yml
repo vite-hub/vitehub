@@ -42,6 +42,7 @@ jobs:
       - checks
       - workflow-lint
       - doctor
+      - formal-models
       - contracts-examples
       - contract-tests
       - package-tests
@@ -226,6 +227,21 @@ jobs:
         run: vp run doctor:typescript --format agent
       - name: Check strict findings against the baseline
         run: vp run doctor:strict --format agent
+
+  # TypeScript models in test/formal run through the tla package. They import source files, so the job needs no build.
+  formal-models:
+    name: formal models
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          prepare-docs: "false"
+      - name: Check the models
+        run: vp run test:formal
 
   # Split from checks, which took 9 minutes because typecheck, contracts and
   # examples each ran a full build in sequence.
