@@ -62,7 +62,7 @@ const reportAgent = defineAgent({
       options: { recipient: 'user:7b0bff9d' },
       description: 'Send the finished weekly report. Call once.',
       required: true,
-      reminder: true,
+      reminder: { turns: 1, instruction: 'Send the finished report with send_message now.' },
       validate: (message) => {
         if (message.split(/\s+/u).length > 300) throw new Error('The report must be at most 300 words.')
       },
@@ -86,23 +86,14 @@ Capabilities attach through the Agent Definition, so the Schedule extends the Ag
 
 `options` can be a function of the Capability context. It runs once per Invocation, before the Driver (the part that runs the model), and can return a promise. Use it when the Invocation input picks the recipient:
 
-```ts [server/agents/thread-reply.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { channelDelivery } from 'vite-hub/agent/capabilities'
-import { useChannel } from 'vite-hub/channels/server'
-
-export default defineAgent({
-  driver: { model: 'openai/gpt-5.1-mini' },
-  capabilities: [
-    channelDelivery({
-      channel: useChannel('teams'),
-      options(context) {
-        const thread = context.invocation.input.get().context?.thread
-        if (typeof thread !== 'string') throw new Error('Send a thread ID in the invocation context.')
-        return { recipient: thread }
-      },
-    }),
-  ],
+```ts [server/agents/thread-reply.ts] fragment
+channelDelivery({
+  channel: useChannel('teams'),
+  options(context) {
+    const thread = context.invocation.input.get().context?.thread
+    if (typeof thread !== 'string') throw new Error('Send a thread ID in the invocation context.')
+    return { recipient: thread }
+  },
 })
 ```
 
@@ -114,22 +105,13 @@ export default defineAgent({
 
 `onDelivered(message, receipt, context)` runs after each successful send, also in a dry run. `message` is the model's message. `receipt` is `{ deliveryId, dryRun, text }`, where `text` is the text after `format`. Use it to record what was sent:
 
-```ts [server/agents/logged-report.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { channelDelivery } from 'vite-hub/agent/capabilities'
-import { useChannel } from 'vite-hub/channels/server'
-
-export default defineAgent({
-  driver: { model: 'openai/gpt-5.1-mini' },
-  capabilities: [
-    channelDelivery({
-      channel: useChannel('teams'),
-      options: { recipient: 'user:7b0bff9d' },
-      onDelivered(message, receipt) {
-        console.info(`Sent ${receipt.deliveryId}${receipt.dryRun ? ' (dry run)' : ''}: ${receipt.text.length} characters`)
-      },
-    }),
-  ],
+```ts [server/agents/logged-report.ts] fragment
+channelDelivery({
+  channel: useChannel('teams'),
+  options: { recipient: 'user:7b0bff9d' },
+  onDelivered(message, receipt) {
+    console.info(`Sent ${receipt.deliveryId}${receipt.dryRun ? ' (dry run)' : ''}: ${receipt.text.length} characters`)
+  },
 })
 ```
 
@@ -154,27 +136,7 @@ The tool takes one field, `message`, a non-empty string. On success, it returns 
 
 ## Remind the Agent to send
 
-Models sometimes end with the answer as final text and never call the tool. With `required: true`, set `reminder` to run the Driver again before the Invocation fails:
-
-```ts [server/agents/reminded-report.ts]
-import { defineAgent } from 'vite-hub/agent'
-import { channelDelivery } from 'vite-hub/agent/capabilities'
-import { useChannel } from 'vite-hub/channels/server'
-
-export default defineAgent({
-  driver: { model: 'openai/gpt-5.1-mini' },
-  capabilities: [
-    channelDelivery({
-      channel: useChannel('teams'),
-      options: { recipient: 'user:7b0bff9d' },
-      required: true,
-      reminder: { turns: 1, instruction: 'Send the finished report with send_message now.' },
-    }),
-  ],
-})
-```
-
-`reminder: true` is one turn with the default instruction. A reminder turn:
+Models sometimes end with the answer as final text and never call the tool. With `required: true`, set `reminder` (as in the weekly report example above, or `reminder: true` for one turn with the default instruction) to run the Driver again before the Invocation fails. A reminder turn:
 
 - Runs only when the Agent finished without calling the tool. Any send attempt, even a failed one, means no reminder, because a failed send can still reach the recipient.
 - Runs in the same Invocation, with the same tools and counters. `maxCalls` limits attempts across all turns. `turns` limits reminder turns.
@@ -193,16 +155,14 @@ export default defineAgent({
 
 ## Requirements
 
-- A Channel client with `send(text, options)` that returns `[error, undefined]` or `[undefined, { deliveryId }]`. `useChannel(name)` from `vite-hub/channels/server` returns one.
 - `maxCalls` must be a positive integer.
 - `reminder` needs `required: true`. `reminder.turns` must be a positive integer, and `reminder.instruction` a non-empty string.
 - When the Agent Definition loads, `channelDelivery()` throws a `TypeError` if `channel` has no `send()`, or `maxCalls` or `reminder` is invalid.
 
 ## Security and approval
 
-- The model controls only `message`. Your app fixes the Channel and `options`, such as the recipient. An `options` function reads the Invocation input, so trust it only when you trust the caller.
+- An `options` function reads the Invocation input, so trust it only when you trust the caller.
 - The message text leaves your app through the Channel provider.
-- `validate` and `format` are your checks on the message. `maxCalls` limits send attempts per Invocation.
 - `channelDelivery()` has no `policy` option. A valid call sends at once, without approval.
 
 ## Driver support
@@ -236,10 +196,4 @@ export default defineAgent({
 | `validate` | `(message) => void \| Promise<void>` | none | Throw to reject a message. |
 | `onDelivered` | `(message, receipt, context) => void \| Promise<void>` | none | Runs after each successful or dry-run send ([Act after each delivery](#act-after-each-delivery)). |
 
-## Related pages
-
-- [Agent Channels](/docs/channels/agent-channels)
-- [Channels Server Primitive](/docs/channels)
-- [Schedule primitive](/docs/schedule)
-- [Custom capabilities](/docs/agents/capabilities/custom)
-- [Official capabilities](/docs/agents/capabilities/official)
+See [Agent Channels](/docs/channels/agent-channels), [Schedule](/docs/schedule), [Custom capabilities](/docs/agents/capabilities/custom), and [Official capabilities](/docs/agents/capabilities/official).
