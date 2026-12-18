@@ -10,6 +10,7 @@ import {
   validateAddresses,
   validateAttachments,
 } from "./shared.ts";
+import { cancelled, isString, parseRecord, readResponseText, REQUEST_TIMEOUT_MS, requestText, validateIdempotencyKey } from "./http.ts";
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object";
 import { parseDelay } from "@vite-hub/runtime/duration";
 
@@ -31,112 +32,8 @@ export interface ResendEmailDriverOptions {
   fetch?: typeof fetch;
 }
 
-const MAX_RESPONSE_BYTES = 64 * 1024;
-const RESPONSE_READ_TIMEOUT_MS = 30_000;
-const REQUEST_TIMEOUT_MS = 30_000;
 const BATCH_SIZE = 100;
-
-function cancelled(signal: AbortSignal | undefined, cause: unknown): boolean {
-  return signal?.aborted === true || (
-    isRecord(cause)
-    && cause.name === "AbortError"
-  );
-}
-
-function isString(value: unknown): value is string {
-  return Object.prototype.toString.call(value) === "[object String]" && !(value instanceof String);
-}
-
-async function readResponseText(
-  response: Response,
-  signal: AbortSignal,
-  retryable: boolean,
-): Promise<string> {
-  if (!response.body) return "";
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let bytes = 0;
-  let text = "";
-  let rejectDeadline: (cause: unknown) => void = () => {};
-  const deadline = new Promise<never>((_resolve, reject) => {
-    rejectDeadline = reject;
-  });
-  const cancelRead = (cause: unknown) => {
-    rejectDeadline(cause);
-    void reader.cancel().catch(() => {});
-  };
-  const abortRead = () => cancelRead(signal.reason ?? new DOMException("aborted", "AbortError"));
-  signal.addEventListener("abort", abortRead, { once: true });
-  if (signal.aborted) {
-    signal.removeEventListener("abort", abortRead);
-    void reader.cancel().catch(() => {});
-    reader.releaseLock();
-    throw signal.reason ?? new DOMException("aborted", "AbortError");
-  }
-  const timeout = setTimeout(() => {
-    cancelRead(
-      emailProviderError("resend", "TIMEOUT", "Resend response timed out.", { retryable }),
-    );
-  }, RESPONSE_READ_TIMEOUT_MS);
-  const read = async () => {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) return text + decoder.decode();
-      bytes += value.byteLength;
-      if (bytes > MAX_RESPONSE_BYTES) {
-        void reader.cancel().catch(() => {});
-        throw emailProviderError(
-          "resend",
-          "PROVIDER",
-          `Resend response exceeded ${MAX_RESPONSE_BYTES} bytes.`,
-        );
-      }
-      text += decoder.decode(value, { stream: true });
-    }
-  };
-  try {
-    return await Promise.race([read(), deadline]);
-  } catch (cause) {
-    void reader.cancel().catch(() => {});
-    throw cause;
-  } finally {
-    clearTimeout(timeout);
-    signal.removeEventListener("abort", abortRead);
-    reader.releaseLock();
-  }
-}
-
-function parseRecord(text: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = text ? JSON.parse(text) : {};
-    return isRecord(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function validateIdempotencyKey(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined;
-  try {
-    const normalized = new Headers({ "Idempotency-Key": value }).get("Idempotency-Key")!;
-    if (normalized.length < 1 || normalized.length > 256) {
-      throw emailProviderError(
-        "resend",
-        "INVALID_OPTIONS",
-        "idempotencyKey must contain between 1 and 256 characters.",
-      );
-    }
-    return normalized;
-  } catch (cause) {
-    if (isEmailProviderError(cause)) throw cause;
-    throw emailProviderError(
-      "resend",
-      "INVALID_OPTIONS",
-      "idempotencyKey is not a valid HTTP header value.",
-      { cause },
-    );
-  }
-}
+const provider = { driver: "resend", label: "Resend" };
 
 function responseError(
   response: Response,
@@ -278,7 +175,7 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
       try {
         message = applyUnsubscribe(message, "resend");
         validateAttachments("resend", message);
-        idempotencyKey = validateIdempotencyKey(message.idempotencyKey);
+        idempotencyKey = validateIdempotencyKey("resend", message.idempotencyKey, 256);
         if (idempotencyKey !== undefined && message.delay !== undefined)
           throw emailProviderError("resend", "INVALID_OPTIONS", "Resend rejects a reused idempotencyKey when the send time changes, and delay sets a new send time on each call. Send with idempotencyKey or with delay, not both.");
         body = JSON.stringify(payload(message));
@@ -288,23 +185,10 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
           cause,
         }), undefined];
       }
-      let response: Response;
-      if (context.signal?.aborted) {
-        return [emailProviderError("resend", "CANCELLED", "Resend request was cancelled.", {
-          cause: context.signal.reason,
-          retryable: false,
-        }), undefined];
-      }
-      const requestController = new AbortController();
-      const abortRequest = () => requestController.abort(context.signal?.reason);
-      context.signal?.addEventListener("abort", abortRequest, { once: true });
-      let requestTimedOut = false;
-      const requestTimeout = setTimeout(() => {
-        requestTimedOut = true;
-        requestController.abort();
-      }, REQUEST_TIMEOUT_MS);
-      try {
-        response = await request(`${endpoint}/emails`, {
+      const retryable = idempotencyKey !== undefined;
+      const [failure, reply] = await requestText(provider, {
+        fetch: request,
+        init: {
           body,
           headers: {
             authorization: `Bearer ${apiKey}`,
@@ -312,59 +196,15 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
             ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
           },
           method: "POST",
-          signal: requestController.signal,
-        });
-      } catch (cause) {
-        clearTimeout(requestTimeout);
-        context.signal?.removeEventListener("abort", abortRequest);
-        if (requestTimedOut)
-          return [emailProviderError("resend", "TIMEOUT", "Resend request timed out.", {
-            cause,
-            retryable: idempotencyKey !== undefined,
-          }), undefined];
-        if (cancelled(context.signal, cause))
-          return [emailProviderError("resend", "CANCELLED", "Resend request was cancelled.", {
-            cause,
-            retryable: false,
-          }), undefined];
-        if (isEmailProviderError(cause)) return [cause, undefined];
-        return [emailProviderError("resend", "NETWORK", "Resend request failed.", {
-          cause,
-          retryable: idempotencyKey !== undefined,
-        }), undefined];
-      }
-      clearTimeout(requestTimeout);
-      let text: string;
-      try {
-        text = await readResponseText(
-          response,
-          requestController.signal,
-          idempotencyKey !== undefined,
-        );
-      } catch (cause) {
-        if (cancelled(context.signal, cause))
-          return [emailProviderError("resend", "CANCELLED", "Resend response was cancelled.", {
-            cause,
-            retryable: false,
-          }), undefined];
-        if (!response.ok) {
-          return [responseError(response, idempotencyKey, cause), undefined];
-        }
-        if (isEmailProviderError(cause)) return [cause, undefined];
-        return [emailProviderError("resend", "NETWORK", "Resend response failed.", {
-          cause,
-          retryable: idempotencyKey !== undefined,
-        }), undefined];
-      } finally {
-        context.signal?.removeEventListener("abort", abortRequest);
-      }
-      let responseBody: Record<string, unknown> = {};
-      try {
-        const parsed: unknown = text ? JSON.parse(text) : {};
-        responseBody = isRecord(parsed) ? parsed : {};
-      } catch {
-        // Non-JSON provider responses leave responseBody empty for status handling below.
-      }
+        },
+        retryable,
+        signal: context.signal,
+        unreadable: (response, cause) => responseError(response, idempotencyKey, cause),
+        url: `${endpoint}/emails`,
+      });
+      if (failure) return [failure, undefined];
+      const { response } = reply;
+      const responseBody = parseRecord(reply.text);
       if (!response.ok) {
         return [responseError(response, idempotencyKey, responseBody, responseBody.message), undefined];
       }
@@ -394,7 +234,7 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
         method: "POST",
         signal: controller.signal,
       });
-      const text = await readResponseText(response, controller.signal, false);
+      const text = await readResponseText(provider, response, controller.signal, false);
       const body = parseRecord(text);
       if (!response.ok) return { failure: responseError(response, undefined, body, body.message) };
       const data = Array.isArray(body.data) ? body.data : [];

@@ -724,6 +724,12 @@
       ]
     },
     {
+      "name": "document-editor",
+      "type": "registry:component",
+      "title": "Document editor",
+      "description": "A document page: the document header with its title, actions and properties, a switch between the visual editor and the Markdown source, and your editor below."
+    },
+    {
       "name": "example-markdown",
       "type": "registry:block",
       "title": "Markdown example",
@@ -818,6 +824,18 @@
       "type": "registry:component",
       "title": "Trace run",
       "description": "A run and its steps as a trace, with each step's attributes in a code block."
+    },
+    {
+      "name": "document-header",
+      "type": "registry:component",
+      "title": "Document header",
+      "description": "A document title, actions and metadata, with secondary fields that expand on request."
+    },
+    {
+      "name": "workbench",
+      "type": "registry:component",
+      "title": "Workbench",
+      "description": "Main content beside a resizable panel with tabs that stay mounted while you switch between them."
     },
     {
       "name": "agent-session",

@@ -29,47 +29,53 @@ Read [the map](/map).
 
 The note reads its speaker from the first author. Change the name once in the document fields. Keep the expression on the fence. If your renderer already resolves shorter paths such as `:speaker="authors.0"`, keep that spelling in the file and in the component defaults.
 
+## Choose what goes on the fence
+
+Put words a person can select and edit in the Markdown body. A heading can become the title. A list can become the stops on a route. The map link stays with its sentence. If the entire card links somewhere, give that destination a setting such as `href: { type: 'string', format: 'url' }`.
+
+Use a boolean, a number, a fixed choice or a string with a format. For repeating sections, declare `children` and show a nested block in the template. The editor keeps the source. The page derives slots when it renders.
+
 ## Add a block to the insert menu
 
-Start with the [Content store](/docs/content/get-started). Install `comark` and a version of `comark-ui` that exports `comark-ui/blocks`. If your release does not have it yet, use the [Comark UI preview](https://github.com/onmax/comark-ui/pull/569) for both the app and the editor. Register the tag in the collection and the rendering rule in `markdown.plugins`.
+Start with the [Content store](/docs/content/get-started). Install `comark` and `comark-blocks`. If you already use Comark UI 0.17 or later, you can import `defineBlocks` from `comark-ui/blocks` and skip the separate `comark-blocks` install.
+
+```sh
+pnpm add comark comark-blocks
+```
+
+Define the note once. Give the collection `notes.componentInfo` for the insert menu and Agents. Give the parser `notes.plugin` to fill the slots when the page renders.
 
 Keep your app's `authorize` policy if it already covers both editors. This example gives Console members their [Content permissions](/docs/content/configure#access). Give the writer **Edit** on Content. For the [Content Agent Capability](/docs/content/agent-capability#access-and-approval), sign in as an Auth user with the [CMS role](/docs/cms/access) `editor`.
 
 ```ts [server/content.ts]
-import { blocks } from 'comark-ui/blocks'
+import { defineBlocks } from 'comark-blocks'
 import { cmsContentAuthorize } from 'vite-hub/cms/access'
 import { authorizeConsoleContent, defineContent } from 'vite-hub/content'
 import { documents } from 'vite-hub/content/collections'
 import { z } from 'zod'
 
-const notes = blocks({
-  'field-note'({ headings, props, hasSlot, slot, issue }) {
-    if (headings[0]) {
-      if (props.headline) issue('Remove the headline prop and keep the Markdown heading.')
-      slot('headline', headings[0])
-    }
-    else if (!props.headline && !hasSlot('headline')) issue('Add a Markdown heading.')
+const notes = defineBlocks({
+  'field-note': {
+    label: 'Field note',
+    description: 'Start with a heading. Add links as a list.',
+    template: '## **New** routes\n\n- [Walk](/walk)\n- [Ride](/ride)',
+    content: { headline: { from: 'heading', required: true } },
+    props: {
+      tone: { type: 'string', default: 'quiet', options: ['quiet', 'bright'] },
+      ':speaker': { type: 'string', format: 'reference', default: 'frontmatter.authors.0' },
+    },
   },
 })
 
 export default defineContent({
   authorize: context => context.actor ? cmsContentAuthorize(context) : authorizeConsoleContent(context),
-  markdown: { plugins: [notes] },
+  markdown: { plugins: [notes.plugin] },
   collections: {
     posts: documents({
       path: 'posts/**/*.md',
       url: '/posts/:id',
       fields: { title: z.string(), authors: z.array(z.string()) },
-      components: {
-        'field-note': {
-          label: 'Field note',
-          description: 'Start with a heading. Add links as a list.',
-          props: {
-            tone: { type: 'string', default: 'quiet' },
-            ':speaker': { type: 'string', default: 'frontmatter.authors.0' },
-          },
-        },
-      },
+      components: notes.componentInfo,
     }),
   },
 })
@@ -77,13 +83,13 @@ export default defineContent({
 
 In **Console → Content**, create `routes` in `posts`. Fill in the title and first author from the example. Copy the Markdown from `::field-note` through the closing `::` from a text editor. Paste with Ctrl+V or ⌘V. Shift+Ctrl+V or Shift+⌘V keeps the literal text. Save and reopen the draft. Check that **New** is bold and that the map link still works.
 
-To insert a new note, type `/field` on an empty line, select **Field note** and press Enter. The defaults go on the new fence. Type a heading in the body. Open the settings in the block header to change the tone. A colon on a string field edits the reference itself. Use the block menu to move the note.
+To insert a new note, type `/field` on an empty line, select **Field note** and press Enter. The defaults go on the new fence. Type a heading in the body. The line above the block names it and shows its settings. Click them to change the tone. A field marked **reference** edits the reference itself. Use the block menu to move the note.
 
 For a [shared Markdown link definition](/docs/content/console#the-body-round-trips) such as `[trail]: /walk`, switch to **Source** to keep the definition. Inline links and prop references such as `:speaker` stay editable in **Rich**.
 
 ## Render the same body in Vue and Svelte
 
-The parser moves the first heading's children to the `headline` slot. The default slot keeps the paragraph, list and quote in order. The editor keeps the heading as Markdown. An existing `#headline` slot or the optional `headline` prop below lets older files render. When you move a title into Markdown, delete the old prop or slot. Keep one title.
+The parser moves the first heading's children to the `headline` slot. The default slot keeps the paragraph, list and quote in order. The editor keeps the heading as Markdown. An explicit `#headline` slot can also supply the title. Use only one of the two forms.
 
 Serve this public post at `/posts/routes`. In your server loader, call `await readPost('routes')` after publication or in a [draft preview](/docs/content/preview). For private posts, [check access](/docs/content/server-api#access) before you read the collection.
 
@@ -105,12 +111,12 @@ export type Post = Awaited<ReturnType<typeof readPost>>
 
 ```vue [FieldNote.vue]
 <script setup lang="ts">
-defineProps<{ headline?: string, speaker?: string, tone?: string }>()
+defineProps<{ speaker?: string, tone?: string }>()
 </script>
 
 <template>
   <aside :data-tone="tone">
-    <h2><slot name="headline">{{ headline }}</slot></h2>
+    <h2><slot name="headline" /></h2>
     <slot />
     <footer v-if="speaker">{{ speaker }}</footer>
   </aside>
@@ -144,7 +150,7 @@ Install `@comark/svelte` and use the same tag with `MarkdownDocument`.
 <script lang="ts">
   import type { Snippet } from 'svelte'
   let { headline, speaker, tone, children }: {
-    headline?: Snippet | string
+    headline?: Snippet
     speaker?: string
     tone?: string
     children?: Snippet
@@ -152,7 +158,7 @@ Install `@comark/svelte` and use the same tag with `MarkdownDocument`.
 </script>
 
 <aside data-tone={tone}>
-  <h2>{#if typeof headline === 'string'}{headline}{:else}{@render headline?.()}{/if}</h2>
+  <h2>{@render headline?.()}</h2>
   {@render children?.()}
   {#if speaker}<footer>{speaker}</footer>{/if}
 </aside>
@@ -179,15 +185,15 @@ This Svelte view uses your site's styles. For Comark typography, import `comark-
 
 ## Read links and check the block
 
-For a menu or a card, read `links` inside the same callback. `links.map(link => link.href)` gives `/walk` and `/ride`. The map link stays in its sentence. Each part has plain `text`, rich `children` and the original `node`. For data alone, call `readBlock(node)` from `comark-ui/blocks` on the original element. It also returns `paragraphs`, `quotes`, and `lists` with `items`. It skips headings inside nested components.
+For a menu or a card, add a `setup({ links })` method to the definition. `links.map(link => link.href)` gives `/walk` and `/ride`. The map link stays in its sentence. Each part has plain `text`, rich `children` and the original `node`. For data alone, call `readBlock(node)` from `comark-blocks` on the original element. It also returns `paragraphs`, `quotes`, and `lists` with `items`. It skips headings inside nested components.
 
-Use `slot` with a direct child. It moves the contents of that child. To render a list of links as actions, use `slot('actions', lists[0])` when the list exists and put the slot inside a `<ul>` in your component. A link inside a list item is available for reading, but it is not a direct child. If you need a single paragraph to appear in `paragraphs`, parse with `autoUnwrap: false`. Otherwise Comark can place its rich text directly in `children`.
+In `setup({ slot, lists })`, use `slot` with a direct child. It moves the contents of that child. To render a list of links as actions, use `slot('actions', lists[0])` when the list exists and put the slot inside a `<ul>` in your component. A link inside a list item is available for reading, but it is not a direct child. If you need a single paragraph to appear in `paragraphs`, parse with `autoUnwrap: false`. Otherwise Comark can place its rich text directly in `children`.
 
-To check the rule before rendering, run `await parseMarkdown(body, { plugins: [notes] })` with `parseMarkdown` from `comark`. Without a heading or a legacy headline, `meta.issues` names the block and tells the author to add a heading. This diagnostic does not block publication. Content validates the collection fields.
+To check the rule before rendering, run `await parseMarkdown(body, { plugins: [notes.plugin] })` with `parseMarkdown` from `comark`. Without a heading or an explicit slot, `meta.issues` names the block and tells the author to add a heading. This diagnostic does not block publication. Content validates the collection fields.
 
 ## Edit the draft from an Agent
 
-Inspect the collection with `vitehub content schema posts --json`. A Content Agent can call `content_list_collections` to see the same tags, props and defaults.
+Inspect the collection with `vitehub content schema posts --json`. A Content Agent with draft access can call `content_list_collections` to see the same templates, child blocks, slot rules, prop formats and defaults. To start a new note in your own editor, call `await notes.create('field-note')`. It returns the Markdown fence with its defaults and template.
 
 1. Read `posts/routes` with `content_get_document` using collection `posts`, id `routes` and ref `draft`. Keep the returned digest.
 2. Change `[Walk](/walk)` to `[Explore on foot](/walk)`. Keep all fields, bindings and unknown blocks.

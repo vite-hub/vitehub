@@ -199,6 +199,35 @@ describe("environment reports", () => {
     expect(explainBundle([withoutFirst], "zod")[0]!.chain.map(step => step.id)).toEqual(["second.js", "node_modules/zod/index.js"])
   })
 
+  it("reads each dropped module once when its imports form many paths and a cycle", () => {
+    const entry = "/app/entry.js"
+    const target = "/app/node_modules/zod/index.js"
+    const lazy = "/app/lazy.js"
+    const levels = 12
+    const edges: Record<string, string[]> = { [entry]: ["/app/a0.js", "/app/b0.js"] }
+    for (let level = 0; level < levels; level++) {
+      const next = level + 1 < levels ? [`/app/a${level + 1}.js`, `/app/b${level + 1}.js`] : [target, "/app/a0.js"]
+      edges[`/app/a${level}.js`] = next
+      edges[`/app/b${level}.js`] = next
+    }
+    const read = graph(edges, [entry], { [`/app/b${levels - 1}.js`]: [lazy] })
+    let calls = 0
+    const report = collectEnvironmentReport({
+      "entry.js": chunk("entry.js", "xx", { [entry]: 1, [target]: 1 }, { entry }),
+      "lazy.js": chunk("lazy.js", "x", { [lazy]: 1 }),
+    }, {
+      build: "b", environment: "client", side: "client", root, outDir: `${root}/dist`,
+      getModuleInfo: (id) => {
+        calls++
+        return read(id)
+      },
+    })
+    const entryModule = report.chunks.find(row => row.file === "entry.js")!.modules.find(module => module.id === "entry.js")!
+    expect(entryModule.imports).toEqual(["node_modules/zod/index.js"])
+    expect(entryModule.dynamicImports).toEqual(["lazy.js"])
+    expect(calls).toBeLessThanOrEqual(2 * (2 * levels + 3))
+  })
+
   it("marks the static closure of the entry as startup and gives each module its share of the file", () => {
     const [client] = nuxtBuild()
     expect(client!.chunks.map(row => [row.file, row.startup])).toEqual([["entry.js", true], ["heavy.js", false], ["shared.js", true]])
