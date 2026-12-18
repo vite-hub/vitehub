@@ -23,6 +23,7 @@ import {
   Message,
   MessageContent,
   MessageFooter,
+  SidebarFooter,
   Trace,
   TraceCollapsible,
   TraceCollapsibleContent,
@@ -57,6 +58,24 @@ function unlayeredRules(stylesheet: string): { body: string; prelude: string }[]
 }
 
 describe("shadcn/ui parts", () => {
+  it.each([false, true])("keeps sidebar actions below the rows and the trailing control last with stacked=%s", (stacked) => {
+    const footer = mount(() => h(SidebarFooter, { stacked }, {
+      default: () => h("button", "Working"),
+      actions: () => h("a", { href: "/" }, "Visit site"),
+      trailing: () => h("button", "Add"),
+    }));
+    const actions = footer.get('[data-slot="sidebar-footer-actions"]');
+    expect(actions.attributes("data-stacked")).toBe(stacked ? "" : undefined);
+    expect(footer.findAll("button, a").map(item => item.text())).toEqual(["Working", "Visit site", "Add"]);
+    expect(actions.get('[data-slot="sidebar-footer-trailing"]').text()).toBe("Add");
+  });
+
+  it("leaves out the action row when the sidebar only has footer content", () => {
+    const footer = mount(SidebarFooter, { slots: { default: "Settings" } });
+    expect(footer.text()).toBe("Settings");
+    expect(footer.find('[data-slot="sidebar-footer-actions"]').exists()).toBe(false);
+  });
+
   it("renders a conversation turn with the shadcn/ui slots and variants", () => {
     const wrapper = mount(() =>
       h(Message, { align: "end", class: "max-w-sm" }, () =>

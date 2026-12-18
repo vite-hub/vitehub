@@ -85,12 +85,6 @@ const notAsks: NotAsk[] = [
     reason: "Value viewer for code in an Agent session.",
   },
   {
-    file: "components/console-mcp-content.vue",
-    ask: "<pre>",
-    count: 8,
-    reason: "Value viewer for MCP tool results. The Console runs the call.",
-  },
-  {
     file: "components/console-document-editor.vue",
     ask: "<pre>",
     count: 3,

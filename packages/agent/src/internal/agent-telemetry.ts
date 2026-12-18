@@ -20,6 +20,7 @@ function compareCodeUnits(left: string, right: string): number {
 }
 
 const configurationByContext = new WeakMap<AgentInvocationContextStore, AgentTelemetryConfigurationState>()
+const configuredContexts = new WeakSet<AgentInvocationContextStore>()
 const inspectionsByContext = new WeakMap<AgentInvocationContextStore, Map<string, AgentCapabilityInspection>>()
 const configurationUpdates = new WeakMap<AgentInvocationContextStore, Promise<void>>()
 
@@ -215,11 +216,16 @@ export async function setAgentTelemetryConfiguration(
   context: AgentInvocationContextStore,
   value: AgentTelemetryConfiguration,
 ): Promise<void> {
+  configuredContexts.add(context)
   await enqueueConfigurationUpdate(context, async () => {
     const source = withCapabilityInspections(context, value)
     const fingerprinted = await withConfigurationFingerprint(source)
     configurationByContext.set(context, { value: redactTelemetryConfiguration(fingerprinted), source })
   })
+}
+
+export function hasAgentTelemetryConfiguration(context: AgentInvocationContextStore): boolean {
+  return configuredContexts.has(context)
 }
 
 export async function updateAgentTelemetryConfiguration(
