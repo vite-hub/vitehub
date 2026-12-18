@@ -16,6 +16,7 @@ import { consoleOperation } from "./operations.ts"
 import { useConsoleProjects } from "./project-session.ts"
 import { ConsoleRequestError, consoleErrorFields } from "./request.ts"
 
+import type { ConsoleTrashItem } from "@vite-hub/internal/console-operations"
 import type { ConsoleProjectBuild, ConsoleProjectProbe } from "./project-link.ts"
 import type { ConsoleMemberAccess } from "./member-access.ts"
 
@@ -268,7 +269,7 @@ export async function listConsoleTeams(): Promise<ConsoleTeamEntry[]> {
 }
 
 /** Move the active team to Trash. The Console refuses a team with apps and a personal team. The session then opens `next`. */
-export async function deleteConsoleTeam(teamId: string, next?: string): Promise<void> {
+export async function archiveConsoleTeam(teamId: string, next?: string): Promise<void> {
   await consoleOperation("teams.archive", { team: teamId })
   if (next) await switchConsoleTeam(next)
 }
@@ -460,8 +461,26 @@ export async function renameConsoleAccountProject(id: string, label: string): Pr
   return app
 }
 
-export async function unlinkConsoleAccountProject(id: string): Promise<void> {
+/** Move an app of the shown team to Trash. It keeps its key and its hosted comments. */
+export async function archiveConsoleAccountProject(id: string): Promise<void> {
   await consoleOperation("apps.archive", { team: shownTeam(), id }).catch(ignoreMissing)
+}
+
+export type { ConsoleTrashItem }
+
+/** The apps of the shown team in Trash, and the teams in Trash that the person is an owner or admin of, newest first. */
+export async function listConsoleTrash(): Promise<ConsoleTrashItem[]> {
+  return (await consoleOperation("trash.list", { team: shownTeam() })).items
+}
+
+/** Take an app or a team out of Trash. */
+export async function restoreConsoleTrashItem({ id, kind }: Pick<ConsoleTrashItem, "id" | "kind">): Promise<void> {
+  await consoleOperation("trash.restore", { team: shownTeam(), kind, id })
+}
+
+/** Delete an app or a team in Trash forever. Only a Console session may: the Console refuses an API key. */
+export async function purgeConsoleTrashItem({ id, kind }: Pick<ConsoleTrashItem, "id" | "kind">): Promise<void> {
+  await consoleOperation("trash.purge", { team: shownTeam(), kind, id, confirm: true }).catch(ignoreMissing)
 }
 
 /** The sign-in methods that Account settings lists: the passkeys, the linked providers, and what this Console offers. */
