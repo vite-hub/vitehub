@@ -19,7 +19,8 @@ import { agentOutputEventObserverContextKey, progressSummaryOutputContextKey } f
 import { openAgentInvocationLifecycle } from "./internal/invocation-lifecycle.ts"
 import { cloneWithPropertyDescriptors, toReadableAsyncIterableStream } from "./internal/stream-result.ts"
 import { validateAgentOutput } from "./internal/agent-structured-output.ts"
-import { loadAgentWorkflowModule, loadAgentWorkflowRuntimeStateModule, loadInstalledAgentWorkflowRuntimeStateModule } from "./internal/workflow-runtime-loaders.ts"
+import { readDiscoveredAgentName } from "./internal/discovered-agent-name.ts"
+import { agentTurnQueueSend, loadAgentWorkflowModule, loadAgentWorkflowRuntimeStateModule, loadInstalledAgentWorkflowRuntimeStateModule } from "./internal/workflow-runtime-loaders.ts"
 import { cloneWorkflowJsonValue, portableWorkflowCapabilityMask } from "./internal/workflow-portability.ts"
 import { agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowBinding } from "./internal/channel-delivery.ts"
 import {
@@ -47,7 +48,7 @@ import { getAgentInvocationRecoveryWorkflowName } from "@vite-hub/internal/agent
 import { parseStandardSchema } from "@vite-hub/internal/http-request"
 import { finalTextFromAgentOutput, hasTraceableStreamResult, isAsyncIterable, resolveAgentUsageRecord, streamAgentOutputToEvents, toAgentRunResult, usageRecordFromStreamChunk } from "./agent-output.ts"
 import { durableChatErrorFallbackTimeout, getChatCapabilityOptions, resolveChatMessageContextInstructions, resolveChatMessageRunMetadata } from "./chat-trigger.ts"
-import { agentWorkflowExecutionContextKey } from "./internal/workflow-execution.ts"
+import { agentWorkflowExecutionContextKey, agentWorkflowLastAttemptContextKey } from "./internal/workflow-execution.ts"
 import { consumeParsedAgentWorkflowInput, transferParsedAgentWorkflowInput } from "./internal/workflow-parsed-input.ts"
 import { parsedAgentMessageMetaState, parseAgentMessageMeta, withParsedAgentMessageMeta } from "./internal/message-meta.ts"
 import {
@@ -57,7 +58,7 @@ import { agentInspectedInvocationContextKey, agentInvocationCallbackContextValue
 import { agentInvocationCallerAbortSignal, copyAgentInvocationCallerAbortSignal, markAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { bindAgentRunEvents, type AgentRunEventPublisher } from "./run-events.ts"
 import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, resolveAgentInvocationsSetting, resolveFallbackAgentInvocations, type AgentInvocationsSetting } from "./invocations/app.ts"
-import { bindAgentInvocations, exclusiveAgentInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
+import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
 import { type Message } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
@@ -685,6 +686,7 @@ interface StartedAgentWorkflow<CALL_OPTIONS = unknown, TOutput = unknown> {
   activity?: ActiveAgentActivity
   handle: WorkflowClient<AgentWorkflowInvocationPayload<CALL_OPTIONS>, TOutput>
   invocationJournal?: AgentInvocationJournal
+  queuedTurnJournal?: AgentInvocations
   run: AgentWorkflowRun<TOutput>
   settled?: Promise<void>
 }
@@ -1084,6 +1086,10 @@ async function runAgentAsWorkflow<
       return false
     }
   }
+  const sendTurn = !exclusive && workflowConfig && workflowConfig.driver === "vercel" && hasAgentDefinition(agent) && agent.invocations && !agentInvocationsAreInstanceLocal(agent.invocations)
+    ? agentTurnQueueSend()
+    : undefined
+  const queuedAgentName = sendTurn ? readDiscoveredAgentName(agent) : undefined
   let run: AgentWorkflowRun<AgentWorkflowOutput<TOutput>>
   if (replayJournal) {
     try {
@@ -1102,13 +1108,23 @@ async function runAgentAsWorkflow<
   }
   try {
     replayJournal?.abortSignal.throwIfAborted()
-    const [error, started] = await workflowRuntimeState.runWithWorkflowRuntimeEvent(workflowEvent, () => handle.start(
-      payload,
-      workflowRunId ? { id: workflowRunId } : {},
-    ))
-    if (error) throw error
-    // SAFETY: The started workflow run produces AgentWorkflowOutput<TOutput> for this handle.
-    run = started as AgentWorkflowRun<AgentWorkflowOutput<TOutput>>
+    if (sendTurn && queuedAgentName) {
+      const id = workflowRunId ?? crypto.randomUUID()
+      const idempotencyKey = await agentInvocationId(id, queuedAgentName)
+      const [error] = await sendTurn({ agent: queuedAgentName, id, name: workflowName, payload }, { idempotencyKey })
+      if (error) throw error
+      workflowEvent.onDispatch()
+      run = { driver: "vercel", id, metadata: { mode: "queue" }, payload, status: "queued" }
+    }
+    else {
+      const [error, started] = await workflowRuntimeState.runWithWorkflowRuntimeEvent(workflowEvent, () => handle.start(
+        payload,
+        workflowRunId ? { id: workflowRunId } : {},
+      ))
+      if (error) throw error
+      // SAFETY: The started workflow run produces AgentWorkflowOutput<TOutput> for this handle.
+      run = started as AgentWorkflowRun<AgentWorkflowOutput<TOutput>>
+    }
   }
   catch (error) {
     const status = invocationFailureWasCancelled(error, input.abortSignal) || invocationFailureWasCancelled(error, replayJournal?.abortSignal) ? "cancelled" : "failed"
@@ -1158,9 +1174,10 @@ async function runAgentAsWorkflow<
   const started: StartedAgentWorkflow<CALL_OPTIONS, AgentWorkflowOutput<TOutput>> = { activity, handle, run }
   if (settled) started.settled = settled
   let invocationJournal: AgentInvocationJournal<TRuntimeConfig> | undefined
-  if (hasAgentDefinition(agent) && agent.invocations && (run.driver !== "vercel" || replayJournal)) {
+  const queued = Boolean(sendTurn && queuedAgentName)
+  if (hasAgentDefinition(agent) && agent.invocations && (run.driver !== "vercel" || replayJournal || queued)) {
     const snapshot = agentInvocationSnapshotFromWorkflow(run)
-    if (!snapshot || (snapshot.status !== "cancelled" && snapshot.status !== "completed" && snapshot.status !== "failed")) {
+    if (!queued && (!snapshot || (snapshot.status !== "cancelled" && snapshot.status !== "completed" && snapshot.status !== "failed"))) {
       const sourceRunId = options.fresh && !durableChannelDelivery ? run.id : context.run?.runId ?? run.id
       if (!await deferRecovery(run.id, sourceRunId)) return started
     }
@@ -1171,6 +1188,7 @@ async function runAgentAsWorkflow<
     if (snapshot?.status === "cancelled" || snapshot?.status === "completed" || snapshot?.status === "failed") {
       await invocationJournal?.finish(snapshot.status, snapshot.error)
     }
+    if (queued) started.queuedTurnJournal = agent.invocations
   }
   if (invocationJournal) started.invocationJournal = invocationJournal
   return started
@@ -3714,7 +3732,16 @@ async function executeAgentInvocation<
         ...(retryChannelItemFailure ? { retryPending: retryChannelItemFailure } : {}),
       })
       : undefined
-    if (invocationJournal?.driverInterrupted && (invocationJournal.claimStatus === "owned" || !(exclusive || inheritedClaim)) && !await invocationJournal.resumeInterruptedDriver()) {
+    if (workflowAttempt && invocationJournal?.reusedTerminal) {
+      const record = await typedDefinition?.invocations?.getSummary(invocationJournal.id)
+      if (record?.status === "completed") {
+        await activity?.update("completed")
+        return {}
+      }
+      throw Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id: invocationJournal.id }), { isRetryable: false as const })
+    }
+    if (invocationJournal?.driverInterrupted && (invocationJournal.claimStatus === "owned" || !(exclusive || inheritedClaim))
+      && (Reflect.get(context, agentWorkflowLastAttemptContextKey) === true || !await invocationJournal.resumeInterruptedDriver())) {
       const error = Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id: invocationJournal.id }), { isRetryable: false as const })
       await invocationJournal.finish("failed", error)
       throw error
@@ -3889,7 +3916,7 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
   started: StartedAgentWorkflow<CALL_OPTIONS, TOutput>,
   parentAbortSignal?: AbortSignal,
 ): AgentInvocationController<TOutput | Response, CALL_OPTIONS> {
-  const { activity, handle, invocationJournal, run, settled } = started
+  const { activity, handle, invocationJournal, queuedTurnJournal, run, settled } = started
   // SAFETY: The Agent workflow returns its output as `TOutput`. The run view types it as the JSON value of it.
   const snapshotOf = (found: AgentWorkflowRun<unknown>) => agentInvocationSnapshotFromWorkflow(found) as AgentInvocationSnapshot<TOutput> | undefined
   const reconcileJournal = async (snapshot: AgentInvocationSnapshot<TOutput> | undefined) => {
@@ -3903,8 +3930,16 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
     }
     return snapshot
   }
+  const journalSnapshot = async (): Promise<AgentInvocationSnapshot<TOutput> | undefined> => {
+    const record = invocationJournal && await queuedTurnJournal?.get(invocationJournal.id)
+    return record && { ...(record.error ? { error: record.error } : {}), id: run.id, status: record.status }
+  }
   const controllerOptions: BackedAgentInvocationOptions<TOutput | Response> = {
     cancel: async () => {
+      if (queuedTurnJournal && invocationJournal) {
+        await queuedTurnJournal.cancel(invocationJournal.id)
+        return await reconcileJournal(await journalSnapshot())
+      }
       const [error, cancelled] = await handle.cancel(run.id)
       if (error) throw error
       const snapshot = snapshotOf(cancelled)
@@ -3913,6 +3948,7 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
     errorOutcome: workflowOperationOutcome,
     id: run.id,
     inspect: async () => {
+      if (queuedTurnJournal) return await reconcileJournal(await journalSnapshot())
       const [error, found] = await handle.get(run.id)
       if (error) throw error
       return await reconcileJournal(snapshotOf(found))

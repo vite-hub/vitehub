@@ -264,8 +264,12 @@ describe("content capability", () => {
     const banner = {
       description: "A heading and a link.",
       template: "## **First steps**\n\n[Read the guide](/guide)",
-      content: { headline: { from: "heading", required: true } },
-      props: { tone: { type: "string", default: "info" }, ":speaker": { type: "string", default: "frontmatter.author" } },
+      content: { headline: { from: "heading", required: true, unwrap: true } },
+      children: { note: { required: false } },
+      props: {
+        tone: { type: "string", options: ["info", "quiet"], default: "info" },
+        ":speaker": { type: "string", format: "reference", default: "frontmatter.author" },
+      },
     } as const
     const runtime = defineContent({
       workspace: await historyWorkspace(cleanup),

@@ -520,6 +520,8 @@ The `s3` and `minio` drivers share options. Their required fields differ.
 | `publicBaseUrl` | All | `string` | Public or CDN base URL for objects. |
 | `defaultUrlExpiresIn` | All | `number` | Default signed URL lifetime in seconds. |
 | `credentials` | `s3` | `{ accessKeyId, secretAccessKey, sessionToken? }` | AWS-compatible credential object. |
+| `binding` | `s3` | `string` | Name of a Cloudflare `federated_credentials` binding with `provider: "aws"`. See [S3 and GCS without a stored key](#s3-and-gcs-without-a-stored-key). |
+| `roleArn` | `s3` | `string` | AWS role that ViteHub assumes with the Vercel OIDC token. See [S3 and GCS without a stored key](#s3-and-gcs-without-a-stored-key). |
 | `accessKeyId` | `minio` | `string` | Access key. |
 | `secretAccessKey` | `minio` | `string` | Secret key. |
 
@@ -538,8 +540,132 @@ A store without a `driver` uses `s3` when the build has NuxtHub's variables: `S3
 | `credentials` | `{ client_email, private_key }` | No | Service-account credentials. |
 | `keyFilename` | `string` | No | File with service-account credentials. |
 | `projectId` | `string` | No | Google Cloud project. |
+| `binding` | `string` | No | Name of a Cloudflare `federated_credentials` binding with `provider: "gcp"`. See [S3 and GCS without a stored key](#s3-and-gcs-without-a-stored-key). |
+| `workloadIdentityProvider` | `string` | No | Google Workload Identity provider that trusts the Vercel OIDC issuer, as `projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>`. |
+| `serviceAccount` | `string` | No | Service account that the `workloadIdentityProvider` token impersonates. |
 | `defaultUrlExpiresIn` | `number` | No | Default signed URL lifetime in seconds. |
 | `publicBaseUrl` | `string` | No | Public or CDN base URL for objects. |
+
+### S3 and GCS without a stored key
+
+An `s3` or `gcs` store can reach its bucket without an access key or a service account key. Each request runs with a short-lived credential from the host.
+
+On Cloudflare Workers, add a [`federated_credentials` binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/federated-credentials/) to the Wrangler config, and set `binding` on the store to its name. The binding signs each request outside the Worker. ViteHub does not add the binding for you.
+
+```jsonc [wrangler.jsonc]
+{
+  "federated_credentials": [
+    { "binding": "MEDIA_AWS", "provider": "aws", "role_arn": "arn:aws:iam::123456789012:role/media", "region": "eu-west-1" },
+    { "binding": "MEDIA_GCP", "provider": "gcp", "workload_identity_provider": "projects/123456789012/locations/global/workloadIdentityPools/workers/providers/cloudflare" }
+  ]
+}
+```
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    blob: {
+      stores: {
+        default: { driver: 's3', bucket: 'media', region: 'eu-west-1', binding: 'MEDIA_AWS' },
+        archive: { driver: 'gcs', bucket: 'archive', binding: 'MEDIA_GCP' },
+      },
+    },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      blob: {
+        stores: {
+          default: { driver: 's3', bucket: 'media', region: 'eu-west-1', binding: 'MEDIA_AWS' },
+          archive: { driver: 'gcs', bucket: 'archive', binding: 'MEDIA_GCP' },
+        },
+      },
+    }),
+  ],
+})
+```
+:::
+::
+
+On Vercel, turn on [OIDC Federation](https://vercel.com/docs/oidc) and make the AWS role or the Google Workload Identity provider trust the issuer of your Vercel team. ViteHub exchanges the OIDC token of the Function for credentials, and renews them 5 minutes before they expire.
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    blob: {
+      stores: {
+        default: { driver: 's3', bucket: 'media', region: 'eu-west-1', roleArn: 'arn:aws:iam::123456789012:role/media' },
+        archive: {
+          driver: 'gcs',
+          bucket: 'archive',
+          workloadIdentityProvider: 'projects/123456789012/locations/global/workloadIdentityPools/vercel/providers/vercel',
+          serviceAccount: 'blob@app.iam.gserviceaccount.com',
+        },
+      },
+    },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      blob: {
+        stores: {
+          default: { driver: 's3', bucket: 'media', region: 'eu-west-1', roleArn: 'arn:aws:iam::123456789012:role/media' },
+          archive: {
+            driver: 'gcs',
+            bucket: 'archive',
+            workloadIdentityProvider: 'projects/123456789012/locations/global/workloadIdentityPools/vercel/providers/vercel',
+            serviceAccount: 'blob@app.iam.gserviceaccount.com',
+          },
+        },
+      },
+    }),
+  ],
+})
+```
+:::
+::
+
+These stores use the provider's HTTP API directly and need only the `files-sdk` package, not the AWS or Google SDK. An S3 store needs `region`. A store cannot mix a binding or an identity with `credentials`, `keyFilename`, `endpoint`, or `forcePathStyle`: the build fails with [`BLOB_KEYLESS_OPTIONS_INVALID`](/docs/blob/diagnostics/blob_keyless_options_invalid). ViteHub never falls back to a stored key.
+
+| | Cloudflare `binding` | Vercel `roleArn` (S3) | Vercel `workloadIdentityProvider` (GCS) |
+| --- | --- | --- | --- |
+| Put, get, head, list, delete, copy, ranges | Yes | Yes | Yes |
+| `overwrite: false` and `ifMatch` | Yes | Yes | Yes |
+| Multipart uploads | No | No | No |
+| `blob.sign()` | No | Yes, for at most 3300 seconds | No |
+| `url()` without `publicBaseUrl` | `null` | Signed URL | `null` |
+
+A Cloudflare binding never gives the Worker a key, so the store cannot sign a URL. Temporary AWS credentials last one hour, so a signed URL can live at most 3300 seconds: a longer `expiresIn` returns `BLOB_OPERATION_UNSUPPORTED`, and a larger `defaultUrlExpiresIn` fails the build. Before it signs, ViteHub renews the credentials when the URL would outlive them. A GCS store without a key has no Google identity that can sign. Serve these objects with `blob.serve()` or a `publicBaseUrl`.
+
+When the store cannot reach the provider, the call returns `BLOB_OPERATION_FAILED` with a cause:
+
+- [`BLOB_FEDERATED_BINDING_MISSING`](/docs/blob/diagnostics/blob_federated_binding_missing): the Worker env has no binding with that name. The binding has no local version, so `wrangler dev` cannot run the store. Test it in a deployed Worker, or use another store in development.
+- [`BLOB_OIDC_TOKEN_MISSING`](/docs/blob/diagnostics/blob_oidc_token_missing): the process has no Vercel OIDC token. Run `vercel env pull` to get `VERCEL_OIDC_TOKEN` locally.
+- [`BLOB_OIDC_EXCHANGE_FAILED`](/docs/blob/diagnostics/blob_oidc_exchange_failed): AWS STS or Google STS refused the token. The message names the host and the HTTP status. It never holds the token or the response body.
 
 ### Azure Blob Storage
 

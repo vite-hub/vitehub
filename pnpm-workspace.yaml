@@ -81,7 +81,9 @@ catalogs:
   browser:
     "@cloudflare/playwright": ^1.4.0
     "@msgpack/msgpack": 3.1.3
+    "@vivari/core": 1.14.0
     "@webcontainer/api": 1.6.4
+    modern-tar: 0.8.6
     playwright-core: ^1.66.0
   chat:
     "@chat-adapter/discord": 4.47.0
@@ -126,11 +128,10 @@ catalogs:
     "@comark/html": ^0.10.1
     "@comark/plugin-shiki": ^0.10.1
     comark: ^0.10.1
-    # Use the first release once https://github.com/onmax/comark-ui/pull/578 ships.
-    comark-blocks: https://pkg.pr.new/onmax/comark-ui/comark-blocks@0a448120f3bc1f267125d222d3a084a9e57caa22
+    comark-blocks: ^0.17.0
     comark-content: 0.7.0
-    comark-ui: ^0.15.4 || ^0.16.0
-    comark-zoom: ^0.15.4
+    comark-ui: ^0.15.4 || ^0.16.0 || ^0.17.0
+    comark-zoom: ^0.17.0
   # The Nitro versions that ViteHub supports as a peer: the workspace pin and the one that Nuxt 5 nightly uses.
   # A caret on an RC matches only that RC until Nitro 3 is stable, so each supported RC is listed.
   nitro-compat:
@@ -230,6 +231,7 @@ catalogs:
     uqr: ^0.1.3
     vue: 3.5.47
   unjs:
+    crossws: ^0.4.17
     defu: ^6.1.7
     exsolve: ^1.2.0
     h3: ^2.0.8
@@ -249,6 +251,8 @@ catalogs:
     vite: ^8.4.2
   vite-compat:
     vite: ">=8.0.0"
+  vivari-compat:
+    "@vivari/core": ~1.14.0
   vue-compat:
     vue: ^3.5.0
   workflow:
@@ -264,9 +268,6 @@ catalogs:
     tinyglobby: ^0.2.17
 
 overrides:
-  # Keep the preview out of published manifests until https://github.com/onmax/comark-ui/pull/569 ships.
-  comark-ui: https://pkg.pr.new/onmax/comark-ui/comark-ui@ecb78af
-  comark-zoom: https://pkg.pr.new/onmax/comark-ui/comark-zoom@ecb78af
   # micromark 4.0.3 parses block quotes and nested lists in quadratic time.
   # Remove when micromark releases a fix (https://github.com/micromark/micromark/issues/246).
   "mdast-util-from-markdown>micromark": 4.0.2
@@ -379,3 +380,57 @@ minimumReleaseAgeExclude:
   - wrangler@4.173.1
   - "@nuxt/ui@4.13.2"
   - nuxt-schema-org@7.2.0
+  - comark-annotate@0.17.0
+  - comark-badge@0.17.0
+  - comark-blocks@0.17.0
+  - comark-bundle@0.17.0
+  - comark-calendar@0.17.0
+  - comark-cards@0.17.0
+  - comark-carousel@0.17.0
+  - comark-cast@0.17.0
+  - comark-charts@0.17.0
+  - comark-chat@0.17.0
+  - comark-chips@0.17.0
+  - comark-cjk@0.17.0
+  - comark-code-notes@0.17.0
+  - comark-code@0.17.0
+  - comark-colors@0.17.0
+  - comark-comments@0.17.0
+  - comark-critic@0.17.0
+  - comark-deflist@0.17.0
+  - comark-details@0.17.0
+  - comark-diagrams@0.17.0
+  - comark-diff@0.17.0
+  - comark-embed@0.17.0
+  - comark-fields@0.17.0
+  - comark-figure@0.17.0
+  - comark-file-tree@0.17.0
+  - comark-files@0.17.0
+  - comark-footnotes@0.17.0
+  - comark-git-graph@0.17.0
+  - comark-github@0.17.0
+  - comark-icon@0.17.0
+  - comark-include@0.17.0
+  - comark-keys@0.17.0
+  - comark-links@0.17.0
+  - comark-magic-move@0.17.0
+  - comark-mark@0.17.0
+  - comark-mathml@0.17.0
+  - comark-media@0.17.0
+  - comark-metrics@0.17.0
+  - comark-motion@0.17.0
+  - comark-outline@0.17.0
+  - comark-properties@0.17.0
+  - comark-qr@0.17.0
+  - comark-quiz@0.17.0
+  - comark-reading-time@0.17.0
+  - comark-social@0.17.0
+  - comark-sources@0.17.0
+  - comark-steps@0.17.0
+  - comark-table@0.17.0
+  - comark-tabs@0.17.0
+  - comark-tests@0.17.0
+  - comark-time@0.17.0
+  - comark-ui@0.17.0
+  - comark-xref@0.17.0
+  - comark-zoom@0.17.0

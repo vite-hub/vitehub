@@ -252,9 +252,13 @@ describe("vitehub content", { timeout: 30_000 }, () => {
       label: "Note",
       description: "Start with a heading.",
       template: "## **New** routes",
-      content: { headline: { from: "heading", required: true } },
+      content: { headline: { from: "heading", required: true, unwrap: true } },
+      children: { route: { required: false } },
       slots: { headline: "Route name" },
-      props: { tone: { type: "string", description: "Emphasis", options: ["info", "quiet"], default: "info" } },
+      props: {
+        tone: { type: "string", description: "Emphasis", options: ["info", "quiet"], default: "info" },
+        href: { type: "string", format: "url" },
+      },
     } as const
     const notes = defineBlocks({ "field-note": note })
     const content = defineContent({
@@ -287,6 +291,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
       "Comark components",
       "::field-note  Note  Start with a heading.",
       '  tone  string, default "info"',
+      "  href  string",
       ":badge",
     ].join("\n"))
     expect(JSON.parse((await run("schema", "posts", "--json")).stdout).components).toEqual({

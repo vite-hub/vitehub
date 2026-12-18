@@ -38,7 +38,8 @@ export function cloudflareServerEnvVars(registry: EnvRuntimeRegistry, env: Recor
 
 /**
  * Adds `vars` to the generated `wrangler.json` in `serverDir`, at the top level and in each `env`, since named
- * environments do not inherit vars. A var that the Wrangler config already sets keeps its value. Nitro writes no file
+ * environments do not inherit vars, and in each `previews` block, since `wrangler preview` reads only `previews.vars`.
+ * A var that the Wrangler config already sets keeps its value. Nitro writes no file
  * with `cloudflare.deployConfig: false`, and then there is nothing to add to.
  */
 export async function addCloudflareVars(serverDir: string, vars: CloudflareServerEnvVar[]): Promise<void> {
@@ -64,7 +65,7 @@ export async function addCloudflareVars(serverDir: string, vars: CloudflareServe
       else if (binding) candidates.push(binding)
     }
     const additions = candidates.filter(([name]) => !protectedNames.has(name))
-    return { ...target, vars: { ...Object.fromEntries(additions), ...explicit } }
+    return { ...target, vars: { ...Object.fromEntries(additions), ...explicit }, ...(isRecord(target.previews) ? { previews: withVars(target.previews) } : {}) }
   }
   const result = withVars(wrangler)
   if (isRecord(wrangler.env)) {

@@ -248,9 +248,9 @@ export async function resolveAiGatewayRoute(gateway: AiGatewayDefinition, route:
 
 /**
  * Resolve a route for an AI SDK model. A gateway with `aiGatewayOptionalCredentials` may resolve without its key or
- * its optional headers, but not without all of them.
+ * its optional headers, but not without all of them. `avoidApiKey` selects another key of a list when one resolves.
  */
-export async function resolveAiGatewayModelRoute(gateway: AiGatewayDefinition, route: AiGatewayRoute, context: AiGatewayContext): Promise<AiGatewayModelRoute> {
+export async function resolveAiGatewayModelRoute(gateway: AiGatewayDefinition, route: AiGatewayRoute, context: AiGatewayContext, options: KeySelectionOptions = {}): Promise<AiGatewayModelRoute> {
   const credentials: unknown = Reflect.get(gateway, aiGatewayModelCredentials)
   if (typeof credentials === "function") {
     // SAFETY: Only createAiGateway sets this symbol, with an AiGatewayModelCredentialsResolver.
@@ -260,14 +260,14 @@ export async function resolveAiGatewayModelRoute(gateway: AiGatewayDefinition, r
     return { ...resolved, headers: [...resolved.headers.filter(([name]) => !credentialHeaderNames.has(name.toLowerCase())), ...headers] }
   }
   const optional: unknown = Reflect.get(gateway, aiGatewayOptionalCredentials)
-  if (!isRecord(optional)) return await resolveAiGatewayRoute(gateway, route, context)
+  if (!isRecord(optional)) return await resolveAiGatewayRoute(gateway, route, context, options)
   // SAFETY: Only presets set this symbol, with an AiGatewayOptionalCredentials value.
   const { apiKey: keyOptional, headers: optionalHeaders, missing } = optional as unknown as AiGatewayOptionalCredentials
-  const [baseURL, { value: apiKey }, headers] = await Promise.all([
+  const [baseURL, { label, value: apiKey }, headers] = await Promise.all([
     resolveBaseURL(gateway, route, context),
-    resolveApiKey(gateway, context, keyOptional),
+    resolveApiKey(gateway, context, keyOptional, options),
     resolveHeaders(gateway, context, optionalHeaders),
   ])
   if (!apiKey && !headers.some(([name]) => optionalHeaders.includes(name))) throw gatewayDiagnostics.GATEWAYS_R0002({ message: `[vitehub] ${missing}` })
-  return { ...(apiKey ? { apiKey } : {}), auth: routeAuth(gateway, route), baseURL, headers }
+  return { ...(apiKey ? { apiKey } : {}), ...(label ? { keyLabel: label } : {}), auth: routeAuth(gateway, route), baseURL, headers }
 }

@@ -164,8 +164,10 @@ export interface DocumentComponent {
   template?: string
   /** Named slots and the content each holds. */
   slots?: Record<string, string>
+  /** Direct child blocks can repeat in the default slot. */
+  children?: Record<string, { required?: boolean }>
   /** Direct Markdown children that fill named slots when the page renders. */
-  content?: Record<string, { from: "heading" | "paragraph" | "list" | "quote", index?: number, required?: boolean }>
+  content?: Record<string, { from: "heading" | "paragraph" | "list" | "quote", index?: number, required?: boolean, unwrap?: boolean }>
   /** `block` wraps Markdown between `::alert` and `::`. `inline` sits inside text, as in `:badge[New]`. Defaults to `block`. */
   kind?: "block" | "inline"
   /** Name in insert menus. Defaults to the tag in sentence case, such as `Alert`. */
@@ -181,7 +183,7 @@ export interface DocumentComponent {
  * and `file` are strings too: editors pick them from the Media library, as for `image()` and `file()` fields.
  */
 export type DocumentComponentProp =
-  | { type: "string" | "number" | "boolean" | "json", default?: unknown, description?: string, options?: readonly string[] }
+  | { type: "string" | "number" | "boolean" | "json", default?: unknown, description?: string, options?: readonly string[], format?: "url" | "id" | "reference" }
   | DocumentComponentMediaProp
 
 /**
