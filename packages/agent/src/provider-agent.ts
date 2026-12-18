@@ -2458,13 +2458,8 @@ async function* runProvider<
   if (options.provider === "codex") {
     await waitForProviderOperation(runCodexCredentialHomeScavenger(), effectiveSignal)
   }
-  const transportSessionId = context.runtime.run?.threadId
-  const chatSessionId = context.context.get("chat.sessionId")
-  const sessionId = chatSessionId || transportSessionId
-  const sessionKey = sessionId
-    ? JSON.stringify([context.runtime.run?.origin || "unknown", context.invoker.kind, context.invoker.id, sessionId])
-    : undefined
-  const threadId = transportSessionId || crypto.randomUUID()
+  const sessionKey = providerSessionKey(context)
+  const threadId = context.runtime.run?.threadId || crypto.randomUUID()
   const auxiliary = isAuxiliaryAgentAdapterContext(context)
   const preservesProviderSession = keepsSession && !auxiliary && !options.sandbox && !chatgptExpiry && !emulated && !(options.gateway && agentDriverGatewayReplacesHome(options.provider)) && (options.provider !== "codex"
     || options.credentials === undefined
@@ -3447,6 +3442,13 @@ async function generateProvider<CALL_OPTIONS, TRuntimeConfig extends AgentRuntim
   return { finishReason, text, usageRecord }
 }
 
+function providerSessionKey<CALL_OPTIONS, TRuntimeConfig extends AgentRuntimeConfig>(context: AgentAdapterRunContext<CALL_OPTIONS, TRuntimeConfig>) {
+  const sessionId = context.context.get("chat.sessionId") || context.runtime.run?.threadId
+  return sessionId
+    ? JSON.stringify([context.runtime.run?.origin || "unknown", context.invoker.kind, context.invoker.id, sessionId])
+    : undefined
+}
+
 function createProviderLaunch<CALL_OPTIONS, TRuntimeConfig extends AgentRuntimeConfig>(
   configuredOptions: ProviderAgentAdapterOptions<TRuntimeConfig, CALL_OPTIONS>,
   locks: { cwd: Map<string, Promise<void>>, session: Map<string, Promise<void>> },
@@ -3495,7 +3497,13 @@ function createProviderLaunch<CALL_OPTIONS, TRuntimeConfig extends AgentRuntimeC
       providerLaunchRetryDelaysMs,
     ))
   }
-  return { launch, options }
+  const forgetSession = async (context: AgentAdapterRunContext<CALL_OPTIONS, TRuntimeConfig>) => {
+    const sessionKey = isAuxiliaryAgentAdapterContext(context) ? undefined : providerSessionKey(context)
+    if (sessionKey === undefined) return
+    resumeCursors.delete(sessionKey)
+    if (options.sessionStorePath) await (await openProviderSessionStore(options.sessionStorePath, sessionKey, options.provider)).invalidate()
+  }
+  return { forgetSession, launch, options }
 }
 
 export function createProviderAgentAdapter<
@@ -3516,15 +3524,18 @@ export function createProviderAgentAdapter<
         const timeout = context.input.timeout
         const deadline = timeout !== undefined && timeout >= 0 && timeout <= 2_147_483_647 ? Date.now() + timeout : undefined
         const stopSignals = [context.input.abortSignal, deadline === undefined ? undefined : AbortSignal.timeout(timeout!)].filter(signal => signal !== undefined)
-        const remaining = (driver: typeof first) => {
-          if (deadline === undefined || driver === first) return context
+        const remaining = () => {
+          if (deadline === undefined) return context
           const next = copyProviderCallbackMetadata(context, { ...context, input: { ...context.input, timeout: Math.max(0, deadline - Date.now()) } })
           if (isAuxiliaryAgentAdapterContext(context)) markAuxiliaryMessageChannelInstructionContext(next)
           return next
         }
         return failOverDriver(
           drivers,
-          driver => driver.launch(remaining(driver), reportSessionLog),
+          driver => driver === first ? first.launch(context, reportSessionLog) : (async function* () {
+            await first.forgetSession(context)
+            yield* driver.launch(remaining(), reportSessionLog)
+          })(),
           stopSignals.length > 1 ? AbortSignal.any(stopSignals) : stopSignals[0],
           configuredOptions.onFallback && (({ error, from, to }) => configuredOptions.onFallback?.({
             error,

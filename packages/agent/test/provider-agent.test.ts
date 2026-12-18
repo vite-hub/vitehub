@@ -996,6 +996,25 @@ describe("Provider Agent Driver", () => {
       }
     })
 
+    it("does not resume the first Driver's session after a later Driver answered", async () => {
+      let failing = false
+      const cwd = () => {
+        if (failing) throw new Error("The checkout is gone.")
+        return undefined
+      }
+      const adapter = createProviderAgentAdapter({ provider: "codex", cwd: cwd as never, fallbacks: [{ provider: "claude-code" }] })
+      runtime("fallback-resume", answered(), { terminalCursor: "first-cursor" })
+      await collect(await adapter.stream!(context("fallback-resume") as never))
+      failing = true
+      runtime("fallback-resume", answered())
+      await collect(await adapter.stream!(context("fallback-resume") as never))
+      failing = false
+      const again = runtime("fallback-resume", answered())
+      await collect(await adapter.stream!(context("fallback-resume") as never))
+      expect(launched()).toEqual(["codex", "claude-code", "codex"])
+      expect(again.open.mock.calls[0]?.[0].cursor).toBeUndefined()
+    })
+
     it("does not run the next Driver after the Invocation timed out", async () => {
       const onFallback = vi.fn()
       const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }], onFallback })
