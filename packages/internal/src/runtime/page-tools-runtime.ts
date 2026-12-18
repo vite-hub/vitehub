@@ -32,6 +32,8 @@ svg{display:block;width:100%;height:100%;overflow:visible;fill:rgb(17 17 17/92%)
 :host([off]) button:focus-visible{opacity:1}
 :host([off][dragging]) svg{scale:none}
 @media(hover:hover){:host([off]) button:hover{opacity:1;background:none}button:hover svg{fill:rgb(38 38 38/94%)}}
+@media(prefers-color-scheme:dark){svg{fill:var(--vitehub-pill-mark);stroke:var(--vitehub-pill-mark-line)}}
+@media(prefers-color-scheme:dark) and (hover:hover){button:hover svg{fill:var(--vitehub-pill-mark-hover)}}
 @media(any-pointer:coarse){:host([off]){--vitehub-hex-h:20px}:host([off]) button{min-width:0;height:var(--vitehub-hex-h)}:host([off]) button::before{inset:-10px}}
 @media(prefers-reduced-motion:reduce){:host([off]) button,svg{transition:none}}`
 
