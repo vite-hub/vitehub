@@ -45,10 +45,10 @@ export function useWorkbenchColumns(options: { enabled: () => boolean; known: (i
   function add(id: string, place: MainPlace) {
     const at = place.column ?? (place.kind === "split" ? columns.value.length - 1 : Math.max(0, focused.value ? indexOf(focused.value) : 0));
     const anchor = columns.value[at];
-    if (place.kind === "column" && anchor?.tabs.includes(id)) return activate(id);
+    if (place.kind === "column" && place.index === undefined && anchor?.tabs.includes(id)) return activate(id);
     remove(id);
     const index = anchor ? columns.value.indexOf(anchor) : -1;
-    if (place.kind === "column" && index >= 0) anchor!.tabs.push(id);
+    if (place.kind === "column" && index >= 0) anchor!.tabs.splice(place.index ?? anchor!.tabs.length, 0, id);
     else {
       const slot = index < 0 ? Math.max(0, Math.min(at, columns.value.length)) : place.kind === "split" && place.before ? index : index + 1;
       columns.value.splice(slot, 0, { tabs: [id], active: id });

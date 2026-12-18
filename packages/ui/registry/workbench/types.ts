@@ -10,9 +10,9 @@ export interface WorkbenchSurface {
 }
 
 export type WorkbenchPlace
-  = | { kind: "column"; column?: number }
+  = | { kind: "column"; column?: number; index?: number }
     | { kind: "split"; column?: number; before?: boolean }
-    | { kind: "panel" }
+    | { kind: "panel"; index?: number }
     | { kind: "window"; x?: number; y?: number };
 
 export type WorkbenchLocation = { kind: "column"; column: number } | { kind: "panel" } | { kind: "window" } | null;

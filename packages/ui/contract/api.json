@@ -353,14 +353,21 @@
       ],
       "dataSlots": [
         "agent-session-assistant",
+        "agent-session-bubble",
+        "agent-session-bubble-more",
+        "agent-session-bubble-text",
         "agent-session-divider",
         "agent-session-item",
-        "agent-session-timeline"
+        "agent-session-sr",
+        "agent-session-timeline",
+        "agent-session-user"
       ],
       "rootDataSlots": [
         "agent-session-timeline"
       ],
-      "dataAttributes": [],
+      "dataAttributes": [
+        "data-folded"
+      ],
       "types": [
         "AgentSessionTimelineProps",
         "AgentSessionTimelineSlots"
@@ -2526,12 +2533,17 @@
       ],
       "dataSlots": [
         "comment-list",
+        "comment-list-body",
+        "comment-list-detached",
         "comment-list-empty",
         "comment-list-header",
         "comment-list-item",
         "comment-list-items",
+        "comment-list-meta",
+        "comment-list-number",
         "comment-list-scope",
-        "comment-list-scopes"
+        "comment-list-scopes",
+        "comment-list-text"
       ],
       "rootDataSlots": [
         "comment-list"
@@ -4428,7 +4440,12 @@
         "icon"
       ],
       "dataSlots": [
-        "empty"
+        "empty",
+        "empty-content",
+        "empty-description",
+        "empty-header",
+        "empty-media",
+        "empty-title"
       ],
       "rootDataSlots": [
         "empty"
@@ -6808,6 +6825,17 @@
       ],
       "dataSlots": [
         "review-diff",
+        "review-diff-additions",
+        "review-diff-annotation",
+        "review-diff-chevron",
+        "review-diff-deletions",
+        "review-diff-file",
+        "review-diff-file-body",
+        "review-diff-file-header",
+        "review-diff-file-note",
+        "review-diff-file-path",
+        "review-diff-file-stats",
+        "review-diff-file-status",
         "review-diff-group",
         "review-diff-group-header",
         "review-diff-group-summary",
@@ -6816,7 +6844,10 @@
       "rootDataSlots": [
         "review-diff"
       ],
-      "dataAttributes": [],
+      "dataAttributes": [
+        "data-open",
+        "data-status"
+      ],
       "types": [
         "ReviewDiffProps",
         "ReviewDiffEmits",
@@ -7333,7 +7364,10 @@
         "tool-list-chevron",
         "tool-list-count",
         "tool-list-icon",
-        "tool-list-row"
+        "tool-list-properties",
+        "tool-list-row",
+        "tool-list-schema",
+        "tool-list-unavailable"
       ],
       "rootDataSlots": [
         "tool-list"
@@ -7802,6 +7836,8 @@
         "workbench-column-header",
         "workbench-columns",
         "workbench-controls",
+        "workbench-drag-ghost",
+        "workbench-drop-zone",
         "workbench-main",
         "workbench-new-tab",
         "workbench-panel",
@@ -7810,6 +7846,7 @@
         "workbench-panel-toggle",
         "workbench-resize-shield",
         "workbench-resizer",
+        "workbench-status",
         "workbench-surface",
         "workbench-tab",
         "workbench-tab-button",
@@ -7830,12 +7867,14 @@
         "data-active",
         "data-closable",
         "data-column",
-        "data-docking",
+        "data-draggable",
         "data-empty",
+        "data-mark",
         "data-motion",
         "data-moving",
         "data-panel-body",
         "data-panel-open",
+        "data-place",
         "data-resizing",
         "data-tab",
         "data-tabbed",
