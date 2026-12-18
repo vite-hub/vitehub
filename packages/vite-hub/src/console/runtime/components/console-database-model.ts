@@ -377,5 +377,5 @@ export function consoleDatabaseRowJson(
   table: Pick<ConsoleDatabaseTable, "columns">,
   row: Record<string, ConsoleDatabaseCell>,
 ): string {
-  return JSON.stringify(Object.fromEntries(table.columns.map((column) => [column.name, cellJson(row[column.key])])), null, 2);
+  return JSON.stringify(Object.fromEntries(table.columns.map((column) => [column.name, cellJson(Object.hasOwn(row, column.key) ? row[column.key] : undefined)])), null, 2);
 }

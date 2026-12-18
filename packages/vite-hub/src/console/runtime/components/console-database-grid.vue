@@ -84,10 +84,16 @@ function nameCell(event: Event): boolean {
   const target = event.target instanceof Element ? event.target : null;
   const row = target?.closest("tbody > tr");
   const index = row instanceof HTMLTableRowElement ? row.sectionRowIndex : -1;
-  if (index < 0 || index >= props.rows.length) return false;
+  if (index < 0 || index >= props.rows.length) {
+    menuCell.value = undefined;
+    return false;
+  }
   menuCell.value = { row: index, column: props.columns[target?.closest("td")?.cellIndex ?? -1]?.key };
   return true;
 }
+
+useEventListener(root, "pointerdown", nameCell, { capture: true });
+useEventListener(root, "contextmenu", (event) => nameCell(event) || event.stopPropagation(), { capture: true });
 
 function references(column?: Pick<ConsoleDatabaseColumn, "foreignKey">): string | undefined {
   return column?.foreignKey && `References ${column.foreignKey.table}.${column.foreignKey.column}`;
@@ -107,9 +113,8 @@ function selectRow(event: KeyboardEvent | MouseEvent, index: number): void {
 
 <template>
   <!-- The grid root scrolls, so its sticky header stays in view. A scrolling ancestor would scroll the header away. -->
-  <!-- The capture listeners name the row before the menu opens. A long press on iOS sends no `contextmenu`, so `pointerdown` names it too. Outside a row the event stops, so the browser menu shows. -->
   <ConsoleMenu context size="sm" :items="menuItems">
-    <div ref="root" class="database-grid relative min-h-0 flex-1 overflow-auto" :class="{ 'mask-r-from-[calc(100%-2rem)]': moreColumns }" data-slot="database-grid" data-focus-inset @pointerdown.capture="nameCell" @contextmenu.capture="nameCell($event) || $event.stopPropagation()">
+    <div ref="root" class="database-grid relative min-h-0 flex-1 overflow-auto" :class="{ 'mask-r-from-[calc(100%-2rem)]': moreColumns }" data-slot="database-grid" data-focus-inset>
       <table class="w-max min-w-full border-collapse font-mono" :aria-busy="loading ? 'true' : undefined">
         <thead class="database-grid__head sticky top-0 z-1 bg-default" :class="{ 'is-loading': loading }">
           <tr v-for="headerGroup in table.getHeaderGroups()" :key="headerGroup.id" class="border-b border-default">
@@ -133,6 +138,7 @@ function selectRow(event: KeyboardEvent | MouseEvent, index: number): void {
                   <Icon v-else-if="columns[index]?.foreignKey" name="i-lucide-link" class="size-3 shrink-0 text-dimmed" aria-hidden="true" />
                   <span>{{ header.column.columnDef.header }}</span>
                   <span v-if="columns[index]?.primary" class="sr-only">Primary key</span>
+                  <span v-if="references(columns[index])" class="sr-only">{{ references(columns[index]) }}</span>
                   <span class="text-dimmed">{{ columns[index]?.type }}</span>
                 </span>
                 <Icon v-if="header.column.getIsSorted()" :name="header.column.getIsSorted() === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'" class="size-3 shrink-0" aria-hidden="true" />

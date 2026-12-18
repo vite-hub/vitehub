@@ -111,8 +111,10 @@ const rowOpen = computed({
   },
 });
 const shownTables = computed(() => {
+  const tables = database.value?.tables ?? [];
   const text = tableFilter.value.trim().toLowerCase();
-  return (database.value?.tables ?? []).filter((table) => table.name.toLowerCase().includes(text));
+  if (tables.length < tableSearchFrom) return tables;
+  return tables.filter((table) => table.name.toLowerCase().includes(text));
 });
 const databaseItems = computed(() =>
   (database.value?.databases ?? []).map((name) => ({ label: name, value: name })),
@@ -294,7 +296,7 @@ function selectRow(index: number): void {
 }
 
 async function copy(text: string, done: string): Promise<void> {
-  const copied = await navigator.clipboard.writeText(text).then(() => true, () => false);
+  const copied = await navigator.clipboard?.writeText(text).then(() => true, () => false);
   if (copied) toast.show({ title: done });
   else toast.error("Couldn't copy. Try again.");
 }
@@ -311,13 +313,14 @@ function cellMenu(index: number, key?: string): ConsoleMenuItem[] {
   const column = table.columns.find((item) => item.key === key);
   const cell = column && row[column.key];
   const value = cell && cell.kind !== "null" && !cell.truncated && cell.value.trim() ? cell.value : undefined;
-  const reference = value === undefined ? undefined : column?.foreignKey;
+  const searchable = value !== undefined && value.length <= serverSearchLimit ? value : undefined;
+  const reference = searchable === undefined ? undefined : column?.foreignKey;
   return [
     { label: "View row", icon: "i-lucide-panel-right-open", onSelect: () => selectRow(index) },
     ...(value === undefined ? [] : [{ label: "Copy cell", icon: "i-lucide-copy", onSelect: () => void copy(value, "Cell copied") }]),
     ...(Object.values(row).some((item) => item.truncated) ? [] : [{ label: "Copy row as JSON", icon: "i-lucide-braces", onSelect: () => void copy(consoleDatabaseRowJson(table, row), "Row copied") }]),
-    ...(value === undefined || value.length > serverSearchLimit ? [] : [{ label: "Filter by this value", icon: "i-lucide-list-filter", onSelect: () => filterBy(value) }]),
-    ...(reference ? [{ label: `Open in ${reference.table}`, icon: "i-lucide-arrow-right", onSelect: () => void openTable(reference.table, false, value) }] : []),
+    ...(searchable === undefined ? [] : [{ label: "Filter by this value", icon: "i-lucide-list-filter", onSelect: () => filterBy(searchable) }]),
+    ...(reference ? [{ label: `Open in ${reference.table}`, icon: "i-lucide-arrow-right", onSelect: () => void openTable(reference.table, false, searchable) }] : []),
   ];
 }
 

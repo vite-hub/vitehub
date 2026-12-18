@@ -66,7 +66,7 @@ describe("Console database grid", () => {
 
   it("names the primary key, the reference and the type in each header", () => {
     const { app, headers } = render()
-    expect(headers().map(header => header.textContent)).toEqual(["idPrimary keytext", "seatsinteger", "nametext"])
+    expect(headers().map(header => header.textContent)).toEqual(["idPrimary keytext", "seatsinteger", "nameReferences people.nametext"])
     expect(headers().map(header => header.getAttribute("title"))).toEqual([null, null, "References people.name"])
     app.unmount()
   })

@@ -7,6 +7,7 @@ import { expect, it, onTestFinished, vi } from "vitest"
 import ConsoleDatabaseGrid from "../src/console/runtime/components/console-database-grid.vue"
 import Database from "../src/console/runtime/components/console-database.vue"
 import type { ConsoleMenuItem } from "../src/console/runtime/components/console-overlay"
+import { useConsoleToast } from "../src/console/runtime/client/toast"
 import { stubConsoleRpc } from "./support/console-fetch"
 
 const names = ["account", "invoices", "members", "orders", "products", "session", "users", "verification"]
@@ -114,7 +115,7 @@ it("names the page and returns from a page past the end", async () => {
 it("builds the row menu from the cell under the pointer", async () => {
   const cut = { ...row, owner: { kind: "text", truncated: true, value: "user_1" } }
   stubConsoleRpc(page(), page({ rows: [cut], table: "users" }))
-  const { grid, menu, router, wrapper } = await mountPage()
+  const { grid, menu, router } = await mountPage()
   const labels = (column?: string) => menu(column).map(item => item.label)
   expect(labels("owner")).toEqual(["View row", "Copy cell", "Copy row as JSON", "Filter by this value", "Open in users"])
   expect(labels("id")).toEqual(["View row", "Copy cell", "Copy row as JSON", "Filter by this value"])
@@ -145,4 +146,22 @@ it("opens the row menu on a row and leaves the browser menu elsewhere", async ()
   const onHeader = new MouseEvent("contextmenu", { bubbles: true, button: 2, cancelable: true })
   wrapper.get("th").element.dispatchEvent(onHeader)
   expect(onHeader.defaultPrevented).toBe(false)
+})
+
+it("drops the table filter when the next database has a short table list", async () => {
+  const short = page({ table: "account" })
+  short.value.tables = short.value.tables.slice(0, 3)
+  stubConsoleRpc(page(), short)
+  const { router, wrapper } = await mountPage()
+  await wrapper.get('input[aria-label="Search tables"]').setValue("zzz")
+  await router.push("/databases/main/account")
+  await vi.waitFor(() => expect(tables(wrapper)).toEqual(names.slice(0, 3)))
+})
+
+it("says so when the clipboard is missing", async () => {
+  stubConsoleRpc(page())
+  const { menu } = await mountPage()
+  vi.stubGlobal("navigator", {})
+  menu("owner").find(item => item.label === "Copy cell")!.onSelect!(new Event("select"))
+  await vi.waitFor(() => expect(useConsoleToast().toasts.value.map(toast => toast.title)).toContain("Couldn't copy. Try again."))
 })
