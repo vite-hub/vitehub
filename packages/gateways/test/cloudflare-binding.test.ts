@@ -36,6 +36,11 @@ describe("Cloudflare federated_credentials binding", () => {
     expect(second.calls).toHaveLength(1)
     expect(first.calls[0]!.url).toBe("https://api.anthropic.com/v1/messages")
     expect(JSON.parse(String(first.calls[0]!.init?.body))).toMatchObject({ model: "claude-opus-5-5" })
+    for (const call of [first.calls[0]!, second.calls[0]!]) {
+      const headers = new Headers(call.init?.headers)
+      expect(headers.has("authorization")).toBe(false)
+      expect(headers.has("x-api-key")).toBe(false)
+    }
     expect(globalFetch).not.toHaveBeenCalled()
     globalFetch.mockRestore()
   })
@@ -63,6 +68,11 @@ describe("Cloudflare federated_credentials binding", () => {
       await expect(runWithActiveCloudflareEnv({ OPENAI: binding }, async () => await generateText({ maxRetries: 0, model, prompt: "Hello" }))).rejects.toThrow()
     }
     expect(binding.calls.map(call => call.url)).toEqual(["https://api.openai.com/v1/chat/completions", "https://api.openai.com/v1/responses"])
+    for (const call of binding.calls) {
+      const headers = new Headers(call.init?.headers)
+      expect(headers.has("authorization")).toBe(false)
+      expect(headers.has("x-api-key")).toBe(false)
+    }
   })
 
   it("keeps the error code of the binding", async () => {

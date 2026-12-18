@@ -103,7 +103,13 @@ function bindingFetch(gateway: string, binding: string): typeof globalThis.fetch
   const target = getActiveCloudflareEnv()?.[binding]
   const fetch: unknown = isRecord(target) ? target.fetch : undefined
   if (typeof fetch !== "function") throw gatewayDiagnostics.GATEWAYS_BINDING_MISSING({ binding, gateway })
-  return async (input, init) => await Reflect.apply(fetch, target, [input, init])
+  return async (input, init) => {
+    // The AI SDK signs each request with the placeholder key. Cloudflare supplies the credential, so it must not leave the Worker.
+    const headers = new Headers(init?.headers)
+    headers.delete("authorization")
+    headers.delete("x-api-key")
+    return await Reflect.apply(fetch, target, [input, { ...init, headers }])
+  }
 }
 
 async function createModel(name: string, modelId: string, api: AiGatewayModelApi, provider: ModelPackage, route: AiGatewayModelRoute, fetch?: typeof globalThis.fetch, structuredOutputs = false): Promise<LanguageModelV4> {
