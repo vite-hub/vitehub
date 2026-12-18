@@ -209,7 +209,7 @@ const hiddenChecks = computed(() => (props.checks?.length ?? 0) - props.maxCheck
           </component>
           <div v-if="checks?.length" :id="checksId" data-slot="pull-request-view-checks-list" :hidden="!checksOpen">
             <ul v-if="checksOpen">
-              <li v-for="check in shownChecks" :key="check.name" data-slot="pull-request-view-check">
+              <li v-for="(check, index) in shownChecks" :key="`${index}:${check.name}`" data-slot="pull-request-view-check">
                 <component :is="checkStates[check.state].icon" data-slot="pull-request-view-check-icon" :data-check="check.state" aria-hidden="true" />
                 <a v-if="check.url" data-slot="pull-request-view-check-name" :href="check.url" target="_blank" rel="noopener">{{ check.name }}</a>
                 <span v-else data-slot="pull-request-view-check-name">{{ check.name }}</span>
