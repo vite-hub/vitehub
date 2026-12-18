@@ -78,7 +78,7 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     AGENT_PLUGIN_SOURCE_UNPINNED: {
       why: ({ plugin }: { plugin: string }) => `[vitehub] The remote source of plugin "${plugin}" is not pinned, so its content can change without a review.`,
-      fix: "Pin the source: set `ref` of `github()` to a full commit SHA, or set `integrity` of `pluginArchive()` to the `sha256-` digest of the archive.",
+      fix: "Pin the source: set `ref` of `github()` to a full commit SHA, or set `integrity` of `pluginArchive()` to the digest of the archive, such as the `digest` of the `index.json` that `servePlugin()` serves.",
     },
     AGENT_PLUGIN_TOOL_DENIED: {
       why: ({ reasons, tool }: { reasons: string, tool: string }) => `[vitehub] A plugin hook denied the call of tool "${tool}": ${reasons}`,

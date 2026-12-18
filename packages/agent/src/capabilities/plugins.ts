@@ -63,7 +63,8 @@ const pluginReportSchema = v.object({
   plugin: v.string(),
 })
 
-/** A plugin source that is a served `.tar.gz` archive. `integrity` is the `sha256-<base64>` digest of the archive. */
+/** A plugin source that is a served `.tar.gz` archive. `integrity` is the digest of the archive: `sha256-<base64>`,
+ * or `sha256:<hex>` as the `index.json` of `servePlugin()` lists it. */
 export function pluginArchive(options: { url: string, integrity?: string }): PluginArchiveSource {
   return { integrity: options.integrity, kind: pluginArchiveKind, url: options.url }
 }
