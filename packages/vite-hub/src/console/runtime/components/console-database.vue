@@ -24,7 +24,6 @@ import ConsoleInput from "./console-input.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleSectionToggle from "./console-section-toggle.vue";
-import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 import ConsoleDashboardSidebar from "./console-dashboard-sidebar.vue";
 
@@ -413,7 +412,6 @@ onBeforeUnmount(() => request?.abort());
       <!-- The sidebar names the open table or view, so the page has no header. A narrow screen has no sidebar column, so a bar opens it. -->
       <h1 class="sr-only">{{ pageTitle }}</h1>
       <div class="flex h-(--ui-header-height) shrink-0 items-center border-b border-default px-3 lg:hidden">
-        <span class="contents max-sm:hidden"><ConsoleSidebarTrigger /></span>
         <ConsoleSectionToggle :title="pageTitle" />
       </div>
 
