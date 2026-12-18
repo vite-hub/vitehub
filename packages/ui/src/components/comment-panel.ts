@@ -113,11 +113,16 @@ export const CommentPanel = defineComponent({
       state.threads.value.filter((thread) => state.scope.value === "site" || sameSubject(thread.subject, state.subject.value)),
     );
     const opened = useSelectedComment(state.threads, threadId);
+    const kept = ref<string | undefined>();
     const rows = computed(() =>
-      scoped.value.filter((thread) => thread.status === status.value || (props.inline && thread.id === opened.value?.id)),
+      scoped.value.filter((thread) => thread.status === status.value || thread.id === kept.value),
     );
     const single = computed(() => (props.inline ? undefined : opened.value));
 
+    watch(() => [opened.value?.id, opened.value?.status], ([id, current], [previousId, previous]) => {
+      if (id !== previousId) kept.value = undefined;
+      else if (props.inline && id !== undefined && current !== previous) kept.value = id;
+    });
     watch(opened, (thread, _previous, onCleanup) => {
       if (thread) onCleanup(state.retainMark(thread.id));
     }, { immediate: true, flush: "sync" });
@@ -135,7 +140,16 @@ export const CommentPanel = defineComponent({
       localThread.value = id;
       emit("update:thread", id);
     }
+    function expandedHasDraft() {
+      const expanded = props.inline ? root.value?.querySelector<HTMLElement>("[data-slot='comment-thread']") : null;
+      return expanded ? shakeDirtyComposers(expanded) : false;
+    }
     function setStatus(value: CommentStatus) {
+      if (props.inline && opened.value && opened.value.status !== value) {
+        if (expandedHasDraft()) return;
+        setThread(null);
+      }
+      kept.value = undefined;
       localStatus.value = value;
       emit("update:status", value);
     }
@@ -145,8 +159,7 @@ export const CommentPanel = defineComponent({
       emit("update:activeSources", next);
     }
     function select(thread: CommentThreadModel) {
-      const expanded = props.inline ? root.value?.querySelector<HTMLElement>("[data-slot='comment-thread']") : null;
-      if (expanded && shakeDirtyComposers(expanded)) return;
+      if (expandedHasDraft()) return;
       emit("select", thread);
       setThread(thread.id);
       void nextTick(() => root.value?.querySelector<HTMLElement>("[data-slot='comment-thread']")?.focus());
