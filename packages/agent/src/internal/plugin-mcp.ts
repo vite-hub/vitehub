@@ -32,7 +32,7 @@ export interface PluginMcpServerOptions {
   connection: string
 }
 
-interface PluginHostSession {
+export interface PluginHostSession {
   session: SandboxSession
   path: (hostPath: string) => string
   realpath: (hostPath: string) => Promise<string>
@@ -40,7 +40,7 @@ interface PluginHostSession {
 
 interface PluginMcpInvocation {
   servers: Map<string, { plugin: LoadedPlugin, server: string, transport?: PluginStdioTransport }>
-  host?: Promise<PluginHostSession & { close: () => Promise<void> }>
+  host?: ReturnType<typeof openPluginHostSession>
 }
 
 const maxRedirects = 5
@@ -111,7 +111,7 @@ async function stdioServer(
     return false as const
   }
   if (!plugin.processHost) return report("mcp.transport-unsupported", `MCP server "${server}" is a stdio server, and this host cannot start processes.`)
-  invocation.host ??= openHostSession(context.abortSignal)
+  invocation.host ??= openPluginHostSession(context.abortSignal)
   const host = await invocation.host
   await host.session.fs.mkdir(host.path(plugin.data), { recursive: true })
   const directories = { root: plugin.root, data: await host.realpath(plugin.data) }
@@ -126,7 +126,8 @@ async function stdioServer(
   return { connection: withMcpInitializationCompatibility({ transport: entry.transport }), skills: false }
 }
 
-async function openHostSession(signal: AbortSignal | undefined): Promise<PluginHostSession & { close: () => Promise<void> }> {
+/** Open the trusted-host Sandbox session that runs the processes of plugins. Paths in it are host paths. */
+export async function openPluginHostSession(signal: AbortSignal | undefined): Promise<PluginHostSession & { close: () => Promise<void> }> {
   // SAFETY: The split specifier keeps the optional Sandbox package out of the bundle; it resolves to @vite-hub/sandbox.
   const { useSandbox } = await import("@vite-hub/" + "sandbox") as typeof import("@vite-hub/sandbox")
   const [error, session] = await useSandbox(undefined, { cwd: "/", driver: "trusted-host" }).open({ signal })
