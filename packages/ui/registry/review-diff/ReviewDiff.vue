@@ -32,11 +32,11 @@ function select(path: string, range: SelectedLineRange) {
       <ReviewDiffItem
         v-for="part in section.parts"
         :key="part.key"
-        :part="part"
+        :part
         :annotations="annotations?.[part.file.path]"
         :selected-lines="lines && (lines[part.file.path] ?? null)"
-        :collapse-above="collapseAbove"
-        :no-patch-label="noPatchLabel"
+        :collapse-above
+        :no-patch-label
         @select="select(part.file.path, $event.range)"
       >
         <template #file-header="header"><slot name="file-header" v-bind="header" /></template>

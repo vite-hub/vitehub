@@ -96,6 +96,11 @@
     margin-inline-start: auto;
   }
 
+  [data-slot="review-diff-annotation"] {
+    padding: 0.5rem 0.75rem;
+    font-size: 0.8125rem;
+  }
+
   [data-slot="review-diff-additions"] {
     color: var(--vh-success);
   }

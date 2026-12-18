@@ -47,10 +47,10 @@ const annotations = {
 </script>
 
 <template>
-  <div data-slot="example-review-diff" style="min-width: 0; max-width: 44rem">
-    <ReviewDiff :files="files" :groups="groups" :annotations="annotations">
+  <div data-slot="example-review-diff">
+    <ReviewDiff :files :groups :annotations>
       <template #annotation="{ annotation }">
-        <p style="margin: 0; padding: 0.5rem 0.75rem; font-size: 0.8125rem">{{ annotation.metadata }}</p>
+        <span>{{ annotation.metadata }}</span>
       </template>
     </ReviewDiff>
   </div>

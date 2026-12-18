@@ -58,9 +58,9 @@ function toggle() {
       </slot>
     </component>
     <div v-if="part.patch && open" :id="bodyId" data-slot="review-diff-file-body">
-      <PatchDiff :patch="part.patch" :line-annotations="shownAnnotations" :options="options" :selected-lines="shownSelection">
+      <PatchDiff :patch="part.patch" :line-annotations="shownAnnotations" :options :selected-lines="shownSelection">
         <div v-for="(annotation, index) in shownAnnotations" :key="index" :slot="`annotation-${annotation.side}-${annotation.lineNumber}`" data-slot="review-diff-annotation">
-          <slot name="annotation" :file="part.file" :annotation="annotation" />
+          <slot name="annotation" :file="part.file" :annotation />
         </div>
       </PatchDiff>
     </div>

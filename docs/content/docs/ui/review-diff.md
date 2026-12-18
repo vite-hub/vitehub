@@ -53,6 +53,8 @@ Without `groups`, the files show in the given order. A file with more changed li
 A group lists files by `path`. Add `hunks`, the 0-based indexes of the hunks in the patch of that file, to show only a part of the file.
 
 ```ts
+import type { ReviewDiffGroup } from "vite-hub/ui";
+
 const groups: ReviewDiffGroup[] = [
   {
     id: "labels",
@@ -113,13 +115,19 @@ The root has `data-slot="review-diff"`. The parts are `review-diff-group`, `revi
 | `otherLabel`           | `string`                                      | `"Other changes"`                            | Title of the group for hunks that no group cites. |
 | `noPatchLabel`         | `string`                                      | `"No diff: the file is binary or too large."` | Note for a file without `patch`. |
 
+#### Events
+
+| Event | Description |
+| --- | --- |
+| `update:selectedLines` | The reader selected lines in a file. Gets the ranges of all files by path. |
+
 #### Slots
 
 | Slot           | Props                              | Description |
 | -------------- | ---------------------------------- | ----------- |
 | `group-header` | `{ group }`                        | Content of the group heading. The default is the title. |
 | `file-header`  | `{ file, additions, deletions }`   | Content of the file header. The counts are for the hunks that this row shows. |
-| `annotation`   | `{ file, annotation }`             | Content below the line of one annotation. |
+| `annotation`   | `{ file, annotation }`             | Content below the line of one annotation. The component adds a small padding around it. |
 | `chevron`      |                                    | Icon of the file header. |
 
 ## Related

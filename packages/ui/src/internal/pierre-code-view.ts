@@ -238,6 +238,7 @@ export const PierreDiff = defineComponent({
   name: "ViteHubPierreDiff",
   inheritAttrs: false,
   props: pierreDiffProps,
+  // SAFETY: Vue uses Object as its runtime slots marker.
   slots: Object as SlotsType<PierreDiffSlots>,
   setup(props, { attrs, expose, slots }) {
     let host: HTMLElement | null = null;
