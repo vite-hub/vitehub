@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs"
 import { collectViteHubConfigInspection, collectViteHubDefinitionInspectors, collectViteHubProviderOutputEntries, collectViteHubResourceSummaries, redactInspectionValue } from "@vite-hub/internal/inspect"
 import { PROVISION_STATE_FILE, readProvisionStateSync } from "@vite-hub/internal/provision-state"
 import { isRecord } from "@vite-hub/internal/object"
-import { operationCliPath } from "@vite-hub/internal/operations"
+import { commandOf } from "@vite-hub/internal/operations"
 import { basename, dirname, relative, resolve } from "pathe"
 
 import { capabilityReaders } from "./capabilities.ts"
@@ -72,7 +72,7 @@ function operationInspector(operations: readonly AnyOperation[]) {
         { label: "Kind", value: operation.kind },
         { label: "Section", value: typeof operation.section === "string" ? operation.section : operation.section === false ? "any" : "from input" },
         { label: "Description", value: operation.description },
-        { label: "Command", value: operation.cli === false ? "none" : `vitehub ${operationCliPath(operation).namespace} ${operationCliPath(operation).command}` },
+        { label: "Command", value: operation.exclude?.cli === undefined ? `vitehub ${commandOf(operation).join(" ")}` : "none" },
       ],
       file: "operations",
       name: operation.name,

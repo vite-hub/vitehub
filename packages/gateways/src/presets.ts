@@ -1,4 +1,5 @@
 import { isRecord } from "@vite-hub/internal/object"
+import { readVercelRuntimeOidcToken } from "@vite-hub/internal/runtime/vercel-oidc"
 import { cloudflareJevBaseURL, askJev } from "./jev.ts"
 import { aiGatewayAsks, aiGatewayBinding, aiGatewayModelCredentials, aiGatewayOpenAIChat, aiGatewayOptionalCredentials, aiGatewayResponsesRoute, aiGatewaySdkOnly, aiGatewayStructuredOutputs, normalizeAiGateway, resolveAiGatewaySecret } from "./definition.ts"
 import { gatewayDiagnostics } from "./diagnostics.ts"
@@ -371,7 +372,8 @@ export function openrouter(options?: AiGatewayPresetOptions): AiModelGateway<Hos
 
 /**
  * [Vercel AI Gateway](https://vercel.com/docs/ai-gateway). Serves Codex, Claude Code, and AI SDK models, and answers
- * Jev questions as `typesafe-ai/jev`. Reads `AI_GATEWAY_API_KEY`, then `VERCEL_OIDC_TOKEN`.
+ * Jev questions as `typesafe-ai/jev`. Reads `AI_GATEWAY_API_KEY`, then `VERCEL_OIDC_TOKEN`, then the OIDC token that
+ * Vercel gives a running Function or Daemon.
  */
 export function vercel(options?: VercelGatewayOptions): AiGateway<{ ask: true, routes: HostedRoutes }> {
   const envSecret = (field: "apiKey" | "oidcToken"): AiGatewaySecret => async context => {
@@ -379,7 +381,7 @@ export function vercel(options?: VercelGatewayOptions): AiGateway<{ ask: true, r
     return await readAiGatewayEnv(context, "vercel", field) as string | AiGatewaySealedSecret | undefined
   }
   const apiKey = envSecret("apiKey")
-  const oidcToken = envSecret("oidcToken")
+  const oidcToken: AiGatewaySecret = async context => await resolveAiGatewaySecret(envSecret("oidcToken"), context) ?? await readVercelRuntimeOidcToken()
   const explicitKey = options && Object.hasOwn(options, "apiKey")
   const definition = preset({
     name: "vercel",

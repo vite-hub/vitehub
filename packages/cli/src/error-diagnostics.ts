@@ -17,7 +17,7 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     CLI_CONSOLE_OUTDATED: {
       fix: "Update the Console, or pin `@vite-hub/cli` to the version that your Console runs.",
-      why: ({ console, name }: { console?: unknown, name?: unknown }) => `${String(console)} has no operation ${String(name)}: this Console is older than the CLI.`,
+      why: ({ console, name }: { console?: unknown, name?: unknown }) => `${String(console)} does not serve ${String(name)} as this CLI calls it: this Console is older than the CLI.`,
     },
     CLI_CONSOLE_REQUEST_FAILED: {
       fix: ({ fix }: { fix?: unknown }) => typeof fix === "string" ? fix : "Check that you are an owner or admin of the team, and that the key opens the app. Run `vitehub whoami` to see both.",
@@ -248,6 +248,10 @@ export const cliErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     SETUP_DEPLOY_PREVIEW_CONTAINERS: {
       why: "Wrangler can create a Container app during a Worker version upload even when binding provisioning is disabled. Nothing was deployed.",
       fix: "Use a preview build without Containers, or deploy to a dedicated non-production Worker without --preview.",
+    },
+    SETUP_DEPLOY_PREVIEW_OIDC_BINDINGS: {
+      why: ({ bindings }: { bindings: string }) => `A Worker version with \`federated_credentials\` or \`oidc_tokens\` bindings gets no URL, and the \`previews\` block of the Wrangler config does not declare ${bindings}. Nothing was deployed.`,
+      fix: "Declare each of these bindings by name under `previews` in your Wrangler config and rebuild. Then deploy runs `wrangler preview`. Or deploy to production without --preview.",
     },
     SETUP_DEPLOY_PREVIEW_RESOURCES: {
       why: ({ targets }: { flags: string, targets: string }) => `The preview could write to production resources. ${targets} Nothing was deployed.`,

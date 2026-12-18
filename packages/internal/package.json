@@ -288,6 +288,11 @@
       "import": "./dist/runtime/vercel-hosted.js",
       "default": "./dist/runtime/vercel-hosted.js"
     },
+    "./runtime/oidc-exchange": {
+      "types": "./dist/runtime/oidc-exchange.d.ts",
+      "import": "./dist/runtime/oidc-exchange.js",
+      "default": "./dist/runtime/oidc-exchange.js"
+    },
     "./runtime/vercel-oidc": {
       "types": "./dist/runtime/vercel-oidc.d.ts",
       "import": "./dist/runtime/vercel-oidc.js",
@@ -597,14 +602,14 @@
     "@standard-schema/spec": "catalog:runtime",
     "@types/node": "catalog:tooling",
     "@vercel/nft": "catalog:vercel",
-    "birpc": "catalog:runtime",
     "h3": "catalog:unjs",
     "magic-string": "^1.4.5",
     "minimatch": "catalog:workspace",
     "nostics": "catalog:runtime",
     "pathe": "catalog:unjs",
     "resolve-pkg-maps": "^1.0.0",
-    "semver": "^7.8.6"
+    "semver": "^7.8.6",
+    "whocalls": "catalog:runtime"
   },
   "devDependencies": {
     "@babel/types": "^8.1.3",

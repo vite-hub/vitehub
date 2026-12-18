@@ -73,7 +73,7 @@ export async function installStandaloneOperationRpc(config: { root?: string, plu
   ].join("\n")
   await writeFileIfChanged(handler, source)
   const kit = createNitroServerKit(Reflect.get(config, "nitro"))
-  kit.addHandler({ handler, meta: { ...ownAccessRouteMeta }, route: operationRpcPath })
+  kit.addHandler({ handler, meta: { ...ownAccessRouteMeta }, route: `${operationRpcPath}/**` })
   const devHandlers: unknown = kit.config.devHandlers
   const signed: Array<{ handler?: unknown, route?: string }> = Array.isArray(devHandlers) ? [...devHandlers] : []
   addViteHubDevPeerDevHandler(signed)

@@ -2,8 +2,9 @@ import { isRecord } from "@vite-hub/internal/object"
 import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-lookup"
 import { aiGatewayBinding, aiGatewayLanguageModel, aiGatewayOpenAIChat, aiGatewayResponsesRoute, aiGatewayStructuredOutputs, aiGatewaySupports, resolveAiGatewayModelRoute } from "./definition.ts"
 import { gatewayDiagnostics } from "./diagnostics.ts"
+import { aiGatewayKeyCoolDownMs, coolDownAiGatewayKey } from "./key-pool.ts"
 
-import type { LanguageModelV4, LanguageModelV4CallOptions } from "@ai-sdk/provider"
+import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4StreamResult } from "@ai-sdk/provider"
 import type { AiGatewayLanguageModelRoute, AiGatewayModelRoute } from "./definition.ts"
 import type { AiGateway, AiGatewayCapabilities, AiGatewayRoute } from "./types.ts"
 
@@ -145,9 +146,20 @@ async function createModel(name: string, modelId: string, api: AiGatewayModelApi
   }).languageModel(modelId)
 }
 
+function keyRestsUntil(error: unknown): number | undefined {
+  if (!isRecord(error) || (error.statusCode !== 401 && error.statusCode !== 403 && error.statusCode !== 429)) return
+  const retryAfter = isRecord(error.responseHeaders) ? error.responseHeaders["retry-after"] : undefined
+  const seconds = typeof retryAfter === "string" && retryAfter.trim() ? Number(retryAfter) : Number.NaN
+  const time = Number.isFinite(seconds) ? Date.now() + seconds * 1000 : typeof retryAfter === "string" ? Date.parse(retryAfter) : Number.NaN
+  return Number.isFinite(time) && time > Date.now() ? time : Date.now() + aiGatewayKeyCoolDownMs
+}
+
 /**
  * An AI SDK language model that sends its requests through the gateway. The gateway resolves its URL, key, and headers
  * for each request, from the values that you passed to the preset or from `process.env`.
+ *
+ * With a list of keys, each request uses the next key. When the provider rejects the key or rate limits it, the key
+ * rests and the request runs once more on the next key.
  *
  * @example
  * import { generateText } from 'ai'
@@ -180,11 +192,25 @@ export function languageModel<const TRoutes extends AiGatewayRoute, const TApis 
   const provider = packageOf(gateway, api)
   const structuredOutputs = Reflect.get(gateway, aiGatewayStructuredOutputs) === true
   const nativeChat = api === "chat" && provider === "@ai-sdk/openai"
-  const model = async ({ abortSignal, providerOptions }: LanguageModelV4CallOptions) => {
-    const resolved = await resolveAiGatewayModelRoute(gateway, route, abortSignal ? { abortSignal } : {})
+  async function call<T>({ abortSignal, providerOptions }: LanguageModelV4CallOptions, run: (model: LanguageModelV4) => PromiseLike<T>): Promise<T> {
     const transport = typeof binding === "string" ? bindingFetch(gateway.name, binding) : options.fetch
     const fetch = nativeChat ? openAIChatFetch(providerOptions, transport) : transport
-    return await createModel(gateway.name, id, api, provider, resolved, fetch, structuredOutputs)
+    let rested: { error: unknown, key: string } | undefined
+    for (;;) {
+      const resolved = await resolveAiGatewayModelRoute(gateway, route, abortSignal ? { abortSignal } : {}, rested ? { avoidApiKey: rested.key } : {})
+      const key = resolved.keyLabel ? resolved.apiKey : undefined
+      if (rested && key === rested.key) throw rested.error
+      try {
+        return await run(await createModel(gateway.name, id, api, provider, resolved, fetch, structuredOutputs))
+      }
+      catch (error) {
+        const until = key ? keyRestsUntil(error) : undefined
+        if (!key || until === undefined) throw error
+        coolDownAiGatewayKey(gateway, key, until)
+        if (rested) throw error
+        rested = { error, key }
+      }
+    }
   }
   function request(callOptions: LanguageModelV4CallOptions): LanguageModelV4CallOptions {
     const format = callOptions.responseFormat
@@ -202,9 +228,84 @@ export function languageModel<const TRoutes extends AiGatewayRoute, const TApis 
     get supportedUrls() {
       return createModel(gateway.name, id, api, provider, { apiKey: "unused", auth: "bearer", baseURL: "https://gateway.invalid", headers: [] }, undefined, structuredOutputs).then(resolved => resolved.supportedUrls)
     },
-    doGenerate: async callOptions => await (await model(callOptions)).doGenerate(request(callOptions)),
-    doStream: async callOptions => await (await model(callOptions)).doStream(request(callOptions)),
+    doGenerate: async callOptions => await call(callOptions, model => model.doGenerate(request(callOptions))),
+    doStream: async callOptions => await call(callOptions, model => model.doStream(request(callOptions))),
   }
   const modelRoute: AiGatewayLanguageModelRoute = Object.freeze({ api, gateway: gateway.name, modelId: id })
   return Object.defineProperty(languageModel, aiGatewayLanguageModel, { value: modelRoute })
+}
+
+export interface FallbackModelOptions {
+  /** Called each time a model fails and the request moves to the next one, for example to log the error. */
+  onFallback?: (event: { error: unknown, from: LanguageModelV4, to: LanguageModelV4 }) => void
+}
+
+const streamPreamble = new Set(["custom", "raw", "response-metadata", "stream-start"])
+
+async function startedStream(result: LanguageModelV4StreamResult): Promise<LanguageModelV4StreamResult> {
+  const reader = result.stream.getReader()
+  const held: Awaited<ReturnType<typeof reader.read>>[] = []
+  for (;;) {
+    const next = await reader.read()
+    held.push(next)
+    if (next.done || !streamPreamble.has(next.value.type)) break
+  }
+  const last = held.at(-1)
+  if (last && !last.done && last.value.type === "error") {
+    await reader.cancel()
+    throw last.value.error
+  }
+  return {
+    ...result,
+    stream: new ReadableStream({
+      cancel: async reason => await reader.cancel(reason),
+      async pull(controller) {
+        const next = held.shift() ?? await reader.read()
+        if (next.done) controller.close()
+        else controller.enqueue(next.value)
+      },
+    }),
+  }
+}
+
+/**
+ * An AI SDK language model that sends each request to the first model and, when that model fails before it produced
+ * any output, to the next one. The error of the last model surfaces. A request that the caller aborted is not sent
+ * again. The models can use different gateways, and each one reads only its own `providerOptions`.
+ *
+ * @example
+ * import { generateText } from 'ai'
+ * import { anthropic, openai } from '@vite-hub/gateways'
+ * import { fallbackModel, languageModel } from '@vite-hub/gateways/ai-sdk'
+ *
+ * const model = fallbackModel([languageModel(openai(), 'gpt-6.3'), languageModel(anthropic(), 'claude-opus-5-5')])
+ * await generateText({ model, prompt: 'Hello' })
+ */
+export function fallbackModel(models: readonly LanguageModelV4[], options: FallbackModelOptions = {}): LanguageModelV4 {
+  const [first] = models
+  if (!first) throw gatewayDiagnostics.GATEWAYS_R0001({ message: "[vitehub] fallbackModel(models) needs a list with one model or more." })
+  async function call<T>(callOptions: LanguageModelV4CallOptions, run: (model: LanguageModelV4) => PromiseLike<T>): Promise<T> {
+    let model = first
+    for (let index = 1; ; index++) {
+      try {
+        return await run(model)
+      }
+      catch (error) {
+        const next = models[index]
+        if (!next || callOptions.abortSignal?.aborted) throw error
+        options.onFallback?.({ error, from: model, to: next })
+        model = next
+      }
+    }
+  }
+  return {
+    specificationVersion: "v4",
+    provider: first.provider,
+    modelId: first.modelId,
+    get supportedUrls() {
+      return first.supportedUrls
+    },
+    doGenerate: async callOptions => await call(callOptions, model => model.doGenerate(callOptions)),
+    doStream: async callOptions => await call(callOptions, async model => await startedStream(await model.doStream(callOptions))),
+  }
 }

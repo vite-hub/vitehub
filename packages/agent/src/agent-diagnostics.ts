@@ -1265,7 +1265,7 @@ const agentDiagnosticHandles = defineDiagnostics({
     },
     AGENT_INVOCATION_DRIVER_INTERRUPTED: {
       why: ({ id }: { id: string }) => `[vitehub] Agent Invocation ${JSON.stringify(id)} was interrupted while its Driver ran, and ViteHub did not run the Driver again. A second run could repeat model calls and tool side effects.`,
-      fix: "Start a new turn. Before you do, check the work that the interrupted Driver did, such as tool calls with side effects. The journal record and its observations show how far it got.",
+      fix: "Start a new turn. Before you do, check the work that the interrupted Driver did, such as tool calls with side effects. The journal record and its observations show how far it got. For a model Driver, set `stepLog: true` in the Invocations journal, and a Workflow retry continues the turn from its last finished step.",
     },
     AGENT_R0872: withFix("Keep the Agent Dev Loop client connected until the Invocation ends, then run the request again."),
     AGENT_R0873: withFix("Keep the Agent Dev Loop client connected until the command ends, then run the command again."),
@@ -2061,7 +2061,7 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Check that the Invocations store in `defineAgentInvocations({ store })` is reachable and answers in time. A retry helps when the store was only slow.",
     },
     AGENT_INVOCATION_STORE_UNCONFIRMED: {
-      why: ({ step }: { step: "confirm the accepted Workflow Invocation" | "confirm the Workflow Invocation dispatch" | "confirm the Workflow Invocation handoff" | "persist the claimed Invocation run metadata" | "persist the Invocation running state" | "persist the Workflow dispatch intent" | "transfer the Invocation execution claim" }) => `Could not ${step}.`,
+      why: ({ step }: { step: "confirm the accepted Workflow Invocation" | "confirm the Workflow Invocation dispatch" | "confirm the Workflow Invocation handoff" | "persist the claimed Invocation run metadata" | "persist the Invocation running state" | "persist the Workflow dispatch intent" | "record a step of the Workflow turn" | "record the end of the queued Workflow turn" | "transfer the Invocation execution claim" }) => `Could not ${step}.`,
       fix: "Check that the Invocations store of the Agent is reachable and can write, then retry the Invocation. Strict enforcement and Channel replay wait for the store to confirm each step.",
     },
     AGENT_INVOCATION_TOOL_NAME_TAKEN: {

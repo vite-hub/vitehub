@@ -1,6 +1,6 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 
-import { applyAgentInvocationStoreUpdate } from "../invocations.ts"
+import { applyAgentInvocationStoreUpdate, markInstanceLocalAgentInvocationStore } from "../invocations.ts"
 import { countRetentionDue, createSizeRetentionCadence } from "./retention.ts"
 import { normalizeRetention } from "../internal/retention-policy.ts"
 import { searchableAgentInvocationText } from "./search.ts"
@@ -154,6 +154,7 @@ function journalSchema(table: string) {
   const claimsTable = `${table}_claims`
   const supersededTable = `${table}_superseded_claims`
   const observationTable = `${table}_observations`
+  const stepsTable = `${table}_steps`
   return {
     tables: [
       `CREATE TABLE IF NOT EXISTS ${table} (
@@ -184,6 +185,12 @@ function journalSchema(table: string) {
         id TEXT NOT NULL,
         claim_id TEXT NOT NULL,
         PRIMARY KEY (id, claim_id)
+      )`,
+      `CREATE TABLE IF NOT EXISTS ${stepsTable} (
+        id TEXT NOT NULL,
+        key TEXT NOT NULL,
+        value TEXT NOT NULL,
+        PRIMARY KEY (id, key)
       )`,
       `CREATE TABLE IF NOT EXISTS ${table}_schema (id INTEGER PRIMARY KEY CHECK (id = 1), fingerprint TEXT NOT NULL)`,
     ],
@@ -235,6 +242,17 @@ function journalSchema(table: string) {
         BEGIN
           DELETE FROM ${supersededTable} WHERE id = OLD.id;
         END`,
+      `CREATE TRIGGER IF NOT EXISTS ${stepsTable}_delete
+        AFTER DELETE ON ${table}
+        BEGIN
+          DELETE FROM ${stepsTable} WHERE id = OLD.id;
+        END`,
+      `CREATE TRIGGER IF NOT EXISTS ${stepsTable}_terminal
+        AFTER UPDATE OF status ON ${table}
+        WHEN NEW.status IN ('completed', 'failed', 'cancelled')
+        BEGIN
+          DELETE FROM ${stepsTable} WHERE id = NEW.id;
+        END`,
     ],
     columns: {
       [table]: ["search", "agent_name", "search_version", "summary", "capability_ids", "updated_at"],
@@ -247,7 +265,7 @@ async function hasCurrentJournalSchema(client: Client, table: string): Promise<b
   const schema = journalSchema(table)
   const [objects, ...columns] = await client.batch([
     `SELECT type, lower(name) AS name FROM sqlite_master
-      WHERE tbl_name COLLATE NOCASE IN ('${table}', '${table}_claims', '${table}_superseded_claims', '${table}_observations')`,
+      WHERE tbl_name COLLATE NOCASE IN ('${table}', '${table}_claims', '${table}_superseded_claims', '${table}_observations', '${table}_steps')`,
     ...Object.keys(schema.columns).map(name => `PRAGMA table_info(${name})`),
   ], "read")
   const names = new Set(objects!.rows.map(row => `${row.type}:${row.name}`))
@@ -320,8 +338,8 @@ interface PendingUpdate {
 
 const ownedClients = new WeakSet<Client>()
 
-function isLocalLibsqlUrl(url: string): boolean {
-  return url === ":memory:" || /^file:/i.test(url)
+function isLocalLibsqlStore({ client, url }: LibsqlAgentInvocationStoreOptions): boolean {
+  return client ? client.protocol === "file" : url !== undefined && (url === ":memory:" || /^file:/i.test(url))
 }
 
 /** Marks a libSQL client created for the journal as owned by ViteHub. */
@@ -337,7 +355,8 @@ export async function createOwnedLibsqlClientAsync(config: Config): Promise<Clie
 }
 
 export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationStoreOptions = {}): Required<AgentInvocationStore> {
-  return createSqliteJournalStore(options)
+  const store = createSqliteJournalStore(options)
+  return isLocalLibsqlStore(options) ? markInstanceLocalAgentInvocationStore(store) : store
 }
 
 export function createFileBackedWasmJournalStore(options: LibsqlAgentInvocationStoreOptions & { client: Client }, backingFile: string): Required<AgentInvocationStore> {
@@ -354,11 +373,8 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     size: "any",
     error: retentionError,
   })
-  if (maxSize !== false) {
-    const isFileProtocol = options.client ? options.client.protocol === "file" : isLocalLibsqlUrl(options.url!)
-    if (!isFileProtocol) {
-      throw retentionError("SQLite Agent Invocation maxSize needs a local SQLite file. Remote libSQL databases do not support it.")
-    }
+  if (maxSize !== false && !isLocalLibsqlStore(options)) {
+    throw retentionError("SQLite Agent Invocation maxSize needs a local SQLite file. Remote libSQL databases do not support it.")
   }
   let activeClient: Client | undefined = options.client
   let clientPromise: Promise<Client> | undefined
@@ -891,6 +907,11 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
       return typeof claimToken === "string" ? claimToken : undefined
     },
     get: read,
+    async getSteps(id) {
+      const client = await initialize()
+      const result = await client.execute({ args: [id], sql: `SELECT key, value FROM ${table}_steps WHERE id = ? ORDER BY rowid` })
+      return result.rows.map(row => ({ key: String(row.key), value: String(row.value) }))
+    },
     getSummary: readSummary,
     async list(input: AgentInvocationListOptions = {}): Promise<AgentInvocationListResult> {
       const client = await initialize()
@@ -1063,6 +1084,19 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
           args: [id, claimId],
           sql: `DELETE FROM ${table}_claims WHERE id = ? AND claim_id = ?`,
         })
+      })
+    },
+    async putStep(id, claimId, step) {
+      return write(async () => {
+        await initialize()
+        await prepareWrite()
+        const result = await executeWrite({
+          args: [id, step.key, step.value, id, claimId, id],
+          sql: `INSERT OR IGNORE INTO ${table}_steps (id, key, value)
+            SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM ${table}_claims WHERE id = ? AND claim_id = ?)
+              AND EXISTS (SELECT 1 FROM ${table} WHERE id = ? AND status NOT IN ('completed', 'failed', 'cancelled'))`,
+        })
+        return result.rowsAffected > 0
       })
     },
     async update(id, input, claimId) {

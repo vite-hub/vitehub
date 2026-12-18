@@ -2,6 +2,7 @@
 import { Button, Empty, Icon } from "@vite-hub/ui"
 import { Command, CommandInput, CommandItem, CommandList } from "@ui-sdk/vue/command"
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from "@ui-sdk/vue/dialog"
+import { useShortcut } from "@ui-sdk/vue/shortcuts"
 import { useOnline } from "@vueuse/core"
 import { createDocsPageSearch, docsSectionForPath, docsSectionHome } from "#docs/navigation"
 import { loadDocsSearch, type DocsSearch } from "../utils/docs-search"
@@ -12,6 +13,7 @@ const icons = useDocsIcons()
 const open = useDocsSearchOpen()
 const online = useOnline()
 const inputId = useId()
+const field = useTemplateRef<HTMLElement>("field")
 const searchTerm = ref("")
 const status = ref<"idle" | "loading" | "ready" | "error">("idle")
 const rank = shallowRef<DocsSearch>()
@@ -51,7 +53,8 @@ watch(open, (value) => {
   if (value) void load()
   else searchTerm.value = ""
 }, { immediate: true })
-useDocsShortcut("k", () => { open.value = !open.value })
+useShortcut("mod+k", () => { open.value = true }, { description: "Search docs" })
+useShortcut(() => field.value ? "mod+k" : null, () => { open.value = false }, () => ({ layer: field.value }))
 </script>
 
 <template>
@@ -60,7 +63,7 @@ useDocsShortcut("k", () => { open.value = !open.value })
     <DialogContent class="vh-docs-search-modal">
       <DialogTitle class="sr-only">Search docs</DialogTitle>
       <Command v-model:query="searchTerm" :filter="false" auto-highlight>
-        <div class="vh-search-field">
+        <div ref="field" class="vh-search-field">
           <Icon name="i-lucide-search" class="size-5 shrink-0 text-muted" />
           <CommandInput :id="inputId" aria-label="Search docs" placeholder="Search docs…" autocomplete="off" :spellcheck="false" />
           <Button variant="ghost" aria-label="Close search" class="size-10 justify-center p-0 pointer-coarse:size-11" @click="open = false">

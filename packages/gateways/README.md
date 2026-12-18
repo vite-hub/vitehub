@@ -46,6 +46,8 @@ Put `providerOptions` under the gateway name for compatible Chat (such as `{ ope
 
 Chat keeps JSON mode for schema output. It adds the JSON schema to the system instructions if you supply them, or to the user message if you do not. `ask()` validates the result locally and accepts schemas with optional fields. `emulate()` sends the schema as a structured output instead.
 
+`fallbackModel(models)` from `@vite-hub/gateways/ai-sdk` returns one AI SDK model for a list of models. When a model fails before it produced any output, the request goes to the next one, and the error of the last model surfaces. See [Fall back to another model](https://vitehub.dev/docs/gateways/server-api#fall-back-to-another-model).
+
 ## Get typed data from one call
 
 `ask(prompt, { model, schema })` sends one request to an AI SDK model and returns the answer that the schema validated, as `[error, data]`. It needs the `ai` package. Use `languageModel(gateway, modelId)` to send it through any gateway:
@@ -174,7 +176,7 @@ The `gemini` route serves the Gemini CLI, which reads `GOOGLE_GEMINI_BASE_URL` a
 
 A preset reads each value that you do not pass when it sends a request. Direct `gateway.ask()` calls, including imports from `vite-hub/gateways`, read `process.env`: `VITEHUB_<PRESET>_<FIELD>` first, such as `VITEHUB_TYPESAFE_API_KEY`, then the vendor variable in the table. Provider Drivers and ask Drivers supply Server Env, with the Cloudflare bindings of the request. `languageModel()` reads `process.env`, also in an AI SDK model Driver. For a direct call with provider-backed Server Env or request bindings, load the values in your application and pass them to the preset.
 
-Vercel keeps its credentials in separate Server Env fields: `vercel.apiKey` reads `AI_GATEWAY_API_KEY`, and `vercel.oidcToken` reads `VERCEL_OIDC_TOKEN`. The API key takes precedence; a token uses OIDC authentication even when an Env provider supplies it.
+Vercel keeps its credentials in separate Server Env fields: `vercel.apiKey` reads `AI_GATEWAY_API_KEY`, and `vercel.oidcToken` reads `VERCEL_OIDC_TOKEN`. The API key takes precedence; a token uses OIDC authentication even when an Env provider supplies it. A deployed Vercel Function or Daemon needs neither variable: without them, `vercel()` uses the OIDC token that Vercel gives each request or Daemon.
 
 A value that you pass replaces its variable. Pass the values when the application stores the credentials, for example one key for each tenant:
 
@@ -202,6 +204,8 @@ anthropic({ apiKey: keys })
 Each Agent Invocation uses the next key in round-robin order and keeps it for its whole provider session. A key that resolves to `undefined` or an empty string is skipped. When no key resolves, the request fails like a missing key.
 
 When a provider Driver fails with `PROVIDER_QUOTA_EXHAUSTED`, `PROVIDER_AUTHENTICATION_FAILED`, or a rate limit before it produced any output or tool call, the key rests until the reset time of the error, or one hour. The Invocation then runs once more on the next key. After output or a tool call, the error surfaces as for one key. The rest state lives in memory, in each process.
+
+`languageModel()` uses the next key for each model request. When the provider answers 401, 403, or 429, the key rests until the `retry-after` time of the response, or one hour, and the request runs once more on the next key. A Driver and a model that share one gateway object share the rest state.
 
 The usage record of an Invocation names its key in `credentialSource.label`, as `<preset>#<position>`, such as `anthropic#2`. The position is 1-based in your list, and the label never holds the secret. A list does not balance spend: use the spend limit of each key in the provider's console as the budget.
 

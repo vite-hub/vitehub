@@ -265,7 +265,7 @@ function preserveAntigravityInstallPath(environment: Record<string, string>): vo
   }
 }
 
-/** The NDJSON file in the invocation's private root where the provider runtime appends a session line and then every event. */
+/** File name for callers that opt into a provider session log. */
 export const providerEventLogFile = "provider-events.ndjson"
 
 interface ProviderSessionLog {
@@ -1662,7 +1662,7 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
         let executionError: unknown
         let forceKill: ReturnType<typeof setTimeout> | undefined
         let termination: Promise<void> | undefined
-        const killProcessGroup = (killSignal: NodeJS.Signals) => {
+        const killProcessGroup = (killSignal: NodeJS.Signals | 0) => {
           if (!child.pid) return false
           try {
             process.kill(-child.pid, killSignal)
@@ -1681,7 +1681,12 @@ export function localWorkspaceHost(hostOptions: { path?: readonly string[] | (()
           termination = new Promise((resolve) => {
             forceKill = setTimeout(() => {
               killProcessGroup("SIGKILL")
-              resolve()
+              const exitDeadline = Date.now() + 1000
+              const waitForExit = () => {
+                if (Date.now() < exitDeadline && killProcessGroup(0)) setTimeout(waitForExit, 5)
+                else resolve()
+              }
+              waitForExit()
             }, 250)
           })
         }
@@ -2944,7 +2949,7 @@ async function startProviderDriver<
     : undefined
   const durableResumeState = state.sessionStore
     ? await waitForProviderOperation(
-        state.sessionStore.consume(),
+        state.sessionStore.consume(context.runtime.run?.messageId),
         effectiveSignal,
         () => undefined,
         cleanup => deferSessionConsume(state, cleanup),
@@ -3095,7 +3100,6 @@ async function startProviderDriver<
     .some(args => typeof args === "string" && args.includes("developer_instructions")
       && !(auxiliary && args.includes(generatedCodexInstructionsArg ?? "\u0000")))
   const codexDeveloperInstructions = options.provider === "codex"
-    && !options.sandbox
     && instructions
     && materializeInstructions
     && !preserveNativeInstructions
@@ -3145,7 +3149,7 @@ async function startProviderDriver<
       claudeSandboxPromptFile = ".claude/vitehub-system-prompt.md"
       providerSandboxHomeFiles[claudeSandboxPromptFile] = instructions
     }
-    else {
+    else if (codexDeveloperInstructions === undefined) {
       const { homeInstructionFile } = providerHarnessProfile(options.provider)
       if (homeInstructionFile) providerSandboxHomeFiles[homeInstructionFile] = instructions
       else turnInstructions = instructions
@@ -3280,7 +3284,6 @@ async function startProviderDriver<
     ...(launchArgs === undefined ? {} : { launchArgs }),
   }).filter(([, value]) => value !== undefined))
   const runtimeSettings = providerRuntimeSettings(options.provider, options.agentId, settings)
-  const eventLogRoot = temporaryRoot?.root ?? launchRoot
   const permissions = options.permissions ?? defaultAgentProviderPermissions
   const sandboxPolicy = options.provider === "codex" && (permissions === "allow-edits" || permissions === "allow-edits-unattended")
     ? await codexWorkspaceWritePolicy(options.workspaceWrite, state.providerSandbox
@@ -3326,11 +3329,11 @@ async function startProviderDriver<
     ...(sandboxPolicy ? { sandboxPolicy } : {}),
     threadId,
   }), effectiveSignal, () => finalizeDeferredRuntime(state), cleanup => deferRuntimeCleanup(state, cleanup), () => finalizeDeferredRuntime(state))
-  const eventLogPath = sessionLog ? await sessionLog.path : eventLogRoot && join(eventLogRoot, providerEventLogFile)
-  if (eventLogPath) {
+  if (sessionLog) {
+    const eventLogPath = await sessionLog.path
     await mkdir(dirname(eventLogPath), { mode: 0o700, recursive: true })
     state.eventLog = await open(eventLogPath, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NONBLOCK, 0o600)
-    if (!sessionLog?.wroteMetadata) {
+    if (!sessionLog.wroteMetadata) {
       await state.eventLog.appendFile(`${JSON.stringify({
         type: "meta",
         kind: providerHarnessProfiles[options.provider].runtimeKind,
@@ -3340,7 +3343,7 @@ async function startProviderDriver<
         threadId,
         startedAt: session.createdAt ?? new Date().toISOString(),
       })}\n`)
-      if (sessionLog) sessionLog.wroteMetadata = true
+      sessionLog.wroteMetadata = true
     }
   }
   const resumed = session.resumed
@@ -3374,6 +3377,10 @@ async function startProviderDriver<
   const prompt = providerPrompt(context.messages, resumed, context.prompt, replayAttachments) || (attachments?.length ? "Inspect the attached image." : undefined)
   if (!prompt) throw agentDiagnostics.AGENT_R0718({ message: "[vitehub] Provider Agent Driver invocation requires a prompt, user message, or image attachment." })
   effectiveSignal?.throwIfAborted()
+  if (state.sessionStore && session.cursor !== undefined && context.runtime.run?.messageId) {
+    await state.sessionStore.begin({ cursor: session.cursor, instructions: state.developerInstructionsDigest }, context.runtime.run.messageId)
+    state.sessionBegun = true
+  }
   return { attachmentReport, attachments, gateway, prompt, resumed, session, turnInstructions }
 }
 

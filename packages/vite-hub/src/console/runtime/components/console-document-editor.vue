@@ -4,6 +4,7 @@ import { consoleTimeOfDay } from "../client/format";
 import { today } from "@internationalized/date";
 import { Button } from "@ui-sdk/vue/button";
 import { DateInput, DateInputSegment } from "@ui-sdk/vue/date-input";
+import { useShortcut } from "@ui-sdk/vue/shortcuts";
 import { TimeInput, TimeInputSegment } from "@ui-sdk/vue/time-input";
 import { useElementSize, useMediaQuery } from "@vueuse/core";
 import { computed, defineAsyncComponent, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
@@ -1507,17 +1508,8 @@ function toggleMode(): void {
   void changeMode(mode.value === "rich" ? "source" : "rich");
 }
 
-function onKeydown(event: KeyboardEvent): void {
-  if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-  if (event.key.toLowerCase() === "s") {
-    event.preventDefault();
-    void saveFromShortcut();
-  }
-  if (event.key === "/" && !creating.value && hasBody.value) {
-    event.preventDefault();
-    toggleMode();
-  }
-}
+useShortcut("mod+s", () => void saveFromShortcut(), { description: "Save the document" });
+useShortcut("mod+/", toggleMode, { description: "Switch between rich text and source", when: () => !creating.value && hasBody.value });
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
   if (!dirty.value && !localChanged.value && !sharedGone.value && ![...markdownFields].some(field => field.pending())) return;
@@ -1885,7 +1877,6 @@ onBeforeRouteUpdate((to, from) => {
   if (to.query.locale !== from.query.locale) return beforeLeaveDocument();
 });
 onMounted(() => {
-  window.addEventListener("keydown", onKeydown);
   window.addEventListener("beforeunload", onBeforeUnload);
   const saved: unknown = window.history.state?.vitehubDocumentSavedAt;
   if (String(saved) === saved) savedAt.value = saved;
@@ -1897,7 +1888,6 @@ onBeforeUnmount(() => {
   clearTimeout(savingShowTimer);
   clearTimeout(savingHideTimer);
   clearTimeout(autosaveTimer);
-  window.removeEventListener("keydown", onKeydown);
   window.removeEventListener("beforeunload", onBeforeUnload);
 });
 

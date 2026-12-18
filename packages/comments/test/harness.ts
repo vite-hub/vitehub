@@ -7,11 +7,18 @@ import { drizzle as drizzleNodeSqlite } from "drizzle-orm/node-sqlite"
 import { defineComments } from "../src/index.ts"
 import { installComments } from "../src/install.ts"
 import { commentsTables } from "../src/tables.ts"
+import { failureStatus } from "@vite-hub/internal/operations"
 
+import type { Result } from "@vite-hub/internal/operations"
+import type { OperationRpcTestResult } from "../../internal/test-utils/operation-rpc.ts"
 import type { CommentsDatabase } from "../src/operations-core/store.ts"
 import type { DefineCommentsOptions, ElementAnchor } from "../src/types.ts"
 
 export const commentsMigration: string = commentsTables.map(statement => `${statement};`).join("\n")
+
+export function outcome(result: Result): OperationRpcTestResult {
+  return result.ok ? { ok: true, output: result.output } : { failure: { ...result.failure, status: result.failure.status ?? failureStatus(result.failure.code) }, ok: false }
+}
 
 export async function createDatabase(): Promise<CommentsDatabase> {
   const client = createClient({ url: ":memory:" })

@@ -161,7 +161,8 @@ async function crawl(baseInput, outDir) {
   async function mcpTool(key, name, args) {
     const { status, message } = await mcp("tools/call", { name, arguments: args }, ++mcpId)
     const result = message?.result
-    const content = (result?.content ?? []).map(part => part.type === "text" ? part.text : JSON.stringify(part)).join("\n")
+    const parts = (result?.content ?? []).map(part => part.type === "text" ? part.text : JSON.stringify(part))
+    const content = parts.join("\n")
     let body = content
     try {
       body = stableJson(JSON.parse(content))
@@ -170,7 +171,7 @@ async function crawl(baseInput, outDir) {
       // Non-JSON tool output is recorded as raw normalized text.
     }
     record(key, { status, type: result?.isError ? "mcp/error" : message?.error ? `mcp/error ${message.error.code}` : "mcp/result" }, normalizeText(body))
-    return content
+    return parts
   }
 
   function record(key, meta, body) {
@@ -225,7 +226,7 @@ async function crawl(baseInput, outDir) {
   } })
   if (initialized) {
     await runJob({ key: "MCP list-pages", run: async () => {
-      const list = await mcpTool("MCP list-pages", "list-pages", {})
+      const [list] = await mcpTool("MCP list-pages", "list-pages", {})
       try {
         for (const page of JSON.parse(list)) if (typeof page?.path === "string") enqueuePage(page.path)
       }

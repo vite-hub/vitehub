@@ -18,7 +18,7 @@ async function app(options?: Parameters<typeof consoleEventsFixture>[0]) {
   return fixture;
 }
 
-const signedCall = () => new Request(`${origin}/_vitehub/rpc`, { method: "POST", headers: { origin: "https://console.vitehub.dev" } });
+const signedCall = () => new Request(`${origin}/_vitehub/rpc/project.get`, { method: "POST", headers: { origin: "https://console.vitehub.dev" } });
 
 function sessionStorage() {
   const cache = new Map<string, string>();
@@ -175,7 +175,7 @@ describe("the app session", () => {
   it("reads the app session of the request and who impersonates in it", async () => {
     const fixture = await app();
     const api = createAuthConsole(fixture.auth, {}, fixture.store);
-    const request = (cookie: string) => new Request(`${origin}/_vitehub/rpc`, { headers: { cookie } });
+    const request = (cookie: string) => new Request(`${origin}/_vitehub/rpc/project.get`, { headers: { cookie } });
     expect(await api.session(request(""))).toEqual([undefined, null]);
     expect(await api.session(request(fixture.operator.cookie))).toEqual([undefined, {
       user: { id: fixture.operator.id, email: "operator@example.com" },

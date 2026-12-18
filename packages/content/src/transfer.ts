@@ -8,6 +8,7 @@ import { isVitehubOwnedPath } from "@vite-hub/internal/owned-paths"
 import { ViteHubError } from "@vite-hub/runtime"
 import * as v from "valibot"
 
+import { contentCliFailure } from "./cli.ts"
 import { parseDocumentFile } from "./documents.ts"
 import { sameValue } from "./frontmatter.ts"
 import { contentWriteRequestBytes } from "./results.ts"
@@ -95,18 +96,18 @@ function references(doc: Document, schema: ContentDevSchemaResult, media: string
 async function getBlob(target: CliOperationCall, location: Location) {
   const result = await callOperationFromCli(target, "blob.get", location)
   if (!result.ok) {
-    if (result.code === "BLOB_NOT_FOUND") return null
-    failed(result)
+    if (result.failure.code === "BLOB_NOT_FOUND") return null
+    failed(contentCliFailure(result.failure))
   }
-  const parsed = v.safeParse(blobFile, result.value)
+  const parsed = v.safeParse(blobFile, result.output)
   if (!parsed.success || key(parsed.output) !== key(location)) invalid(`Invalid Blob response for ${key(location)}.`)
   return parsed.output
 }
 
 async function readSnapshot(target: CliOperationCall) {
   const response = await callOperationFromCli(target, "content.snapshot", {})
-  if (!response.ok) failed(response)
-  const result = v.safeParse(snapshot, response.value)
+  if (!response.ok) failed(contentCliFailure(response.failure))
+  const result = v.safeParse(snapshot, response.output)
   if (!result.success) invalid("Invalid Content snapshot.")
   return result.output
 }
@@ -177,7 +178,7 @@ export async function transfer(action: "export" | "load", file: string, media: s
   for (const asset of missing) {
     const { store, pathname, contentType, data } = asset
     const result = await callOperationFromCli(target, "blob.put", { store, pathname, contentType, data, overwrite: false })
-    if (!result.ok) failed(result)
+    if (!result.ok) failed(contentCliFailure(result.failure))
     if (checksum(await getBlob(target, { store, pathname })) !== checksum(asset)) invalid(`Could not verify Blob file ${key(asset)}.`)
   }
   for (const doc of pending) {

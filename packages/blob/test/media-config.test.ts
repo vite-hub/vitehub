@@ -23,6 +23,8 @@ describe("blob.images configuration", () => {
   })
 
   it.each([
+    [{ onUpload: "true" }, "blob.images.onUpload must be true or false"],
+    [{ screens: { phone: 0 } }, "blob.images.screens must have"],
     [{ transformer: "imgix" }, "`blob.images.transformer` must be one of"],
     [{ quality: 0 }, "`blob.images.quality` must be an integer from 1 to 100."],
     [{ sizes: [] }, "`blob.images.sizes` must be a non-empty array"],

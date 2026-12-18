@@ -1,4 +1,5 @@
 import { invariantError } from "@vite-hub/internal/invariant"
+import { standardIssueText } from "@vite-hub/internal/standard-schema"
 import { getViteHubErrorShape, ViteHubError } from "@vite-hub/runtime"
 
 import { toAgentRunResult } from "../agent-output.ts"
@@ -88,18 +89,6 @@ function jsonValueFromResult(result: unknown): unknown {
   }
 }
 
-function issuePath(issue: StandardSchemaV1.Issue): string | undefined {
-  if (!issue.path?.length) return
-  return issue.path.map(segment => typeof segment === "object" ? String(segment.key) : String(segment)).join(".")
-}
-
-function formatIssues(issues: readonly StandardSchemaV1.Issue[]): string {
-  return issues.map((issue) => {
-    const path = issuePath(issue)
-    return path ? `${path}: ${issue.message}` : issue.message
-  }).join("; ")
-}
-
 function inspectValidation<T>(
   validation: StandardSchemaV1.Result<T>,
   allowIssues = false,
@@ -110,7 +99,7 @@ function inspectValidation<T>(
       if (!Array.isArray(issues)) throw agentDiagnostics.AGENT_R0516({ message: "[vitehub] Standard Schema returned invalid issues." })
       if (issues.length > 0) {
         if (allowIssues) return
-        throw agentOutputValidationError("AGENT_OUTPUT_SCHEMA_INVALID", { cause: agentDiagnostics.AGENT_R0517({ message: formatIssues(issues) }) })
+        throw agentOutputValidationError("AGENT_OUTPUT_SCHEMA_INVALID", { cause: agentDiagnostics.AGENT_R0517({ message: issues.map(standardIssueText).join("; ") }) })
       }
     }
     if (!("value" in validation)) throw agentDiagnostics.AGENT_R0518({ message: "[vitehub] Standard Schema returned no value." })

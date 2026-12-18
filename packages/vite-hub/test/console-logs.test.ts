@@ -8,7 +8,7 @@ import { handleConsoleRpcRequest } from "./support/console-rpc.ts";
 import type { LogPage, LogSource } from "../src/logs/source.ts";
 import { consoleEvent } from "./console-event.ts";
 import { routeRequest } from "./console-event.ts";
-import { operationRpcBody, operationRpcResponseResult } from "../../internal/test-utils/operation-rpc.ts"
+import { operationRpcResponseResult } from "./support/operation-rpc.ts"
 
 const request = (query = "") => consoleEvent({ url: `http://localhost/_vitehub/api/logs${query}` });
 afterEach(() => installConsoleAccess({ mode: "open" }));
@@ -95,10 +95,10 @@ describe("Console Logs", () => {
       query: vi.fn().mockRejectedValue(new Error("private backend credential")),
     });
     const response = await handleConsoleRpcRequest(
-      new Request("http://localhost/_vitehub/rpc", {
+      new Request("http://localhost/_vitehub/rpc/logs.list", {
         method: "POST",
         headers: { "content-type": "application/json", "x-vitehub-console": "1" },
-        body: operationRpcBody("logs.list", {}),
+        body: JSON.stringify({}),
       }),
     );
     const result = await operationRpcResponseResult(response);
@@ -118,10 +118,10 @@ describe("Console Logs", () => {
     });
     installLogSource("/logs-rpc-tests", buffer.source);
     const response = await handleConsoleRpcRequest(
-      new Request("http://localhost/_vitehub/rpc", {
+      new Request("http://localhost/_vitehub/rpc/logs.list", {
         method: "POST",
         headers: { "content-type": "application/json", "x-vitehub-console": "1" },
-        body: operationRpcBody("logs.list", { limit: 1 }),
+        body: JSON.stringify({ limit: 1 }),
       }),
     );
     expect(response.status).toBe(200);
@@ -152,10 +152,10 @@ describe("Console Logs", () => {
     const controller = new AbortController();
     const req = transport === "HTTP"
       ? new Request("http://localhost/_vitehub/api/logs", { signal: controller.signal })
-      : new Request("http://localhost/_vitehub/rpc", {
+      : new Request("http://localhost/_vitehub/rpc/logs.list", {
           method: "POST",
           headers: { "content-type": "application/json", "x-vitehub-console": "1" },
-          body: operationRpcBody("logs.list", {}),
+          body: JSON.stringify({}),
           signal: controller.signal,
         });
     const reading = transport === "HTTP" ? logsRoute.fetch(req) : handleConsoleRpcRequest(req);

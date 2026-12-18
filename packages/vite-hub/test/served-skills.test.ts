@@ -18,12 +18,17 @@ import { servedSkillsOperations } from "../src/skills/operations.ts"
 import { servedSkillsRegistryKey } from "../src/skills/registry.ts"
 import { viteHubServedSkillsPlugin } from "../src/skills/vite.ts"
 
-import type { OperationContext } from "@vite-hub/internal/operations"
+import type { OperationRunContext } from "@vite-hub/internal/operations"
 import type { SkillSettingsStore } from "../src/skills.ts"
 
 const scope = globalThis as Record<symbol, unknown>
 const registryKey = Symbol.for(servedSkillsRegistryKey)
-const context: OperationContext = { access: { mode: "local", sections: "all" }, surface: "cli", user: null }
+const context: OperationRunContext = {
+  app: { access: { mode: "local", sections: "all" }, user: null },
+  call: async () => undefined as never,
+  caller: "cli",
+  signal: new AbortController().signal,
+}
 const roots: string[] = []
 
 const release = defineSkill({ "SKILL.md": "---\nname: release\ndescription: Ship a release.\n---\n", "references/checklist.md": "# Checklist\n" })
@@ -56,7 +61,7 @@ async function runConfigHook(root: string) {
 function call(name: string, input: unknown): Promise<unknown> {
   const operation = servedSkillsOperations.find(candidate => candidate.name === name)
   if (!operation) throw new TypeError(`No operation ${name}.`)
-  return Promise.resolve((operation.run as (input: unknown, context: OperationContext) => unknown)(input, context))
+  return Promise.resolve((operation.run as (input: unknown, context: OperationRunContext) => unknown)(input, context))
 }
 
 function memoryStore(): SkillSettingsStore & { values: Map<string, unknown> } {
