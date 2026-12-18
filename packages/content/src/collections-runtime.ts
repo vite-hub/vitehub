@@ -1681,6 +1681,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           })
         }
       }
+      let trashed: ContentTrashEntry | undefined
       for (let attempt = 1; ; attempt++) {
         if (baseRef !== undefined) await syncDraft()
 
@@ -1719,7 +1720,6 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, touched, writeOptions.ifPublishedDigest)
             const changed = moved?.documents ?? documents
             const metadata = writeMetadata(writeOptions.metadata, { action, documents: changed, ...recorded })
-            let trashed: ContentTrashEntry | undefined
             if (action === "remove" && opened && await supportsScheduling()) {
               const published = (await refState("published")).opened?.files.has(path) ?? false
               trashed = { collection: name, id, ...localeKey(locale), path, revision: opened.revision.id, removedAt: new Date().toISOString(), published, ...(writeOptions.metadata ? { metadata: writeOptions.metadata } : {}) }
@@ -1737,14 +1737,17 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
               }))
             }
             catch (error) {
-              if (!isWorkspaceConflict(error) || conflictRef(error) !== "draft" || attempt >= maxCommitAttempts) {
-                if (trashed) await trash.forget([trashed]).catch(() => undefined)
-                throw error
-              }
+              if (!isWorkspaceConflict(error) || conflictRef(error) !== "draft" || attempt >= maxCommitAttempts) throw error
             }
           }
         }
-        finally { release() }
+        finally {
+          release()
+          if (trashed && !revision) {
+            await trash.forget([trashed]).catch(() => undefined)
+            trashed = undefined
+          }
+        }
         if (needsSeed) {
           await seedDraft(retained)
           continue
@@ -1898,7 +1901,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       const restored = moved && "frontmatter" in file ? renderDocumentFile({ ...file.frontmatter, derivedFrom: moved }, file.body, format) : text
       // SAFETY: commitDocument in restore mode always returns the restored document.
       const document = (await commitDocument(id, path, { text: restored, digest: moved ? await sha256(restored) : previousDigest, data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: moved ?? parsed.derivedFrom }, writeOptions, "restore", locale))!
-      await trash.forgetPath(path)
+      await trash.forgetPath(path).catch(() => undefined)
       return document
     }
 
