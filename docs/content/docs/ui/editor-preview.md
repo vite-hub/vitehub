@@ -11,7 +11,7 @@ icon: i-lucide-columns-2
 ::example{name="EditorPreviewExample" flush height=32}
 ::
 
-## Install
+## Installation
 
 Install the Tiptap packages as [Markdown Editor](/docs/ui/markdown-editor) shows. The component has its own entry, so pages without it never load Tiptap.
 
