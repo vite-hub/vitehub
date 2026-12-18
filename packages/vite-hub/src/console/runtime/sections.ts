@@ -51,7 +51,7 @@ export const consoleSectionDetails: Readonly<Record<ConsoleBuiltinSectionId, Con
   },
   mcp: {
     description: "Connect to this app's MCP server as yourself, then call its tools, resources, and prompts.",
-    icon: "i-vitehub-connections",
+    icon: "i-vitehub-mcp",
     label: "MCP",
     routeName: "vitehub-console-mcp",
   },
