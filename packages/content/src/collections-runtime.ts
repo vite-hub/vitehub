@@ -26,9 +26,12 @@ import {
 } from "./documents.ts"
 import { coalesce, defaultRoute, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, pullRequestTitle, singleFlight, textOf, writeMetadata } from "./collections-helpers.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import { dropTags, publishedTags } from "./tags.ts"
 import { prepareDocumentSave } from "./frontmatter.ts"
 import { createCollectionHistory } from "./collection-history.ts"
 import { contentScheduleCancelled, contentScheduleKey, createContentSchedules } from "./schedules.ts"
+import { createContentTrash } from "./trash.ts"
+import { BoundedCache, memoize } from "./bounded-cache.ts"
 import { isContentSeoField } from "./seo.ts"
 import { contentLive, contentLiveRoom, contentLiveSession } from "./live.ts"
 import { mergeContentDocument } from "./merge.ts"
@@ -54,6 +57,7 @@ import type {
 } from "./documents.ts"
 import type { ContentDocumentSchedule, ContentSchedulesRuntime, ContentScheduledDocument } from "./schedules.ts"
 import type { ContentSessions, SessionCollection } from "./sessions.ts"
+import type { ContentPurgeTrashOptions, ContentTrashEntry } from "./trash.ts"
 
 /** The history refs Content owns: every save commits to `draft`; `publish()` copies documents to `published`. */
 export type ContentRef = "draft" | "published"
@@ -448,6 +452,18 @@ export interface ContentPublishResult {
    * document with a `url`. The pull request is private, as every CMS publish branch is, so the link carries a token.
    */
   previews?: ContentPublishPreview[]
+  /** With `invalidate`: the cache tags that this publish dropped, and the ones it could not. */
+  cache?: ContentPublishCache
+}
+
+/** A function that drops the cached entries with these tags, such as `invalidateTag` from `vite-hub/cache`. */
+export type ContentInvalidate = (tags: string[]) => unknown
+
+export interface ContentPublishCache {
+  dropped: string[]
+  failed: string[]
+  /** Set when `invalidate` failed twice. The publish itself succeeded. */
+  warning?: { code: "CONTENT_INVALIDATE_FAILED", message: string }
 }
 
 /** The document that an app path shows. */
@@ -529,7 +545,10 @@ export interface ContentCollection<TFields extends ContentFields = ContentFields
    * cannot be stored, such as a non-object or a body on a JSON document, throws `CONTENT_INVALID`.
    */
   save(id: string, input: ContentSaveInput<ContentFieldsInput<TFields>>, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
-  /** Delete a document from the `draft` ref. It stays published until the next publish. */
+  /**
+   * Delete a document from the `draft` ref and list it in `trash()`. It stays published until the next publish. On
+   * the GitHub store, which keeps no trash, it only deletes.
+   */
   remove(id: string, options?: ContentWriteOptions): Promise<void>
   /**
    * Move a document and its translations to another id in one `draft` revision. The published page keeps the old id
@@ -539,6 +558,16 @@ export interface ContentCollection<TFields extends ContentFields = ContentFields
   rename(id: string, to: string, options?: ContentRenameOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
   /** Save the version of a document from an earlier revision as the new draft. */
   restore(id: string, revision: string, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
+  /**
+   * Save a document from the trash as the new draft, from the last draft revision that held it, and drop its trash
+   * record. Throws `CONTENT_NOT_IN_TRASH` when `trash()` does not list it, which includes an id that was saved again,
+   * and `WORKSPACE_CONFLICT` when the id is saved between the lookup and the restore.
+   */
+  restore(id: string, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
+  /** Documents of this collection removed from the draft and not restored, sorted by path. */
+  trash(): Promise<ContentTrashEntry[]>
+  /** Drop the trash records of a document, in every locale. Its revisions keep the text. Throws `CONTENT_NOT_IN_TRASH`. */
+  purge(id: string): Promise<void>
   /** Compare one document on `draft` and `published`. Null when it exists on neither. */
   status(id: string, options?: ContentStatusOptions): Promise<ContentDocumentStatus | null>
   /**
@@ -576,65 +605,24 @@ export interface ContentSingleton<TFields extends ContentFields = ContentFields>
   /** Validate and commit the document to the `draft` ref. The first save creates it. */
   save(input: ContentSaveInput<ContentFieldsInput<TFields>>, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
   save(id: string, input: ContentSaveInput<ContentFieldsInput<TFields>>, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
-  /** Delete the document from the `draft` ref. It stays published until the next publish. */
+  /** Delete the document from the `draft` ref and list it in `trash()`. It stays published until the next publish. */
   remove(options?: ContentWriteOptions): Promise<void>
   remove(id: string, options?: ContentWriteOptions): Promise<void>
   /** Save the version from an earlier revision as the new draft. */
   restore(revision: string, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
   restore(id: string, revision: string, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
+  /** Save the document from the trash as the new draft. Throws `CONTENT_NOT_IN_TRASH` when `trash()` does not list it. */
+  restore(options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
+  /** The trash record of the document, when it is removed from the draft. */
+  trash(): Promise<ContentTrashEntry[]>
+  /** Drop the trash record of the document. Throws `CONTENT_NOT_IN_TRASH`. */
+  purge(id?: string): Promise<void>
   /** Compare the document on `draft` and `published`. Null when it exists on neither. */
   status(id?: string): Promise<ContentDocumentStatus | null>
 }
 
 /** A collection or a singleton from `defineContent({ collections })`. Narrow it with `kind`. */
 export type AnyContentCollection<TFields extends ContentFields = ContentFields> = ContentCollection<TFields> | ContentSingleton<TFields>
-
-class BoundedCache<TValue> {
-  #entries = new Map<string, { value: TValue, weight: number }>()
-  #weight = 0
-  constructor(private readonly maxWeight: number, private readonly weigh: (value: TValue) => number = () => 1) {}
-
-  get(key: string): TValue | undefined {
-    const entry = this.#entries.get(key)
-    if (!entry) return
-    this.#entries.delete(key)
-    this.#entries.set(key, entry)
-    return entry.value
-  }
-
-  set(key: string, value: TValue): void {
-    const previous = this.#entries.get(key)
-    if (previous) {
-      this.#weight -= previous.weight
-      this.#entries.delete(key)
-    }
-    const weight = this.weigh(value)
-    if (weight > this.maxWeight) return
-    this.#entries.set(key, { value, weight })
-    this.#weight += weight
-    for (const [oldest, entry] of this.#entries) {
-      if (this.#weight <= this.maxWeight) break
-      this.#entries.delete(oldest)
-      this.#weight -= entry.weight
-    }
-  }
-
-  delete(key: string): void {
-    const entry = this.#entries.get(key)
-    if (!entry) return
-    this.#weight -= entry.weight
-    this.#entries.delete(key)
-  }
-}
-
-function memoize<TValue>(cache: BoundedCache<Promise<TValue>>, key: string, load: () => Promise<TValue>): Promise<TValue> {
-  const cached = cache.get(key)
-  if (cached) return cached
-  const promise = load()
-  cache.set(key, promise)
-  promise.catch(() => cache.delete(key))
-  return promise
-}
 
 async function mapLimit<TItem, TResult>(items: readonly TItem[], limit: number, run: (item: TItem) => Promise<TResult>): Promise<TResult[]> {
   const results: TResult[] = Array.from({ length: items.length })
@@ -679,8 +667,15 @@ interface CollectionEntry {
   digest: string
 }
 
-/** A Comark Source over one ref of a collection. `loadedRevision` is the head its last enumeration read. */
-export type ContentHistorySource = ComarkContentSource & { readonly loadedRevision?: string | null }
+/**
+ * A Comark Source over one ref of a collection. `loadedRevision` is the head its last enumeration read, and
+ * `loadedFiles` the digest of each document path it read then. `idFor` maps such a path to its document id.
+ */
+export type ContentHistorySource = ComarkContentSource & {
+  readonly loadedRevision?: string | null
+  readonly loadedFiles?: ReadonlyMap<string, string>
+  idFor: (path: string) => string
+}
 
 export interface ContentCollectionsOptions {
   workspace: string
@@ -700,6 +695,8 @@ export interface ContentCollectionsOptions {
   live?: "auto" | false
   /** `pr` publishes through a pull request on a Store that has them. Defaults to `commit`. */
   publish?: "commit" | "pr"
+  /** Drops cached entries by tag after a publish. */
+  invalidate?: ContentInvalidate
   /** Parses a Markdown file with the app's Comark options, so `get()` returns `nodes`. */
   parseMarkdown?: (collection: string, path: string, text: string, schema: JsonSchema) => Promise<MarkdownDocument["nodes"]>
 }
@@ -720,6 +717,10 @@ export interface ContentCollectionsRuntime extends Omit<ContentSchedulesRuntime,
    */
   resolve(path: string, options?: ContentResolveOptions): Promise<ContentResolved | null>
   supportsScheduling(): Promise<boolean>
+  /** Removed documents of every collection that are not back on the draft. Throws `CONTENT_TRASH_UNSUPPORTED` on the GitHub store. */
+  trash(): Promise<ContentTrashEntry[]>
+  /** Drop the trash records of documents removed longer ago than `olderThan`, and return them. */
+  purgeTrash(options: ContentPurgeTrashOptions): Promise<ContentTrashEntry[]>
   /** Revisions of one document. `id` may be omitted for a singleton. */
   revisions(collection: string, id: string | undefined, options?: ContentRevisionsOptions): Promise<ContentRevisionsResult>
   /** Content revisions of every collection on one ref, newest first. */
@@ -787,7 +788,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     return [...new Uint8Array(hash)].map(byte => byte.toString(16).padStart(2, "0")).join("")
   }
 
-  /** Schedules are files on a `schedules` ref of the Workspace, which the GitHub Store does not keep. */
+  /** Schedules and the trash are files on refs of their own, which the GitHub Store does not keep. */
   const supportsScheduling = singleFlight(async (): Promise<boolean> => {
     // SAFETY: Scheduling probes the configured Workspace name through openWorkspaceFiles; unknown names reject on resolve.
     const target = await resolveWorkspaceStoreTarget(openWorkspaceFiles(workspaceName as never, { mode: "write" }))
@@ -1702,6 +1703,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           })
         }
       }
+      let trashed: ContentTrashEntry | undefined
       for (let attempt = 1; ; attempt++) {
         if (baseRef !== undefined) await syncDraft()
 
@@ -1739,6 +1741,12 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             const touched = moved?.touched ?? { [path]: current }
             const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, touched, writeOptions.ifPublishedDigest)
             const changed = moved?.documents ?? documents
+            const metadata = writeMetadata(writeOptions.metadata, { action, documents: changed, ...recorded })
+            if (action === "remove" && opened && await supportsScheduling()) {
+              const published = (await refState("published")).opened?.files.has(path) ?? false
+              trashed = { collection: name, id, ...localeKey(locale), path, revision: opened.revision.id, removedAt: new Date().toISOString(), published, ...(writeOptions.metadata ? { metadata: writeOptions.metadata } : {}) }
+              await trash.record(trashed)
+            }
             try {
               revision = await contentWrites.run("write", () => retained.commit({
                 ref: "draft",
@@ -1747,7 +1755,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
                 ...(!head && base && baseRef !== undefined ? { startFrom: base.id } : {}),
                 changes: moved?.changes ?? ("text" in change ? { put: { [path]: change.text } } : { delete: [path] }),
                 message,
-                metadata: writeMetadata(writeOptions.metadata, { action, documents: changed, ...recorded }),
+                metadata,
               }))
             }
             catch (error) {
@@ -1755,7 +1763,13 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             }
           }
         }
-        finally { release() }
+        finally {
+          release()
+          if (trashed && !revision) {
+            await trash.forget([trashed]).catch(() => undefined)
+            trashed = undefined
+          }
+        }
         if (needsSeed) {
           await seedDraft(retained)
           continue
@@ -1882,6 +1896,14 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       return (await get(to, { ref: "draft" }))!
     }
 
+    async function restoreFromTrash(id: string, writeOptions: ContentWriteOptions = {}): Promise<IndexedDocument> {
+      const entry = await trash.entry(name, id, localeOf(writeOptions.locale))
+      return await restore(id, entry.revision, { ...writeOptions, ifDigest: null })
+    }
+
+    const purge = (id: string): Promise<void> => trash.purge(name, id)
+    const listTrash = (): Promise<ContentTrashEntry[]> => trash.list(name)
+
     async function restore(id: string, revision: string, writeOptions: ContentWriteOptions = {}): Promise<IndexedDocument> {
       const locale = localeOf(writeOptions.locale)
       const path = pathFor(id, locale)
@@ -1900,7 +1922,9 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         : undefined
       const restored = moved && "frontmatter" in file ? renderDocumentFile({ ...file.frontmatter, derivedFrom: moved }, file.body, format) : text
       // SAFETY: commitDocument in restore mode always returns the restored document.
-      return (await commitDocument(id, path, { text: restored, digest: moved ? await sha256(restored) : previousDigest, data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: moved ?? parsed.derivedFrom }, writeOptions, "restore", locale))!
+      const document = (await commitDocument(id, path, { text: restored, digest: moved ? await sha256(restored) : previousDigest, data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: moved ?? parsed.derivedFrom }, writeOptions, "restore", locale))!
+      await trash.forgetPath(path).catch(() => undefined)
+      return document
     }
 
     /**
@@ -2029,9 +2053,9 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     }
     const components = definition.components ?? {}
     let collection: AnyContentCollection
+    const isId = (value: unknown): value is string => String(value) === value
     if (single) {
       const id = single.id
-      const isId = (value: unknown): value is string => String(value) === value
       const singleton: ContentSingleton = {
         ...shared,
         kind: "singleton",
@@ -2045,15 +2069,26 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           // SAFETY: The id form passes (id, input, options); the short form passes (input, options).
           isId(first) ? save(first, second as ContentSaveInput, third) : save(id, first, second as ContentWriteOptions | undefined)) as ContentSingleton["save"],
         remove: ((first?: string | ContentWriteOptions, second?: ContentWriteOptions) => isId(first) ? remove(first, second) : remove(id, first)) as ContentSingleton["remove"],
-        restore: ((first: string, second?: string | ContentWriteOptions, third?: ContentWriteOptions) =>
-          isId(second) ? restore(first, second, third) : restore(id, first, second)) as ContentSingleton["restore"],
+        restore: ((first?: string | ContentWriteOptions, second?: string | ContentWriteOptions, third?: ContentWriteOptions) => {
+          // SAFETY: The (id, revision, options) form is the only one with a string in second place.
+          if (isId(second)) return restore(first as string, second, third)
+          if (isId(first) && first !== id) return restore(id, first, second)
+          return restoreFromTrash(id, isId(first) ? second : first)
+        }) as ContentSingleton["restore"],
+        trash: listTrash,
+        purge: async (documentId?: string) => {
+          pathFor(documentId === undefined ? id : documentId)
+          await purge(id)
+        },
         status: (documentId?: string) => status(documentId === undefined ? id : documentId),
       }
       collection = singleton
     }
     else {
       const { singularLabel, sort } = definition.kind === "documents" ? definition : {}
-      collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(sort ? { sort } : {}), ...(locales ? { locales } : {}), get, raw, save, remove, rename, restore, status }
+      collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(sort ? { sort } : {}), ...(locales ? { locales } : {}), get, raw, save, remove, rename, status, trash: listTrash, purge,
+        restore: (first: string, second?: string | ContentWriteOptions, third?: ContentWriteOptions) =>
+          isId(second) ? restore(first, second, third) : restoreFromTrash(first, second) }
     }
 
     let warnedUrl = false
@@ -2389,7 +2424,14 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         else throw error
       }
       finally { release() }
-      if (options.publish !== "pr") await events.published(result, ({ collection, id, locale }) => requireCollection(collection).pathFor(id, locale))
+      if (options.publish === "pr") return result
+      try {
+        await events.published(result, ({ collection, id, locale }) => requireCollection(collection).pathFor(id, locale))
+      }
+      finally {
+        const cache = await dropTags(options.invalidate, publishedTags(result.documents))
+        if (cache) result = { ...result, cache }
+      }
       return result
     }
   }
@@ -2511,12 +2553,15 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     collection: name => requireCollection(name).sessionCollection,
   })
 
+  /** Every file of a revision on the `schedules` or `trash` ref, with a reader. */
+  async function openAllFiles(revision: WorkspaceRevision) {
+    const opened = await openRevision(revision, "all")
+    return { files: opened.files, read: (path: string) => readText(opened, path) }
+  }
+
   const schedules = createContentSchedules({
     history,
-    open: async (revision) => {
-      const opened = await openRevision(revision, "all")
-      return { files: opened.files, read: path => readText(opened, path) }
-    },
+    open: openAllFiles,
     expectations: (method, expect) => expectationTargets(method, expect).map(({ collection, id, digest }) => ({ collection: collection.name, id, digest: digest ?? null })),
     digests: async (expect: readonly ContentScheduledDocument[]) => {
       const [draft, published] = await Promise.all([refState("draft"), refState("published")])
@@ -2547,6 +2592,14 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     metadata: writeMetadata,
   })
 
+  const trash = createContentTrash({
+    workspace: workspaceName,
+    supported: supportsScheduling,
+    history,
+    open: openAllFiles,
+    draftFiles: async () => (await refState("draft")).opened?.files ?? new Map(),
+  })
+
   function comarkSource(name: string, ref: ContentRef = "published"): ContentHistorySource {
     const collection = requireCollection(name)
     let current: { revision: string | null, opened?: OpenedRevision, files: Map<string, string> } | undefined
@@ -2575,6 +2628,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       get loadedRevision() {
         return current?.revision
       },
+      get loadedFiles() {
+        return current?.files
+      },
+      idFor: collection.idFor,
     }
   }
 
@@ -2624,6 +2681,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     schedules: schedules.schedules,
     unschedule: schedules.unschedule,
     publishDue: schedules.publishDue,
+    trash: () => trash.list(),
+    purgeTrash: trash.purgeOlder,
     revisions: documentRevisions,
     history: contentHistory,
     comarkSource: name => comarkSource(name),
