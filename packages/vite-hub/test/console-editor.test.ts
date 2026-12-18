@@ -88,7 +88,7 @@ describe("Console body editor menus", () => {
     }
   })
 
-  it("groups the slash menu and lists collection components last with their Markdown", () => {
+  it("groups the slash menu and lists components with their description or Markdown", () => {
     const groups = consoleSlashGroups([alert, badge])
     expect(groups.map(group => group[0])).toEqual([
       { label: "Basic blocks", type: "label" },
@@ -97,7 +97,7 @@ describe("Console body editor menus", () => {
     ])
     expect(groups[0]!.slice(1).map(item => item.label)).toEqual(["Text", "Heading 1", "Heading 2", "Heading 3", "Bulleted list", "Numbered list", "Quote", "Code", "Divider", "Table"])
     expect(groups[2]!.slice(1)).toEqual([
-      expect.objectContaining({ component: "alert", description: "::alert", keywords: expect.arrayContaining(["alert", "highlighted", "note"]), kind: "component" }),
+      expect.objectContaining({ component: "alert", description: "A highlighted note", keywords: expect.arrayContaining(["alert", "highlighted", "note"]), kind: "component" }),
       expect.objectContaining({ component: "badge", description: ":badge", kind: "component" }),
     ])
     expect(consoleSlashGroups([])).toHaveLength(2)
@@ -115,12 +115,12 @@ describe("Console body editor menus", () => {
     const doc = await codec.fromMarkdown("::note\n## **Walk** home\n::\n")
     const node = doc.content?.[0]
     if (!node?.attrs) throw new Error("Missing note")
-    const props = consoleComponentDefaults({ ...alert, name: "note", props: {
+    const note: ConsoleDocumentComponent = { ...alert, name: "note", props: {
       ":speaker": { type: "string", default: "authors.0" },
       open: { type: "boolean", default: false },
       limit: { type: "number", default: 2 },
-    } })
-    node.attrs.props = writeComponentProp(props, "tone", "info")
+    } }
+    node.attrs.props = writeComponentProp(consoleComponentDefaults(note), "tone", "info")
     const markdown = await codec.toMarkdown(doc)
     expect(markdown).toBe('::note{:speaker="authors.0" :open="false" :limit="2" tone="info"}\n## **Walk** home\n::\n')
     expect(await codec.verify(markdown)).toMatchObject({ writable: true })

@@ -43,10 +43,10 @@ const openProviderSessionDatabase = vi.hoisted(() => vi.fn(async (path: string) 
       cursors.delete(threadId)
     }),
     get: vi.fn(async (threadId: string) => cursors.get(threadId)),
-    take: vi.fn(async (key: string) => {
-      const cursor = cursors.get(key)
-      cursors.delete(key)
-      return cursor
+    take: vi.fn(async (key: string, replacement: (cursor: unknown) => unknown) => {
+      const next = replacement(cursors.get(key))
+      if (next === undefined) cursors.delete(key)
+      else cursors.set(key, next)
     }),
     path,
     set: vi.fn(async (threadId: string, resumeCursor: unknown) => {
@@ -1993,13 +1993,13 @@ describe("Provider Agent Driver", () => {
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
     await adapter.generate(context(threadId) as never)
     const durableStore = await lastDurableProviderSessionStore()
-    const storedCursor = await durableStore.get(persistedThreadId)
+    const take = durableStore.take.getMockImplementation()!
     const initialGetCalls = durableStore.take.mock.calls.length
     let releaseConsume!: () => void
     const consumeBlocked = new Promise<void>(resolve => releaseConsume = resolve)
-    durableStore.take.mockImplementationOnce(async () => {
+    durableStore.take.mockImplementationOnce(async (key: string, replacement: (cursor: unknown) => unknown) => {
       await consumeBlocked
-      return storedCursor
+      await take(key, replacement)
     })
 
     const controller = new AbortController()
@@ -2902,8 +2902,9 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-private-tmpdir"
     let environment: Record<string, string | undefined> | undefined
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
-      onStartSession: async () => {
+      beforeEvent: async () => {
         environment = connectHarness.mock.lastCall?.[0].environment
+        await expect(access(join(dirname(environment!.TMPDIR!), "provider-events.ndjson"))).rejects.toMatchObject({ code: "ENOENT" })
         await mkdir(join(environment!.TMPDIR!, "node-compile-cache"), { recursive: true })
         await writeFile(join(environment!.TMPDIR!, "node-compile-cache", "entry"), "cache")
       },
