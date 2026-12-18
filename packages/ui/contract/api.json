@@ -2476,6 +2476,11 @@
           "required": false
         },
         {
+          "name": "activeSources",
+          "type": "string[] | undefined",
+          "required": false
+        },
+        {
           "name": "allowEmpty",
           "type": "boolean | undefined",
           "required": false,
@@ -2508,6 +2513,11 @@
           "default": "true"
         },
         {
+          "name": "defaultActiveSources",
+          "type": "string[] | undefined",
+          "required": false
+        },
+        {
           "name": "group",
           "type": "CommentGroup | undefined",
           "required": false
@@ -2517,6 +2527,12 @@
           "type": "boolean | undefined",
           "required": false,
           "default": "true"
+        },
+        {
+          "name": "inline",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
         },
         {
           "name": "people",
@@ -2535,6 +2551,11 @@
           "type": "boolean | undefined",
           "required": false,
           "default": "false"
+        },
+        {
+          "name": "sources",
+          "type": "CommentSource[] | undefined",
+          "required": false
         },
         {
           "name": "status",
@@ -2562,6 +2583,12 @@
           "default": "\"Comments\""
         },
         {
+          "name": "unnumbered",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "upload",
           "type": "CommentUpload | undefined",
           "required": false
@@ -2585,6 +2612,10 @@
       "events": [
         {
           "name": "select",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:activeSources",
           "type": "unknown[]"
         },
         {
@@ -2625,7 +2656,10 @@
         "comment-panel-header",
         "comment-panel-item",
         "comment-panel-items",
-        "comment-panel-title"
+        "comment-panel-source",
+        "comment-panel-sources",
+        "comment-panel-title",
+        "icon"
       ],
       "rootDataSlots": [
         "comment-panel"
