@@ -5,6 +5,7 @@ import {
   inject,
   nextTick,
   onBeforeUnmount,
+  onBeforeUpdate,
   onMounted,
   provide,
   ref,
@@ -84,7 +85,9 @@ export const PrimitiveRailLayout = defineComponent({
     const open = useModel(props, "open", { get: value => value ?? initialOpen });
     const held = ref(0);
     const region = shallowRef<HTMLElement>();
-    const sidebar = computed(() => Boolean(slots.sidebar) || held.value > 0);
+    const slotted = ref(Boolean(slots.sidebar));
+    onBeforeUpdate(() => { slotted.value = Boolean(slots.sidebar); });
+    const sidebar = computed(() => slotted.value || held.value > 0);
     const drawer = computed(() => props.drawer);
     const shown = computed(() => drawer.value && open.value && sidebar.value);
     let opener: Element | null = null;
