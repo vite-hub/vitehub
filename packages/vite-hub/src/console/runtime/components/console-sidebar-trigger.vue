@@ -9,7 +9,7 @@ import ConsoleTooltip from "./console-tooltip.vue";
 <template>
   <ConsoleTooltip :text="consoleSidebarOpen ? 'Close sidebar' : 'Open sidebar'" :kbds="['[']">
     <Button
-      class="vitehub-sidebar-trigger size-[2.125rem] shrink-0"
+      class="vitehub-sidebar-trigger size-8.5 shrink-0"
       :aria-label="consoleSidebarOpen ? 'Close sidebar' : 'Open sidebar'"
       :aria-expanded="consoleSidebarOpen"
       data-variant="ghost"
