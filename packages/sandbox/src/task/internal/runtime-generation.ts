@@ -26,6 +26,7 @@ interface SandboxTaskRuntimeGenerationLockOwner {
 const releasedSandboxTaskRuntimeGenerationLocks = new Set<string>()
 
 interface SandboxTaskRuntimeGenerationLockObservation {
+  birthtimeMs: number
   dev: number
   ino: number
   leaseDev?: number
@@ -44,6 +45,7 @@ interface SandboxTaskRuntimeGenerationLockOptions {
   beforeInitializeLock?: () => Promise<void>
   heartbeatMs?: number
   host?: string
+  openReclaimClaim?: typeof open
   pollMs?: number
   removeLock?: typeof rm
   retireLock?: typeof rename
@@ -113,6 +115,7 @@ async function observeSandboxTaskRuntimeGenerationLock(
   if (!after || before.dev !== after.dev || before.ino !== after.ino)
     return undefined
   return {
+    birthtimeMs: after.birthtimeMs,
     dev: after.dev,
     ino: after.ino,
     leaseDev: lease?.dev,
@@ -155,6 +158,7 @@ function isSameSandboxTaskRuntimeGenerationLock(
   return !!right
     && left.dev === right.dev
     && left.ino === right.ino
+    && left.birthtimeMs === right.birthtimeMs
     && left.leaseDev === right.leaseDev
     && left.leaseIno === right.leaseIno
     && (left.leaseIno === undefined || left.leaseMtimeMs === right.leaseMtimeMs)
@@ -176,12 +180,13 @@ async function reclaimSandboxTaskRuntimeGenerationLock(
   publicationPath: string,
   observation: SandboxTaskRuntimeGenerationLockObservation,
   staleMs: number,
+  openClaim: typeof open,
 ): Promise<boolean> {
   const claimPath = resolve(lockDir, '.reclaim')
   let claim: Awaited<ReturnType<typeof open>> | undefined
   while (!claim) {
     try {
-      claim = await open(claimPath, 'wx')
+      claim = await openClaim(claimPath, 'wx')
     }
     catch (error) {
       const code = fileErrorCode(error)
@@ -286,6 +291,7 @@ export async function withSandboxTaskRuntimeGenerationLock<T>(
   const heartbeatMs = options.heartbeatMs ?? generationLockHeartbeatMs
   const pollMs = options.pollMs ?? 25
   const removeLock = options.removeLock ?? rm
+  const openReclaimClaim = options.openReclaimClaim ?? open
   const retireLock = options.retireLock ?? rename
   const staleMs = options.staleMs ?? generationLockStaleMs
   const writeReleasedOwner = options.writeReleasedOwner ?? (async (file, value) => {
@@ -311,7 +317,7 @@ export async function withSandboxTaskRuntimeGenerationLock<T>(
 
       const observation = await observeSandboxTaskRuntimeGenerationLock(lockDir, ownerPath, leasePath, publicationPath)
       if (observation && isSandboxTaskRuntimeGenerationLockStale(observation, staleMs)) {
-        await reclaimSandboxTaskRuntimeGenerationLock(lockDir, ownerPath, leasePath, publicationPath, observation, staleMs)
+        await reclaimSandboxTaskRuntimeGenerationLock(lockDir, ownerPath, leasePath, publicationPath, observation, staleMs, openReclaimClaim)
         continue
       }
       if (Date.now() >= deadline)
