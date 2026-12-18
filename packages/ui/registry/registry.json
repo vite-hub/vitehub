@@ -736,6 +736,13 @@
       ]
     },
     {
+      "name": "editor-preview",
+      "type": "registry:component",
+      "title": "Editor preview",
+      "description": "A Markdown editor and its render side by side in one window. Hover or focus a block on one side and the other side shows it. Bind the Markdown with v-model and render it in the default slot.",
+      "dependencies": ["@tiptap/pm", "@tiptap/vue-3"]
+    },
+    {
       "name": "document-editor",
       "type": "registry:component",
       "title": "Document editor",
@@ -752,6 +759,12 @@
       "type": "registry:block",
       "title": "Markdown editor example",
       "description": "A Markdown editor bound with v-model, and the Markdown it writes."
+    },
+    {
+      "name": "example-editor-preview",
+      "type": "registry:block",
+      "title": "Editor preview example",
+      "description": "A Markdown editor and the page it renders in one window, linked block by block."
     },
     {
       "name": "example-comments",

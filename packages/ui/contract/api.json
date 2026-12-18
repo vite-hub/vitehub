@@ -678,6 +678,132 @@
       ]
     },
     {
+      "name": "BrowserFrame",
+      "entries": [
+        "."
+      ],
+      "source": "registry/browser-frame/BrowserFrame.vue",
+      "props": [
+        {
+          "name": "breakpoints",
+          "type": "readonly DeviceFrameBreakpoint[] | undefined",
+          "required": false
+        },
+        {
+          "name": "controls",
+          "type": "readonly BrowserFrameControl[] | undefined",
+          "required": false,
+          "default": "[\"reload\", \"address\", \"viewport\", \"rulers\", \"open\"]"
+        },
+        {
+          "name": "href",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Browser\""
+        },
+        {
+          "name": "loading",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "openLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Open in a new tab\""
+        },
+        {
+          "name": "reloadLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Reload\""
+        },
+        {
+          "name": "rulers",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "rulersLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Rulers\""
+        },
+        {
+          "name": "url",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "viewport",
+          "type": "BrowserFrameViewport | undefined",
+          "required": false,
+          "values": [
+            "desktop",
+            "mobile"
+          ],
+          "default": "\"desktop\""
+        },
+        {
+          "name": "viewportLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Viewport\""
+        }
+      ],
+      "events": [
+        {
+          "name": "reload",
+          "type": "[]"
+        },
+        {
+          "name": "update:rulers",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:viewport",
+          "type": "unknown[]"
+        }
+      ],
+      "slots": [
+        "actions",
+        "address-leading",
+        "address-trailing",
+        "default",
+        "end",
+        "start"
+      ],
+      "dataSlots": [
+        "browser-frame",
+        "browser-frame-address",
+        "browser-frame-address-icon",
+        "browser-frame-bar",
+        "browser-frame-dots",
+        "browser-frame-spinner",
+        "browser-frame-url",
+        "browser-frame-viewports"
+      ],
+      "rootDataSlots": [
+        "browser-frame"
+      ],
+      "dataAttributes": [
+        "data-rulers",
+        "data-viewport"
+      ],
+      "types": [
+        "BrowserFrameProps",
+        "BrowserFrameEmits",
+        "BrowserFrameSlots"
+      ]
+    },
+    {
       "name": "BrowserSupportNotice",
       "entries": [
         "./workspace"
@@ -3437,6 +3563,11 @@
           "required": false
         },
         {
+          "name": "rulers",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
           "name": "storageKey",
           "type": "string | undefined",
           "required": false
@@ -3459,15 +3590,22 @@
         "device-frame-handle",
         "device-frame-page",
         "device-frame-readout",
+        "device-frame-ruler",
+        "device-frame-ruler-breakpoint",
+        "device-frame-ruler-mark",
+        "device-frame-ruler-readout",
         "device-frame-stage"
       ],
       "rootDataSlots": [
         "device-frame"
       ],
       "dataAttributes": [
+        "data-axis",
         "data-dragging",
         "data-edge",
-        "data-on"
+        "data-on",
+        "data-rulers",
+        "data-within"
       ],
       "types": [
         "DeviceFrameProps",
@@ -3907,6 +4045,158 @@
       ],
       "dataAttributes": [],
       "types": []
+    },
+    {
+      "name": "EditorPreview",
+      "entries": [
+        "./editor-preview"
+      ],
+      "source": "registry/editor-preview/EditorPreview.vue",
+      "props": [
+        {
+          "name": "accept",
+          "type": "((file: File) => boolean) | undefined",
+          "required": false
+        },
+        {
+          "name": "activePath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "editLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Edit\""
+        },
+        {
+          "name": "editorLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Editor\""
+        },
+        {
+          "name": "extensions",
+          "type": "AnyExtension[] | undefined",
+          "required": false
+        },
+        {
+          "name": "hoveredPath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "modelValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "plugins",
+          "type": "readonly ComarkPlugin<any, any>[] | undefined",
+          "required": false
+        },
+        {
+          "name": "previewLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Preview\""
+        },
+        {
+          "name": "revealLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Show in preview\""
+        },
+        {
+          "name": "rulers",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "upload",
+          "type": "string | MarkdownEditorUpload | undefined",
+          "required": false
+        },
+        {
+          "name": "url",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "viewport",
+          "type": "BrowserFrameViewport | undefined",
+          "required": false,
+          "values": [
+            "desktop",
+            "mobile"
+          ],
+          "default": "\"desktop\""
+        },
+        {
+          "name": "windowUrl",
+          "type": "string | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "error",
+          "type": "[event: MarkdownEditorError]"
+        },
+        {
+          "name": "update:activePath",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:hoveredPath",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:modelValue",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:rulers",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:viewport",
+          "type": "unknown[]"
+        }
+      ],
+      "slots": [
+        "default",
+        "editor",
+        "preview",
+        "status"
+      ],
+      "dataSlots": [
+        "editor-preview",
+        "editor-preview-edit",
+        "editor-preview-editor",
+        "editor-preview-editor-scroll",
+        "editor-preview-panes",
+        "editor-preview-preview",
+        "editor-preview-reveal",
+        "editor-preview-status"
+      ],
+      "rootDataSlots": [
+        "editor-preview"
+      ],
+      "dataAttributes": [
+        "data-window"
+      ],
+      "types": [
+        "EditorPreviewProps",
+        "EditorPreviewEmits",
+        "EditorPreviewSlots"
+      ]
     },
     {
       "name": "EditorSuggestionMenu",

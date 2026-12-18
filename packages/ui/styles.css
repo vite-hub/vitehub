@@ -35,6 +35,7 @@
 @import "./registry/file-tree/file-tree.css";
 @import "./registry/markdown/markdown.css";
 @import "./registry/markdown-editor/markdown-editor.css";
+@import "./registry/editor-preview/editor-preview.css";
 @import "./registry/comments/comments.css";
 @import "./registry/chat/chat.css";
 @import "./registry/message-parts/message-parts.css";

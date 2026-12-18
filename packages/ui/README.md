@@ -28,6 +28,7 @@ In Nuxt a button with `to` uses Nuxt Link. In Vue it uses an anchor unless you p
 | `@vite-hub/ui`          | Every styled component: chat, prompt, Markdown, session, trace, diff, file tree, comments, and the shadcn/ui part families | State, transport, persistence, routes, and authorization                                       |
 | `@vite-hub/ui/headless` | Message viewport, live-edge following, prepend preservation, message jumps, `useComments()`, and the Choices input parts | Markup and styles; Nuxt UI is not required                                                     |
 | `@vite-hub/ui/markdown-editor` | `MarkdownEditor`, with Tiptap | Uploads and where the Markdown is saved |
+| `@vite-hub/ui/editor-preview` | `EditorPreview`, the editor beside its render, linked by hover and focus | The render, with `data-source-path` on its elements |
 | `@vite-hub/ui/markdown` | `MarkdownRenderer`, the Comark renderer that the `markdown` item wraps. No Nuxt UI | The component map and the plugins |
 | `@vite-hub/ui/message-parts` | `MessagePartsRenderer`, the comark-chat renderer that the `message-parts` item wraps. No Nuxt UI | The Markdown and file slots |
 | `@vite-hub/ui/editor` | `useMarkdownEditor()`, `blobUpload()`, the editor handlers, and the ui-sdk editor menus that the `markdown-editor` item uses. No Nuxt UI | Uploads and where the Markdown is saved |
@@ -40,7 +41,7 @@ In Nuxt a button with `to` uses Nuxt Link. In Vue it uses an anchor unless you p
 | `@vite-hub/ui/styles/review.css` | Comments, connection status, device frames, the Markdown editor and collaboration carets | Review pages that would otherwise import both Comments and Core |
 | `@vite-hub/ui/comment-marks.css` | Comment pins, areas, and text highlights in plain CSS, for a page or a shadow root without Vue. `styles.css` includes it | Rendering the marks with their data attributes |
 
-Import components from the root. A production build keeps only the components that the app imports. `markdown-editor` and `workspace` have their own entries because their dependencies are large, and a chat page must not load them. The components do not need a ViteHub Agent: `Chat` and `PromptInput` render the messages and status of any AI SDK chat, such as `new Chat()` of `@ai-sdk/vue` on a route that returns `streamText().toUIMessageStreamResponse()`.
+Import components from the root. A production build keeps only the components that the app imports. `markdown-editor`, `editor-preview`, and `workspace` have their own entries because their dependencies are large, and a chat page must not load them. The components do not need a ViteHub Agent: `Chat` and `PromptInput` render the messages and status of any AI SDK chat, such as `new Chat()` of `@ai-sdk/vue` on a route that returns `streamText().toUIMessageStreamResponse()`.
 
 `vite-hub/nuxt` registers the `vitehub` Iconify collection, so `i-vitehub-kv` works in the `Icon` component of `@nuxt/icon`. Import `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem`, `PrimitiveRailLayout`, and `PrimitiveRailSidebar` from `@vite-hub/ui/primitive-rail`. The `@vite-hub/docs/primitive-rail` entry keeps the docs link and icon props. Load `@vite-hub/ui/styles/primitive-rail.css` or the full `@vite-hub/ui/styles.css`.
 
@@ -462,7 +463,7 @@ The builder reads `registry/registry.json`. An item without `files` publishes ev
 | `base` | `registry:base` | The preset for `shadcn-vue init --preset https://vitehub.dev/r/base.json`: Lucide icons, the `@vitehub` registry, `theme`, and `core` |
 | `theme` | `registry:theme` | The tokens from `@vite-hub/kit`, light and dark, into the app's CSS |
 | `core` | `registry:file` | `vitehub.css` (ui-sdk's `web.css`, the `--ui-*` and `--vh-*` aliases), the live region helper, and one `@layer components` rule in the app's CSS |
-| `status`, `copy-button`, `motion`, `sync-status`, `connection-status`, `progress`, `drop-field`, `hold-to-delete`, `inline-edit`, `avatar-stack`, `marker`, `relative-time`, `filter-search`, `device-frame`, `browser-frame`, `message`, `bubble`, `attachment`, `prompt-input`, `code-block`, `code-view`, `file-tree`, `markdown`, `markdown-editor`, `comments`, `chat`, `chat-message`, `message-parts`, `tool-list`, `chat-session`, `trace`, `trace-run`, `agent-session` | `registry:component` | The component and its CSS in `components/vitehub/<item>/` |
+| `status`, `copy-button`, `motion`, `sync-status`, `connection-status`, `progress`, `drop-field`, `hold-to-delete`, `inline-edit`, `avatar-stack`, `marker`, `relative-time`, `filter-search`, `device-frame`, `browser-frame`, `message`, `bubble`, `attachment`, `prompt-input`, `code-block`, `code-view`, `file-tree`, `markdown`, `markdown-editor`, `editor-preview`, `comments`, `chat`, `chat-message`, `message-parts`, `tool-list`, `chat-session`, `trace`, `trace-run`, `agent-session` | `registry:component` | The component and its CSS in `components/vitehub/<item>/` |
 | `example-<item>` | `registry:block` | One page that uses the item |
 | `chat-app` | `registry:block` | A chat page with a session list, `chat-session`, and `prompt-input` |
 

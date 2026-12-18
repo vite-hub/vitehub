@@ -8,6 +8,7 @@
     "src/components/code-view.ts",
     "src/components/file-tree.ts",
     "src/components/markdown.ts",
+    "src/editor-preview.ts",
     "src/markdown-editor.ts",
     "registry/chat-session/index.ts",
     "registry/comments/index.ts",
