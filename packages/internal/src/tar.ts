@@ -1,3 +1,5 @@
+import { internalErrorDiagnostics } from "./error-diagnostics.ts"
+
 export interface TarEntry {
   readonly path: string
   readonly bytes: Uint8Array
@@ -63,31 +65,88 @@ export function tar(entries: readonly TarEntry[]): Uint8Array<ArrayBuffer> {
 export interface TarFile {
   path: string
   bytes: Uint8Array<ArrayBuffer>
-  mode: number
+  /** `0o755` when the archive gives the owner execute permission, otherwise `0o644`. */
+  mode: 0o644 | 0o755
+}
+
+/** Limits of {@link readTarGzip}. */
+export interface ReadTarGzipOptions {
+  /** The most bytes that the archive may decompress to. Defaults to 64 MiB. */
+  maxBytes?: number
+}
+
+const defaultMaxBytes = 64 * 1024 * 1024
+
+async function gunzip(archive: Uint8Array<ArrayBuffer>, maxBytes: number): Promise<Uint8Array<ArrayBuffer>> {
+  const reader = new Response(archive).body!.pipeThrough(new DecompressionStream("gzip")).getReader()
+  const chunks: Uint8Array[] = []
+  let length = 0
+  for (;;) {
+    const chunk = await reader.read().catch((cause: unknown) => {
+      throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ cause, reason: "The archive is not valid gzip." })
+    })
+    if (chunk.done) break
+    length += chunk.value.byteLength
+    if (length > maxBytes) {
+      await reader.cancel().catch(() => {})
+      throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ reason: `The archive decompresses to more than ${maxBytes} bytes.` })
+    }
+    chunks.push(chunk.value)
+  }
+  const bytes = new Uint8Array(length)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
 }
 
 /**
  * The regular files of a `.tar.gz`, in archive order, with web APIs only. The path joins the ustar `prefix` and `name`
- * as they are: the caller checks it. Directories, links and extended headers are skipped.
+ * as they are: the caller checks it, for example with {@link archivePackagePaths}. Directories, links and extended
+ * headers are skipped. Throws `INTERNAL_TAR_INVALID` for an archive that is not gzip, decompresses to more than
+ * `maxBytes`, or has an entry size that is not octal or runs past the end.
  */
-export async function readTarGzip(archive: Uint8Array<ArrayBuffer>): Promise<TarFile[]> {
-  const bytes = new Uint8Array(await new Response(new Response(archive).body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
+export async function readTarGzip(archive: Uint8Array<ArrayBuffer>, options: ReadTarGzipOptions = {}): Promise<TarFile[]> {
+  const bytes = await gunzip(archive, options.maxBytes ?? defaultMaxBytes)
   const decoder = new TextDecoder()
   const text = (offset: number, length: number) => decoder.decode(bytes.subarray(offset, offset + length)).replace(/\0.*$/s, "")
   const files: TarFile[] = []
   for (let offset = 0; offset + blockSize <= bytes.length && bytes[offset] !== 0;) {
-    const size = Number.parseInt(text(offset + 124, 12).trim() || "0", 8)
+    const field = text(offset + 124, 12).trim()
+    const size = /^[0-7]*$/.test(field) ? Number.parseInt(field || "0", 8) : Number.NaN
+    const end = offset + blockSize + size
+    if (!Number.isSafeInteger(size) || end > bytes.length) {
+      throw internalErrorDiagnostics.INTERNAL_TAR_INVALID({ reason: `The entry at byte ${offset} has the size ${JSON.stringify(field)}, which is not an octal number that fits in the archive.` })
+    }
     const type = text(offset + 156, 1)
     if (type === "" || type === "0") {
+      const mode = text(offset + 100, 8).trim()
       files.push({
-        bytes: bytes.slice(offset + blockSize, offset + blockSize + size),
-        mode: Number.parseInt(text(offset + 100, 8).trim() || "644", 8),
+        bytes: bytes.slice(offset + blockSize, end),
+        mode: /^[0-7]+$/.test(mode) && Number.parseInt(mode, 8) & 0o100 ? 0o755 : 0o644,
         path: [text(offset + 345, 155), text(offset, 100)].filter(Boolean).join("/"),
       })
     }
     offset += blockSize + Math.ceil(size / blockSize) * blockSize
   }
   return files
+}
+
+/**
+ * The package path of each archive path, in the same order, or `undefined` for a path that leaves the package root.
+ * Leading `./` segments are removed, then one wrapper folder when every path is below the same safe folder, as
+ * `npm pack` and GitHub archives have. A path is kept only when {@link isSafeRelativePath} accepts it.
+ */
+export function archivePackagePaths(paths: readonly string[]): Array<string | undefined> {
+  const normalized = paths.map(path => path.replace(/^(?:\.\/)+/, ""))
+  const [first] = normalized[0]?.split("/") ?? []
+  const wrapped = first !== undefined && isSafeRelativePath(first) && normalized.every(path => path.startsWith(`${first}/`))
+  return normalized.map((path) => {
+    const inside = wrapped ? path.slice(first.length + 1) : path
+    return isSafeRelativePath(inside) ? inside : undefined
+  })
 }
 
 /** The entries as a `.tar.gz`, with web APIs only. The gzip encoder can vary across runtimes. */
