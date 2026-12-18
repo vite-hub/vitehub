@@ -4,6 +4,7 @@ import { useAuth } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
 
 import { githubInvitationEmail, isGitHubInvitationEmail, isPasskeyEmail } from "../../src/accounts.ts"
+import { teamNotInTrash } from "../../src/archived-teams.ts"
 import { acceptConsoleInvitation, consoleInvitationApps, writeInvitationApps } from "../../src/invitation-apps.ts"
 import { invitationLogin } from "../../src/invitation-privacy.ts"
 import { consoleMemberApps, isPlainMember, memberAppColumns, memberPolicyFor, setMemberApps } from "../../src/member-apps.ts"
@@ -308,7 +309,7 @@ export const membersHandlers: ConsoleOperationGroup<"invitations" | "members"> =
     if (!email) return { invitations: [] }
     const rows = await db().select({ invitation, ...invitationAppColumns, teamName: organization.name }).from(invitation).innerJoin(organization, eq(organization.id, invitation.organizationId))
       .leftJoin(consoleInvitationApps, eq(consoleInvitationApps.invitationId, invitation.id))
-      .where(and(sql`lower(${invitation.email}) = ${email}`, eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date()))).orderBy(invitation.createdAt)
+      .where(and(sql`lower(${invitation.email}) = ${email}`, eq(invitation.status, "pending"), gt(invitation.expiresAt, new Date()), teamNotInTrash(invitation.organizationId))).orderBy(invitation.createdAt)
     return { invitations: rows.map((row): ConsoleMyInvitation => ({ ...invitationEntry(row.invitation, row, origin), teamName: row.teamName })) }
   },
   "invitations.accept": async ({ id }, { identity, origin }) => {

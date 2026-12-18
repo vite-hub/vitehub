@@ -129,6 +129,7 @@ describe("PostHog Email driver", () => {
     [429, "quota_limited", "RATE_LIMIT", false, "monthly"],
     [429, "upload_quota_exceeded", "RATE_LIMIT", false, "daily"],
     [503, "delivery_unavailable", "NETWORK", false, undefined],
+    [502, "", "NETWORK", false, undefined],
   ] as const)("maps HTTP %s %s to %s", async (status, code, expected, retryable, quota) => {
     const driver = posthog({ apiKey: "phs_test", fetch: async () => Response.json({ attr: null, code, detail: "PostHog detail.", type: "validation_error" }, { status }) })
 
@@ -137,12 +138,66 @@ describe("PostHog Email driver", () => {
     expect(error).toMatchObject({ code: expected, message: "PostHog detail.", quota, retryable, status })
   })
 
-  it("makes a provider failure retryable only when the message has an idempotency key", async () => {
-    const driver = posthog({ apiKey: "phs_test", fetch: async () => Response.json({ code: "delivery_unavailable" }, { status: 503 }) })
+  it("makes a failure that can hide a send retryable only when the message has an idempotency key", async () => {
+    const driver = posthog({ apiKey: "phs_test", fetch: async () => new Response("Bad Gateway", { status: 502 }) })
 
-    const [error] = await driver.send({ ...message, idempotencyKey: "welcome-1" }, context)
+    const [withoutKey] = await driver.send(message, context)
+    const [withKey] = await driver.send({ ...message, idempotencyKey: "welcome-1" }, context)
 
-    expect(error).toMatchObject({ code: "NETWORK", retryable: true })
+    expect(withoutKey).toMatchObject({ code: "NETWORK", message: "HTTP 502", retryable: false })
+    expect(withKey).toMatchObject({ code: "NETWORK", retryable: true })
+  })
+
+  it("uses the code of a PostHog error that has an empty detail", async () => {
+    const driver = posthog({ apiKey: "phs_test", fetch: async () => Response.json({ code: "recipient_suppressed", detail: " " }, { status: 422 }) })
+
+    const [error] = await driver.send(message, context)
+
+    expect(error).toMatchObject({ code: "PROVIDER", message: "recipient_suppressed" })
+  })
+
+  it("rejects an endpoint that is not a string", () => {
+    expect(() => posthog({ apiKey: "phs_test", endpoint: new URL("https://eu.posthog.com") as unknown as string })).toThrow(expect.objectContaining({ code: "NOT_CONFIGURED" }))
+  })
+
+  it("sends nothing when the send is cancelled during the upload of a file", async () => {
+    const controller = new AbortController()
+    const fetchFake = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method !== "PUT") {
+        const { files } = JSON.parse(String(init?.body))
+        return Response.json({ files: [{ headers: {}, sha256: files[0].sha256, status: "upload", url: "https://files.example.com/invoice" }] })
+      }
+      queueMicrotask(() => controller.abort())
+      return new Promise<Response>((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))))
+    })
+
+    const [error] = await posthog({ apiKey: "phs_test", fetch: fetchFake }).send({ ...message, attachments: [{ content: "invoice", filename: "invoice.txt" }] }, { ...context, signal: controller.signal })
+
+    expect(error).toMatchObject({ code: "CANCELLED", retryable: false })
+    expect(fetchFake).toHaveBeenCalledTimes(2)
+  })
+
+  it("gives the upload of a large file more time than a request", async () => {
+    vi.useFakeTimers()
+    const fetchFake = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method !== "PUT") {
+        const { files } = JSON.parse(String(init?.body))
+        return Response.json({ files: [{ headers: {}, sha256: files[0].sha256, status: "upload", url: "https://files.example.com/video" }] })
+      }
+      return new Promise<Response>((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))))
+    })
+    const settled = vi.fn()
+
+    const delivery = Promise.resolve(posthog({ apiKey: "phs_test", fetch: fetchFake }).send({ ...message, attachments: [{ content: new Uint8Array(10 * 64 * 1024), filename: "video.mp4" }] }, context))
+    void delivery.then(settled)
+    await vi.waitFor(() => expect(fetchFake).toHaveBeenCalledTimes(2))
+    await vi.advanceTimersByTimeAsync(35_000)
+    expect(settled).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(5000)
+
+    await expect(delivery).resolves.toMatchObject([{ code: "TIMEOUT", retryable: true }, undefined])
+    expect(fetchFake).toHaveBeenCalledTimes(2)
+    vi.useRealTimers()
   })
 
   it("rejects an idempotency key with a delay, and more than one `to` recipient", async () => {

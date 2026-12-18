@@ -450,6 +450,22 @@ describe("Resend Email driver", () => {
     vi.useRealTimers();
   });
 
+  it("reports a batch request that gets no response in time as a timeout", async () => {
+    vi.useFakeTimers();
+    const fetchFake = vi.fn((_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))));
+    const driver = resend({ apiKey: "re_secret", fetch: fetchFake });
+
+    const plain = { ...message, attachments: undefined };
+    const delivery = driver.sendBatch!([plain, plain], context);
+    await vi.waitFor(() => expect(fetchFake).toHaveBeenCalledOnce());
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    const result = await delivery;
+    expect(result.created).toEqual([]);
+    expect(result.errors).toMatchObject([{ error: { code: "TIMEOUT", retryable: false }, index: 0 }, { error: { code: "TIMEOUT", retryable: false }, index: 1 }]);
+    vi.useRealTimers();
+  });
+
   it("applies one deadline to the complete response body", async () => {
     vi.useFakeTimers();
     const response = new Response(

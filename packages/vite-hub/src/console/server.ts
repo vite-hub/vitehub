@@ -1,6 +1,7 @@
 import {
   getConsoleInvocations,
   installConsoleInvocations,
+  loadConsoleInvocations,
 } from "./runtime/server/invocations.ts"
 import {
   getConsoleAgents,
@@ -31,4 +32,5 @@ export {
   installConsoleBlob,
   installConsoleProjectName,
   installConsoleSections,
+  loadConsoleInvocations,
 }
