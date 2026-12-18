@@ -83,7 +83,7 @@ export type ProviderHarnessProfile = {
   runtimePackage?: ProviderRuntimePackage
   /** True when `VITEHUB_MODELS=emulate` can serve the harness. */
   modelEmulation: boolean
-  /** True when the Driver accepts the Codex options: credentials, credentialProfile, isolated, reasoningEffort, reasoningSummary, and workspaceWrite. */
+  /** True when the Driver accepts the Codex options: credentials, credentialProfile, isolated, plugins, reasoningEffort, reasoningSummary, and workspaceWrite. */
   codexOptions: boolean
 } & (
   /** The harness signs in to its own service, so `driver.gateway` cannot serve it. */
