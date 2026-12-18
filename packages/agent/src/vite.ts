@@ -1625,7 +1625,7 @@ function generatedWebhookQueueResumeHelper(routeCapabilities: { requestOption: s
     `  const queueOpens = ${libsqlState ? "viteHubChatStateQueueOpens()" : "false"}`,
     "  if (!queueOpens && !recoverySweep) return async () => undefined",
     "  const discoveredJournalNames = Object.entries(agents).map(([name, agent]) => agent.name || name)",
-    `  const stops = Object.entries(webhookHandlers).flatMap(([name, handler]) => typeof handler.resume === 'function' ? [handler.resume({ agentIdentity: agentIdentities[name]${runtimeRouteOption}, ${routeCapabilities.requestOption}discoveredJournalNames, ${standaloneChannels ? "recoverSharedJournal: Object.hasOwn(standaloneChannelAgents, name), " : ""}recoverInterruptedBefore, recoverySweep: recoverySweep && { ...recoverySweep, withoutQueue: !queueOpens }, ${libsqlState ? "webhookState: queueOpens ? chatStateFromLibsql() : undefined, " : ""}waitUntil })] : [])`,
+    `  const stops = Object.entries(webhookHandlers).flatMap(([name, handler]) => typeof handler.resume === 'function' ? [handler.resume({ agentIdentity: agentIdentities[name]${runtimeRouteOption}, ${routeCapabilities.requestOption}discoveredJournalNames, ${standaloneChannels ? "recoverSharedJournal: Object.hasOwn(standaloneChannelAgents, name), " : ""}recoverOnRequest: recoverInterruptedBefore === undefined && !recoverySweep, recoverInterruptedBefore, recoverySweep: recoverySweep && { ...recoverySweep, withoutQueue: !queueOpens }, ${libsqlState ? "webhookState: queueOpens ? chatStateFromLibsql() : undefined, " : ""}waitUntil })] : [])`,
     "  return async () => await Promise.all(stops.map(stop => stop()))",
     "}",
     "",
