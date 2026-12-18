@@ -79,6 +79,19 @@ describe("EditorPreview", () => {
     expect(preview("[data-slot=\"browser-frame\"]").html()).toContain("mobile");
   });
 
+  it("gives the editor the Comark block components and the field renderer", async () => {
+    await mounted({
+      modelValue: "::trail-card{href=\"/hike\"}\nA walk.\n::\n",
+      components: { "trail-card": { kind: "block", label: "Trail card", description: "A card.", props: { href: { type: "string" } } } },
+      field: ({ id }: { id: string }) => h("button", { id, "data-picker": "" }),
+    });
+    expect(wrapper.find(".cev-name").text()).toBe("Trail card");
+    expect(wrapper.find("[data-picker]").exists()).toBe(true);
+    wrapper.unmount();
+    await mounted({ modelValue: "::trail-card\nA walk.\n::\n" });
+    expect(wrapper.find(".cev-name").text()).toBe("trail-card");
+  });
+
   it("draws one window around both sides with windowUrl", async () => {
     await mounted({ windowUrl: "notes.example.com" });
     expect(wrapper.attributes("data-window")).toBe("");
