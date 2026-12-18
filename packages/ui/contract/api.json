@@ -6314,7 +6314,7 @@
           "name": "noPatchLabel",
           "type": "string | undefined",
           "required": false,
-          "default": "\"No diff: the file is binary or too large.\""
+          "default": "\"No diff to show for this file.\""
         },
         {
           "name": "otherLabel",

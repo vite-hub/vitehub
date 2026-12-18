@@ -26,7 +26,7 @@ describe("ReviewDiff", () => {
     const headers = wrapper.findAll('[data-slot="review-diff-file-header"]');
     expect(headers.map((header) => [header.element.tagName, header.attributes("aria-expanded")])).toEqual([["BUTTON", "true"], ["BUTTON", "false"], ["DIV", undefined]]);
     expect(headers[0]!.text()).toBe("src/a.tsmodified+2−1");
-    expect(headers[2]!.text()).toContain("No diff: the file is binary or too large.");
+    expect(headers[2]!.text()).toContain("No diff to show for this file.");
     expect(patches(wrapper)).toHaveLength(1);
 
     await headers[1]!.trigger("click");

@@ -8,7 +8,7 @@ import ReviewDiffItem from "./ReviewDiffItem.vue";
 import type { ReviewDiffEmits, ReviewDiffProps, ReviewDiffSlots } from "./types.ts";
 
 defineOptions({ name: "ReviewDiff" });
-const { files, groups, annotations, selectedLines, defaultSelectedLines, collapseAbove = 400, otherLabel = "Other changes", noPatchLabel = "No diff: the file is binary or too large." } = defineProps<ReviewDiffProps>();
+const { files, groups, annotations, selectedLines, defaultSelectedLines, collapseAbove = 400, otherLabel = "Other changes", noPatchLabel = "No diff to show for this file." } = defineProps<ReviewDiffProps>();
 const emit = defineEmits<ReviewDiffEmits>();
 defineSlots<ReviewDiffSlots>();
 
@@ -24,7 +24,7 @@ function select(path: string, range: SelectedLineRange) {
 
 <template>
   <div data-slot="review-diff">
-    <component :is="section.group ? 'section' : 'div'" v-for="section in sections" :key="section.group?.id ?? ''" data-slot="review-diff-group">
+    <component :is="section.group ? 'section' : 'div'" v-for="(section, index) in sections" :key="index" data-slot="review-diff-group">
       <header v-if="section.group" data-slot="review-diff-group-header">
         <h3 data-slot="review-diff-group-title"><slot name="group-header" :group="section.group">{{ section.group.title }}</slot></h3>
         <p v-if="section.group.summary" data-slot="review-diff-group-summary">{{ section.group.summary }}</p>

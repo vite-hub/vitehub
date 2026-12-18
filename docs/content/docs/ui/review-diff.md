@@ -38,7 +38,7 @@ const files: ReviewDiffFile[] = [
 </template>
 ```
 
-Without `groups`, the files show in the given order. A file with more changed lines than `collapseAbove` starts closed. A file without `patch` is binary or too large: it shows as one row with a note.
+Without `groups`, the files show in the given order. A file with more changed lines than `collapseAbove` starts closed. A file without `patch`, such as a binary file, a very large one or a pure rename, shows as one row with a note.
 
 ## Features
 
@@ -83,10 +83,16 @@ The component keeps these rules, so a wrong order never hides a change:
 </ReviewDiff>
 ```
 
-To let a reader start a comment, bind `v-model:selected-lines`. Each diff then shows Pierre's gutter button on the hovered line. A click, or a drag across lines, writes the range under the path of the file. Show your comment form for that range, for example as an annotation on its last line.
+To let a reader start a comment, bind `v-model:selected-lines` to a ref that starts as an empty object; while the value is `undefined`, selection stays off. Each diff then shows Pierre's gutter button on the hovered line. A click, or a drag across lines, writes the range under the path of the file. Show your comment form for that range, for example as an annotation on its last line.
 
 ```vue
-<ReviewDiff v-model:selected-lines="selected" :files="files" />
+<script setup lang="ts">
+const selected = ref<ReviewDiffSelectedLines>({});
+</script>
+
+<template>
+  <ReviewDiff v-model:selected-lines="selected" :files="files" />
+</template>
 ```
 
 ## Accessibility
@@ -113,7 +119,7 @@ The root has `data-slot="review-diff"`. The parts are `review-diff-group`, `revi
 | `defaultSelectedLines` | `Record<string, SelectedLineRange \| null>`   |                                              | Start value when you do not control `selectedLines`. |
 | `collapseAbove`        | `number`                                      | `400`                                        | A file with more changed lines starts closed. |
 | `otherLabel`           | `string`                                      | `"Other changes"`                            | Title of the group for hunks that no group cites. |
-| `noPatchLabel`         | `string`                                      | `"No diff: the file is binary or too large."` | Note for a file without `patch`. |
+| `noPatchLabel`         | `string`                                      | `"No diff to show for this file."` | Note for a file without `patch`. |
 
 #### Events
 
