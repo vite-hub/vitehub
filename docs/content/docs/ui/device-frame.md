@@ -68,7 +68,7 @@ The bar is `DeviceFrameToolbar`. To add your own controls, put it in the `#toolb
 
 An empty `#toolbar` slot hides the bar, for a page that has its own device controls, as `WorkspacePreview` does. `DeviceFrameToolbar` reads the frame around it, so it works only inside a `DeviceFrame`.
 
-`DEVICE_FRAME_PRESETS` and `DEVICE_FRAME_BREAKPOINTS` hold the defaults. Pass `presets` or `breakpoints` to offer others, or `:breakpoints="[]"` to hide the breakpoint boxes. `disabled` shows the content full size without the bar and keeps the size for later.
+`DEVICE_FRAME_PRESETS` and `DEVICE_FRAME_BREAKPOINTS` hold the defaults. Pass `presets` or `breakpoints` to offer others, or `:breakpoints="[]"` to hide the breakpoint boxes. `disabled` shows the content full size without the bar and keeps the size for later. `rulers` draws pixel rulers above and beside the page, with its size at the end and a tick at each breakpoint that fits; the rulers also show while the frame is off or disabled.
 
 ## Accessibility
 
@@ -90,6 +90,7 @@ Renders a `div` with `data-slot="device-frame"`, and `data-on` while device mode
 | `presets` | `DeviceFramePreset[]` | | The devices the bar offers. Defaults to `DEVICE_FRAME_PRESETS`. |
 | `breakpoints` | `DeviceFrameBreakpoint[]` | | The one-click widths. Defaults to `DEVICE_FRAME_BREAKPOINTS`. |
 | `disabled` | `boolean` | `false` | Shows the content full size without the bar. |
+| `rulers` | `boolean` | `false` | Draws pixel rulers above and beside the page, with its size and a tick for each breakpoint. |
 | `insetBottom` | `number` | `16` | Space in pixels under the page. |
 
 #### Events
