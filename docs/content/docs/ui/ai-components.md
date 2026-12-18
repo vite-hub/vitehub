@@ -31,6 +31,12 @@ Select a session to read and reply. This example uses the default styles and lay
 - **Utilities:** [Attachments](/docs/ui/attachments), [Message scroller](/docs/ui/message-scroller)
 ::
 
+## Sidebar actions
+
+Import `SidebarFooter` from `vite-hub/ui` to keep actions below a scrolling list. Put links and buttons in `#actions` and a separate control in `#trailing`. The Console puts **Add primitive** at the end of the row. The docs put the theme switch there.
+
+The default slot holds extra rows above the buttons. The registry sidebar stacks the buttons when it collapses to icons. In a custom sidebar, set `stacked` when you collapse it.
+
 ## What each layer owns
 
 | Concern | Owner |
