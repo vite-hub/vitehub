@@ -80,6 +80,8 @@ export const componentNames = [
   "AgentSessionTimeline",
   "AgentSessionWorkGroup",
   "AgentSessionTitle",
+  "DocumentHeader",
+  "DocumentHeaderRow",
   "Workbench",
   "Empty",
   "FilterSearch",

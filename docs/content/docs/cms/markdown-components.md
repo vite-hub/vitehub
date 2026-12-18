@@ -77,7 +77,7 @@ export default defineContent({
 
 In **Console → Content**, create `routes` in `posts`. Fill in the title and first author from the example. Copy the Markdown from `::field-note` through the closing `::` from a text editor. Paste with Ctrl+V or ⌘V. Shift+Ctrl+V or Shift+⌘V keeps the literal text. Save and reopen the draft. Check that **New** is bold and that the map link still works.
 
-To insert a new note, type `/field` on an empty line, select **Field note** and press Enter. The defaults go on the new fence. Type a heading in the body. Open the settings in the block header to change the tone. A colon on a string field edits the reference itself. Use the block menu to move the note.
+To insert a new note, type `/field` on an empty line, select **Field note** and press Enter. The defaults go on the new fence. Type a heading in the body. The line above the block names it and shows its settings. Click them to change the tone. A field marked **reference** edits the reference itself. Use the block menu to move the note.
 
 For a [shared Markdown link definition](/docs/content/console#the-body-round-trips) such as `[trail]: /walk`, switch to **Source** to keep the definition. Inline links and prop references such as `:speaker` stay editable in **Rich**.
 
