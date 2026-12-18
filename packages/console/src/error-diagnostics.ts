@@ -30,10 +30,6 @@ export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Sign in to the comments again. The embed must redeem the code of `#vhc=` once, within 2 minutes, with the PKCE verifier of the challenge that it sent to `/comments/<project>/authorize`.",
       why: "The sign-in code of the hosted Comments is unknown, used, expired, of another project, or the PKCE verifier does not match its challenge.",
     },
-    CONSOLE_HOSTED_COMMENTS_DELETE_UNCONFIRMED: {
-      fix: "Confirm the unlink in the Console. For the API set deleteHostedComments=true on the DELETE URL. For unlink_app pass deleteHostedComments: true.",
-      why: "Unlinking permanently deletes the app's hosted comment threads and replies. You must confirm that deletion.",
-    },
     CONSOLE_HOSTED_COMMENTS_NOT_FOUND: {
       fix: "Check the project id in the URL of the embed, and that the project is still in the Console. The Comments API has only the routes of the comments overlay.",
       why: "The Console has no hosted Comments project or route for this URL.",
@@ -88,6 +84,10 @@ export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ name }: { name: string }) => `${name} changes or deletes data that you cannot get back.`,
       fix: ({ key }: { key: string }) => `Ask the user to agree, then send ${key}: true. In the CLI, pass --yes.`,
     },
+    CONSOLE_PROJECT_IN_TRASH: {
+      why: ({ url }: { url: string }) => `${url} is in the Trash of this team. A team links a URL one time, and an app in Trash keeps its URL.`,
+      fix: "Restore the app from Trash in the Console, with `vitehub trash restore app <id>`, or with the restore_from_trash tool. `vitehub trash list` shows its id. To link the URL as a new app, delete the app forever from Trash in the Console first.",
+    },
     CONSOLE_PROJECT_URL_INVALID: {
       why: ({ value }: { value: string }) => `"${value}" is not a project URL.`,
       fix: "Use the https:// URL of the app, such as https://app.example.com. Plain http:// works only for private hosts on a Console configured to allow them.",
@@ -104,6 +104,14 @@ export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONSOLE_SITE_OPERATION_UNSUPPORTED: {
       why: ({ operation, operations }: { operation?: unknown, operations?: unknown }) => `${String(operation)} is not an operation of a site. A site that the Console keeps comments for runs only ${String(operations)}.`,
       fix: "Call one of these operations, or link the app as a ViteHub app to use its other operations.",
+    },
+    CONSOLE_TEAM_SLUG_IN_TRASH: {
+      why: "A team in Trash uses this slug. A team keeps its slug while it is in Trash.",
+      fix: "Choose another slug, or leave it out to get one from the name. An owner or admin of the team in Trash can restore it, or an owner can delete it forever in the Console to free the slug.",
+    },
+    CONSOLE_TRASH_PURGE_FORBIDDEN: {
+      why: "Only a person who is signed in to the Console deletes an app or a team forever. An API key, the vitehub CLI, and an MCP client cannot.",
+      fix: "Open Trash in the Console and choose Delete forever. A key or an Agent can restore the item with trash.restore, or leave it in Trash.",
     },
     CONSOLE_VITE_HUB_BUILD_MISSING: {
       why: ({ file }: { file: string }) => `The Console needs ${file}, which the vite-hub build writes.`,

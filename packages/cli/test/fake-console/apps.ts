@@ -4,6 +4,8 @@ import type { FakeApp, FakeGroup } from "./context.ts"
 
 export function fakeApps(): FakeGroup<{ apps: FakeApp[] }> {
   const apps: FakeApp[] = []
+  const trash: FakeApp[] = []
+  const trashItem = (app: FakeApp, team: { id: string, name: string }) => ({ archivedAt: 1, archivedBy: { id: "u1", name: "Ada" }, id: app.id, kind: "app", name: app.label ?? new URL(app.url).host, team: { id: team.id, name: team.name }, url: app.url })
   return {
     handlers: {
       "apps.list": ({ role, team }) => ok({ apps, team: { ...team, role: team.id === "t1" ? role : "member" } }),
@@ -43,14 +45,23 @@ export function fakeApps(): FakeGroup<{ apps: FakeApp[] }> {
         apps.splice(apps.indexOf(app), 1)
         return ok({ app: { ...app, teamId: target.id }, from: { id: team.id, name: team.name }, next: `The app is now in ${target.name}.`, revokedKeys: 1, to: { id: target.id, name: target.name } })
       },
-      "apps.unlink": ({ body, options }) => {
-        if (options.unlinkResponse) return options.unlinkResponse
-        if (body.deleteHostedComments !== true) return failure(400, "CONSOLE_OPERATION_UNCONFIRMED", "Pass deleteHostedComments: true to confirm.")
+      "apps.archive": ({ body, options }) => {
+        if (options.archiveResponse) return options.archiveResponse
         const index = apps.findIndex(app => app.id === body.id)
         if (index < 0) return failure(404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project.")
         const [app] = apps.splice(index, 1)
-        return ok({ app, next: app!.keyVariable ? `Remove ${app!.keyVariable} from the environment of ${app!.url}.` : "", unlinked: app!.id })
+        trash.push(app!)
+        return ok({ app, archived: app!.id, next: "The app is in Trash. An owner or admin of the team can restore it there." })
       },
+      "trash.list": ({ team }) => ok({ items: trash.map(app => trashItem(app, team)) }),
+      "trash.restore": ({ body, team }) => {
+        const index = body.kind === "app" ? trash.findIndex(app => app.id === body.id) : -1
+        if (index < 0) return failure(404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project.")
+        const [app] = trash.splice(index, 1)
+        apps.push(app!)
+        return ok({ restored: trashItem(app!, team) })
+      },
+      "trash.purge": () => failure(403, "CONSOLE_TRASH_PURGE_FORBIDDEN", "Only a person who is signed in to the Console deletes an app or a team forever."),
     },
     state: { apps },
   }

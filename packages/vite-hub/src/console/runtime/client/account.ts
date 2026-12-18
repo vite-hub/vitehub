@@ -267,9 +267,9 @@ export async function listConsoleTeams(): Promise<ConsoleTeamEntry[]> {
   return (await consoleOperation("teams.list", {})).teams
 }
 
-/** Delete the active team. The Console refuses a team with apps and a personal team. The session then opens `next`. */
+/** Move the active team to Trash. The Console refuses a team with apps and a personal team. The session then opens `next`. */
 export async function deleteConsoleTeam(teamId: string, next?: string): Promise<void> {
-  await consoleOperation("teams.delete", { team: teamId, confirm: true })
+  await consoleOperation("teams.archive", { team: teamId })
   if (next) await switchConsoleTeam(next)
 }
 
@@ -461,7 +461,7 @@ export async function renameConsoleAccountProject(id: string, label: string): Pr
 }
 
 export async function unlinkConsoleAccountProject(id: string): Promise<void> {
-  await consoleOperation("apps.unlink", { team: shownTeam(), id, deleteHostedComments: true }).catch(ignoreMissing)
+  await consoleOperation("apps.archive", { team: shownTeam(), id }).catch(ignoreMissing)
 }
 
 /** The sign-in methods that Account settings lists: the passkeys, the linked providers, and what this Console offers. */

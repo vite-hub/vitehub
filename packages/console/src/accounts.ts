@@ -5,6 +5,7 @@ import { alias } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
 import { consoleMemberApps, memberAppColumns, memberPolicyFor } from "./member-apps.ts"
+import { teamNotInTrash } from "./archived-teams.ts"
 import { consoleProjects, listConsoleProjects } from "./projects.ts"
 import { readConsoleRuntimeEnv } from "./runtime-env.ts"
 
@@ -114,7 +115,7 @@ export async function readConsoleAccount(
       .from(member)
       .innerJoin(organization, eq(organization.id, member.organizationId))
       .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id))
-      .where(eq(member.userId, user.id))
+      .where(and(eq(member.userId, user.id), teamNotInTrash(organization.id)))
       .orderBy(asc(member.createdAt), asc(organization.id)),
     sessionTeam ? listConsoleProjects(db, sessionTeam) : [],
     preferred && preferred !== sessionTeam ? defaultTeamInvitation(db, preferred, user) : [],
@@ -163,7 +164,7 @@ export async function sessionTeam(userId: string, db: ConsoleDatabase): Promise<
   if (preferred) order.unshift(desc(eq(organization.id, preferred)))
   const teams = await db.select(teamFields(db, userId)).from(member)
     .innerJoin(organization, eq(organization.id, member.organizationId))
-    .where(eq(member.userId, userId))
+    .where(and(eq(member.userId, userId), teamNotInTrash(organization.id)))
     .orderBy(...order)
     .limit(3)
   const personal = emptyPersonalTeam(teams)
