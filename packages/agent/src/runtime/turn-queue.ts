@@ -3,9 +3,9 @@ import { loadAgentHost } from "#vitehub/agent/registry"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { loadAgent } from "../index.ts"
 import { runAgentInline } from "../internal/agent-run.ts"
-import { agentTurnQueueRetryLimit } from "../internal/turn-queue.ts"
+import { agentTurnQueueRetryLimit, openAgentTurn } from "../internal/turn-queue.ts"
 import { hasAgentDefinition } from "../invocation/workflow-binding.ts"
-import { agentInvocationClaimState, agentInvocationId, terminalStatus } from "../invocations.ts"
+import { agentInvocationClaimState, agentInvocationId, recoverInterruptedAgentInvocations, terminalStatus } from "../invocations.ts"
 import { runAgentWorkflowDefinition } from "./workflow.ts"
 
 import type { AgentTurnQueueMessage } from "../internal/turn-queue.ts"
@@ -20,12 +20,27 @@ import type { AgentTurnQueueMessage } from "../internal/turn-queue.ts"
  */
 export async function runQueuedAgentTurn(job: { attempts: number, payload: AgentTurnQueueMessage, signal?: AbortSignal }): Promise<void> {
   job.signal?.throwIfAborted()
-  const { agent: agentName, id, name, payload } = job.payload
+  const { agent: agentName, id, name } = job.payload
+  const payload = await openAgentTurn(job.payload)
   await loadAgentHost()
   const agent = await loadAgent(agentName)
   const invocations = hasAgentDefinition(agent) ? agent.invocations : undefined
   const runId = payload.run?.runId ?? id
   const journalAgentName = payload.journalAgentName ?? payload.agentIdentity?.name
+  if (job.payload.expiresRunId) {
+    if (!invocations) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record the end of the queued Workflow turn" })
+    const invocationId = await agentInvocationId(job.payload.expiresRunId, journalAgentName)
+    const record = await invocations.getSummary(invocationId)
+    if (!record || terminalStatus(record.status)) return
+    await recoverInterruptedAgentInvocations(invocations, {
+      agentName: journalAgentName,
+      message: "The queue delivery window ended before the Agent turn finished.",
+      recover: current => current.id === invocationId,
+      waitForBlocked: false,
+    })
+    if (!terminalStatus((await invocations.getSummary(invocationId))?.status ?? "pending")) throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
+    return
+  }
   const ended = async () => {
     const record = await invocations?.getByRunId(runId, journalAgentName)
     return record !== undefined && terminalStatus(record.status)
@@ -35,7 +50,7 @@ export async function runQueuedAgentTurn(job: { attempts: number, payload: Agent
   let cause: unknown
   try {
     const input = job.signal ? { ...payload.input, abortSignal: job.signal } : payload.input
-    await runAgentWorkflowDefinition(agent, { driver: "vercel", id, lastAttempt: job.attempts > agentTurnQueueRetryLimit, name, payload: { ...payload, input } }, runAgentInline)
+    await runAgentWorkflowDefinition(agent, { driver: job.payload.host ?? "vercel", id, lastAttempt: job.attempts > agentTurnQueueRetryLimit, name, payload: { ...payload, input } }, runAgentInline)
   }
   catch (error) {
     cause = error

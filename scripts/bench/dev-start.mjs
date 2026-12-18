@@ -16,7 +16,8 @@ Rate Limits, and Workspaces. For each run it starts the Vite dev server in a fre
   manifest   ms from changing the ID of one Rate Limit until .vitehub/rate-limit/manifest.json names it
   rediscover ms from that change until its hot update hooks finish in all Vite environments
   *Cpu       CPU ms of the dev server process for listen, response, and rediscover
-and counts the Definition files that the process read and parsed in each phase.
+The last warmup counts the Definition files read and parsed in each phase. With no warmup, a separate
+process collects counts after the timed runs.
 
 --budget file compares the medians of each size with the limits in file, such as scripts/bench/dev-start.budget.json,
 prints a table, and exits 1 when a value is above its limit or a size has none. The limits are the median of the
@@ -262,18 +263,23 @@ function cpuMs() {
   return (usage.user + usage.system) / 1000
 }
 
+/** @param {import("vite").ViteDevServer} server */
+export async function waitForStartup(server) {
+  await Promise.all(Object.values(server.environments).map(environment => environment.waitForRequestsIdle()))
+}
+
 async function child(appRoot) {
-  const counts = counter(appRoot)
+  const counts = process.argv[4] === "--count" ? counter(appRoot) : undefined
   process.chdir(appRoot)
   const viteEntry = createRequire(join(appRoot, "package.json")).resolve("vite")
   const { createServer, normalizePath } = await import(viteEntry)
   const routePath = join(appRoot, touchedRoute)
-  const measurement = measureRouteUpdate(normalizePath(routePath), () => ({ time: performance.now(), cpu: cpuMs(), counts: counts.snapshot() }))
+  const measurement = measureRouteUpdate(normalizePath(routePath), () => ({ time: performance.now(), cpu: cpuMs(), counts: counts?.snapshot() }))
   const server = await createServer({ configFile: join(appRoot, "vite.config.ts"), logLevel: "silent", plugins: [measurement.plugin], root: appRoot, server: { host: "127.0.0.1", port: 0, strictPort: false } })
   await server.listen()
   const listenMs = performance.now()
   const listenCpuMs = cpuMs()
-  const startup = counts.snapshot()
+  const startup = counts?.snapshot()
   const address = server.httpServer.address()
   const url = `http://127.0.0.1:${address.port}/api/bench-health`
   let status = 0
@@ -283,12 +289,13 @@ async function child(appRoot) {
   }, 120_000, url)
   const responseMs = performance.now()
   const responseCpuMs = cpuMs()
-  const response = counts.snapshot()
+  const response = counts?.snapshot()
+  await waitForStartup(server)
   await new Promise(resolvePromise => setTimeout(resolvePromise, 500))
   const manifestPath = join(appRoot, manifestFile)
   const route = readFileSync(routePath, "utf8")
   if (!route.includes(`"limit-0"`)) throw new Error(`${touchedRoute} does not declare limit-0`)
-  counts.reset()
+  counts?.reset()
   const settled = measurement.arm()
   const touchedCpuMs = cpuMs()
   const touched = performance.now()
@@ -304,10 +311,10 @@ async function child(appRoot) {
   process.send({ counts: { rediscover, response, startup }, listenCpuMs, listenMs, manifestMs, rediscoverCpuMs, rediscoverMs, responseCpuMs, responseMs }, () => process.exit(0))
 }
 
-function runChild(appRoot) {
+function runChild(appRoot, count) {
   return new Promise((resolvePromise, reject) => {
     const started = performance.now()
-    const process_ = fork(import.meta.filename, ["--child", appRoot], { cwd: appRoot, stdio: ["ignore", "ignore", "inherit", "ipc"] })
+    const process_ = fork(import.meta.filename, ["--child", appRoot, ...(count ? ["--count"] : [])], { cwd: appRoot, stdio: ["ignore", "ignore", "inherit", "ipc"] })
     let result
     const timer = setTimeout(() => process_.kill("SIGKILL"), 300_000)
     process_.on("message", (message) => {
@@ -320,6 +327,23 @@ function runChild(appRoot) {
       else resolvePromise(result)
     })
   })
+}
+
+/**
+ * @template { { counts?: unknown } } T
+ * @param {number} warmup
+ * @param {number} repetitions
+ * @param {(count: boolean) => Promise<T>} run
+ */
+export async function sampleRuns(warmup, repetitions, run) {
+  let counts
+  for (let index = 0; index < warmup; index++) {
+    const result = await run(index === warmup - 1)
+    counts = result.counts
+  }
+  const runs = []
+  for (let index = 0; index < repetitions; index++) runs.push(await run(false))
+  return { counts: counts ?? (await run(true)).counts, runs }
 }
 
 async function main(argv) {
@@ -347,11 +371,9 @@ async function main(argv) {
     const appRoot = join(repoRoot, ".bench/dev-start", `app-${size}`)
     generateApp(appRoot, size, { configFile: values["config-file"] })
     await new Promise(resolvePromise => setTimeout(resolvePromise, 2500))
-    for (let index = 0; index < Number(values.warmup); index++) await runChild(appRoot)
-    const runs = []
-    for (let index = 0; index < Number(values.runs); index++) runs.push(await runChild(appRoot))
+    const { counts, runs } = await sampleRuns(Number(values.warmup), Number(values.runs), count => runChild(appRoot, count))
     const result = {
-      counts: runs.at(-1).counts,
+      counts,
       definitions: size,
       listen: summarize(runs.map(run => run.listenMs)),
       listenCpu: summarize(runs.map(run => run.listenCpuMs)),
