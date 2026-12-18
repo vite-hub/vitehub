@@ -1760,14 +1760,13 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   function requestTargets(key: string, durable: DurableSockets | undefined): RoomTarget[] {
     if (durable) return durableTargets([key], durable)
     const room = openRooms.get(key)
-    return room
-      ? [...room.peers].map(peer => ({
-          id: peer.id,
-          send: (frame: Uint8Array) => peer.send(frame),
-          seen: () => peerSeen.get(peer.id) ?? 0,
-          close: (code: number, reason: string) => peer.close(code, reason),
-        }))
-      : []
+    if (!room) return []
+    return [...room.peers].map(peer => ({
+      id: peer.id,
+      send: (frame: Uint8Array) => peer.send(frame),
+      seen: () => peerSeen.get(peer.id) ?? 0,
+      close: (code: number, reason: string) => peer.close(code, reason),
+    }))
   }
 
   async function requestRoom(definitionName: string, documentId: string, body: unknown, ask: LocalRequestOptions, durable?: DurableSockets): Promise<RealtimeRoomRequestResult> {
