@@ -18,6 +18,11 @@
       "import": "./dist/agent-plugins/index.js",
       "default": "./dist/agent-plugins/index.js"
     },
+    "./agent-plugins/format": {
+      "types": "./dist/agent-plugins/format.d.ts",
+      "import": "./dist/agent-plugins/format.js",
+      "default": "./dist/agent-plugins/format.js"
+    },
     "./browser-environment": {
       "types": "./dist/browser-environment.d.ts",
       "import": "./dist/browser-environment.js",
@@ -267,6 +272,11 @@
       "types": "./dist/systemd.d.ts",
       "import": "./dist/systemd.js",
       "default": "./dist/systemd.js"
+    },
+    "./tar": {
+      "types": "./dist/tar.d.ts",
+      "import": "./dist/tar.js",
+      "default": "./dist/tar.js"
     },
     "./standard-schema": {
       "types": "./dist/standard-schema.d.ts",
