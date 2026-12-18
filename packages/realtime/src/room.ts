@@ -65,8 +65,9 @@ export interface RealtimeServerRoom<TSchema extends RealtimeSchema = RealtimeSch
   /** The people in the room, from the awareness that the server holds. */
   people(): Promise<Result<RealtimePerson[], RealtimeRoomErrorCode>>
   /**
-   * How many WebSockets are open to the room now, notice-only clients included. On Cloudflare it counts the sockets
-   * that stayed open while the Durable Object hibernated. With Redis or Postgres it counts this instance only.
+   * How many WebSockets are open to the room now, notice-only clients included. A socket counts only if it sent a
+   * keepalive ping or a message in the last 45 seconds. On Cloudflare it counts the sockets that stayed open while the
+   * Durable Object hibernated. With Redis or Postgres it counts this instance only.
    */
   connections(): Promise<Result<number, RealtimeRoomErrorCode>>
 }

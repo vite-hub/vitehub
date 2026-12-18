@@ -128,7 +128,15 @@ export function toDurableRequestReply(result: RealtimeRoomRequestResult): Durabl
 
 /** The part of a Durable Object's state that lists its sockets. They outlive hibernation, unlike the rooms in memory. */
 export interface DurableSockets {
-  getWebSockets(): Array<{ deserializeAttachment(): unknown, send(data: Uint8Array): void }>
+  getWebSockets(): DurableSocket[]
+  /** When the runtime last answered the socket's keepalive ping without waking the Durable Object, or `null`. */
+  getWebSocketAutoResponseTimestamp?(socket: DurableSocket): Date | null
+}
+
+export interface DurableSocket {
+  deserializeAttachment(): unknown
+  serializeAttachment?(value: unknown): void
+  send(data: Uint8Array): void
 }
 
 export function isDurableSockets(value: unknown): value is DurableSockets {
