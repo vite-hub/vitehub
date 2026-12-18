@@ -2054,8 +2054,8 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
     else {
       const { singularLabel, sort } = definition.kind === "documents" ? definition : {}
       collection = { ...shared, kind: "documents", path: definition.path, paths: definition.paths, components, ...(singularLabel ? { singularLabel } : {}), ...(sort ? { sort } : {}), ...(locales ? { locales } : {}), get, raw, save, remove, rename, status, trash: listTrash, purge,
-        restore: ((first: string, second?: string | ContentWriteOptions, third?: ContentWriteOptions) =>
-          isId(second) ? restore(first, second, third) : restoreFromTrash(first, second)) as ContentCollection["restore"] }
+        restore: (first: string, second?: string | ContentWriteOptions, third?: ContentWriteOptions) =>
+          isId(second) ? restore(first, second, third) : restoreFromTrash(first, second) }
     }
 
     let warnedUrl = false
