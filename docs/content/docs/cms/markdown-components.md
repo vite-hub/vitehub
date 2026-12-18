@@ -33,7 +33,7 @@ The note reads its speaker from the first author. Change the name once in the do
 
 Put words a person can select and edit in the Markdown body. A heading can become the title. A list can become the stops on a route. The map link stays with its sentence. If the entire card links somewhere, give that destination a setting such as `href: m.optional(m.pipe(m.string(), m.url()))`.
 
-Use a boolean, a number, a fixed choice or a string with a format. For repeating sections, add an `m.children()` fragment and show a nested block in the template. The editor keeps the source. The page derives slots when it renders.
+Use a boolean, a number, a fixed choice or a string with a format. For repeating sections, add an `m.array()` fragment and show a nested block in the template. The editor keeps the source. The page derives slots when it renders.
 
 ## Add a block to the insert menu
 
@@ -43,7 +43,7 @@ Start with the [Content store](/docs/content/get-started). Install `comark`, `co
 pnpm add comark comark-blocks markshape
 ```
 
-Define the note once. One markshape schema names its settings and the Markdown it holds: a prop or a fragment is required unless you wrap it in `m.optional`, and `m.rest()` allows any other Markdown. Give the collection `notes.componentInfo` for the insert menu and Agents. Give the parser `notes.plugin` to fill the slots when the page renders.
+Define the note once. One markshape schema names its settings and the Markdown it holds: a prop or a fragment is required unless you wrap it in `m.optional`, and `m.richText()` allows any other Markdown. Give the collection `notes.componentInfo` for the insert menu and Agents. Give the parser `notes.plugin` to fill the slots when the page renders.
 
 Keep your app's `authorize` policy if it already covers both editors. This example gives Console members their [Content permissions](/docs/content/configure#access). Give the writer **Edit** on Content. For the [Content Agent Capability](/docs/content/agent-capability#access-and-approval), sign in as an Auth user with the [CMS role](/docs/cms/access) `editor`.
 
@@ -65,7 +65,7 @@ const notes = defineBlocks({
         tone: m.optional(m.picklist(['quiet', 'bright']), 'quiet'),
         speaker: m.optional(m.bound()),
       },
-      fragments: { headline: m.heading(), body: m.rest() },
+      fragments: { headline: m.heading(), body: m.richText() },
     }),
     props: { speaker: { default: 'frontmatter.authors.0' } },
   },

@@ -249,7 +249,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
   })
 
   it("shows the Comark pattern and prop choices to a schema reader", async () => {
-    const route = m.block("route", { fragments: { body: m.rest() } })
+    const route = m.block("route", { fragments: { body: m.richText() } })
     const note = {
       label: "Note",
       description: "Start with a heading.",
@@ -261,7 +261,7 @@ describe("vitehub content", { timeout: 30_000 }, () => {
         tone: m.optional(m.picklist(["info", "quiet"]), "info"),
         href: m.optional(m.pipe(m.string(), m.url())),
       },
-      fragments: { headline: m.heading(), routes: m.optional(m.children(route)), body: m.rest() },
+      fragments: { headline: m.heading(), routes: m.optional(m.array(route)), body: m.richText() },
     })
     const notes = defineBlocks({ "field-note": { ...note, schema, props: { tone: { description: "Emphasis" } } } })
     const content = defineContent({
