@@ -5,6 +5,8 @@
  * `@vite-hub/agent` do not change. Those modules never import this file.
  */
 import "./channel-extensions.ts"
+import { invocationDiagnostics } from "./invocation-diagnostics.ts"
+import { abortable } from "@vite-hub/internal/abort"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
 import { withForgeAccess } from "./internal/forge-access.ts"
 export type { AgentPresetConfig, AgentPresetOptions, ConfiguredAgentDefinition } from "./agent-presets.ts"
@@ -174,6 +176,7 @@ import type {
   WorkspaceName,
 } from "@vite-hub/workspace"
 import type { WorkflowClient, WorkflowDefinition } from "@vite-hub/workflow"
+import type { WorkflowDuration, WorkflowJson, WorkflowStep, WorkflowStepOptions, WorkflowWaitForEventOptions } from "@vite-hub/runtime/grammar"
 import type { TraceActivityContext, TraceEventLogEntry } from "@vite-hub/runtime"
 import {
   agentWorkflowNames,
@@ -4106,37 +4109,85 @@ export async function runAgent<
   }
 }
 
-/** The part of a Workflow `step` that `runAgentStep()` calls. Declared here so the root declarations do not import the optional `@vite-hub/workflow` peer. */
-export interface AgentWorkflowStep {
-  do: <T>(name: string, options: { retries: { limit: number } }, run: (context: { signal: AbortSignal }) => T | Promise<T>) => Promise<unknown>
+export interface AgentStepOptions extends WorkflowStepOptions {
+  version?: string
+  delay?: WorkflowDuration
+  waitForEvent?: WorkflowWaitForEventOptions & { type: string }
 }
 
-/** The text and output that `runAgentStep()` stores in the parent Workflow. */
-export interface AgentStepResult<TOutput = unknown> {
-  output?: TOutput
-  text?: string
-}
+type AgentStepResult<TOutput> = WorkflowJson<{ text: string | undefined, output: TOutput | undefined }>
 
 /** Checkpoints the child Agent's text and output in the parent Workflow. The host owns the checkpoint. */
+export function runAgentStep<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TOutput = unknown,
+  TData = unknown,
+>(
+  step: WorkflowStep,
+  name: string,
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
+  options?: AgentStepOptions & { waitForEvent?: undefined },
+): Promise<AgentStepResult<TOutput>>
+export function runAgentStep<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TOutput = unknown,
+  TData = unknown,
+>(
+  step: WorkflowStep,
+  name: string,
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
+  options?: AgentStepOptions,
+): Promise<AgentStepResult<TOutput> | null>
 export async function runAgentStep<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
   CALL_OPTIONS = unknown,
   TOutput = unknown,
   TData = unknown,
 >(
-  step: AgentWorkflowStep,
+  step: WorkflowStep,
   name: string,
   agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
   input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
-): Promise<AgentStepResult<TOutput>> {
-  const stored = await step.do(name, { retries: { limit: 0 } }, async ({ signal }) => {
-    const abortSignal = input.abortSignal ? AbortSignal.any([signal, input.abortSignal]) : signal
-    const [error, result] = await runAgent<TRuntimeConfig, CALL_OPTIONS, TOutput, TData>(agent, { ...input, abortSignal })
+  { delay, waitForEvent: wait, version, ...options }: AgentStepOptions = {},
+): Promise<WorkflowJson<{ text: string | undefined, output: TOutput | undefined }> | null> {
+  const child = agentInvocationName(agent, {})
+  if (!child && !version) throw invocationDiagnostics.AGENT_WORKFLOW_CHILD_UNNAMED()
+  const { abortSignal: callerSignal, ...payload } = input
+  // SAFETY: The JSON clone preserves the input fields and the caller's signal stays outside the clone.
+  let snapshot = cloneWorkflowJsonValue(payload) as typeof input
+  const waitForEvent = wait && { ...wait }
+  const identity = JSON.stringify([child, version, snapshot, delay, waitForEvent], (_key, value: unknown) =>
+    isRuntimeRecord(value) && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+      : value)
+  callerSignal?.throwIfAborted()
+  if (delay !== undefined) await abortable(callerSignal, "Agent delay cancelled.", () => step.sleep(`${name} delay`, delay))
+  if (waitForEvent) {
+    const event = await abortable(callerSignal, "Agent event wait cancelled.", () => step.waitForEvent(`${name} event`, waitForEvent))
+    callerSignal?.throwIfAborted()
+    if (!event) return null
+    snapshot = { ...snapshot, context: { ...snapshot.context, workflowEvent: event } }
+  }
+  callerSignal?.throwIfAborted()
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity))
+  callerSignal?.throwIfAborted()
+  const fingerprint = btoa(String.fromCharCode(...new Uint8Array(hash)))
+  const delivery = await step.do(`${name} delivery`, () => ({ fingerprint, key: crypto.randomUUID() }))
+  if (delivery.fingerprint !== fingerprint) throw invocationDiagnostics.AGENT_WORKFLOW_CHILD_CHANGED()
+  callerSignal?.throwIfAborted()
+  const checkpoint = await step.do(name, { ...options, retries: options.retries ?? { limit: 0 } }, async ({ signal }) => {
+    const abortSignal = callerSignal ? AbortSignal.any([signal, callerSignal]) : signal
+    const context = { ...snapshot.context, workflowIdempotencyKey: delivery.key }
+    const [error, result] = await runAgent<TRuntimeConfig, CALL_OPTIONS, TOutput, TData>(agent, { ...snapshot, context, abortSignal })
     if (error) throw error
-    return { text: result.text, output: result.output }
+    return { fingerprint, result: { text: result.text, output: result.output } }
   })
-  // SAFETY: the callback above returns this shape and the Workflow host gives its stored JSON back.
-  return stored as AgentStepResult<TOutput>
+  if (checkpoint.fingerprint !== fingerprint) throw invocationDiagnostics.AGENT_WORKFLOW_CHILD_CHANGED()
+  return checkpoint.result
 }
 
 /**

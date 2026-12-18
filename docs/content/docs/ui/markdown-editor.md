@@ -65,10 +65,7 @@ Instead of `v-model`, pass `editor` with your own Tiptap editor, such as a Realt
 
 ## A document page
 
-For a page that edits one document, put [Document Header](/docs/ui/document-header) above the editor. The header takes the title, the actions at the top right, and the frontmatter as rows. Put a preview or a review beside it with [Workbench](/docs/ui/workbench).
-
-::example{name="MarkdownDocumentExample" kit reset height=20}
-::
+For a page that edits one document, use [Document Editor](/docs/ui/document-editor). It puts the title, the main actions, and the frontmatter above this editor.
 
 ## Accessibility
 
