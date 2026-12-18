@@ -64,7 +64,7 @@ describe("Console section pages", () => {
     const parsed = parseConsoleContributedSection({
       ...content,
       pages: [
-        { id: "dashboard", label: "Dashboard", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } },
+        { id: "dashboard", label: "Overview", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } },
         { id: "dashboard", label: "Again", icon: "i-lucide-x", view: { kind: "document-dashboard" } },
         { id: "calendar", label: "Calendar", icon: "i-lucide-calendar", view: { kind: "calendar" } },
         { id: "Bad", label: "Bad", icon: "i-lucide-x", view: { kind: "media-library" } },
@@ -73,7 +73,7 @@ describe("Console section pages", () => {
       ],
     })
     expect(parsed?.pages).toEqual([
-      { icon: "i-lucide-layout-dashboard", id: "dashboard", index: true, label: "Dashboard", view: { kind: "document-dashboard" } },
+      { icon: "i-lucide-layout-dashboard", id: "dashboard", index: true, label: "Overview", view: { kind: "document-dashboard" } },
       { group: "Site", icon: "i-lucide-settings-2", id: "settings", label: "Settings", view: { kind: "document-settings" } },
       { group: "Assets", icon: "i-lucide-image", id: "media", label: "Media", view: { kind: "media-library" } },
     ])

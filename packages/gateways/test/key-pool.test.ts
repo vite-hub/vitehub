@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest"
+import { generateText, streamText } from "ai"
+import { describe, expect, it, vi } from "vitest"
 
+import { languageModel } from "../src/ai-sdk.ts"
 import { anthropic, cliproxy } from "../src/index.ts"
 import { coolDownAiGatewayKey, resolveAiGatewayRoute, resolveAiGatewaySecret } from "../src/internal.ts"
 
@@ -80,5 +82,65 @@ describe("AI gateway key pool", () => {
 
   it("rejects key lists in headers", () => {
     expect(() => anthropic({ headers: { "x-tenant": ["a", "b"] as never } })).toThrow('header "x-tenant" must be')
+  })
+
+  describe("languageModel()", () => {
+    const message = () => Response.json({
+      content: [{ text: "Hi", type: "text" }],
+      id: "msg_1",
+      model: "claude",
+      role: "assistant",
+      stop_reason: "end_turn",
+      stop_sequence: null,
+      type: "message",
+      usage: { input_tokens: 2, output_tokens: 1 },
+    })
+    const rejected = (status: number, headers?: Record<string, string>) => Response.json({ error: { message: "No.", type: "error" }, type: "error" }, { headers, status })
+    const sentKeys = (fetch: ReturnType<typeof vi.fn<typeof globalThis.fetch>>) => fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get("x-api-key"))
+
+    it("rests a rate-limited key and runs the request once more on the next key", async () => {
+      const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => new Headers(init?.headers).get("x-api-key") === "key-a" ? rejected(429, { "retry-after": "120" }) : message())
+      const gateway = anthropic({ apiKey: keys("key-a", "key-b", "key-c") })
+      const model = languageModel(gateway, "claude", { fetch })
+      await expect(generateText({ maxRetries: 0, model, prompt: "Hello" })).resolves.toMatchObject({ text: "Hi" })
+      await expect(generateText({ maxRetries: 0, model, prompt: "Hello" })).resolves.toMatchObject({ text: "Hi" })
+      await expect(generateText({ maxRetries: 0, model, prompt: "Hello" })).resolves.toMatchObject({ text: "Hi" })
+      expect(sentKeys(fetch)).toEqual(["key-a", "key-b", "key-c", "key-b"])
+    })
+
+    it("moves a streamed request to the next key when the provider rejects the key", async () => {
+      const fetch = vi.fn<typeof globalThis.fetch>(async (_url, init) => new Headers(init?.headers).get("x-api-key") === "key-a"
+        ? rejected(401)
+        : new Response([
+            { message: { content: [], id: "msg_1", model: "claude", role: "assistant", stop_reason: null, stop_sequence: null, type: "message", usage: { input_tokens: 2, output_tokens: 0 } }, type: "message_start" },
+            { content_block: { text: "", type: "text" }, index: 0, type: "content_block_start" },
+            { delta: { text: "Hi", type: "text_delta" }, index: 0, type: "content_block_delta" },
+            { index: 0, type: "content_block_stop" },
+            { delta: { stop_reason: "end_turn", stop_sequence: null }, type: "message_delta", usage: { output_tokens: 1 } },
+            { type: "message_stop" },
+          ].map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } }))
+      const result = streamText({ maxRetries: 0, model: languageModel(anthropic({ apiKey: keys("key-a", "key-b") }), "claude", { fetch }), prompt: "Hello" })
+      expect(await result.text).toBe("Hi")
+      expect(sentKeys(fetch)).toEqual(["key-a", "key-b"])
+    })
+
+    it("stops after the second key and rests both", async () => {
+      const fetch = vi.fn<typeof globalThis.fetch>(async () => rejected(429))
+      const gateway = anthropic({ apiKey: keys("key-a", "key-b", "key-c") })
+      await expect(generateText({ maxRetries: 0, model: languageModel(gateway, "claude", { fetch }), prompt: "Hello" })).rejects.toMatchObject({ statusCode: 429 })
+      expect(sentKeys(fetch)).toEqual(["key-a", "key-b"])
+      expect((await resolveAiGatewayRoute(gateway, "claude-code", {}, { peek: true })).keyLabel).toBe("anthropic#3")
+    })
+
+    it("sends one request when the error is not about the key, or no other key resolves", async () => {
+      const failing = vi.fn<typeof globalThis.fetch>(async () => rejected(500))
+      await expect(generateText({ maxRetries: 0, model: languageModel(anthropic({ apiKey: keys("key-a", "key-b") }), "claude", { fetch: failing }), prompt: "Hello" })).rejects.toMatchObject({ statusCode: 500 })
+      expect(failing).toHaveBeenCalledTimes(1)
+
+      const limited = vi.fn<typeof globalThis.fetch>(async () => rejected(429))
+      await expect(generateText({ maxRetries: 0, model: languageModel(anthropic({ apiKey: keys("key-a", undefined) }), "claude", { fetch: limited }), prompt: "Hello" })).rejects.toMatchObject({ statusCode: 429 })
+      await expect(generateText({ maxRetries: 0, model: languageModel(anthropic({ apiKey: "key-a" }), "claude", { fetch: limited }), prompt: "Hello" })).rejects.toMatchObject({ statusCode: 429 })
+      expect(limited).toHaveBeenCalledTimes(2)
+    })
   })
 })

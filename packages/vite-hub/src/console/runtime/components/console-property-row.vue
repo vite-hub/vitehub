@@ -49,3 +49,18 @@ const people = computed(() => (props.control ? fieldPeople?.value[props.control]
     </div>
   </div>
 </template>
+
+<style>
+[data-slot="document-header"] [data-vitehub-field] {
+  --vh-property-label: 8.5rem !important;
+  column-gap: 0.75rem;
+}
+
+[data-slot="document-header"] [data-vitehub-field] > label {
+  padding-inline: 0;
+}
+
+[data-slot="document-header"] [data-vitehub-field] > div {
+  margin-inline-start: -0.625rem;
+}
+</style>

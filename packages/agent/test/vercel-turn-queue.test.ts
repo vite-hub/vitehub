@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { installAgentRegistry } from "#vitehub/agent/registry"
 
+import { isNonRetryableQueueError } from "../../queue/src/internal/delivery-error.ts"
 import { setWorkflowRuntimeConfig } from "../../workflow/src/runtime/state.ts"
 import { defineAgent, defineCapability, startAgentInvocation } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
@@ -106,16 +107,16 @@ function runtime(): AgentRuntimeContext {
 
 const leaseExpired = () => new Promise(resolve => setTimeout(resolve, shortLeaseMs * 2))
 
-function queuedTurn(options: { agentName?: string, invocations?: AgentInvocations | false, leaseMs?: number, steps: ModelStep[], stepLog?: boolean, store?: AgentInvocationStore, tools?: Record<string, Omit<AgentToolDefinition, "name">> }) {
+function queuedTurn(options: { agentName?: string, content?: "content", invocations?: AgentInvocations | false, leaseMs?: number, run?: () => unknown, steps: ModelStep[], stepLog?: boolean, store?: AgentInvocationStore, tools?: Record<string, Omit<AgentToolDefinition, "name">> }) {
   const interruptible = interruptibleStore(options.store || createMemoryAgentInvocationStore(), options.leaseMs ?? shortLeaseMs)
-  const invocations = options.invocations === false ? undefined : options.invocations ?? defineAgentInvocations({ store: interruptible.store, stepLog: options.stepLog ?? true })
+  const invocations = options.invocations === false ? undefined : options.invocations ?? defineAgentInvocations({ content: options.content ?? "metadata", store: interruptible.store, stepLog: options.stepLog ?? true })
   const model = scriptedModel(options.steps)
   const agent = defineAgent({
     capabilities: [defineCapability({
       id: "queue-tools",
       tools: Object.fromEntries(Object.entries(options.tools ?? {}).map(([name, tool]) => [name, { inputSchema: { properties: {}, type: "object" as const }, ...tool, name }])),
     })],
-    driver: { model: model as never },
+    driver: options.run ? { run: options.run } : { model: model as never },
     ...(invocations ? { invocations } : {}),
   })
   const agentName = options.agentName ?? "queued-turn"
@@ -156,6 +157,19 @@ it("sends the turn to the queue and runs it in the delivery", async () => {
 
   expect(turn.model.prompts).toHaveLength(1)
   await expect(invocation.inspect()).resolves.toMatchObject({ invocation: { status: "completed" }, outcome: "available" })
+})
+
+it.each([
+  ["the final text when the journal keeps content", { content: "content" as const, steps: ["Done."] }, { output: { text: "Done." }, status: "completed" }],
+  ["the structured output when the journal keeps content", { content: "content" as const, run: () => ({ answer: 42 }), steps: [] }, { output: { output: { answer: 42 } }, status: "completed" }],
+  ["no output when the journal keeps metadata only", { steps: ["Done."] }, { status: "completed" }],
+])("inspects a completed turn with %s", async (_case, options, expected) => {
+  const turn = queuedTurn(options)
+  const invocation = await turn.start()
+
+  await turn.deliver()
+
+  await expect(invocation.inspect()).resolves.toEqual({ invocation: { id: invocation.id, ...expected }, outcome: "available" })
 })
 
 it("returns a queued run from a run that does not wait", async () => {
@@ -279,6 +293,7 @@ it("retries a successful turn until the store confirms completion", async () => 
   const backing = createMemoryAgentInvocationStore()
   let stale = true
   const turn = queuedTurn({
+    content: "content",
     steps: ["Done."],
     store: {
       ...backing,
@@ -288,9 +303,10 @@ it("retries a successful turn until the store confirms completion", async () => 
       },
     },
   })
-  await turn.start()
+  const invocation = await turn.start()
 
   await expect(turn.deliver()).rejects.toThrow("record the end of the queued Workflow turn")
+  await expect(invocation.inspect()).resolves.toEqual({ invocation: { id: invocation.id, status: "running" }, outcome: "available" })
   stale = false
   await turn.deliver(2)
 
@@ -298,19 +314,24 @@ it("retries a successful turn until the store confirms completion", async () => 
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
 })
 
-it("does not end a turn that another delivery still runs", async () => {
+it("asks for a new delivery at once when another delivery still runs the turn", async () => {
   const lookup = hangsOnce()
   const turn = queuedTurn({ leaseMs: 3_600_000, steps: [{ id: "call-1", tool: "lookup" }, "Done."], tools: { lookup: { execute: lookup.execute, replay: "safe" } } })
   await turn.start()
   const first = turn.deliver()
   await lookup.reached
 
-  const duplicate = turn.deliver(2)
-  await new Promise(resolve => setTimeout(resolve, 200))
+  const startedAt = performance.now()
+  const error = await turn.deliver(2).then(() => undefined, (reason: unknown) => reason)
+
+  expect(performance.now() - startedAt).toBeLessThan(1_000)
+  expect(error).toMatchObject({ code: "AGENT_INVOCATION_CLAIM_CONFLICT" })
+  expect(isNonRetryableQueueError(error)).toBe(false)
+  expect(turn.model.prompts).toHaveLength(1)
   await expect(turn.record()).resolves.toMatchObject({ status: "running" })
+
   lookup.release()
   await first
-  await duplicate
 
   expect(lookup.execute).toHaveBeenCalledOnce()
   expect(turn.model.prompts).toHaveLength(2)

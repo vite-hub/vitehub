@@ -205,6 +205,8 @@ Each Agent Invocation uses the next key in round-robin order and keeps it for it
 
 When a provider Driver fails with `PROVIDER_QUOTA_EXHAUSTED`, `PROVIDER_AUTHENTICATION_FAILED`, or a rate limit before it produced any output or tool call, the key rests until the reset time of the error, or one hour. The Invocation then runs once more on the next key. After output or a tool call, the error surfaces as for one key. The rest state lives in memory, in each process.
 
+`languageModel()` uses the next key for each model request. When the provider answers 401, 403, or 429, the key rests until the `retry-after` time of the response, or one hour, and the request runs once more on the next key. A Driver and a model that share one gateway object share the rest state.
+
 The usage record of an Invocation names its key in `credentialSource.label`, as `<preset>#<position>`, such as `anthropic#2`. The position is 1-based in your list, and the label never holds the secret. A list does not balance spend: use the spend limit of each key in the provider's console as the budget.
 
 ## AI emulator
