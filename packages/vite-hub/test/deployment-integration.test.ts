@@ -1110,7 +1110,8 @@ export default defineRealtime({ access: "public", document: false })
       await writeFile(join(root, ".env.development"), "LOG_LEVEL=debug\n")
       await writeFile(join(root, "wrangler.json"), JSON.stringify({
         vars: { PAYMENT_LINK: "https://pay.example.com/from-wrangler" },
-        env: { staging: { vars: { DRY_RUN: "true" } }, production: { vars: { PAYMENT_LINK: "https://pay.example.com/production" } } },
+        previews: { vars: { PAYMENT_LINK: "https://pay.example.com/preview" } },
+        env: { staging: { vars: { DRY_RUN: "true" }, previews: {} }, production: { vars: { PAYMENT_LINK: "https://pay.example.com/production" } } },
       }))
       const { nitro } = await import("nitro/vite" as string) as { nitro: () => unknown }
       const builder = await createBuilder({
@@ -1155,6 +1156,8 @@ export default defineRealtime({ access: "public", document: false })
       expect(wrangler).toHaveProperty("vars", { ...generated, PAYMENT_LINK: "https://pay.example.com/from-wrangler" })
       expect(wrangler).toHaveProperty("env.staging.vars", { ...generated, DRY_RUN: "true", VITEHUB_PAYMENT_LINK: "https://pay.example.com/from-env" })
       expect(wrangler).toHaveProperty("env.production.vars", { ...generated, PAYMENT_LINK: "https://pay.example.com/production" })
+      expect(wrangler).toHaveProperty("previews.vars", { ...generated, PAYMENT_LINK: "https://pay.example.com/preview" })
+      expect(wrangler).toHaveProperty("env.staging.previews.vars", { ...generated, VITEHUB_PAYMENT_LINK: "https://pay.example.com/from-env" })
     }
     finally {
       await rm(root, { force: true, recursive: true })
