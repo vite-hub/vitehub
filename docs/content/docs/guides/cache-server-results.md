@@ -94,7 +94,7 @@ export default defineHandler(async (event) => {
 
 Content can drop tagged entries when it publishes. Pass `invalidateTag` as the `invalidate` option of `defineContent()`, and tag the cached function with `content.tags()`:
 
-```ts [server/utils/post.ts]
+```ts [server/utils/post.ts] fragment
 import { defineCachedFunction } from "vite-hub/cache"
 import content from "../content"
 

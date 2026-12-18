@@ -167,7 +167,7 @@ It is a normal pull request: review it, wait for checks, and merge it any way. M
 
 Pass `invalidate` to `defineContent()`, so a publish drops the cached functions and handlers that show the published documents. Use `invalidateTag` from `vite-hub/cache`.
 
-```ts [server/content.ts]
+```ts [server/content.ts] fragment
 import { invalidateTag } from "vite-hub/cache"
 
 export default defineContent({
