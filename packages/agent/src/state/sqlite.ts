@@ -1102,6 +1102,7 @@ export function createLibsqlAgentState(options: LibsqlAgentStateOptions): ViteHu
   let stopCheckpoints: (() => Promise<void>) | undefined
   const openClient = async (file: LibsqlFile | undefined) => {
     if (options.client) return options.client
+    // SAFETY: The WebAssembly SQLite client implements the same execute, batch and close methods as the libSQL client.
     if (file?.wasm) return file.wasm() as LibsqlAgentStateClient
     const { createClient } = await import("@libsql/client")
     const opened = createClient({ authToken: options.authToken, url: options.url! }) as LibsqlAgentStateClient
