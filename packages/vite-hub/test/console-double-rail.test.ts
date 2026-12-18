@@ -159,3 +159,22 @@ it("stores the width of a section sidebar only after the person resizes it", asy
     document.documentElement.style.fontSize = ""
   }
 })
+
+it("keeps a stored width inside the limits of the sidebar that reads it", async () => {
+  const key = "double-rail-test-sidebar-tables"
+  localStorage.setItem(key, JSON.stringify({ size: 11, collapsed: false }))
+  const Page = defineComponent(() => {
+    provideConsoleDashboard("double-rail-test", "rem")
+    return () => h(DashboardSidebar, { id: "tables", defaultSize: 15, minSize: 12, maxSize: 24, resizable: true }, () => "user")
+  })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:path(.*)*", component: { render: () => null } }] })
+  const wrapper = mount(Page, { attachTo: document.body, global: { plugins: [router] } })
+  try {
+    await settle()
+    expect(wrapper.get("[data-slot='root']").attributes("style")).toContain("--width: 12rem")
+  }
+  finally {
+    wrapper.unmount()
+    localStorage.removeItem(key)
+  }
+})

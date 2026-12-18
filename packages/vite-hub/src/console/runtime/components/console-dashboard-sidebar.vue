@@ -64,7 +64,7 @@ const isCollapsed = computed({
   },
 });
 const size = computed({
-  get: () => stored.value?.size ?? props.defaultSize,
+  get: () => Math.min(props.maxSize, Math.max(props.minSize, stored.value?.size ?? props.defaultSize)),
   set(value: number | undefined) {
     stored.value = { ...initial, ...stored.value, size: value };
   },
