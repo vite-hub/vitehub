@@ -113,6 +113,10 @@ export const consoleErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: "Only a person who is signed in to the Console deletes an app or a team forever. An API key, the vitehub CLI, and an MCP client cannot.",
       fix: "Open Trash in the Console and choose Delete forever. A key or an Agent can restore the item with trash.restore, or leave it in Trash.",
     },
+    CONSOLE_TRASH_RESTORE_SCOPE_MISSING: {
+      why: "This MCP connection lacks the teams:write scope. Restoring a team from Trash needs it, as moving a team to Trash does.",
+      fix: "Connect the MCP client to the Console again and approve the teams:write scope, or restore the team on the Trash page of the Console. Restoring an app needs no scope.",
+    },
     CONSOLE_VITE_HUB_BUILD_MISSING: {
       why: ({ file }: { file: string }) => `The Console needs ${file}, which the vite-hub build writes.`,
       fix: "Build vite-hub with `vp run -t vite-hub#build`, then build the Console again.",

@@ -43,8 +43,9 @@ export const trashHandlers: ConsoleOperationGroup<"trash"> = {
     const teams = person ? (await listArchivedTeams(database(), person)).filter(team => manages(team, ["owner", "admin"])).map(teamItem) : []
     return { items: [...apps, ...teams].sort((a, b) => b.archivedAt - a.archivedAt) }
   },
-  "trash.restore": async ({ id, kind }, { identity, member }) => {
+  "trash.restore": async ({ id, kind }, { identity, member, scopes, surface }) => {
     if (kind === "team") {
+      if (surface === "mcp" && !scopes?.includes("teams:write")) throw ConsoleOperationProblem.of(403, consoleErrorDiagnostics.CONSOLE_TRASH_RESTORE_SCOPE_MISSING())
       const restored = await archivedTeam(identity, id, ["owner", "admin"], "Only owners and admins of the team restore it.")
       unwrap(await restoreConsoleTeam(database(), restored.id))
       return { restored }

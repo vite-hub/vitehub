@@ -39,11 +39,10 @@ export const trashList = defineConsoleOperation<{ items: ConsoleTrashItem[] }>()
 export const trashRestore = defineConsoleOperation<{ restored: ConsoleTrashItem }>()({
   name: "trash.restore",
   kind: "write",
-  description: "Take an app or a team out of Trash. Only owners and admins of the team may. An app comes back with its key and hosted comments, and a team with its members, invitations, and API keys. For an app, pass team to choose its team. For a team, id is the team in Trash, and team has no effect.",
+  description: "Take an app or a team out of Trash. Only owners and admins of the team may. An app comes back with its key and hosted comments, and a team with its members, invitations, and API keys. For an app, pass team to choose its team. For a team, id is the team in Trash, and team has no effect. An MCP grant restores a team only with the teams:write scope, as for archive_team.",
   input: v.object({ team: teamInput, kind: trashKind, id: trashId }),
   mcp: { tool: "restore_from_trash", title: "Restore from Trash" },
   idempotent: true,
-  oauthScope: "teams:write",
   cli: { positional: ["kind", "id"] },
   report: output => `Restored the ${output.restored.kind} ${output.restored.name} from Trash.`,
 })
@@ -57,6 +56,7 @@ export const trashPurge = defineConsoleOperation<{ purged: ConsoleTrashItem }>()
   input: v.object({ team: teamInput, kind: trashKind, id: trashId, confirm: v.optional(confirmInput) }),
   exclude: { cli: consoleOnly, mcp: consoleOnly },
   idempotent: true,
+  report: output => `Deleted the ${output.purged.kind} ${output.purged.name} forever.`,
 })
 
 export const trashOperations = [trashList, trashRestore, trashPurge] as const
