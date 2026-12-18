@@ -232,6 +232,32 @@ describe("Browser Sessions", () => {
     }
   })
 
+  it("refuses to claim a handoff whose cleanup already started", async () => {
+    vi.useFakeTimers()
+    try {
+      const { close, provider } = fixture()
+      let finishClose!: () => void
+      close.mockImplementationOnce(() => new Promise<void>((resolve) => { finishClose = resolve }))
+      const browser = createBrowser({ driver: provider, policy: { handoffTtl: "10ms" } })
+      const session = await ok(browser.open())
+      const ref = await ok(session.handoff({ audience: "run-1", mode: "live" }))
+
+      // A timer can fire a millisecond before Date.now() reaches the expiry.
+      vi.setSystemTime(Date.now() - 1)
+      await vi.advanceTimersByTimeAsync(10)
+      expect(close).toHaveBeenCalledOnce()
+
+      const claim = expect(ok(browser.claim(ref, { audience: "run-1" }))).rejects.toMatchObject({
+        code: "BROWSER_SESSION_REF_INVALID",
+      })
+      finishClose()
+      await claim
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it.each(["policy", "handoff"] as const)("rejects handoff timer overflow from %s without transferring ownership", async (source) => {
     const { close, provider } = fixture()
     const ttl = "2147483648ms"

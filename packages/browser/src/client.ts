@@ -487,7 +487,7 @@ class BrowserClientImpl<TConnection> implements BrowserClient<TConnection> {
     assertAudience(options?.audience)
     const record = this.handoffs.get(ref?.id)
     if (!record) throw browserSessionRefError("unknown")
-    if (record.expiresAt <= Date.now()) {
+    if (record.cleanup || record.expiresAt <= Date.now()) {
       await this.expireHandoff(ref.id, record)
       throw browserSessionRefError("expired")
     }
