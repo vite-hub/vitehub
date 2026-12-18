@@ -252,7 +252,7 @@ function libsqlJournal(target: DefaultAgentInvocationsTarget, options: DefaultAg
       throw error
     })
   const store = lazyAgentInvocationStore(async () => (await open()).store)
-  const invocations = journal(target.kind === "file" ? markInstanceLocalAgentInvocationStore(store) : store, options.observations)
+  const invocations = journal(target.kind === "file" || target.url === ":memory:" ? markInstanceLocalAgentInvocationStore(store) : store, options.observations)
   let ready: Promise<Client> | undefined
   const database = () => ready ??= open()
     .then(async ({ client, store }) => {

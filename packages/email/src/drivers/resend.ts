@@ -10,7 +10,7 @@ import {
   validateAddresses,
   validateAttachments,
 } from "./shared.ts";
-import { cancelled, isString, parseRecord, readResponseText, REQUEST_TIMEOUT_MS, requestText, validateIdempotencyKey } from "./http.ts";
+import { isString, parseRecord, requestText, validateIdempotencyKey } from "./http.ts";
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object";
 import { parseDelay } from "@vite-hub/runtime/duration";
 
@@ -217,14 +217,9 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
     payloads: Record<string, unknown>[],
     context: EmailDriverContext,
   ): Promise<{ failure: EmailProviderError } | { ids: string[]; errors: Map<number, string> }> {
-    if (context.signal?.aborted)
-      return { failure: emailProviderError("resend", "CANCELLED", "Resend request was cancelled.", { cause: context.signal.reason, retryable: false }) };
-    const controller = new AbortController();
-    const abort = () => controller.abort(context.signal?.reason);
-    context.signal?.addEventListener("abort", abort, { once: true });
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-    try {
-      const response = await request(`${endpoint}/emails/batch`, {
+    const [failure, reply] = await requestText(provider, {
+      fetch: request,
+      init: {
         body: JSON.stringify(payloads),
         headers: {
           authorization: `Bearer ${apiKey}`,
@@ -232,28 +227,23 @@ export default function resendEmailDriver(options: ResendEmailDriverOptions): Em
           "x-batch-validation": "permissive",
         },
         method: "POST",
-        signal: controller.signal,
-      });
-      const text = await readResponseText(provider, response, controller.signal, false);
-      const body = parseRecord(text);
-      if (!response.ok) return { failure: responseError(response, undefined, body, body.message) };
-      const data = Array.isArray(body.data) ? body.data : [];
-      const errors = new Map<number, string>();
-      for (const item of Array.isArray(body.errors) ? body.errors : []) {
-        if (isRecord(item) && typeof item.index === "number")
-          errors.set(item.index, isString(item.message) ? item.message : "Resend rejected the message.");
-      }
-      const ids = data.map((item) => (isRecord(item) && isString(item.id) ? item.id : ""));
-      return { errors, ids };
-    } catch (cause) {
-      if (isEmailProviderError(cause)) return { failure: cause };
-      if (cancelled(context.signal, cause))
-        return { failure: emailProviderError("resend", "CANCELLED", "Resend request was cancelled.", { cause, retryable: false }) };
-      return { failure: emailProviderError("resend", "NETWORK", "Resend request failed.", { cause }) };
-    } finally {
-      clearTimeout(timer);
-      context.signal?.removeEventListener("abort", abort);
+      },
+      retryable: false,
+      signal: context.signal,
+      unreadable: (response, cause) => responseError(response, undefined, cause),
+      url: `${endpoint}/emails/batch`,
+    });
+    if (failure) return { failure };
+    const body = parseRecord(reply.text);
+    if (!reply.response.ok) return { failure: responseError(reply.response, undefined, body, body.message) };
+    const data = Array.isArray(body.data) ? body.data : [];
+    const errors = new Map<number, string>();
+    for (const item of Array.isArray(body.errors) ? body.errors : []) {
+      if (isRecord(item) && typeof item.index === "number")
+        errors.set(item.index, isString(item.message) ? item.message : "Resend rejected the message.");
     }
+    const ids = data.map((item) => (isRecord(item) && isString(item.id) ? item.id : ""));
+    return { errors, ids };
   }
 
   async function sendBatch(
