@@ -56,8 +56,9 @@ export function renderConsolePage(html: string, request: Request): string {
  * for the one inline script that ViteHub adds, the page tools check, which loads Comments for the people in
  * VITEHUB_CONSOLE_COMMENTERS: ViteHub reads it from this header. img-src https: shows avatars, such as GitHub's.
  * blob: lets Console import a trusted project's viewer without opening script or network access to the project origin.
- * font-src data: the build inlines its fonts. `frameAncestor` is the one origin that may frame the page, only for the editor
- * embed (editor-embed.ts); no page has it otherwise.
+ * font-src data: the build inlines its fonts. frame-src and form-action allow any site: the document preview posts the
+ * draft to the linked app's page in a frame, and a team can link an app while the page is open. `frameAncestor` is the
+ * one origin that may frame the page, only for the editor embed (editor-embed.ts); no page has it otherwise.
  */
 export function consolePagePolicy(nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))), frameAncestor?: string): string {
   return [
@@ -68,11 +69,11 @@ export function consolePagePolicy(nonce = btoa(String.fromCharCode(...crypto.get
     "media-src 'self' data: blob:",
     "font-src 'self' data:",
     "connect-src 'self'",
-    "frame-src 'none'",
+    "frame-src http: https:",
     "worker-src 'self'",
     "object-src 'none'",
     "base-uri 'none'",
-    "form-action 'none'",
+    "form-action http: https:",
     `frame-ancestors ${frameAncestor ?? "'none'"}`,
   ].join("; ")
 }
@@ -81,7 +82,8 @@ export function consolePagePolicy(nonce = btoa(String.fromCharCode(...crypto.get
  * The headers of the Console page. `frameAncestor` is the origin that may frame the editor embed, from
  * `consoleEditorEmbedFrameAncestor()`. Without it, the page cannot be framed: `X-Frame-Options: DENY` and
  * `frame-ancestors 'none'`. With it, the policy names the origin and `X-Frame-Options` is left out, because it cannot
- * name an origin.
+ * name an origin. `strict-origin` sends other sites the Console origin and never a path: with `no-referrer`, the browser
+ * posts a preview with `Origin: null`, and the linked app refuses it.
  */
 export function consolePageHeaders(frameAncestor?: string): Record<string, string> {
   return {
@@ -90,7 +92,7 @@ export function consolePageHeaders(frameAncestor?: string): Record<string, strin
     "content-type": "text/html; charset=utf-8",
     "cross-origin-opener-policy": "same-origin",
     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()",
-    "referrer-policy": "no-referrer",
+    "referrer-policy": "strict-origin",
     "vary": "cookie",
     "x-content-type-options": "nosniff",
     ...frameAncestor ? {} : { "x-frame-options": "DENY" },

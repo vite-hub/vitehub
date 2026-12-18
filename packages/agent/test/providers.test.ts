@@ -783,6 +783,34 @@ describe("agent Vite plugin", () => {
     })
   })
 
+  it("adds the Agent turn queue when the host passes the Queue module", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-turn-queue-"))
+    try {
+      await mkdir(join(root, "server", "agents", "digest"), { recursive: true })
+      await writeFile(join(root, "server", "agents", "digest", "agent.ts"), "export default {}", "utf8")
+      const workflowModules = { index: "vite-hub/workflow", state: "/workflow/dist/runtime/state.js" }
+      const plugin = hubAgent({ workflowModules: { ...workflowModules, queue: "vite-hub/queue" } } as never)
+      const configResolvedHook: unknown = plugin.configResolved
+      const configResolved = configResolvedHook as (config: { command: "serve", plugins: Array<{ name: string }>, root: string }) => Promise<void>
+      await configResolved({ command: "serve", plugins: [], root })
+
+      expect(await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8"))
+        .toContain('turnQueue: async (message, options) => (await import("vite-hub/queue")).useQueue("vitehub/agent-turns").send(message, options),')
+      const queues = await plugin.vitehub?.queues?.({ projectRoot: root, root })
+      expect(queues).toEqual([{ definition: { module: join(root, ".vitehub/agent/turn-queue.mjs") }, name: "vitehub/agent-turns", reason: expect.any(String) }])
+      const definition = await readFile(join(root, ".vitehub/agent/turn-queue.mjs"), "utf8")
+      expect(definition).toContain('import { defineQueue } from "vite-hub/queue"')
+      expect(definition).toContain(`import { runQueuedAgentTurn } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
+      expect(definition).toContain("callbackOptions: { visibilityTimeoutSeconds: 60 },")
+      expect(definition).toContain("retries: { limit: 3 },")
+
+      expect(await hubAgent({ workflowModules } as never).vitehub?.queues?.({ projectRoot: root, root })).toEqual([])
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it("imports generated runtime Capabilities in hosted Agent routes", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-route-capabilities-"))
     try {
@@ -12622,7 +12650,10 @@ describe("server helpers", () => {
         const boot = () => createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
           agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now() + 1, state, webhookState: state,
         })
-        const dispatch = vi.spyOn(Chat.prototype, "processMessage").mockImplementation(() => Promise.resolve())
+        let dispatchedAt = 0
+        const dispatch = vi.spyOn(Chat.prototype, "processMessage").mockImplementation(async () => {
+          dispatchedAt = Date.now()
+        })
         pauseFallback = true
         stop = boot()
         let stopSecond: typeof stop | undefined
@@ -12634,6 +12665,7 @@ describe("server helpers", () => {
           stopSecond = boot()
           await vi.waitFor(async () => expect(await state.get(key)).toBeNull(), { timeout: 5_000 })
           expect(dispatch).toHaveBeenCalledTimes(1)
+          expect(dispatchedAt).toBeGreaterThanOrEqual(Date.parse(startedAt) + 30_000)
           const resumed = deferred<void>()
           observeMutation = () => resumed.resolve()
           releaseFallback.resolve()
@@ -19805,7 +19837,7 @@ describe("server helpers", () => {
         cloudflare: { env: {} },
         waitUntil: () => undefined,
       }).catch((error) => error)
-      await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0), { interval: 0 })
+      await vi.waitFor(() => expect(adapter.editMessage).toHaveBeenCalledOnce(), { interval: 0 })
       await vi.advanceTimersByTimeAsync(28_000)
 
       await expect(responseError).resolves.toMatchObject({

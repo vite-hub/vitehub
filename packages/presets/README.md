@@ -344,9 +344,12 @@ caches and skips a current install; any other pass empties the workspace and
 checks the head out again. The host clone is fetched instead of cloned. Entries
 go when the PR closes, after `idleDays` (7) without a pass, and least recently
 used first above `budgetGb` (60) or below `minFreePercent` (15) free disk.
-`warmWorkspaces: { resumeThreads: true }` also continues the previous pass's
-provider thread when that pass pushed or recorded a wait on the same base,
-release and model. The host stores only that session in `provider-sessions.sqlite`: it
+`warmWorkspaces: { resumeThreads: true }` groups passes in one Agent thread per PR.
+After a push or wait, a clean workspace on the same head, base branch, release
+and model can continue its provider session. A change to the base tip refreshes
+the base context. A conflict starts a fresh session. Continued sessions receive
+only changed PR data and removed keys. A fresh provider session receives the
+full context, including when a Sandbox starts with an empty home. The host stores only that session in `provider-sessions.sqlite`: it
 deletes the session of every pass that cannot be resumed, and the last one when
 the PR's workspace goes. Without `resumeThreads`, it stores no provider session.
 While the built-in resource guard pauses model passes for a spent token budget, low temporary space or exhausted proxy accounts, host work continues. A token budget of `0` stops every claim.
