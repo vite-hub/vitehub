@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./workbench.css";
-import { GripVertical, PanelRight, PictureInPicture2, Plus, X } from "@lucide/vue";
-import { MenuTrigger } from "@ui-sdk/vue/menu";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut } from "../dropdown-menu/index.ts";
+import { Columns2, Ellipsis, GripVertical, PanelLeft, PanelRight, PictureInPicture2, Plus, X } from "@lucide/vue";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/vue/tabs";
-import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, useId, useTemplateRef, watch } from "vue";
+import { useWorkbenchColumns } from "./columns.ts";
 import { readWorkbenchLayout, WORKBENCH_MAIN_MIN_WIDTH, WORKBENCH_MIN_WIDTH, writeWorkbenchLayout } from "./layout.ts";
 import type { WorkbenchWindow } from "./layout.ts";
-import type { WorkbenchEmits, WorkbenchExposed, WorkbenchProps, WorkbenchSlots } from "./types.ts";
+import type { Component } from "vue";
+import type { WorkbenchEmits, WorkbenchExposed, WorkbenchLocation, WorkbenchPlace, WorkbenchProps, WorkbenchSlots } from "./types.ts";
+import WorkbenchMenu from "./WorkbenchMenu.vue";
 
 defineOptions({ name: "Workbench", inheritAttrs: false });
 
 const {
   surfaces = [],
+  home,
   storageKey,
   surface,
   defaultSurface = null,
@@ -33,6 +35,17 @@ const slots = defineSlots<WorkbenchSlots>();
 
 const known = (id: string | null | undefined) => surfaces.some(item => item.id === id);
 
+const root = useTemplateRef<HTMLElement>("root");
+const rootWidth = ref(0);
+const rootHeight = ref(0);
+const narrow = computed(() => rootWidth.value > 0 && rootWidth.value < 768);
+
+const main = useWorkbenchColumns({ enabled: () => known(home), known, narrow: () => narrow.value });
+const inMain = (id: string) => main.indexOf(id) >= 0;
+const tabbed = computed(() => main.tabs.value.length > 1);
+if (known(home)) main.set([{ tabs: [home!], active: home! }]);
+const fallback = () => (slots.launcher || known(home) ? null : surfaces[0]?.id ?? null);
+
 const localPanelOpen = ref(defaultPanelOpen);
 const panelOpen = computed({
   get: () => panelOpenProp ?? localPanelOpen.value,
@@ -45,14 +58,13 @@ const panelOpen = computed({
 
 const width = ref(defaultWidth);
 const resizing = ref(false);
-const initialTabs = (defaultSurface ? [defaultSurface] : []).filter(known);
+const initialTabs = (defaultSurface ? [defaultSurface] : []).filter(id => known(id) && !inMain(id));
 const tabs = ref<string[]>(initialTabs);
-const localActive = ref<string | null>(initialTabs[0] ?? (slots.launcher ? null : surfaces[0]?.id ?? null));
+const localActive = ref<string | null>(initialTabs[0] ?? fallback());
 const active = computed({
   get: () => {
     const id = surface !== undefined ? surface : localActive.value;
-    if (known(id)) return id;
-    return slots.launcher ? null : surfaces[0]?.id ?? null;
+    return id && known(id) && !inMain(id) ? id : fallback();
   },
   set: (id: string | null) => {
     if (id === (surface !== undefined ? surface : localActive.value)) return;
@@ -62,26 +74,45 @@ const active = computed({
 });
 const visibleTabs = computed(() => {
   const pinned = surfaces.filter(item => item.pinned).map(item => item.id);
-  const valid = [...pinned, ...tabs.value.filter(id => known(id) && !pinned.includes(id))];
+  const valid = [...pinned, ...tabs.value.filter(id => known(id) && !pinned.includes(id))].filter(id => !inMain(id));
   return active.value && known(active.value) && !valid.includes(active.value) ? [...valid, active.value] : valid;
 });
 if (active.value && known(active.value) && !tabs.value.includes(active.value)) tabs.value.push(active.value);
-
-const root = useTemplateRef<HTMLElement>("root");
-const rootWidth = ref(0);
-const rootHeight = ref(0);
 
 const uid = useId();
 const windows = ref<Record<string, WorkbenchWindow>>({});
 const stack = ref<string[]>([]);
 const moving = ref<string | null>(null);
 const docking = ref(false);
-const narrow = computed(() => rootWidth.value > 0 && rootWidth.value < 768);
 const floating = computed(() => (floatable && !narrow.value ? visibleTabs.value.filter(id => id in windows.value) : []));
 const dockedTabs = computed(() => visibleTabs.value.filter(id => !floating.value.includes(id)));
 const dockedActive = computed(() => (active.value && floating.value.includes(active.value) ? null : active.value));
 const existingWindowBody = (id: string) => (floating.value.includes(id) ? `[data-window-body='${windowBody(id)}']` : undefined);
 const windowBody = (id: string) => `${uid}-${surfaces.findIndex(item => item.id === id)}`;
+const tabId = (id: string) => `${windowBody(id)}-tab`;
+
+const hosted = computed<string[]>((before) => {
+  if (!known(home)) return [];
+  const now = surfaces.map(item => item.id).filter(id => inMain(id) || floating.value.includes(id) || (panelMounted.value && visibleTabs.value.includes(id)));
+  return [...(before ?? []).filter(id => now.includes(id)), ...now.filter(id => !before?.includes(id))];
+});
+const columnsEl = useTemplateRef<HTMLElement>("columns");
+const bodies = new Map<string, HTMLElement>();
+
+function keepBody(id: string, el: unknown) {
+  if (el instanceof HTMLElement) bodies.set(id, el);
+  else bodies.delete(id);
+}
+
+function placeSurfaces() {
+  for (const id of hosted.value) {
+    const target = inMain(id) ? columnsEl.value : root.value?.querySelector(`[data-${floating.value.includes(id) ? "window" : "panel"}-body='${windowBody(id)}']`);
+    const body = bodies.get(id);
+    if (body && target && body.parentElement !== target) target.append(body);
+  }
+}
+onUpdated(placeSurfaces);
+const shownColumn = (id: string) => main.shown.value.findIndex(column => column.active === id);
 
 function placed(id: string): WorkbenchWindow {
   const rect = windows.value[id]!;
@@ -99,8 +130,9 @@ function raise(id: string) {
   if (stack.value.at(-1) !== id) stack.value = [...stack.value.filter(item => item !== id), id];
 }
 
-function floatSurface(id: string, at?: { x: number; y: number }) {
-  if (!floatable || narrow.value || !known(id) || id in windows.value) return;
+function floatWindow(id: string, at: { x?: number; y?: number }) {
+  if (id in windows.value) return;
+  if (!tabs.value.includes(id)) tabs.value = [...tabs.value, id];
   const windowWidth = Math.min(width.value, 420);
   const height = Math.min(560, Math.max(240, rootHeight.value - 32));
   const offset = floating.value.length * 24;
@@ -110,8 +142,8 @@ function floatSurface(id: string, at?: { x: number; y: number }) {
     [id]: {
       width: windowWidth,
       height,
-      x: at?.x ?? Math.max(16, rootWidth.value - windowWidth - 16 - offset),
-      y: at?.y ?? 16 + offset,
+      x: at.x ?? Math.max(16, rootWidth.value - windowWidth - 16 - offset),
+      y: at.y ?? 16 + offset,
     },
   };
   raise(id);
@@ -119,13 +151,71 @@ function floatSurface(id: string, at?: { x: number; y: number }) {
   else if (!others.length) panelOpen.value = false;
 }
 
-function dockSurface(id: string) {
+function dropWindow(id: string) {
   if (!(id in windows.value)) return;
   const { [id]: _, ...rest } = windows.value;
   windows.value = rest;
   stack.value = stack.value.filter(item => item !== id);
-  active.value = id;
-  panelOpen.value = true;
+}
+
+function leavePanel(id: string) {
+  const index = dockedTabs.value.indexOf(id);
+  const others = dockedTabs.value.filter(tab => tab !== id);
+  tabs.value = tabs.value.filter(tab => tab !== id);
+  dropWindow(id);
+  if (active.value === id) active.value = others[Math.max(0, index - 1)] ?? null;
+}
+
+const homePlace = (id: string): WorkbenchPlace => (known(home) && (id === home || surfaceById.value.get(id)?.mainOnly) ? { kind: "column", column: id === home ? 0 : undefined } : { kind: "panel" });
+
+function allowed(id: string, place: WorkbenchPlace) {
+  const item = surfaceById.value.get(id);
+  if (!item) return false;
+  if (place.kind === "column" || place.kind === "split") return known(home) && !item.pinned;
+  if (item.mainOnly || (place.kind === "window" && (!floatable || narrow.value))) return false;
+  return !(id === home && inMain(id) && main.tabs.value.length === 1);
+}
+
+function settle() {
+  main.set(main.columns.value);
+  if (!known(home) || main.tabs.value.length) return;
+  leavePanel(home!);
+  main.add(home!, { kind: "split" });
+}
+
+function putSurface(id: string, place: WorkbenchPlace) {
+  if (!allowed(id, place)) return false;
+  if (place.kind === "column" || place.kind === "split") {
+    leavePanel(id);
+    main.add(id, place);
+  }
+  else {
+    main.remove(id);
+    if (place.kind === "window") floatWindow(id, place);
+    else {
+      dropWindow(id);
+      if (!tabs.value.includes(id)) tabs.value = [...tabs.value, id];
+      active.value = id;
+      panelOpen.value = true;
+    }
+  }
+  settle();
+  return true;
+}
+
+function locateSurface(id: string): WorkbenchLocation {
+  const column = main.indexOf(id);
+  if (column >= 0) return { kind: "column", column: narrow.value ? 0 : column };
+  if (floating.value.includes(id)) return { kind: "window" };
+  return visibleTabs.value.includes(id) ? { kind: "panel" } : null;
+}
+
+function floatSurface(id: string, at: { x?: number; y?: number } = {}) {
+  putSurface(id, { kind: "window", ...at });
+}
+
+function dockSurface(id: string) {
+  if (id in windows.value) putSurface(id, homePlace(id));
 }
 
 watch(active, (id) => {
@@ -200,8 +290,9 @@ function keepWindowSize(event: PointerEvent, id: string) {
   el.style.height = "";
 }
 
-watch([panelOpen, width, tabs, active, windows], () => {
+watch([panelOpen, width, tabs, active, windows, main.columns], () => {
   writeWorkbenchLayout(storageKey, {
+    columns: known(home) ? main.columns.value : undefined,
     panelOpen: panelOpen.value,
     width: width.value,
     tabs: visibleTabs.value,
@@ -212,23 +303,29 @@ watch([panelOpen, width, tabs, active, windows], () => {
 
 watch([() => surface, () => surfaces], ([id]) => {
   if (id === undefined || (id !== null && !known(id))) return;
-  if (id && !tabs.value.includes(id)) tabs.value = [...tabs.value, id];
+  if (id && inMain(id)) main.activate(id);
+  else if (id && !tabs.value.includes(id)) tabs.value = [...tabs.value, id];
 }, { immediate: true });
+watch([() => home, () => surfaces], settle);
 
 let observer: ResizeObserver | undefined;
 let frame = 0;
 onMounted(() => {
-  const stored = readWorkbenchLayout(storageKey);
+  const saved = readWorkbenchLayout(storageKey);
+  const stored = known(home) && !saved.columns ? {} : saved;
+  if (known(home) && stored.columns) main.set(stored.columns);
   localPanelOpen.value = stored.panelOpen ?? localPanelOpen.value;
   width.value = stored.width ?? width.value;
   if (stored.tabs) {
-    const kept = stored.tabs.filter(known);
+    const kept = stored.tabs.filter(id => known(id) && !inMain(id));
     if (kept.length || !stored.tabs.length) tabs.value = kept;
   }
   if (known(stored.active)) localActive.value = stored.active ?? null;
   else if (stored.tabs) localActive.value = tabs.value[0] ?? null;
   if (active.value && known(active.value) && !tabs.value.includes(active.value)) tabs.value = [...tabs.value, active.value];
   if (floatable && stored.windows) windows.value = stored.windows;
+  settle();
+  placeSurfaces();
   observer = new ResizeObserver(() => {
     frame ||= requestAnimationFrame(() => {
       frame = 0;
@@ -243,15 +340,29 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(frame);
 });
 
+const lastPlace = new Map<string, WorkbenchPlace>();
+
 function openSurface(id: string) {
   if (!known(id)) return;
-  if (!tabs.value.includes(id)) tabs.value = [...tabs.value, id];
-  active.value = id;
-  panelOpen.value = true;
+  if (inMain(id)) main.activate(id);
+  else if (visibleTabs.value.includes(id)) {
+    active.value = id;
+    panelOpen.value = true;
+  }
+  else putSurface(id, lastPlace.get(id) ?? homePlace(id));
 }
 
 function closeSurface(id: string) {
-  if (surfaceById.value.get(id)?.pinned || (!slots.launcher && visibleTabs.value.length === 1)) return;
+  const column = main.indexOf(id);
+  if (column >= 0) {
+    if (id === home && main.tabs.value.length === 1) return;
+    lastPlace.set(id, main.columns.value[column]!.tabs.length > 1 ? { kind: "column", column } : { kind: "split", column: Math.max(0, column - 1), before: column === 0 });
+    main.remove(id);
+    settle();
+    return;
+  }
+  if (surfaceById.value.get(id)?.pinned || (!slots.launcher && !known(home) && visibleTabs.value.length === 1)) return;
+  lastPlace.delete(id);
   const index = visibleTabs.value.indexOf(id);
   tabs.value = visibleTabs.value.filter(tab => tab !== id);
   if (active.value === id) active.value = tabs.value[Math.max(0, index - 1)] ?? null;
@@ -263,7 +374,7 @@ function togglePanel() {
   panelOpen.value = !panelOpen.value;
 }
 
-defineExpose<WorkbenchExposed>({ openSurface, closeSurface, togglePanel, floatSurface, dockSurface });
+defineExpose<WorkbenchExposed>({ openSurface, closeSurface, putSurface, locateSurface, togglePanel, floatSurface, dockSurface });
 
 function startResize(event: PointerEvent) {
   if (event.button !== 0) return;
@@ -297,19 +408,12 @@ function resizeWithKeys(event: KeyboardEvent) {
   event.preventDefault();
 }
 
-const menuOpen = ref(false);
-function launcherKeys(event: KeyboardEvent) {
-  const match = available.value.find(item => item.shortcut?.toLowerCase() === event.key.toLowerCase());
-  if (!match) return;
-  event.preventDefault();
-  menuOpen.value = false;
-  openSurface(match.id);
-}
-
-const open = computed(() => panelOpen.value && surfaces.length > 0 && (floating.value.length === 0 || dockedActive.value !== null || (!!slots.launcher && !active.value)));
-const available = computed(() => surfaces.filter(item => !visibleTabs.value.includes(item.id)));
+const open = computed(() => panelOpen.value && surfaces.length > 0 && (floating.value.length === 0 || dockedActive.value !== null || ((!!slots.launcher || known(home)) && !active.value)));
+const panelMounted = computed(() => open.value || ((!!keepMounted || floating.value.length > 0) && surfaces.length > 0));
+const available = computed(() => surfaces.filter(item => !visibleTabs.value.includes(item.id) && allowed(item.id, { kind: "panel" })));
+const columnAvailable = (tabs: string[]) => surfaces.filter(item => !tabs.includes(item.id) && allowed(item.id, { kind: "column" }));
 const surfaceById = computed(() => new Map(surfaces.map(item => [item.id, item])));
-const closable = (id: string) => visibleTabs.value.length > 1 && !surfaceById.value.get(id)?.pinned;
+const closable = (id: string) => (inMain(id) ? id !== home || tabbed.value : (known(home) || visibleTabs.value.length > 1) && !surfaceById.value.get(id)?.pinned);
 const toggleTitle = computed(() => (panelOpen.value ? `Close ${panelLabel.toLowerCase()}` : `Open ${panelLabel.toLowerCase()}`));
 
 function selectTab(id: string | null) {
@@ -318,6 +422,36 @@ function selectTab(id: string | null) {
 
 function closeWithMiddleClick(event: MouseEvent, id: string) {
   if (closable(id) && event.button === 1) closeSurface(id);
+}
+
+async function focusTab(id: string | null) {
+  await nextTick();
+  const tab = [...root.value?.querySelectorAll<HTMLElement>("[data-tab]") ?? []].find(item => item.dataset.tab === id);
+  (tab ?? columnsEl.value)?.focus();
+}
+
+function closeColumnTab(id: string) {
+  const column = main.columns.value[main.indexOf(id)];
+  closeSurface(id);
+  void focusTab(column?.active ?? main.focused.value);
+}
+
+function moves(id: string) {
+  const column = main.columns.value[main.indexOf(id)];
+  const places: { id: WorkbenchPlace["kind"]; label: string; icon: Component; show: boolean }[] = [
+    { id: "column", label: "Move to main", icon: PanelLeft, show: !column },
+    { id: "split", label: "Move to new column", icon: Columns2, show: !narrow.value && column?.tabs.length !== 1 },
+    { id: "panel", label: "Move to panel", icon: PanelRight, show: !!column },
+    { id: "window", label: "Open in a window", icon: PictureInPicture2, show: !!column },
+  ];
+  return places.filter(place => place.show && allowed(id, { kind: place.id }));
+}
+
+function move(id: string, kind: string) {
+  const place = moves(id).find(item => item.id === kind);
+  if (!place) return;
+  putSurface(id, { kind: place.id });
+  void focusTab(id);
 }
 </script>
 
@@ -337,6 +471,91 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
     }"
   >
     <div data-slot="workbench-main">
+      <div
+        v-if="hosted.length"
+        ref="columns"
+        data-slot="workbench-columns"
+        tabindex="-1"
+        :data-tabbed="tabbed ? '' : undefined"
+        :style="{ '--vh-workbench-column-count': main.shown.value.length }"
+      >
+        <template v-if="tabbed">
+          <Tabs v-for="(column, index) in main.shown.value" :key="index" :value="column.active" @update:value="$event && main.activate($event)">
+            <template #render="{ props: part, children }">
+              <div v-bind="part" data-slot="workbench-column-header" :data-column="index" :style="{ gridColumn: index + 1 }">
+                <component :is="children" />
+              </div>
+            </template>
+            <TabsList :aria-label="`Tabs in column ${index + 1}`">
+              <template #render="{ props: part, children }">
+                <div v-bind="part" data-slot="workbench-tabs"><component :is="children" /></div>
+              </template>
+              <div
+                v-for="id in column.tabs"
+                :key="id"
+                data-slot="workbench-tab"
+                :data-active="id === column.active ? '' : undefined"
+                :data-closable="closable(id) ? '' : undefined"
+              >
+                <TabsTab :value="id">
+                  <template #render="{ props: part, children }">
+                    <button v-bind="part" :id="tabId(id)" data-slot="workbench-tab-button" :data-tab="id" @auxclick="$event.button === 1 && closable(id) && closeColumnTab(id)">
+                      <component :is="children" />
+                    </button>
+                  </template>
+                  <component :is="surfaceById.get(id)!.icon" data-slot="workbench-tab-icon" aria-hidden="true" />
+                  <span>{{ surfaceById.get(id)!.label }}</span>
+                </TabsTab>
+                <button
+                  v-if="closable(id)"
+                  type="button"
+                  data-slot="workbench-tab-close"
+                  :aria-label="`Close ${surfaceById.get(id)!.label}`"
+                  @click="closeColumnTab(id)"
+                >
+                  <X aria-hidden="true" />
+                </button>
+              </div>
+            </TabsList>
+            <WorkbenchMenu
+              v-if="columnAvailable(column.tabs).length"
+              data-slot="workbench-new-tab"
+              data-motion="none"
+              label="Open in this column"
+              :items="columnAvailable(column.tabs)"
+              @select="putSurface($event, { kind: 'column', column: narrow ? undefined : index })"
+            >
+              <Plus aria-hidden="true" />
+            </WorkbenchMenu>
+            <div v-if="column.active && moves(column.active).length" data-slot="workbench-controls">
+              <WorkbenchMenu
+                data-slot="workbench-tab-menu"
+                data-motion="none"
+                :label="`Move ${surfaceById.get(column.active)!.label}`"
+                :items="moves(column.active)"
+                @select="move(column.active, $event)"
+              >
+                <Ellipsis aria-hidden="true" />
+              </WorkbenchMenu>
+            </div>
+          </Tabs>
+        </template>
+        <div
+          v-for="id in hosted"
+          :key="id"
+          :ref="el => keepBody(id, el)"
+          data-slot="workbench-surface"
+          :role="inMain(id) && tabbed ? 'tabpanel' : undefined"
+          :aria-labelledby="inMain(id) && tabbed ? tabId(id) : undefined"
+          :data-column="shownColumn(id) < 0 ? undefined : shownColumn(id)"
+          :hidden="inMain(id) && shownColumn(id) < 0"
+          :style="{ gridColumn: shownColumn(id) < 0 ? undefined : shownColumn(id) + 1 }"
+        >
+          <slot :name="`surface-${id}`" :surface="surfaceById.get(id)!">
+            <slot name="surface" :surface="surfaceById.get(id)!" />
+          </slot>
+        </div>
+      </div>
       <slot />
       <button
         v-if="floatingToggle && !open && surfaces.length"
@@ -406,14 +625,14 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
       @dblclick="width = defaultWidth"
     />
 
-    <Tabs v-if="open || ((keepMounted || floating.length) && surfaces.length)" :value="dockedActive" @update:value="selectTab">
+    <Tabs v-if="panelMounted" :value="dockedActive" @update:value="selectTab">
       <template #render="{ props: part, children }">
         <aside v-bind="part" :inert="!open" data-slot="workbench-panel" :aria-label="panelLabel">
           <component :is="children" />
         </aside>
       </template>
 
-      <div data-slot="workbench-panel-header">
+      <div data-slot="workbench-panel-header" :data-empty="hosted.length && !dockedTabs.length ? '' : undefined">
         <TabsList>
           <template #render="{ props: part, children }">
             <div v-bind="part" data-slot="workbench-tabs"><component :is="children" /></div>
@@ -427,7 +646,7 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
             >
               <TabsTab :value="id">
                 <template #render="{ props: part, children }">
-                  <button v-bind="part" data-slot="workbench-tab-button" @auxclick="closeWithMiddleClick($event, id)" @pointerdown="startTabDrag($event, id)">
+                  <button v-bind="part" data-slot="workbench-tab-button" :data-tab="id" @auxclick="closeWithMiddleClick($event, id)" @pointerdown="startTabDrag($event, id)">
                     <component :is="children" />
                   </button>
                 </template>
@@ -449,26 +668,22 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
         <button v-if="$slots.launcher" type="button" data-slot="workbench-new-tab" aria-label="Open a surface" @click="selectTab(null)">
           <Plus aria-hidden="true" />
         </button>
-        <DropdownMenu v-else-if="available.length" v-model:open="menuOpen">
-          <MenuTrigger>
-            <template #render="{ props: part, children }">
-              <button v-bind="part" data-slot="workbench-new-tab" data-motion="none" aria-label="Open tab" title="Open tab">
-                <component :is="children" />
-              </button>
-            </template>
-            <Plus aria-hidden="true" />
-          </MenuTrigger>
-          <DropdownMenuContent @keydown.capture="launcherKeys">
-            <DropdownMenuItem v-for="item in available" :key="item.id" :value="item.id" @select="openSurface(item.id)">
-              <component :is="item.icon" aria-hidden="true" />
-              {{ item.label }}
-              <DropdownMenuShortcut v-if="item.shortcut">{{ item.shortcut.toUpperCase() }}</DropdownMenuShortcut>
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <WorkbenchMenu v-else-if="available.length" data-slot="workbench-new-tab" data-motion="none" label="Open tab" :items="available" @select="openSurface">
+          <Plus aria-hidden="true" />
+        </WorkbenchMenu>
 
         <div data-slot="workbench-controls">
           <slot name="panel-controls" />
+          <WorkbenchMenu
+            v-if="hosted.length && dockedActive && moves(dockedActive).length"
+            data-slot="workbench-tab-menu"
+            data-motion="none"
+            :label="`Move ${surfaceById.get(dockedActive)!.label}`"
+            :items="moves(dockedActive)"
+            @select="move(dockedActive, $event)"
+          >
+            <Ellipsis aria-hidden="true" />
+          </WorkbenchMenu>
           <button
             v-if="floatable && !narrow && dockedActive"
             type="button"
@@ -495,12 +710,12 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
 
       <TabsPanel v-for="id in visibleTabs" :key="id" :value="id" keep-mounted>
         <template #render="{ props: part, children }">
-          <div v-bind="part" data-slot="workbench-panel-body">
+          <div v-bind="part" data-slot="workbench-panel-body" :data-panel-body="windowBody(id)">
             <component :is="children" />
             <div v-if="resizing" data-slot="workbench-resize-shield" />
           </div>
         </template>
-        <Teleport :to="existingWindowBody(id)" :disabled="!floating.includes(id)">
+        <Teleport v-if="!hosted.length" :to="existingWindowBody(id)" :disabled="!floating.includes(id)">
           <slot :name="`surface-${id}`" :surface="surfaceById.get(id)!">
             <slot name="surface" :surface="surfaceById.get(id)!" />
           </slot>

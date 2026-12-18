@@ -7127,6 +7127,11 @@
           "default": "false"
         },
         {
+          "name": "home",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
           "name": "keepMounted",
           "type": "boolean | undefined",
           "required": false
@@ -7190,6 +7195,8 @@
       ],
       "dataSlots": [
         "workbench",
+        "workbench-column-header",
+        "workbench-columns",
         "workbench-controls",
         "workbench-main",
         "workbench-new-tab",
@@ -7199,10 +7206,12 @@
         "workbench-panel-toggle",
         "workbench-resize-shield",
         "workbench-resizer",
+        "workbench-surface",
         "workbench-tab",
         "workbench-tab-button",
         "workbench-tab-close",
         "workbench-tab-icon",
+        "workbench-tab-menu",
         "workbench-tabs",
         "workbench-window",
         "workbench-window-bar",
@@ -7216,11 +7225,16 @@
         "data-action",
         "data-active",
         "data-closable",
+        "data-column",
         "data-docking",
+        "data-empty",
         "data-motion",
         "data-moving",
+        "data-panel-body",
         "data-panel-open",
         "data-resizing",
+        "data-tab",
+        "data-tabbed",
         "data-window-body"
       ],
       "types": [
