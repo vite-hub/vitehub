@@ -15,6 +15,7 @@ export const stateDiagnostics = /*#__PURE__*/ defineDiagnostics({
     AGENT_R0851: stateDisconnected,
     AGENT_R0853: stateDisconnected,
     AGENT_R0854: stateDisconnected,
+    // Named errors. Keep these codes in alphabetical order.
     AGENT_STATE_ATOMIC_LOCK_MISSING: {
       why: "[vitehub] This operation requires State with atomic lease-fenced cache mutations (mutateWithLock).",
       fix: "Use an Agent State provider that has `mutateWithLock()`, such as SQLite, libSQL, or the Cloudflare State.",
