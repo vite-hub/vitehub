@@ -112,6 +112,12 @@ Renders one file from a unified patch.
 | `selectedLines`   | `SelectedLineRange \| null`          |          | Selected line range. Controlled when set. |
 | `scrollToSelectedLines` | `boolean`                      | `false`  | Scrolls to `selectedLines` for each new diff or range. |
 
+#### Slots
+
+| Slot      | Description |
+| --------- | ----------- |
+| `default` | Children of Pierre's view. An element with `slot="annotation-<side>-<lineNumber>"` shows below the line of that annotation. |
+
 ### MultiFileDiff
 
 Renders the diff between two versions of one file.
@@ -157,6 +163,7 @@ Renders merge conflict markers with resolution controls.
 
 ## Related
 
+- [Review diff](/docs/ui/review-diff) reads the files of a pull request in an order you choose.
 - [Code view](/docs/ui/code-view) renders full files and mixed file and diff lists.
 - [File tree](/docs/ui/file-tree) selects which file to review.
 - [Code review block](/docs/ui/blocks/code-review) combines a tree, a diff, and a trace.

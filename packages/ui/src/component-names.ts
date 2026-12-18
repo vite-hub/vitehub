@@ -73,6 +73,7 @@ export const componentNames = [
   "MessageParts",
   "MultiFileDiff",
   "PatchDiff",
+  "ReviewDiff",
   "ChatSession",
   "AgentSession",
   "AgentSessionDetailsRow",
