@@ -44,6 +44,11 @@
       "import": "./dist/build/node.js",
       "default": "./dist/build/node.js"
     },
+    "./tickets": {
+      "types": "./dist/tickets.d.ts",
+      "import": "./dist/tickets.js",
+      "default": "./dist/tickets.js"
+    },
     "./package.json": "./package.json"
   },
   "scripts": {
