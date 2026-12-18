@@ -45,6 +45,7 @@ it("switches to the Markdown source and keeps the edits", async () => {
   await vi.waitFor(() => expect(wrapper.find(".ProseMirror").exists()).toBe(true));
   expect(wrapper.find("[data-slot='document-header']").exists()).toBe(false);
 
+  expect(wrapper.find("[data-slot='document-editor-mode'] [data-slot='segmented-control']").exists()).toBe(true);
   const items = wrapper.findAll("[data-slot='segmented-control-item']");
   expect(items.map(item => item.text())).toEqual(["Visual", "Markdown"]);
   await items[1]!.trigger("click");

@@ -62,11 +62,13 @@ function chooseMode(value: string | null) {
 
     <div v-if="$slots.toolbar || sourceToggle" data-slot="document-editor-toolbar">
       <slot name="toolbar" :mode="mode" />
-      <SegmentedControl v-if="sourceToggle" data-slot="document-editor-mode" :value="mode" :aria-label="modeLabel" @value-change="chooseMode">
-        <SegmentedControlIndicator />
-        <SegmentedControlItem value="rich">{{ richLabel }}</SegmentedControlItem>
-        <SegmentedControlItem value="source">{{ sourceLabel }}</SegmentedControlItem>
-      </SegmentedControl>
+      <div v-if="sourceToggle" data-slot="document-editor-mode">
+        <SegmentedControl :value="mode" :aria-label="modeLabel" @value-change="chooseMode">
+          <SegmentedControlIndicator />
+          <SegmentedControlItem value="rich">{{ richLabel }}</SegmentedControlItem>
+          <SegmentedControlItem value="source">{{ sourceLabel }}</SegmentedControlItem>
+        </SegmentedControl>
+      </div>
     </div>
 
     <div data-slot="document-editor-body">

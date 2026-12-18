@@ -71,13 +71,19 @@ Tabs stay mounted while the panel is open, so switching tabs keeps a form or a p
 
 For a review page, give the surfaces the IDs `review` and `comments` and set `pinned: true` on both to keep the tabs in that order. Use `#surface-review` for the review form and `#surface-comments` for the threads.
 
+## Windows
+
+Set `floatable` to let people pull a tab out of the panel into a window over the main content. They drag the tab away from the tab strip, or use the window button beside the one that closes the panel. A window moves by its title bar and resizes from its corner. Its dock button, or dropping it on the right edge, puts it back in the panel.
+
+The content moves with the tab and is not mounted again, so a draft survives. With every tab in a window, the panel closes and the main content takes the full width. Below 768 pixels the tabs stay in the panel. With `storageKey`, the windows are restored with the rest of the layout.
+
 ## A launcher instead of the menu
 
-With a `launcher` slot, the + button opens a view inside the panel where people choose a surface, and closing the last tab returns to it. [Agent Session](/docs/ui/agent-session) uses this.
+With a `launcher` slot, the + button opens a view inside the panel where people choose a surface, and closing the last tab with `closeSurface` returns to it. [Agent Session](/docs/ui/agent-session) uses this.
 
 ## Accessibility
 
-The panel is an `aside` named by `panelLabel`. The tabs follow the tabs pattern, with arrow keys to move between them. The edge of the panel is a separator: Left and Right resize it, Shift makes the step larger, and a double click restores the default width. A closed panel kept by `keepMounted` is `inert`.
+The panel is an `aside` named by `panelLabel`. The tabs follow the tabs pattern, with arrow keys to move between them. The edge of the panel is a separator: Left and Right resize it, Shift makes the step larger, and a double click restores the default width. A closed panel kept by `keepMounted` is `inert`. A window is a `section` named after its surface; its move button takes the arrow keys, and Shift makes the step larger.
 
 ## API Reference
 
@@ -90,7 +96,7 @@ The root. Renders a `div` with `data-slot="workbench"`, and `data-panel-open` wh
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
 | `surfaces` | `WorkbenchSurface[]` | `[]` | Each surface has an `id`, a `label`, an `icon` component, and optional `shortcut` and `pinned` fields. |
-| `storageKey` | `string` | | Local storage key for the panel width, visibility, open tabs, and selection. |
+| `storageKey` | `string` | | Local storage key for the panel width, visibility, open tabs, selection, and windows. |
 | `surface` | `string \| null` | | Controls the selection. With a launcher, `null` shows it. |
 | `defaultSurface` | `string \| null` | `null` | Initial selection. Without a launcher, the first surface opens by default. |
 | `panelOpen` | `boolean` | | Controls panel visibility. |
@@ -100,6 +106,7 @@ The root. Renders a `div` with `data-slot="workbench"`, and `data-panel-open` wh
 | `mainMinWidth` | `number` | `380` | Width in pixels to reserve for the main content during resize. |
 | `keepMounted` | `boolean` | `false` | Keeps the closed panel mounted and inert. |
 | `floatingToggle` | `boolean` | `false` | Shows a button over the main content to reopen the panel. |
+| `floatable` | `boolean` | `false` | Lets people pull a tab out of the panel into a window they can move and resize. |
 | `panelLabel` | `string` | `"Right panel"` | Accessible name of the panel. |
 
 #### Events
@@ -126,6 +133,8 @@ The root. Renders a `div` with `data-slot="workbench"`, and `data-panel-open` wh
 | `openSurface(id)` | Selects a tab and opens the panel. |
 | `closeSurface(id)` | Closes a tab that is not pinned. With a launcher, closing the last tab returns to it. |
 | `togglePanel()` | Opens or closes the panel. |
+| `floatSurface(id)` | Moves a tab into a window. Needs `floatable`. |
+| `dockSurface(id)` | Puts a window back in the panel and selects its tab. |
 
 ## Related
 

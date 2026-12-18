@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./workbench.css";
-import { PanelRight, Plus, X } from "@lucide/vue";
+import { GripVertical, PanelRight, PictureInPicture2, Plus, X } from "@lucide/vue";
 import { MenuTrigger } from "@ui-sdk/vue/menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut } from "../dropdown-menu/index.ts";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/vue/tabs";
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch } from "vue";
 import { readWorkbenchLayout, WORKBENCH_MAIN_MIN_WIDTH, WORKBENCH_MIN_WIDTH, writeWorkbenchLayout } from "./layout.ts";
+import type { WorkbenchWindow } from "./layout.ts";
 import type { WorkbenchEmits, WorkbenchExposed, WorkbenchProps, WorkbenchSlots } from "./types.ts";
 
 defineOptions({ name: "Workbench", inheritAttrs: false });
@@ -23,6 +24,7 @@ const {
   mainMinWidth = WORKBENCH_MAIN_MIN_WIDTH,
   keepMounted,
   floatingToggle = false,
+  floatable = false,
   panelLabel = "Right panel",
 } = defineProps<WorkbenchProps>();
 
@@ -67,13 +69,144 @@ if (active.value && known(active.value) && !tabs.value.includes(active.value)) t
 
 const root = useTemplateRef<HTMLElement>("root");
 const rootWidth = ref(0);
+const rootHeight = ref(0);
 
-watch([panelOpen, width, tabs, active], () => {
+const uid = useId();
+const windows = ref<Record<string, WorkbenchWindow>>({});
+const stack = ref<string[]>([]);
+const moving = ref<string | null>(null);
+const docking = ref(false);
+const narrow = computed(() => rootWidth.value > 0 && rootWidth.value < 768);
+const floating = computed(() => (floatable && !narrow.value ? visibleTabs.value.filter(id => id in windows.value) : []));
+const dockedTabs = computed(() => visibleTabs.value.filter(id => !floating.value.includes(id)));
+const dockedActive = computed(() => (active.value && floating.value.includes(active.value) ? null : active.value));
+const existingWindowBody = (id: string) => (floating.value.includes(id) ? `[data-window-body='${windowBody(id)}']` : undefined);
+const windowBody = (id: string) => `${uid}-${surfaces.findIndex(item => item.id === id)}`;
+
+function placed(id: string): WorkbenchWindow {
+  const rect = windows.value[id]!;
+  const width = Math.min(rect.width, rootWidth.value || rect.width);
+  const height = Math.min(rect.height, rootHeight.value || rect.height);
+  return {
+    width,
+    height,
+    x: Math.max(0, Math.min(rect.x, (rootWidth.value || Infinity) - width)),
+    y: Math.max(0, Math.min(rect.y, (rootHeight.value || Infinity) - height)),
+  };
+}
+
+function raise(id: string) {
+  if (stack.value.at(-1) !== id) stack.value = [...stack.value.filter(item => item !== id), id];
+}
+
+function floatSurface(id: string, at?: { x: number; y: number }) {
+  if (!floatable || narrow.value || !known(id) || id in windows.value) return;
+  const windowWidth = Math.min(width.value, 420);
+  const height = Math.min(560, Math.max(240, rootHeight.value - 32));
+  const offset = floating.value.length * 24;
+  const others = dockedTabs.value.filter(tab => tab !== id);
+  windows.value = {
+    ...windows.value,
+    [id]: {
+      width: windowWidth,
+      height,
+      x: at?.x ?? Math.max(16, rootWidth.value - windowWidth - 16 - offset),
+      y: at?.y ?? 16 + offset,
+    },
+  };
+  raise(id);
+  if (active.value === id && others.length) active.value = others[0]!;
+  else if (!others.length) panelOpen.value = false;
+}
+
+function dockSurface(id: string) {
+  if (!(id in windows.value)) return;
+  const { [id]: _, ...rest } = windows.value;
+  windows.value = rest;
+  stack.value = stack.value.filter(item => item !== id);
+  active.value = id;
+  panelOpen.value = true;
+}
+
+watch(active, (id) => {
+  if (id && floating.value.includes(id)) raise(id);
+});
+
+function trackPointer(event: PointerEvent, move: (dx: number, dy: number, next: PointerEvent) => void, done: (next: PointerEvent) => void) {
+  const stop = (next: PointerEvent) => {
+    window.removeEventListener("pointermove", step);
+    window.removeEventListener("pointerup", stop);
+    window.removeEventListener("pointercancel", stop);
+    done(next);
+  };
+  const step = (next: PointerEvent) => move(next.clientX - event.clientX, next.clientY - event.clientY, next);
+  window.addEventListener("pointermove", step);
+  window.addEventListener("pointerup", stop);
+  window.addEventListener("pointercancel", stop);
+}
+
+const nearDock = (event: PointerEvent) => !!root.value && event.clientX > root.value.getBoundingClientRect().right - 24;
+
+function moveWindow(event: PointerEvent, id: string, origin = placed(id)) {
+  moving.value = id;
+  raise(id);
+  trackPointer(event, (dx, dy, next) => {
+    windows.value = { ...windows.value, [id]: { ...origin, x: origin.x + dx, y: origin.y + dy } };
+    docking.value = nearDock(next);
+  }, (next) => {
+    moving.value = null;
+    docking.value = false;
+    if (nearDock(next)) dockSurface(id);
+    else windows.value = { ...windows.value, [id]: placed(id) };
+  });
+}
+
+function startWindowMove(event: PointerEvent, id: string) {
+  if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button:not([data-slot='workbench-window-grip'])"))) return;
+  event.preventDefault();
+  moveWindow(event, id);
+}
+
+function moveWindowWithKeys(event: KeyboardEvent, id: string) {
+  const step = event.shiftKey ? 64 : 16;
+  const delta = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key];
+  if (!delta) return;
+  event.preventDefault();
+  const rect = placed(id);
+  windows.value = { ...windows.value, [id]: { ...rect, x: rect.x + delta[0]!, y: rect.y + delta[1]! } };
+  windows.value = { ...windows.value, [id]: placed(id) };
+}
+
+function startTabDrag(event: PointerEvent, id: string) {
+  if (!floatable || narrow.value || event.button !== 0 || !root.value) return;
+  const box = root.value.getBoundingClientRect();
+  let pulled = false;
+  trackPointer(event, (dx, dy, next) => {
+    if (pulled || Math.hypot(dx, dy) < 24) return;
+    pulled = true;
+    const windowWidth = Math.min(width.value, 420);
+    floatSurface(id, { x: next.clientX - box.left - windowWidth / 2, y: next.clientY - box.top - 16 });
+    moveWindow(next, id, windows.value[id]);
+  }, () => {});
+}
+
+function keepWindowSize(event: PointerEvent, id: string) {
+  const el = event.currentTarget;
+  if (!(el instanceof HTMLElement) || moving.value) return;
+  const rect = windows.value[id]!;
+  if (el.offsetWidth !== rect.width || el.offsetHeight !== rect.height)
+    windows.value = { ...windows.value, [id]: { ...placed(id), width: el.offsetWidth, height: el.offsetHeight } };
+  el.style.width = "";
+  el.style.height = "";
+}
+
+watch([panelOpen, width, tabs, active, windows], () => {
   writeWorkbenchLayout(storageKey, {
     panelOpen: panelOpen.value,
     width: width.value,
     tabs: visibleTabs.value,
     active: active.value,
+    windows: windows.value,
   });
 }, { deep: true });
 
@@ -89,13 +222,15 @@ onMounted(() => {
   width.value = stored.width ?? width.value;
   if (stored.tabs) {
     const kept = stored.tabs.filter(known);
-    if (kept.length) tabs.value = kept;
+    if (kept.length || !stored.tabs.length) tabs.value = kept;
   }
   if (known(stored.active)) localActive.value = stored.active ?? null;
   else if (stored.tabs) localActive.value = tabs.value[0] ?? null;
   if (active.value && known(active.value) && !tabs.value.includes(active.value)) tabs.value = [...tabs.value, active.value];
+  if (floatable && stored.windows) windows.value = stored.windows;
   observer = new ResizeObserver(() => {
     rootWidth.value = root.value?.clientWidth ?? 0;
+    rootHeight.value = root.value?.clientHeight ?? 0;
   });
   if (root.value) observer.observe(root.value);
 });
@@ -118,10 +253,12 @@ function closeSurface(id: string) {
 }
 
 function togglePanel() {
+  if (!panelOpen.value && active.value && floating.value.includes(active.value) && dockedTabs.value.length)
+    active.value = dockedTabs.value[0]!;
   panelOpen.value = !panelOpen.value;
 }
 
-defineExpose<WorkbenchExposed>({ openSurface, closeSurface, togglePanel });
+defineExpose<WorkbenchExposed>({ openSurface, closeSurface, togglePanel, floatSurface, dockSurface });
 
 function startResize(event: PointerEvent) {
   if (event.button !== 0) return;
@@ -164,7 +301,7 @@ function launcherKeys(event: KeyboardEvent) {
   openSurface(match.id);
 }
 
-const open = computed(() => panelOpen.value && surfaces.length > 0);
+const open = computed(() => panelOpen.value && surfaces.length > 0 && (floating.value.length === 0 || dockedActive.value !== null || (!!slots.launcher && !active.value)));
 const available = computed(() => surfaces.filter(item => !visibleTabs.value.includes(item.id)));
 const surfaceById = computed(() => new Map(surfaces.map(item => [item.id, item])));
 const closable = (id: string) => visibleTabs.value.length > 1 && !surfaceById.value.get(id)?.pinned;
@@ -186,6 +323,8 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
     data-slot="workbench"
     :data-panel-open="open ? '' : undefined"
     :data-resizing="resizing ? '' : undefined"
+    :data-moving="moving ? '' : undefined"
+    :data-docking="docking ? '' : undefined"
     :style="{
       '--vh-workbench-panel-width': `${width}px`,
       '--vh-workbench-panel-min': `${minWidth}px`,
@@ -208,6 +347,46 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
       </button>
     </div>
 
+    <section
+      v-for="id in floating"
+      :key="id"
+      data-slot="workbench-window"
+      :aria-label="surfaceById.get(id)!.label"
+      :style="{
+        '--vh-workbench-window-x': `${placed(id).x}px`,
+        '--vh-workbench-window-y': `${placed(id).y}px`,
+        '--vh-workbench-window-width': `${placed(id).width}px`,
+        '--vh-workbench-window-height': `${placed(id).height}px`,
+        '--vh-workbench-window-z': 50 + stack.indexOf(id),
+      }"
+      @pointerdown.capture="raise(id)"
+      @pointerup="keepWindowSize($event, id)"
+    >
+      <header data-slot="workbench-window-bar" @pointerdown="startWindowMove($event, id)">
+        <button
+          type="button"
+          data-slot="workbench-window-grip"
+          :aria-label="`Move ${surfaceById.get(id)!.label}`"
+          title="Drag to move, or use the arrow keys"
+          @keydown="moveWindowWithKeys($event, id)"
+        >
+          <GripVertical aria-hidden="true" />
+        </button>
+        <component :is="surfaceById.get(id)!.icon" data-slot="workbench-tab-icon" aria-hidden="true" />
+        <span>{{ surfaceById.get(id)!.label }}</span>
+        <button
+          type="button"
+          data-slot="workbench-panel-toggle"
+          :aria-label="`Dock ${surfaceById.get(id)!.label}`"
+          :title="`Dock ${surfaceById.get(id)!.label}`"
+          @click="dockSurface(id)"
+        >
+          <PanelRight aria-hidden="true" />
+        </button>
+      </header>
+      <div data-slot="workbench-window-body" :data-window-body="windowBody(id)" />
+    </section>
+
     <div
       v-if="open"
       data-slot="workbench-resizer"
@@ -222,7 +401,7 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
       @dblclick="width = defaultWidth"
     />
 
-    <Tabs v-if="open || (keepMounted && surfaces.length)" :value="active" @update:value="selectTab">
+    <Tabs v-if="open || ((keepMounted || floating.length) && surfaces.length)" :value="dockedActive" @update:value="selectTab">
       <template #render="{ props: part, children }">
         <aside v-bind="part" :inert="!open" data-slot="workbench-panel" :aria-label="panelLabel">
           <component :is="children" />
@@ -234,7 +413,7 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
           <template #render="{ props: part, children }">
             <div v-bind="part" data-slot="workbench-tabs"><component :is="children" /></div>
           </template>
-          <template v-for="id in visibleTabs" :key="id">
+          <template v-for="id in dockedTabs" :key="id">
             <div
               v-if="surfaceById.get(id)"
               data-slot="workbench-tab"
@@ -243,7 +422,7 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
             >
               <TabsTab :value="id">
                 <template #render="{ props: part, children }">
-                  <button v-bind="part" data-slot="workbench-tab-button" @auxclick="closeWithMiddleClick($event, id)">
+                  <button v-bind="part" data-slot="workbench-tab-button" @auxclick="closeWithMiddleClick($event, id)" @pointerdown="startTabDrag($event, id)">
                     <component :is="children" />
                   </button>
                 </template>
@@ -286,6 +465,17 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
         <div data-slot="workbench-controls">
           <slot name="panel-controls" />
           <button
+            v-if="floatable && !narrow && dockedActive"
+            type="button"
+            data-slot="workbench-panel-toggle"
+            data-action="float"
+            :aria-label="`Open ${surfaceById.get(dockedActive)!.label} in a window`"
+            :title="`Open ${surfaceById.get(dockedActive)!.label} in a window`"
+            @click="floatSurface(dockedActive)"
+          >
+            <PictureInPicture2 aria-hidden="true" />
+          </button>
+          <button
             type="button"
             data-slot="workbench-panel-toggle"
             :aria-label="toggleTitle"
@@ -305,9 +495,11 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
             <div v-if="resizing" data-slot="workbench-resize-shield" />
           </div>
         </template>
-        <slot :name="`surface-${id}`" :surface="surfaceById.get(id)!">
-          <slot name="surface" :surface="surfaceById.get(id)!" />
-        </slot>
+        <Teleport :to="existingWindowBody(id)" :disabled="!floating.includes(id)">
+          <slot :name="`surface-${id}`" :surface="surfaceById.get(id)!">
+            <slot name="surface" :surface="surfaceById.get(id)!" />
+          </slot>
+        </Teleport>
       </TabsPanel>
       <div v-if="!active && $slots.launcher" data-slot="workbench-panel-body"><slot name="launcher" /></div>
     </Tabs>
