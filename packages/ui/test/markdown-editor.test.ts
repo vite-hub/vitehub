@@ -359,3 +359,34 @@ describe("blobUpload", () => {
     await expect(blobUpload("/api/uploads")(file, () => {})).rejects.toThrow("Serve the Blob store with `blob.serve`");
   });
 });
+
+it("labels a Comark block and types its props from the components prop", async () => {
+  const bare = await mounted({ modelValue: "::trail-card\nA walk.\n::\n" });
+  expect(bare.find(".cev-name").text()).toBe("trail-card");
+  bare.unmount();
+  const wrapper = await mounted({
+    modelValue: "::trail-card{variant=\"outline\" href=\"/hike\"}\nA walk.\n::\n",
+    components: {
+      "trail-card": {
+        label: "Trail card",
+        props: { variant: { type: "string", options: ["outline", "solid"] }, href: { type: "string" } },
+      },
+    },
+  });
+  const block = wrapper.find("[data-comark-block=\"trail-card\"]");
+  expect(block.find(".cev-name").text()).toBe("Trail card");
+  expect(block.findAll("select option").map(option => option.text())).toEqual(["—", "outline", "solid"]);
+});
+
+it("draws a typed prop with the field prop and writes its update back", async () => {
+  const wrapper = await mounted({
+    modelValue: "::trail-card{href=\"/hike\"}\nA walk.\n::\n",
+    components: { "trail-card": { label: "Trail card", props: { href: { type: "string" }, variant: { type: "string" } } } },
+    field: ({ name, id, update }: { name: string, id: string, update: (value: unknown) => void }) => name === "href"
+      ? h("button", { id, "data-picker": "", "onClick": () => update("/ridge") })
+      : undefined,
+  });
+  expect(wrapper.find("input[id$=\"-variant\"]").exists()).toBe(true);
+  await wrapper.find("[data-picker]").trigger("click");
+  await vi.waitFor(() => expect(wrapper.emitted("update:modelValue")?.at(-1)?.[0]).toContain("href=\"/ridge\""));
+});

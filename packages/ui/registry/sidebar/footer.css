@@ -1,0 +1,32 @@
+@layer components {
+  [data-slot="sidebar-footer"] {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-block-start: auto;
+    padding: 0.5rem;
+  }
+
+  [data-slot="sidebar-footer-actions"],
+  [data-slot="sidebar-footer-trailing"] {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  [data-slot="sidebar-footer-trailing"] {
+    margin-inline-start: auto;
+  }
+
+  [data-slot="sidebar-footer-actions"][data-stacked],
+  [data-slot="sidebar"][data-collapsed][data-collapsible="icon"] [data-slot="sidebar-footer-actions"] {
+    flex-flow: column nowrap;
+
+    [data-slot="sidebar-footer-trailing"] {
+      flex-flow: column nowrap;
+      margin-inline-start: 0;
+    }
+  }
+}
