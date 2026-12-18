@@ -16,7 +16,7 @@ export async function contributeAgentTurnQueue(projectRoot: string, queueModule:
     "",
     "export default defineQueue({",
     `  callbackOptions: { visibilityTimeoutSeconds: ${agentTurnQueueVisibilityTimeoutSeconds} },`,
-    `  retries: { limit: ${agentTurnQueueRetryLimit} },`,
+    `  retries: { backoff: "constant", delay: "${agentTurnQueueVisibilityTimeoutSeconds} seconds", limit: ${agentTurnQueueRetryLimit} },`,
     "  run: runQueuedAgentTurn,",
     "})",
     "",
