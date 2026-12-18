@@ -61,7 +61,7 @@ Serve the Blob store (`blob.serve`) so each file has a URL. With `upload`, the e
 
 ## Comark blocks
 
-A block such as `::trail-card{variant="outline"}` shows as an editable block, with its name and props in a header. Pass `components` to give each block a label and typed props. A string prop with `options` becomes a select. The editor reads `components` once, when it is created, and `editor` bypasses it, so set it on the editor you pass.
+A block such as `::trail-card{variant="outline"}` shows as an editable block, with its name and props in a header. Pass `components` to give each block a label and typed props. A string prop with `options` becomes a select. The editor reads `components` once, when it is created, and an `editor` you pass has its own, so set it there.
 
 ```vue
 <script setup lang="ts">
@@ -83,6 +83,17 @@ const components = {
 <template>
   <MarkdownEditor v-model="markdown" :components="components" />
 </template>
+```
+
+To draw a field yourself, such as a media picker, pass `field`. It receives `{ component, name, prop, value, update, editable, id }` for each typed prop and returns a VNode, or `undefined` to keep the editor's own field. Call `update(value)` to write the prop, and put `id` on your control so the label points at it.
+
+```ts
+import { h } from "vue";
+import type { MarkdownEditorProps } from "vite-hub/ui/markdown-editor";
+
+const field: MarkdownEditorProps["field"] = ({ name, value, update, id }) => name === "href"
+  ? h("input", { id, type: "url", value, onChange: (event: Event) => update((event.target as HTMLInputElement).value) })
+  : undefined;
 ```
 
 ## An editor from your app
@@ -112,6 +123,7 @@ The keyboard edits text and moves through the "/" menu. The bubble toolbar shows
 | `accept` | Files to take. Images, video, and audio by default. |
 | `plugins` | The parse plugins the page renders with, so a document that needs them opens read-only. |
 | `components` | What each Comark block shows in its header: a label and its props as typed fields. `false` draws blocks as bare elements. Read once, and not used with `editor`. |
+| `field` | `(field) => VNode \| undefined`. Draws the field of a typed prop. Return `undefined` to keep the editor's own field. Read once, and not used with `editor`. |
 | `extensions` | More Tiptap extensions for the editor bound to `modelValue`. |
 
 `error` fires with `{ error, file }` when an upload fails. Its placeholder is gone by then. A string `upload` uses `blobUpload(route)`.

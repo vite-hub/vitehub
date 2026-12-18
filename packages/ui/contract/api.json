@@ -4735,6 +4735,11 @@
           "required": false
         },
         {
+          "name": "field",
+          "type": "((field: ComponentField) => VNodeChild) | undefined",
+          "required": false
+        },
+        {
           "name": "modelValue",
           "type": "string | undefined",
           "required": false
