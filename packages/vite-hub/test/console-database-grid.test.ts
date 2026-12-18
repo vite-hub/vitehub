@@ -11,7 +11,12 @@ type Sort = { sort: string, direction: "asc" | "desc" }
 
 function render(initial: Partial<Sort & { loading: boolean, rows: Array<Record<string, string | null>>, selected: number }> = {}) {
   const props = reactive({
-    columns: [{ key: "id", name: "id" }, { key: "seats", name: "seats" }, { key: "name", name: "name" }],
+    cellMenu: () => [],
+    columns: [
+      { key: "id", name: "id", primary: true, type: "text" },
+      { key: "seats", name: "seats", primary: false, type: "integer" },
+      { key: "name", name: "name", primary: false, type: "text", foreignKey: { column: "name", table: "people" } },
+    ],
     direction: "asc" as "asc" | "desc",
     emptyText: "This table has no rows yet.",
     loading: false,
@@ -56,6 +61,13 @@ describe("Console database grid", () => {
     ])
     expect(rows()[1]!.querySelectorAll("td")[2]!.querySelector(".italic")).not.toBeNull()
     expect(rows()[0]!.querySelectorAll("td")[1]!.classList.contains("text-right")).toBe(true)
+    app.unmount()
+  })
+
+  it("names the primary key, the reference and the type in each header", () => {
+    const { app, headers } = render()
+    expect(headers().map(header => header.textContent)).toEqual(["idPrimary keytext", "seatsinteger", "nametext"])
+    expect(headers().map(header => header.getAttribute("title"))).toEqual([null, null, "References people.name"])
     app.unmount()
   })
 
@@ -112,7 +124,7 @@ describe("Console database grid", () => {
     const marked = rows().map(row => row.getAttribute("aria-selected"))
     app.unmount()
     expect(marked).toEqual(["false", "true"])
-    expect(count).toBe(2)
+    expect(count).toBe(3)
   })
 
   it("shows the empty text, and no empty text while rows load", async () => {
