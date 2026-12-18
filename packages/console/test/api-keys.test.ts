@@ -350,8 +350,9 @@ describe("POST /api/operations/:name", () => {
     expect(await (await send("apps.list", {}, { ...asKey(key), "x-vitehub-team": "t-bob" })).json()).toMatchObject({ output: { team: { id: "t-ada" } } })
     expect(await (await send("teams.list", {}, asKey(key))).json()).toMatchObject({ output: { teams: [{ default: true, id: "t-ada" }, { default: false, id: "t-bob" }] } })
 
-    const missing = await send("apps.list", { team: "no-such-team" }, asKey(key))
-    const outsider = await send("apps.list", { team: "t-ada" }, asKey((await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t-bob", userId: "u-bob" }))!.key))
+    const bob = (await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t-bob", userId: "u-bob" }))!
+    const missing = await send("apps.list", { team: "no-such-team" }, asKey(bob.key))
+    const outsider = await send("apps.list", { team: "t-ada" }, asKey(bob.key))
     expect(missing.status).toBe(403)
     expect(outsider.status).toBe(403)
     const { durationMs: missingMs, ...missingResult } = await missing.json() as Result
