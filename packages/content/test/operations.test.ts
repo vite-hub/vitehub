@@ -148,7 +148,7 @@ it("reads the schema of a collection only with draft read access", async () => {
         path: "posts/*.md",
         url: "/blog/:id",
         fields: { title: z.string().describe("The headline") },
-        components: { note: { props: { icon: { type: "image", store: "media" } } } },
+        components: { note: { template: "## Route", props: { icon: { type: "image", store: "media" } } } },
       }),
     },
     logger: false,
@@ -168,7 +168,7 @@ it("reads the schema of a collection only with draft read access", async () => {
   await expect(registry.call("content.schema", { collection: "posts" }, mcp)).resolves.toMatchObject({ ok: false, failure: { status: 403 } })
   await expect(registry.call("content.schema", { collection: "posts" }, { ...mcp, app: { ...mcp.app, actor: { id: "reviewer" } } })).resolves.toMatchObject({
     ok: true,
-    output: { components: { note: { kind: "block", props: { icon: { type: "image", store: "media" } } } } },
+    output: { components: { note: { kind: "block", template: "## Route", props: { icon: { type: "image", store: "media" } } } } },
   })
 })
 

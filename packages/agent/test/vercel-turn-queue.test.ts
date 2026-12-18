@@ -192,10 +192,10 @@ function replayedTurn(options: { invocations?: AgentInvocations, leaseMs?: numbe
 
 const storeOfOneInstance = () => defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
 
-async function warningsOfTwoTurns(agentName: string, invocations?: AgentInvocations): Promise<unknown[]> {
+async function warningsOfTwoTurns(name: string, invocations?: AgentInvocations): Promise<unknown[]> {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
   try {
-    const turn = queuedTurn({ agentName, invocations, steps: ["Done.", "Done."] })
+    const turn = queuedTurn({ agentName: name, invocations, steps: ["Done.", "Done."] })
     await runAgentWithContext(turn.agent, runtime(), { prompt: "hello" })
     await runAgentWithContext(turn.agent, runtime(), { prompt: "hello" })
     return warn.mock.calls.map(([message]) => message)

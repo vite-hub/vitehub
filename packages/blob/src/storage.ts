@@ -203,7 +203,7 @@ function notModified(headers: Headers): Response {
 
 /** Options of `createBlobStorage()`. The runtime fills them from the `blob` configuration. */
 export interface BlobStorageOptions {
-  /** Image variants. A transformer object plugs in another image service. `false` always serves originals. */
+  /** Image variants. A transformer object plugs in another image service. `false` disables transforms but keeps explicit crop replacements. */
   images?: BlobImagesOptions | BlobImageTransformer | false
   /** Served URL of a pathname, added to media records. */
   url?: (pathname: string) => string | undefined | Promise<string | undefined>
@@ -287,6 +287,7 @@ export function createBlobStorage(hostDriver: BlobDriverAdapter<any>, store: str
     images: resolveBlobImages(options.images),
     normalizePathname: pathname => normalizePathname(pathname, { prefix: true }),
     storage: {
+      serve: (request, path, options) => storage.serve(request, path, options),
       copy: (from, to, copyOptions) => storage.copy(from, to, copyOptions),
       delete: deleteObjects,
       list: listOptions => storage.list(listOptions),
