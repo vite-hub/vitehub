@@ -14,10 +14,8 @@ Project commands work on the files of your app. They read `vite.config.*` or `nu
 
 ```bash [Terminal]
 pnpm create vitehub@latest
-pnpm create vitehub@latest my-app --host cloudflare --features kv,queue --yes
 pnpm create vitehub@latest my-agent --template agent --yes
 npm create vitehub@latest -- my-app --host cloudflare --features kv,queue --yes
-pnpm dlx vite-hub init my-agent --template agent --yes --json
 pnpm dlx vite-hub init my-app --host vercel --features email --option email.driver=resend --yes --json
 ```
 
@@ -48,7 +46,7 @@ At the end, `init` prints the `Stack:` command, which creates the same app witho
 - `--no-install` skips the install. `nextSteps` gives the install command. `--dry-run` prints the plan and writes nothing.
 - `--yes` applies the plan without the confirm question. Without a terminal, a missing input fails and names the flag, for example `Pass --host (cloudflare, vercel, netlify, deno, node) when running without an interactive terminal.` The command exits with `2` and gives `missing` and `rerun`.
 
-For both `init` and `add`, use `--dry-run` to preview changes and `--yes` to apply them. These flags take no value. Passing `--yes=false` returns `CLI_R0003` and leaves your files unchanged.
+`--dry-run` and `--yes` take no value on `init` or `add`; passing `--yes=false` returns `CLI_R0003` and leaves your files unchanged.
 
 Run `vitehub status --json` for the current `stack.command`. Before replaying it, read `stack.omits` for settings the command cannot reproduce, such as credentials or config expressions. Restore those settings separately. If `stack.command` is `null`, the CLI could not plan a fresh setup; use the reported omissions to see what needs attention.
 
@@ -63,7 +61,6 @@ Run `vitehub status --json` for the current `stack.command`. Before replaying it
 ```bash [Terminal]
 pnpm create vitehub@latest my-demo --from 'https://vitehub.dev/playground?example=hello'
 pnpm create vitehub@latest my-demo --from 'https://vitehub.dev/playground#code=...'
-pnpm create vitehub@latest my-demo --from ./my-demo.zip
 pnpm dlx vite-hub init my-demo --from ./my-demo.zip --no-install --yes --json
 ```
 
@@ -113,22 +110,13 @@ Other commands load the project config the way `nuxt dev` does: in a Nuxt app, t
 Without `vite-hub` installed, run both commands from the `vite-hub` package with `pnpm dlx`. There is no `vitehub` package on npm. Once `vite-hub` is installed in the project, run `pnpm vitehub`.
 
 ```bash [Terminal]
-# From any folder, without vite-hub installed
 pnpm dlx vite-hub catalog --json
-
-# From a project folder, without vite-hub installed
-pnpm dlx vite-hub status --json
-
-# From a project folder with vite-hub installed
-pnpm vitehub catalog --json
 pnpm vitehub status --json
 ```
 
 `catalog` lists every feature of `vitehub add`, the packages that it needs, and how each host supports it: `native`, `explicit` (an option chooses the provider), or `unsupported`.
 
-`status` reads `package.json`, `vite.config.*` or `nuxt.config.*`, and `vitehub.config.*` in the current folder and reports the items below. With `vitehub.lock`, it also lists each checkout folder with its local changes and conflicts, read by the installed Workspace package without calling the app; `--json` puts them in `checkouts`. See [Work on Workspace files in a local folder](/docs/cli/primitives#work-on-workspace-files-in-a-local-folder).
-
-`status` reports:
+`status` reads `package.json`, `vite.config.*` or `nuxt.config.*`, and `vitehub.config.*` in the current folder. With `vitehub.lock`, it also lists each checkout folder with its local changes and conflicts (`checkouts` in `--json`), read by the installed Workspace package without calling the app; see [Work on Workspace files in a local folder](/docs/cli/primitives#work-on-workspace-files-in-a-local-folder). It reports:
 
 - `framework`: `vite`, `nuxt`, or `none`, from the config files and the dependencies.
 - `config`: the file and the config form, or `manual` with the reason when the options are not an object literal. `vitehubConfig` names the `vitehub.config.*` file when the project has one.
@@ -165,9 +153,7 @@ Some host defaults build and run but keep state in one process. `nextSteps` name
 
 `vitehub add content` has no key in `vitehub({...})`: `server/content.ts` turns Content on. It writes that starter with no `--name`, and leaves an existing `content.*` file as it is. It installs `@vite-hub/content`, `@vite-hub/cms`, `zod`, and the packages of Database, Workspace, and Blob. Run `vitehub database generate` next, to write the migration for the Content tables. `vitehub remove content` deletes `server/content.ts` only while it equals the starter.
 
-Observability papercut reports require Agent and Console. The command collects their provider inputs before applying these options.
-
-Console does not enable Comments or Database. `vitehub add observability` registers Evlog. `--option observability.service=<name>` adds Agent telemetry, installs `@vite-hub/agent`, and supports Agents only when Nitro hosts them. Selecting PostHog installs `posthog-node` and enables Server Env. To read an existing log source in production, set `logs: { source: './server/logs.ts' }` in `vitehub()`. A Realtime starter enables Workspace; add the Workspace Definition named in its next steps.
+Console does not enable Comments or Database. `vitehub add observability` registers Evlog; `--option observability.service=<name>` adds Agent telemetry, installs `@vite-hub/agent`, and supports Nitro-hosted Agents only, while papercut reports also require Agent and Console (collecting their provider inputs first). Selecting PostHog installs `posthog-node` and enables Server Env. To read an existing log source in production, set `logs: { source: './server/logs.ts' }` in `vitehub()`. A Realtime starter enables Workspace; add the Workspace Definition named in its next steps.
 
 When running a pkg.pr.new preview of the CLI, added ViteHub packages use the same preview reference.
 
@@ -233,7 +219,6 @@ The `vitehub()` options are not an object literal, for example a variable, a fun
 
 ```bash [Terminal]
 pnpm vitehub remove queue --dry-run
-pnpm vitehub remove queue --yes
 pnpm vitehub remove workflow --force --yes --json
 ```
 
@@ -309,9 +294,7 @@ A page gets its session token only over a loopback TCP connection. For a remote 
 ```bash [Terminal]
 pnpm vitehub link
 pnpm vitehub link --host cloudflare --account <id> --create
-pnpm vitehub link --host vercel
-pnpm vitehub unlink --host vercel
-pnpm vitehub unlink
+pnpm vitehub unlink [--host vercel]
 ```
 
 - `--host`: `cloudflare`, `vercel`, `netlify`, or `deno`. The default is the host that `vitehub status` reports.
@@ -440,13 +423,6 @@ Unless you use `--temporary`, the link wins over the name of the build. When the
 ### Create the host resources
 
 On Cloudflare and Vercel, the deploy runs the [provision](/docs/development/provisioning) plan of the host before the build. It creates the missing D1 databases, KV namespaces, R2 buckets, Queues, and Vercel Blob stores of the app, and records their ids in `.vitehub/provision.json`. The build binds those ids. A second deploy finds the resources and creates nothing. The order is provision, build, D1 migrations, deploy.
-
-```txt [vitehub deploy]
-Provision on cloudflare:
-create	cloudflare-d1	my-app
-Create or change 1 resource on cloudflare? [y/N] y
-Provisioned 1 resource on cloudflare. Ids are in .vitehub/provision.json.
-```
 
 - Provision uses the credentials of the deploy: environment variables first, then a `wrangler login`. A Cloudflare login with several accounts needs `CLOUDFLARE_ACCOUNT_ID`, or the account of the link.
 - Vercel deploy uses the same project for provisioning, Env checks, and upload. It uses the `vitehub link` for Vercel, then `VERCEL_PROJECT_ID`, then the `.vercel/project.json` of `vercel link`. If the ViteHub link has only a name and the folder link matches the name and any specified team, ViteHub uses the folder link's project id. Vercel Blob needs a project id and `VERCEL_TOKEN`. If the id is still missing, run `vitehub link --host vercel` with the token to store it. A saved `vercel login` can deploy but cannot create resources.
@@ -742,9 +718,8 @@ The app is deployed, but the Workspace push failed. `checkouts.error` has the co
 `vitehub login` signs the CLI in to a ViteHub Console with the device flow of RFC 8628. It needs no project.
 
 ```bash [Terminal]
-vitehub login                                         # console.vitehub.dev
-vitehub login --console https://console.example.com   # a self-hosted Console
-vitehub login --no-open                               # print the address, do not open the browser
+vitehub login                                                   # console.vitehub.dev
+vitehub login --console https://console.example.com --no-open   # self-hosted, print URL without opening browser
 ```
 
 ```txt [Output]
@@ -770,8 +745,6 @@ The CLI saves the key in `$XDG_CONFIG_HOME/vitehub/credentials.json`, else `~/.c
 - `vitehub logout` revokes the key on the Console and removes it from the file.
 - In CI, set `VITEHUB_CONSOLE_TOKEN` to an API key from **Account settings** > **API keys** in the Console. The token wins over a saved key only for its Console: `--console` where supported, else `VITEHUB_CONSOLE_URL`, else `https://console.vitehub.dev`. App config can select a saved login, but cannot change where the CLI sends the token.
 
-The key of `vitehub login` is account-wide: it acts on every team that you are in. [Choose the team](#choose-the-team-of-a-console-call) of each call with `--team`. A key made in the Console acts on one team.
-
 ### `CLI_CONSOLE_LOGIN_FAILED`
 
 The device flow did not finish: the Console did not answer, the person denied the code, or the code expired after 15 minutes. Run `vitehub login` again.
@@ -782,21 +755,17 @@ The CLI has no valid key for the Console: there is no saved key, or the Console 
 
 ## Choose the team of a Console call
 
-The key of `vitehub login` is account-wide. Each call acts on one team, and the key does not freeze your role: the Console reads your role in that team on every call, so a change of role applies to the key at once.
+Each call with a `vitehub login` key acts on one team, and the Console reads your current role in that team on every call.
 
-- Put `--team <id|slug>` before the command to choose the Console team. After the command, `--team` stays an operation input if the command defines it. `VITEHUB_CONSOLE_TEAM` selects the Console team for every call in a shell or a CI job. The leading flag wins.
-- Without either, the call acts on the default team of the key: the team that you chose when you approved the code. `vitehub teams list` marks it in the `default` column, and `vitehub whoami` names the team that the call acts on.
-- You must be a member of the team. A team that you are not in gets the same answer as a team that does not exist.
-- If you left the default team, name a team with `--team`.
-- Commands that do not call the Console ignore `--team`.
+- Put `--team <id|slug>` before the command to choose the Console team (after the command, `--team` stays an operation input if the command defines it). `VITEHUB_CONSOLE_TEAM` sets the default for a shell or CI job; the leading flag wins.
+- Without either, the call uses the key's default team (marked in `vitehub teams list` and shown by `vitehub whoami`). If you left that team, pass `--team`.
+- You must be a member of the team; a team you are not in gets the same answer as a missing team. Commands that do not call the Console ignore `--team`.
 
 ```bash [Terminal]
-vitehub teams list                     # ids and slugs of your teams
-vitehub --team beta apps list          # the apps of team Beta
-vitehub --team beta apps link https://docs.example.com
+vitehub --team beta apps list
 ```
 
-A key made in the Console (**Account settings** > **API keys**) acts as you in one team only. The Console refuses `--team` for another team with that key. Make an account-wide key with `vitehub login`. A key made in the Console can name some projects of the team: it then opens only those and cannot link or unlink projects. A key of the CLI login keeps such a limit too, when it has one.
+A key made in the Console (**Account settings** > **API keys**) is bound to one team and refuses `--team` for another team; see [API key operations](/docs/console/account/keys) for project-scoped key limits.
 
 ::warning
 A leaked login key reaches every team that you are in, with your role in each. Revoke it in **Account settings** > **API keys**, or run `vitehub logout`. It expires after 90 days. Deleting its default team deletes the key. For CI, make a key in the Console, so that it reaches one team.
@@ -804,7 +773,7 @@ A leaked login key reaches every team that you are in, with your role in each. R
 
 ## List your teams
 
-`vitehub teams list` lists the teams that you are a member of in the Console, with your roles. It matches the `list_teams` tool of the Console MCP. The `default` column marks the team that a call acts on when you name none: the team of your Console key. A key from `vitehub login` acts on any team in the list when you pass `--team <id|slug>`. A key made in the Console acts only on its own team. With `--json`, the default team has `default: true` in `output`.
+`vitehub teams list` lists your Console teams with your roles (matching MCP `list_teams`). The `default` column marks the team of your Console key (`default: true` in `--json` `output`).
 
 ```bash [Terminal]
 vitehub teams list
@@ -817,14 +786,7 @@ team_a1b2  Acme  acme  owner   yes
 
 ## Link an app to a Console
 
-`vitehub apps` lists, links, checks, and archives the apps of your team in the Console, with the key of `vitehub login`. It needs no project. The commands cover the same tasks as the Console MCP tools. With `--json` or in a pipe, they print the [result document](/docs/cli/inspect#result-document), not an MCP tool response.
-
-| CLI | Console MCP tool |
-| --- | --- |
-| `vitehub apps list` | `list_apps` |
-| `vitehub apps link <url> [--label <name>] [--kind site]` | `link_app` |
-| `vitehub apps check <id>` | `check_app` |
-| `vitehub apps archive <id>` | `archive_app` |
+`vitehub apps` (`list`, `link <url> [--label <name>] [--kind site]`, `check <id>`, `archive <id>`) manages your team's Console apps without a local project, matching [App operations](/docs/console/account/apps). With `--json` or in a pipe, it prints the [result document](/docs/cli/inspect#result-document).
 
 ```bash [Terminal]
 vitehub apps link https://app.example.com --label Docs
@@ -836,17 +798,12 @@ VITEHUB_CONSOLE_KEY_CONSOLE_A1B2C3D4=MCowBQYDK2VwAyEA...
 Set VITEHUB_CONSOLE_KEY_CONSOLE_A1B2C3D4 in the environment of https://app.example.com and enable console: true in its vitehub config. On Node, also set publicUrl: "https://app.example.com" in that config. Deploy it, then run `vitehub apps check a1b2c3d4-5e6f-4a7b-8c9d-0e1f2a3b4c5d --console https://console.vitehub.dev`.
 ```
 
-On Node, `vitehub({ console: true, publicUrl: "https://app.example.com" })` sets the app's public origin for signed requests. Set the key, deploy the app, and run the printed `apps check` command. A successful check prints:
-
-```txt [Output]
-The app answers signed requests of https://console.vitehub.dev.
-```
+Set the printed key, deploy the app, and run `vitehub apps check <id>`; on success it confirms that the app answers signed requests of the Console (and exits with `1` if not).
 
 - A supported production `vitehub deploy` can link the app and set the key when `vitehub whoami` shows an owner or admin of the intended Console team. See [Link the app in the Console](#link-the-app-in-the-console). Use `apps link` for an app that you deploy another way.
 - `apps link` of a URL that the team already linked prints the same link and key again, so you can run it on every deploy. Only owners and admins may link.
 - The variable holds the public key of the link. It is not a secret, but set it as a secret on Cloudflare so that a deploy from the dashboard or `wrangler deploy` keeps it.
-- `apps check` exits with `1` if the deployed app does not accept the Console's signed request.
-- `apps archive` moves the app to [Trash](/docs/console/account/trash). The app keeps its key and its hosted comments, and `vitehub trash restore app <id>` brings it back. The CLI cannot delete an app forever. A signed-in person does that on the **Trash** page of the Console.
+- `apps archive` moves the app to [Trash](/docs/console/account/trash), where `vitehub trash restore app <id>` restores it; only a signed-in person in the Console deletes it forever.
 
 ### `CLI_CONSOLE_REQUEST_FAILED`
 
@@ -861,9 +818,8 @@ The Console does not serve the operation route under `/api/operations/`, or answ
 A self-hosted Console can keep the env values of each app and stage when its operator turns them on. The hosted Console at console.vitehub.dev never stores values. `vitehub env pull --from console` writes the values of one stage to `.env.<stage>` with the key of `vitehub login`. It needs no project config.
 
 ```bash [Terminal]
-vitehub env pull --from console                                # production of the only project of the key
-vitehub env pull --from console --stage preview --project <id>
-vitehub env pull --from console --yes                          # replace the file
+vitehub env pull --from console                                        # production of the only project of the key
+vitehub env pull --from console --stage preview --project <id> --yes   # replace the file
 ```
 
 ```txt [Output]
@@ -895,8 +851,7 @@ The Console refused the pull. The message has the Console's code, such as `CONSO
 
 ```bash [Terminal]
 pnpm vitehub deployments
-pnpm vitehub deployments --limit 20 --json
-pnpm vitehub deployments --host vercel
+pnpm vitehub deployments --host vercel --limit 20 --json
 ```
 
 Each deployment has `id`, `url`, `createdAt`, `state` (`ready`, `building`, `error`, `canceled`, or `unknown`), `target` (`production` or `preview`), `live` (true for the one that receives production traffic), `source` (`cli`, `git`, `dashboard`, `api`, or `unknown`), and `commit`. `commit.from` is `vitehub` for the marker that `vitehub deploy` writes, and `host` for the commit of a Git integration build. `--limit` is 1 to 100, and the default is 10. `--host` reads another target than the default.

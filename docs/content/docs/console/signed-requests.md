@@ -72,11 +72,7 @@ A signature is valid for 5 minutes, and within them the same request can run aga
 
 ## Sign calls to a development server
 
-```bash [Terminal]
-VITEHUB_CONSOLE_PRIVATE_KEY_CI=<private key> vitehub kv list --url http://localhost:3000
-```
-
-Without `--url`, a command calls its project's dev server unsigned. A dev server with `console: true` and no `VITEHUB_CONSOLE_KEY_<NAME>` answers it from this machine. Once a key is set, pass `--url` with the dev server's origin to sign the call, and on Node also set `publicUrl` to that origin. See [Development server](/docs/console/development).
+Without `--url`, a command calls its project's dev server unsigned. A dev server with `console: true` and no `VITEHUB_CONSOLE_KEY_<NAME>` answers it from this machine. Once a key is set, pass `--url` with the dev server's origin (such as `VITEHUB_CONSOLE_PRIVATE_KEY_CI=<private key> vitehub kv list --url http://localhost:3000`) to sign the call, and on Node also set `publicUrl` to that origin. See [Development server](/docs/console/development).
 
 ## The signature format
 
@@ -102,18 +98,7 @@ The path and query are the ones that the app receives, with any mount, such as `
 
 For [live editing](/docs/content/editing-together#connect-through-an-account-console), the Console server also signs a WebSocket upgrade (`GET`) and a binary save (`POST ?document=save`) for one `/_vitehub/realtime/content/<room>`. The signature covers the room, query and body. These requests require a Console member. The CLI and MCP cannot open a room. The app checks the document permissions on each connection and save.
 
-The server checks in this order, and each refusal is `401` with a code and a fix:
-
-| Code | Why |
-| --- | --- |
-| `CONSOLE_SIGNATURE_MISSING` | The request has no signature. A bearer token or a cookie does not count. |
-| `CONSOLE_SIGNATURE_STALE` | The time is more than 5 minutes before or after the app clock. |
-| `CONSOLE_SIGNATURE_ORIGIN` | The request was signed for another origin. |
-| `CONSOLE_KEY_UNKNOWN` | The app has no `VITEHUB_CONSOLE_KEY_<NAME>` for the name in the signature. |
-| `CONSOLE_SIGNATURE_INVALID` | The signature does not match: another key, another path, another person, or a malformed header. |
-| `CONSOLE_SIGNATURE_BODY` | The body is not the body that was signed. |
-
-A `401` carries `WWW-Authenticate: VitehubSignature realm="vitehub-console"`. With no key variable set, every signed request and every request to a deployment gets `500` with `CONSOLE_KEY_NOT_CONFIGURED`, and with one that is not a key, `500` with `CONSOLE_KEY_MALFORMED`, naming the variable. Each of these `500` answers, and `500 CONSOLE_SIGNATURE_ORIGIN`, also prints the diagnostic in the server log of the app, so you can find the cause on the host.
+The server checks in this order, answering `401` with `WWW-Authenticate: VitehubSignature realm="vitehub-console"`, a code, and a fix: `CONSOLE_SIGNATURE_MISSING`, `CONSOLE_SIGNATURE_STALE` (outside 5 minutes of the app clock), `CONSOLE_SIGNATURE_ORIGIN`, `CONSOLE_KEY_UNKNOWN`, `CONSOLE_SIGNATURE_INVALID`, and `CONSOLE_SIGNATURE_BODY`. With no key variable set, every signed request and every request to a deployment gets `500` with `CONSOLE_KEY_NOT_CONFIGURED`; a malformed key gets `500` with `CONSOLE_KEY_MALFORMED` naming the variable. Each `500` answer, including `CONSOLE_SIGNATURE_ORIGIN`, also logs the diagnostic on the app server. See [Error codes](/docs/console/limits-and-errors#error-codes).
 
 ## Section limits
 

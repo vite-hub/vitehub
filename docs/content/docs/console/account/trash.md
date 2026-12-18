@@ -14,9 +14,7 @@ navigation: false
 
 ## List what is in Trash
 
-`trash.list` returns the apps of your team in Trash, and the teams in Trash that you are an owner or admin of. Each item has its `kind` (`app` or `team`), its `id`, its name, who moved it to Trash, and when. A member who is not an owner or admin gets an empty list.
-
-In the Console, open **Trash** in the sidebar.
+`trash.list` (and **Trash** in the Console sidebar) returns the apps of your team in Trash and the teams in Trash where you are an owner or admin, with `kind` (`app` or `team`), `id`, name, who moved it, and when. A member who is not an owner or admin gets an empty list.
 
 ## Restore an item
 
