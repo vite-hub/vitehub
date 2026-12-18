@@ -46,6 +46,8 @@ Put `providerOptions` under the gateway name for compatible Chat (such as `{ ope
 
 Chat keeps JSON mode for schema output. It adds the JSON schema to the system instructions if you supply them, or to the user message if you do not. `ask()` validates the result locally and accepts schemas with optional fields. `emulate()` sends the schema as a structured output instead.
 
+`fallbackModel(models)` from `@vite-hub/gateways/ai-sdk` returns one AI SDK model for a list of models. When a model fails before it produced any output, the request goes to the next one, and the error of the last model surfaces. See [Fall back to another model](https://vitehub.dev/docs/gateways/server-api#fall-back-to-another-model).
+
 ## Get typed data from one call
 
 `ask(prompt, { model, schema })` sends one request to an AI SDK model and returns the answer that the schema validated, as `[error, data]`. It needs the `ai` package. Use `languageModel(gateway, modelId)` to send it through any gateway:

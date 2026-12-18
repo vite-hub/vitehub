@@ -2,7 +2,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import { aiGatewayLanguageModel, aiGatewayOpenAIChat, aiGatewayResponsesRoute, aiGatewayStructuredOutputs, aiGatewaySupports, resolveAiGatewayModelRoute } from "./definition.ts"
 import { gatewayDiagnostics } from "./diagnostics.ts"
 
-import type { LanguageModelV4, LanguageModelV4CallOptions } from "@ai-sdk/provider"
+import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4StreamResult } from "@ai-sdk/provider"
 import type { AiGatewayLanguageModelRoute, AiGatewayModelRoute } from "./definition.ts"
 import type { AiGateway, AiGatewayCapabilities, AiGatewayRoute } from "./types.ts"
 
@@ -196,4 +196,79 @@ export function languageModel<const TRoutes extends AiGatewayRoute, const TApis 
   }
   const modelRoute: AiGatewayLanguageModelRoute = Object.freeze({ api, gateway: gateway.name, modelId: id })
   return Object.defineProperty(languageModel, aiGatewayLanguageModel, { value: modelRoute })
+}
+
+export interface FallbackModelOptions {
+  /** Called each time a model fails and the request moves to the next one, for example to log the error. */
+  onFallback?: (event: { error: unknown, from: LanguageModelV4, to: LanguageModelV4 }) => void
+}
+
+const streamPreamble = new Set(["custom", "raw", "response-metadata", "stream-start"])
+
+async function startedStream(result: LanguageModelV4StreamResult): Promise<LanguageModelV4StreamResult> {
+  const reader = result.stream.getReader()
+  const held: Awaited<ReturnType<typeof reader.read>>[] = []
+  for (;;) {
+    const next = await reader.read()
+    held.push(next)
+    if (next.done || !streamPreamble.has(next.value.type)) break
+  }
+  const last = held.at(-1)
+  if (last && !last.done && last.value.type === "error") {
+    await reader.cancel()
+    throw last.value.error
+  }
+  return {
+    ...result,
+    stream: new ReadableStream({
+      cancel: async reason => await reader.cancel(reason),
+      async pull(controller) {
+        const next = held.shift() ?? await reader.read()
+        if (next.done) controller.close()
+        else controller.enqueue(next.value)
+      },
+    }),
+  }
+}
+
+/**
+ * An AI SDK language model that sends each request to the first model and, when that model fails before it produced
+ * any output, to the next one. The error of the last model surfaces. A request that the caller aborted is not sent
+ * again. The models can use different gateways, and each one reads only its own `providerOptions`.
+ *
+ * @example
+ * import { generateText } from 'ai'
+ * import { anthropic, openai } from '@vite-hub/gateways'
+ * import { fallbackModel, languageModel } from '@vite-hub/gateways/ai-sdk'
+ *
+ * const model = fallbackModel([languageModel(openai(), 'gpt-6.3'), languageModel(anthropic(), 'claude-opus-5-5')])
+ * await generateText({ model, prompt: 'Hello' })
+ */
+export function fallbackModel(models: readonly LanguageModelV4[], options: FallbackModelOptions = {}): LanguageModelV4 {
+  const [first] = models
+  if (!first) throw gatewayDiagnostics.GATEWAYS_R0001({ message: "[vitehub] fallbackModel(models) needs a list with one model or more." })
+  async function call<T>(callOptions: LanguageModelV4CallOptions, run: (model: LanguageModelV4) => PromiseLike<T>): Promise<T> {
+    let model = first
+    for (let index = 1; ; index++) {
+      try {
+        return await run(model)
+      }
+      catch (error) {
+        const next = models[index]
+        if (!next || callOptions.abortSignal?.aborted) throw error
+        options.onFallback?.({ error, from: model, to: next })
+        model = next
+      }
+    }
+  }
+  return {
+    specificationVersion: "v4",
+    provider: first.provider,
+    modelId: first.modelId,
+    get supportedUrls() {
+      return first.supportedUrls
+    },
+    doGenerate: async callOptions => await call(callOptions, model => model.doGenerate(callOptions)),
+    doStream: async callOptions => await call(callOptions, async model => await startedStream(await model.doStream(callOptions))),
+  }
 }
