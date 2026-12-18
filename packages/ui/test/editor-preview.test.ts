@@ -160,9 +160,12 @@ describe("EditorPreview", () => {
     await preview("blockquote").trigger("pointerover");
     const edit = wrapper.find<HTMLButtonElement>('[data-slot="editor-preview-edit"]');
     edit.element.focus();
+    block(1).dispatchEvent(new PointerEvent("pointerover", { bubbles: true }));
+    await wrapper.find('[data-slot="editor-preview-editor-scroll"]').trigger("pointerleave");
     await preview("").trigger("pointerleave");
     await new Promise(resolve => setTimeout(resolve, 200));
-    expect(wrapper.find('[data-slot="editor-preview-edit"]').exists()).toBe(true);
+    await wrapper.find('[data-slot="editor-preview-edit"]').trigger("click");
+    expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("2.0");
     edit.element.blur();
     await new Promise(resolve => setTimeout(resolve, 200));
     expect(wrapper.find('[data-slot="editor-preview-edit"]').exists()).toBe(false);

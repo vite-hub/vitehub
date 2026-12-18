@@ -133,6 +133,7 @@ watch(activePath, (path) => {
 
 const editTarget = shallowRef<HTMLElement>();
 const editAt = shallowRef<{ top: string; left: string }>();
+const editPath = shallowRef<string>();
 const placeEdit = () => (editAt.value = editTarget.value?.isConnected && previewPane.value ? place(previewPane.value, editTarget.value) : undefined);
 const pathOf = (element: HTMLElement) =>
   element.dataset.sourcePath ?? (editor.value ? sourcePathOfText(editor.value.state.doc, element.dataset.sourceText || element.textContent) : undefined);
@@ -141,13 +142,15 @@ function hoverPreview(element?: HTMLElement) {
   clearTimeout(leaving);
   if (element) {
     editTarget.value = element;
-    hover(pathOf(element), "preview");
+    editPath.value = pathOf(element);
+    hover(editPath.value, "preview");
     placeEdit();
     return;
   }
   leaving = setTimeout(() => {
     if (editButton.value && editButton.value === document.activeElement) return;
     editTarget.value = undefined;
+    editPath.value = undefined;
     placeEdit();
     if (origin.value === "preview") hover(undefined, "preview");
   }, 150);
@@ -251,7 +254,7 @@ defineExpose<EditorPreviewExposed>({ revealInPreview, focusInEditor });
               <slot v-bind="render" />
             </BrowserFrame>
           </slot>
-          <button v-if="editor && editAt && hoveredPath" ref="editButton" data-slot="editor-preview-edit" :style="{ '--vh-editor-preview-top': editAt.top, '--vh-editor-preview-left': editAt.left }" type="button" @click="focusInEditor(hoveredPath)">
+          <button v-if="editor && editAt && editPath" ref="editButton" data-slot="editor-preview-edit" :style="{ '--vh-editor-preview-top': editAt.top, '--vh-editor-preview-left': editAt.left }" type="button" @click="focusInEditor(editPath)">
             <PencilLine aria-hidden="true" :stroke-width="1.75" />
             <span>{{ editLabel }}</span>
           </button>
