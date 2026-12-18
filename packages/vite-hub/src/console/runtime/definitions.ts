@@ -160,7 +160,7 @@ export interface ConsoleDocumentComponent {
   label: string
   name: string
   template?: string
-  props: Record<string, { default?: unknown, description?: string, options?: string[], store?: string, type: "boolean" | "file" | "image" | "json" | "number" | "string" }>
+  props: Record<string, { default?: unknown, description?: string, options?: readonly string[], store?: string, type: "boolean" | "file" | "image" | "json" | "number" | "string" }>
 }
 
 const componentPropTypes = ["boolean", "file", "image", "json", "number", "string"] as const
