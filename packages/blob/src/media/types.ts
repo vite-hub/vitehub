@@ -30,7 +30,9 @@ export interface MediaCrop {
 export interface MediaRecord {
   /** Viewport widths in pixels, ordered by the renderer. The widest is the fallback. */
   screens?: Record<string, number>
-  /** Output quality. Absent when upload optimization is off. */
+  /** Screens whose source can be resized on this host. Absent when upload optimization is off. */
+  optimizedScreens?: string[]
+  /** Editable WebP quality. Absent with a lossless encoder or when optimization is off. */
   quality?: number
   alt?: string
   caption?: string
@@ -82,6 +84,10 @@ export interface MediaVariantEntry {
 export interface BlobImageTransformer {
   /** Stable name. It is part of variant cache keys, so a new transformer creates new variants. */
   readonly name: string
+  /** Whether WebP output always uses lossless compression. */
+  readonly losslessWebp?: boolean
+  /** Check known input limits before preparing a screen or computing a placeholder. */
+  supportsInput?(input: Pick<MediaRecord, "contentType" | "size" | "width" | "height">): boolean
   /** Applies `operation.extract`, then resizes to exactly `operation.width` × `operation.height`, then encodes. */
   transform(input: Blob, operation: BlobImageOperation): Promise<Blob>
 }

@@ -316,17 +316,55 @@ Open **Content → Media** and select a JPEG, PNG, WebP or AVIF file. Under **Sc
 
 Keep public uploads in a separate store. Anyone who knows a file URL can read it as soon as the upload finishes, even if the document is still a draft.
 
-```ts [vite.config.ts]
-vitehub({
-  blob: {
-    stores: { default: { driver: 'fs' }, media: { driver: 'fs' } },
-    serve: { store: 'media', route: '/uploads', access: 'public' },
-    images: process.env.VITEHUB_MEDIA_OPTIMIZE === 'true'
-      ? { transformer: 'sharp', onUpload: true, quality: 75, screens: { mobile: 640, tablet: 1080, desktop: 1920 } }
-      : false,
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+const optimize = process.env.VITEHUB_MEDIA_OPTIMIZE === 'true'
+
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    blob: {
+      stores: { default: { driver: 'fs' }, media: { driver: 'fs' } },
+      serve: { store: 'media', route: '/uploads', access: 'public' },
+      images: optimize ? {
+        transformer: 'sharp',
+        onUpload: true,
+        quality: 75,
+        screens: { mobile: 640, tablet: 1080, desktop: 1920 },
+      } : false,
+    },
   },
 })
 ```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { defineConfig } from 'vite'
+import { vitehub } from 'vite-hub'
+
+const optimize = process.env.VITEHUB_MEDIA_OPTIMIZE === 'true'
+
+export default defineConfig({
+  plugins: [
+    vitehub({
+      blob: {
+        stores: { default: { driver: 'fs' }, media: { driver: 'fs' } },
+        serve: { store: 'media', route: '/uploads', access: 'public' },
+        images: optimize ? {
+          transformer: 'sharp',
+          onUpload: true,
+          quality: 75,
+          screens: { mobile: 640, tablet: 1080, desktop: 1920 },
+        } : false,
+      },
+    }),
+  ],
+})
+```
+:::
+::
 
 For this Node example, install `sharp` and set `VITEHUB_MEDIA_OPTIMIZE=true` before building to opt in. Blob keeps the original and prepares WebP files in the variant cache on upload and when the framing or screen settings change. This adds processing time and storage. If preparation fails, Blob logs the error and keeps the upload. A later request can retry. Leaving out `onUpload` skips preparation. Use `images: false` to disable on-demand transforms too. Videos, PDFs, SVGs and GIFs stay in their original format.
 
@@ -343,7 +381,7 @@ export async function cover(pathname: string) {
 
 Render one `<source>` for each entry in `sources`, in order, followed by `<img>` with the attributes in `img`, inside a `<picture>`. Pass a second argument to `mediaPicture(record, url)` if the store has no URL.
 
-Set `images.screens` for the whole project or call `media.update(pathname, { screens: { phone: 480, desktop: 1920 }, quality: 80 })` for one file. Use one to eight distinct whole widths from 1 to 10000. Output sizes snap to `images.sizes`. A crop with the same name supplies that screen's framing or replacement. Quality accepts 1 to 100 when preparation is on. Pass `null` for either setting to restore the project default.
+Set `images.screens` for the whole project or call `media.update(pathname, { screens: { phone: 480, desktop: 1920 }, quality: 80 })` for one file. Use one to eight distinct whole widths from 1 to 10000. Output sizes snap to `images.sizes`. A crop with the same name supplies that screen's framing or replacement. Quality accepts 1 to 100 with Sharp and Cloudflare Images. Photon writes lossless WebP, so the Console hides the quality control. If a screen uses AVIF or exceeds Photon’s input limits, it serves the selected file unchanged. Other screens can still use WebP. Pass `null` for either setting to restore the project default.
 
 ## Responsive images
 

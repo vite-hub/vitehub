@@ -28,6 +28,7 @@ export interface ConsoleMediaCrop {
 /** One file of the media library. */
 export interface ConsoleMediaFile {
   screens?: Record<string, number>
+  optimizedScreens?: string[]
   quality?: number
   alt?: string
   caption?: string

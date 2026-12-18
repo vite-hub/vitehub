@@ -262,11 +262,15 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
 
   async function responsiveRecord(record: MediaRecord): Promise<MediaRecord> {
     const result = { ...record }
-    if (transformableTypes.has(record.contentType)) {
-      result.screens = { ...(record.screens ?? images?.screens ?? defaultMediaScreens) }
-      if (images?.onUpload && await selectImageTransformer(images, "variant")) result.quality = record.quality ?? images.quality
-      else delete result.quality
-    }
+    delete result.quality
+    if (!transformableTypes.has(record.contentType)) return result
+    result.screens = { ...(record.screens ?? images?.screens ?? defaultMediaScreens) }
+    if (!images?.onUpload) return result
+    const transformer = await selectImageTransformer(images, "variant")
+    if (!transformer) return result
+    result.optimizedScreens = Object.keys(result.screens).filter(name =>
+      transformer.supportsInput?.(record.crops?.[name]?.replacement ?? record) !== false)
+    if (result.optimizedScreens.length && !transformer.losslessWebp) result.quality = record.quality ?? images.quality
     return result
   }
 
@@ -322,7 +326,9 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     const type = (contentType || probe?.contentType || "").split(";")[0]!.trim().toLowerCase()
     if (probe && images && (transformableTypes.has(type) || type === "image/gif")) {
       const transformer = await selectImageTransformer(images, "color").catch(() => undefined)
-      if (transformer) color = await averageImageColor(transformer, new Blob([bytes], { type }))
+      if (transformer && transformer.supportsInput?.({ ...probe, size: bytes.byteLength }) !== false) {
+        color = await averageImageColor(transformer, new Blob([bytes], { type }))
+      }
     }
     return { color, hash, probe }
   }
@@ -549,7 +555,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     const request = new Request("https://vitehub.invalid/", { method: "HEAD" })
     try {
       for (const { variant } of screenVariants(await responsiveRecord(record))) {
-        if (variant) await context.storage.serve(request, record.pathname, { variant })
+        if (variant?.width) await context.storage.serve(request, record.pathname, { variant })
       }
     }
     catch (error) {
@@ -602,10 +608,6 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       if (patch.screens === null) delete next.screens
       else if (patch.screens) next.screens = patch.screens
       if (patch.quality === null) delete next.quality
-      else if (patch.quality !== undefined) {
-        if (!images?.onUpload || !await selectImageTransformer(images, "variant")) throw invalid("Enable blob.images.onUpload to set quality.")
-        next.quality = patch.quality
-      }
       if (patch.focal === null) delete next.focal
       else if (patch.focal) next.focal = { x: patch.focal.x, y: patch.focal.y }
       let removed: MediaCropReplacement[] = []
@@ -614,6 +616,10 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         removed = applied.removed
         if (applied.crops) next.crops = applied.crops
         else delete next.crops
+      }
+      if (patch.quality != null) {
+        if (!(await responsiveRecord(next)).quality) throw invalid("WebP quality requires blob.images.onUpload and a compatible encoder.")
+        next.quality = patch.quality
       }
       await writeRecord(next)
       for (const replacement of removed) await removeReplacement(replacement)
@@ -758,27 +764,27 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       const type = object?.contentType?.split(";")[0]!.trim().toLowerCase()
       if (!object || !type || !transformableTypes.has(type)) return undefined
       const transformer = images && await selectImageTransformer(images, "variant")
-      if (!images || !transformer) {
-        if (!variant.crop) return undefined
-        const replacement = (await readRecord(pathname))?.crops?.[variant.crop]?.replacement
-        if (!replacement || replacement.pathname !== await cropPath(pathname, variant.crop, replacement.hash, probeFormat(replacement.contentType))) return undefined
-        return { fallbackOnPhotonRejection: false, source: replacement.pathname }
-      }
-      const record = await load(pathname)
-      if (!record?.width || !record.height) return undefined
+      if (!transformer && !variant.crop) return undefined
+      const record = transformer ? await load(pathname) : await readRecord(pathname)
+      if (!record) return undefined
       const crop = variant.crop ? record.crops?.[variant.crop] : undefined
+      const replacement = crop?.replacement
+      if (replacement && variant.crop && replacement.pathname !== await cropPath(pathname, variant.crop, replacement.hash, probeFormat(replacement.contentType))) return undefined
+      const source = replacement ?? record
+      if (!images || !transformer || ((images.onUpload || replacement) && transformer.supportsInput?.(source) === false)) {
+        return replacement ? { fallbackOnPhotonRejection: false, source: replacement.pathname } : undefined
+      }
+      if (!source.width || !source.height) return undefined
       const aspect = crop ? parseAspectRatio(crop.aspect) : undefined
-      const replacement = crop?.replacement?.width && crop.replacement.height ? crop.replacement : undefined
-      const source = replacement ?? { height: record.height, pathname, width: record.width }
       const geometry = resolveImageGeometry({
         ...(aspect ? { aspect } : {}),
         ...(!replacement && (crop?.focal ?? record.focal) ? { focal: crop?.focal ?? record.focal } : {}),
         sizes: images.sizes,
-        source: { height: source.height!, width: source.width! },
+        source: { height: source.height, width: source.width },
         variant: aspect ? { ...variant, fit: "cover" } : variant,
       })
       const format = variant.format ?? "webp"
-      const quality = format === "png" ? undefined : variant.quality ?? images.quality
+      const quality = format === "png" || (format === "webp" && transformer.losslessWebp) ? undefined : variant.quality ?? images.quality
       const operation = { ...geometry, format, ...(quality === undefined ? {} : { quality }) }
       const region = geometry.extract ? `region=${geometry.extract.left},${geometry.extract.top},${geometry.extract.width}x${geometry.extract.height};` : ""
       const origin = crop ? `crop:${variant.crop}${replacement ? `:${replacement.hash.slice(0, 12)}` : ""}` : "original"

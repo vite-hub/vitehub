@@ -11,12 +11,12 @@ export function isMediaScreens(value: unknown): value is Record<string, number> 
     && entries.every(([name, width]) => isMediaCropName(name) && Number.isInteger(width) && width > 0 && width <= 10_000)
 }
 
-export function screenVariants(record: Pick<MediaRecord, "screens" | "quality" | "crops">): Array<{ width: number, variant: BlobImageVariant | undefined }> {
+export function screenVariants(record: Pick<MediaRecord, "screens" | "optimizedScreens" | "quality" | "crops">): Array<{ width: number, variant: BlobImageVariant | undefined }> {
   return Object.entries(record.screens ?? defaultMediaScreens)
     .sort(([, left], [, right]) => left - right)
     .map(([name, width]) => {
       const crop = record.crops?.[name]
-      const variant = record.quality
+      const variant = record.optimizedScreens?.includes(name)
         ? { width, quality: record.quality, ...(crop ? { crop: name } : {}) }
         : crop?.replacement ? { crop: name } : undefined
       return { width, variant }
