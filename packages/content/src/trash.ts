@@ -71,8 +71,10 @@ export interface ContentTrashRuntime {
   list(collection?: string): Promise<ContentTrashEntry[]>
   /** The listed record of one document file, or `CONTENT_NOT_IN_TRASH`. */
   entry(collection: string, id: string, locale: string | undefined): Promise<ContentTrashEntry>
-  /** Delete these records. */
+  /** Delete these records, unless a newer removal of the same path replaced them. */
   forget(entries: readonly ContentTrashEntry[]): Promise<void>
+  /** Delete the record of one file, when the store keeps a trash. */
+  forgetPath(path: string): Promise<void>
   /** Drop the records of a document in every locale, or throw `CONTENT_NOT_IN_TRASH`. */
   purge(collection: string, id: string): Promise<void>
   purgeOlder(options: ContentPurgeTrashOptions): Promise<ContentTrashEntry[]>
@@ -87,27 +89,33 @@ export function createContentTrash(host: ContentTrashHost): ContentTrashRuntime 
     if (!await host.supported()) throw contentErrorDiagnostics.CONTENT_TRASH_UNSUPPORTED({ workspace: host.workspace })
   }
 
-  async function read(): Promise<{ head: WorkspaceRevision | null, entries: ContentTrashEntry[] }> {
-    const head = await (await host.history()).head({ ref: contentTrashRef })
-    if (!head) return { head, entries: [] }
-    const opened = await host.open(head)
+  async function head(): Promise<WorkspaceRevision | null> {
+    return await (await host.history()).head({ ref: contentTrashRef })
+  }
+
+  async function records(revision: WorkspaceRevision | null): Promise<ContentTrashEntry[]> {
+    if (!revision) return []
+    const opened = await host.open(revision)
     const entries = await Promise.all([...opened.files.keys()].map(async (file) => {
       const parsed = v.safeParse(entrySchema, await opened.read(file))
       return parsed.success && fileOf(parsed.output.path) === file ? [parsed.output] : []
     }))
-    return { head, entries: entries.flat() }
+    return entries.flat()
   }
 
-  async function commit(change: (entries: ContentTrashEntry[]) => { put?: ContentTrashEntry, delete?: ContentTrashEntry[], message: string } | undefined): Promise<void> {
+  type TrashChange = { put?: ContentTrashEntry, delete?: ContentTrashEntry[], message: string }
+
+  /** `change` reads the records through `load` only when it needs them, so `record` costs no read of the whole ref. */
+  async function commit(change: (load: () => Promise<ContentTrashEntry[]>) => Promise<TrashChange | undefined>): Promise<void> {
     const retained = await host.history()
     for (let attempt = 1; ; attempt++) {
-      const state = await read()
-      const next = change(state.entries)
+      const current = await head()
+      const next = await change(() => records(current))
       if (!next) return
       try {
         await retained.commit({
           ref: contentTrashRef,
-          ifHead: state.head?.id ?? null,
+          ifHead: current?.id ?? null,
           changes: {
             put: next.put ? { [fileOf(next.put.path)]: { content: `${JSON.stringify(next.put, null, 2)}\n`, mediaType: "application/json" } } : {},
             delete: (next.delete ?? []).map(entry => fileOf(entry.path)),
@@ -125,39 +133,41 @@ export function createContentTrash(host: ContentTrashHost): ContentTrashRuntime 
 
   async function list(collection?: string): Promise<ContentTrashEntry[]> {
     await requireStore()
-    const [{ entries }, draft] = await Promise.all([read(), host.draftFiles()])
+    const [entries, draft] = await Promise.all([head().then(records), host.draftFiles()])
     return entries.filter(entry => !draft.has(entry.path) && (collection === undefined || entry.collection === collection))
       .sort((left, right) => left.path.localeCompare(right.path))
   }
 
-  async function forget(forgotten: readonly ContentTrashEntry[]): Promise<void> {
-    const paths = new Set(forgotten.map(entry => entry.path))
-    await commit((entries) => {
-      const gone = entries.filter(entry => paths.has(entry.path))
+  async function forgetWhere(matches: (entry: ContentTrashEntry) => boolean): Promise<void> {
+    await commit(async (load) => {
+      const gone = (await load()).filter(matches)
       return gone.length ? { delete: gone, message: `Drop ${gone.map(entry => entry.path).join(", ")} from the trash` } : undefined
     })
   }
 
   return {
-    record: entry => commit(() => ({ put: entry, message: `Trash ${entry.path}` })),
+    record: entry => commit(async () => ({ put: entry, message: `Trash ${entry.path}` })),
     list,
     async entry(collection, id, locale) {
       const found = (await list(collection)).find(entry => entry.id === id && entry.locale === locale)
       if (!found) throw contentErrorDiagnostics.CONTENT_NOT_IN_TRASH({ collection, id })
       return found
     },
-    forget,
+    forget: forgotten => forgetWhere(entry => forgotten.some(gone => gone.path === entry.path && gone.removedAt === entry.removedAt)),
+    async forgetPath(path) {
+      if (await host.supported()) await forgetWhere(entry => entry.path === path)
+    },
     async purge(collection, id) {
       const listed = (await list(collection)).filter(entry => entry.id === id)
       if (!listed.length) throw contentErrorDiagnostics.CONTENT_NOT_IN_TRASH({ collection, id })
-      await forget(listed)
+      await forgetWhere(entry => listed.some(gone => gone.path === entry.path && gone.removedAt === entry.removedAt))
     },
     async purgeOlder(options) {
       await requireStore()
       const cutoff = Date.now() - parseDuration(options.olderThan, "olderThan")
       let dropped: ContentTrashEntry[] = []
-      await commit((entries) => {
-        dropped = entries.filter(entry => Date.parse(entry.removedAt) < cutoff)
+      await commit(async (load) => {
+        dropped = (await load()).filter(entry => Date.parse(entry.removedAt) < cutoff)
         return dropped.length ? { delete: dropped, message: `Purge ${dropped.length} trashed Content documents older than ${options.olderThan}` } : undefined
       })
       return dropped.sort((left, right) => left.path.localeCompare(right.path))

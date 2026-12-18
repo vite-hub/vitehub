@@ -547,8 +547,8 @@ export interface ContentCollection<TFields extends ContentFields = ContentFields
   restore(id: string, revision: string, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
   /**
    * Save a document from the trash as the new draft, from the last draft revision that held it, and drop its trash
-   * record. Throws `CONTENT_NOT_IN_TRASH` when `trash()` does not list it, and `WORKSPACE_CONFLICT` when the id was
-   * taken meanwhile.
+   * record. Throws `CONTENT_NOT_IN_TRASH` when `trash()` does not list it, which includes an id that was saved again,
+   * and `WORKSPACE_CONFLICT` when the id is saved between the lookup and the restore.
    */
   restore(id: string, options?: ContentWriteOptions): Promise<ContentDocument<ContentFieldsOutput<TFields>>>
   /** Documents of this collection removed from the draft and not restored, sorted by path. */
@@ -1719,9 +1719,11 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
             const recorded = baseRef === undefined ? undefined : await nextBases(published, head, opened, touched, writeOptions.ifPublishedDigest)
             const changed = moved?.documents ?? documents
             const metadata = writeMetadata(writeOptions.metadata, { action, documents: changed, ...recorded })
+            let trashed: ContentTrashEntry | undefined
             if (action === "remove" && opened && await supportsScheduling()) {
               const published = (await refState("published")).opened?.files.has(path) ?? false
-              await trash.record({ collection: name, id, ...localeKey(locale), path, revision: opened.revision.id, removedAt: new Date().toISOString(), published, ...(writeOptions.metadata ? { metadata: writeOptions.metadata } : {}) })
+              trashed = { collection: name, id, ...localeKey(locale), path, revision: opened.revision.id, removedAt: new Date().toISOString(), published, ...(writeOptions.metadata ? { metadata: writeOptions.metadata } : {}) }
+              await trash.record(trashed)
             }
             try {
               revision = await contentWrites.run("write", () => retained.commit({
@@ -1735,7 +1737,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
               }))
             }
             catch (error) {
-              if (!isWorkspaceConflict(error) || conflictRef(error) !== "draft" || attempt >= maxCommitAttempts) throw error
+              if (!isWorkspaceConflict(error) || conflictRef(error) !== "draft" || attempt >= maxCommitAttempts) {
+                if (trashed) await trash.forget([trashed]).catch(() => undefined)
+                throw error
+              }
             }
           }
         }
@@ -1868,9 +1873,7 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
 
     async function restoreFromTrash(id: string, writeOptions: ContentWriteOptions = {}): Promise<IndexedDocument> {
       const entry = await trash.entry(name, id, localeOf(writeOptions.locale))
-      const restored = await restore(id, entry.revision, { ifDigest: null, ...writeOptions })
-      await trash.forget([entry])
-      return restored
+      return await restore(id, entry.revision, { ...writeOptions, ifDigest: null })
     }
 
     const purge = (id: string): Promise<void> => trash.purge(name, id)
@@ -1894,7 +1897,9 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         : undefined
       const restored = moved && "frontmatter" in file ? renderDocumentFile({ ...file.frontmatter, derivedFrom: moved }, file.body, format) : text
       // SAFETY: commitDocument in restore mode always returns the restored document.
-      return (await commitDocument(id, path, { text: restored, digest: moved ? await sha256(restored) : previousDigest, data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: moved ?? parsed.derivedFrom }, writeOptions, "restore", locale))!
+      const document = (await commitDocument(id, path, { text: restored, digest: moved ? await sha256(restored) : previousDigest, data: parsed.data, body: parsed.body, issues: parsed.issues, derivedFrom: moved ?? parsed.derivedFrom }, writeOptions, "restore", locale))!
+      await trash.forgetPath(path)
+      return document
     }
 
     /**
@@ -2046,7 +2051,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
           return restoreFromTrash(id, isId(first) ? second : first)
         }) as ContentSingleton["restore"],
         trash: listTrash,
-        purge: (documentId?: string) => purge(documentId === undefined ? id : documentId),
+        purge: async (documentId?: string) => {
+          pathFor(documentId === undefined ? id : documentId)
+          await purge(id)
+        },
         status: (documentId?: string) => status(documentId === undefined ? id : documentId),
       }
       collection = singleton

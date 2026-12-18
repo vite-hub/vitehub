@@ -130,4 +130,52 @@ describe("trash", () => {
     await posts.save("hello", { data: { title: "Two" }, body: "" })
     expect(await posts.restore("hello", first!)).toMatchObject({ data: { title: "One" } })
   })
+
+  it("answers CONTENT_NOT_IN_TRASH for an id that was saved again, and keeps the newest removal", async () => {
+    const { content, posts } = await setup()
+    await posts.save("hello", { data: { title: "One" }, body: "" })
+    await posts.remove("hello")
+    await posts.save("hello", { data: { title: "Two" }, body: "" })
+
+    expect(await content.trash()).toEqual([])
+    await expect(posts.restore("hello")).rejects.toMatchObject({ code: "CONTENT_NOT_IN_TRASH" })
+    await posts.remove("hello")
+    expect(await posts.restore("hello")).toMatchObject({ data: { title: "Two" } })
+  })
+
+  it("drops the record when a document comes back by revision, so a later rename does not list it", async () => {
+    const { content, posts } = await setup()
+    await posts.save("a", { data: { title: "A" }, body: "" })
+    await posts.remove("a")
+    const [entry] = await posts.trash()
+    await posts.restore("a", entry!.revision)
+    await posts.rename("a", "b")
+
+    expect(await content.trash()).toEqual([])
+    await expect(posts.restore("a")).rejects.toMatchObject({ code: "CONTENT_NOT_IN_TRASH" })
+  })
+
+  it("drops the record of a delete whose draft commit failed", async () => {
+    let failing = false
+    const { content, posts } = await setup({ failDraftCommits: () => failing })
+    await posts.save("a", { data: { title: "A" }, body: "" })
+    failing = true
+    await expect(posts.remove("a")).rejects.toThrow("The Database is not reachable.")
+    failing = false
+    await posts.rename("a", "b")
+
+    expect(await content.trash()).toEqual([])
+  })
+
+  it("lists, restores and purges a singleton, and rejects another id", async () => {
+    const { settings } = await setup()
+    await settings.save({ data: { title: "Site" } })
+    await settings.remove()
+    expect(await settings.trash()).toMatchObject([{ id: "settings" }])
+
+    await expect(settings.purge("other")).rejects.toMatchObject({ code: "CONTENT_SINGLETON_ID_MISMATCH" })
+    await settings.purge()
+    expect(await settings.trash()).toEqual([])
+    await expect(settings.restore()).rejects.toMatchObject({ code: "CONTENT_NOT_IN_TRASH" })
+  })
 })
