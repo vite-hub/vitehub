@@ -1,5 +1,5 @@
-import { defineAgent, runAgent } from "@vite-hub/agent"
-import { defineWorkflow } from "@vite-hub/workflow"
+import { defineAgent, runAgent } from "vite-hub/agent"
+import { defineWorkflow } from "vite-hub/workflow"
 
 export default defineWorkflow<{ marker: string }>({
   async run(event, step) {

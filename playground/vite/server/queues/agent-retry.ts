@@ -1,6 +1,6 @@
-import { defineAgent, runAgent } from "@vite-hub/agent"
-import { kv } from "@vite-hub/kv"
-import { defineQueue } from "@vite-hub/queue"
+import { defineAgent, runAgent } from "vite-hub/agent"
+import { kv } from "vite-hub/kv"
+import { defineQueue } from "vite-hub/queue"
 
 export default defineQueue<{ marker: string }>({
   retries: { limit: 2 },
