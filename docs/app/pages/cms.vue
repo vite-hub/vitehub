@@ -6,7 +6,7 @@ import { landingPrimitives } from "../components/landing/content";
 definePageMeta({ header: false });
 
 const title = "ViteHub CMS for Vite and Nuxt";
-const description = "Try editing a page in ViteHub CMS. Preview a draft and publish it without rebuilding your site.";
+const description = "Try ViteHub CMS. Preview a draft and publish it without rebuilds.";
 useSeoMeta({ title, description, ogTitle: title, ogDescription: description, ogImage: "https://vitehub.dev/images/cms/coast.webp" });
 
 const availability = cmsAvailability(import.meta.dev);
@@ -22,12 +22,12 @@ const hosts = [
   { name: "Node.js", icon: "i-simple-icons-nodedotjs" },
 ];
 const extensions = ([
-  ["forms", "Collect enquiries", "Add a contact form and get each message in your inbox."],
-  ["realtime", "Write together", "See a teammate’s edits as you work on the same draft."],
-  ["auth", "Control who publishes", "Let editors write drafts and publishers release them."],
-  ["i18n", "Reach more readers", "Serve each reader the right translation of a page."],
-  ["comments", "Review in context", "Leave a note on a sentence while you read the page."],
-  ["agent", "Draft with AI", "Turn a product update into a first draft for review."],
+  ["forms", "Collect messages", "Validate forms, block spam, and store messages in an inbox."],
+  ["realtime", "Write together", "See a teammate’s edits in real time."],
+  ["auth", "Control access", "Choose who writes drafts and who publishes."],
+  ["i18n", "Match visitor languages", "Show menus and buttons in each visitor’s language."],
+  ["comments", "Review in context", "Pin a note on the live page."],
+  ["agent", "Draft with AI", "Let an agent save a draft for review."],
 ] as const).map(([id, title, description]) => ({
   ...landingPrimitives.find(item => item.id === id)!,
   title,
@@ -53,9 +53,9 @@ const extensions = ([
         Edit a page. See it live.
       </h1>
       <p class="mx-auto mt-4 max-w-xl text-sm text-balance sm:text-base">
-        A free, open-source CMS for <span class="whitespace-nowrap"><Icon name="i-simple-icons-vite" /> Vite</span>
-        and <span class="whitespace-nowrap"><Icon name="i-simple-icons-nuxt" /> Nuxt</span>.
-        Run it on your own host and publish without rebuilding your site.
+        Run a familiar CMS for <span class="whitespace-nowrap"><Icon name="i-simple-icons-vite" /> Vite</span>
+        and <span class="whitespace-nowrap"><Icon name="i-simple-icons-nuxt" /> Nuxt</span> on your own host.
+        It is free and open-source, with no rebuilds.
       </p>
       <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
         <Button v-if="availability !== 'released'" size="lg" variant="outline" class="min-h-12 px-5 text-base" to="#editor">
@@ -67,7 +67,7 @@ const extensions = ([
         </div>
         <Button variant="solid" size="lg" class="min-h-12 px-5 text-base" to="#local">
           <template #trailing><Icon name="i-lucide-arrow-down" /></template>
-          {{ availability === "preview" ? "See the CLI" : "Run it locally" }}</Button>
+          {{ availability === "preview" ? "See the CLI" : "Run locally" }}</Button>
       </div>
     </div>
 
@@ -87,7 +87,7 @@ const extensions = ([
     <section id="built-on" class="mx-auto my-24 max-w-5xl px-6 sm:my-32">
       <h2 class="text-center font-serif text-4xl tracking-tight text-balance sm:text-5xl">Make the CMS your own</h2>
       <p class="mx-auto mt-4 max-w-xl text-center text-balance">
-        You own the code. Add ViteHub primitives to your site as you need them, from a contact form to a shared editor.
+        You own the code. ViteHub primitives add features like forms, roles, or live editing.
       </p>
       <div class="mt-8 grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
         <NuxtLink v-for="item in extensions" :key="item.id" :to="item.to" class="group rounded-xl p-4 hover:bg-muted">
@@ -102,35 +102,35 @@ const extensions = ([
       <div class="mt-6 text-center">
         <Button data-motion-press to="/#primitives" variant="outline">
           <template #trailing><Icon name="i-lucide-arrow-right" /></template>
-          Explore all ViteHub primitives</Button>
+          See all primitives</Button>
       </div>
       <p class="mx-auto mt-12 max-w-xl text-center text-balance">
-        Write in Markdown with <a class="font-medium underline underline-offset-4" href="https://comark.dev">Comark</a>.
-        <NuxtLink class="font-medium underline underline-offset-4" to="/docs/cms/markdown-components">Register your own components</NuxtLink>
-        so writers can add a signup form or a pricing table right inside a post.
+        Write Markdown with <a class="font-medium underline underline-offset-4" href="https://comark.dev">Comark</a>.
+        <NuxtLink class="font-medium underline underline-offset-4" to="/docs/cms/markdown-components">Register your components</NuxtLink>
+        so writers can add forms or pricing tables.
       </p>
     </section>
     <section class="mx-auto max-w-4xl px-6 pb-20">
       <h2 class="mb-6 font-serif text-4xl tracking-tight">Before you publish</h2>
       <details class="border-t border-default py-4">
         <summary class="cursor-pointer font-medium">Can two people edit at once?</summary>
-        <p class="mt-3 max-w-prose">Yes, with <NuxtLink to="/docs/content/editing-together#live-editing" class="underline">Realtime on Node or Cloudflare</NuxtLink>. The demo simulates two writers.</p>
+        <p class="mt-3 max-w-prose">Yes, with <NuxtLink to="/docs/content/editing-together#live-editing" class="underline">Realtime on Node or Cloudflare</NuxtLink>. This demo simulates two writers.</p>
       </details>
       <details class="border-t border-default py-4">
         <summary class="cursor-pointer font-medium">Where do my drafts live?</summary>
-        <p class="mt-3 max-w-prose">Locally, ViteHub uses files and SQLite. On your host, the default store uses <NuxtLink class="underline" to="/docs/cms/hosts">Blob and Database</NuxtLink> for drafts, revisions and scheduled posts.</p>
+        <p class="mt-3 max-w-prose">Locally, ViteHub uses files and SQLite. On your host, <NuxtLink class="underline" to="/docs/cms/hosts">Blob and Database</NuxtLink> store drafts, revisions, and schedules.</p>
       </details>
       <details class="border-t border-default py-4">
-        <summary class="cursor-pointer font-medium">Can I keep my Markdown in GitHub?</summary>
-        <p class="mt-3 max-w-prose">Yes. The GitHub store commits drafts to a separate branch. Publish directly to main or <NuxtLink class="underline" to="/docs/cms/configure#pull-request-mode">open a pull request</NuxtLink> for review. Scheduled posts need the default store.</p>
+        <summary class="cursor-pointer font-medium">Can I store Markdown in GitHub?</summary>
+        <p class="mt-3 max-w-prose">Yes. ViteHub commits drafts to a separate branch. Publish to main or <NuxtLink class="underline" to="/docs/cms/configure#pull-request-mode">open a pull request</NuxtLink>. Schedules need Blob and Database.</p>
       </details>
       <details class="border-y border-default py-4">
         <summary class="cursor-pointer font-medium">Who can publish?</summary>
-        <p class="mt-3 max-w-prose">You set the <NuxtLink class="underline" to="/docs/cms/access">editor roles</NuxtLink> in your app. Until you grant access, the hosted Console shows no collections.</p>
+        <p class="mt-3 max-w-prose">You set <NuxtLink class="underline" to="/docs/cms/access">editor roles</NuxtLink> in your app. Without access, the hosted Console shows no collections.</p>
       </details>
       <Button data-motion-press to="/docs/cms" variant="outline" class="mt-6">
         <template #trailing><Icon name="i-lucide-arrow-right" /></template>
-        Read the CMS docs</Button>
+        Read CMS docs</Button>
     </section>
   </div>
 </template>

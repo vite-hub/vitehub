@@ -4,7 +4,6 @@ import { afterEach, expect, it, vi } from "vitest"
 
 import { historyWorkspace } from "../../packages/content/test/history-workspace.ts"
 import article from "../../templates/nuxt/cms/server/api/article.get.ts"
-import journal from "../../templates/nuxt/cms/server/api/journal.get.ts"
 import content from "../../templates/nuxt/cms/server/content.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
@@ -14,26 +13,23 @@ afterEach(async () => {
   for (const dispose of cleanup.reverse()) await dispose()
 })
 
-it("shows incomplete drafts last in a signed journal preview and omits invalid dates", async () => {
+it("serves the home page and a draft page without a cover in a signed preview", async () => {
   vi.stubEnv("VITEHUB_CONTENT_KEY", Buffer.alloc(32, 7).toString("base64"))
   await historyWorkspace(cleanup, { wrap: store => registerWorkspace("content", { store }) })
-  const posts = content.collections().find(collection => collection.name === "posts")
-  if (posts?.kind !== "documents") throw new Error("Missing posts collection")
-  await posts.save("aaa", { data: { title: "Undated" } })
-  await posts.save("bbb", { data: { title: "Invalid", date: "2026-02-31" } })
-  const app = new H3().get("/journal", journal).get("/article", article)
+  const pages = content.collections().find(collection => collection.name === "pages")
+  if (pages?.kind !== "documents") throw new Error("Missing pages collection")
+  await pages.save("status", { data: { title: "Status" } })
+  const app = new H3().get("/article", article)
+  expect((await app.request("/article?path=/status")).status).toBe(404)
   const { setCookie } = await content.preview.enable(new Request("https://site.test/"))
   const request = new Request("https://site.test/", { headers: { cookie: setCookie.split(";")[0]! } })
   await content.preview.run(request, async () => {
-    const response = await app.request("/journal")
-    expect(response.status).toBe(200)
-    expect(await response.json()).toMatchObject({
-      posts: [{ id: "crossing" }, { id: "islands" }, { id: "keeper" }, { id: "aaa" }, { id: "bbb" }],
-    })
-    for (const id of ["aaa", "bbb"]) {
-      const page = await app.request(`/article?path=/posts/${id}`)
-      expect(page.status).toBe(200)
-      expect(await page.json()).not.toHaveProperty("date")
-    }
+    const home = await app.request("/article?path=/")
+    expect(await home.json()).toMatchObject({ collection: "home", cover: "/images/cms/coast.webp", data: { title: "Know when your site goes down" } })
+    const draft = await app.request("/article?path=/status")
+    expect(draft.status).toBe(200)
+    const page = await draft.json()
+    expect(page).toMatchObject({ collection: "pages", id: "status", data: { title: "Status" } })
+    expect(page).not.toHaveProperty("cover")
   })
 })

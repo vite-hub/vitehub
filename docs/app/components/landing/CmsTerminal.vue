@@ -6,13 +6,13 @@ import { cmsTemplateCommand } from "./cms-availability";
 const props = defineProps<{ released: boolean }>();
 const draft = {
   start: 5600,
-  command: 'pnpm vitehub editor draft crossing "Against the tide"',
+  command: 'pnpm vitehub editor draft pricing "Pricing for small teams"',
   end: 8500,
-  output: "Headline Agent saved “Against the tide” as a draft. Review it in /admin.",
+  output: "Headline Agent saved “Pricing for small teams” as a draft. Review it in /admin.",
 };
 const lines = [
-  { start: 0, command: cmsTemplateCommand(props.released), end: 2600, output: "Created journal from the CMS template." },
-  { start: 3200, command: "cd journal && pnpm dev", end: 4800, output: "Local: http://localhost:3000/" },
+  { start: 0, command: cmsTemplateCommand(props.released), end: 2600, output: "Created site from the CMS template." },
+  { start: 3200, command: "cd site && pnpm dev", end: 4800, output: "Local: http://localhost:3000/" },
   draft,
 ];
 
@@ -61,7 +61,7 @@ const transcript = computed(() => lines.map(line => {
     </figcaption>
     <div class="space-y-4 p-4 font-mono text-xs/5 sm:p-6 sm:text-sm/6">
       <div v-for="{ command, output, start, end, secondTerminal, typed, remaining } in transcript" :key="command">
-        <p v-if="secondTerminal" class="mb-2 border-t border-white/15 pt-4 text-xs text-neutral-400" :class="{ 'opacity-0': time < start }">Second terminal in journal</p>
+        <p v-if="secondTerminal" class="mb-2 border-t border-white/15 pt-4 text-xs text-neutral-400" :class="{ 'opacity-0': time < start }">Second terminal in site</p>
         <div class="grid grid-cols-[auto_1fr] gap-x-2">
           <span class="text-orange-400" :class="{ 'opacity-0': time < start }" aria-hidden="true">$</span>
           <code class="min-w-0 wrap-anywhere">
@@ -75,8 +75,8 @@ const transcript = computed(() => lines.map(line => {
     <div class="flex items-center gap-4 bg-default pr-3 text-default">
       <img src="/images/cms/sail.webp" alt="" class="h-24 w-20 object-cover sm:w-36" loading="lazy" />
       <div>
-        <p class="text-xs text-muted">{{ time < draft.end ? "Published" : "Draft for review" }}</p>
-        <p class="font-serif text-2xl tracking-tight sm:text-3xl">{{ time < draft.end ? "The crossing" : "Against the tide" }}</p>
+        <p class="text-xs text-muted">{{ time < draft.end ? "Published" : "Draft" }}</p>
+        <p class="font-serif text-2xl tracking-tight sm:text-3xl">{{ time < draft.end ? "Plans and pricing" : "Pricing for small teams" }}</p>
       </div>
     </div>
   </figure>
