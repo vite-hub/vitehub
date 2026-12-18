@@ -13,7 +13,8 @@ export interface GatewayKeyAttempt {
   previous?: unknown
 }
 
-const progressEvents: ReadonlySet<StreamEvent["type"]> = new Set(["text-delta", "reasoning-delta", "tool-call", "tool-input-start", "tool-result", "approval-request"])
+/** The events that show the provider started to answer. An Invocation that produced one does not run again. */
+export const progressEvents: ReadonlySet<StreamEvent["type"]> = new Set(["text-delta", "reasoning-delta", "tool-call", "tool-input-start", "tool-result", "approval-request"])
 
 const authenticationMessage = /invalid (?:x-)?api[\s_-]?key|authentication_error|\b401\b/i
 const rateLimitMessage = /rate_limit_error|rate[\s_-]?limit|\b429\b/i
