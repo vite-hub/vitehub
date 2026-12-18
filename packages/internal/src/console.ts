@@ -433,6 +433,8 @@ export interface ViteHubConsoleDocumentCollection {
   kind?: "documents" | "singleton"
   /** The id of the one document when `kind` is `singleton`. */
   document?: string
+  /** The page of a singleton with a fixed `url`, such as `/about`. The Console lists these singletons as pages. */
+  url?: string
   /**
    * How documents are stored. `markdown` (default) has fields and a Markdown body. `json` and `yaml` are fields only,
    * so the editor shows no body editor.

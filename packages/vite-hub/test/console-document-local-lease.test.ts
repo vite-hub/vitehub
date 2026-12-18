@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { documentStubs } from "./console-document-stubs"
 import { flushPromises, shallowMount } from "@vue/test-utils"
 import { defineComponent, h } from "vue"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -49,7 +50,7 @@ const ConsoleMenu = defineComponent({
   setup: (_props, { slots }) => () => h("div", slots.default?.()),
 })
 const stubs = {
-  ConsolePageHeader: { template: "<header><slot name='right' /></header>" },
+  ...documentStubs,
   ConsoleAlert: { props: ["title", "description"], template: "<div>{{ title }}<slot name='description'>{{ description }}</slot><slot name='actions' /></div>" },
   Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
   StatusIndicator: { template: "<span />" },

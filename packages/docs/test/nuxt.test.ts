@@ -699,7 +699,7 @@ describe("docs Nuxt setup", () => {
     const options = await setupDocs(
       {
         base: "/",
-        sources: [{ source: github({ repo: "acme/docs", root: "docs" }), mount: "/remote", exclude: ["draft.md"] }],
+        sources: [{ source: github({ repo: "acme/docs", root: "docs", include: "**/*.md" }), mount: "/remote", exclude: ["draft.md"] }],
         rawMarkdown: markdown => `${markdown}\nRewritten.`,
       },
       "/",

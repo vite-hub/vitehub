@@ -49,7 +49,7 @@ describe("Comark component image props", () => {
     const pick = vi.fn<ConsoleMediaPicker["pick"]>(async () => [{ reference: { contentType: "image/webp", pathname: "icons/train.webp" }, src: "icons/train.webp" }])
     picker.current = { pick, resolveSrc: src => `/media/${src}` }
     const { updateAttributes, wrapper } = mountNote({ title: "Book early" })
-    await wrapper.get("[aria-label='Choose an image for icon']").trigger("click")
+    await wrapper.get("[aria-label='Choose an image for Icon']").trigger("click")
     await flushPromises()
     expect(pick).toHaveBeenCalledWith({ accept: ["image/*"], files: [], kind: "image", multiple: false, store: "media" })
     expect(updateAttributes).toHaveBeenCalledWith({ props: { icon: "/media/icons/train.webp", title: "Book early" } })
@@ -59,12 +59,13 @@ describe("Comark component image props", () => {
     const pick = vi.fn<ConsoleMediaPicker["pick"]>(async () => [{ src: "icons/plane.webp" }])
     picker.current = { pick, resolveSrc: () => undefined }
     const { updateAttributes, wrapper } = mountNote({ icon: "icons/train.webp" })
-    expect(wrapper.text()).toContain("icon=icons/train.webp")
-    await wrapper.get("[aria-label='Choose an image for icon']").trigger("click")
+    expect(wrapper.get("[aria-label='Edit Field note props']").text()).toBe("")
+    expect(wrapper.findAll("input").map(input => input.element.value)).toContain("icons/train.webp")
+    await wrapper.get("[aria-label='Choose an image for Icon']").trigger("click")
     await flushPromises()
     expect(updateAttributes).toHaveBeenLastCalledWith({ props: { icon: "icons/plane.webp" } })
     pick.mockResolvedValueOnce([])
-    await wrapper.get("[aria-label='Choose an image for icon']").trigger("click")
+    await wrapper.get("[aria-label='Choose an image for Icon']").trigger("click")
     await flushPromises()
     expect(updateAttributes).toHaveBeenCalledTimes(1)
   })
@@ -79,7 +80,7 @@ describe("Comark component image props", () => {
     expect(button.attributes("disabled")).toBeDefined()
     await wrapper.setProps({ editable: true })
     expect(button.attributes("disabled")).toBeUndefined()
-    await wrapper.get("[aria-label='Choose an image for icon']").trigger("click")
+    await wrapper.get("[aria-label='Choose an image for Icon']").trigger("click")
     await wrapper.setProps({ editable: false })
     resolve([{ src: "late.webp" }])
     await flushPromises()
@@ -93,7 +94,7 @@ describe("Comark component image props", () => {
     const { updateAttributes, wrapper } = mountNote({ [stored]: value }, {
       ...fieldNote, props: { [key]: { type: "string", default: "authors.2" } },
     })
-    expect(wrapper.text()).toContain(`${stored}=${value}`)
+    expect(wrapper.get("[aria-label='Edit Field note props']").text()).toBe("")
     expect(wrapper.get("input").element.value).toBe(value)
     await wrapper.get("input").setValue(next)
     expect(updateAttributes).toHaveBeenCalledWith({ props: { [stored]: next } })
@@ -102,7 +103,7 @@ describe("Comark component image props", () => {
   it("shows the prop as text without a picker", () => {
     picker.current = undefined
     const { wrapper } = mountNote({ icon: "/media/icons/train.webp" })
-    expect(wrapper.find("[aria-label='Choose an image for icon']").exists()).toBe(false)
+    expect(wrapper.find("[aria-label='Choose an image for Icon']").exists()).toBe(false)
     expect(wrapper.findAll("input").map(input => input.element.value)).toContain("/media/icons/train.webp")
   })
 })

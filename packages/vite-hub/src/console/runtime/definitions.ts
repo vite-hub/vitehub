@@ -1,5 +1,4 @@
 import { isConsoleComponentEntry, parseConsoleViewSpec, type ConsoleViewSpec } from "@vite-hub/internal/console-view-spec"
-import type { ViteHubConsoleDocumentComponent } from "@vite-hub/internal/console"
 
 export interface ConsoleViewerBundle {
   section: string
@@ -146,13 +145,23 @@ export interface ConsoleDocumentCollection {
   kind?: "documents" | "singleton"
   /** The id of the one document when `kind` is `singleton`. */
   document?: string
+  /** The page of a singleton with a fixed `url`, such as `/about`. The sidebar lists these singletons as pages. */
+  url?: string
   /** `json` and `yaml` documents have fields only, without a Markdown body. */
   format?: "markdown" | "json" | "yaml"
   /** Locales of a translated collection, source locale first. The editor offers a locale switcher. */
   locales?: readonly string[]
 }
 
-export type ConsoleDocumentComponent = ViteHubConsoleDocumentComponent
+/** A Comark component that document bodies may use. It mirrors `ViteHubConsoleDocumentComponent`. */
+export interface ConsoleDocumentComponent {
+  description?: string
+  kind: "block" | "inline"
+  label: string
+  name: string
+  template?: string
+  props: Record<string, { default?: unknown, description?: string, options?: string[], store?: string, type: "boolean" | "file" | "image" | "json" | "number" | "string" }>
+}
 
 const componentPropTypes = ["boolean", "file", "image", "json", "number", "string"] as const
 
@@ -163,15 +172,15 @@ function parseConsoleDocumentComponents(value: unknown): ConsoleDocumentComponen
     if (!component || !text(component.name) || !/^[a-z][a-z0-9-]*$/.test(component.name)) return []
     const props: ConsoleDocumentComponent["props"] = {}
     for (const [name, prop] of Object.entries(record(component.props) ?? {})) {
-      const field = record(prop)
-      if (!field) continue
-      const type = componentPropTypes.find(entry => entry === field.type)
+      const hints = record(prop)
+      if (!hints) continue
+      const type = componentPropTypes.find(entry => entry === hints.type)
       if (!type) continue
       const entry: ConsoleDocumentComponent["props"][string] = { type }
-      if (field.default !== undefined) entry.default = field.default
-      if (text(field.description)) entry.description = field.description
-      if (Array.isArray(field.options) && field.options.every(text)) entry.options = [...field.options]
-      const store = field.store
+      if (hints.default !== undefined) entry.default = hints.default
+      if (text(hints.description)) entry.description = hints.description
+      if (type === "string" && Array.isArray(hints.options) && hints.options.every(text)) entry.options = hints.options
+      const store = hints.store
       if ((type === "file" || type === "image") && text(store)) entry.store = store
       props[name] = entry
     }
@@ -182,7 +191,7 @@ function parseConsoleDocumentComponents(value: unknown): ConsoleDocumentComponen
       props,
     }
     if (text(component.description)) parsed.description = component.description
-    if (text(component.template)) parsed.template = component.template
+    if (parsed.kind === "block" && text(component.template)) parsed.template = component.template
     return [parsed]
   })
 }
@@ -515,6 +524,7 @@ export function parseConsoleDocumentCollections(value: unknown): ConsoleDocument
     if (collection.kind === "singleton" && text(collection.document)) {
       parsed.kind = "singleton"
       parsed.document = collection.document
+      if (text(collection.url) && collection.url.startsWith("/")) parsed.url = collection.url
     }
     else if (collection.kind === "documents") parsed.kind = "documents"
     return [parsed]
