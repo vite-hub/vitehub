@@ -10,6 +10,8 @@ import type { BlobImagesOptions, BlobImageTransformer, BlobImageTransformerName 
 
 /** `blob.images` after defaults. `transformer` may also be a custom transformer in programmatic setups. */
 export interface ResolvedBlobImages {
+  onUpload?: boolean
+  screens?: Record<string, number>
   binding: string
   maxPixels?: number
   quality: number
@@ -31,6 +33,8 @@ export function resolveBlobImages(options: BlobImagesOptions | BlobImageTransfor
   if (options === false) return undefined
   if (options && "transform" in options) return { binding: "IMAGES", quality: defaultImageQuality, sizes: defaultImageSizes, transformer: options }
   return {
+    onUpload: options?.onUpload,
+    screens: options?.screens,
     binding: options?.binding ?? "IMAGES",
     ...(options?.maxPixels === undefined ? {} : { maxPixels: options.maxPixels }),
     quality: options?.quality ?? defaultImageQuality,

@@ -5,7 +5,7 @@
 import { resolve } from "node:path"
 import { writeFileIfChanged } from "@vite-hub/internal/definition-catalog"
 
-import { agentTurnQueueName, agentTurnQueueRetryLimit, agentTurnQueueVisibilityTimeoutSeconds } from "../internal/turn-queue.ts"
+import { agentTurnQueueName, agentTurnQueueRetryDelaySeconds, agentTurnQueueRetryLimit, agentTurnQueueVisibilityTimeoutSeconds } from "../internal/turn-queue.ts"
 
 /** `queueModule` is the Queue root and `runtimeModule` is the Agent module that exports `runQueuedAgentTurn`. */
 export async function contributeAgentTurnQueue(projectRoot: string, queueModule: string, runtimeModule: string) {
@@ -16,7 +16,7 @@ export async function contributeAgentTurnQueue(projectRoot: string, queueModule:
     "",
     "export default defineQueue({",
     `  callbackOptions: { visibilityTimeoutSeconds: ${agentTurnQueueVisibilityTimeoutSeconds} },`,
-    `  retries: { limit: ${agentTurnQueueRetryLimit} },`,
+    `  retries: { backoff: "constant", delay: "${agentTurnQueueRetryDelaySeconds} seconds", limit: ${agentTurnQueueRetryLimit} },`,
     "  run: runQueuedAgentTurn,",
     "})",
     "",

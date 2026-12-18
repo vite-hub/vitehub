@@ -39,7 +39,12 @@ export interface WebContainerStatus {
 }
 
 /** Files to mount, keyed by a relative path such as `server/index.js`. */
-export type WebContainerFiles = Record<string, string | Uint8Array>
+export type WebContainerFiles = Record<string, string | Uint8Array | WebContainerSymlink>
+
+/** A symbolic link. `symlink` is the target, relative to the folder of the link. */
+export interface WebContainerSymlink {
+  symlink: string
+}
 
 export interface BootWebContainerOptions {
   /** Files to write into the working directory. */
@@ -88,6 +93,12 @@ export interface WebContainerRunOptions {
   cwd?: string
   /** Kills the process when aborted. */
   signal?: AbortSignal
+  /**
+   * Treat the process as the server to preview, as `"dev"` does: the status goes to `starting`, then to `ready` when
+   * the server on `PORT` listens, and `previewReady` rejects if the process exits first. Only one preview run may be
+   * active.
+   */
+  preview?: boolean
 }
 
 export interface WebContainerRun {
@@ -96,8 +107,9 @@ export interface WebContainerRun {
   /** Resolves with the exit code. */
   exit: Promise<number>
   /**
-   * For `dev` runs: resolves with the preview server when this run's port becomes ready, and rejects if this run
-   * exits, the container reports an error, or the container is torn down before readiness. Undefined for other runs.
+   * For `dev` runs and runs with `preview: true`: resolves with the preview server when this run's port becomes
+   * ready, and rejects if this run exits, the container reports an error, or the container is torn down before
+   * readiness. Undefined for other runs.
    */
   readonly previewReady?: Promise<WebContainerPreviewServer>
   /** Resolves with the last 65,536 characters of output after the process exits. */
@@ -124,7 +136,7 @@ export interface ViteHubWebContainer {
   readonly status: WebContainerStatus
   preview: WebContainerPreview
   fs: FileSystemAPI
-  /** Only one `dev` run may be active. Stop it and await its exit before starting another. */
+  /** Only one `dev` or `preview` run may be active. Stop it and await its exit before starting another. */
   run: (command: WebContainerCommand, options?: WebContainerRunOptions) => Promise<WebContainerRun>
   /** Serializes the working directory to a binary snapshot that `bootWebContainer({ snapshot })` mounts. */
   export: (options?: { path?: string, excludes?: string[], includes?: string[] }) => Promise<Uint8Array>
@@ -191,7 +203,7 @@ export function toFileSystemTree(files: WebContainerFiles): FileSystemTree {
       tree = node.directory
     }
     if (Object.hasOwn(tree, name) && "directory" in tree[name]) throw webContainerErrorDiagnostics.WEB_CONTAINER_FILE_PATH_INVALID({ part: name, path, reason: "replaces-directory" })
-    Object.defineProperty(tree, name, { value: { file: { contents } }, enumerable: true, configurable: true, writable: true })
+    Object.defineProperty(tree, name, { value: { file: typeof contents === "object" && "symlink" in contents ? contents : { contents } }, enumerable: true, configurable: true, writable: true })
   }
   return root
 }
@@ -320,6 +332,16 @@ interface SnapshotCache {
 
 function isCacheStorage(value: unknown): value is { open: (name: string) => Promise<SnapshotCache> } {
   return typeof value === "object" && value !== null && "open" in value && typeof value.open === "function"
+}
+
+/**
+ * Reads a tar or tar.gz archive, such as the built output of a Node server, into files for `bootWebContainer({ files })`.
+ * Symlinks stay symlinks. Directories are left out, because files create them. Throws `WEB_CONTAINER_FILE_PATH_INVALID`
+ * for an entry with an absolute path or `..`, and for a link that points outside the archive.
+ */
+export async function unpackArchive(data: Response | ArrayBuffer | Uint8Array): Promise<WebContainerFiles> {
+  const { readArchive } = await import("./archive.ts")
+  return await readArchive(data)
 }
 
 export interface FetchSnapshotOptions {
@@ -516,11 +538,11 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
   const defaultPort = String(options.port ?? 3000)
   const previewPorts = new Map<number, number>()
   container.onServerReady((port, url) => {
-    if (!previewPorts.has(port)) return
+    if (activeDevRun ? activeDevRun.port !== port : !previewPorts.has(port)) return
     serverReadyCount++
     server = { port, url }
     readiness.settle({ status: "fulfilled", value: server })
-    if (activeDevRun?.port === port) activeDevRun.readiness.settle({ status: "fulfilled", value: server })
+    activeDevRun?.readiness.settle({ status: "fulfilled", value: server })
     if (status.current.stage === "starting") status.enter("ready")
   })
   container.onError(({ message }) => {
@@ -539,7 +561,7 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
     fs: container.fs,
     async run(command, runOptions = {}) {
       const [file, ...args] = typeof command === "string" ? commandLines[command] : command
-      const stage = typeof command === "string" ? commandStages[command] : undefined
+      const stage = runOptions.preview ? "starting" : typeof command === "string" ? commandStages[command] : undefined
       if (stage === "starting") {
         if (devRunning) throw webContainerErrorDiagnostics.WEB_CONTAINER_DEV_RUNNING()
         devRunning = true
@@ -587,7 +609,7 @@ export async function bootWebContainer(options: BootWebContainerOptions = {}): P
         void run.exit.then((code) => {
           devRunning = false
           if (activeDevRun === devEntry) activeDevRun = undefined
-          const error = new Error(`The dev server exited with code ${code} before it was ready.`)
+          const error = new Error(`The ${command === "dev" ? "dev " : ""}server exited with code ${code} before it was ready.`)
           devEntry.readiness.settle({ status: "rejected", reason: error })
           if (serverReadyCount === readyCountAtStart) fail(error)
         }, (cause: unknown) => {

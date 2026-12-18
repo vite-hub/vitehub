@@ -1,7 +1,8 @@
+import { screenVariants } from "./screens.ts"
 import { blobBrowserDiagnostics } from "../browser-diagnostics.ts"
 import { defaultResponsiveWidths, focalCropRegion, focalPointToObjectPosition, imageVariantUrl, parseAspectRatio, snapImageSize } from "./variant.ts"
 
-import type { MediaCrop, MediaCropReplacement } from "./types.ts"
+import type { MediaCrop, MediaCropReplacement, MediaRecord } from "./types.ts"
 import type { BlobImageFormat, MediaFocalPoint } from "./variant.ts"
 
 /** The parts of a media record that `responsiveImage()` reads. A `MediaRecord` from `blob.media.get()` fits. */
@@ -164,4 +165,16 @@ export function responsiveImage(input: ResponsiveImageInput, options: Responsive
       return source
     })
   return { img, sources }
+}
+
+/** One source per screen, using the original wherever no replacement or optimized version exists. */
+export function mediaPicture(record: MediaRecord, url: string | undefined = record.url): { img: { alt: string, src: string }, sources: Array<{ media: string, srcset: string }> } {
+  if (!url) throw blobBrowserDiagnostics.BLOB_RESPONSIVE_IMAGE_URL_MISSING()
+  const candidates = screenVariants(record).map(({ width, variant }) => ({
+    media: `(max-width: ${width}px)`,
+    srcset: variant ? imageVariantUrl(url, variant) : url,
+  }))
+  const src = candidates.pop()?.srcset ?? url
+  while (candidates.at(-1)?.srcset === src) candidates.pop()
+  return { img: { alt: record.alt ?? "", src }, sources: candidates }
 }

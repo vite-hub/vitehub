@@ -89,14 +89,14 @@ interface LauncherResult {
 }
 
 const probeScript = `
-const { readFileSync } = require("node:fs")
+const { existsSync, readFileSync } = require("node:fs")
 let input = ""
 process.stdin.setEncoding("utf8")
 process.stdin.on("data", chunk => input += chunk)
 process.stdin.on("end", () => {
   const home = process.env.HOME
   process.stdout.write(JSON.stringify({
-    agents: readFileSync(home + "/.codex/AGENTS.md", "utf8"),
+    agents: existsSync(home + "/.codex/AGENTS.md"),
     argv: process.argv.slice(1),
     config: readFileSync(home + "/.config/tool.json", "utf8"),
     cwd: process.cwd(),
@@ -651,6 +651,8 @@ describe("Agent Sandbox provider execution", () => {
         const options = openSession.mock.lastCall?.[0]
         const launcher = String(options?.settings?.binaryPath)
         expect(launcher).not.toBe(process.execPath)
+        expect(options?.settings?.launchArgs).toContain("developer_instructions=")
+        expect(options?.settings?.launchArgs).toContain("Follow the Sandbox rules.")
         const launched = await runLauncher(launcher, ["-e", probeScript, join(cwd, "notes.txt")], {
           cwd,
           env: { ...options?.environment, VITEHUB_MCP_BEARER_TOKEN: "runtime-token" },
@@ -665,7 +667,7 @@ describe("Agent Sandbox provider execution", () => {
     const reports = results.map(({ launched }) => {
       expect(launched).toMatchObject({ code: 0, stderr: "probe stderr\n" })
       return JSON.parse(launched.stdout) as {
-        agents: string
+        agents: boolean
         argv: string[]
         config: string
         cwd: string
@@ -680,7 +682,7 @@ describe("Agent Sandbox provider execution", () => {
     expect(reports.map(report => JSON.parse(report.config).sha)).toEqual([first, second])
     for (const [index, report] of reports.entries()) {
       const localRoot = results[index]!.localRoot
-      expect(report.agents).toContain("Follow the Sandbox rules.")
+      expect(report.agents).toBe(false)
       expect(report.env).toMatchObject({ DRIVER_VALUE: "driver", RUNTIME_TOKEN: "runtime-token" })
       expect(report.env.HOST_ONLY).toBeUndefined()
       expect(report.home).not.toBe(process.env.HOME)
