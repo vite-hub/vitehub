@@ -66,6 +66,7 @@ import {
   realtimeKeepalivePong,
   realtimeReadOnlyCode,
   realtimeResetCloseCode,
+  realtimeRoomClosedCode,
   realtimeSourceChangedCode,
   realtimeSyncPendingCode,
   workspaceChangeLimit,
@@ -96,7 +97,7 @@ import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-ori
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { logRealtime, realtimeRoomFields, realtimeRoomLabel } from "../log.ts"
 import type { RealtimeLogFields } from "../log.ts"
-import { internalRefreshHeader, localConnectionCounters, localPeopleReaders, localRefreshers, refreshLogFields } from "../room-calls.ts"
+import { internalRefreshHeader, localClosers, localConnectionCounters, localPeopleReaders, localRefreshers, refreshLogFields } from "../room-calls.ts"
 
 export { isRealtimeAvailable } from "../availability.ts"
 export { blobDocument } from "../blob-document.ts"
@@ -1737,7 +1738,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     return now
   }
 
-  type RoomTarget = { id: string, send: (frame: Uint8Array) => void, seen: () => number }
+  type RoomTarget = { id: string, send: (frame: Uint8Array) => void, seen: () => number, close: (code: number, reason: string) => void }
 
   function durableTargets(keys: readonly string[], durable: DurableSockets): RoomTarget[] {
     const channels = new Set(keys.map(key => `vitehub:realtime:${key}`))
@@ -1746,14 +1747,26 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       if (!state || typeof state !== "object" || !("i" in state) || typeof state.i !== "string" || !("t" in state)) return []
       const topics = state.t
       if (!(topics instanceof Set) || ![...topics].some(topic => channels.has(topic))) return []
-      return [{ id: state.i, send: (frame: Uint8Array) => socket.send(frame), seen: () => durableSocketSeen(socket, { ...state }, durable, Date.now()) }]
+      return [{
+        id: state.i,
+        send: (frame: Uint8Array) => socket.send(frame),
+        seen: () => durableSocketSeen(socket, { ...state }, durable, Date.now()),
+        close: (code: number, reason: string) => socket.close(code, reason),
+      }]
     })
   }
 
   function requestTargets(key: string, durable: DurableSockets | undefined): RoomTarget[] {
     if (durable) return durableTargets([key], durable)
     const room = openRooms.get(key)
-    return room ? [...room.peers].map(peer => ({ id: peer.id, send: (frame: Uint8Array) => peer.send(frame), seen: () => peerSeen.get(peer) ?? 0 })) : []
+    return room
+      ? [...room.peers].map(peer => ({
+          id: peer.id,
+          send: (frame: Uint8Array) => peer.send(frame),
+          seen: () => peerSeen.get(peer) ?? 0,
+          close: (code: number, reason: string) => peer.close(code, reason),
+        }))
+      : []
   }
 
   async function requestRoom(definitionName: string, documentId: string, body: unknown, ask: LocalRequestOptions, durable?: DurableSockets): Promise<RealtimeRoomRequestResult> {
@@ -1809,15 +1822,37 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   }
   localConnectionCounters().add(new WeakRef(countRoom))
 
-  async function notifyRoom(definitionName: string, documentId: string, body: unknown, user: Parameters<LocalNotify>[3], durable?: DurableSockets): Promise<number> {
+  async function targetKeys(definitionName: string, documentId: string, user: Parameters<LocalNotify>[3]): Promise<string[]> {
     const definition = await getDefinition(definitionName).catch(() => undefined)
-    if (!definition) return 0
+    if (!definition) return []
     const perUser = definition.document === false && definition.scope === "user"
     const users = typeof user === "string" || user === null || user === undefined
       ? perUser && user === undefined ? [] : [user ?? null]
       : perUser ? [...new Set(user)] : []
-    if (users.length === 0) return 0
-    const keys = users.map(recipient => realtimeRoomKey(definitionName, documentId, roomScope(definition, recipient)))
+    return users.map(recipient => realtimeRoomKey(definitionName, documentId, roomScope(definition, recipient)))
+  }
+
+  async function closeRoom(definitionName: string, documentId: string, user: Parameters<LocalNotify>[3], durable?: DurableSockets): Promise<number> {
+    const keys = await targetKeys(definitionName, documentId, user)
+    if (keys.length === 0) return 0
+    const targets = durable ? durableTargets(keys, durable) : keys.flatMap(key => requestTargets(key, undefined))
+    let closed = 0
+    for (const target of targets) {
+      try {
+        target.close(realtimeRoomClosedCode, "The server closed this room.")
+        closed++
+      }
+      catch {
+        // The socket closed already, so there is nothing left to close.
+      }
+    }
+    return closed
+  }
+  localClosers().add(new WeakRef(closeRoom))
+
+  async function notifyRoom(definitionName: string, documentId: string, body: unknown, user: Parameters<LocalNotify>[3], durable?: DurableSockets): Promise<number> {
+    const keys = await targetKeys(definitionName, documentId, user)
+    if (keys.length === 0) return 0
     const frame = encodeRealtimeRequestFrame({ kind: "notice", body })
     const targets = durable ? durableTargets(keys, durable) : keys.flatMap(key => requestTargets(key, undefined))
     let delivered = 0
@@ -2315,9 +2350,12 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       const wait = field("wait")
       const user = field("user")
       const context = resolveCloudflare(event)?.context
+      const recipient = () => user === undefined || typeof user === "string" || user === null || (Array.isArray(user) && user.every(value => typeof value === "string" || value === null)) ? user : []
       if (searchParams.has("notice")) {
-        const recipient = user === undefined || typeof user === "string" || user === null || (Array.isArray(user) && user.every(value => typeof value === "string" || value === null)) ? user : []
-        return { ok: true, delivered: await notifyRoom(definitionName, documentId, field("body"), recipient, isDurableSockets(context) ? context : undefined) }
+        return { ok: true, delivered: await notifyRoom(definitionName, documentId, field("body"), recipient(), isDurableSockets(context) ? context : undefined) }
+      }
+      if (searchParams.has("close")) {
+        return { closed: await closeRoom(definitionName, documentId, recipient(), isDurableSockets(context) ? context : undefined) }
       }
       if (searchParams.has("connections")) {
         return { connections: await countRoom(definitionName, documentId, typeof user === "string" || user === null ? user : undefined, isDurableSockets(context) ? context : undefined) }

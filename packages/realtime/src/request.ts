@@ -137,6 +137,7 @@ export interface DurableSocket {
   deserializeAttachment(): unknown
   serializeAttachment?(value: unknown): void
   send(data: Uint8Array): void
+  close(code: number, reason: string): void
 }
 
 export function isDurableSockets(value: unknown): value is DurableSockets {

@@ -151,6 +151,8 @@ room.onNotice(() => void loadOrders())
 
 `room.connections()` on the server counts the WebSockets open to a room now, these listeners included, while `people()` lists only those that share presence. It counts a socket only if it sent a keepalive ping or a message in the last 45 seconds, so a connection that dropped without closing stops counting. On Cloudflare it also counts the sockets that stayed open while the Durable Object hibernated. With Redis or Postgres it counts this instance only.
 
+`room.close()` closes the WebSockets of a room with close code 4401, such as when a person's access ends. `close({ users })` closes the room of each listed person. The client may connect again, and the definition decides again whether to let it in. With Redis or Postgres it closes the sockets of this instance only.
+
 ### From another site
 
 A script that other sites load from your app, such as a review toolbar, joins rooms on your app with `origin`. Its definition lets those pages in with `origins` and identifies people by a ticket the script got from your app, never by cookies:
