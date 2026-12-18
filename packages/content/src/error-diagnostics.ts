@@ -336,6 +336,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass a locale from the `locales` of the collection, or no locale when the collection has none.",
       why: ({ collection, locale, locales }: { collection: string, locale: unknown, locales: readonly string[] | undefined }) => locales === undefined ? `[vitehub] Content collection ${JSON.stringify(collection)} has no locales, so it takes no locale. Received ${JSON.stringify(locale)}.` : `[vitehub] Content collection ${JSON.stringify(collection)} has the locales ${JSON.stringify(locales)}, received ${JSON.stringify(locale)}.`,
     },
+    CONTENT_NOT_IN_TRASH: {
+      fix: "Pass the collection and id of a document that `trash()` lists, or restore an earlier version with `restore(id, revision)`. A purged record is gone, but `revisions()` still lists the revisions that held the document.",
+      why: ({ collection, id }: { collection: string, id: string }) => `[vitehub] Content document ${JSON.stringify(`${collection}/${id}`)} is not in the trash. It was never removed, is back on the draft, or was purged.`,
+    },
     CONTENT_PAGE_URL_MISSING: {
       fix: "Give the collection a page `url` in `defineContent()`, such as `url: \"/blog/:id\"`. When the call has no request origin, such as from an Agent, also set `defineContent({ seo: { site } })`.",
       why: ({ document, path }: { document: string, path?: string }) => path === undefined
@@ -517,6 +521,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     CONTENT_STORE_WORKSPACE_CONFLICT: {
       fix: "Remove `workspace` from `defineContent()` to use a store, and name its Workspace with `store: { workspace }`. Or remove `store` to use your own Workspace.",
       why: () => "[vitehub] defineContent({ store, workspace }) sets both. `store` adds a Workspace, and `workspace` names your own.",
+    },
+    CONTENT_TRASH_UNSUPPORTED: {
+      fix: "Use the Blob + Database Store for the Workspace that the message names. On the GitHub store, find a removed document in `revisions()` and restore it with `restore(id, revision)`.",
+      why: ({ workspace }: { workspace: string }) => `[vitehub] Workspace ${JSON.stringify(workspace)} uses the GitHub store, which keeps no trash.`,
     },
     CONTENT_WRITE_LEASE_INVALID: {
       fix: "Pass `lease: \"override\"` to write over the edit lease of another tab, or omit `lease`.",

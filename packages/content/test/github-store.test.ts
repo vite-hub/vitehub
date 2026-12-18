@@ -262,6 +262,18 @@ describe("Content on the GitHub store", () => {
       .rejects.toMatchObject({ code: "CONTENT_R0016", message: expect.stringContaining("needs the Blob + Database store") })
   })
 
+  it("keeps no trash, while remove and restore with a revision still work", async () => {
+    const { posts, content } = await setup()
+    await posts.save("b", { data: { title: "B" }, body: "" })
+    const revision = (await content.head("draft"))!
+    await posts.remove("b")
+    for (const call of [posts.trash(), posts.restore("b"), posts.purge("b"), content.trash(), content.purgeTrash({ olderThan: "30d" })]) {
+      await expect(call).rejects.toMatchObject({ code: "CONTENT_TRASH_UNSUPPORTED", message: expect.stringContaining("keeps no trash") })
+    }
+    expect(await posts.restore("b", revision)).toMatchObject({ id: "b", data: { title: "B" } })
+    expect(fake.requests.some(request => request.path.includes("trash"))).toBe(false)
+  })
+
   it("reports scheduling as unavailable to the Console without calling GitHub", async () => {
     const { content } = await setup()
     const actions = createContentConsoleActions({ default: content })
