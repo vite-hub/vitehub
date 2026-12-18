@@ -156,7 +156,7 @@
     [data-slot="device-frame-handle"]:hover [data-slot="device-frame-grip"] { background: var(--vh-muted); }
   }
   [data-slot="device-frame"][data-rulers] { --vh-device-frame-ruler: 1.125rem; }
-  [data-slot="device-frame"][data-rulers]:not([data-on]) [data-slot="device-frame-stage"] { background: var(--vh-bg-muted); padding: var(--vh-device-frame-ruler) 0 0 var(--vh-device-frame-ruler); }
+  [data-slot="device-frame"][data-rulers]:not([data-on]) [data-slot="device-frame-stage"] { background: var(--vh-bg-muted); padding-block-start: var(--vh-device-frame-ruler); padding-inline-start: var(--vh-device-frame-ruler); }
   [data-slot="device-frame"][data-rulers]:not([data-on]) [data-slot="device-frame-page"] { background: var(--vh-bg); }
   [data-slot="device-frame"][data-rulers][data-on] [data-slot="device-frame-stage"] { padding-block-start: 1.75rem; }
   [data-slot="device-frame-ruler"] {
