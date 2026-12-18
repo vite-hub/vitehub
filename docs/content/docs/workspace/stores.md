@@ -123,12 +123,12 @@ Keep work that must survive a restart, such as editor drafts, on its own ref. Co
 
 #### Open a Workspace under a partition
 
-A partition splits one Workspace into separate parts, such as one per tenant. Pass `partition` to `openWorkspaceFiles()` or `useWorkspace()`:
+A partition splits one Workspace into separate parts, such as one per tenant. Pass `partition` to `useWorkspace()`:
 
 ```ts [server/api/posts.post.ts]
-import { openWorkspaceFiles } from 'vite-hub/workspace'
+import { useWorkspace } from 'vite-hub/workspace'
 
-const workspace = openWorkspaceFiles('content', { mode: 'write', partition: 'acme' })
+const workspace = useWorkspace('content', { mode: 'write', partition: 'acme' })
 await workspace.fs.writeFile('posts/hello.md', '# Hello')
 await workspace.snapshot()
 ```

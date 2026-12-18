@@ -36,14 +36,6 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       })[problem],
       fix: "Check the Workspace name, the ref or revision, and the path. `vitehub workspace refs <workspace>` lists the refs, and `vitehub workspace get <workspace> <ref>` lists the files. When a base revision is gone, pull again without it.",
     },
-    WORKSPACE_PATH_INVALID: {
-      why: ({ path, problem }: { path: string, problem: "not-relative" | "reserved" }) => problem === "reserved"
-        ? `The Workspace path ${path} uses a reserved name. ViteHub keeps \`.git\` at any depth for Git and \`.vitehub\` at the root for its own data. It also reserves their NTFS short names \`git~N\` and \`vitehu~N\`.`
-        : `The Workspace path ${path} is not a relative path inside the Workspace root. It is empty or absolute, starts with a drive letter, has a NUL byte, or has a \`.\` or \`..\` part.`,
-      fix: ({ problem }: { path: string, problem: "not-relative" | "reserved" }) => problem === "reserved"
-        ? "Rename the file or folder, for example `.git/config` to `git/config`. No part of a Workspace path can be `.git` or `git~1`, and the first part cannot be `.vitehub` or `vitehu~1`."
-        : "Pass a relative path inside the Workspace, for example `docs/guide.md`. Remove a leading `/` or drive letter, NUL bytes, and `.` or `..` parts. `error.details.path` has the path that the Workspace rejected.",
-    },
     WORKSPACE_PARTITION_INVALID: {
       why: ({ partition }: { partition: string }) => `The Workspace partition ${partition} is not valid. A partition has 1 to 128 letters, numbers, \`_\`, \`-\`, and \`.\`, in parts joined by single \`/\`. No part can be \`.\` or \`..\`.`,
       fix: "Pass a partition such as `acme` or `team/acme`. The partition is part of the Store identity, so ViteHub does not rewrite it: remove spaces, empty parts, and `.` or `..` parts yourself.",
@@ -51,6 +43,14 @@ export const workspaceErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
     WORKSPACE_PARTITION_UNSUPPORTED: {
       why: ({ workspace }: { workspace: string }) => `The Store of Workspace "${workspace}" has no partitions. Only the Blob + Database Store has them.`,
       fix: "Use the Blob + Database Store to open a Workspace under a `partition`. `capabilities().partitions` tells if a Store supports partitions.",
+    },
+    WORKSPACE_PATH_INVALID: {
+      why: ({ path, problem }: { path: string, problem: "not-relative" | "reserved" }) => problem === "reserved"
+        ? `The Workspace path ${path} uses a reserved name. ViteHub keeps \`.git\` at any depth for Git and \`.vitehub\` at the root for its own data. It also reserves their NTFS short names \`git~N\` and \`vitehu~N\`.`
+        : `The Workspace path ${path} is not a relative path inside the Workspace root. It is empty or absolute, starts with a drive letter, has a NUL byte, or has a \`.\` or \`..\` part.`,
+      fix: ({ problem }: { path: string, problem: "not-relative" | "reserved" }) => problem === "reserved"
+        ? "Rename the file or folder, for example `.git/config` to `git/config`. No part of a Workspace path can be `.git` or `git~1`, and the first part cannot be `.vitehub` or `vitehu~1`."
+        : "Pass a relative path inside the Workspace, for example `docs/guide.md`. Remove a leading `/` or drive letter, NUL bytes, and `.` or `..` parts. `error.details.path` has the path that the Workspace rejected.",
     },
     WORKSPACE_SOURCE_READ_ONLY: {
       why: ({ path, source }: { path: string, source?: string }) => source === undefined
