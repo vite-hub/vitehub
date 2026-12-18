@@ -116,3 +116,43 @@ export async function readRoomPeople(definition: string, documentId: string, use
   if (!reached && !availability.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: availability.reason }), undefined]
   return [undefined, [...people.values()]]
 }
+
+export type LocalConnections = (definitionName: string, documentId: string, user: string | null | undefined) => Promise<number>
+
+const localConnectionsKey: unique symbol = Symbol.for("vitehub.realtime.local-connections")
+// SAFETY: Each bundled handler adds its connection counter to this one process slot, so a caller in another bundle reads them.
+const connectionsScope = globalThis as typeof globalThis & { [localConnectionsKey]?: Set<WeakRef<LocalConnections>> }
+
+export function localConnectionCounters(): Set<WeakRef<LocalConnections>> {
+  connectionsScope[localConnectionsKey] ??= new Set()
+  return connectionsScope[localConnectionsKey]
+}
+
+/** How many WebSockets are open to one room on this server, notice-only clients included. */
+export async function countRoomConnections(definition: string, documentId: string, user: string | null | undefined): Promise<Result<number, RealtimeRoomErrorCode>> {
+  const binding = roomsBinding()
+  if (binding) {
+    try {
+      const response = await durableRoomRequest(binding, definition, documentId, "connections=1", { body: JSON.stringify(user !== undefined ? { user } : {}) })
+      const reply: unknown = response.ok ? await response.json().catch(() => undefined) : undefined
+      if (reply && typeof reply === "object" && "connections" in reply && typeof reply.connections === "number") return [undefined, reply.connections]
+      return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ operation: "connections", status: response.status }), undefined]
+    }
+    catch (error) {
+      return [realtimeErrorDiagnostics.REALTIME_ROOM_UNREACHABLE({ cause: error, operation: "connections" }), undefined]
+    }
+  }
+  let connections = 0
+  let reached = false
+  for (const reference of localConnectionCounters()) {
+    const count = reference.deref()
+    if (!count) {
+      localConnectionCounters().delete(reference)
+      continue
+    }
+    reached = true
+    connections += await count(definition, documentId, user)
+  }
+  if (!reached && !availability.available) return [realtimeErrorDiagnostics.REALTIME_UNAVAILABLE({ reason: availability.reason }), undefined]
+  return [undefined, connections]
+}

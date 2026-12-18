@@ -4,8 +4,6 @@
  * Vercel delivers the message again, and the new delivery continues the turn from its step log or ends it as interrupted.
  */
 import { seal, unseal } from "@vite-hub/env/server"
-
-import { agentInvocationId } from "../invocations.ts"
 import type { ResultError } from "@vite-hub/runtime"
 
 import type { AgentWorkflowInvocationPayload } from "../runtime/workflow.ts"
@@ -20,6 +18,13 @@ export const agentTurnQueueRetryLimit = 3
  * 30 second claim of an Invocation, so the new delivery owns the turn.
  */
 export const agentTurnQueueVisibilityTimeoutSeconds = 60
+
+/**
+ * Wait before the queue delivers a failed delivery again, such as one that found the turn claimed by another delivery.
+ * Such a delivery fails at once, so the wait is long enough that the last delivery still comes when a running turn
+ * stops a few minutes later and can continue or end it.
+ */
+export const agentTurnQueueRetryDelaySeconds = 120
 
 /** Sends of each message, the first one included. */
 export const agentTurnQueueSendLimit = 3
@@ -57,8 +62,7 @@ export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { ide
  * Schedules the expiry check before sending the turn. Each message has its own retry limit and keeps its
  * idempotency key across attempts so the queue can discard duplicates.
  */
-export async function sendAgentTurn(send: AgentTurnQueueSend, message: AgentTurnQueueMessage): Promise<ResultError | undefined> {
-  const idempotencyKey = await agentInvocationId(message.id, message.agent)
+export async function sendAgentTurn(send: AgentTurnQueueSend, message: AgentTurnQueueMessage, idempotencyKey: string): Promise<ResultError | undefined> {
   const sealed = await seal(turnPurpose(message), JSON.parse(JSON.stringify(message.payload)))
   const envelope = { ...message, payload: {}, sealed }
   const expiry = {

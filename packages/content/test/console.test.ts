@@ -61,7 +61,7 @@ async function setup(workspace?: string, title: z.ZodType = z.string().min(1), a
       posts: documents({
         path: "posts/**/*.md",
         fields: { title, date: z.coerce.date(), tags: z.array(z.string()).default([]) },
-        components: { alert: { description: "A highlighted note.", props: { type: { type: "string", default: "info" }, icon: { type: "image", store: "media" } } }, badge: { kind: "inline" } },
+        components: { alert: { description: "A highlighted note.", template: "## Read this", props: { type: { type: "string", default: "info", options: ["info", "warning"], description: "Severity" }, icon: { type: "image", store: "media" } } }, badge: { kind: "inline" } },
       }),
       notes: documents({ path: "notes/*.md", fields: { body: z.string().optional() } }),
     },
@@ -120,7 +120,7 @@ describe("Content Console actions", { timeout: 30_000 }, () => {
       schema: { properties: { date: { type: "string", format: "date-time" } } },
     })
     expect(collections[0]!.components).toEqual([
-      { name: "alert", kind: "block", label: "Alert", description: "A highlighted note.", props: { type: { type: "string", default: "info" }, icon: { type: "image", store: "media" } } },
+      { name: "alert", kind: "block", label: "Alert", description: "A highlighted note.", template: "## Read this", props: { type: { type: "string", default: "info", options: ["info", "warning"], description: "Severity" }, icon: { type: "image", store: "media" } } },
       { name: "badge", kind: "inline", label: "Badge", props: {} },
     ])
     expect(collections[1]!.components).toBeUndefined()
@@ -962,7 +962,7 @@ describe("Content Console section", () => {
     await expect(entryFor(`import { createContent } from "./create"\nexport default createContent()\n`)).resolves.toBe(true)
     expect(contentConsoleSection).toMatchObject({ id: "content", view: { kind: "document-editor" }, actions: { module: ownModule(import.meta.url, "runtime/console"), export: "createContentConsoleActions" } })
     expect(contentConsoleSection.pages).toEqual([
-      { id: "dashboard", label: "Dashboard", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } },
+      { id: "dashboard", label: "Overview", icon: "i-lucide-layout-dashboard", index: true, view: { kind: "document-dashboard" } },
       { id: "settings", label: "Settings", icon: "i-lucide-settings-2", group: "Manage", view: { kind: "document-settings" } },
       { id: "media", label: "Media", icon: "i-lucide-image", group: "Manage", requires: ["blob"], view: { kind: "media-library" } },
     ])

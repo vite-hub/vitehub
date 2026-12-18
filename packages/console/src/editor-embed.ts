@@ -1,8 +1,8 @@
 import { consoleEditorEmbedQuery, isConsoleEditorEmbedPath, normalizeConsoleProjectUrl } from "@vite-hub/runtime/internal/console"
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 
 import { privateHttpProjectUrl } from "./project-url.ts"
-import { consoleProjects } from "./projects.ts"
+import { consoleProjects, projectNotInTrash } from "./projects.ts"
 
 import type { ConsoleDatabase } from "./projects.ts"
 
@@ -33,6 +33,6 @@ export async function consoleEditorEmbedFrameAncestor(request: Request, db: Cons
   const project = url.searchParams.get("project") ?? ""
   const registered = normalizeConsoleProjectUrl(project) ?? privateHttpProjectUrl(project)
   if (!registered) return undefined
-  const [row] = await db.select({ id: consoleProjects.id }).from(consoleProjects).where(eq(consoleProjects.url, registered)).limit(1)
+  const [row] = await db.select({ id: consoleProjects.id }).from(consoleProjects).where(and(eq(consoleProjects.url, registered), projectNotInTrash)).limit(1)
   return row ? new URL(registered).origin : undefined
 }

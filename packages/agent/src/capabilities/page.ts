@@ -213,6 +213,7 @@ export function page(options: PageCapabilityOptions = {}): AgentCapabilityDefini
         description: tool.description,
         icon: tool.icon,
         inputSchema: tool.inputSchema,
+        ...(tool.method === "act" ? {} : { replay: "safe" as const }),
         title: tool.title,
         execute: async (input, toolContext) => {
           const signal = toolContext?.abortSignal ?? context.abortSignal

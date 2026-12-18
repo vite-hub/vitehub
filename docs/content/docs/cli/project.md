@@ -422,7 +422,7 @@ The command runs each host CLI with an argument array and no shell. It runs only
 
 | Host | Deploy |
 | --- | --- |
-| Cloudflare | `wrangler deploy --config ./server/wrangler.json` from `commands.deploy` in `.output/nitro.json`, with `--tag` and `--message` for the commit, and `--secrets-file` when deploy sets env values. A ViteHub-managed D1 binding without `database_id` stops the deploy with [`SETUP_DEPLOY_D1_DATABASE_ID_MISSING`](/docs/cli/diagnostics/setup_deploy_d1_database_id_missing) before Wrangler runs. On production deploys, Wrangler can still resolve project-owned bindings by name. With `database.migrateOnDeploy`, deploy first runs `wrangler d1 migrations apply <binding> --remote` for each D1 binding and stops when one fails. Without it, deploy reads the migrations table with `wrangler d1 execute --remote` and stops with [`SETUP_DEPLOY_D1_MIGRATIONS_PENDING`](/docs/cli/diagnostics/setup_deploy_d1_migrations_pending) when the build has a migration that the table does not list. `--preview` requires IDs for both kinds of binding, runs `wrangler versions upload`, and applies no migrations. |
+| Cloudflare | `wrangler deploy --config ./server/wrangler.json` from `commands.deploy` in `.output/nitro.json`, with `--tag` and `--message` for the commit, and `--secrets-file` when deploy sets env values. A ViteHub-managed D1 binding without `database_id` stops the deploy with [`SETUP_DEPLOY_D1_DATABASE_ID_MISSING`](/docs/cli/diagnostics/setup_deploy_d1_database_id_missing) before Wrangler runs. On production deploys, Wrangler can still resolve project-owned bindings by name. With `database.migrateOnDeploy`, deploy first runs `wrangler d1 migrations apply <binding> --remote` for each D1 binding and stops when one fails. Without it, deploy reads the migrations table with `wrangler d1 execute --remote` and stops with [`SETUP_DEPLOY_D1_MIGRATIONS_PENDING`](/docs/cli/diagnostics/setup_deploy_d1_migrations_pending) when the build has a migration that the table does not list. `--preview` requires IDs for both kinds of binding, runs `wrangler versions upload`, and applies no migrations. A Worker with `federated_credentials` or `oidc_tokens` bindings gets no Version URL, so for it `--preview` runs `wrangler preview` when the `previews` block of the Wrangler config declares each of those bindings by name, and stops with `SETUP_DEPLOY_PREVIEW_OIDC_BINDINGS` and the missing names when it does not. Deploy passes `--ignore-base-config`, so a new Preview takes no bindings or secrets from the Previews Base configuration in the Cloudflare dashboard. A Preview that already exists keeps what it started with. The Preview binds what `previews` declares, so deploy compares those bindings with the production ones, and ViteHub copies its build vars into `previews.vars`. |
 | Vercel | `vercel deploy --prebuilt --prod --project <name>`, with `--meta vitehubCommit=<sha>` |
 | Netlify | `netlify deploy --no-build --dir dist --prod`, with `--message` for the commit |
 | Deno | `node .output/deploy.mjs` with `DENO_DEPLOY_ORG` and `DENO_DEPLOY_APP` |
@@ -817,14 +817,14 @@ team_a1b2  Acme  acme  owner   yes
 
 ## Link an app to a Console
 
-`vitehub apps` lists, links, checks, and unlinks the apps of your team in the Console, with the key of `vitehub login`. It needs no project. The commands cover the same tasks as the Console MCP tools. With `--json` or in a pipe, they print the [result document](/docs/cli/inspect#result-document), not an MCP tool response.
+`vitehub apps` lists, links, checks, and archives the apps of your team in the Console, with the key of `vitehub login`. It needs no project. The commands cover the same tasks as the Console MCP tools. With `--json` or in a pipe, they print the [result document](/docs/cli/inspect#result-document), not an MCP tool response.
 
 | CLI | Console MCP tool |
 | --- | --- |
 | `vitehub apps list` | `list_apps` |
 | `vitehub apps link <url> [--label <name>] [--kind site]` | `link_app` |
 | `vitehub apps check <id>` | `check_app` |
-| `vitehub apps unlink <id>` | `unlink_app` |
+| `vitehub apps archive <id>` | `archive_app` |
 
 ```bash [Terminal]
 vitehub apps link https://app.example.com --label Docs
@@ -846,11 +846,11 @@ The app answers signed requests of https://console.vitehub.dev.
 - `apps link` of a URL that the team already linked prints the same link and key again, so you can run it on every deploy. Only owners and admins may link.
 - The variable holds the public key of the link. It is not a secret, but set it as a secret on Cloudflare so that a deploy from the dashboard or `wrangler deploy` keeps it.
 - `apps check` exits with `1` if the deployed app does not accept the Console's signed request.
-- `apps unlink` deletes the private key of the link and the hosted comment threads of the app. Confirm at the prompt, or pass `--yes` in a script. The CLI ignores `--yes` from a coding agent.
+- `apps archive` moves the app to [Trash](/docs/console/account/trash). The app keeps its key and its hosted comments, and `vitehub trash restore app <id>` brings it back. The CLI cannot delete an app forever. A signed-in person does that on the **Trash** page of the Console.
 
 ### `CLI_CONSOLE_REQUEST_FAILED`
 
-The Console refused the request. The message has the Console's code, such as `CONSOLE_PROJECT_FORBIDDEN` for a member who is not an owner or admin, or `CONSOLE_PROJECT_EXISTS` when the team linked the URL as a site. Run `vitehub whoami` to see the team and the role of the key.
+The Console refused the request. The message has the Console's code, such as `CONSOLE_PROJECT_FORBIDDEN` for a member who is not an owner or admin, `CONSOLE_PROJECT_EXISTS` when the team linked the URL as a site, or `CONSOLE_PROJECT_IN_TRASH` when the URL is of an app in Trash. See [Trash operations](/docs/console/account/trash#error-codes) for the Trash codes. Run `vitehub whoami` to see the team and the role of the key.
 
 ### `CLI_CONSOLE_OUTDATED`
 

@@ -492,6 +492,7 @@ Provider cursors resume threads in memory while the process stays up. Set `sessi
 - With `credentials`, also set `credentialProfile` because ViteHub deletes a temporary Codex Home after each run.
 - Relative paths resolve from the process working directory. Use one file per provider Agent on one persistent host, because the store does not coordinate two workers on the same thread.
 - Chat cursors stay isolated by origin, invoker, and Chat Session so a new session never inherits old context.
+- The store saves the cursor of a turn when the turn starts. When the host stops during that turn, the [retry of the Chat message](/docs/agents/process-hosts#drain-agent-work-on-stop-signals) continues in the same provider thread, so the provider keeps the work it did before the stop. Any other message after a turn that did not end starts a new thread with the full history.
 - If the provider cannot resume (for example, after its session files are deleted), ViteHub replays the full history into a new thread and records `agent.provider.session.resume-failed`.
 - Cursors record the provider ID. Moving a thread to another provider, such as through a [Channel `driver`](/docs/channels/agent-channels#run-one-channel-with-its-own-driver), starts a new session with the full history.
 
@@ -698,6 +699,32 @@ export default defineAgent({
 After preparing the pull request checkout, Workspace, or `cwd`, ViteHub reads the version pins there (reading the PR mount when mounted below the Workspace root), installs them under `$XDG_CACHE_HOME/vitehub/toolchains`, verifies `node -v` and the package manager version, and prepends their `bin` directories to `PATH` for the provider, Workspace commands, and any local `launch` wrapper. CLIs using `#!/usr/bin/env node` (such as npm Codex) use that Node.js too. Title and progress summary runs skip toolchain installation.
 
 When `toolchain` is set, `status()` does not mark `node`, `npm`, `npx`, `pnpm`, `pnpx`, `yarn`, or `yarnpkg` as missing because the toolchain installs only after checkout preparation. Inside a Sandbox, use `sandbox.toolchain` instead because `driver.toolchain` fails with `AGENT_R0972`.
+
+### Fall back to another Driver
+
+`fallbackDriver(drivers, options?)` returns one Driver for a list of provider Drivers. Each Invocation runs on the first Driver. When that Driver fails before it produced any output or tool call, the Invocation runs on the next one:
+
+```ts [server/agents/support/agent.ts]
+import { claudeCodeDriver, codexDriver, defineAgent, fallbackDriver } from 'vite-hub/agent'
+import { anthropic } from 'vite-hub/gateways'
+
+export default defineAgent({
+  driver: fallbackDriver([
+    codexDriver({ model: 'gpt-6.3' }),
+    claudeCodeDriver({ gateway: anthropic(), model: 'claude-opus-5-5' }),
+  ], {
+    onFallback: ({ error, from, to }) => console.warn(`No answer from ${from.kind}. Running ${to.kind}.`, error),
+  }),
+})
+```
+
+- The error of the last Driver surfaces. `onFallback` gets each earlier error.
+- A Driver that already started the work does not hand the Invocation to the next Driver, because its work would run twice. Text, reasoning, a tool call, an approval, a question to the user, a plan, a file change, or steered input counts as started.
+- An Invocation that the caller aborted or that reached its `timeout` does not run again. The `timeout` covers all the Drivers together.
+- The Drivers can use different providers, gateways, and models. Each Driver keeps its own options, such as `env` and `permissions`.
+- A Driver after the first one that sets no `instructions` uses the instructions of the first Driver. These include the colocated instructions and the ones a Channel adds.
+- Only the first Driver keeps a provider session between turns. A later Driver starts a new session with the whole thread each time it runs.
+- `capacity`, `output`, and provider inspection come from the first Driver.
 
 ### Provider options
 

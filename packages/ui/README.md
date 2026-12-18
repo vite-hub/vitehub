@@ -42,9 +42,9 @@ In Nuxt a button with `to` uses Nuxt Link. In Vue it uses an anchor unless you p
 
 Import components from the root. A production build keeps only the components that the app imports. `markdown-editor` and `workspace` have their own entries because their dependencies are large, and a chat page must not load them. The components do not need a ViteHub Agent: `Chat` and `PromptInput` render the messages and status of any AI SDK chat, such as `new Chat()` of `@ai-sdk/vue` on a route that returns `streamText().toUIMessageStreamResponse()`.
 
-`vite-hub/nuxt` registers the `vitehub` Iconify collection, so `i-vitehub-kv` works in the `Icon` component of `@nuxt/icon`. Import `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem`, and `PrimitiveRailLayout` from `@vite-hub/ui/primitive-rail`. The `@vite-hub/docs/primitive-rail` entry keeps the docs link and icon props. Load `@vite-hub/ui/styles/primitive-rail.css` or the full `@vite-hub/ui/styles.css`.
+`vite-hub/nuxt` registers the `vitehub` Iconify collection, so `i-vitehub-kv` works in the `Icon` component of `@nuxt/icon`. Import `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem`, `PrimitiveRailLayout`, and `PrimitiveRailSidebar` from `@vite-hub/ui/primitive-rail`. The `@vite-hub/docs/primitive-rail` entry keeps the docs link and icon props. Load `@vite-hub/ui/styles/primitive-rail.css` or the full `@vite-hub/ui/styles.css`.
 
-Give the layout a parent with a height. The icon rail expands over the sidebar. The sidebar and content scroll separately. Set `--vh-rail-sidebar-width` to change the default width of 16rem. The sidebar takes at most half the layout width. In containers narrower than 40rem it moves above the page and takes at most a third of the height. Omit the sidebar slot when the section has no list.
+Give the layout a parent with a height. The icon rail expands over the sidebar. The sidebar and content scroll separately. Set `--vh-rail-sidebar-width` to change the default width of 16rem. The sidebar takes at most half the layout width. In containers narrower than 40rem it moves above the page and takes at most a third of the height, unless the layout is a `drawer`. Omit the sidebar slot when the section has no list.
 
 ```vue
 <PrimitiveRailLayout>
@@ -60,7 +60,22 @@ Give the layout a parent with a height. The icon rail expands over the sidebar. 
 </PrimitiveRailLayout>
 ```
 
-For narrow screens, bind `drawer` to your app’s breakpoint and `v-model:open` to a boolean ref. The same rail shows its labels in a modal drawer. Selecting a page closes it. A menu trigger with `aria-haspopup` keeps it open. Set `close-label` to translate the close button.
+When each page has its own sidebar, put a `PrimitiveRailSidebar` in the page and omit the `sidebar` slot. Its content shows in the sidebar of the layout while the page is mounted. On a narrow screen, set `drawer` on the layout and bind `v-model:open` to the button that opens the sidebar. The rail stays in its column and the open sidebar shows over the page beside it. Escape or a click on the page closes it. The area over the page is a button for assistive technology. Set `close-label` to translate its name. Close the sidebar yourself when the route changes.
+
+```vue
+<PrimitiveRailLayout v-model:open="open" :drawer="narrow">
+  <template #rail><AppRail /></template>
+  <RouterView />
+</PrimitiveRailLayout>
+
+<!-- In a page -->
+<PrimitiveRailSidebar><nav aria-label="Tables"><TableList /></nav></PrimitiveRailSidebar>
+<main><TableRows /></main>
+```
+
+A rail of your own gets the same behavior from two composables. `usePrimitiveRailLayout()` returns `sidebar`, `drawer` and `open` of the layout around it, so a rail that can stay open goes back to its icons while `sidebar` is true. `usePrimitiveRailExpansion({ item })` returns `expanded` and the `events` to bind on the rail: it expands after the pointer rests on it or the keyboard focus enters it, and closes when the person chooses an item.
+
+For narrow screens without a layout sidebar, bind `drawer` on the rail to your app’s breakpoint and `v-model:open` to a boolean ref. The same rail shows its labels in a modal drawer. Selecting a page closes it. A menu trigger with `aria-haspopup` keeps it open. Set `close-label` to translate the close button.
 
 ```vue
 <button v-if="narrow" type="button" aria-haspopup="dialog" @click="open = true">Menu</button>
@@ -190,6 +205,7 @@ const runner = webContainer({ port: 3000, connect, snapshot: () => hello });
   - `guide-top`: the `#guide` pane over the code, with a draggable line between them, and the output at the side.
   - `guide-side`: the `#guide` pane on the left is up to 360px wide and takes at most half the available width. On the right, the output takes 40% at the top and the code sits under it.
 - The `#bar` slot is 44px high. The `#editor-head` row and the output tab bar are 32px high, so their bottom lines align. The `#status` line is 24px high. The draggable lines also move with the arrow keys, Home, and End. Split sizes are kept in localStorage under `storageKey`. Hidden tab panels stay mounted and are `inert`.
+- A shell narrower than 640px, such as on a phone, shows one pane at a time. Its tab bar spans the shell, with a tab for the guide, the files, and the code before the tabs of the output. The tab bar, the `#editor-head` row, and the buttons of the bar are 44px high there. `v-model:pane` holds the visible pane: `guide`, `files`, `code`, or `output`. `defaultPane` sets the first one. `Workspace` shows the code when the reader picks a file.
 - `tabs` sets the tabs and their order, with a label and an optional `badge` each. For custom tabs, use `#tab-<value>` (for example, `#tab-status`). A slot named by the value alone still works if it is not a layout slot and does not start with `tab-`.
 - The preview origin does not answer a `fetch()` from the page, so `WorkspacePreview` shows it only in an iframe. The page cannot read the address or the history of that cross-origin frame either, so pass `previewScript: workspacePreviewScript` to `useWebContainer()`. The script reports the address of each preview page, and Back and Forward work. Without it, the bar shows the path that it opened, and Back and Forward stay disabled. `webContainer()` passes it.
 - `webContainer({ initialPreview: example => previews.get(example.id) })` can show a trusted Vue component while the original project starts. It receives `local: true` and can emit a `state` string. The first source edit switches to the ready server. Its page can read that string once with `await window.vitehubPreviewState`. Shared source edits always run in the container.
@@ -446,7 +462,7 @@ The builder reads `registry/registry.json`. An item without `files` publishes ev
 | `base` | `registry:base` | The preset for `shadcn-vue init --preset https://vitehub.dev/r/base.json`: Lucide icons, the `@vitehub` registry, `theme`, and `core` |
 | `theme` | `registry:theme` | The tokens from `@vite-hub/kit`, light and dark, into the app's CSS |
 | `core` | `registry:file` | `vitehub.css` (ui-sdk's `web.css`, the `--ui-*` and `--vh-*` aliases), the live region helper, and one `@layer components` rule in the app's CSS |
-| `status`, `copy-button`, `motion`, `sync-status`, `connection-status`, `progress`, `drop-field`, `hold-to-delete`, `inline-edit`, `avatar-stack`, `marker`, `relative-time`, `filter-search`, `device-frame`, `message`, `bubble`, `attachment`, `prompt-input`, `code-block`, `code-view`, `file-tree`, `markdown`, `markdown-editor`, `comments`, `chat`, `chat-message`, `message-parts`, `tool-list`, `chat-session`, `trace`, `trace-run`, `agent-session` | `registry:component` | The component and its CSS in `components/vitehub/<item>/` |
+| `status`, `copy-button`, `motion`, `sync-status`, `connection-status`, `progress`, `drop-field`, `hold-to-delete`, `inline-edit`, `avatar-stack`, `marker`, `relative-time`, `filter-search`, `device-frame`, `message`, `bubble`, `attachment`, `prompt-input`, `code-block`, `code-view`, `review-diff`, `file-tree`, `markdown`, `markdown-editor`, `comments`, `chat`, `chat-message`, `message-parts`, `tool-list`, `chat-session`, `trace`, `trace-run`, `agent-session` | `registry:component` | The component and its CSS in `components/vitehub/<item>/` |
 | `example-<item>` | `registry:block` | One page that uses the item |
 | `chat-app` | `registry:block` | A chat page with a session list, `chat-session`, and `prompt-input` |
 

@@ -5,6 +5,7 @@ import * as apps from "./apps.ts"
 import * as keys from "./keys.ts"
 import * as members from "./members.ts"
 import * as teams from "./teams.ts"
+import * as trash from "./trash.ts"
 
 import type { ConsoleFormatters, ConsoleNamespaceDescriptions } from "./formatter.ts"
 
@@ -15,6 +16,7 @@ export const consoleFormatters: ConsoleFormatters = {
   ...account.formatters,
   ...apps.formatters,
   ...teams.formatters,
+  ...trash.formatters,
   ...members.formatters,
   ...keys.formatters,
   ...appEnv.formatters,
@@ -26,6 +28,7 @@ export const consoleNamespaceDescriptions: ConsoleNamespaceDescriptions = {
   ...account.descriptions,
   ...apps.descriptions,
   ...teams.descriptions,
+  ...trash.descriptions,
   ...members.descriptions,
   ...keys.descriptions,
   ...appEnv.descriptions,

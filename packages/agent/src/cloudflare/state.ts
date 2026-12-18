@@ -88,7 +88,7 @@ export class ViteHubAgentStateDO<TEnv = unknown> extends DurableObject<TEnv> {
   private applyCacheMutations(mutations: readonly AgentStateCacheMutation[]): void {
     for (const mutation of mutations) {
       if (mutation.type === "delete") this.sql.exec("DELETE FROM cache WHERE key = ?", mutation.key)
-      else this.sql.exec("INSERT OR REPLACE INTO cache (key, value, expires_at) VALUES (?, ?, NULL)", mutation.key, JSON.stringify(mutation.value))
+      else this.cacheSet(mutation.key, JSON.stringify(mutation.value), mutation.ttlMs)
     }
   }
 
