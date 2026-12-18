@@ -678,6 +678,146 @@
       ]
     },
     {
+      "name": "BrowserFrame",
+      "entries": [
+        "."
+      ],
+      "source": "registry/browser-frame/BrowserFrame.vue",
+      "props": [
+        {
+          "name": "breakpoints",
+          "type": "readonly DeviceFrameBreakpoint[] | undefined",
+          "required": false
+        },
+        {
+          "name": "controls",
+          "type": "readonly BrowserFrameControl[] | undefined",
+          "required": false,
+          "default": "[\"reload\", \"address\", \"viewport\", \"rulers\", \"open\"]"
+        },
+        {
+          "name": "defaultRulers",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "defaultViewport",
+          "type": "BrowserFrameViewport | undefined",
+          "required": false,
+          "values": [
+            "desktop",
+            "mobile"
+          ],
+          "default": "\"desktop\""
+        },
+        {
+          "name": "href",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Browser\""
+        },
+        {
+          "name": "loading",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "openLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Open in a new tab\""
+        },
+        {
+          "name": "reloadLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Reload\""
+        },
+        {
+          "name": "rulers",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "rulersLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Rulers\""
+        },
+        {
+          "name": "url",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "viewport",
+          "type": "BrowserFrameViewport | undefined",
+          "required": false,
+          "values": [
+            "desktop",
+            "mobile"
+          ]
+        },
+        {
+          "name": "viewportLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Viewport\""
+        }
+      ],
+      "events": [
+        {
+          "name": "reload",
+          "type": "[]"
+        },
+        {
+          "name": "update:rulers",
+          "type": "unknown[]"
+        },
+        {
+          "name": "update:viewport",
+          "type": "unknown[]"
+        }
+      ],
+      "slots": [
+        "actions",
+        "address-leading",
+        "address-trailing",
+        "default",
+        "end",
+        "start"
+      ],
+      "dataSlots": [
+        "browser-frame",
+        "browser-frame-address",
+        "browser-frame-address-icon",
+        "browser-frame-bar",
+        "browser-frame-dots",
+        "browser-frame-spinner",
+        "browser-frame-url",
+        "browser-frame-viewports"
+      ],
+      "rootDataSlots": [
+        "browser-frame"
+      ],
+      "dataAttributes": [
+        "data-rulers",
+        "data-viewport"
+      ],
+      "types": [
+        "BrowserFrameProps",
+        "BrowserFrameEmits",
+        "BrowserFrameSlots"
+      ]
+    },
+    {
       "name": "BrowserSupportNotice",
       "entries": [
         "./workspace"
@@ -3437,6 +3577,11 @@
           "required": false
         },
         {
+          "name": "rulers",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
           "name": "storageKey",
           "type": "string | undefined",
           "required": false
@@ -3459,15 +3604,22 @@
         "device-frame-handle",
         "device-frame-page",
         "device-frame-readout",
+        "device-frame-ruler",
+        "device-frame-ruler-breakpoint",
+        "device-frame-ruler-mark",
+        "device-frame-ruler-readout",
         "device-frame-stage"
       ],
       "rootDataSlots": [
         "device-frame"
       ],
       "dataAttributes": [
+        "data-axis",
         "data-dragging",
         "data-edge",
-        "data-on"
+        "data-on",
+        "data-rulers",
+        "data-within"
       ],
       "types": [
         "DeviceFrameProps",

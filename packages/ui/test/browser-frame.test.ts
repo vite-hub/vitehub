@@ -21,7 +21,9 @@ it("shows the address and emits reload, and reload waits while the page loads", 
   await button(wrapper, "Reload").trigger("click");
   expect(wrapper.emitted("reload")).toHaveLength(1);
   await wrapper.setProps({ loading: true });
-  expect(button(wrapper, "Reload").attributes()).toMatchObject({ "aria-busy": "true", disabled: "" });
+  expect(button(wrapper, "Reload").attributes()).toMatchObject({ "aria-busy": "true", "aria-disabled": "true" });
+  await button(wrapper, "Reload").trigger("click");
+  expect(wrapper.emitted("reload")).toHaveLength(1);
   wrapper.unmount();
 });
 
@@ -37,6 +39,15 @@ it("sizes the same page to a phone and back", async () => {
   await button(wrapper, "Desktop").trigger("click");
   expect(page(wrapper).attributes("style")).toBeUndefined();
   expect(wrapper.get("iframe").element).toBe(iframe);
+  wrapper.unmount();
+});
+
+it("starts from the default viewport and rulers when they are not bound", async () => {
+  const wrapper = frame({ defaultViewport: "mobile", defaultRulers: true });
+  expect(page(wrapper).attributes("style")).toContain("width: 393px");
+  expect(wrapper.find('[data-slot="device-frame-ruler"]').exists()).toBe(true);
+  await button(wrapper, "Desktop").trigger("click");
+  expect(page(wrapper).attributes("style")).toBeUndefined();
   wrapper.unmount();
 });
 

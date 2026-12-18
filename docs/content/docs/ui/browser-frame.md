@@ -44,7 +44,7 @@ const reloads = ref(0);
 </template>
 ```
 
-`viewport` and `rulers` work without `v-model` too: the frame then keeps them itself. The frame does not load or reload the page. It emits `reload`, and `loading` shows a spinner on the button and disables it.
+`viewport` and `rulers` work without `v-model` too: the frame then keeps them itself, and starts from `default-viewport` and `default-rulers`. The frame does not load or reload the page. It emits `reload`, and `loading` shows a spinner on the button and disables it.
 
 ## Controls
 
@@ -83,8 +83,10 @@ Renders a `div` with `data-slot="browser-frame"`, `data-viewport`, and `data-rul
 | `href` | `string` | | The link of Open in a new tab. Without it, the bar has no such button. |
 | `loading` | `boolean` | `false` | Shows a spinner on Reload and disables it. |
 | `controls` | `BrowserFrameControl[]` | `["reload", "address", "viewport", "rulers", "open"]` | The parts of the bar: `dots`, `reload`, `address`, `viewport`, `rulers`, `open`. |
-| `viewport` | `"desktop" \| "mobile"` | `"desktop"` | The size of the page, for `v-model:viewport`. |
-| `rulers` | `boolean` | `false` | Shows the rulers, for `v-model:rulers`. |
+| `viewport` | `"desktop" \| "mobile"` | - | The size of the page, for `v-model:viewport`. |
+| `defaultViewport` | `"desktop" \| "mobile"` | `"desktop"` | The first size when you do not bind `viewport`. |
+| `rulers` | `boolean` | - | Shows the rulers, for `v-model:rulers`. |
+| `defaultRulers` | `boolean` | `false` | Shows the rulers at the start when you do not bind `rulers`. |
 | `breakpoints` | `DeviceFrameBreakpoint[]` | | The ticks on the top ruler. Defaults to `DEVICE_FRAME_BREAKPOINTS`. |
 | `label` | `string` | `"Browser"` | The name of the bar. |
 | `reloadLabel` | `string` | `"Reload"` | The name of Reload. |

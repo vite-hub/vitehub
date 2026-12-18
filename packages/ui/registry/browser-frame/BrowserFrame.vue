@@ -2,6 +2,7 @@
 import "../core/vitehub.css";
 import "./browser-frame.css";
 import { ExternalLink, Globe, LoaderCircle, Monitor, RotateCw, Ruler, Smartphone } from "@lucide/vue";
+import { computed } from "vue";
 import { DeviceFrame } from "../device-frame/index.ts";
 import BrowserFrameButton from "./BrowserFrameButton.vue";
 import type { BrowserFrameControl, BrowserFrameEmits, BrowserFrameProps, BrowserFrameSlots, BrowserFrameViewport } from "./types.ts";
@@ -12,6 +13,8 @@ const {
   href,
   loading = false,
   controls = ["reload", "address", "viewport", "rulers", "open"],
+  defaultViewport = "desktop",
+  defaultRulers = false,
   breakpoints,
   label = "Browser",
   reloadLabel = "Reload",
@@ -21,8 +24,10 @@ const {
 } = defineProps<BrowserFrameProps>();
 const emit = defineEmits<BrowserFrameEmits>();
 defineSlots<BrowserFrameSlots>();
-const viewport = defineModel<BrowserFrameViewport>("viewport", { default: "desktop" });
-const rulers = defineModel<boolean>("rulers", { default: false });
+const viewportModel = defineModel<BrowserFrameViewport>("viewport");
+const rulersModel = defineModel<boolean | undefined>("rulers", { default: undefined });
+const viewport = computed(() => viewportModel.value ?? defaultViewport);
+const rulers = computed(() => rulersModel.value ?? defaultRulers);
 
 const has = (control: BrowserFrameControl) => controls.includes(control);
 const viewports = [
@@ -36,7 +41,7 @@ const viewports = [
     <div v-if="controls.length || $slots.start || $slots.actions || $slots.end" :aria-label="label" data-slot="browser-frame-bar" role="group">
       <span v-if="has('dots')" aria-hidden="true" data-slot="browser-frame-dots"><span /><span /><span /></span>
       <slot name="start" />
-      <BrowserFrameButton v-if="has('reload')" :label="reloadLabel" :loading="loading" @click="emit('reload')">
+      <BrowserFrameButton v-if="has('reload')" :label="reloadLabel" :loading="loading" @click="loading || emit('reload')">
         <LoaderCircle v-if="loading" aria-hidden="true" data-slot="browser-frame-spinner" :stroke-width="1.75" />
         <RotateCw v-else aria-hidden="true" :stroke-width="1.75" />
       </BrowserFrameButton>
@@ -47,11 +52,11 @@ const viewports = [
       </div>
       <slot name="actions" />
       <div v-if="has('viewport')" :aria-label="viewportLabel" data-slot="browser-frame-viewports" role="group">
-        <BrowserFrameButton v-for="item in viewports" :key="item.id" :label="item.label" :pressed="viewport === item.id" @click="viewport = item.id">
+        <BrowserFrameButton v-for="item in viewports" :key="item.id" :label="item.label" :pressed="viewport === item.id" @click="viewportModel = item.id">
           <component :is="item.icon" aria-hidden="true" :stroke-width="1.75" />
         </BrowserFrameButton>
       </div>
-      <BrowserFrameButton v-if="has('rulers')" :label="rulersLabel" :pressed="rulers" @click="rulers = !rulers">
+      <BrowserFrameButton v-if="has('rulers')" :label="rulersLabel" :pressed="rulers" @click="rulersModel = !rulers">
         <Ruler aria-hidden="true" :stroke-width="1.75" />
       </BrowserFrameButton>
       <BrowserFrameButton v-if="has('open') && href" :href="href" :label="openLabel">

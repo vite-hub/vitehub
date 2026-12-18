@@ -156,13 +156,12 @@ defineExpose<DeviceFrameExposed>({ rotate, fit: () => update({ zoom: null }) });
             aria-hidden="true"
             :data-axis="axis"
             data-slot="device-frame-ruler"
-            :style="{ '--vh-device-frame-ruler-step': `${(rulerStep / 10) * ruled.scale}px` }"
           >
             <span
               v-for="mark in rulerMarks(axis === 'x' ? ruled.width : ruled.height)"
               :key="mark"
               data-slot="device-frame-ruler-mark"
-              :style="{ [axis === 'x' ? 'insetInlineStart' : 'insetBlockStart']: `${mark * ruled.scale}px` }"
+              :style="{ [axis === 'x' ? 'insetInlineStart' : 'top']: `${mark * ruled.scale}px` }"
             >{{ mark }}</span>
             <template v-if="axis === 'x'">
               <span

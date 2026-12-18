@@ -20,7 +20,7 @@ defineSlots<{ default?: () => unknown }>();
           :aria-label="label"
           :aria-pressed="pressed === undefined ? undefined : pressed ? 'true' : 'false'"
           data-slot="browser-frame-button"
-          :disabled="loading"
+          :aria-disabled="loading ? 'true' : undefined"
           type="button"
         ><slot /></button>
       </template>
