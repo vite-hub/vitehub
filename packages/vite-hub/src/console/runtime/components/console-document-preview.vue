@@ -419,7 +419,7 @@ onBeforeUnmount(() => {
     </div>
     <DeviceFrame v-else :disabled="viewport !== 'mobile'" :default-value="{ on: true }">
       <template #toolbar />
-      <div ref="frameStack" class="relative size-full bg-[Canvas] scheme-light">
+      <div ref="frameStack" class="vitehub-preview-stack relative size-full scheme-light">
         <iframe
           v-for="frame in frames"
           :key="frame.key"
@@ -437,3 +437,9 @@ onBeforeUnmount(() => {
     </DeviceFrame>
   </section>
 </template>
+
+<style>
+.vitehub-preview-stack {
+  background: Canvas;
+}
+</style>

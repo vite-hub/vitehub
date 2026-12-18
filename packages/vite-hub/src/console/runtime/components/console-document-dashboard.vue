@@ -125,7 +125,7 @@ function collectionLabel(name: string): string {
     <div v-if="setup?.sourceHeadsOnly" class="vitehub-console-page grid">
       <ConsoleContentHeads />
     </div>
-    <div v-else class="@container grid w-full max-w-[78rem] grid-cols-1 gap-8 px-6 pt-8 pb-16 sm:px-12 sm:pt-12">
+    <div v-else class="@container grid w-full max-w-7xl grid-cols-1 gap-8 px-6 pt-8 pb-16 sm:px-12 sm:pt-12">
       <ConsoleState v-if="failed" class="py-6" :error="error" title="Couldn't load the overview" :retry="() => emit('reload')" />
 
       <!-- Counts: the numbers lead and the labels follow quietly. -->
