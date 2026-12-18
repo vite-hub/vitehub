@@ -36,6 +36,7 @@ export { markDiscoveredAgentName, resetPublicUrlAgentNames, withDiscoveredAgentN
 export { resolvePublicUrl } from "@vite-hub/runtime"
 export { markDiscoveredWorkspaceAgentDefinitionRegistered, resolveAgentInspectionMetadata, workspaceAgentOwnsWorkspaceDefinition, workspaceDefinitionFromOptions, withDeclaredAgentWorkspace } from "../workspace-agent.ts"
 export { setAgentWorkflowCapabilityLoaders, setAgentWorkflowRuntimeLoaders } from "../internal/workflow-runtime-loaders.ts"
+export { runQueuedAgentTurn } from "../runtime/turn-queue.ts"
 export { setAgentHostCapabilities } from "../internal/host-capabilities.ts"
 export type { AgentWorkflowCapabilityLoaders, AgentWorkflowRuntimeLoaders } from "../internal/workflow-runtime-loaders.ts"
 
