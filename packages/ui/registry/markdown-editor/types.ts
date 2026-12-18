@@ -11,6 +11,7 @@ export interface MarkdownEditorProps {
   accept?: (file: File) => boolean;
   plugins?: UseMarkdownEditorOptions["plugins"];
   components?: UseMarkdownEditorOptions["components"];
+  field?: UseMarkdownEditorOptions["field"];
   extensions?: AnyExtension[];
 }
 

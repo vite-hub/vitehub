@@ -87,6 +87,17 @@ const components = {
 </template>
 ```
 
+To draw a field yourself, such as a media picker, pass `field`. It receives `{ component, name, prop, value, update, editable, id }` for each typed prop and returns a VNode, or `undefined` to keep the editor's own field. Call `update(value)` to write the prop, and put `id` on your control so the label points at it.
+
+```ts
+import { h } from "vue";
+import type { MarkdownEditorProps } from "vite-hub/ui/markdown-editor";
+
+const field: MarkdownEditorProps["field"] = ({ name, value, update, id }) => name === "href"
+  ? h("input", { id, type: "url", value, onChange: (event: Event) => update((event.target as HTMLInputElement).value) })
+  : undefined;
+```
+
 ## An editor from your app
 
 Instead of `v-model`, pass `editor` with your own Tiptap editor, such as a Realtime room's. `MarkdownEditor` adds the upload plugin and menus and leaves the content alone. The default slot receives `{ editor }` for more menus, such as mentions or emoji.
@@ -114,6 +125,7 @@ The keyboard edits text and moves through the "/" menu. The bubble toolbar shows
 | `accept` | Files to take. Images, video, and audio by default. |
 | `plugins` | The parse plugins the page renders with, so a document that needs them opens read-only. |
 | `components` | What each Comark block shows in its header: a label and its props as typed fields. `false` draws blocks as bare elements. |
+| `field` | `(field) => VNode \| undefined`. Draws the field of a typed prop. Return `undefined` to keep the editor's own field. |
 | `extensions` | More Tiptap extensions for the editor bound to `modelValue`. |
 
 `error` fires with `{ error, file }` when an upload fails. Its placeholder is gone by then. A string `upload` uses `blobUpload(route)`.
