@@ -61,38 +61,12 @@ Cloudflare reads `limit` as the number of retries (see its [retry docs](https://
 An inline run executes `run` in the current process, kept alive after the response by the host's `waitUntil()` if it has one. Steps run in order and nothing saves their results. A finished inline run's result stays in memory for five minutes, up to 1,024 runs, and a restart loses it. If the request has no Cloudflare Workflow binding, the Workflow also runs inline.
 
 ::warning
-On Node or Docker, ViteHub selects OpenWorkflow, and each server runs its worker. It keeps runs in Postgres when `OPENWORKFLOW_POSTGRES_URL` is set or the app has a Postgres Default Database, else in `.vitehub/data/openworkflow.sqlite.db`. `vite dev` always uses that SQLite file unless you set `workflow.remote`. Only discovered Workflow files are durable. That SQLite file is lost when a container file system is replaced. Read [Workflow hosts](/docs/workflow/hosts#set-up-each-host) before production.
+On Node or Docker, OpenWorkflow stores runs in Postgres or in `.vitehub/data/openworkflow.sqlite.db`, which is lost when a container filesystem is replaced. Read [Workflow hosts](/docs/workflow/hosts#set-up-each-host) before production.
 ::
 
 ## Build the checkout Workflow in ViteHub
 
-The Workflow Definition below turns on Workflow. On Node, ViteHub selects OpenWorkflow:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {},
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-
-export default defineConfig({
-  plugins: [vitehub()],
-})
-```
-:::
-::
-
-On Cloudflare, set `host: 'cloudflare'`, with the same Workflow files.
-
-Write the Workflow as one file. Each `step.do()` is one durable step with a name. Do not rename a step while runs are in progress, because the new name is not in their step log.
+A file in `server/workflows/` turns Workflows on with no extra config; see [Configure the host](/docs/workflow/configure#configure-the-host) to pick a host or driver. Each `step.do()` is one durable step with a name. Do not rename a step while runs are in progress, because the new name is not in their step log.
 
 ```ts [server/workflows/checkout.ts]
 import { defineWorkflow } from 'vite-hub/workflow'
@@ -133,43 +107,12 @@ export default defineWorkflow<Order>({
 })
 ```
 
-Start the run with an id from the order:
-
-```ts [server/api/checkout.post.ts]
-import { defineEventHandler, HTTPError, readBody } from 'vite-hub/server'
-import { useWorkflow } from 'vite-hub/workflow'
-
-export default defineEventHandler(async (event) => {
-  const order = await readBody<{ orderId: string, amountCents: number, email: string }>(event)
-  if (!order) throw new HTTPError({ status: 400, message: 'Order body is required' })
-  const [error, run] = await useWorkflow('checkout').start(order, { id: `checkout-${order.orderId}` })
-  if (error) throw error
-  return run
-})
-```
-
-The id is the run id on every host, so a double click does not start a second checkout, and `useWorkflow('checkout').get()` reads the run with the same id. Start with a letter, a digit, or `_`, then use only letters, digits, `-`, and `_` in the id, up to 100 characters. `start()` returns the error `WORKFLOW_RUN_ID_INVALID` for another id before it calls the host.
+Start the run from a route with `useWorkflow('checkout').start(order, { id: \`checkout-${order.orderId}\` })`, so a double click does not start a second checkout and `get()` reads the run with the same id. See [Set the run id](/docs/workflow/server-api#set-the-run-id).
 
 ## Inspect the run
 
-`start()` returns `[error, run]`. The run has an `id` and a `status`. Read the run later with [`get()`](/docs/workflow/server-api#read-a-run), or from the CLI while the dev server runs:
-
-```bash [Terminal]
-pnpm vitehub workflow start checkout '{"orderId":"order_1042","amountCents":4200,"email":"ada@example.com"}'
-pnpm vitehub workflow runs get <runId>
-pnpm vitehub inspect definitions --kind workflow
-```
-
-The status is one of `queued`, `running`, `waiting`, `paused`, `completed`, `failed`, `cancelled`, or `unknown`. On OpenWorkflow, `start()` only puts the run in storage. The worker in your server executes it, and the run stays `queued` until a worker takes it. To see step 2 fail and retry, point the `create shipment` step at a URL that returns `503`.
+Read a run with [`get()`](/docs/workflow/server-api#read-a-run) or the `vitehub workflow` commands in [Get started](/docs/workflow/get-started#inspect-it-with-the-cli). On OpenWorkflow, `start()` puts the run in storage as `queued` until a worker takes it. To see step 2 fail and retry, point the `create shipment` step at a URL that returns `503`.
 
 ## Durable steps on Vercel
 
-A Vercel build never runs a discovered Workflow inline. It compiles `run` and each `step.do()` callback into Workflow DevKit `'use workflow'` and `'use step'` functions, so the checkout above is durable as written. Call `step.do()` directly in `run`, with an inline callback. See [Workflow hosts](/docs/workflow/hosts) for the build rules.
-
-## Related
-
-- [Start your first Workflow](/docs/workflow/get-started): a two-step Workflow from a route.
-- [Workflow steps](/docs/workflow/steps): runs, durable steps, retries, and replay rules.
-- [Workflow hosts](/docs/workflow/hosts): providers and storage for each host.
-- [Workflow server API](/docs/workflow/server-api): start, inspect, cancel, and resume runs.
-- [Choose Queue, Workflow, or Schedule](/docs/guides/background-jobs): when a Queue is enough.
+A Vercel build never runs a discovered Workflow inline. It compiles `run` and each `step.do()` callback into Workflow DevKit `'use workflow'` and `'use step'` functions, so the checkout above is durable as written. Call `step.do()` directly in `run`, with an inline callback. See [Workflow hosts](/docs/workflow/hosts) for the build rules, and [Choose Queue, Workflow, or Schedule](/docs/guides/background-jobs) for when a Queue is enough.
