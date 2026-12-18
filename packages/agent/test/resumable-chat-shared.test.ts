@@ -207,8 +207,13 @@ describe("shared resumable chat on SQLite", () => {
     } finally {
       client.close()
     }
-    const retry = await sharedHandler(current.b, run, schema)(chatRequest("POST"), { agentName: "support" })
-    expect(retry.ok).toBe(false)
+    const retry = chatRequest("POST")
+    const body = await retry.clone().json()
+    if (!body || typeof body !== "object" || !("messages" in body)) throw new Error("Missing chat messages")
+    const { messages, ...rest } = body
+    const reordered = new Request(retry, { method: "POST", body: JSON.stringify({ messages, ...rest }, null, 2) })
+    const response = await sharedHandler(current.b, run, schema)(reordered, { agentName: "support" })
+    expect(response.ok).toBe(false)
     expect(validations).toBe(2)
     expect(run).toHaveBeenCalledTimes(1)
   })
