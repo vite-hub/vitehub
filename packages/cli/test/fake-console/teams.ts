@@ -19,11 +19,10 @@ export function fakeTeams(): FakeGroup {
         const logo = body.logoUrl === undefined ? null : body.logoUrl === null ? null : String(body.logoUrl)
         return ok({ team: teamOf(role, team.id, typeof body.name === "string" ? body.name : team.name, typeof body.slug === "string" ? body.slug : team.id === "t1" ? "acme" : "beta", logo) })
       },
-      "teams.delete": ({ body, role, team }) => {
-        if (body.confirm !== true) return failure(409, "CONSOLE_OPERATION_UNCONFIRMED", "Pass confirm: true to confirm.")
-        if (role !== "owner") return failure(403, "CONSOLE_TEAM_FORBIDDEN", "Only owners of the team delete it.")
+      "teams.archive": ({ role, team }) => {
+        if (role !== "owner") return failure(403, "CONSOLE_TEAM_FORBIDDEN", "Only owners of the team move it to Trash.")
         if (team.id === "t1") return failure(409, "CONSOLE_TEAM_HAS_APPS", "The team still has 1 linked app.")
-        return ok({ deleted: { id: team.id, name: team.name, slug: "beta" } })
+        return ok({ archived: { id: team.id, name: team.name, slug: "beta" } })
       },
       "teams.leave": ({ body, role, team }) => {
         if (body.confirm !== true) return failure(409, "CONSOLE_OPERATION_UNCONFIRMED", "Pass confirm: true to confirm.")

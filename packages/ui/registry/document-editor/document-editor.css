@@ -1,0 +1,40 @@
+/* DocumentEditor: a document header, a row for the mode switch, and the Markdown below. The app sets the width. */
+@layer components {
+  [data-slot="document-editor"] {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  [data-slot="document-editor-toolbar"] {
+    align-items: center;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-block-end: 0.75rem;
+  }
+
+  [data-slot="document-editor-mode"] {
+    margin-inline-start: auto;
+  }
+
+  [data-slot="document-editor-body"] {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  [data-slot="document-editor-source"] {
+    background: transparent;
+    border: 0;
+    color: var(--vh-text);
+    display: block;
+    field-sizing: content;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.875rem;
+    line-height: 1.6;
+    min-height: 10rem;
+    padding: 0;
+    resize: none;
+    width: 100%;
+  }
+}

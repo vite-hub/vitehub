@@ -24,6 +24,11 @@ describe("createDatabaseAgentInvocationStore", () => {
     useDatabase.mockReset()
   })
 
+  it("rejects invalid retention limits when the store is created", async () => {
+    const { createDatabaseAgentInvocationStore } = await import("../src/invocations/database.ts")
+    expect(() => createDatabaseAgentInvocationStore({ maxRecords: -1 })).toThrow()
+  })
+
   it("creates the journal schema once and adapts named database rows", async () => {
     const dialect = new SQLiteDialect()
     const queries: string[] = []

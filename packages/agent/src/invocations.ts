@@ -19,6 +19,7 @@ import { createAgentStepLog } from "./internal/step-log.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 
 import type { AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
+import type { InlineChatTurn } from "./internal/inline-chat-step-log.ts"
 import type { AgentInvocationStatus } from "./agent-invocation.ts"
 import type { AgentInvocationReference, AgentRunMetadata, AgentRuntimeConfig, AgentRuntimeContext, MaybePromise } from "./types.ts"
 import type { RuntimeDiagnosticError, TraceEvent, TraceEventContentPolicy, TraceEventLog, TraceEventLogEntry, TraceEventPayload } from "@vite-hub/runtime"
@@ -228,7 +229,7 @@ export interface AgentInvocationStoreUpdateInput {
   timestamp: string
 }
 
-/** One entry of the step log that the model Driver keeps for a Workflow turn. */
+/** One entry of the step log that the model Driver keeps for a Workflow turn or an inline Chat turn. */
 export interface AgentInvocationStep {
   key: string
   value: string
@@ -354,8 +355,8 @@ export interface AgentInvocationsOptions {
   /** Rewrite the error stored on a failed invocation. Return undefined to store no error details. A throwing hook stores no error details. */
   redactError?: (error: NonNullable<AgentInvocationRecord["error"]>) => AgentInvocationRecord["error"]
   /**
-   * Keep a step log for each Workflow turn of a model Driver, so that a Workflow retry of an interrupted turn
-   * continues from its last finished step. While the turn runs, the store holds its model responses and tool
+   * Keep a step log for each Workflow turn and each inline Chat turn of a model Driver, so that a retry of an
+   * interrupted turn continues from its last finished step. While the turn runs, the store holds its model responses and tool
    * results as the Driver received them: `content` and `redact` do not apply. The store drops them when the
    * Invocation ends. Defaults to false.
    */
@@ -425,6 +426,7 @@ interface AgentInvocationBindOptions {
   expectedTraceId?: string
   expectedCursor?: string
   recoverPending?: boolean
+  inlineChatTurn?: InlineChatTurn
 }
 
 interface BoundAgentInvocations extends AgentInvocations {
@@ -434,11 +436,12 @@ interface BoundAgentInvocations extends AgentInvocations {
   ): Promise<AgentInvocationJournal<TRuntimeConfig>>
   [recoverInterruptedAgentInvocationsSymbol](options: Parameters<typeof failInterruptedAgentInvocations>[1]): Promise<number>
   [agentInvocationClaimStateSymbol](id: string): Promise<AgentInvocationClaimState>
-  readonly [instanceLocalSymbol]: boolean
+  readonly [instanceLocalSymbol]: Promise<boolean>
 }
 
 type AgentInvocationClaimState = "free" | "held" | "missing"
 
+export const sharedChatInvocation: unique symbol = Symbol("vitehub.sharedChatInvocation")
 export const exclusiveAgentInvocation: unique symbol = Symbol("vitehub.exclusiveAgentInvocation")
 /** Marks a queued attempt and whether earlier/later attempts can reuse this Invocation. */
 export const queuedAgentInvocation: unique symbol = Symbol("vitehub.queuedAgentInvocation")
@@ -469,7 +472,7 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
    */
   readonly driverInterrupted: boolean
   readonly claimStatus?: "owned" | "conflict" | "unavailable"
-  /** The step log of this Workflow turn. Absent unless the journal sets `stepLog` and the store keeps steps. */
+  /** The step log of this Workflow turn or inline Chat turn. Absent unless the journal sets `stepLog` and the store keeps steps. */
   readonly stepLog?: AgentStepLog
   /**
    * Loads the step log of the interrupted attempt and clears {@link driverInterrupted}, so the Driver continues from it.
@@ -487,6 +490,8 @@ export interface AgentInvocationJournal<TRuntimeConfig extends AgentRuntimeConfi
   /**
    * Persists the outcome and releases the claim. A cancellation caused by a webhook queue stop
    * leaves the record open, because the queue runs the delivery again under the same run ID.
+   * A cancellation by the shutdown drain leaves the record of an inline Chat turn with steps open too,
+   * so the retry in the next process can continue from the steps.
    */
   finish(status: Extract<AgentInvocationRecordStatus, "completed" | "failed" | "cancelled">, error?: unknown): Promise<void>
   getWorkflowDispatchAttempted(): Promise<boolean | undefined>
@@ -1484,6 +1489,12 @@ export function terminalStatus(status: AgentInvocationRecordStatus): boolean {
   return status === "completed" || status === "failed" || status === "cancelled"
 }
 
+/** The final text of an Invocation. It is undefined when the journal does not keep `result.text`. */
+export function agentInvocationResultText(record: { observations: readonly { name: string, attributes?: Record<string, unknown> }[] }): string | undefined {
+  const finish = record.observations.findLast(observation => observation.name === "agent.invocation.finish")
+  return typeof finish?.attributes?.["result.text"] === "string" ? finish.attributes["result.text"] : undefined
+}
+
 function terminalObservation(observation: TraceEventLogEntry): boolean {
   return observation.name === "agent.invocation.finish"
     || observation.name === "agent.invocation.error"
@@ -1593,9 +1604,29 @@ function namedTruncationAttributes(attributes: TraceEventLogEntry["attributes"],
   }
 }
 
+const utf8Encoder = new TextEncoder()
+
+function utf8ByteLength(value: string): number {
+  return typeof Buffer === "function" ? Buffer.byteLength(value, "utf8") : utf8Encoder.encode(value).byteLength
+}
+
+export interface AgentInvocationObservationBudgetState {
+  bytes?: number
+  serialized?: Map<TraceEventLogEntry, string>
+}
+
+export function serializedObservationsByteLength(observations: readonly TraceEventLogEntry[]): number | undefined {
+  if (!observations.length) return 2
+  try {
+    return utf8ByteLength(JSON.stringify(observations))
+  }
+  catch {
+    return undefined
+  }
+}
+
 export function byteBoundedObservations(values: readonly TraceEventLogEntry[], limits: Required<AgentInvocationObservationOptions>): { observations: readonly TraceEventLogEntry[], truncated: boolean } {
   const maxBytes = limits.maxBytes
-  const encoder = new TextEncoder()
   let observations = values
   let serialized: string
   try {
@@ -1608,8 +1639,8 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
     })
     serialized = JSON.stringify(observations)
   }
-  if (encoder.encode(serialized).byteLength <= maxBytes) return { observations, truncated: false }
-  const sizes = new Map(observations.map(observation => [observation, encoder.encode(JSON.stringify(observation)).byteLength]))
+  if (utf8ByteLength(serialized) <= maxBytes) return { observations, truncated: false }
+  const sizes = new Map(observations.map(observation => [observation, utf8ByteLength(JSON.stringify(observation))]))
 
   const priority = [...retainedPriorityOutcomes(observations, observations.length)]
     .sort((left, right) => outcomeObservationPriority(left)! - outcomeObservationPriority(right)! || right.sequence - left.sequence)
@@ -1633,13 +1664,13 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
           ...namedTruncationAttributes(observation.attributes, dropped),
         },
       }
-      size = encoder.encode(JSON.stringify(candidate)).byteLength
+      size = utf8ByteLength(JSON.stringify(candidate))
       if (size + 2 > maxBytes) {
         throw agentDiagnostics.AGENT_R0908({ message: "[vitehub] Agent Invocation observation byte capacity reached; increase observations.maxBytes to retain configuration truncation evidence." })
       }
       while (bytes + size + (retained.length ? 1 : 0) > maxBytes && retained.length > 0) {
         const removed = retained.pop()!
-        bytes -= encoder.encode(JSON.stringify(removed)).byteLength + (retained.length ? 1 : 0)
+        bytes -= utf8ByteLength(JSON.stringify(removed)) + (retained.length ? 1 : 0)
       }
     }
     else if (bytes + size + (retained.length ? 1 : 0) > maxBytes && outcomes.has(observation)) {
@@ -1654,7 +1685,7 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
         },
         ...(observation.payload?.visibility === "public" ? { payload: { visibility: "redacted" as const } } : {}),
       }
-      size = encoder.encode(JSON.stringify(candidate)).byteLength
+      size = utf8ByteLength(JSON.stringify(candidate))
       const usageRecord = candidate.attributes?.["usage.record"]
       if (bytes + size + (retained.length ? 1 : 0) > maxBytes && isRuntimeRecord(usageRecord)) {
         const { calls: _calls, raw: _raw, ...summary } = usageRecord
@@ -1663,7 +1694,7 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
           ...namedTruncationAttributes(candidate.attributes, ["usage.record"]),
           "usage.record": summary,
         } }
-        size = encoder.encode(JSON.stringify(candidate)).byteLength
+        size = utf8ByteLength(JSON.stringify(candidate))
         if (bytes + size + (retained.length ? 1 : 0) > maxBytes) {
           const usage = summary.usage
           const cost = summary.cost
@@ -1679,12 +1710,12 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
             ...(scalarUsage ? { usage: scalarUsage } : {}),
             ...(scalarCost ? { cost: scalarCost } : {}),
           } } }
-          size = encoder.encode(JSON.stringify(candidate)).byteLength
+          size = utf8ByteLength(JSON.stringify(candidate))
         }
         if (bytes + size + (retained.length ? 1 : 0) > maxBytes) {
           const { "usage.record": _usage, ...attributes } = candidate.attributes!
           candidate = { ...candidate, attributes }
-          size = encoder.encode(JSON.stringify(candidate)).byteLength
+          size = utf8ByteLength(JSON.stringify(candidate))
         }
       }
     }
@@ -1698,6 +1729,14 @@ export function byteBoundedObservations(values: readonly TraceEventLogEntry[], l
 export function applyAgentInvocationStoreUpdate(
   record: AgentInvocationRecord,
   input: AgentInvocationStoreUpdateInput,
+): AgentInvocationRecord {
+  return applyAgentInvocationStoreUpdateWithBudget(record, input)
+}
+
+export function applyAgentInvocationStoreUpdateWithBudget(
+  record: AgentInvocationRecord,
+  input: AgentInvocationStoreUpdateInput,
+  budgetState?: AgentInvocationObservationBudgetState,
 ): AgentInvocationRecord {
   const isAppend = input.appendObservation !== undefined
   const limits = observationLimits(record.observationLimits)
@@ -1750,9 +1789,11 @@ export function applyAgentInvocationStoreUpdate(
     ? configurationAnnotations(input.observation)
     : undefined
   const incomingTitle = observationTitle(input.observation)
-  const latestTitleSequence = record.titleSequence ?? record.observations.reduce((latest, observation) =>
-    observationTitle(observation) ? Math.max(latest, observation.sequence) : latest, -1)
-  const titleUpdated = incomingTitle && input.observation && !duplicateObservation && input.observation.sequence > latestTitleSequence
+  const latestTitleSequence = incomingTitle
+    ? (record.titleSequence ?? record.observations.reduce((latest, observation) =>
+        observationTitle(observation) ? Math.max(latest, observation.sequence) : latest, -1))
+    : -1
+  const titleUpdated = Boolean(incomingTitle && input.observation && !duplicateObservation && input.observation.sequence > latestTitleSequence)
   const title = titleUpdated
     ? incomingTitle
     : record.title
@@ -1772,7 +1813,9 @@ export function applyAgentInvocationStoreUpdate(
   const observations = incoming
     ? record.observations.length < limits.maxCount
       ? (() => {
-          const insertAt = record.observations.findIndex(candidate => candidate.sequence > incoming.sequence)
+          const insertAt = record.observations.length > 0 && record.observations.at(-1)!.sequence <= incoming.sequence
+            ? -1
+            : record.observations.findIndex(candidate => candidate.sequence > incoming.sequence)
           return insertAt < 0
             ? [...record.observations, incoming]
             : [...record.observations.slice(0, insertAt), incoming, ...record.observations.slice(insertAt)]
@@ -1796,7 +1839,27 @@ export function applyAgentInvocationStoreUpdate(
           ].sort((left, right) => left.sequence - right.sequence)
         })()
     : record.observations
-  const retained = byteBoundedObservations(observations, limits)
+  let retained: { observations: readonly TraceEventLogEntry[], truncated: boolean } | undefined
+  if (budgetState?.bytes !== undefined) {
+    let nextBytes: number | undefined
+    if (!incoming) nextBytes = budgetState.bytes
+    else if (record.observations.length < limits.maxCount) {
+      try {
+        const incomingSerialized = JSON.stringify(incoming)
+        nextBytes = budgetState.bytes + (record.observations.length > 0 ? 1 : 0) + utf8ByteLength(incomingSerialized)
+        if (nextBytes <= limits.maxBytes) budgetState.serialized?.set(incoming, incomingSerialized)
+      }
+      catch {
+        nextBytes = undefined
+      }
+    }
+    if (nextBytes !== undefined && nextBytes <= limits.maxBytes) {
+      budgetState.bytes = nextBytes
+      retained = { observations, truncated: false }
+    }
+    else budgetState.bytes = undefined
+  }
+  retained ??= byteBoundedObservations(observations, limits)
   if (isAppend && retained.truncated) {
     throw agentDiagnostics.AGENT_R0909({ message: "[vitehub] Agent Invocation observation byte capacity reached; evidence was not appended." })
   }
@@ -1858,13 +1921,13 @@ export function applyAgentInvocationStoreUpdate(
  * Marks a store whose records only one server instance can read, such as process memory or a local file. A turn that
  * another instance must continue or inspect cannot use such a store. A store without the mark counts as shared.
  */
-export function markInstanceLocalAgentInvocationStore<T extends AgentInvocationStore>(store: T): T {
-  return Object.defineProperty(store, instanceLocalSymbol, { value: true })
+export function markInstanceLocalAgentInvocationStore<T extends AgentInvocationStore>(store: T, local: () => boolean | Promise<boolean> = () => true): T {
+  return Object.defineProperty(store, instanceLocalSymbol, { get: local })
 }
 
 /** True when the store of the journal has the mark of {@link markInstanceLocalAgentInvocationStore}. */
-export function agentInvocationsAreInstanceLocal(invocations: AgentInvocations): boolean {
-  return Reflect.get(invocations, instanceLocalSymbol) === true
+export async function agentInvocationsAreInstanceLocal(invocations: AgentInvocations | AgentInvocationStore): Promise<boolean> {
+  return await Reflect.get(invocations, instanceLocalSymbol) === true
 }
 
 export function createMemoryAgentInvocationStore(): AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete" | "getSteps" | "putStep">> {
@@ -2209,7 +2272,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
   const store = options.store
   const invocations: BoundAgentInvocations = {
     [agentInvocationsBrand]: true,
-    [instanceLocalSymbol]: Reflect.get(options.store, instanceLocalSymbol) === true,
+    get [instanceLocalSymbol]() { return agentInvocationsAreInstanceLocal(store) },
     get supportsDelete() { return typeof store.delete === "function" },
     async [recoverInterruptedAgentInvocationsSymbol](recoveryOptions) {
       if (openStore) await openStore()
@@ -2559,9 +2622,19 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       if (!bindOptions.deferClaim) await renew()
       const baseTraceLog = context.traceLog || createTraceEventLog()
       const { getSteps, putStep } = store
-      const stepLog = options.stepLog && bindOptions.driverAtMostOnce && getSteps && putStep
-        ? createAgentStepLog((key, value) => boundedStore(() => putStep.call(store, recordId, claimId, { key, value })).then(put => put === true))
+      let stepsRecorded = false
+      const recordStep = async ({ key, value }: AgentInvocationStep) => {
+        const recorded = putStep !== undefined && await boundedStore(() => putStep.call(store, recordId, claimId, { key, value })) === true
+        stepsRecorded ||= recorded
+        return recorded
+      }
+      const stepLog = options.stepLog && (bindOptions.driverAtMostOnce || bindOptions.inlineChatTurn) && getSteps && putStep
+        ? createAgentStepLog(recordId, (key, value) => recordStep({ key, value }))
         : undefined
+      const interruptedSteps = stepLog && bindOptions.inlineChatTurn?.steps
+      if (interruptedSteps && stepLog.resume(interruptedSteps)) {
+        for (const step of interruptedSteps) await recordStep(step)
+      }
       const update = async (input: AgentInvocationStoreUpdateInput, force = false): Promise<boolean> => {
         let updated = false
         await write(async () => {
@@ -2868,6 +2941,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
             runningPersisted = await update({ cancelNotEnforcedBy: cancelNotEnforcedBy ?? null, cancelWarningPending: cancellationDriver?.enforced === false && !driverDispatched, cancelWarningOwnerId: cancellationOwnerId, status: "running", timestamp: new Date().toISOString() })
           }
           const outcome: Pick<AgentInvocationStoreUpdateInput, "status"> = (status === "cancelled" && !cancellation.signal.aborted && isWebhookQueueStop(error))
+            || (status === "cancelled" && stepsRecorded && bindOptions.inlineChatTurn?.retryPending())
             || (status === "failed" && stoppedBeforeDriver)
             ? {}
             : { status }

@@ -55,6 +55,25 @@ function build(host: ViteHubHost, options: Record<string, unknown>): void {
   runConfigHook(findPlugin(plugins, "vite-hub/deployment-host"))
 }
 
+async function inlineTurnHints(options: Record<string, unknown>, command: "build" | "serve" = "build"): Promise<string[]> {
+  const root = await mkdtemp(join(tmpdir(), "agent-inline-turns-"))
+  try {
+    await mkdir(join(root, "server/agents"), { recursive: true })
+    for (const name of ["support", "triage"]) {
+      await writeFile(join(root, `server/agents/${name}.ts`), `import { defineAgent } from "vite-hub/agent"\nexport default defineAgent({ driver: { run: () => "done" } })\n`)
+    }
+    const hints: string[] = []
+    const config = { command, logger: { warn: (message: string) => hints.push(message) }, root }
+    const plugin = vitehub({ agent: true, workflow: true, ...options }).flat().find((candidate): candidate is Plugin => candidate !== null && typeof candidate === "object" && "name" in candidate && candidate.name === "vite-hub/agent-turn-queue")
+    const hook = plugin?.configResolved
+    if (hook) Reflect.apply(isCallable(hook) ? hook : hook.handler, undefined, [config])
+    return hints
+  }
+  finally {
+    await rm(root, { force: true, recursive: true })
+  }
+}
+
 describe("feature catalog host checks", () => {
   it("accepts explicit Daemon opt-in and opt-out", () => {
     expect(findPlugin(vitehub({ daemon: true }), "@vite-hub/daemon/vite")).toBeDefined()
@@ -112,16 +131,37 @@ describe("feature catalog host checks", () => {
     }
   })
 
-  it.each(["node", "cloudflare", "vercel"] as const)("adds the Agent turn queue on Vercel only, for %s", async (host) => {
+  it.each(["node", "cloudflare", "vercel", "netlify"] as const)("adds the Agent turn queue for %s", async (host) => {
     const projectRoot = await mkdtemp(join(tmpdir(), "agent-turn-queue-host-"))
     try {
-      const agent = findPlugin(vitehub({ agent: true, host, queue: true, workflow: true }), "@vite-hub/agent/vite") as ReturnType<typeof hubAgent>
+      const agent = findPlugin(vitehub({ agent: host === "netlify" ? { invocations: false } : true, host, queue: true, workflow: host !== "netlify" }), "@vite-hub/agent/vite") as ReturnType<typeof hubAgent>
       const queues = await agent.vitehub?.queues?.({ projectRoot, root: projectRoot })
-      expect(queues).toMatchObject(host === "vercel" ? [{ name: "vitehub/agent-turns" }] : [])
+      expect(queues).toMatchObject(host === "vercel" || host === "netlify" ? [{ name: "vitehub/agent-turns" }] : [])
     }
     finally {
       await rm(projectRoot, { recursive: true, force: true })
     }
+  })
+
+  it("names each Agent whose turns stay inline in a Vercel production build without Queue", async () => {
+    const hints = await inlineTurnHints({ host: "vercel" })
+
+    expect(hints).toHaveLength(2)
+    expect(hints[0]).toContain("VITE_HUB_AGENT_TURN_QUEUE_OFF")
+    expect(hints[0]).toContain("A turn of the Agent \"support\" runs in the function that accepted it, and it stops when that function stops.")
+    expect(hints[0]).toContain("Set `queue: true` in `vitehub()`, and keep the Agent Invocations in a store that all instances share.")
+    expect(hints[0]).toContain("server/agents/support.ts")
+    expect(hints[1]).toContain("the Agent \"triage\"")
+  })
+
+  it.each([
+    ["the turn travels on the queue", { host: "vercel", queue: true }, "build"],
+    ["the Agents do not run on a Workflow", { host: "vercel", workflow: false }, "build"],
+    ["the host is Node", { host: "node" }, "build"],
+    ["the host is Cloudflare", { host: "cloudflare" }, "build"],
+    ["the dev server runs", { host: "vercel" }, "serve"],
+  ] as const)("does not warn about inline turns when %s", async (_case, options, command) => {
+    expect(await inlineTurnHints(options, command)).toEqual([])
   })
 
   it("throws the existing code for every unsupported cell of the catalog", () => {

@@ -645,8 +645,9 @@ The Comments toolbar is one segment of the ViteHub tools pill at the bottom of t
 
 **Comments** shows the number of open threads. For people who may comment, it turns comment mode on, and the button stays pressed while the mode is on. The cursor shows that a click starts a thread. A second click turns comment mode off. For people who may only read, **Comments** opens the list.
 
-By default the bar shows **Comments** and **Copy prompt**. **Copy prompt** shows only when the page has open threads. The other actions are in the menu of the pill, the **More** button with three dots at the end of the bar:
+The bar starts with **Comments**. Open **More** (⋯) at the end of the bar to find these actions:
 
+- **Copy prompt** copies a prompt for all open threads on this page. It appears when a thread is open. To keep it on the bar, choose **Customize pill…** and check **Copy prompt**.
 - **Highlight** draws on the page.
 - **Edit text** changes text when the app has Content.
 - **Hide comments** hides the pins, as <kbd>Shift</kbd> <kbd>C</kbd> does.
@@ -838,7 +839,7 @@ The Comments section of the [Console](/docs/console) lists the 500 threads with 
 
 ## Fix comments with an Agent
 
-Open a thread, choose **Copy prompt**, and paste the text into your coding agent. To copy all open threads on the page, choose **Copy prompt** in the pill or in **All comments**. For guests and apps with a custom `authorize` policy, the prompt includes the page URL, comments, replies, locations, versions and file links.
+Open a thread, choose **Copy prompt**, and paste the text into your coding agent. To copy all open threads on the page, choose **More** (⋯) → **Copy prompt** or use **Copy prompt** in **All comments**. For guests and apps with a custom `authorize` policy, the prompt includes the page URL, comments, replies, locations, versions and file links.
 
 ```txt [Prompt]
 Fix this comment on https://app.example.com/portal/pricing and summarize the changes.

@@ -10,6 +10,13 @@ import { agentGeneratedRuntimeError } from "../src/server/internal.ts"
 import { agentDiagnostics, isAgentTypeDiagnostic } from "../src/agent-diagnostics.ts"
 
 describe("Agent diagnostics", () => {
+  it("recognizes errors from the standalone State catalog", () => {
+    const error = agentDiagnostics.AGENT_R0582({ message: "Invalid queue entry" })
+    expect(agentDiagnostics.is(error)).toBe(true)
+    expect(isAgentTypeDiagnostic(error)).toBe(true)
+    expect(error.fix).toContain("Clear the Agent State queue")
+  })
+
   it("explains a provider CLI version rejection without displaying its JSON envelope", () => {
     const message = "The 'gpt-6-astra' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again.";
     const error = agentDiagnostics.AGENT_R0726({ message: JSON.stringify({ type: "error", status: 400, error: { type: "invalid_request_error", message } }) });

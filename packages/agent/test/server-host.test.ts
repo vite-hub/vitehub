@@ -73,6 +73,23 @@ describe("Agent Invocation host recovery", () => {
     await expect(Promise.resolve(store.get("other"))).resolves.toMatchObject({ status: "running" })
   })
 
+  it("fails the Invocation when its interrupted steps cannot be saved", async () => {
+    const backing = createMemoryAgentInvocationStore()
+    const createdAt = "2026-08-30T10:00:00.000Z"
+    backing.create({ createdAt, id: "interrupted", observations: [], status: "running", traceId: "trace", updatedAt: createdAt })
+    const store = { ...backing, getSteps: () => [{ key: "begin", value: "1" }] }
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    await expect(failInterruptedAgentInvocations(store, {
+      before: Date.parse("2026-08-30T11:00:00.000Z"),
+      interruptedSteps: async () => { throw new Error("index conflict") },
+      recover: () => true,
+    })).resolves.toBe(1)
+    await expect(Promise.resolve(store.get("interrupted"))).resolves.toMatchObject({ status: "failed" })
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("steps could not be saved"), expect.objectContaining({ message: "index conflict" }))
+    error.mockRestore()
+  })
+
   it("does not fail or emit again from a stale recovery scan", async () => {
     const store = createMemoryAgentInvocationStore()
     const createdAt = "2026-08-30T10:00:00.000Z"

@@ -292,6 +292,12 @@
       "description": "Diffs and files with syntax highlighting: a patch, two files, a parsed diff, one file, a file with conflicts, and a list of files. The Pierre engine loads from @vite-hub/ui/diffs only when one renders."
     },
     {
+      "name": "review-diff",
+      "type": "registry:component",
+      "title": "Review diff",
+      "description": "A pull request diff reader: files and hunks in a reading order of groups, with collapsible files and comments on lines. Each hunk shows one time."
+    },
+    {
       "name": "file-tree",
       "type": "registry:component",
       "title": "File tree",
@@ -628,6 +634,12 @@
       "description": "A patch shown as a diff."
     },
     {
+      "name": "example-review-diff",
+      "type": "registry:block",
+      "title": "Review diff example",
+      "description": "A pull request diff in a reading order, with one comment on a line."
+    },
+    {
       "name": "example-file-tree",
       "type": "registry:block",
       "title": "File tree example",
@@ -724,6 +736,12 @@
       ]
     },
     {
+      "name": "document-editor",
+      "type": "registry:component",
+      "title": "Document editor",
+      "description": "A document page: the document header with its title, actions and properties, a switch between the visual editor and the Markdown source, and your editor below."
+    },
+    {
       "name": "example-markdown",
       "type": "registry:block",
       "title": "Markdown example",
@@ -818,6 +836,18 @@
       "type": "registry:component",
       "title": "Trace run",
       "description": "A run and its steps as a trace, with each step's attributes in a code block."
+    },
+    {
+      "name": "document-header",
+      "type": "registry:component",
+      "title": "Document header",
+      "description": "A document title, actions and metadata, with secondary fields that expand on request."
+    },
+    {
+      "name": "workbench",
+      "type": "registry:component",
+      "title": "Workbench",
+      "description": "Main content beside a resizable panel with tabs that stay mounted while you switch between them."
     },
     {
       "name": "agent-session",

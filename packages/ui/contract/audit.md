@@ -8,7 +8,7 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 
 | Family | Today | Redesigned | Breaks | Unit |
 | --- | --- | --- | --- | --- |
-| `PrimitiveRailLayout`, `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem` | Section navigation, sidebar and page slots | Use the render slot for links and the default slot for icons | none | U4 |
+| `PrimitiveRailLayout`, `PrimitiveRailSidebar`, `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem` | Section navigation, sidebar and page slots, a sidebar set from the page, a drawer sidebar beside the rail | Use the render slot for links and the default slot for icons | none | U4 |
 | `SidebarFooter` | Registry footer with a default slot | Export the footer and add `stacked`, `#actions` and `#trailing` | none | U4 |
 | `Button`, `Icon`, `Tooltip`, `TabList` | Shared actions, icon provider, hints and view switches | Use slots for the button icons and tab labels | none | U4 |
 | `Empty` | `title`, `description`, `tone`, `size`, `variant` | Keep the default slot and add icon and action slots | none | U4 |
@@ -34,6 +34,7 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 | `CodeBlock`, `CodeBlockActions`, `CodeBlockContent`, `CodeBlockCopyButton`, `CodeBlockFooter`, `CodeBlockHeader`, `CodeBlockLine`, `CodeBlockTitle` | `CodeBlock`: `size: "default" \| "sm"`, `variant: "default" \| "destructive"`; `CodeBlockLine`: `variant: "default" \| "added" \| "removed" \| "highlighted"`; `CodeBlockContent`: `lineNumbers`, `startLine`, `wrap` | `CodeBlock`: `size: "sm" \| "md"`, `tone: "neutral" \| "error"`; `CodeBlockLine`: `kind: "added" \| "removed" \| "highlighted"` (no value = plain); `CodeBlockCopyButton` takes the `CopyButton` props | `size="default"` to `"md"`, `CodeBlock` `variant` to `tone`, `CodeBlockLine` `variant` to `kind` | U5 |
 | `CodeView`, `FileDiff`, `FileView`, `MultiFileDiff`, `PatchDiff`, `UnresolvedFile` | Wrappers of `@pierre/diffs` with `options`, `selectedLines`, `scrollToSelectedLines`, `lineAnnotations`; no `data-slot`, no exported types | Same props; root `data-slot` (`code-view`, `file-diff`, ...); exported `<Name>Props` | none | U5 |
 | `FileTree` | `paths`, `model`, `options`, `searchLabel`, `selectedPath` with `update:selectedPath`; no `data-slot` | `v-model:selected-path` with `defaultSelectedPath`; root `data-slot="file-tree"` | none, adds `defaultSelectedPath` | U5 |
+| `ReviewDiff` | New in this unit | `files`, `groups`, `annotations`, `v-model:selected-lines` with `defaultSelectedLines`, `collapseAbove`, `otherLabel`, `noPatchLabel`; slots `group-header`, `file-header`, `annotation`, `chevron`; root `data-slot="review-diff"`. `PatchDiff` and `PierreDiff` get a default slot for annotation content | none | U5 |
 | `PierreCodeView`, `PierreDiff`, `PierreFile`, `PierreUnresolvedFile` | Diff engine adapters for the registry parts | Exported `<Name>Props` and root `data-slot` defaults | none | U5 |
 | `PierreFileTree` | Tree engine adapter for the registry part | Exported props and emits types, root `data-slot="pierre-file-tree"`, and `defaultSelectedPath` for a tree that owns its model | none | U5 |
 | `Markdown` | `value`, `components`, `plugins`, `options`, `streaming`; `components` is `Record<string, any>` | Same props with `Record<string, Component>`; root `data-slot="markdown"` | none | U5 |
@@ -69,6 +70,9 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 
 | Family | Today | Redesigned | Breaks | Unit |
 | --- | --- | --- | --- | --- |
+| `DocumentHeader`, `DocumentHeaderRow` | Document title, actions and expandable metadata | `v-model:expanded`, `#title`, `#actions`, `#default`, `#more` | none | U8 |
+| `DocumentEditor` | A document header above the editor of the app | `v-model`, `v-model:mode`, `sourceToggle`, `#actions`, `#properties`, `#more`, `#toolbar`, `#default`, `#source`, `#body` | none | U8 |
+| `Workbench` | Main content and a resizable panel with tabs | `v-model:panel-open`, `v-model:surface`, `surfaces`, `#surface`, `#panel-controls`, `#launcher` | none | U8 |
 | `AgentSession`, `AgentSessionDetailsRow`, `AgentSessionDetailsSection`, `AgentSessionTimeline`, `AgentSessionWorkGroup` | `AgentSession`: `maximized`, `panelOpen`, `surface` with `update:*`, `defaultDetailsOpen` (default `true`), `defaultPanelOpen`, `defaultSurface`, `defaultWidth`; `AgentSessionDetailsRow`: `icon: string`, `tone: "default" \| "muted" \| ...` | `v-model:maximized`, `v-model:panel-open`, `v-model:surface`, each with `default<Key>`; `defaultDetailsClosed` (default `false`); `AgentSessionDetailsRow`: `#icon` slot, `tone` from the vocabulary | `defaultDetailsOpen` to `defaultDetailsClosed`, `icon` to `#icon`, `tone="default"` and `"muted"` to `"neutral"` | U8 |
 | `Trace`, `TraceCollapsible`, `TraceCollapsibleContent`, `TraceCollapsibleTrigger`, `TraceDescription`, `TraceIcon`, `TraceLine`, `TraceTitle`, `TraceRun` | `TraceCollapsible`: `open`, `defaultOpen`; `TraceLine`: `status`; `TraceRun`: `run`, `defaultOpen`, no `data-slot` | Same; `TraceRun` renders `data-slot="trace-run"`; exported types | none | U8 |
 | `AgentSessionTitle` | No separate title part | Heading with `data-slot="agent-session-title"` and a default slot | none | U8 |

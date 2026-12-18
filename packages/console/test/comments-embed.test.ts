@@ -7,13 +7,14 @@ import { serveHostedComments } from "../src/assets.ts"
 import { readConsoleAssets } from "../src/assets-build.ts"
 import { commentsEmbedFrameScript, serveCommentsEmbed, serveCommentsProject } from "../src/comments-embed.ts"
 
-const table = "CREATE TABLE `console_projects` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `url` text NOT NULL, `label` text, `key_sealed` text NOT NULL, `public_key` text NOT NULL, `created_by` text NOT NULL, `created_at` integer NOT NULL, UNIQUE (`team_id`, `url`))"
+const table = "CREATE TABLE `console_projects` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `url` text NOT NULL, `label` text, `key_sealed` text NOT NULL, `public_key` text NOT NULL, `created_by` text NOT NULL, `created_at` integer NOT NULL, `archived_at` integer, `archived_by` text, UNIQUE (`team_id`, `url`))"
 const get = (path: string, method = "GET") => new Request(`https://console.example.com${path}`, { method })
 
 async function database() {
   const client = createClient({ url: ":memory:" })
   await client.execute(table)
-  await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, 'sealed', 'key', 'user', 0)", args: ["p-1", "https://docs.example.com/guide/?a=1"] })
+  await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, 'sealed', 'key', 'user', 0, NULL, NULL)", args: ["p-1", "https://docs.example.com/guide/?a=1"] })
+  await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, 'sealed', 'key', 'user', 0, 1, 'user')", args: ["p-trash", "https://old.example.com"] })
   return drizzle({ client })
 }
 
@@ -43,9 +44,9 @@ describe("the hosted Comments embed", () => {
     expect(await page.text()).toBe(direct)
   })
 
-  it("refuses unknown projects and other methods", async () => {
+  it("refuses unknown projects, a project in Trash, and other methods", async () => {
     const db = await database()
-    for (const path of ["/comments/p-2/embed", "/comments/%E0%A4%A/embed", "/comments//embed"]) {
+    for (const path of ["/comments/p-2/embed", "/comments/p-trash/embed", "/comments/%E0%A4%A/embed", "/comments//embed"]) {
       const response = await serveCommentsEmbed(get(path), db)
       expect(response.status, path).toBe(404)
       expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'none'")
@@ -77,10 +78,10 @@ describe("the project of a Console key", () => {
     await client.execute(table)
     await client.execute("CREATE TABLE organization (id text PRIMARY KEY, name text NOT NULL)")
     await client.execute("INSERT INTO organization VALUES ('team', 'Cocina'), ('other', 'Recipe editors')")
-    await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, 'sealed', ?, 'user', 0)", args: ["p-cocina", "https://cocina.example.com", publicKey] })
-    await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, 'sealed', ?, 'user', 0)", args: ["p-shop", "https://cocina.example.com/shop", "s".repeat(43)] })
-    await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'other', ?, NULL, 'sealed', ?, 'user', 0)", args: ["p-shop-other", "https://cocina.example.com/shop/", "t".repeat(43)] })
-    await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, '', '', 'user', 0)", args: ["p-unlinked", "https://cocina.example.com/old"] })
+    await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, 'sealed', ?, 'user', 0, NULL, NULL)", args: ["p-cocina", "https://cocina.example.com", publicKey] })
+    await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, 'sealed', ?, 'user', 0, NULL, NULL)", args: ["p-shop", "https://cocina.example.com/shop", "s".repeat(43)] })
+    await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'other', ?, NULL, 'sealed', ?, 'user', 0, NULL, NULL)", args: ["p-shop-other", "https://cocina.example.com/shop/", "t".repeat(43)] })
+    await client.execute({ sql: "INSERT INTO console_projects VALUES (?, 'team', ?, NULL, '', '', 'user', 0, NULL, NULL)", args: ["p-unlinked", "https://cocina.example.com/old"] })
     return drizzle({ client })
   }
 

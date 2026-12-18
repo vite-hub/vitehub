@@ -13,11 +13,11 @@ afterEach(() => {
 const head = "a".repeat(40)
 const resources: Record<string, unknown> = {
   "/repos/acme/web/pulls/1": { number: 1, state: "open", head: { sha: head, ref: "fix" }, base: { sha: "b".repeat(40), ref: "main" }, mergeable: true, mergeable_state: "clean" },
-  "/repos/acme/web/issues/1/comments?per_page=100&page=1": [{ id: 10, body: "looks good", user: { login: "maxi" } }],
-  "/repos/acme/web/pulls/1/reviews?per_page=100&page=1": [{ id: 20, state: "APPROVED", user: { login: "maxi" } }],
-  "/repos/acme/web/pulls/1/comments?per_page=100&page=1": [],
-  [`/repos/acme/web/commits/${head}/check-runs?per_page=100&page=1`]: { total_count: 1, check_runs: [{ id: 30, name: "test", status: "completed", conclusion: "success" }] },
-  [`/repos/acme/web/commits/${head}/statuses?per_page=100&page=1`]: [{ id: 40, context: "ci", state: "success" }],
+  "/repos/acme/web/issues/1/comments?per_page=100": [{ id: 10, body: "looks good", user: { login: "maxi" } }],
+  "/repos/acme/web/pulls/1/reviews?per_page=100": [{ id: 20, state: "APPROVED", user: { login: "maxi" } }],
+  "/repos/acme/web/pulls/1/comments?per_page=100": [],
+  [`/repos/acme/web/commits/${head}/check-runs?per_page=100`]: { total_count: 1, check_runs: [{ id: 30, name: "test", status: "completed", conclusion: "success" }] },
+  [`/repos/acme/web/commits/${head}/statuses?per_page=100`]: [{ id: 40, context: "ci", state: "success" }],
 }
 
 function fakeGitHub() {

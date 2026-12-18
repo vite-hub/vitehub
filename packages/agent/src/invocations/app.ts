@@ -1,7 +1,7 @@
 import { invariantError } from "@vite-hub/internal/invariant"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { registerChatStreamSql } from "../internal/chat-stream-sql.ts"
-import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../invocations.ts"
+import { agentInvocationsAreInstanceLocal, createMemoryAgentInvocationStore, defineAgentInvocations, markInstanceLocalAgentInvocationStore } from "../invocations.ts"
 import { createDefaultAgentInvocations, defaultAgentInvocationsUrlEnv } from "./default-core.ts"
 import { defaultAgentJournalPostgresPrefix } from "./postgres-table-names.ts"
 
@@ -162,7 +162,7 @@ function deferredDatabaseStore(options: DatabaseAgentInvocationStoreOptions): Ag
     update: async (...args) => await (await store()).update(...args),
   }
   registerChatStreamSql(deferred, () => databaseChatStreamSql(options.database))
-  return deferred
+  return markInstanceLocalAgentInvocationStore(deferred, async () => agentInvocationsAreInstanceLocal(await store()))
 }
 
 function journal(setting: AgentInvocationsStoreName | AgentInvocationsStoreOptions): AgentInvocations {
