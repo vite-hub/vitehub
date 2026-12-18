@@ -188,6 +188,50 @@ describe("rooms of a definition without a document", () => {
     expect(bob!.notices).toEqual([])
   })
 
+  it("counts the open connections of a room and of each user scope, notice-only clients included", async () => {
+    const server = createTestServer({
+      ...presenceDefinition(),
+      awareness: false,
+      scope: "user",
+      identify: ({ request }) => ({ id: request.headers.get("x-person")! }),
+    })
+    const ada = await server.connect("counted?notices=1", { headers: { "x-person": "ada" } })
+    await server.connect("counted?notices=1", { headers: { "x-person": "ada" } })
+    await server.connect("counted?notices=1", { headers: { "x-person": "grace" } })
+    await settle()
+
+    expect(await useRealtime("docs").room("counted", { user: "ada" }).connections()).toEqual([undefined, 2])
+    expect(await useRealtime("docs").room("counted", { user: "grace" }).connections()).toEqual([undefined, 1])
+    expect(await useRealtime("docs").room("counted", { user: "bob" }).connections()).toEqual([undefined, 0])
+    expect(await useRealtime("docs").room("counted", { user: "ada" }).people()).toEqual([undefined, []])
+
+    ada.close()
+    await settle()
+    expect(await useRealtime("docs").room("counted", { user: "ada" }).connections()).toEqual([undefined, 1])
+  })
+
+  it("counts the sockets that stayed open while the Durable Object hibernated", async () => {
+    const sql = new FakeSql()
+    const server = createTestServer({ ...presenceDefinition(), scope: "user" }, { durable: sql })
+    const sockets = ["ada", "ada", "grace"].map((id, index) => ({
+      deserializeAttachment: () => ({ i: `${id}-${index}`, t: new Set([`vitehub:realtime:${JSON.stringify(["docs", "page", `user:${id}`])}`]) }),
+      send: vi.fn(),
+    }))
+    const fetch = vi.fn((request: Request) => {
+      const inside = new Request(request.url, request) as Request & { runtime?: unknown }
+      inside.runtime = { cloudflare: { env: {}, context: { getWebSockets: () => sockets, storage: { sql: sql.carrier } } } }
+      return server.handler.fetch(inside)
+    })
+    const durableObjects = { idFromName: (name: string) => name, get: () => ({ fetch }) }
+
+    const count = (user: string) => runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => useRealtime("docs").room("page", { user }).connections())
+
+    expect(await count("ada")).toEqual([undefined, 2])
+    expect(await count("grace")).toEqual([undefined, 1])
+    expect(await count("bob")).toEqual([undefined, 0])
+    expect(sockets.every(socket => socket.send.mock.calls.length === 0)).toBe(true)
+  })
+
   it("delivers a list of user rooms in one Durable Object call and one scan of its sockets", async () => {
     const sql = new FakeSql()
     const server = createTestServer({ ...presenceDefinition(), scope: "user" }, { durable: sql })
