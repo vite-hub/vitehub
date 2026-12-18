@@ -523,7 +523,7 @@ Read more in the [`@vite-hub/comments` README](https://github.com/vite-hub/viteh
 - A pin is a button. Its label has the number, author, and start of the comment, such as "Comment 3 by Ana Ruiz: Make this bigger", and says when the thread is resolved. `aria-expanded` shows if its thread is open.
 - An open thread is a `dialog` named "Comment 3". Opening it moves focus into it. Closing it returns focus to its pin, unless the reader moved focus elsewhere.
 - The composer has a label. Its box is a `combobox`. While the mention menu is open, the box has `aria-expanded="true"`, `aria-controls`, and `aria-activedescendant`. The menu is a `listbox`. A menu with no one to show is a `status` with one line and no options, so the box keeps `aria-expanded="false"`.
-- In `CommentPanel`, threads are buttons in a list. Back moves focus to the thread that was open, and so does Close of an `inline` thread. The Open and Resolved filters have `aria-pressed`. Each source chip is a button with `aria-pressed`, in a group named "Sources".
+- In `CommentPanel`, threads are buttons in a list. Back moves focus to the thread that was open, and so does Close of an `inline` thread, or the first row when the thread no longer belongs to the list. The Open and Resolved filters have `aria-pressed`. Each source chip is a button with `aria-pressed`, in a group named "Sources".
 - Deleting the first message asks first, because it deletes the thread.
 - The toolbar is a `toolbar`. The comment button has `aria-pressed` and `aria-keyshortcuts="C"`.
 - The bar over selected text is a `group` named "Selected text". Its buttons have `aria-keyshortcuts`, `C` for Comment and `E` for Suggest.

@@ -106,6 +106,12 @@ describe("CommentPanel inline", () => {
     await wrapper.get("[data-slot=comment-thread] [aria-label=Close]").trigger("click");
     await flushPromises();
     expect(wrapper.findAll("[data-slot=comment-panel-item]").map(row => row.attributes("data-thread-id"))).toEqual(["thread-2", "thread-3"]);
+    expect(document.activeElement?.getAttribute("data-thread-id")).toBe("thread-2");
+  });
+
+  it("shows a thread that is open although its status is not the filter", async () => {
+    const { wrapper } = await panel({ inline: true, status: "resolved", thread: "thread-1" });
+    expect(wrapper.get("[data-slot=comment-panel-items] > li").find("[data-slot=comment-thread]").exists()).toBe(true);
   });
 
   it("closes the open thread when the filter changes, and keeps it when a draft is unsent", async () => {

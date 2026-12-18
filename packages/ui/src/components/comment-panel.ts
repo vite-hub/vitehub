@@ -113,16 +113,11 @@ export const CommentPanel = defineComponent({
       state.threads.value.filter((thread) => state.scope.value === "site" || sameSubject(thread.subject, state.subject.value)),
     );
     const opened = useSelectedComment(state.threads, threadId);
-    const kept = ref<string | undefined>();
     const rows = computed(() =>
-      scoped.value.filter((thread) => thread.status === status.value || thread.id === kept.value),
+      scoped.value.filter((thread) => thread.status === status.value || (props.inline && thread.id === opened.value?.id)),
     );
     const single = computed(() => (props.inline ? undefined : opened.value));
 
-    watch(() => [opened.value?.id, opened.value?.status], ([id, current], [previousId, previous]) => {
-      if (id !== previousId) kept.value = undefined;
-      else if (props.inline && id !== undefined && current !== previous) kept.value = id;
-    });
     watch(opened, (thread, _previous, onCleanup) => {
       if (thread) onCleanup(state.retainMark(thread.id));
     }, { immediate: true, flush: "sync" });
@@ -149,7 +144,6 @@ export const CommentPanel = defineComponent({
         if (expandedHasDraft()) return;
         setThread(null);
       }
-      kept.value = undefined;
       localStatus.value = value;
       emit("update:status", value);
     }
@@ -169,7 +163,7 @@ export const CommentPanel = defineComponent({
       setThread(null);
       void nextTick(() => {
         const rowsOf = root.value?.querySelectorAll<HTMLElement>("[data-slot='comment-panel-item']") ?? [];
-        [...rowsOf].find((row) => row.dataset.threadId === id)?.focus();
+        ([...rowsOf].find((row) => row.dataset.threadId === id) ?? rowsOf[0])?.focus();
       });
     }
     const { enabled: attachmentsOn, prepare, queued } = useCommentAttachments(state, props);
