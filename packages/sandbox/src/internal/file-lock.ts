@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rmdir, rm, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 
@@ -23,11 +23,9 @@ export async function acquireFileLock(
         if (error.code !== "EEXIST") throw error;
         const staleToken = await staleLock(path);
         if (staleToken) {
-          const tombstone = `${path}.stale-${staleToken}`;
-          await rename(path, tombstone).then(
-            () => true,
-            () => false,
-          );
+          await rmdir(path).catch(async () => {
+            if ((await staleLock(path)) === staleToken) await rename(path, `${path}.stale-${staleToken}`);
+          }).catch(() => undefined);
           return false;
         }
         return false;

@@ -1,4 +1,5 @@
 {
+  "packages/sandbox/test/file-lock.test.ts": 1,
   "packages/sandbox/test/task/check.test.ts": 2,
   "packages/sandbox/test/task/cloudflare-runtime-provider.test.ts": 1,
   "packages/sandbox/test/task/cloudflare-shared-sandbox.test.ts": 1,
