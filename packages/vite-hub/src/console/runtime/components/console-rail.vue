@@ -15,7 +15,7 @@ import { isConsoleSignInRequired, requestConsoleOperation } from "../client/requ
 import { consoleNavigationError, loadConsoleNavigation, resolveConsoleSectionDetails, subscribeConsoleNavigation } from "../client/sections";
 import { openConsoleAddPrimitive } from "../client/add-primitive";
 import { consoleSiteAccessProject } from "../client/site-access";
-import { closeConsoleSidebarDrawer, consoleAddPrimitiveOpen, consoleSidebarOpen, openConsoleSearch } from "../client/sidebar";
+import { closeConsoleSidebarDrawer, consoleAddPrimitiveOpen, consoleSidebarLabels, openConsoleSearch } from "../client/sidebar";
 import { decodeAgentRouteParam, resolveConsoleRouteName } from "../console-route";
 import { consoleGoToKey, consoleOverviewShortcut, consoleSectionGroupLabels, consoleSectionPageRouteName, consoleSectionShortcut, groupConsoleSections, resolveConsoleSectionGroup } from "../sections";
 import ConsoleProjectSwitcher from "./console-project-switcher.vue";
@@ -229,7 +229,7 @@ onBeforeUnmount(() => {
     <ConsoleAddPrimitive v-if="addPrimitiveLoaded" :app-name="app.name" :navigation="navigation" />
 
     <template #footer>
-      <SidebarFooter class="p-0" :stacked="!consoleSidebarOpen">
+      <SidebarFooter class="p-0" :stacked="!consoleSidebarLabels">
         <template #actions>
           <ConsoleAccountMenu v-if="projects.mode === 'account'" icon-only />
           <ConsoleUserMenu v-else />
