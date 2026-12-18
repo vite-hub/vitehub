@@ -50,12 +50,13 @@ export async function runQueuedAgentTurn(job: { attempts: number, payload: Agent
     if (error) throw error
     return
   }
+  const invocationId = invocations && await agentInvocationId(runId, journalAgentName)
   const ended = async () => {
-    const record = await invocations?.getByRunId(runId, journalAgentName)
+    const record = invocationId ? await invocations?.getSummary(invocationId) : undefined
     return record !== undefined && terminalStatus(record.status)
   }
   if (await ended()) return
-  if (invocations && !payload.invocationClaimToken && await agentInvocationClaimState(invocations, await agentInvocationId(runId, journalAgentName)) === "held") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
+  if (invocations && invocationId && !payload.invocationClaimToken && await agentInvocationClaimState(invocations, invocationId) === "held") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
   let cause: unknown
   try {
     const input = job.signal ? { ...payload.input, abortSignal: job.signal } : payload.input
