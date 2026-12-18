@@ -574,9 +574,10 @@ function contentTools(
   }
   const metadata = (operation: string) => ({ content: { collections: names, operation } })
 
+  const readTool: typeof defineInternalTool = tool => defineInternalTool({ ...tool, replay: "safe" })
   const tools: AgentToolSet = {}
   if (options.enabled.has("read")) {
-    tools.content_list_collections = defineInternalTool<Record<string, never>>({
+    tools.content_list_collections = readTool<Record<string, never>>({
       description: "List the Content collections and singletons this Agent can use, with their fields, format, Comark components and props, locales (source locale first), and what the current user may do in each.",
       execute: async () => ({
         collections: await Promise.all(scoped.map(async (entry) => {
@@ -602,7 +603,7 @@ function contentTools(
       name: "content_list_collections",
       title: "Listed Content collections",
     })
-    tools.content_list_documents = defineInternalTool<ListDocumentsInput>({
+    tools.content_list_documents = readTool<ListDocumentsInput>({
       description: `List documents in a collection without their body. Filter by field values, search text, sort, and page with nextCursor. Requires read access, and lists only the documents the user may read. ${untrusted}`,
       execute: async (input, execution) => {
         const target = collection(input?.collection)
@@ -657,7 +658,7 @@ function contentTools(
       name: "content_list_documents",
       title: "Listed Content documents",
     })
-    tools.content_get_document = defineInternalTool<GetDocumentInput>({
+    tools.content_get_document = readTool<GetDocumentInput>({
       description: `Read one document with its fields, Markdown body, digest, and any field issues of a draft. Pass the digest as ifDigest when you save it. In a collection with locales, source gives the source locale version on the same ref: pass source.digest as sourceDigest when you save a translation of this text. Requires read access to the document. ${untrusted}`,
       execute: async (input) => {
         const target = collection(input?.collection)
@@ -697,7 +698,7 @@ function contentTools(
       name: "content_get_document",
       title: "Read a Content document",
     })
-    tools.content_status = defineInternalTool<StatusInput>({
+    tools.content_status = readTool<StatusInput>({
       description: "Compare draft and published documents in a collection. Each entry has a state: draft (never published), published (no changes), changed (unpublished edits), or deleted (removed from the draft). Its draft digest is what content_publish and content_schedule take. `issues` counts field issues that block publishing, `schedule` names a scheduled publish, and in a collection with locales `translations` gives each translation as current, stale, or missing. Requires read access, and lists only the documents the user may read.",
       execute: async (input) => {
         const target = collection(input?.collection)
@@ -732,7 +733,7 @@ function contentTools(
     })
     const localized = scoped.filter(entry => entry.locales && entry.locales.length > 1)
     if (localized.length) {
-      tools.content_list_translations = defineInternalTool<ListTranslationsInput>({
+      tools.content_list_translations = readTool<ListTranslationsInput>({
         description: "List the documents whose translation in a locale is missing, or stale because the source locale document changed since it was translated. To translate one, read the source with content_get_document (ref: draft), then save the translation with content_save_draft, the locale, and sourceDigest set to the source.digest of that read. The save records which source version it was made from. Requires read access, and lists only the documents the user may read.",
         execute: async (input) => {
           const target = collection(input?.collection)
@@ -765,7 +766,7 @@ function contentTools(
         title: "Listed Content translations",
       })
     }
-    tools.content_list_schedules = defineInternalTool<ListSchedulesInput>({
+    tools.content_list_schedules = readTool<ListSchedulesInput>({
       description: "List scheduled publishes, earliest first: pending, overdue (late without a run), and failed (a draft changed or became invalid, so nothing was published). Lists only schedules whose documents the user may read.",
       execute: async (input) => {
         const target = input?.collection === undefined ? undefined : collection(input.collection)

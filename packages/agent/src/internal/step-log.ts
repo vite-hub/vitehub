@@ -1,15 +1,24 @@
 /**
- * Step log of one Workflow turn of the model Driver.
+ * Step log of one Workflow turn or inline Chat turn of the model Driver.
  *
  * The log holds each finished model call and each tool call of the main loop under a key, so that a
- * Workflow retry of an interrupted turn gives the loop the recorded results and continues after them.
+ * retry of an interrupted turn gives the loop the recorded results and continues after them.
  * `put` adds a step only while this attempt holds the Invocation and the key is new. When a model step
  * or the start of a tool call is not confirmed, the call fails, so a log never has a gap that a retry
- * could run a second time.
+ * could run a second time. A streamed model call is one step, recorded when its stream ends, in the shape
+ * of a generate result, so a retry can replay it as a stream or as a generate result. The AI SDK starts
+ * the tools of a streamed call after the last part of its stream, so that step is in the log first. An
+ * error part in a stream ends the log, because a replay cannot give that error back. The
+ * first step holds a fingerprint of the model and of the name and input schema of each tool, because a
+ * recorded step is valid only for them. A retry with another fingerprint
+ * does not continue. Instructions are not in the fingerprint: they can be different in each attempt. The
+ * log does not hold the calls after the loop, such as an output repair call. A retry of an attempt that
+ * stopped after the loop replays the loop and makes those calls again.
  */
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { readAgentErrorProperty } from "../agent-error.ts"
 import type { LanguageModelMiddleware } from "ai"
+import { loadAiSdk } from "./ai-sdk-runtime.ts"
 
 const formatVersion = "1"
 const maxStepLength = 1_048_576
@@ -17,6 +26,11 @@ const bytesTag = "$vitehub.bytes"
 const dateTag = "$vitehub.date"
 
 type GenerateResult = Awaited<ReturnType<NonNullable<LanguageModelMiddleware["wrapGenerate"]>>>
+type StreamResult = Awaited<ReturnType<NonNullable<LanguageModelMiddleware["wrapStream"]>>>
+type StreamPart = StreamResult["stream"] extends ReadableStream<infer Part> ? Part : never
+type Content = GenerateResult["content"][number]
+type TextContent = Extract<Content, { type: "reasoning" | "text" }>
+type ModelStep = Pick<GenerateResult, "content" | "finishReason" | "providerMetadata" | "usage" | "warnings"> & { response?: Pick<NonNullable<GenerateResult["response"]>, "id" | "modelId" | "timestamp"> }
 type ToolCallOutcome = { output: unknown } | { error: { code?: unknown, message: string, name: string } }
 
 export interface AgentStepToolCall {
@@ -31,10 +45,11 @@ export interface AgentStepToolCall {
 }
 
 export interface AgentStepLog {
-  /** Starts the log before the main loop. Returns false when the turn runs without a log. */
-  begin(): Promise<boolean>
-  /** Marks the end of the main loop. A retry does not continue past it. */
-  end(): Promise<void>
+  /**
+   * Starts the log before the main loop. Returns false when the turn runs without a log.
+   * Throws `AGENT_INVOCATION_DRIVER_INTERRUPTED` when the steps of an interrupted attempt have another `definition`.
+   */
+  begin(definition: string): Promise<boolean>
   middleware: LanguageModelMiddleware
   /** Loads the steps of an interrupted attempt. Returns false when a retry cannot continue from them. */
   resume(steps: ReadonlyArray<{ key: string, value: string }>): boolean
@@ -62,26 +77,80 @@ function decodeStep(text: string): unknown {
   })
 }
 
-export function createAgentStepLog(put: (key: string, value: string) => Promise<boolean>): AgentStepLog {
+function collectStreamedStep(): (part: StreamPart) => ModelStep | undefined {
+  const content: Content[] = []
+  const open = new Map<string, TextContent>()
+  const step: Pick<ModelStep, "content" | "warnings"> & Partial<ModelStep> = { content, warnings: [] }
+  const append = (type: "reasoning" | "text", part: { delta?: string, id: string, providerMetadata?: Content["providerMetadata"] }) => {
+    const key = `${type}:${part.id}`
+    const item: TextContent = open.get(key) ?? { text: "", type }
+    if (!open.has(key)) {
+      open.set(key, item)
+      content.push(item)
+    }
+    item.text += part.delta ?? ""
+    if (part.providerMetadata) item.providerMetadata = part.providerMetadata
+    return item
+  }
+  return (part) => {
+    switch (part.type) {
+      case "text-start":
+      case "text-delta":
+        append("text", part)
+        return
+      case "text-end": {
+        const item = append("text", part)
+        if (item.type === "text" && part.citations) item.citations = part.citations
+        return
+      }
+      case "reasoning-start":
+      case "reasoning-delta":
+      case "reasoning-end":
+        append("reasoning", part)
+        return
+      case "tool-input-start":
+      case "tool-input-delta":
+      case "tool-input-end":
+      case "ping":
+      case "raw":
+      case "error":
+        return
+      case "stream-start":
+        step.warnings = part.warnings
+        return
+      case "response-metadata":
+        step.response = { id: part.id, modelId: part.modelId, timestamp: part.timestamp }
+        return
+      case "finish":
+        return { ...step, finishReason: part.finishReason, providerMetadata: part.providerMetadata, usage: part.usage }
+      default:
+        content.push(part)
+    }
+  }
+}
+
+export function createAgentStepLog(id: string, put: (key: string, value: string) => Promise<boolean>): AgentStepLog {
   const recorded = new Map<string, string>()
   let active = false
   let modelCalls = 0
-  const unconfirmed = () => agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record a step of the Workflow turn" })
-  const record = async (key: string, value: unknown): Promise<boolean> => {
-    const text = encodeStep(value)
-    if (text.length <= maxStepLength) return await put(key, text)
+  const unconfirmed = () => agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record a step of the turn" })
+  const stop = async (): Promise<boolean> => {
     if (!await put("incomplete", formatVersion)) return false
     active = false
     return true
   }
+  const record = async (key: string, value: unknown): Promise<boolean> => {
+    const text = encodeStep(value)
+    return text.length <= maxStepLength ? await put(key, text) : await stop()
+  }
   return {
-    async begin() {
-      active = recorded.has("begin") || await put("begin", formatVersion)
-      if (!active) console.warn("[vitehub] The Invocations store did not confirm the first step of this Workflow turn, so the turn runs without a step log, and a Workflow retry cannot continue it.")
+    async begin(definition) {
+      const begin = `${formatVersion}:${definition}`
+      const interrupted = recorded.get("begin")
+      if (interrupted !== undefined && interrupted !== formatVersion && interrupted !== begin) throw Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id }), { isRetryable: false as const })
+      active = interrupted !== undefined || await put("begin", begin)
+      if (!active) console.warn("[vitehub] The Invocations store did not confirm the first step of this turn, so the turn runs without a step log, and a retry cannot continue it.")
       return active
-    },
-    async end() {
-      if (active && !await put("loop-end", formatVersion)) throw unconfirmed()
     },
     middleware: {
       wrapGenerate: async ({ doGenerate }) => {
@@ -90,20 +159,48 @@ export function createAgentStepLog(put: (key: string, value: string) => Promise<
         const stored = recorded.get(key)
         if (stored !== undefined) {
           modelCalls++
-          // SAFETY: Only wrapGenerate below writes `model:` steps, in the shape of a generate result.
+          // SAFETY: Both middleware methods store model steps in the shape of a generate result.
           return decodeStep(stored) as GenerateResult
         }
         const result = await doGenerate()
         modelCalls++
         const { content, finishReason, providerMetadata, response, usage, warnings } = result
-        const step = { content, finishReason, providerMetadata, response: response && { id: response.id, modelId: response.modelId, timestamp: response.timestamp }, usage, warnings }
+        const step: ModelStep = { content, finishReason, providerMetadata, response: response && { id: response.id, modelId: response.modelId, timestamp: response.timestamp }, usage, warnings }
         if (!await record(key, step)) throw unconfirmed()
         return result
+      },
+      wrapStream: async (options) => {
+        if (!active) return await options.doStream()
+        const key = `model:${modelCalls}`
+        const stored = recorded.get(key)
+        if (stored !== undefined) {
+          modelCalls++
+          const { simulateStreamingMiddleware } = await loadAiSdk()
+          // SAFETY: wrapGenerate and wrapStream write each `model:` step as a ModelStep, which has the fields of a generate result that the simulated stream reads.
+          return await simulateStreamingMiddleware().wrapStream!({ ...options, doGenerate: async () => decodeStep(stored) as GenerateResult })
+        }
+        const result = await options.doStream()
+        modelCalls++
+        const stepAtLastPart = collectStreamedStep()
+        return {
+          ...result,
+          stream: result.stream.pipeThrough(new TransformStream<StreamPart, StreamPart>({
+            async transform(part, controller) {
+              if (active) {
+                const ended = stepAtLastPart(part)
+                const confirmed = part.type === "error" ? await stop() : !ended || await record(key, ended)
+                if (!confirmed) throw unconfirmed()
+              }
+              controller.enqueue(part)
+            },
+          })),
+        }
       },
     },
     resume(steps) {
       const entries = new Map(steps.map(step => [step.key, step.value]))
-      if (entries.get("begin") !== formatVersion || entries.has("incomplete") || entries.has("loop-end")) return false
+      const begin = entries.get("begin")
+      if (!(begin === formatVersion || begin?.startsWith(`${formatVersion}:`)) || entries.has("incomplete")) return false
       for (const [key, value] of entries) recorded.set(key, value)
       return true
     },
