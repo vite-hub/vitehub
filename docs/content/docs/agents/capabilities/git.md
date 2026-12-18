@@ -11,20 +11,7 @@ icon: i-lucide-git-branch
 
 ## Configure Git access
 
-```ts [server/agents/reviewer.ts] fragment
-import { defineAgent } from 'vite-hub/agent'
-import { git } from 'vite-hub/agent/capabilities'
-
-export default defineAgent({
-  driver: { model },
-  workspace,
-  capabilities: [
-    git({ mode: 'read' }),
-  ],
-})
-```
-
-Set `policy` to require approval for each write:
+`mode` defaults to `'read'`. Set `mode: 'write'` and `policy: 'require-approval'` to allow local fetches and branch switches with user approval:
 
 ```ts [server/agents/reviewer.ts] fragment
 import { defineAgent } from 'vite-hub/agent'
@@ -81,12 +68,7 @@ A Workspace that starts Sessions with `git` installed and allows write mode, eve
 
 ## Security and approval
 
-Only the commands and options above run. `policy` applies only to writes (`fetch`, `checkout`, `switch`); reads always run.
-
-- `"allow"` (default): no approval.
-- `"require-approval"`: runs after a user approves.
-- `"deny"`: rejects writes.
-- A function of `{ name, input }` returns one of these.
+Only the commands and options above run. `policy` applies only to writes (`fetch`, `checkout`, `switch`) and accepts `"allow"` (default), `"require-approval"`, `"deny"`, or a function of `{ name, input }`; reads always run.
 
 A policy cannot enable a blocked command. In a pull request run, `fetch` can use the Agent's forge access; no other credentials are added. `maxOutputLength` limits stdout and stderr for the model, not the command.
 
@@ -113,8 +95,4 @@ A policy cannot enable a blocked command. In a pull request run, `fetch` can use
 | `policy` | `AgentToolPolicyDecision \| function` | `"allow"` | Policy for writes. Reads stay allowed. |
 | `timeout` | `number` | `60000` | Milliseconds per Git command. |
 
-## Related pages
-
-- [Workspace primitive](/docs/workspace)
-- [Workspace shell](/docs/workspace/agent-capability)
-- [Official Capabilities](/docs/agents/capabilities/official)
+See [Workspace shell](/docs/workspace/agent-capability) and [Official Capabilities](/docs/agents/capabilities/official).

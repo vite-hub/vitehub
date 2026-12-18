@@ -19,35 +19,7 @@ Use `gmail()` for a Gmail account your team owns, [`email()`](/docs/email/agent-
 
 ### Define the Google Connection
 
-Enable [Connections](/docs/connections/get-started#define-a-connection). `google()` reads `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and ViteHub declares both in Server Env:
-
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    connections: true,
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { vitehub } from 'vite-hub'
-import { defineConfig } from 'vite'
-
-export default defineConfig({
-  plugins: [vitehub({
-    connections: true,
-  })],
-})
-```
-:::
-::
-
-Define a Connection with the `google()` preset. `gmail.readonly` covers search and read; `gmail.compose` covers drafts.
+Enable `connections: true` (see [Install and configure Connections](/docs/connections/get-started#install-and-configure)). `google()` reads `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and ViteHub declares both in Server Env. Define a Connection with the `google()` preset; `gmail.readonly` covers search and read, and `gmail.compose` covers drafts:
 
 ```ts [server/connections/google.ts]
 import { defineConnection } from 'vite-hub/connections'
@@ -149,8 +121,3 @@ Every Google request, including reads and denied calls, is recorded as activity 
 | --- | --- | --- | --- |
 | `connection` | `string` | `"google"` | Google Connection in `server/connections/`. |
 | `operations` | `Array<"search" \| "read" \| "draft">` | `["search", "read"]` | Tools to expose. `"draft"` adds `gmail_draft`. |
-
-## Related pages
-
-- [Connections](/docs/connections)
-- [Email Capability](/docs/email/agent-capability)

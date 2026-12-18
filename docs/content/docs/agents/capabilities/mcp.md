@@ -67,46 +67,9 @@ export default defineAgent({
 })
 ```
 
-No `if` around the Capability list is needed. Declare optional credentials in Server Env, such as `analyticsToken: env({ optional: true, secret: true })`, and return the server only when they exist:
+No `if` around the Capability list is needed. Declare optional credentials in [Server Env](/docs/env/configure), such as `analyticsToken: env({ optional: true, secret: true })`, and return the server only when they exist:
 
-::tabs{sync="framework"}
-:::tabs-item{label="Nuxt"}
-```ts [nuxt.config.ts]
-import { env } from 'vite-hub/env'
-
-export default defineNuxtConfig({
-  modules: ['vite-hub/nuxt'],
-  vitehub: {
-    env: {
-      server: {
-        analyticsToken: env({ optional: true, secret: true }),
-      },
-    },
-  },
-})
-```
-:::
-
-:::tabs-item{label="Vite"}
-```ts [vite.config.ts]
-import { defineConfig } from 'vite'
-import { vitehub } from 'vite-hub'
-import { env } from 'vite-hub/env'
-
-export default defineConfig({
-  plugins: [vitehub({
-    env: {
-      server: {
-        analyticsToken: env({ optional: true, secret: true }),
-      },
-    },
-  })],
-})
-```
-:::
-::
-
-```ts [server/agents/support.ts]
+```ts [server/agents/support.ts] fragment
 import { useServerEnv } from 'vite-hub/env'
 import { defineAgent } from 'vite-hub/agent'
 import { mcp } from 'vite-hub/agent/capabilities'
@@ -197,13 +160,7 @@ export default defineAgent({
 })
 ```
 
-`drop: false` removes the inherited `drop` server. `inherit: false` replaces the parent's `mcp()`:
-
-```ts
-import { mcp } from 'vite-hub/agent/capabilities'
-
-capabilities: [mcp({ servers: {}, inherit: false })]
-```
+`drop: false` removes the inherited `drop` server. Pass `inherit: false` (`mcp({ servers: {}, inherit: false })`) to replace the parent's `mcp()`.
 
 ## Authenticate through a Connection
 
@@ -286,52 +243,11 @@ The files exist only for that run and are never saved to the Workspace store. Ea
 - Each server can add at most 64 files and 1 MiB. A Skill that does not fit is left out whole.
 - Runs without a Workspace read no Skills.
 
-If Skills fail, the server keeps its tools. Servers without the resources capability have no Skills. Set `skills: false` to turn this off:
-
-```ts [server/agents/support.ts] fragment
-mcp({
-  servers: {
-    drop: { skills: false, transport: { type: 'http', url: 'https://drop.example.com/mcp' } },
-  },
-})
-```
+If Skills fail, the server keeps its tools. Servers without the resources capability have no Skills. Set `skills: false` on a server entry (for example, `drop: { skills: false, transport: { type: 'http', url: 'https://drop.example.com/mcp' } }`) to turn this off.
 
 ## Executor through `mcp()`
 
-[Executor](https://executor.sh/) keeps the credentials and policies of many services behind one MCP endpoint. Copy the endpoint from its **Connect** card.
-
-With an OAuth 2 Connection named `executor`:
-
-```ts [server/agents/support.ts] fragment
-mcp({
-  servers: {
-    executor: {
-      connection: 'executor',
-      transport: { type: 'http', url: 'https://executor.sh/acme/mcp' },
-    },
-  },
-})
-```
-
-Allow the transport with `access: { 'agent:support': { read: true, write: ['fetch'], approve: false } }`. The `executor` Connection can use your app's OAuth client or an [API key Connection](/docs/connections/configure#api-key-connections) with a personal Executor API key.
-
-Without Connections, send a personal Executor API key from Server Env in a resolver. Executor rejects organization keys for MCP sessions.
-
-```ts [server/agents/support.ts] fragment
-mcp({
-  servers: {
-    executor: () => {
-      const apiKey = useServerEnv().executorApiKey
-      return apiKey
-        ? remoteMcpServer({
-            headers: { Authorization: `Bearer ${apiKey.unseal()}` },
-            url: 'https://executor.sh/acme/mcp',
-          })
-        : undefined
-    },
-  },
-})
-```
+[Executor](https://executor.sh/) keeps the credentials and policies of many services behind one MCP endpoint (copy the URL from its **Connect** card, such as `https://executor.sh/acme/mcp`). Connect it through an OAuth 2 or [API key Connection](/docs/connections/configure#api-key-connections) named `executor` (using the same `connection` + `transport` form as [Authenticate through a Connection](#authenticate-through-a-connection), with `access: { 'agent:support': { read: true, write: ['fetch'], approve: false } }`), or without Connections via a `remoteMcpServer()` resolver reading a personal Executor API key from Server Env (same pattern as [Configure MCP servers](#configure-mcp-servers); Executor rejects organization keys for MCP sessions).
 
 The resolver runs per run, so a new key applies next run. Tools get names such as `mcp_executor_execute`. Lock them with `integrity: { executor: approvedExecutorTools }`.
 
@@ -365,23 +281,9 @@ console.log(JSON.stringify(approved, null, 2))
 Never build the baseline at startup; that trusts whatever the server returns first.
 
 ```ts [server/agents/support.ts] fragment
-import { defineAgent } from 'vite-hub/agent'
-import { mcp } from 'vite-hub/agent/capabilities'
-import { docsMcpServer } from '../mcp/docs'
-import { docsToolFingerprints } from '../mcp/docs-tool-fingerprints'
-
-export default defineAgent({
-  driver: { model },
-  capabilities: [
-    mcp({
-      integrity: {
-        docs: docsToolFingerprints,
-      },
-      servers: {
-        docs: docsMcpServer,
-      },
-    }),
-  ],
+mcp({
+  integrity: { docs: docsToolFingerprints },
+  servers: { docs: docsMcpServer },
 })
 ```
 
@@ -481,12 +383,7 @@ The server has no tool with this name, or the server entry lists `tools` without
 
 The tool did not answer within the `timeout` option, in milliseconds. Raise `timeout`, or pass `retries`.
 
-## Related pages
-
-- [Official capabilities](/docs/agents/capabilities/official)
-- [Custom capabilities](/docs/agents/capabilities/custom)
-- [Connections](/docs/connections)
-- [AI SDK MCP tool-definition drift](https://ai-sdk.dev/docs/ai-sdk-core/mcp-tools#detecting-tool-definition-drift-rug-pull)
+See [Official capabilities](/docs/agents/capabilities/official), [Custom capabilities](/docs/agents/capabilities/custom), and [AI SDK MCP tool-definition drift](https://ai-sdk.dev/docs/ai-sdk-core/mcp-tools#detecting-tool-definition-drift-rug-pull).
 
 ## Inspect servers and tools
 
