@@ -247,6 +247,19 @@ it("replays a binary view and a tool result exactly at the UTF-8 byte limit", as
   expect(retry.toolCall("text", true)?.replay?.()).toBe(text)
 })
 
+it("refuses a tool result one UTF-8 byte over the limit", async () => {
+  const steps = new Map<string, string>()
+  const report = vi.fn()
+  const log = createAgentStepLog("turn", report, async (key, value) => {
+    steps.set(key, value)
+    return true
+  })
+  await log.begin("model")
+  await log.toolCall("text", true)!.finish(`a${"界".repeat((1_048_576 - JSON.stringify({ output: "" }).length) / 3)}`)
+  expect(report).toHaveBeenCalledWith("oversized")
+  expect([...steps.keys()]).toEqual(["begin", "incomplete"])
+})
+
 it.each([["1", false], ["safe", false], ["never", true]])("treats a safe call that a %j start marker left interrupted as blocked: %s", async (marker, blocked) => {
   const stepLog = createAgentStepLog("invocation-1", vi.fn(), async () => true)
   expect(stepLog.resume([
