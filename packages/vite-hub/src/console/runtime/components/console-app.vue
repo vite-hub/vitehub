@@ -1049,16 +1049,13 @@ onBeforeUnmount(() => {
     <ConsoleDashboardSidebar
       v-if="!isUsageRoute"
       id="agent-sessions"
-      class="vitehub-console__sessions md:flex"
+      class="vitehub-console__sessions"
+      breakpoint="md"
       v-model:open="sessionsOpen"
       :default-size="16"
       :min-size="13"
       :max-size="26"
-      :menu="{ title: 'Agent sessions', description: 'Browse read-only Agent Invocations.' }"
       header-class="flex h-(--ui-header-height) shrink-0 items-center gap-1.5 p-0"
-      menu-header-class="flex h-(--ui-header-height) shrink-0 items-center gap-1.5 p-0 sm:px-6"
-      menu-class="md:hidden w-[calc(100vw-0.75rem)] max-w-none"
-      menu-backdrop-class="md:hidden"
       resizable
     >
       <template #header>

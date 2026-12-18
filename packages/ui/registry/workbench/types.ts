@@ -20,6 +20,7 @@ export interface WorkbenchProps {
   mainMinWidth?: number;
   keepMounted?: boolean;
   floatingToggle?: boolean;
+  floatable?: boolean;
   panelLabel?: string;
 }
 
@@ -40,4 +41,6 @@ export interface WorkbenchExposed {
   openSurface: (id: string) => void;
   closeSurface: (id: string) => void;
   togglePanel: () => void;
+  floatSurface: (id: string) => void;
+  dockSurface: (id: string) => void;
 }

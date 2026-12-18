@@ -276,6 +276,7 @@ export default defineConfig({
           "console-checkbox.vue",
           "console-radio-group.vue",
           "console-section-icon.vue",
+          "console-section-toggle.vue",
           "console-session-code-preview.vue",
           "console-session-code-language.ts",
           "console-session-actions.vue",
