@@ -4,7 +4,7 @@ import { installAgentRegistry } from "#vitehub/agent/registry"
 import { defineAgent } from "../../src/index.ts"
 import { runAgentInline } from "../../src/internal/agent-run.ts"
 import { sendAgentTurn } from "../../src/internal/turn-queue.ts"
-import { defineAgentInvocations } from "../../src/invocations.ts"
+import { agentInvocationId, defineAgentInvocations } from "../../src/invocations.ts"
 import { createLibsqlAgentInvocationStore } from "../../src/invocations/sqlite.ts"
 import { runQueuedAgentTurn } from "../../src/runtime/turn-queue.ts"
 import { runAgentWorkflowDefinition } from "../../src/runtime/workflow.ts"
@@ -33,7 +33,7 @@ if (driver === "vercel" || driver === "netlify") {
   await sendAgentTurn(async message => {
     if (!message.expiresRunId) await runQueuedAgentTurn({ attempts: phase === "restart" ? 2 : 1, payload: message })
     return [undefined]
-  }, { agent: name, id, name, payload, ...(driver === "netlify" ? { host: driver } : {}) })
+  }, { agent: name, id, name, payload, ...(driver === "netlify" ? { host: driver } : {}) }, await agentInvocationId(id, name))
 } else {
   try {
     await runAgentWorkflowDefinition(agent, { driver, id, name, payload }, runAgentInline)

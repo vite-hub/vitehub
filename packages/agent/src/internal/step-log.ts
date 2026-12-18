@@ -86,11 +86,15 @@ export function createAgentStepLog(put: (key: string, value: string) => Promise<
     middleware: {
       wrapGenerate: async ({ doGenerate }) => {
         if (!active) return await doGenerate()
-        const key = `model:${modelCalls++}`
+        const key = `model:${modelCalls}`
         const stored = recorded.get(key)
-        // SAFETY: Only wrapGenerate below writes `model:` steps, in the shape of a generate result.
-        if (stored !== undefined) return decodeStep(stored) as GenerateResult
+        if (stored !== undefined) {
+          modelCalls++
+          // SAFETY: Only wrapGenerate below writes `model:` steps, in the shape of a generate result.
+          return decodeStep(stored) as GenerateResult
+        }
         const result = await doGenerate()
+        modelCalls++
         const { content, finishReason, providerMetadata, response, usage, warnings } = result
         const step = { content, finishReason, providerMetadata, response: response && { id: response.id, modelId: response.modelId, timestamp: response.timestamp }, usage, warnings }
         if (!await record(key, step)) throw unconfirmed()

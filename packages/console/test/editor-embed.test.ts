@@ -5,12 +5,13 @@ import { describe, expect, it } from "vitest"
 import { consoleEditorEmbedFrameAncestor } from "../src/editor-embed.ts"
 import { consolePageHeaders } from "../src/page.ts"
 
-const table = "CREATE TABLE `console_projects` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `url` text NOT NULL, `label` text, `key_sealed` text NOT NULL, `public_key` text NOT NULL, `created_by` text NOT NULL, `created_at` integer NOT NULL, UNIQUE (`team_id`, `url`))"
+const table = "CREATE TABLE `console_projects` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `url` text NOT NULL, `label` text, `key_sealed` text NOT NULL, `public_key` text NOT NULL, `created_by` text NOT NULL, `created_at` integer NOT NULL, `archived_at` integer, `archived_by` text, UNIQUE (`team_id`, `url`))"
 
 async function database() {
   const client = createClient({ url: ":memory:" })
   await client.execute(table)
-  await client.execute({ sql: "INSERT INTO console_projects VALUES ('p-1', 'team', 'https://app.example.com/portal', NULL, 'sealed', 'key', 'user', 0)", args: [] })
+  await client.execute({ sql: "INSERT INTO console_projects VALUES ('p-1', 'team', 'https://app.example.com/portal', NULL, 'sealed', 'key', 'user', 0, NULL, NULL)", args: [] })
+  await client.execute({ sql: "INSERT INTO console_projects VALUES ('p-2', 'team', 'https://old.example.com/portal', NULL, 'sealed', 'key', 'user', 0, 1, 'user')", args: [] })
   return drizzle({ client })
 }
 
@@ -28,6 +29,7 @@ describe("the editor embed framing rule", () => {
   })
 
   it.each([
+    ["a project in Trash", "project=https%3A%2F%2Fold.example.com%2Fportal&path=%2Fcontent%2Fposts%2Fhello&embed=editor", "/open"],
     ["a project that no team linked", "project=https%3A%2F%2Fother.example.com&path=%2Fcontent%2Fa&embed=editor", "/open"],
     ["another mount of the same origin", "project=https%3A%2F%2Fapp.example.com&path=%2Fcontent%2Fa&embed=editor", "/open"],
     ["a project URL that is not valid", "project=javascript%3Aalert(1)&embed=editor", "/open"],

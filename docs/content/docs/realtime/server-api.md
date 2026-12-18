@@ -255,6 +255,11 @@ Realtime calls `verify(body, { fields })` each time it seeds a room from the
 stored document: when the room opens and after a re-seed. After you fix the
 stored document, `refresh()` re-seeds the room, so it can become writable.
 
+On a save, Realtime calls `toMarkdown(document, previous)` with the stored body
+as `previous`. A codec that writes the unchanged blocks as `previous` has them
+changes only the edited lines, and a save that gives back the stored body
+writes nothing. Comark UI's editor codec does this.
+
 Realtime also guards every save, with or without `verify()`:
 
 - It builds the ProseMirror document from the room with the schema of
@@ -422,6 +427,26 @@ document. Create the editor again when `document` changes, as for a document
 switch.
 
 ## Workspace documents and history
+
+`document.workspace` accepts a Workspace name or a Workspace definition.
+
+- **A name**, such as `document: { workspace: 'docs' }`, uses the Workspace of `server/workspaces/docs.ts`. Several Realtime definitions can use one Workspace, and so can an Agent.
+- **A definition**, written as an object in the Realtime definition, creates a Workspace with the name of the Realtime definition. It accepts the options of `defineWorkspace()`, and `useWorkspace()` opens it by that name.
+
+```ts [server/realtime/notes.ts]
+import { defineRealtime } from 'vite-hub/realtime'
+
+export default defineRealtime({
+  authorize: true,
+  document: {
+    workspace: {
+      rules: { '/**': { write: true, mediaType: 'text/markdown' } },
+    },
+  },
+})
+```
+
+This definition creates the `notes` Workspace, and `vitehub()` turns Workspace on for it. Write the object in the file: the build reads the file without running it, so it does not find a Workspace that comes from a variable or a function call. A `server/workspaces/notes.ts` file next to this definition fails the build with `WORKSPACE_B0003`, because each Workspace name has one definition. Restart the dev server after you add or remove an inline Workspace.
 
 With `document: { workspace }`, saves write the Markdown file to the Workspace
 working tree with `ifDigest`, and keep its media type and metadata. Workspace

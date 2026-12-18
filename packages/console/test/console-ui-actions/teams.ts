@@ -1,8 +1,8 @@
 import type { ConsoleUiActions } from "./types.ts"
 
 export const teamsUiActions: ConsoleUiActions = {
+  "team-archive": { operation: "teams.archive" },
   "team-create": { operation: "teams.create" },
-  "team-delete": { operation: "teams.delete" },
   "team-leave": { operation: "teams.leave" },
   "team-logo": { operation: "teams.update" },
   "team-rename": { operation: "teams.update" },

@@ -338,8 +338,8 @@ interface PendingUpdate {
 
 const ownedClients = new WeakSet<Client>()
 
-function isLocalLibsqlUrl(url: string): boolean {
-  return url === ":memory:" || /^file:/i.test(url)
+function isLocalLibsqlStore({ client, url }: LibsqlAgentInvocationStoreOptions): boolean {
+  return client ? client.protocol === "file" : url !== undefined && (url === ":memory:" || /^file:/i.test(url))
 }
 
 /** Marks a libSQL client created for the journal as owned by ViteHub. */
@@ -356,8 +356,7 @@ export async function createOwnedLibsqlClientAsync(config: Config): Promise<Clie
 
 export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationStoreOptions = {}): Required<AgentInvocationStore> {
   const store = createSqliteJournalStore(options)
-  const local = options.client ? options.client.protocol === "file" : isLocalLibsqlUrl(options.url!)
-  return local ? markInstanceLocalAgentInvocationStore(store) : store
+  return isLocalLibsqlStore(options) ? markInstanceLocalAgentInvocationStore(store) : store
 }
 
 export function createFileBackedWasmJournalStore(options: LibsqlAgentInvocationStoreOptions & { client: Client }, backingFile: string): Required<AgentInvocationStore> {
@@ -374,11 +373,8 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     size: "any",
     error: retentionError,
   })
-  if (maxSize !== false) {
-    const isFileProtocol = options.client ? options.client.protocol === "file" : isLocalLibsqlUrl(options.url!)
-    if (!isFileProtocol) {
-      throw retentionError("SQLite Agent Invocation maxSize needs a local SQLite file. Remote libSQL databases do not support it.")
-    }
+  if (maxSize !== false && !isLocalLibsqlStore(options)) {
+    throw retentionError("SQLite Agent Invocation maxSize needs a local SQLite file. Remote libSQL databases do not support it.")
   }
   let activeClient: Client | undefined = options.client
   let clientPromise: Promise<Client> | undefined
