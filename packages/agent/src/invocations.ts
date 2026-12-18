@@ -1836,36 +1836,23 @@ export function applyAgentInvocationStoreUpdateWithBudget(
     : record.observations
   let retained: { observations: readonly TraceEventLogEntry[], truncated: boolean } | undefined
   if (budgetState?.bytes !== undefined) {
-    if (!incoming) {
-      if (budgetState.bytes <= limits.maxBytes) retained = { observations, truncated: false }
-      else budgetState.bytes = undefined
-    }
+    let nextBytes: number | undefined
+    if (!incoming) nextBytes = budgetState.bytes
     else if (record.observations.length < limits.maxCount) {
-      let incomingSerialized: string | undefined
       try {
-        incomingSerialized = JSON.stringify(incoming)
+        const incomingSerialized = JSON.stringify(incoming)
+        nextBytes = budgetState.bytes + (record.observations.length > 0 ? 1 : 0) + utf8ByteLength(incomingSerialized)
+        if (nextBytes <= limits.maxBytes) budgetState.serialized?.set(incoming, incomingSerialized)
       }
       catch {
-        incomingSerialized = undefined
-      }
-      if (incomingSerialized !== undefined) {
-        const nextBytes = budgetState.bytes + (record.observations.length > 0 ? 1 : 0) + utf8ByteLength(incomingSerialized)
-        if (nextBytes <= limits.maxBytes) {
-          budgetState.bytes = nextBytes
-          budgetState.serialized?.set(incoming, incomingSerialized)
-          retained = { observations, truncated: false }
-        }
-        else {
-          budgetState.bytes = undefined
-        }
-      }
-      else {
-        budgetState.bytes = undefined
+        nextBytes = undefined
       }
     }
-    else {
-      budgetState.bytes = undefined
+    if (nextBytes !== undefined && nextBytes <= limits.maxBytes) {
+      budgetState.bytes = nextBytes
+      retained = { observations, truncated: false }
     }
+    else budgetState.bytes = undefined
   }
   retained ??= byteBoundedObservations(observations, limits)
   if (isAppend && retained.truncated) {
