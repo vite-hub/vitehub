@@ -230,7 +230,7 @@ export async function executeIngestBatch(batch: PendingIngest[], context: Ingest
       const upsert = (map: Record<string, GitHubEvidence>, value: GitHubEvidence | undefined, itemKey?: string) => {
         if (!value) return
         const entryKey = itemKey ?? String(value.id)
-        const old = map[entryKey]
+        const old = Object.hasOwn(map, entryKey) ? map[entryKey] : undefined
         if (old && stamp(value) < stamp(old)) return
         const semantic = (v: GitHubEvidence) => Object.fromEntries(Object.entries(v).filter(([k]) => !['updated_at', 'url', 'html_url'].includes(k)))
         const next = payload.action === 'deleted' ? { id: value.id, deleted: true, updated_at: value.updated_at } : value
