@@ -11,11 +11,11 @@ import type { ConsoleMember, ConsoleOperationGroup, ConsoleOperationIdentity } f
 
 function appItem(project: ArchivedConsoleProject, team: ConsoleMember["team"]): ConsoleTrashItem {
   const { archivedAt, archivedBy, id, label, url } = project
-  return { archivedAt, archivedBy, id, kind: "app", name: label ?? new URL(url).host, team: { id: team.id, name: team.name }, url }
+  return { archivedAt, archivedBy, id, kind: "app", name: label ?? new URL(url).host, purgeable: true, team: { id: team.id, name: team.name }, url }
 }
 
-function teamItem({ archivedAt, archivedBy, id, name }: ArchivedTeam): ConsoleTrashItem {
-  return { archivedAt, archivedBy, id, kind: "team", name, team: { id, name }, url: null }
+function teamItem({ archivedAt, archivedBy, id, name, roles }: ArchivedTeam): ConsoleTrashItem {
+  return { archivedAt, archivedBy, id, kind: "team", name, purgeable: roles.includes("owner"), team: { id, name }, url: null }
 }
 
 const manages = (team: ArchivedTeam, roles: readonly string[]) => roles.some(role => team.roles.includes(role))

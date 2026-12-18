@@ -267,6 +267,7 @@ Each Console action in `packages/console/test/console-ui-actions/` maps to an ac
 | `signin-passkey` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |
 | `signup-passkey` | It is a sign-in step of the browser. The CLI signs in with `vitehub login`, and the MCP with OAuth. |
 | `theme-select` | It runs in the browser only and changes no Console data. |
+| `trash.purge` | MCP and CLI: Deleting forever cannot be undone, so only a person who is signed in to the Console does it, on the Trash page. An API key that calls the operation gets CONSOLE_TRASH_PURGE_FORBIDDEN. |
 | `app-env.reveal` | MCP: A secret value that an MCP tool returns stays in the model's context and its logs. Reveal values in the Console, or with `vitehub app-env reveal` in a terminal. |
 | `access.site-phone-link` | MCP: The link signs in as you. Keep it out of the model's context and logs. Create it in the Console or with `vitehub access site-phone-link`. |
 

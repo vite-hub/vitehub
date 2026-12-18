@@ -124,7 +124,7 @@ async function purge(): Promise<void> {
           </span>
           <div class="ms-auto flex items-center gap-2 max-sm:w-full max-sm:justify-end">
             <Button data-variant="outline" data-size="xs" :aria-label="`Restore ${item.name}`" :disabled="restoring !== undefined" :aria-busy="restoring === item || undefined" @click="restore(item)"><Icon v-if="restoring === item" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Restore</span></Button>
-            <Button data-variant="outline" data-size="xs" :aria-label="`Delete ${item.name} forever`" :disabled="restoring !== undefined" @click="askPurge(item)"><span data-slot="label">Delete forever</span></Button>
+            <Button v-if="item.purgeable" data-variant="outline" data-size="xs" :aria-label="`Delete ${item.name} forever`" :disabled="restoring !== undefined" @click="askPurge(item)"><span data-slot="label">Delete forever</span></Button>
           </div>
         </li>
       </ul>

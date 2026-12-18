@@ -10,8 +10,8 @@ import Trash from "../src/console/runtime/components/console-account-trash.vue"
 const navigate = vi.fn()
 const { account } = startConsoleProjects({ base: "", home: "/", mode: "account", navigate, pageOrigin: "https://console.example.com", storage: memoryProjectStorage() })
 const trash: ConsoleTrashItem[] = [
-  { kind: "app", id: "app-1", name: "Docs", url: "https://docs.example.com", team: { id: "t1", name: "Acme" }, archivedAt: Date.UTC(2026, 0, 2), archivedBy: { id: "user", name: "Ada" } },
-  { kind: "team", id: "t2", name: "Old team", url: null, team: { id: "t2", name: "Old team" }, archivedAt: Date.UTC(2026, 0, 1), archivedBy: { id: "gone", name: null } },
+  { kind: "app", id: "app-1", name: "Docs", url: "https://docs.example.com", team: { id: "t1", name: "Acme" }, archivedAt: Date.UTC(2026, 0, 2), archivedBy: { id: "user", name: "Ada" }, purgeable: true },
+  { kind: "team", id: "t2", name: "Old team", url: null, team: { id: "t2", name: "Old team" }, archivedAt: Date.UTC(2026, 0, 1), archivedBy: { id: "gone", name: null }, purgeable: true },
 ]
 const sent: { input: unknown, operation: string }[] = []
 let items: ConsoleTrashItem[] | undefined
@@ -51,6 +51,13 @@ async function render() {
 }
 
 describe("Trash", () => {
+  it("offers Delete forever only for an item that the person may delete", async () => {
+    items = [{ ...trash[1]!, purgeable: false }]
+    const wrapper = await render()
+    expect(wrapper.find("[aria-label='Restore Old team']").exists()).toBe(true)
+    expect(wrapper.find("[aria-label='Delete Old team forever']").exists()).toBe(false)
+  })
+
   it("lists each item with its kind, who moved it to Trash, and when", async () => {
     const wrapper = await render()
     expect(sent).toEqual([{ operation: "trash.list", input: { team: "t1" } }])

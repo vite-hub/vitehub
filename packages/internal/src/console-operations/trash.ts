@@ -22,6 +22,8 @@ export interface ConsoleTrashItem {
   archivedAt: number
   /** The person who moved it to Trash. `name` is `null` when the person has no account now. */
   archivedBy: { id: string, name: string | null }
+  /** Whether the caller may delete it forever in the Console: an owner or admin for an app, an owner for a team. */
+  purgeable: boolean
 }
 
 const trashKind = v.pipe(v.picklist(["app", "team"]), v.description("\"app\" for an app, \"team\" for a team"))

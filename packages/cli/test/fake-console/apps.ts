@@ -5,7 +5,7 @@ import type { FakeApp, FakeGroup } from "./context.ts"
 export function fakeApps(): FakeGroup<{ apps: FakeApp[] }> {
   const apps: FakeApp[] = []
   const trash: FakeApp[] = []
-  const trashItem = (app: FakeApp, team: { id: string, name: string }) => ({ archivedAt: 1, archivedBy: { id: "u1", name: "Ada" }, id: app.id, kind: "app", name: app.label ?? new URL(app.url).host, team: { id: team.id, name: team.name }, url: app.url })
+  const trashItem = (app: FakeApp, team: { id: string, name: string }) => ({ archivedAt: 1, archivedBy: { id: "u1", name: "Ada" }, id: app.id, kind: "app", name: app.label ?? new URL(app.url).host, purgeable: true, team: { id: team.id, name: team.name }, url: app.url })
   return {
     handlers: {
       "apps.list": ({ role, team }) => ok({ apps, team: { ...team, role: team.id === "t1" ? role : "member" } }),
