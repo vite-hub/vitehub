@@ -7,6 +7,8 @@ export * from "./components/file-tree.ts";
 export * from "./components/markdown.ts";
 export * from "./components/message-parts.ts";
 export * from "./components/agent-session.ts";
+export * from "./components/document-header.ts";
+export { Workbench, type WorkbenchEmits, type WorkbenchExposed, type WorkbenchProps, type WorkbenchSlots, type WorkbenchSurface } from "./components/workbench.ts";
 export * from "./components/chat-session.ts";
 export * from "./components/tool-list.ts";
 export * from "./components/trace-run.ts";

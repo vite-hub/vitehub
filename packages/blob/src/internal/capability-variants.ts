@@ -6,6 +6,33 @@ import { filesSdkCapabilities, r2NeedsBinding, r2SignMaxSize, r2SignNeedsCredent
 import type { BlobCapabilities } from "../capabilities.ts"
 import type { ResolvedBlobStoreConfig } from "../types.ts"
 
+const keylessSignedPut = "ViteHub signs a plain `PUT` URL on this provider, and that URL cannot bind this option."
+const keylessMultipart = "This store has no stored key, so ViteHub reaches it over plain HTTP, without the multipart API of the provider SDK. Upload the file with one `put()`."
+const federatedBindingCannotSign = "A Cloudflare federated credential binding signs each request outside the Worker, so the Worker has no key to sign a URL. Serve the object with `blob.serve()`."
+const keylessGcsCannotSign = "A GCS store without a stored key has no Google signing identity. Serve the object with `blob.serve()`."
+
+function keylessStoreCapabilities(driver: "gcs" | "s3", signNote?: string): BlobCapabilities {
+  const flags = { cacheControl: true, createOnly: true, ifMatch: true, metadata: true, multipart: false, nativeRange: true, signContentLength: false, signCreateOnly: false, signMaxSize: false } as const
+  const reasons = {
+    multipart: keylessMultipart,
+    signContentLength: signNote ?? keylessSignedPut,
+    signCreateOnly: signNote ?? keylessSignedPut,
+    signMaxSize: signNote ?? keylessSignedPut,
+  }
+  return signNote
+    ? defineDriverCapabilities(driver, { ...flags, signGet: false, signPut: false }, { ...reasons, signGet: signNote, signPut: signNote })
+    : defineDriverCapabilities(driver, { ...flags, signGet: true, signPut: true }, reasons)
+}
+
+/** An S3 store that reaches AWS through a Cloudflare `federated_credentials` binding. */
+export const s3BindingCapabilities: BlobCapabilities = keylessStoreCapabilities("s3", federatedBindingCannotSign)
+/** An S3 store that exchanges the Vercel OIDC token for temporary AWS credentials. */
+export const s3RoleCapabilities: BlobCapabilities = keylessStoreCapabilities("s3")
+/** A GCS store that reaches Google Cloud through a Cloudflare `federated_credentials` binding. */
+export const gcsBindingCapabilities: BlobCapabilities = keylessStoreCapabilities("gcs", federatedBindingCannotSign)
+/** A GCS store that exchanges the Vercel OIDC token for a Google access token. */
+export const gcsWorkloadIdentityCapabilities: BlobCapabilities = keylessStoreCapabilities("gcs", keylessGcsCannotSign)
+
 const vercelNeedsToken = "Vercel Blob signs uploads with `BLOB_READ_WRITE_TOKEN`. This store has no token and only uses Vercel OIDC."
 
 export const cloudflareHttpCapabilities: BlobCapabilities = defineDriverCapabilities("cloudflare", {
