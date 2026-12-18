@@ -21,7 +21,7 @@ const ready = ref(false);
 const surface = useTemplateRef<HTMLElement>("surface");
 
 const layout = usePrimitiveRailLayout();
-watch(() => layout?.sidebar.value ?? false, setConsoleSidebarBeside, { immediate: true });
+watch(() => Boolean(layout?.sidebar.value && !layout.drawer.value), setConsoleSidebarBeside, { immediate: true });
 
 const peek = usePrimitiveRailExpansion({ item: ".vitehub-sidebar__item", disabled: () => consoleSidebarDrawer.value || consoleSidebarOpen.value });
 watch(peek.expanded, (expanded) => { consoleSidebarPeek.value = expanded; }, { immediate: true });

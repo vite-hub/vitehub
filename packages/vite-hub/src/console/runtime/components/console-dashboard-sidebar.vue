@@ -94,7 +94,10 @@ watch(() => route?.fullPath, () => {
   if (props.autoClose) open.value = false;
 });
 onScopeDispose(dashboard.register({ toggle: () => (open.value = !open.value), collapse: value => (isCollapsed.value = value) }));
-onScopeDispose(() => (dashboard.sidebarOpen.value = false));
+onScopeDispose(() => {
+  dashboard.sidebarOpen.value = false;
+  dashboard.sidebarDrawer.value = false;
+});
 
 function resize(clientX: number, startX: number, startWidth: number, rootFontSize: number) {
   if (!el.value) return;

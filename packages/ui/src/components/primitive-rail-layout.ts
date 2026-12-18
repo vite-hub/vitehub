@@ -23,6 +23,7 @@ export interface PrimitiveRailLayoutProps {
   drawer?: boolean;
   open?: boolean;
   defaultOpen?: boolean;
+  closeLabel?: string;
 }
 export interface PrimitiveRailLayoutEmits { "update:open": [open: boolean] }
 export interface PrimitiveRailLayoutSlots {
@@ -73,6 +74,8 @@ export const PrimitiveRailLayout = defineComponent({
     open: { type: Boolean, default: undefined },
     /** Open the sidebar of a drawer layout at the start when `open` is not bound. */
     defaultOpen: Boolean,
+    /** Accessible name of the control over the page that closes the sidebar of a drawer layout. */
+    closeLabel: { type: String, default: "Close" },
   },
   // SAFETY: Vue uses Object as the runtime slots marker.
   slots: Object as SlotsType<PrimitiveRailLayoutSlots>,
@@ -100,8 +103,8 @@ export const PrimitiveRailLayout = defineComponent({
     function onKeydown(event: KeyboardEvent): void {
       if (event.key === "Escape" && shown.value && !event.defaultPrevented) open.value = false;
     }
-    onMounted(() => document.addEventListener("keydown", onKeydown));
-    onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
+    onMounted(() => window.addEventListener("keydown", onKeydown));
+    onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 
     watch(shown, async (value) => {
       if (value) {
@@ -126,7 +129,7 @@ export const PrimitiveRailLayout = defineComponent({
       sidebar.value
         ? h("div", { "data-slot": "primitive-rail-layout-sidebar", class: "vh-rail-layout__sidebar", ref: region }, slots.sidebar?.())
         : null,
-      shown.value ? h("div", { class: "vh-rail-layout__scrim", "aria-hidden": "true", onClick: () => { open.value = false; } }) : null,
+      shown.value ? h("button", { "data-slot": "primitive-rail-layout-scrim", class: "vh-rail-layout__scrim", type: "button", "aria-label": props.closeLabel, onClick: () => { open.value = false; } }) : null,
       h("div", { "data-slot": "primitive-rail-layout-content", class: "vh-rail-layout__content", inert: shown.value || undefined }, slots.default?.()),
     ]);
   },
@@ -145,7 +148,7 @@ export const PrimitiveRailSidebar = defineComponent({
     const layout = inject(layoutKey, undefined);
     if (layout) onBeforeUnmount(layout.hold());
     return () => h("div", { "data-slot": "primitive-rail-sidebar" }, [
-      h(Teleport, { to: layout?.region.value, disabled: !layout?.region.value }, slots.default?.() ?? []),
+      h(Teleport, { to: layout?.region.value ?? "body", disabled: !layout?.region.value }, slots.default?.() ?? []),
     ]);
   },
 });

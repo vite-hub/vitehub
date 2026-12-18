@@ -24,6 +24,7 @@ import ConsoleInput from "./console-input.vue";
 import ConsoleSelect from "./console-select.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleSectionToggle from "./console-section-toggle.vue";
+import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 import ConsoleDashboardSidebar from "./console-dashboard-sidebar.vue";
 
@@ -344,7 +345,10 @@ onBeforeUnmount(() => request?.abort());
     >
       <template #header="{ collapsed }">
         <div v-if="!collapsed" class="vitehub-console__panel-title">
-          <span class="min-w-0 flex-1 truncate">Database</span>
+          <span class="flex min-w-0 flex-1 items-baseline gap-2">
+            <span class="truncate">Database</span>
+            <span v-if="database && database.databases.length <= 1" class="truncate font-mono text-xs font-normal text-dimmed">{{ database.database }}</span>
+          </span>
           <ConsoleTooltip text="Refresh">
             <Button aria-label="Refresh database" data-variant="ghost" data-size="xs" data-square :disabled="loading" :aria-busy="loading || undefined" @click="loadDatabase"><Icon v-if="loading" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /></Button>
           </ConsoleTooltip>
@@ -362,23 +366,23 @@ onBeforeUnmount(() => request?.abort());
           />
         </div>
         <nav class="vitehub-console__section-nav" :class="{ 'is-collapsed': collapsed }" aria-label="Database tables">
+          <!-- The views of the database come first, as the pages of a section do. They stay when the tables do not load. -->
+          <ConsoleTooltip v-for="link in viewLinks" :key="link.label" :text="link.label" :disabled="!collapsed" side="right">
+            <button
+              type="button"
+              class="vitehub-console__section-link"
+              :aria-current="link.current ? 'page' : undefined"
+              :aria-label="collapsed ? link.label : undefined"
+              @click="link.open"
+            >
+              <Icon :name="link.icon" class="vitehub-console__section-icon" aria-hidden="true" />
+              <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-start">{{ link.label }}</span>
+            </button>
+          </ConsoleTooltip>
           <template v-if="loading && !database">
             <div v-for="index in 5" :key="index" data-slot="skeleton" aria-hidden="true" class="my-0.5 h-8 rounded-md" />
           </template>
           <template v-else-if="database">
-            <!-- The views of the database come first, as the pages of a section do. The tables are the Data view. -->
-            <ConsoleTooltip v-for="link in viewLinks" :key="link.label" :text="link.label" :disabled="!collapsed" side="right">
-              <button
-                type="button"
-                class="vitehub-console__section-link"
-                :aria-current="link.current ? 'page' : undefined"
-                :aria-label="collapsed ? link.label : undefined"
-                @click="link.open"
-              >
-                <Icon :name="link.icon" class="vitehub-console__section-icon" aria-hidden="true" />
-                <span v-if="!collapsed" class="min-w-0 flex-1 truncate text-start">{{ link.label }}</span>
-              </button>
-            </ConsoleTooltip>
             <p v-if="!collapsed" class="vitehub-console__section-heading">Tables</p>
             <ConsoleTooltip v-for="table in database.tables" :key="table.name" :text="table.name" :disabled="!collapsed" side="right">
               <button
@@ -409,6 +413,7 @@ onBeforeUnmount(() => request?.abort());
       <!-- The sidebar names the open table or view, so the page has no header. A narrow screen has no sidebar column, so a bar opens it. -->
       <h1 class="sr-only">{{ pageTitle }}</h1>
       <div class="flex h-(--ui-header-height) shrink-0 items-center border-b border-default px-3 lg:hidden">
+        <span class="contents max-sm:hidden"><ConsoleSidebarTrigger /></span>
         <ConsoleSectionToggle :title="pageTitle" />
       </div>
 

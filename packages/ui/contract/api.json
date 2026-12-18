@@ -5579,6 +5579,12 @@
       "source": "src/components/primitive-rail-layout.ts",
       "props": [
         {
+          "name": "closeLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Close\""
+        },
+        {
           "name": "defaultOpen",
           "type": "boolean | undefined",
           "required": false
@@ -5608,6 +5614,7 @@
       "dataSlots": [
         "primitive-rail-layout",
         "primitive-rail-layout-content",
+        "primitive-rail-layout-scrim",
         "primitive-rail-layout-sidebar"
       ],
       "rootDataSlots": [

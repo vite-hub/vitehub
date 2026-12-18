@@ -63,6 +63,10 @@ it("keeps the Console sidebar on its icon rail while a page shows its own sideba
 
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true, cancelable: true }))
     expect(consoleSidebarOpen.value).toBe(true)
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true, cancelable: true }))
+    expect(consoleSidebarOpen.value).toBe(false)
+    expect(localStorage.getItem("vitehub-console:sidebar")).toBe("open")
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true, cancelable: true }))
     section.value = false
     await settle()
     expect(consoleSidebarOpen.value).toBe(true)
@@ -98,9 +102,11 @@ it("shows the labels of the icon rail under the pointer", async () => {
 it("opens the sidebar of the page beside the icon rail on a narrow screen and closes it on a page change", async () => {
   narrow = true
   section.value = true
+  setConsoleSidebarOpen(true)
   const { router, wrapper } = mountShell()
   try {
     await settle()
+    expect(consoleSidebarOpen.value).toBe(true)
     const layout = wrapper.get(".vh-rail-layout")
     expect(layout.attributes("data-drawer")).toBe("")
     expect(layout.attributes("data-open")).toBeUndefined()

@@ -287,7 +287,11 @@
   }
 
   .vh-rail-layout__scrim {
+    appearance: none;
     background: var(--vh-overlay, rgb(0 0 0 / 35%));
+    border: 0;
+    outline-offset: -2px;
+    padding: 0;
     grid-column: 3;
     z-index: 1;
   }

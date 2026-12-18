@@ -24,9 +24,9 @@ const dashboard = provideConsoleDashboard("vitehub-console-v2", "rem");
     <!-- Every page has a skip target, including pages without a main landmark or heading. -->
     <span id="vitehub-console-content" class="sr-only" tabindex="-1">Page content</span>
     <slot />
-    <!-- Console toasts render here, apart from the toaster of a host app. -->
-    <ConsoleToaster />
   </PrimitiveRailLayout>
+  <!-- Console toasts render here, apart from the toaster of a host app. They stay in reach while a drawer covers the page. -->
+  <ConsoleToaster />
 </template>
 
 <style>

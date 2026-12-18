@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
+import { renderToString } from "@vue/server-renderer";
 import { mount } from "@vue/test-utils";
 import { afterEach, expect, it, vi } from "vitest";
-import { defineComponent, h, nextTick, ref } from "vue";
+import { createSSRApp, defineComponent, h, nextTick, ref } from "vue";
 import {
   PrimitiveRailLayout,
   PrimitiveRailSidebar,
@@ -40,6 +41,17 @@ it("shows the sidebar of a page in the layout and tells the rail about it", asyn
   expect(wrapper.find(".vh-rail-layout__sidebar").exists()).toBe(false);
 });
 
+it("keeps the sidebar of a page in place outside a layout and in the server render", async () => {
+  const wrapper = mount(() => h("section", [h(PrimitiveRailSidebar, null, () => h("ul", "Tables"))]), { attachTo: document.body });
+  expect(wrapper.get("section [data-slot='primitive-rail-sidebar']").text()).toBe("Tables");
+
+  const html = await renderToString(createSSRApp({
+    render: () => h(PrimitiveRailLayout, null, { default: () => [h(PrimitiveRailSidebar, null, () => h("ul", "Tables")), h("main", "Rows")] }),
+  }));
+  expect(html).toContain("<ul>Tables</ul>");
+  expect(html).toContain("<main>Rows</main>");
+});
+
 it("opens the sidebar of a drawer layout beside the rail and gives the page back on Escape", async () => {
   const open = ref(false);
   const wrapper = mount(() => h(PrimitiveRailLayout, { drawer: true, open: open.value, "onUpdate:open": (value: boolean) => { open.value = value; } }, {
@@ -60,7 +72,12 @@ it("opens the sidebar of a drawer layout beside the rail and gives the page back
   expect(content.attributes("inert")).toBeDefined();
   expect(document.activeElement?.textContent).toBe("session");
 
-  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  const inPopup = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  document.addEventListener("keydown", event => event.preventDefault(), { once: true });
+  document.body.dispatchEvent(inPopup);
+  expect(open.value).toBe(true);
+
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   await nextTick();
   await nextTick();
   expect(open.value).toBe(false);
@@ -68,7 +85,7 @@ it("opens the sidebar of a drawer layout beside the rail and gives the page back
 
   open.value = true;
   await nextTick();
-  await wrapper.get(".vh-rail-layout__scrim").trigger("click");
+  await wrapper.get("button[aria-label='Close']").trigger("click");
   expect(open.value).toBe(false);
 });
 

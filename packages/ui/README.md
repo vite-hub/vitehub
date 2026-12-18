@@ -60,7 +60,7 @@ Give the layout a parent with a height. The icon rail expands over the sidebar. 
 </PrimitiveRailLayout>
 ```
 
-When each page has its own sidebar, put a `PrimitiveRailSidebar` in the page and omit the `sidebar` slot. Its content shows in the sidebar of the layout while the page is mounted. On a narrow screen, set `drawer` on the layout and bind `v-model:open` to the button that opens the sidebar. The rail stays in its column and the open sidebar shows over the page beside it. Escape or a click on the page closes it. Close it yourself when the route changes.
+When each page has its own sidebar, put a `PrimitiveRailSidebar` in the page and omit the `sidebar` slot. Its content shows in the sidebar of the layout while the page is mounted. On a narrow screen, set `drawer` on the layout and bind `v-model:open` to the button that opens the sidebar. The rail stays in its column and the open sidebar shows over the page beside it. Escape or a click on the page closes it. The area over the page is a button for assistive technology. Set `close-label` to translate its name. Close the sidebar yourself when the route changes.
 
 ```vue
 <PrimitiveRailLayout v-model:open="open" :drawer="narrow">
