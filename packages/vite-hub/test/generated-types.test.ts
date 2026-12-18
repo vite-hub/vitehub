@@ -111,6 +111,24 @@ function collectionModule(name: string): string {
   ].join("\n")
 }
 
+async function writeCollection(file: string, name = "meals") {
+  await mkdir(dirname(file), { recursive: true })
+  await writeFile(file, collectionModule(name))
+}
+
+async function createMealsProject() {
+  const { root } = await createNestedProject()
+  const collection = join(root, "server/collections/meals.ts")
+  await writeCollection(collection)
+  const plugin = sourcePlugin()
+  await config(plugin)({ root })
+  return { collection, plugin, root }
+}
+
+function readGenerated(root: string, path: string) {
+  return readFile(join(root, ".vitehub", path), "utf8")
+}
+
 const contentEvaluations = "__vitehubContentEvaluations"
 
 function contentModule(): string {
@@ -196,6 +214,36 @@ function closeBundle(plugin: Plugin, environment: TestPluginEnvironment) {
   return () => (plugin.closeBundle as (() => Promise<void> | void)).call({ environment })
 }
 
+interface TestViteServer {
+  config: {
+    logger: { error: (message: string) => void }
+    root?: string
+    [VITEHUB_PROJECT_ROOT]?: string
+  }
+  environments: Record<string, TestPluginEnvironment>
+  restart: () => Promise<void>
+  watcher: {
+    add: (paths: string[]) => void
+    on: (event: string, callback: (file: string) => void) => void
+  }
+}
+
+type FileListeners = Map<string, (file: string) => Promise<void> | void>
+
+function watcherServer({ add = vi.fn(), config, listeners, loggerError = vi.fn(), restart = vi.fn(async () => {}) }: {
+  add?: (paths: string[]) => void
+  config?: Partial<TestViteServer["config"]>
+  listeners?: FileListeners
+  loggerError?: (message: string) => void
+  restart?: () => Promise<void>
+} = {}): Omit<TestViteServer, "environments"> {
+  return {
+    config: { logger: { error: loggerError }, ...config },
+    restart,
+    watcher: { add, on: listeners ? (event, callback) => listeners.set(event, callback) : vi.fn() },
+  }
+}
+
 function configureServer(
   plugin: Plugin,
   options: { restartReplacesEnvironments?: (restartCall: number) => boolean } = {},
@@ -203,19 +251,6 @@ function configureServer(
   const configureServer = plugin.configureServer
   const rawHook = configureServer instanceof Function ? configureServer : configureServer?.handler
   if (!rawHook) throw new TypeError("Expected a configureServer hook.")
-  type TestViteServer = {
-    config: {
-      logger: { error: (message: string) => void }
-      root?: string
-      [VITEHUB_PROJECT_ROOT]?: string
-    }
-    environments: Record<string, TestPluginEnvironment>
-    restart: () => Promise<void>
-    watcher: {
-      add: (paths: string[]) => void
-      on: (event: string, callback: (file: string) => void) => void
-    }
-  }
   return (server: Omit<TestViteServer, "environments">) => {
     const environment = { id: Symbol("test-plugin-environment") }
     const viteServer = { ...server, environments: { client: environment } }
@@ -327,7 +362,7 @@ describe("framework generated types", () => {
     const plugin = viteHubTypesPlugin()
     await configResolved(plugin)({ root: viteRoot })
 
-    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toBe(
+    await expect(readGenerated(root, "types.d.ts")).resolves.toBe(
       [
         `/// <reference path="./env/env.d.ts" />`,
         `/// <reference path="./sandbox-task/runtime/sandbox-task.d.ts" />`,
@@ -337,7 +372,7 @@ describe("framework generated types", () => {
         ``,
       ].join("\n"),
     )
-    await expect(readFile(join(viteRoot, ".vitehub/types.d.ts"), "utf8")).rejects.toThrow()
+    await expect(readGenerated(viteRoot, "types.d.ts")).rejects.toThrow()
   })
 
   it("clears declarations from disabled plugins before collecting generated types", async () => {
@@ -346,17 +381,17 @@ describe("framework generated types", () => {
     await writeFile(workflowTypes, 'import "../server/workflows/removed-step.ts"\n')
     await writeFile(join(root, ".vitehub/env/env.d.ts"), "interface ImportMetaEnv {}\n")
     await configResolved(viteHubTypesPlugin())({ root: viteRoot })
-    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toContain("./workflow.d.ts")
+    await expect(readGenerated(root, "types.d.ts")).resolves.toContain("./workflow.d.ts")
 
     const plugin = viteHubTypesPlugin({ disabledTypeFiles: ["workflow.d.ts"] })
     await config(plugin)({ root: viteRoot })
     await configResolved(plugin)({ root: viteRoot })
 
     await expect(readFile(workflowTypes, "utf8")).rejects.toMatchObject({ code: "ENOENT" })
-    const entry = await readFile(join(root, ".vitehub/types.d.ts"), "utf8")
+    const entry = await readGenerated(root, "types.d.ts")
     expect(entry).not.toContain("workflow.d.ts")
     expect(entry).toContain("./env/env.d.ts")
-    await expect(readFile(join(root, ".vitehub/env/env.d.ts"), "utf8")).resolves.toBe("interface ImportMetaEnv {}\n")
+    await expect(readGenerated(root, "env/env.d.ts")).resolves.toBe("interface ImportMetaEnv {}\n")
   })
 
   it("ignores directory symlinks that revisit a generated type directory", async () => {
@@ -369,7 +404,7 @@ describe("framework generated types", () => {
     const plugin = viteHubTypesPlugin()
     await configResolved(plugin)({ root: viteRoot })
 
-    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toBe(
+    await expect(readGenerated(root, "types.d.ts")).resolves.toBe(
       [
         `/// <reference path="./types/cycle/local.d.ts" />`,
         ``,
@@ -400,9 +435,7 @@ describe("framework generated types", () => {
     const failedAlias = generatedTypeDirectoryReadGate.failedPath
     expect(failedAlias).toBeDefined()
     const liveAlias = failedAlias === firstAlias ? "second" : "first"
-    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toContain(
-      `./types/${liveAlias}/local.d.ts`,
-    )
+    await expect(readGenerated(root, "types.d.ts")).resolves.toContain(`./types/${liveAlias}/local.d.ts`)
   })
 
   it("ignores a cross-realm missing alias during traversal", async () => {
@@ -415,7 +448,7 @@ describe("framework generated types", () => {
 
     const plugin = viteHubTypesPlugin()
     await expect(configResolved(plugin)({ root: viteRoot })).resolves.toBeUndefined()
-    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toBe("export {}\n")
+    await expect(readGenerated(root, "types.d.ts")).resolves.toBe("export {}\n")
   })
 
   it("refreshes build output and exposes the prepare lifecycle", async () => {
@@ -431,7 +464,7 @@ describe("framework generated types", () => {
     await writeFile(join(root, ".vitehub/types/workspace.d.ts"), 'declare module "#vitehub/workspace" {}\n')
     await buildEnd(plugin)()
 
-    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toContain("./types/workspace.d.ts")
+    await expect(readGenerated(root, "types.d.ts")).resolves.toContain("./types/workspace.d.ts")
 
     await rm(join(root, ".vitehub/types.d.ts"))
     const stdout = { write: vi.fn() }
@@ -442,9 +475,9 @@ describe("framework generated types", () => {
     const context = rawContext as ViteHubCliContext
     await prepareFeature(viteHubTypesPlugin()).run([], context)
 
-    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toContain("./types/env.d.ts")
-    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toContain("./types/source/collections.d.ts")
-    await expect(readFile(join(root, ".vitehub/types/source/collections.d.ts"), "utf8")).resolves.toContain(
+    await expect(readGenerated(root, "types.d.ts")).resolves.toContain("./types/env.d.ts")
+    await expect(readGenerated(root, "types.d.ts")).resolves.toContain("./types/source/collections.d.ts")
+    await expect(readGenerated(root, "types/source/collections.d.ts")).resolves.toContain(
       `"meals": typeof import(${collectionTypeSpecifier(root, join(root, "server/collections/meals.ts"))})["meals"]`,
     )
     expect(stdout.write).toHaveBeenCalledWith("types: prepared .vitehub/types.d.ts\n")
@@ -453,8 +486,7 @@ describe("framework generated types", () => {
   it("uses configured server directories during CLI preparation", async () => {
     const { root, viteRoot } = await createNestedProject()
     const serverDir = join(root, "api")
-    await mkdir(join(serverDir, "collections"), { recursive: true })
-    await writeFile(join(serverDir, "collections/meals.ts"), collectionModule("meals"))
+    await writeCollection(join(serverDir, "collections/meals.ts"))
 
     const plugin = viteHubTypesPlugin()
     await configResolved(plugin)({ root: viteRoot, [VITEHUB_SERVER_DIRS]: [serverDir] })
@@ -462,7 +494,7 @@ describe("framework generated types", () => {
     const context = rawContext as ViteHubCliContext
     await prepareFeature(plugin).run([], context)
 
-    await expect(readFile(join(root, ".vitehub/types/source/collections.d.ts"), "utf8")).resolves.toContain(
+    await expect(readGenerated(root, "types/source/collections.d.ts")).resolves.toContain(
       collectionTypeSpecifier(root, join(serverDir, "collections/meals.ts")),
     )
   })
@@ -479,27 +511,18 @@ describe("framework generated types", () => {
     await configResolved(source!)({ root })
     await configResolved(types!)({ root })
 
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.toContain(
-      'from "vite-hub/source/server"',
-    )
-    await expect(readFile(join(root, ".vitehub/content/route.mjs"), "utf8")).resolves.toContain(
-      'from "vite-hub/content"',
-    )
-    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toContain(
-      `./types/source/collections.d.ts`,
-    )
+    await expect(readGenerated(root, "source/routes/meals.mjs")).resolves.toContain('from "vite-hub/source/server"')
+    await expect(readGenerated(root, "content/route.mjs")).resolves.toContain('from "vite-hub/content"')
+    await expect(readGenerated(root, "types.d.ts")).resolves.toContain(`./types/source/collections.d.ts`)
   })
 
   it("binds direct framework Source preparation to framework imports", async () => {
     const { root } = await createNestedProject()
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(join(root, "server/collections/meals.ts"), collectionModule("meals"))
+    await writeCollection(join(root, "server/collections/meals.ts"))
 
     await prepareFrameworkSourceGeneration({ projectRoot: root })
 
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.toContain(
-      'from "vite-hub/source/server"',
-    )
+    await expect(readGenerated(root, "source/routes/meals.mjs")).resolves.toContain('from "vite-hub/source/server"')
   })
 
   it("binds the owner Source plugin to the owner Content import", async () => {
@@ -509,15 +532,12 @@ describe("framework generated types", () => {
 
     await hubSource().api.prepareSources({ projectRoot: root })
 
-    await expect(readFile(join(root, ".vitehub/content/route.mjs"), "utf8")).resolves.toContain(
-      'from "@vite-hub/content"',
-    )
+    await expect(readGenerated(root, "content/route.mjs")).resolves.toContain('from "@vite-hub/content"')
   })
 
   it("preserves a custom framework import base during CLI preparation", async () => {
     const { root, viteRoot } = await createNestedProject()
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(join(root, "server/collections/meals.ts"), collectionModule("meals"))
+    await writeCollection(join(root, "server/collections/meals.ts"))
 
     const [source, types] = frameworkHubSource({ importBase: "custom-source" })
     await configResolved(source!)({ root: viteRoot })
@@ -527,9 +547,7 @@ describe("framework generated types", () => {
     if (!types || !contributesCli(types)) throw new TypeError("Expected a CLI-contributing types plugin.")
     await prepareFeature(types).run([], context)
 
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.toContain(
-      'from "custom-source/server"',
-    )
+    await expect(readGenerated(root, "source/routes/meals.mjs")).resolves.toContain('from "custom-source/server"')
   })
 
   it("registers server Collections by filename", async () => {
@@ -549,7 +567,7 @@ describe("framework generated types", () => {
     const handlers = await plugin.api.prepareSources({ projectRoot: root })
     await viteHubTypesPlugin().api.prepareTypes({ projectRoot: root })
 
-    await expect(readFile(join(root, ".vitehub/types/source/collections.d.ts"), "utf8")).resolves.toBe(
+    await expect(readGenerated(root, "types/source/collections.d.ts")).resolves.toBe(
       [
         `declare global {`,
         `  interface ViteHubCollectionMap {`,
@@ -563,8 +581,8 @@ describe("framework generated types", () => {
         ``,
       ].join("\n"),
     )
-    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toContain(`./types/source/collections.d.ts`)
-    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.not.toContain(`./source/collections.d.ts`)
+    await expect(readGenerated(root, "types.d.ts")).resolves.toContain(`./types/source/collections.d.ts`)
+    await expect(readGenerated(root, "types.d.ts")).resolves.not.toContain(`./source/collections.d.ts`)
     expect(handlers).toEqual([
       {
         handler: join(root, ".vitehub/source/routes/*/specials.mjs"),
@@ -582,7 +600,7 @@ describe("framework generated types", () => {
         route: "/api/meals",
       },
     ])
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.toBe(
+    await expect(readGenerated(root, "source/routes/meals.mjs")).resolves.toBe(
       [
         `import { defineCollectionHandler } from "vite-hub/source/server"`,
         `import { meals as collection } from ${JSON.stringify(pathToFileURL(join(root, "server/collections/meals.ts")).href)}`,
@@ -595,8 +613,7 @@ describe("framework generated types", () => {
 
   it("passes Auth's authorizer to generated Collection routes when Auth is enabled", async () => {
     const { root, viteRoot } = await createNestedProject()
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(join(root, "server/collections/meals.ts"), collectionModule("meals"))
+    await writeCollection(join(root, "server/collections/meals.ts"))
 
     await writeFile(join(root, "server/auth.ts"), "import { defineAuth } from '@vite-hub/auth'\nexport default defineAuth({ appName: 'ViteHub' })\n")
     const auth = hubAuth()
@@ -605,7 +622,7 @@ describe("framework generated types", () => {
     await configResolved(source!)({ plugins: [auth], root: viteRoot })
     await (source as ReturnType<typeof sourcePlugin>).api.prepareSources({ projectRoot: root })
 
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.toBe(
+    await expect(readGenerated(root, "source/routes/meals.mjs")).resolves.toBe(
       [
         `import { defineCollectionHandler } from "vite-hub/source/server"`,
         `import { withAuthorization } from "#vitehub/auth/server"`,
@@ -619,8 +636,7 @@ describe("framework generated types", () => {
 
   it.each(["server/auth.ts", "server.auth.ts"])("fails closed until standalone Auth discovery finds %s", async (authPath) => {
     const { root } = await createNestedProject()
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(join(root, "server/collections/meals.ts"), collectionModule("meals"))
+    await writeCollection(join(root, "server/collections/meals.ts"))
     const auth = hubAuth()
     await configResolved(auth)({ root })
     const source = hubSource({ auth: true })
@@ -630,11 +646,7 @@ describe("framework generated types", () => {
     await expect(readFile(route, "utf8")).resolves.not.toContain("withAuthorization")
 
     const listeners = new Map<string, (file: string) => Promise<void> | void>()
-    configureServer(source)({
-      config: { logger: { error: vi.fn() } },
-      restart: vi.fn(async () => {}),
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(source)(watcherServer({ listeners }))
     const definition = join(root, authPath)
     await writeFile(definition, "import { defineAuth } from '@vite-hub/auth'\nexport default defineAuth({ appName: 'ViteHub' })\n")
     await listeners.get("add")?.(definition)
@@ -675,7 +687,7 @@ describe("framework generated types", () => {
       route: "/api/content/**",
     }])
     expect(plugin.api.getContentDefinition(root)).toEqual({ handler: join(root, "server/content.ts") })
-    await expect(readFile(join(root, ".vitehub/content/route.mjs"), "utf8")).resolves.toBe(
+    await expect(readGenerated(root, "content/route.mjs")).resolves.toBe(
       [
         `import { defineContentHandler } from "vite-hub/content"`,
         `import content from ${JSON.stringify(pathToFileURL(join(root, "server/content.ts")).href)}`,
@@ -684,7 +696,7 @@ describe("framework generated types", () => {
         ``,
       ].join("\n"),
     )
-    await expect(readFile(join(root, ".vitehub/content/preview.mjs"), "utf8")).resolves.toBe(
+    await expect(readGenerated(root, "content/preview.mjs")).resolves.toBe(
       [
         `import { defineContentPreviewPlugin } from "vite-hub/content/preview"`,
         ``,
@@ -702,7 +714,7 @@ describe("framework generated types", () => {
     expect(Reflect.get(globalThis, contentEvaluations)).toBeUndefined()
     await expect(nitroApp.fetch(new Request("https://example.test/blog", { headers: { cookie: "vitehub-content-preview=v1.1.token" } }))).resolves.toBe("next")
     expect(Reflect.get(globalThis, contentEvaluations)).toBe(1)
-    await expect(readFile(join(root, ".vitehub/content/types.mjs"), "utf8")).resolves.toBe(
+    await expect(readGenerated(root, "content/types.mjs")).resolves.toBe(
       [
         `import { defineContentTypesPlugin } from "vite-hub/content"`,
         `import { useRuntimeConfig } from "nitro/runtime-config"`,
@@ -716,7 +728,7 @@ describe("framework generated types", () => {
         ``,
       ].join("\n"),
     )
-    await expect(readFile(join(root, ".vitehub/types/content.d.ts"), "utf8")).resolves.toBe("export {}\n")
+    await expect(readGenerated(root, "types/content.d.ts")).resolves.toBe("export {}\n")
     const generatedModule: unknown = await import(pathToFileURL(handlers[2]!.handler).href)
     const generatedHandler = Reflect.get(Object(generatedModule), "default")
     const fetchHandler: unknown = Reflect.get(Object(generatedHandler), "fetch")
@@ -759,7 +771,7 @@ export default defineContent({ route: publicRoute, source: { async items() { ret
       { handler: join(root, ".vitehub/content/robots.mjs"), method: "get", route: "/robots.txt" },
     ]))
     expect(handlers.some((handler: { route?: string }) => handler.route === "/api/content/**")).toBe(false)
-    await expect(readFile(join(root, ".vitehub/content/route.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(readGenerated(root, "content/route.mjs")).rejects.toMatchObject({ code: "ENOENT" })
     await write("true")
     expect(await sourcePlugin().api.prepareSources({ projectRoot: root })).toContainEqual({ handler: join(root, ".vitehub/content/route.mjs"), route: "/api/content/**" })
   })
@@ -825,9 +837,9 @@ export default defineContent(${options})
 
     await write(`{ sitemap: true, robots: false }`)
     expect((await sourcePlugin().api.prepareSources({ projectRoot: root })).flatMap((handler: { route?: string }) => handler.route ?? [])).toEqual(["/api/content/**", "/sitemap.xml"])
-    await expect(readFile(join(root, ".vitehub/content/robots.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
-    await expect(readFile(join(root, ".vitehub/content/rss.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
-    await expect(readFile(join(root, ".vitehub/content/mcp.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(readGenerated(root, "content/robots.mjs")).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(readGenerated(root, "content/rss.mjs")).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(readGenerated(root, "content/mcp.mjs")).rejects.toMatchObject({ code: "ENOENT" })
     await write(`{ site: "https://example.com" }`)
     expect((await sourcePlugin().api.prepareSources({ projectRoot: root })).flatMap((handler: { route?: string }) => handler.route ?? [])).toEqual(["/api/content/**"])
   })
@@ -852,7 +864,7 @@ export default defineContent(${options})
     expect(mergeGeneratedSourceNitroConfig({ handlers: [{ handler: "app.mjs", route: "/**" }] }, handlers).handlers).toContainEqual(
       expect.objectContaining({ handler: join(root, ".vitehub/content/markdown.mjs"), middleware: true, lazy: false, route: "/**" }),
     )
-    await expect(readFile(join(root, ".vitehub/content/markdown.mjs"), "utf8")).resolves.toMatch(/^import \{ defineContentMarkdownHandler \} from "vite-hub\/content\/markdown"\nimport \{ serverFetch \} from "nitro"\n\nexport default defineContentMarkdownHandler\(\(\) => import\(/)
+    await expect(readGenerated(root, "content/markdown.mjs")).resolves.toMatch(/^import \{ defineContentMarkdownHandler \} from "vite-hub\/content\/markdown"\nimport \{ serverFetch \} from "nitro"\n\nexport default defineContentMarkdownHandler\(\(\) => import\(/)
     const module: unknown = await import(`${pathToFileURL(join(root, ".vitehub/content/markdown.mjs")).href}?t=${Date.now()}`)
     const middleware = Reflect.get(Object(module), "default")
     if (!(middleware instanceof Function)) throw new TypeError("Expected a generated Markdown handler.")
@@ -860,7 +872,7 @@ export default defineContent(${options})
 
     await write(`{ markdown: false }`)
     expect((await sourcePlugin().api.prepareSources({ projectRoot: root })).some((handler: { route?: string }) => handler.route === "/**")).toBe(false)
-    await expect(readFile(join(root, ".vitehub/content/markdown.mjs"), "utf8")).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(readGenerated(root, "content/markdown.mjs")).rejects.toMatchObject({ code: "ENOENT" })
   })
 
   it("generates the llms routes and the Markdown middleware when defineContent() sets seo.llms", async () => {
@@ -984,7 +996,7 @@ export default defineContent(${options})
     ])
 
     const handlers = await sourcePlugin().api.prepareSources({ projectRoot: root })
-    const collectionTypes = await readFile(join(root, ".vitehub/types/source/collections.d.ts"), "utf8")
+    const collectionTypes = await readGenerated(root, "types/source/collections.d.ts")
 
     expect(handlers).toEqual([
       {
@@ -1012,8 +1024,7 @@ export default defineContent(${options})
 
   it("registers generated Collection handlers in plain Vite Nitro config", async () => {
     const { root } = await createNestedProject()
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(join(root, "server/collections/meals.ts"), collectionModule("meals"))
+    await writeCollection(join(root, "server/collections/meals.ts"))
     const existing = { handler: "server/health.ts", method: "get", route: "/api/health" }
     const userConfig: {
       nitro: { handlers: (typeof existing)[]; modules?: Array<{ name?: string }> }
@@ -1040,8 +1051,7 @@ export default defineContent(${options})
   it("keeps generated handlers out of a reused inline Vite config", async () => {
     const { root } = await createNestedProject()
     const collection = join(root, "server/collections/meals.ts")
-    await mkdir(dirname(collection), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
+    await writeCollection(collection)
     const existing = { handler: "server/health.ts", method: "get", route: "/api/health" }
     const inlineConfig = { nitro: { handlers: [existing] }, root }
     const plugin = sourcePlugin()
@@ -1061,8 +1071,7 @@ export default defineContent(${options})
   it("replaces generated handlers when discovery changes between Vite config hooks", async () => {
     const { root } = await createNestedProject()
     const collection = join(root, "server/collections/meals.ts")
-    await mkdir(dirname(collection), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
+    await writeCollection(collection)
     const existing = { handler: "server/health.ts", method: "get", route: "/api/health" }
     const viteConfig: { nitro: Record<string, unknown>; root: string } = {
       nitro: { handlers: [existing] },
@@ -1114,8 +1123,7 @@ export default defineContent(${options})
 
   it("does not contribute duplicate Nitro handlers when Source is composed twice", async () => {
     const { root } = await createNestedProject()
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(join(root, "server/collections/meals.ts"), collectionModule("meals"))
+    await writeCollection(join(root, "server/collections/meals.ts"))
     const viteConfig: { nitro?: Record<string, unknown>; root: string } = { root }
 
     const first = await config(sourcePlugin())(viteConfig)
@@ -1127,21 +1135,12 @@ export default defineContent(${options})
   })
 
   it("restarts the Vite host when Source refresh changes Nitro handlers", async () => {
-    const { root } = await createNestedProject()
-    const collection = join(root, "server/collections/meals.ts")
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
-    const plugin = sourcePlugin()
-    await config(plugin)({ root })
+    const { collection, plugin, root } = await createMealsProject()
     const listeners = new Map<string, (file: string) => Promise<void> | void>()
     const restart = vi.fn(async () => {})
     const watcherAdd = vi.fn()
 
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart,
-      watcher: { add: watcherAdd, on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ add: watcherAdd, listeners, restart }))
     expect(watcherAdd).toHaveBeenCalledWith([join(root, "server")])
 
     await writeFile(collection, `${collectionModule("meals")}\n`)
@@ -1162,8 +1161,7 @@ export default defineContent(${options})
     const { root } = await createNestedProject()
     const collection = join(root, "server/collections/meals.ts")
     const auth = join(root, "server/auth.ts")
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
+    await writeCollection(collection)
     await writeFile(auth, "export const auth = {}\n")
     let authEnabled = true
     const plugin = hubSource({
@@ -1174,20 +1172,16 @@ export default defineContent(${options})
     await config(plugin)({ root })
     const listeners = new Map<string, (file: string) => Promise<void> | void>()
 
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: vi.fn(async () => {}),
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners }))
 
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.toContain(
+    await expect(readGenerated(root, "source/routes/meals.mjs")).resolves.toContain(
       `import { withAuthorization } from "#vitehub/auth/server"`,
     )
     authEnabled = false
     await rm(auth)
     await listeners.get("unlink")?.(auth)
 
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.not.toContain(
+    await expect(readGenerated(root, "source/routes/meals.mjs")).resolves.not.toContain(
       `import { withAuthorization } from "#vitehub/auth/server"`,
     )
   })
@@ -1196,8 +1190,7 @@ export default defineContent(${options})
     const { root } = await createNestedProject()
     const collection = join(root, "server/collections/meals.ts")
     const auth = join(root, "server.auth.ts")
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
+    await writeCollection(collection)
     await writeFile(auth, "export const auth = {}\n")
     let authEnabled = true
     const plugin = hubSource({
@@ -1208,20 +1201,16 @@ export default defineContent(${options})
     await config(plugin)({ root })
     const listeners = new Map<string, (file: string) => Promise<void> | void>()
 
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: vi.fn(async () => {}),
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners }))
 
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.toContain(
+    await expect(readGenerated(root, "source/routes/meals.mjs")).resolves.toContain(
       `import { withAuthorization } from "#vitehub/auth/server"`,
     )
     authEnabled = false
     await rm(auth)
     await listeners.get("unlink")?.(auth)
 
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.not.toContain(
+    await expect(readGenerated(root, "source/routes/meals.mjs")).resolves.not.toContain(
       `import { withAuthorization } from "#vitehub/auth/server"`,
     )
   })
@@ -1230,35 +1219,25 @@ export default defineContent(${options})
     const { root } = await createNestedProject()
     const typescriptCollection = join(root, "server/collections/meals.ts")
     const javascriptCollection = join(root, "server/collections/meals.js")
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(typescriptCollection, collectionModule("meals"))
+    await writeCollection(typescriptCollection)
     const plugin = sourcePlugin()
     await config(plugin)({ root })
     const listeners = new Map<string, (file: string) => Promise<void> | void>()
     const restart = vi.fn(async () => {})
 
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart,
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners, restart }))
 
     await rename(typescriptCollection, javascriptCollection)
     await listeners.get("unlink")?.(typescriptCollection)
 
     expect(restart).toHaveBeenCalledOnce()
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.toContain(
+    await expect(readGenerated(root, "source/routes/meals.mjs")).resolves.toContain(
       toRuntimeModuleSpecifier(javascriptCollection),
     )
   })
 
   it("keeps the Vite restart fallback for passive generated-handler observers", async () => {
-    const { root } = await createNestedProject()
-    const collection = join(root, "server/collections/meals.ts")
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
-    const plugin = sourcePlugin()
-    await config(plugin)({ root })
+    const { collection, plugin } = await createMealsProject()
     const observer = vi.fn(() => {
       throw new Error("passive observer failed")
     })
@@ -1267,11 +1246,7 @@ export default defineContent(${options})
     const restart = vi.fn(async () => {})
     const loggerError = vi.fn()
 
-    configureServer(plugin)({
-      config: { logger: { error: loggerError } },
-      restart,
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ loggerError, listeners, restart }))
 
     await rm(collection)
     listeners.get("unlink")?.(collection)
@@ -1286,19 +1261,14 @@ export default defineContent(${options})
   it("binds generated-handler listeners registered before Vite configuration", async () => {
     const { root } = await createNestedProject()
     const collection = join(root, "server/collections/meals.ts")
-    await mkdir(dirname(collection), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
+    await writeCollection(collection)
     const plugin = sourcePlugin()
     const observer = vi.fn()
     plugin.api.onGeneratedHandlersChanged(observer)
     await config(plugin)({ root })
     const listeners = new Map<string, (file: string) => Promise<void> | void>()
 
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: vi.fn(async () => {}),
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners }))
 
     await rm(collection)
     await listeners.get("unlink")?.(collection)
@@ -1309,8 +1279,7 @@ export default defineContent(${options})
   it("uses the framework project root when Vite runs from a nested root", async () => {
     const { root, viteRoot } = await createNestedProject()
     const collection = join(root, "server/collections/meals.ts")
-    await mkdir(dirname(collection), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
+    await writeCollection(collection)
     const plugin = sourcePlugin()
     const viteConfig = { root: viteRoot, [VITEHUB_PROJECT_ROOT]: root }
     await config(plugin)(viteConfig)
@@ -1320,11 +1289,7 @@ export default defineContent(${options})
     const listeners = new Map<string, (file: string) => Promise<void> | void>()
     const watcherAdd = vi.fn()
 
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() }, ...viteConfig },
-      restart: vi.fn(async () => {}),
-      watcher: { add: watcherAdd, on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ add: watcherAdd, config: viteConfig, listeners }))
 
     expect(watcherAdd).toHaveBeenCalledWith([join(root, "server")])
     await rm(collection)
@@ -1336,8 +1301,7 @@ export default defineContent(${options})
     const first = await createNestedProject()
     const second = await createNestedProject()
     const secondCollection = join(second.root, "server/collections/drinks.ts")
-    await mkdir(dirname(secondCollection), { recursive: true })
-    await writeFile(secondCollection, collectionModule("drinks"))
+    await writeCollection(secondCollection, "drinks")
     const plugin = sourcePlugin()
     const observer = vi.fn(async () => {})
     const removeFirst = plugin.api.onGeneratedHandlersChanged(observer, { projectRoot: first.root })
@@ -1345,11 +1309,7 @@ export default defineContent(${options})
     await config(plugin)({ root: first.root })
     await config(plugin)({ root: second.root })
     const listeners = new Map<string, (file: string) => Promise<void> | void>()
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() }, root: second.root },
-      restart: vi.fn(async () => {}),
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ config: { root: second.root }, listeners }))
 
     removeFirst()
     await rm(secondCollection)
@@ -1359,22 +1319,13 @@ export default defineContent(${options})
   })
 
   it("does not let a stalled passive observer block the Vite restart fallback", async () => {
-    const { root } = await createNestedProject()
-    const collection = join(root, "server/collections/meals.ts")
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
-    const plugin = sourcePlugin()
-    await config(plugin)({ root })
+    const { collection, plugin } = await createMealsProject()
     const observer = vi.fn(() => new Promise<void>(() => {}))
     plugin.api.onGeneratedHandlersChanged(observer)
     const listeners = new Map<string, (file: string) => void>()
     const restart = vi.fn(async () => {})
 
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart,
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners, restart }))
 
     await rm(collection)
     listeners.get("unlink")?.(collection)
@@ -1386,22 +1337,13 @@ export default defineContent(${options})
   })
 
   it("lets a generated-handler listener take host restart ownership", async () => {
-    const { root } = await createNestedProject()
-    const collection = join(root, "server/collections/meals.ts")
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
-    const plugin = sourcePlugin()
-    await config(plugin)({ root })
+    const { collection, plugin } = await createMealsProject()
     const restartHost = vi.fn(async () => {})
     plugin.api.onGeneratedHandlersChanged(restartHost, { handlesHostRestart: true })
     const listeners = new Map<string, (file: string) => void>()
     const restart = vi.fn(async () => {})
 
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart,
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners, restart }))
 
     await rm(collection)
     listeners.get("unlink")?.(collection)
@@ -1412,12 +1354,7 @@ export default defineContent(${options})
   })
 
   it("does not let a stalled restart owner block a successful owner", async () => {
-    const { root } = await createNestedProject()
-    const collection = join(root, "server/collections/meals.ts")
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
-    const plugin = sourcePlugin()
-    await config(plugin)({ root })
+    const { collection, plugin } = await createMealsProject()
     const stalledRestart = vi.fn(() => new Promise<void>(() => {}))
     const completedRestart = vi.fn(async () => {})
     plugin.api.onGeneratedHandlersChanged(stalledRestart, { handlesHostRestart: true })
@@ -1425,11 +1362,7 @@ export default defineContent(${options})
     const listeners = new Map<string, (file: string) => Promise<void> | void>()
     const restart = vi.fn(async () => {})
 
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart,
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners, restart }))
 
     await rm(collection)
     await listeners.get("unlink")?.(collection)
@@ -1442,8 +1375,7 @@ export default defineContent(${options})
   it("retries a generated topology until a restart-owning listener succeeds", async () => {
     const { root } = await createNestedProject()
     const collection = join(root, "server/collections/admin/users.ts")
-    await mkdir(dirname(collection), { recursive: true })
-    await writeFile(collection, collectionModule("users"))
+    await writeCollection(collection, "users")
     const plugin = sourcePlugin()
     await config(plugin)({ root })
     const restartHost = vi.fn()
@@ -1454,11 +1386,7 @@ export default defineContent(${options})
     const restart = vi.fn(async () => {})
     const loggerError = vi.fn()
 
-    configureServer(plugin)({
-      config: { logger: { error: loggerError } },
-      restart,
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ loggerError, listeners, restart }))
 
     await rm(collection)
     await listeners.get("unlink")?.(collection)
@@ -1466,12 +1394,12 @@ export default defineContent(${options})
     expect(restartHost).toHaveBeenCalledWith([])
     expect(restart).not.toHaveBeenCalled()
     expect(loggerError).toHaveBeenCalledWith("Error: host restart failed")
-    await expect(readFile(join(root, ".vitehub/source/routes/admin/users.mjs"), "utf8"))
+    await expect(readGenerated(root, "source/routes/admin/users.mjs"))
       .resolves.toContain("users")
 
     await vi.waitFor(() => expect(restartHost).toHaveBeenCalledTimes(2))
     expect(restart).not.toHaveBeenCalled()
-    await expect(readFile(join(root, ".vitehub/source/routes/admin/users.mjs"), "utf8"))
+    await expect(readGenerated(root, "source/routes/admin/users.mjs"))
       .rejects.toMatchObject({ code: "ENOENT" })
 
     await listeners.get("unlink")?.(collection)
@@ -1491,11 +1419,7 @@ export default defineContent(${options})
     const restartHost = vi.fn().mockRejectedValueOnce(new Error("host restart failed")).mockResolvedValue(undefined)
     plugin.api.onGeneratedHandlersChanged(restartHost, { handlesHostRestart: true })
     const listeners = new Map<string, (file: string) => Promise<void> | void>()
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: vi.fn(async () => {}),
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners }))
     await rm(definition)
     await listeners.get("unlink")?.(definition)
     await expect(readFile(types, "utf8")).resolves.toBe(declarations)
@@ -1506,23 +1430,14 @@ export default defineContent(${options})
   it("retries when Vite fulfills a failed restart without replacing the server", async () => {
     vi.useFakeTimers()
     try {
-      const { root } = await createNestedProject()
-      const collection = join(root, "server/collections/meals.ts")
-      await mkdir(join(root, "server/collections"), { recursive: true })
-      await writeFile(collection, collectionModule("meals"))
-      const plugin = sourcePlugin()
-      await config(plugin)({ root })
+      const { collection, plugin } = await createMealsProject()
       const listeners = new Map<string, (file: string) => Promise<void> | void>()
       const loggerError = vi.fn()
       const restart = vi.fn()
         .mockImplementationOnce(async () => loggerError("server restart failed"))
         .mockResolvedValue(undefined)
 
-      configureServer(plugin, { restartReplacesEnvironments: call => call > 1 })({
-        config: { logger: { error: loggerError } },
-        restart,
-        watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-      })
+      configureServer(plugin, { restartReplacesEnvironments: call => call > 1 })(watcherServer({ loggerError, listeners, restart }))
 
       await rm(collection)
       await listeners.get("unlink")?.(collection)
@@ -1540,23 +1455,14 @@ export default defineContent(${options})
   it("keeps a generated topology retry after unrelated watcher events", async () => {
     vi.useFakeTimers()
     try {
-      const { root } = await createNestedProject()
-      const collection = join(root, "server/collections/meals.ts")
-      await mkdir(join(root, "server/collections"), { recursive: true })
-      await writeFile(collection, collectionModule("meals"))
-      const plugin = sourcePlugin()
-      await config(plugin)({ root })
+      const { collection, plugin, root } = await createMealsProject()
       const listeners = new Map<string, (file: string) => Promise<void> | void>()
       const restartHost = vi.fn()
         .mockRejectedValueOnce(new Error("host restart failed"))
         .mockResolvedValue(undefined)
       plugin.api.onGeneratedHandlersChanged(restartHost, { handlesHostRestart: true })
 
-      configureServer(plugin)({
-        config: { logger: { error: vi.fn() } },
-        restart: vi.fn(async () => {}),
-        watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-      })
+      configureServer(plugin)(watcherServer({ listeners }))
 
       await rm(collection)
       await listeners.get("unlink")?.(collection)
@@ -1574,22 +1480,13 @@ export default defineContent(${options})
   it("cancels generated topology retries when the Vite server closes", async () => {
     vi.useFakeTimers()
     try {
-      const { root } = await createNestedProject()
-      const collection = join(root, "server/collections/meals.ts")
-      await mkdir(join(root, "server/collections"), { recursive: true })
-      await writeFile(collection, collectionModule("meals"))
-      const plugin = sourcePlugin()
-      await config(plugin)({ root })
+      const { collection, plugin } = await createMealsProject()
       const restartHost = vi.fn().mockRejectedValue(new Error("host restart failed"))
       plugin.api.onGeneratedHandlersChanged(restartHost, { handlesHostRestart: true })
       const listeners = new Map<string, (file: string) => Promise<void> | void>()
       const restart = vi.fn(async () => {})
 
-      const environment = configureServer(plugin)({
-        config: { logger: { error: vi.fn() } },
-        restart,
-        watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-      })
+      const environment = configureServer(plugin)(watcherServer({ listeners, restart }))
 
       await rm(collection)
       await listeners.get("unlink")?.(collection)
@@ -1606,12 +1503,7 @@ export default defineContent(${options})
   })
 
   it("stops in-flight and queued Source refreshes when the Vite server closes", async () => {
-    const { root } = await createNestedProject()
-    const collection = join(root, "server/collections/meals.ts")
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
-    const plugin = sourcePlugin()
-    await config(plugin)({ root })
+    const { collection, plugin } = await createMealsProject()
     let finishObserver: (() => void) | undefined
     const observerFinished = new Promise<void>((resolve) => {
       finishObserver = resolve
@@ -1621,11 +1513,7 @@ export default defineContent(${options})
     const listeners = new Map<string, (file: string) => Promise<void> | void>()
     const restart = vi.fn(async () => {})
 
-    const environment = configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart,
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    const environment = configureServer(plugin)(watcherServer({ listeners, restart }))
 
     await rm(collection)
     const inFlightRefresh = listeners.get("unlink")?.(collection)
@@ -1646,19 +1534,14 @@ export default defineContent(${options})
     const collection = join(root, "server/collections/meals.ts")
     const replacementCollection = join(root, "server/collections/meals.js")
     const generatedHandler = join(root, ".vitehub/source/routes/meals.mjs")
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
+    await writeCollection(collection)
     const plugin = sourcePlugin()
     await config(plugin)({ root })
     const observer = vi.fn()
     plugin.api.onGeneratedHandlersChanged(observer, { handlesHostRestart: true })
     const listeners = new Map<string, (file: string) => Promise<void> | void>()
     const restart = vi.fn(async () => {})
-    const environment = configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart,
-      watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-    })
+    const environment = configureServer(plugin)(watcherServer({ listeners, restart }))
 
     let releaseHandlerRead: (() => void) | undefined
     generatedHandlerReadGate.path = generatedHandler
@@ -1688,12 +1571,7 @@ export default defineContent(${options})
   })
 
   it("keeps replacement Source refreshes active when the old Vite server closes", async () => {
-    const { root } = await createNestedProject()
-    const collection = join(root, "server/collections/meals.ts")
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
-    const plugin = sourcePlugin()
-    await config(plugin)({ root })
+    const { collection, plugin } = await createMealsProject()
     let finishObserver: (() => void) | undefined
     const observerFinished = new Promise<void>((resolve) => {
       finishObserver = resolve
@@ -1704,21 +1582,13 @@ export default defineContent(${options})
     const replacementListeners = new Map<string, (file: string) => Promise<void> | void>()
     const oldRestart = vi.fn(async () => {})
     const replacementRestart = vi.fn(async () => {})
-    const oldEnvironment = configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: oldRestart,
-      watcher: { add: vi.fn(), on: (event, callback) => oldListeners.set(event, callback) },
-    })
+    const oldEnvironment = configureServer(plugin)(watcherServer({ listeners: oldListeners, restart: oldRestart }))
 
     await rm(collection)
     const oldRefresh = oldListeners.get("unlink")?.(collection)
     await vi.waitFor(() => expect(observer).toHaveBeenCalledOnce())
 
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: replacementRestart,
-      watcher: { add: vi.fn(), on: (event, callback) => replacementListeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners: replacementListeners, restart: replacementRestart }))
 
     const replacementRefresh = replacementListeners.get("unlink")?.(collection)
     await vi.waitFor(() => expect(observer).toHaveBeenCalledTimes(2))
@@ -1736,33 +1606,21 @@ export default defineContent(${options})
     const { root } = await createNestedProject()
     const meals = join(root, "api/collections/meals.ts")
     const drinks = join(root, "backend/collections/drinks.ts")
-    await mkdir(dirname(meals), { recursive: true })
-    await mkdir(dirname(drinks), { recursive: true })
-    await writeFile(meals, collectionModule("meals"))
-    await writeFile(drinks, collectionModule("drinks"))
+    await writeCollection(meals)
+    await writeCollection(drinks, "drinks")
     const plugin = sourcePlugin()
     await config(plugin)({ root, [VITEHUB_SERVER_DIRS]: ["api"] })
     const oldListeners = new Map<string, (file: string) => Promise<void> | void>()
     const oldRestart = vi.fn(async () => {})
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: oldRestart,
-      watcher: { add: vi.fn(), on: (event, callback) => oldListeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners: oldListeners, restart: oldRestart }))
 
     await config(plugin)({ root, [VITEHUB_SERVER_DIRS]: ["backend"] })
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: vi.fn(async () => {}),
-      watcher: { add: vi.fn(), on: vi.fn() },
-    })
+    configureServer(plugin)(watcherServer())
 
     await oldListeners.get("change")?.(meals)
 
-    await expect(readFile(join(root, ".vitehub/source/routes/drinks.mjs"), "utf8")).resolves.toContain(
-      toRuntimeModuleSpecifier(drinks),
-    )
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).rejects.toThrow()
+    await expect(readGenerated(root, "source/routes/drinks.mjs")).resolves.toContain(toRuntimeModuleSpecifier(drinks))
+    await expect(readGenerated(root, "source/routes/meals.mjs")).rejects.toThrow()
     expect(oldRestart).not.toHaveBeenCalled()
   })
 
@@ -1771,10 +1629,8 @@ export default defineContent(${options})
     const meals = join(root, "api/collections/meals.ts")
     const specials = join(root, "api/collections/specials.ts")
     const drinks = join(root, "backend/collections/drinks.ts")
-    await mkdir(dirname(meals), { recursive: true })
-    await mkdir(dirname(drinks), { recursive: true })
-    await writeFile(meals, collectionModule("meals"))
-    await writeFile(drinks, collectionModule("drinks"))
+    await writeCollection(meals)
+    await writeCollection(drinks, "drinks")
     const plugin = sourcePlugin()
     await config(plugin)({ root, [VITEHUB_SERVER_DIRS]: ["api"] })
     const oldListeners = new Map<string, (file: string) => Promise<void> | void>()
@@ -1783,30 +1639,20 @@ export default defineContent(${options})
       finishOldRestart = resolve
     })
     const oldRestart = vi.fn(() => oldRestartFinished)
-    configureServer(plugin, { restartReplacesEnvironments: () => false })({
-      config: { logger: { error: vi.fn() } },
-      restart: oldRestart,
-      watcher: { add: vi.fn(), on: (event, callback) => oldListeners.set(event, callback) },
-    })
+    configureServer(plugin, { restartReplacesEnvironments: () => false })(watcherServer({ listeners: oldListeners, restart: oldRestart }))
 
     await writeFile(specials, collectionModule("specials"))
     const oldRefresh = oldListeners.get("add")?.(specials)
     await vi.waitFor(() => expect(oldRestart).toHaveBeenCalledOnce())
 
     await config(plugin)({ root, [VITEHUB_SERVER_DIRS]: ["backend"] })
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: vi.fn(async () => {}),
-      watcher: { add: vi.fn(), on: vi.fn() },
-    })
+    configureServer(plugin)(watcherServer())
     finishOldRestart?.()
     await oldRefresh
 
-    await expect(readFile(join(root, ".vitehub/source/routes/drinks.mjs"), "utf8")).resolves.toContain(
-      toRuntimeModuleSpecifier(drinks),
-    )
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).rejects.toThrow()
-    await expect(readFile(join(root, ".vitehub/source/routes/specials.mjs"), "utf8")).rejects.toThrow()
+    await expect(readGenerated(root, "source/routes/drinks.mjs")).resolves.toContain(toRuntimeModuleSpecifier(drinks))
+    await expect(readGenerated(root, "source/routes/meals.mjs")).rejects.toThrow()
+    await expect(readGenerated(root, "source/routes/specials.mjs")).rejects.toThrow()
   })
 
   it("lets replacement preparation finish after an in-flight superseded refresh", async () => {
@@ -1814,19 +1660,13 @@ export default defineContent(${options})
     const meals = join(root, "api/collections/meals.ts")
     const drinks = join(root, "backend/collections/drinks.ts")
     const generatedMealsHandler = join(root, ".vitehub/source/routes/meals.mjs")
-    await mkdir(dirname(meals), { recursive: true })
-    await mkdir(dirname(drinks), { recursive: true })
-    await writeFile(meals, collectionModule("meals"))
-    await writeFile(drinks, collectionModule("drinks"))
+    await writeCollection(meals)
+    await writeCollection(drinks, "drinks")
     const plugin = sourcePlugin()
     await config(plugin)({ root, [VITEHUB_SERVER_DIRS]: ["api"] })
     const oldListeners = new Map<string, (file: string) => Promise<void> | void>()
     const oldRestart = vi.fn(async () => {})
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: oldRestart,
-      watcher: { add: vi.fn(), on: (event, callback) => oldListeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners: oldListeners, restart: oldRestart }))
 
     let releaseOldPreparation: (() => void) | undefined
     generatedHandlerReadGate.path = generatedMealsHandler
@@ -1849,9 +1689,7 @@ export default defineContent(${options})
     await expect(oldRefresh).rejects.toThrow("preparation failed")
     await replacementPreparation
 
-    await expect(readFile(join(root, ".vitehub/source/routes/drinks.mjs"), "utf8")).resolves.toContain(
-      toRuntimeModuleSpecifier(drinks),
-    )
+    await expect(readGenerated(root, "source/routes/drinks.mjs")).resolves.toContain(toRuntimeModuleSpecifier(drinks))
     await expect(readFile(generatedMealsHandler, "utf8")).rejects.toThrow()
     expect(oldRestart).not.toHaveBeenCalled()
   })
@@ -1861,10 +1699,8 @@ export default defineContent(${options})
     const meals = join(root, "api/collections/meals.ts")
     const drinks = join(root, "backend/collections/drinks.ts")
     const generatedMealsHandler = join(root, ".vitehub/source/routes/meals.mjs")
-    await mkdir(dirname(meals), { recursive: true })
-    await mkdir(dirname(drinks), { recursive: true })
-    await writeFile(meals, collectionModule("meals"))
-    await writeFile(drinks, collectionModule("drinks"))
+    await writeCollection(meals)
+    await writeCollection(drinks, "drinks")
     const plugin = sourcePlugin()
     await config(plugin)({ root, [VITEHUB_SERVER_DIRS]: ["api"] })
 
@@ -1886,17 +1722,14 @@ export default defineContent(${options})
     await expect(failedPreparation).rejects.toThrow("preparation failed")
     await expect(replacementPreparation).resolves.toBeDefined()
 
-    await expect(readFile(join(root, ".vitehub/source/routes/drinks.mjs"), "utf8")).resolves.toContain(
-      toRuntimeModuleSpecifier(drinks),
-    )
+    await expect(readGenerated(root, "source/routes/drinks.mjs")).resolves.toContain(toRuntimeModuleSpecifier(drinks))
   })
 
   it("keeps the replacement Source handler key when an old Vite restart finishes later", async () => {
     const { root } = await createNestedProject()
     const meals = join(root, "server/collections/meals.ts")
     const drinks = join(root, "server/collections/drinks.ts")
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(meals, collectionModule("meals"))
+    await writeCollection(meals)
     const plugin = sourcePlugin()
     await config(plugin)({ root })
     let finishOldRestart: (() => void) | undefined
@@ -1905,11 +1738,7 @@ export default defineContent(${options})
     })
     const oldListeners = new Map<string, (file: string) => Promise<void> | void>()
     const oldRestart = vi.fn(() => oldRestartFinished)
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: oldRestart,
-      watcher: { add: vi.fn(), on: (event, callback) => oldListeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners: oldListeners, restart: oldRestart }))
 
     await rm(meals)
     const oldRefresh = oldListeners.get("unlink")?.(meals)
@@ -1919,11 +1748,7 @@ export default defineContent(${options})
     await config(plugin)({ root })
     const replacementListeners = new Map<string, (file: string) => Promise<void> | void>()
     const replacementRestart = vi.fn(async () => {})
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: replacementRestart,
-      watcher: { add: vi.fn(), on: (event, callback) => replacementListeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners: replacementListeners, restart: replacementRestart }))
 
     finishOldRestart?.()
     await oldRefresh
@@ -1939,24 +1764,15 @@ export default defineContent(${options})
     const firstServerDir = join(first.root, "api")
     const secondServerDir = join(second.root, "backend")
     const firstCollection = join(firstServerDir, "collections/meals.ts")
-    await mkdir(dirname(firstCollection), { recursive: true })
-    await writeFile(firstCollection, collectionModule("meals"))
+    await writeCollection(firstCollection)
     const plugin = sourcePlugin()
     await config(plugin)({ root: first.viteRoot, [VITEHUB_SERVER_DIRS]: [firstServerDir] })
     const firstListeners = new Map<string, (file: string) => Promise<void> | void>()
     const firstRestart = vi.fn(async () => {})
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: firstRestart,
-      watcher: { add: vi.fn(), on: (event, callback) => firstListeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners: firstListeners, restart: firstRestart }))
 
     await config(plugin)({ root: second.viteRoot, [VITEHUB_SERVER_DIRS]: [secondServerDir] })
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: vi.fn(async () => {}),
-      watcher: { add: vi.fn(), on: vi.fn() },
-    })
+    configureServer(plugin)(watcherServer())
 
     await rm(firstCollection)
     await firstListeners.get("unlink")?.(firstCollection)
@@ -1976,15 +1792,10 @@ export default defineContent(${options})
     await config(plugin)({ root: second.root })
     const secondListeners = new Map<string, (file: string) => Promise<void> | void>()
     const secondRestart = vi.fn(async () => {})
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: secondRestart,
-      watcher: { add: vi.fn(), on: (event, callback) => secondListeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners: secondListeners, restart: secondRestart }))
 
     const secondCollection = join(second.root, "server/collections/drinks.ts")
-    await mkdir(dirname(secondCollection), { recursive: true })
-    await writeFile(secondCollection, collectionModule("drinks"))
+    await writeCollection(secondCollection, "drinks")
     await secondListeners.get("add")?.(secondCollection)
 
     expect(firstRestartOwner).not.toHaveBeenCalled()
@@ -1998,20 +1809,14 @@ export default defineContent(${options})
     const generatedDrinks = join(root, ".vitehub/source/routes/drinks.mjs")
     const drinks = join(root, "server/collections/drinks.ts")
     const replacementDrinks = join(root, "api/collections/drinks.ts")
-    await mkdir(dirname(meals), { recursive: true })
-    await writeFile(meals, collectionModule("meals"))
+    await writeCollection(meals)
     const plugin = sourcePlugin()
     await config(plugin)({ root })
     const oldListeners = new Map<string, (file: string) => Promise<void> | void>()
     const oldRestart = vi.fn(async () => {})
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: oldRestart,
-      watcher: { add: vi.fn(), on: (event, callback) => oldListeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ listeners: oldListeners, restart: oldRestart }))
 
-    await mkdir(dirname(replacementDrinks), { recursive: true })
-    await writeFile(replacementDrinks, collectionModule("drinks"))
+    await writeCollection(replacementDrinks, "drinks")
     await expect(config(plugin)({
       nitro: { handlers: [{ handler: "api/drinks.ts", method: "get", route: "/api/drinks" }] },
       root,
@@ -2041,11 +1846,7 @@ export default defineContent(${options})
     await writeFile(drinks, collectionModule("drinks"))
     const plugin = sourcePlugin()
     await config(plugin)({ root })
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: vi.fn(async () => {}),
-      watcher: { add: vi.fn(), on: vi.fn() },
-    })
+    configureServer(plugin)(watcherServer())
 
     let releaseFirstConfiguration: (() => void) | undefined
     generatedHandlerReadGate.path = generatedMeals
@@ -2078,10 +1879,8 @@ export default defineContent(${options})
     const apiMeals = join(root, "api/collections/meals.ts")
     const backendMeals = join(root, "backend/collections/meals.ts")
     const generatedMeals = join(root, ".vitehub/source/routes/meals.mjs")
-    await mkdir(dirname(apiMeals), { recursive: true })
-    await mkdir(dirname(backendMeals), { recursive: true })
-    await writeFile(apiMeals, collectionModule("meals"))
-    await writeFile(backendMeals, collectionModule("meals"))
+    await writeCollection(apiMeals)
+    await writeCollection(backendMeals)
     const plugin = sourcePlugin()
 
     let releaseFirstResolution: (() => void) | undefined
@@ -2100,11 +1899,7 @@ export default defineContent(${options})
     await Promise.all([firstResolution, secondResolution])
 
     const watcherAdd = vi.fn()
-    configureServer(plugin)({
-      config: { logger: { error: vi.fn() } },
-      restart: vi.fn(async () => {}),
-      watcher: { add: watcherAdd, on: vi.fn() },
-    })
+    configureServer(plugin)(watcherServer({ add: watcherAdd }))
     expect(watcherAdd).toHaveBeenCalledWith([join(root, "backend")])
     expect(await readFile(generatedMeals, "utf8")).toContain("backend/collections/meals.ts")
   })
@@ -2121,11 +1916,7 @@ export default defineContent(${options})
       const listeners = new Map<string, (file: string) => Promise<void> | void>()
       const restartOwner = vi.fn(async () => {})
       plugin.api.onGeneratedHandlersChanged(restartOwner, { handlesHostRestart: true })
-      configureServer(plugin)({
-        config: { logger: { error: vi.fn() } },
-        restart: vi.fn(async () => {}),
-        watcher: { add: vi.fn(), on: (event, callback) => listeners.set(event, callback) },
-      })
+      configureServer(plugin)(watcherServer({ listeners }))
 
       await writeFile(drinks, collectionModule("drinks"))
       let releaseRefresh: (() => void) | undefined
@@ -2171,11 +1962,7 @@ export default defineContent(${options})
         .mockRejectedValueOnce(new Error("host restart failed"))
         .mockResolvedValue(undefined)
       plugin.api.onGeneratedHandlersChanged(restartOwner, { handlesHostRestart: true })
-      configureServer(plugin)({
-        config: { logger: { error: vi.fn() } },
-        restart: vi.fn(async () => {}),
-        watcher: { add: vi.fn(), on: (event, callback) => oldListeners.set(event, callback) },
-      })
+      configureServer(plugin)(watcherServer({ listeners: oldListeners }))
 
       await writeFile(drinks, collectionModule("drinks"))
       await oldListeners.get("add")?.(drinks)
@@ -2213,8 +2000,7 @@ export default defineContent(${options})
     const { root, viteRoot } = await createNestedProject()
     const serverDir = join(root, "api")
     const collection = join(serverDir, "collections/meals.ts")
-    await mkdir(join(serverDir, "collections"), { recursive: true })
-    await writeFile(collection, collectionModule("meals"))
+    await writeCollection(collection)
     const plugin = sourcePlugin()
     await config(plugin)({ root: viteRoot, [VITEHUB_SERVER_DIRS]: [serverDir] })
     const listeners = new Map<string, (file: string) => void>()
@@ -2222,11 +2008,7 @@ export default defineContent(${options})
     const restart = vi.fn(async () => {})
     const watcherAdd = vi.fn()
 
-    configureServer(plugin)({
-      config: { logger: { error: loggerError } },
-      restart,
-      watcher: { add: watcherAdd, on: (event, callback) => listeners.set(event, callback) },
-    })
+    configureServer(plugin)(watcherServer({ add: watcherAdd, loggerError, listeners, restart }))
     expect(watcherAdd).toHaveBeenCalledWith([serverDir])
 
     await writeFile(collection, "export const other = {}\n")
@@ -2240,8 +2022,7 @@ export default defineContent(${options})
 
   it("rejects a conflicting plain Vite Nitro handler", async () => {
     const { root } = await createNestedProject()
-    await mkdir(join(root, "server/collections"), { recursive: true })
-    await writeFile(join(root, "server/collections/meals.ts"), collectionModule("meals"))
+    await writeCollection(join(root, "server/collections/meals.ts"))
 
     await expect(
       config(sourcePlugin())({
@@ -2262,8 +2043,8 @@ export default defineContent(${options})
       await expect(plugin.api.prepareSources({ projectRoot: root })).rejects.toThrow(
         'Collection file "server/collections/meals.ts" must export a Collection named "meals" to match its filename',
       )
-      await expect(readFile(join(root, ".vitehub/types/source/collections.d.ts"), "utf8")).rejects.toThrow()
-      await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).rejects.toThrow()
+      await expect(readGenerated(root, "types/source/collections.d.ts")).rejects.toThrow()
+      await expect(readGenerated(root, "source/routes/meals.mjs")).rejects.toThrow()
     },
   )
 
@@ -2287,7 +2068,7 @@ export default defineContent(${options})
     })
 
     expect(handlers.map((handler: { route: string }) => handler.route)).toEqual(["/api/audit", "/api/meals"])
-    await expect(readFile(join(root, ".vitehub/types/source/collections.d.ts"), "utf8")).resolves.toContain(
+    await expect(readGenerated(root, "types/source/collections.d.ts")).resolves.toContain(
       collectionTypeSpecifier(root, join(firstServerDir, "collections/meals.ts")),
     )
 
@@ -2354,8 +2135,7 @@ export default defineContent(${options})
   it("preserves configured server directories across Vite lifecycle refreshes", async () => {
     const { root, viteRoot } = await createNestedProject()
     const serverDir = join(root, "api")
-    await mkdir(join(serverDir, "collections"), { recursive: true })
-    await writeFile(join(serverDir, "collections/meals.ts"), collectionModule("meals"))
+    await writeCollection(join(serverDir, "collections/meals.ts"))
 
     const plugin = sourcePlugin()
     await configResolved(plugin)({
@@ -2364,7 +2144,7 @@ export default defineContent(${options})
     })
     await buildStart(plugin).call({ environment: { config: { root: viteRoot } } })
 
-    await expect(readFile(join(root, ".vitehub/source/routes/meals.mjs"), "utf8")).resolves.toContain(
+    await expect(readGenerated(root, "source/routes/meals.mjs")).resolves.toContain(
       JSON.stringify(pathToFileURL(join(serverDir, "collections/meals.ts")).href),
     )
   })
@@ -2410,8 +2190,6 @@ export default defineContent(${options})
     await buildEnd(typesPlugin)()
 
     expect(prepareSources).toHaveBeenCalledWith({ projectRoot: root, serverDirs: undefined })
-    await expect(readFile(join(root, ".vitehub/types.d.ts"), "utf8")).resolves.toContain(
-      "./source/delayed.d.ts",
-    )
+    await expect(readGenerated(root, "types.d.ts")).resolves.toContain("./source/delayed.d.ts")
   })
 })
