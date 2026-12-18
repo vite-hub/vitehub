@@ -29,12 +29,18 @@ Read [the map](/map).
 
 The note reads its speaker from the first author. Change the name once in the document fields. Keep the expression on the fence. If your renderer already resolves shorter paths such as `:speaker="authors.0"`, keep that spelling in the file and in the component defaults.
 
+## Choose what goes on the fence
+
+Put words a person can select and edit in the Markdown body. A heading can become the title. A list can become the stops on a route. The map link stays with its sentence. If the entire card links somewhere, give that destination a setting such as `href: { type: 'string', format: 'url' }`.
+
+Use a boolean, a number, a fixed choice or a string with a format. For repeating sections, declare `children` and show a nested block in the template. The editor keeps the source. The page derives slots when it renders.
+
 ## Add a block to the insert menu
 
-Start with the [Content store](/docs/content/get-started). Install `comark` and `comark-blocks`. If your version of Comark UI already exports `defineBlocks`, you can import it from `comark-ui/blocks`. Until the first standalone release, install the [package preview](https://github.com/onmax/comark-ui/pull/578).
+Start with the [Content store](/docs/content/get-started). Install `comark` and `comark-blocks`. If you already use Comark UI 0.17 or later, you can import `defineBlocks` from `comark-ui/blocks` and skip the separate `comark-blocks` install.
 
 ```sh
-pnpm add comark https://pkg.pr.new/onmax/comark-ui/comark-blocks@0a448120f3bc1f267125d222d3a084a9e57caa22
+pnpm add comark comark-blocks
 ```
 
 Define the note once. Give the collection `notes.componentInfo` for the insert menu and Agents. Give the parser `notes.plugin` to fill the slots when the page renders.
@@ -56,7 +62,7 @@ const notes = defineBlocks({
     content: { headline: { from: 'heading', required: true } },
     props: {
       tone: { type: 'string', default: 'quiet', options: ['quiet', 'bright'] },
-      ':speaker': { type: 'string', default: 'frontmatter.authors.0' },
+      ':speaker': { type: 'string', format: 'reference', default: 'frontmatter.authors.0' },
     },
   },
 })
@@ -187,7 +193,7 @@ To check the rule before rendering, run `await parseMarkdown(body, { plugins: [n
 
 ## Edit the draft from an Agent
 
-Inspect the collection with `vitehub content schema posts --json`. A Content Agent with draft access can call `content_list_collections` to see the same templates, slot rules, props and defaults. To start a new note in your own editor, call `await notes.create('field-note')`. It returns the Markdown fence with its defaults and template.
+Inspect the collection with `vitehub content schema posts --json`. A Content Agent with draft access can call `content_list_collections` to see the same templates, child blocks, slot rules, prop formats and defaults. To start a new note in your own editor, call `await notes.create('field-note')`. It returns the Markdown fence with its defaults and template.
 
 1. Read `posts/routes` with `content_get_document` using collection `posts`, id `routes` and ref `draft`. Keep the returned digest.
 2. Change `[Walk](/walk)` to `[Explore on foot](/walk)`. Keep all fields, bindings and unknown blocks.
