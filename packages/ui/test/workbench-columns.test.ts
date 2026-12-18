@@ -156,7 +156,7 @@ it("+ menu: lists the surfaces not open in a column and opens one in that group"
   wrapper.vm.openSurface("comments");
   await settle();
 
-  const add = wrapper.get('[data-column="1"] [aria-label="Open in this column"]');
+  const add = wrapper.get('[data-column="1"] [aria-label="Open in column 2"]');
   expect(add.attributes("aria-haspopup")).toBe("menu");
   await add.trigger("click");
   await vi.waitFor(() => expect(menuLabels()).toEqual(["Preview", "Doc", "Comments"]));

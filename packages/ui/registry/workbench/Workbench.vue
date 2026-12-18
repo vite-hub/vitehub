@@ -491,7 +491,7 @@ function move(id: string, kind: string) {
               v-if="columnAvailable(column.tabs).length"
               data-slot="workbench-new-tab"
               data-motion="none"
-              label="Open in this column"
+              :label="`Open in column ${index + 1}`"
               :items="columnAvailable(column.tabs)"
               @select="putSurface($event, { kind: 'column', column: narrow ? undefined : index })"
             >
