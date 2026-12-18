@@ -10,6 +10,7 @@ const props = defineProps<{
   disabled?: boolean;
   errors?: Readonly<Record<string, string[]>>;
   exclude?: readonly string[];
+  only?: readonly string[];
   schema: Record<string, unknown>;
   unfolded?: boolean;
 }>();
@@ -20,7 +21,9 @@ const model = defineModel<Record<string, unknown>>({ required: true });
 const showAll = ref(false);
 const touched = ref(new Set<string>());
 
-const fields = computed(() => describeConsoleSchemaFields(props.schema).filter(field => !props.exclude?.includes(field.name)));
+const fields = computed(() => describeConsoleSchemaFields(props.schema).filter(field =>
+  !props.exclude?.includes(field.name) && (!props.only || props.only.includes(field.name)),
+));
 const formErrors = computed(() => props.errors ?? {});
 
 function empty(value: unknown): boolean {

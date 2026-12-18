@@ -25,7 +25,7 @@ import {
   withAgentChannelDelivery,
   withAgentChannelDeliveryOwnershipVerifier,
 } from "../internal/channel-delivery.ts"
-import { agentWorkflowExecutionContextKey } from "../internal/workflow-execution.ts"
+import { agentWorkflowExecutionContextKey, agentWorkflowLastAttemptContextKey } from "../internal/workflow-execution.ts"
 import { markParsedAgentWorkflowInput } from "../internal/workflow-parsed-input.ts"
 import { agentWorkflowRetryRegistrar } from "../internal/workflow-retry.ts"
 
@@ -83,6 +83,8 @@ export interface AgentWorkflowTurn<CALL_OPTIONS = unknown> {
   payload: AgentWorkflowInvocationPayload<CALL_OPTIONS> | undefined
   /** The driver of the run. Defaults to the configured driver. */
   driver?: WorkflowDriver
+  /** No attempt follows this one, so an interrupted turn must end here. */
+  lastAttempt?: boolean
   /** Invocation recovery needs it to check the run and to sleep between checks. */
   step?: Pick<WorkflowStep, "do" | "sleep">
 }
@@ -381,6 +383,7 @@ async function executeWorkflowTurn<TRuntimeConfig extends AgentRuntimeConfig, CA
     enumerable: true,
     value: true,
   })
+  if (context.lastAttempt) Object.defineProperty(runtimeContext, agentWorkflowLastAttemptContextKey, { enumerable: true, value: true })
   Object.defineProperty(runtimeContext, agentWorkflowRetryRegistrar, {
     enumerable: false,
     value(promise: Promise<unknown>) {

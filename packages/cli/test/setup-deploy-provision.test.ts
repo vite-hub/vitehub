@@ -164,6 +164,103 @@ describe("vitehub deploy provisions the host", () => {
     expect(await hosts.calls()).toEqual([])
   })
 
+  it.each(["federated_credentials", "oidc_tokens"])("refuses a preview upload with %s before host writes, and still deploys to production", async (section) => {
+    const oidc = { [section]: [{ binding: "CLAUDE" }] }
+    for (const [config, env] of [[oidc, {}], [{ env: { staging: oidc } }, { CLOUDFLARE_ENV: "staging" }]] as const) {
+      const root = await builtProject("cloudflare", { ".output/server/wrangler.json": JSON.stringify({ name: "my-app", main: "index.mjs", ...config }) })
+      const preview = await fakeHosts({ ...cloudflareEnv, ...env })
+      const rejected = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--no-provision", "--yes", "--json", "--allow-shared", `${section}:CLAUDE`], root, preview.env)
+      expect(rejected.json.error).toMatchObject({ code: "SETUP_DEPLOY_PREVIEW_OIDC_BINDINGS", why: expect.stringContaining("CLAUDE") })
+      expect(await preview.calls()).toEqual([])
+
+      const production = await fakeHosts({ ...cloudflareEnv, ...env })
+      const deployed = await runSetup<DeployJson>(["deploy", "--no-build", "--no-provision", "--yes", "--json"], root, production.env)
+      expect(deployed.exitCode, deployed.stdout + deployed.stderr).toBe(0)
+      expect((await production.calls()).map(call => call.argv[0])).toEqual(["deploy"])
+    }
+  })
+
+  it("refuses a preview when `previews` lacks an OIDC binding, and names only the missing ones", async () => {
+    const worker = { name: "my-app", main: "index.mjs", federated_credentials: [{ binding: "CLAUDE" }], oidc_tokens: [{ binding: "TOKEN" }] }
+    for (const previews of [{ federated_credentials: [{ binding: "CLAUDE" }] }, { oidc_tokens: [{ binding: "CLAUDE" }, { binding: "TOKEN" }] }]) {
+      const root = await builtProject("cloudflare", { ".output/server/wrangler.json": JSON.stringify({ ...worker, previews }) })
+      const hosts = await fakeHosts(cloudflareEnv)
+      const result = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--no-provision", "--yes", "--json"], root, hosts.env)
+      const missing = "federated_credentials" in previews ? "oidc_tokens.TOKEN" : "federated_credentials.CLAUDE"
+      expect(result.json.error).toMatchObject({ code: "SETUP_DEPLOY_PREVIEW_OIDC_BINDINGS", why: expect.stringContaining(`declare ${missing}. Nothing`) })
+      expect(await hosts.calls()).toEqual([])
+    }
+  })
+
+  describe("a Worker with OIDC bindings that `previews` declares", () => {
+    const claude = { binding: "CLAUDE", provider: "anthropic", organization_id: "org-1", federation_rule_id: "rule-1" }
+    const token = { binding: "TOKEN", audience: "https://api.example.com" }
+    const worker = { name: "my-app", main: "index.mjs", federated_credentials: [claude], oidc_tokens: [token], kv_namespaces: [{ binding: "CACHE", id: "main-kv" }] }
+    const previewsWith = (kv: Record<string, unknown>) => ({ federated_credentials: [claude], oidc_tokens: [token], kv_namespaces: [{ binding: "CACHE", ...kv }] })
+    const staging = { ...worker, kv_namespaces: [{ binding: "CACHE", id: "staging-kv" }] }
+    const allow = ["--allow-shared", "federated_credentials:CLAUDE", "--allow-shared", "oidc_tokens:TOKEN"]
+    const scopes = [
+      { name: "top level", config: (previews: object) => ({ ...worker, previews }), env: {} },
+      { name: "a named environment that inherits `previews`", config: (previews: object) => ({ ...worker, previews, env: { staging } }), env: { CLOUDFLARE_ENV: "staging" } },
+      { name: "a named environment with its own `previews`", config: (previews: object) => ({ ...worker, env: { staging: { ...staging, previews } } }), env: { CLOUDFLARE_ENV: "staging" } },
+    ]
+
+    it.each(scopes)("deploys with `wrangler preview` at $name and returns its URL", async ({ config, env }) => {
+      const root = await builtProject("cloudflare", { ".output/server/wrangler.json": JSON.stringify(config(previewsWith({ id: "preview-kv" }))) })
+      const hosts = await fakeHosts({ ...cloudflareEnv, ...env })
+      const result = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--no-provision", "--yes", "--json", ...allow], root, hosts.env)
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0)
+      expect(result.json).toMatchObject({ url: "https://d1-my-app.example.workers.dev", deploymentId: "deployment-1" })
+      expect(result.json.previewResources).toMatchObject([
+        { resource: "kv:CACHE", status: "separate" },
+        { resource: "federated_credentials:CLAUDE", status: "unverified" },
+        { resource: "oidc_tokens:TOKEN", status: "unverified" },
+      ])
+      expect((await hosts.calls()).map(call => call.argv)).toEqual([["preview", "--ignore-base-config", "--no-experimental-provision", "--config", "./server/wrangler.json"]])
+    })
+
+    it.each(scopes)("treats a `previews` binding to a production target as shared at $name", async ({ config, env }) => {
+      for (const id of env.CLOUDFLARE_ENV ? ["main-kv", "staging-kv"] : ["main-kv"]) {
+        const root = await builtProject("cloudflare", { ".output/server/wrangler.json": JSON.stringify(config(previewsWith({ id }))) })
+        const hosts = await fakeHosts({ ...cloudflareEnv, ...env })
+        const result = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--no-provision", "--yes", "--json", ...allow], root, hosts.env)
+        expect(result.json.error?.code).toBe("SETUP_DEPLOY_PREVIEW_RESOURCES")
+        expect(result.json.previewResources).toContainEqual(expect.objectContaining({ resource: "kv:CACHE", status: "shared" }))
+        expect(await hosts.calls()).toEqual([])
+      }
+    })
+
+    it("refuses Containers and D1 bindings without IDs under `previews`", async () => {
+      const cases = [
+        { previews: { ...previewsWith({ id: "preview-kv" }), containers: [{ class_name: "JobRunner", image: "registry.example/jobs:1" }] }, code: "SETUP_DEPLOY_PREVIEW_CONTAINERS" },
+        { previews: { ...previewsWith({ id: "preview-kv" }), d1_databases: [{ binding: "DB", database_name: "preview-db" }] }, code: "SETUP_DEPLOY_D1_DATABASE_ID_MISSING" },
+      ]
+      for (const { previews, code } of cases) {
+        const root = await builtProject("cloudflare", { ".output/server/wrangler.json": JSON.stringify({ ...worker, previews }) })
+        const hosts = await fakeHosts(cloudflareEnv)
+        const result = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--no-provision", "--yes", "--json", ...allow], root, hosts.env)
+        expect(result.json.error?.code).toBe(code)
+        expect(await hosts.calls()).toEqual([])
+      }
+    })
+
+    it("keeps `wrangler versions upload` for a Worker without OIDC bindings and `wrangler deploy` for production", async () => {
+      const { federated_credentials: _claude, oidc_tokens: _token, ...plain } = worker
+      const previews = { kv_namespaces: [{ binding: "CACHE", id: "preview-kv" }], containers: [{ class_name: "JobRunner", image: "registry.example/jobs:1" }] }
+      const root = await builtProject("cloudflare", { ".output/server/wrangler.json": JSON.stringify({ ...plain, previews }) })
+      const preview = await fakeHosts(cloudflareEnv)
+      const uploaded = await runSetup<DeployJson>(["deploy", "--preview", "--no-build", "--no-provision", "--yes", "--json", "--allow-shared", "kv:CACHE"], root, preview.env)
+      expect(uploaded.exitCode, uploaded.stdout + uploaded.stderr).toBe(0)
+      expect((await preview.calls()).map(call => call.argv.slice(0, 2))).toEqual([["versions", "upload"]])
+
+      const oidc = await builtProject("cloudflare", { ".output/server/wrangler.json": JSON.stringify({ ...worker, previews: previewsWith({ id: "preview-kv" }) }) })
+      const production = await fakeHosts(cloudflareEnv)
+      const deployed = await runSetup<DeployJson>(["deploy", "--no-build", "--no-provision", "--yes", "--json"], oidc, production.env)
+      expect(deployed.exitCode, deployed.stdout + deployed.stderr).toBe(0)
+      expect((await production.calls()).map(call => call.argv[0])).toEqual(["deploy"])
+    })
+  })
+
   it.each(["shared", "separate", "unverified"])("handles a %s Netlify Blob target without env entries", async (status) => {
     const legacy = status === "unverified"
     const resource = legacy ? "blob:netlify" : "blob:netlify:default"

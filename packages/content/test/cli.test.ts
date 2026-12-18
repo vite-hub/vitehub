@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { createClient } from "@libsql/client"
+import { defineBlocks } from "comark-blocks"
 import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/libsql"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -246,15 +247,29 @@ describe("vitehub content", { timeout: 30_000 }, () => {
     expect((await run("schema", "posts", "--url", "https://app.example.com")).code).toBe(0)
   })
 
-  it("shows Comark tags and their props from the collection in text and JSON", async () => {
+  it("shows the Comark pattern and prop choices to a schema reader", async () => {
+    const note = {
+      label: "Note",
+      description: "Start with a heading.",
+      template: "## **New** routes",
+      content: { headline: { from: "heading", required: true, unwrap: true } },
+      children: { route: { required: false } },
+      slots: { headline: "Route name" },
+      props: {
+        tone: { type: "string", description: "Emphasis", options: ["info", "quiet"], default: "info" },
+        href: { type: "string", format: "url" },
+      },
+    } as const
+    const notes = defineBlocks({ "field-note": note })
     const content = defineContent({
+      markdown: { plugins: [notes.plugin] },
       workspace: await historyWorkspace(),
       collections: {
         posts: documents({
           path: "posts/*.md",
           fields: { title: z.string() },
           components: {
-            "field-note": { label: "Note", description: "Start with a heading.", props: { tone: { type: "string", default: "info" } } },
+            ...notes.componentInfo,
             badge: { kind: "inline" },
           },
         }),
@@ -262,14 +277,27 @@ describe("vitehub content", { timeout: 30_000 }, () => {
       logger: false,
     })
     cleanup.push(() => content.dispose())
+    const posts = content.collection("posts")
+    const body = await notes.create("field-note")
+    await posts.save("routes", { data: { title: "Routes" }, body })
+    const draft = await posts.get("routes", { ref: "draft" })
+    expect(draft?.body.trim()).toBe(body)
+    expect(draft?.nodes?.find(node => Array.isArray(node) && node[0] === "field-note")).toMatchObject({
+      1: { tone: "info" },
+      2: ["template", { name: "headline" }, ["strong", {}, "New"], " routes"],
+    })
     const { run } = cli(content)
     expect((await run("schema", "posts")).stdout).toContain([
       "Comark components",
       "::field-note  Note  Start with a heading.",
       '  tone  string, default "info"',
+      "  href  string",
       ":badge",
     ].join("\n"))
-    expect(JSON.parse((await run("schema", "posts", "--json")).stdout).components).toEqual(content.collection("posts").components)
+    expect(JSON.parse((await run("schema", "posts", "--json")).stdout).components).toEqual({
+      "field-note": { kind: "block", ...note },
+      badge: { kind: "inline" },
+    })
   })
 
   it("prints unions in text and JSON field summaries", async () => {

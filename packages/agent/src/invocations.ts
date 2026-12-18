@@ -30,6 +30,7 @@ const bindAgentInvocationsSymbol = Symbol.for("vitehub.bindAgentInvocations")
 const recoverInterruptedAgentInvocationsSymbol = Symbol.for("vitehub.recoverInterruptedAgentInvocations")
 const agentInvocationClaimStateSymbol = Symbol.for("vitehub.agentInvocationClaimState")
 const agentInvocationsBrand: unique symbol = Symbol.for("vitehub.agentInvocations")
+const instanceLocalSymbol = Symbol.for("vitehub.agentInvocationsInstanceLocal")
 
 const MAX_ANNOTATIONS = 32
 const MAX_ANNOTATION_KEY_LENGTH = 64
@@ -433,6 +434,7 @@ interface BoundAgentInvocations extends AgentInvocations {
   ): Promise<AgentInvocationJournal<TRuntimeConfig>>
   [recoverInterruptedAgentInvocationsSymbol](options: Parameters<typeof failInterruptedAgentInvocations>[1]): Promise<number>
   [agentInvocationClaimStateSymbol](id: string): Promise<AgentInvocationClaimState>
+  readonly [instanceLocalSymbol]: boolean
 }
 
 type AgentInvocationClaimState = "free" | "held" | "missing"
@@ -1482,6 +1484,12 @@ export function terminalStatus(status: AgentInvocationRecordStatus): boolean {
   return status === "completed" || status === "failed" || status === "cancelled"
 }
 
+/** The final text of an Invocation. It is undefined when the journal does not keep `result.text`. */
+export function agentInvocationResultText(record: { observations: readonly { name: string, attributes?: Record<string, unknown> }[] }): string | undefined {
+  const finish = record.observations.findLast(observation => observation.name === "agent.invocation.finish")
+  return typeof finish?.attributes?.["result.text"] === "string" ? finish.attributes["result.text"] : undefined
+}
+
 function terminalObservation(observation: TraceEventLogEntry): boolean {
   return observation.name === "agent.invocation.finish"
     || observation.name === "agent.invocation.error"
@@ -1852,6 +1860,19 @@ export function applyAgentInvocationStoreUpdate(
   return updated
 }
 
+/**
+ * Marks a store whose records only one server instance can read, such as process memory or a local file. A turn that
+ * another instance must continue or inspect cannot use such a store. A store without the mark counts as shared.
+ */
+export function markInstanceLocalAgentInvocationStore<T extends AgentInvocationStore>(store: T): T {
+  return Object.defineProperty(store, instanceLocalSymbol, { value: true })
+}
+
+/** True when the store of the journal has the mark of {@link markInstanceLocalAgentInvocationStore}. */
+export function agentInvocationsAreInstanceLocal(invocations: AgentInvocations): boolean {
+  return Reflect.get(invocations, instanceLocalSymbol) === true
+}
+
 export function createMemoryAgentInvocationStore(): AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete" | "getSteps" | "putStep">> {
   const claims = new Map<string, { claimId: string, expiresAt: number, token: string }>()
   const supersededClaims = new Map<string, Set<string>>()
@@ -1876,7 +1897,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
     supersededClaims.delete(id)
     steps.delete(id)
   }
-  return {
+  return markInstanceLocalAgentInvocationStore({
     claim(id, claimId, leaseMs, options) {
       const claim = claims.get(id)
       const now = Date.now()
@@ -2004,7 +2025,7 @@ export function createMemoryAgentInvocationStore(): AgentInvocationStore & Requi
     getSteps(id) {
       return Array.from(steps.get(id) ?? [], ([key, value]) => ({ key, value }))
     },
-  }
+  })
 }
 
 function createInvocationId(): string {
@@ -2194,6 +2215,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
   const store = options.store
   const invocations: BoundAgentInvocations = {
     [agentInvocationsBrand]: true,
+    [instanceLocalSymbol]: Reflect.get(options.store, instanceLocalSymbol) === true,
     get supportsDelete() { return typeof store.delete === "function" },
     async [recoverInterruptedAgentInvocationsSymbol](recoveryOptions) {
       if (openStore) await openStore()
