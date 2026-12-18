@@ -135,6 +135,7 @@
     "comark-ui": "catalog:markdown-ui",
     "drizzle-orm": "catalog:database",
     "h3": "catalog:unjs",
+    "markshape": "catalog:markdown-ui",
     "postgres": "catalog:database",
     "publint": "catalog:tooling",
     "typescript": "catalog:tooling",
