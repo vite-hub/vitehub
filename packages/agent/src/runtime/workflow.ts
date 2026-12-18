@@ -328,7 +328,7 @@ export async function runAgentWorkflowDefinition<TRuntimeConfig extends AgentRun
   const context = { ...turn, driver: turn.driver ?? (config ? config.driver : "vercel") }
   const run = () => executeWorkflowTurn(agent, context, runAgentInline, getWorkflowRuntimeEvent())
   if (context.driver === "cloudflare" && context.step && !payload.invocationRecovery) {
-    return await context.step.do("run agent turn", run)
+    return await context.step.do("run agent turn", { timeout: "29 minutes" }, run)
   }
   return await run()
 }
