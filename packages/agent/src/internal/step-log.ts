@@ -129,13 +129,13 @@ function collectStreamedStep(): (part: StreamPart) => ModelStep | undefined {
   }
 }
 
-type ReplayEvent = "oversized" | "resumed" | "model" | "repair" | "tool" | "blocked" | "retried" | "incomplete" | "ended" | "missing"
+type ReplayEvent = "oversized" | "resumed" | "model" | "repair" | "tool" | "blocked" | "retried" | "incomplete" | "missing"
 
 export function createAgentStepLog(id: string, report: (event: ReplayEvent) => void, put: (key: string, value: string) => Promise<boolean>): AgentStepLog {
   const recorded = new Map<string, string>()
   let active = false
   let modelCalls = 0
-  const unconfirmed = () => agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record a step of the Workflow turn" })
+  const unconfirmed = () => agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record a step of the turn" })
   const stop = async (): Promise<boolean> => {
     if (!await put("incomplete", formatVersion)) return false
     active = false
@@ -218,8 +218,8 @@ export function createAgentStepLog(id: string, report: (event: ReplayEvent) => v
     resume(steps) {
       const entries = new Map(steps.map(step => [step.key, step.value]))
       const begin = entries.get("begin")
-      if (!(begin === formatVersion || begin?.startsWith(`${formatVersion}:`)) || entries.has("incomplete") || entries.has("loop-end")) {
-        report(entries.has("incomplete") ? "incomplete" : entries.has("loop-end") ? "ended" : "missing")
+      if (!(begin === formatVersion || begin?.startsWith(`${formatVersion}:`)) || entries.has("incomplete")) {
+        report(entries.has("incomplete") ? "incomplete" : "missing")
         return false
       }
       report("resumed")

@@ -140,4 +140,42 @@ export default function ({ test, open, rects, near }) {
     assert.deepEqual(await page.getByRole("tab").allInnerTexts(), ["Output", "Issues"])
     assert.match(await page.locator(".vh-workspace-run-state").innerText(), /Rendered/)
   })
+
+  test("Workspace section 5 on a phone: the reader picks a file, edits it and reads the output, each in the full width", async () => {
+    const page = await open("workspace", { section: "5" }, { hasTouch: true, isMobile: true, viewport: { height: 844, width: 390 } })
+    const tab = name => page.getByRole("tab", { exact: true, name })
+    const selected = () => page.getByRole("tab", { selected: true }).innerText()
+    const targets = locator => locator.evaluateAll(elements => elements.map((element) => {
+      const { height, width } = element.getBoundingClientRect()
+      return Math.min(height, width)
+    }))
+    assert.deepEqual(await page.getByRole("tab").allInnerTexts(), ["Files", "Code", "Output", "Issues"])
+    assert.equal(await selected(), "Code")
+    near((await rects(page, shell)).editor.w, 390, "editor width")
+    for (const size of await targets(page.locator(".vh-ws-shell").locator("button:visible, [role=tab]"))) near(Math.min(size, 44), 44, "target of at least 44px", 0)
+
+    await tab("Files").tap()
+    const rows = page.locator(".vh-ws-file-tree [data-type=item]")
+    for (const size of await targets(rows)) near(Math.min(size, 44), 44, "file row of at least 44px", 0)
+    await rows.filter({ hasText: "train" }).tap()
+    assert.equal(await selected(), "Code")
+    assert.match(await page.locator(".vh-ws-breadcrumb").innerText(), /train\.jsonl/)
+
+    await page.locator(".vh-ws-editor .cm-content").tap()
+    await page.keyboard.type("{ \"name\": \"Ada\" }")
+    assert.ok(await page.evaluate(() => !!document.activeElement?.closest(".cm-content")), "the editor keeps focus while the reader types")
+    await tab("Output").tap()
+    const got = await rects(page, { frame: "iframe.vh-workspace-frame", panel: "[data-tab=output]", tabs: ".vh-ws-tab-list" })
+    for (const side of ["x", "y", "w", "h"]) near(got.frame[side], got.panel[side], `frame.${side}`)
+    near(got.frame.w, 390, "output width")
+    near(got.frame.y, got.tabs.y + got.tabs.h, "output under the tab bar")
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390)
+
+    await tab("Output").focus()
+    await page.keyboard.press("ArrowLeft")
+    await page.keyboard.press("Enter")
+    assert.equal(await selected(), "Code")
+    await page.keyboard.press("Tab")
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Wrap lines")
+  })
 }

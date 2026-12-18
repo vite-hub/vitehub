@@ -281,6 +281,36 @@ describe("editor codec guard", () => {
     expect(memory.store.get("page")).toMatchObject({ body, digest: "v1" })
   })
 
+  it("gives the codec the stored body on each save, so it can keep the lines an edit left alone", async () => {
+    const { editor: base } = createLossyEditor()
+    const blocks = (markdown: string) => markdown.replace(/\n+$/, "").split("\n\n")
+    const previous: (string | undefined)[] = []
+    const editor = defineRealtimeEditor({
+      ...base,
+      async toMarkdown(document, stored) {
+        previous.push(stored)
+        const before = blocks(stored ?? "")
+        return blocks(await base.toMarkdown(document)).map(block => before.find(kept => kept.replace(/^\* /, "- ") === block) ?? block).join("\n\n")
+      },
+    })
+    const body = "* one\n\nTwo\n"
+    const memory = createMemoryAdapter({ page: { body } })
+    const server = createTestServer({ access: "public", document: memory.adapter, editor })
+    const client = await server.connect("page")
+    await settle()
+    await pace()
+
+    appendParagraph(client.doc, "Three")
+    expect((await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })).status).toBe(200)
+    expect(memory.adapter.save.mock.calls[0]![1]).toMatchObject({ body: "* one\n\nTwo\n\nThree\n" })
+
+    appendParagraph(client.doc, "Four")
+    expect((await server.post("page", "save", { state: Y.encodeStateAsUpdate(client.doc) })).status).toBe(200)
+    expect(memory.adapter.save.mock.calls[1]![1]).toMatchObject({ body: "* one\n\nTwo\n\nThree\n\nFour\n" })
+    expect(previous).toEqual([body, "* one\n\nTwo\n\nThree\n"])
+    client.close()
+  })
+
   it("opens writable again after the stored document is fixed", async () => {
     const { editor } = createLossyEditor()
     const memory = createMemoryAdapter({ page: { body: "Intro\n\n::callout" } })
@@ -456,7 +486,7 @@ describe("saves that do not fit the schema", () => {
     expect(editor.toMarkdown).toHaveBeenLastCalledWith({
       type: "page",
       content: [{ type: "paragraph", content: [{ type: "text", text: "Start" }] }],
-    })
+    }, "Start")
     client.close()
   })
 
@@ -766,7 +796,7 @@ describe("history checkpoints", () => {
     const definition = liveDefinition(memory.adapter, { history: { checkpoint: true } })
     const unsupported = expect.objectContaining({ code: "REALTIME_CHECKPOINT_UNSUPPORTED", fix: expect.stringContaining("checkpoint(") })
     expect(() => defineRealtime(definition)).toThrow(unsupported)
-    expect(() => resolveRealtimeDefinition(definition)).toThrow(unsupported)
+    expect(() => resolveRealtimeDefinition(definition, "docs")).toThrow(unsupported)
     expect(() => defineRealtime(liveDefinition(memory.adapter))).not.toThrow()
     expect(() => defineRealtime(liveDefinition({ ...memory.adapter, checkpoint: vi.fn() }, { history: { checkpoint: true } }))).not.toThrow()
   })

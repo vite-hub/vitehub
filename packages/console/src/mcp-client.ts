@@ -195,7 +195,7 @@ function clientKey(connection: StoredConnection, oauth: NonNullable<StoredConnec
   return `${oauth.discovery?.authorizationServerUrl ?? new URL(connection.url).origin}\n${oauth.redirectUrl}\n${connection.url}`
 }
 
-function oauthProvider(scope: ConsoleMcpScope, connection: StoredConnection, onAuthorize?: () => void): OAuthClientProvider {
+function oauthProvider(scope: ConsoleMcpScope, connection: StoredConnection, options: { onAuthorize?: () => void, signInScopes?: string[] } = {}): OAuthClientProvider {
   const oauth = connection.oauth!
   const pending = (): PendingAuthorization => oauth.pending ??= { expiresAt: Date.now() + pendingLifetimeMs, state: randomId() }
   const metadata: OAuthClientMetadata = {
@@ -213,14 +213,21 @@ function oauthProvider(scope: ConsoleMcpScope, connection: StoredConnection, onA
     get redirectUrl() {
       return oauth.redirectUrl
     },
-    clientInformation: async () => oauth.client ??= await scope.records.client(clientKey(connection, oauth)),
+    clientInformation: async () => {
+      const client = oauth.client ??= await scope.records.client(clientKey(connection, oauth))
+      if (options.signInScopes && client && "scope" in client && typeof client.scope === "string") {
+        const registered = new Set(client.scope.split(" "))
+        if (options.signInScopes.some(value => !registered.has(value))) return undefined
+      }
+      return client
+    },
     codeVerifier: () => {
       const verifier = oauth.pending?.verifier
       if (!verifier) throw consoleMcpError(409, "CONSOLE_MCP_AUTHORIZATION_FAILED", "This sign-in has no PKCE verifier. Start it again.")
       return verifier
     },
     discoveryState: () => {
-      onAuthorize?.()
+      options.onAuthorize?.()
       return oauth.discovery
     },
     invalidateCredentials: async (credentials) => {
@@ -333,7 +340,7 @@ async function runClient<T>(scope: ConsoleMcpScope, connection: StoredConnection
   const fetchWithTimeout = withTimeout(options.timeoutMs ?? requestTimeoutMs, scope)
   const headers = connection.bearer ? { authorization: `Bearer ${connection.bearer}` } : {}
   const transport = new StreamableHTTPClientTransport(new URL(connection.url), {
-    ...(connection.auth === "oauth" ? { authProvider: oauthProvider(scope, connection, () => { authorizing = true }) } : {}),
+    ...(connection.auth === "oauth" ? { authProvider: oauthProvider(scope, connection, { onAuthorize: () => { authorizing = true } }) } : {}),
     ...(Object.keys(headers).length ? { requestInit: { headers } } : {}),
     fetch: async (input, init) => {
       const response = await fetchWithTimeout(input, init)
@@ -534,10 +541,16 @@ export async function listConsoleMcp(scope: ConsoleMcpScope, input: { origin?: s
   return { connections: connections.filter(connection => servers.some(server => server.url === connection.url)), servers }
 }
 
-function signInScope(discovery: OAuthDiscoveryState, requested: string | undefined): string | undefined {
-  const scope = requested || discovery.resourceMetadata?.scopes_supported?.join(" ")
-  if (scope?.split(" ").includes("offline_access") || !discovery.authorizationServerMetadata?.scopes_supported?.includes("offline_access")) return scope
-  return scope ? `${scope} offline_access` : "offline_access"
+function signInScopes(discovery: OAuthDiscoveryState, requested: string | undefined): string[] {
+  const scopes = new Set(requested ? requested.split(" ") : discovery.resourceMetadata?.scopes_supported)
+  const supported = discovery.authorizationServerMetadata?.scopes_supported
+  if (supported?.includes("openid")) {
+    scopes.add("openid")
+    if (supported.includes("profile")) scopes.add("profile")
+    if (supported.includes("email")) scopes.add("email")
+  }
+  if (supported?.includes("offline_access")) scopes.add("offline_access")
+  return [...scopes]
 }
 
 function startAuthorization(scope: ConsoleMcpScope, connection: StoredConnection, prompt: "login" | undefined, challenge?: ConsoleMcpChallenge): Promise<string> {
@@ -555,8 +568,13 @@ async function authorize(scope: ConsoleMcpScope, connection: StoredConnection, p
     const resourceMetadataUrl = challenge?.resourceMetadataUrl ?? (known ? new URL(known) : undefined)
     const found = await discoverOAuthServerInfo(connection.url, { fetchFn, ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}) })
     oauth.discovery = { ...found, ...(resourceMetadataUrl ? { resourceMetadataUrl: resourceMetadataUrl.href } : {}) }
-    const scopeText = signInScope(oauth.discovery, challenge?.scope)
-    const result = await auth(oauthProvider(scope, connection), { fetchFn, serverUrl: connection.url, ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}), ...(scopeText ? { scope: scopeText } : {}) })
+    const scopes = signInScopes(oauth.discovery, challenge?.scope)
+    const result = await auth(oauthProvider(scope, connection, { signInScopes: scopes }), {
+      fetchFn,
+      serverUrl: connection.url,
+      ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}),
+      ...(scopes.length ? { scope: scopes.join(" ") } : {}),
+    })
     if (result === "REDIRECT" && oauth.pending.url) {
       connection.status = "authorizing"
       delete connection.error

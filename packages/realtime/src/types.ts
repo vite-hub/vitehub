@@ -1,7 +1,7 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec"
 import type { AnyExtension, JSONContent } from "@tiptap/core"
 import type { AuthAuthorization } from "@vite-hub/auth"
-import type { WorkspaceAuthor, WorkspaceSnapshot } from "@vite-hub/workspace"
+import type { WorkspaceAuthor, WorkspaceDefinitionInput, WorkspaceSnapshot } from "@vite-hub/workspace"
 import type { ResultError, ViteHubContext } from "@vite-hub/runtime"
 import type { H3Event } from "h3"
 
@@ -108,8 +108,12 @@ export interface RealtimeHoldOptions {
 }
 
 export interface RealtimeWorkspaceDocumentOptions {
-  /** Workspace whose working tree stores the Markdown file at the document path. */
-  workspace: string
+  /**
+   * Workspace whose working tree stores the Markdown file at the document path. A name uses the Workspace of
+   * `server/workspaces/<name>`, which several Realtime Definitions can share. A Workspace Definition object, written
+   * inline as an object literal, creates the Workspace with the name of this Realtime Definition.
+   */
+  workspace: string | WorkspaceDefinitionInput
   /** Resolve an author's name and email approved for Git history. Return undefined to keep the Store's author. */
   checkpointAuthor?: (user: RealtimeUser) => WorkspaceAuthor | undefined | Promise<WorkspaceAuthor | undefined>
 }
@@ -127,7 +131,11 @@ export interface RealtimeEditor {
    */
   version?: string
   fromMarkdown(markdown: string): Promise<JSONContent> | JSONContent
-  toMarkdown(document: JSONContent): Promise<string> | string
+  /**
+   * Writes the document. On a save, `previous` is the stored body: a codec can use it to write the blocks an edit
+   * left alone as they were stored, so the save changes only the lines that were edited.
+   */
+  toMarkdown(document: JSONContent, previous?: string): Promise<string> | string
   /**
    * Checks a stored document when a room opens. Return `writable: false` when the codec
    * cannot edit it without loss: the room then opens read-only and never saves.

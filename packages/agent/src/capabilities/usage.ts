@@ -1,6 +1,6 @@
 import { defineCapability, eagerFinishExtensionSymbol } from "../capability-runtime.ts"
 import { isRuntimeRecord } from "../internal/runtime-type.ts"
-import { enrichAgentUsageCost, modelsDevPricing } from "../internal/usage-pricing.ts"
+import { defaultModelsDevPricing, enrichAgentUsageCost } from "../internal/usage-pricing.ts"
 
 import type { AgentCapabilityDefinition, AgentUsageRecord } from "../types.ts"
 import type { AgentUsagePricing } from "../internal/usage-pricing.ts"
@@ -26,7 +26,7 @@ declare global {
 }
 
 export function usage(options: UsageOptions = {}): AgentCapabilityDefinition {
-  const pricing = options.pricing === false ? undefined : options.pricing || modelsDevPricing()
+  const pricing = options.pricing === false ? undefined : options.pricing || defaultModelsDevPricing()
 
   return Object.assign(defineCapability({
     id: "usage",

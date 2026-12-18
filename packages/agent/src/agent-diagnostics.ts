@@ -2,6 +2,7 @@ import { diagnosticMessage, withFix } from "@vite-hub/internal/diagnostics"
 import { defineDiagnostics } from "nostics"
 import { isRuntimeDiagnostic } from "@vite-hub/runtime"
 import { agentDiagnosticOptions } from "./agent-diagnostic-options.ts"
+import { stateDiagnostics } from "./state-diagnostics.ts"
 import { messageDiagnostics } from "./message-diagnostics.ts"
 import { formatUnknownAgentMessage } from "./registry-error.ts"
 
@@ -494,7 +495,6 @@ const invalidWorkflowJson = withFix("Pass the Agent Workflow only JSON values: p
 const attachmentTooLarge = withFix("Send a smaller attachment, or raise driver.execution.attachments.maxBytes.")
 const channelStateUnavailable = withFix("Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer.")
 const providerFailure = withFix("Read the message for the error that the provider or Driver sent. Check the provider credentials and the model of the Agent Definition, then send the request again.")
-const stateDisconnected = withFix("Call connect() on the Agent State before you use it. A Channel does this when it starts, so check that your code does not use the State before that.")
 const channelStateFailureWithCause = withFix("Check that every server instance uses the same durable Channel State, such as libSQL or Durable Objects, and that it answers before its locks expire. Send the message again if the Channel shows no answer. Read error.cause for the first error.")
 const workflowUnavailable = withFix("Check that the Agent Workflow runtime starts and that every server instance uses the same durable Channel State. Send the message again if the Channel shows no answer.")
 const invalidSandboxExecInput = withFix("Call sandbox_exec with input that matches its schema, as the message shows.")
@@ -1011,8 +1011,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0569: withFix("Set route.resumable.owner to a function that returns the owner of the chat."),
     AGENT_R0570: withFix("Set route.resumable.scope to \"shared\" to keep streams in the database of the Agent journal, or to \"process\" when the chat runs in one process."),
     AGENT_R0571: withFix("Make route.resumable.owner() return a non-empty string, such as the user ID."),
-    AGENT_R0582: withFix("Clear the Agent State queue of the thread, because it has an entry that a different ViteHub version or another process wrote."),
-    AGENT_R0583: withFix("Use an Agent State adapter with queuePeek() and queueReplaceHead(), or remove messages.durable or concurrency: \"steer\" from the Channel."),
     AGENT_R0591: withFix("Write each model price as a non-negative decimal string, such as \"0.15\"."),
     AGENT_R0595: invalidWorkflowJson,
     AGENT_R0596: invalidWorkflowJson,
@@ -1168,7 +1166,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0784: providerFailure,
     AGENT_R0785: providerFailure,
     AGENT_R0786: providerFailure,
-    AGENT_R0787: stateDisconnected,
     AGENT_R0788: channelStateUnavailable,
     AGENT_R0789: withFix("Read the message for why the steered message failed, then send it again. `vitehub agent invocations` lists the failed Invocation."),
     AGENT_R0790: channelStateUnavailable,
@@ -1226,14 +1223,9 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_R0844: withFix("Open the Agent Invocation in the Console or run vitehub agent invocations to read why the Agent Workflow failed, then send the message again."),
     AGENT_R0845: withFix("Update the chat package (Chat SDK) to a version whose Chat has initialize(), or use a webhook route for this Channel."),
     AGENT_R0846: withFix("Make the adapter option of the Telegram polling Channel return a Chat adapter, such as the Telegram adapter with its bot token."),
-    AGENT_R0847: withFix("Add the CHAT_STATE Durable Object binding to the Cloudflare Worker, or pass namespace to the Cloudflare Agent State."),
-    AGENT_R0848: stateDisconnected,
     AGENT_R0849: withFix("Use letters, digits, and underscores in the SQLite Agent State tablePrefix, starting with a letter or underscore, and lowercase letters, digits, and underscores in extension names."),
     AGENT_R0850: withFix("Pass a driver to the SQLite Agent State, or use createLibsqlAgentState({ url })."),
-    AGENT_R0851: stateDisconnected,
     AGENT_R0852: withFix("Pass url or client to createLibsqlAgentState(), such as createLibsqlAgentState({ url: \"file:.data/agent-state.db\" })."),
-    AGENT_R0853: stateDisconnected,
-    AGENT_R0854: stateDisconnected,
     AGENT_R0855: withFix("Pass createLibsqlAgentState({ client }) a libSQL client that has transaction(), such as the client of @libsql/client, or pass url."),
     AGENT_R0856: providerFailure,
     AGENT_R0857: providerFailure,
@@ -2061,7 +2053,7 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Check that the Invocations store in `defineAgentInvocations({ store })` is reachable and answers in time. A retry helps when the store was only slow.",
     },
     AGENT_INVOCATION_STORE_UNCONFIRMED: {
-      why: ({ step }: { step: "confirm the accepted Workflow Invocation" | "confirm the Workflow Invocation dispatch" | "confirm the Workflow Invocation handoff" | "persist the claimed Invocation run metadata" | "persist the Invocation running state" | "persist the Workflow dispatch intent" | "read the interrupted Workflow steps" | "record a step of the Workflow turn" | "record the end of the queued Workflow turn" | "transfer the Invocation execution claim" }) => `Could not ${step}.`,
+      why: ({ step }: { step: "confirm the accepted Workflow Invocation" | "confirm the Workflow Invocation dispatch" | "confirm the Workflow Invocation handoff" | "persist the claimed Invocation run metadata" | "persist the Invocation running state" | "persist the Workflow dispatch intent" | "read the interrupted Workflow steps" | "record a step of the turn" | "record the end of the queued Workflow turn" | "transfer the Invocation execution claim" }) => `Could not ${step}.`,
       fix: "Check that the Invocations store of the Agent is reachable and can write, then retry the Invocation. Strict enforcement and Channel replay wait for the store to confirm each step.",
     },
     AGENT_INVOCATION_TOOL_NAME_TAKEN: {
@@ -2305,10 +2297,6 @@ const agentDiagnosticHandles = defineDiagnostics({
     AGENT_SKILL_NAME_INVALID: {
       why: ({ name }: { name: string }) => `[vitehub] Invalid Skill name "${name}". Use letters, digits, ".", "_", or "-".`,
       fix: "Name each Skill in `agentWithSkills(agent, skills)` with letters, digits, `.`, `_`, or `-`.",
-    },
-    AGENT_STATE_ATOMIC_LOCK_MISSING: {
-      why: "[vitehub] This operation requires State with atomic lease-fenced cache mutations (mutateWithLock).",
-      fix: "Use an Agent State provider that has `mutateWithLock()`, such as SQLite, libSQL, or the Cloudflare State.",
     },
     AGENT_STATE_DATABASE_NOT_POSTGRES: {
       why: ({ database }: { database: string }) => `[vitehub] Agent State cannot use the "${database}" Database because it does not run on Postgres. Agent State in a Database needs Postgres.`,
@@ -2678,12 +2666,12 @@ type Guarded<TGuard> = TGuard extends (error: unknown) => error is infer TError 
 
 /**
  * Every Agent diagnostic handle. A spread does not copy the non-enumerable `is` of each registry,
- * so `is` is defined again here and checks both registries.
+ * so `is` is defined again here and checks each registry.
  */
-export const agentDiagnostics: Omit<typeof agentDiagnosticHandles & typeof messageDiagnostics, "is"> & {
-  is: (error: unknown) => error is Guarded<typeof agentDiagnosticHandles.is> | Guarded<typeof messageDiagnostics.is>
-} = /*#__PURE__*/ Object.defineProperty({ ...agentDiagnosticHandles, ...messageDiagnostics }, "is", {
-  value: (error: unknown) => agentDiagnosticHandles.is(error) || messageDiagnostics.is(error),
+export const agentDiagnostics: Omit<typeof agentDiagnosticHandles & typeof messageDiagnostics & typeof stateDiagnostics, "is"> & {
+  is: (error: unknown) => error is Guarded<typeof agentDiagnosticHandles.is> | Guarded<typeof messageDiagnostics.is> | Guarded<typeof stateDiagnostics.is>
+} = /*#__PURE__*/ Object.defineProperty({ ...agentDiagnosticHandles, ...messageDiagnostics, ...stateDiagnostics }, "is", {
+  value: (error: unknown) => agentDiagnosticHandles.is(error) || messageDiagnostics.is(error) || stateDiagnostics.is(error),
 })
 
 /** Preserves input-error HTTP status for application TypeErrors and Agent diagnostics. */

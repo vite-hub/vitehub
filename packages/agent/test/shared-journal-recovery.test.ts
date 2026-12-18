@@ -445,6 +445,26 @@ describe("recovery at boot on processes that share one journal and one State", (
     await vi.waitFor(() => expect(prompts.some(prompt => prompt.includes("[Retry after interruption]"))).toBe(true), { timeout: 5000 })
   })
 
+  it("recovers other chats on request when one failed turn's summary is unavailable", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "unreadable", 3002, 789, { status: "failed" })
+    await writeInterruptedTurn(files, "stopped-turn")
+    const prompts: string[] = []
+    const worker = await startProcess(files, prompts)
+    const id = await agentInvocationId("unreadable", "support")
+    const getSummary = worker.store.getSummary
+    vi.spyOn(worker.store, "getSummary").mockImplementation(async (summaryId) => {
+      if (summaryId === id) throw new Error("journal unavailable")
+      return await getSummary(summaryId)
+    })
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    worker.boot({ recoverAtStartup: false, recoverOnRequest: true })
+
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 5000 })
+    expect(logged.mock.calls.some(([message]) => typeof message === "string" && message.includes("summary lookup failed"))).toBe(true)
+    await vi.waitFor(async () => expect(Object.keys(await worker.state.get<Record<string, unknown>>(indexKey) ?? {})).toEqual(["unreadable"]))
+  })
+
   it("recovers an abandoned chat once on concurrent cold starts", async () => {
     const files = await sharedFiles()
     await writeInterruptedTurn(files, "stopped-turn")
@@ -484,7 +504,7 @@ describe("recovery at boot on processes that share one journal and one State", (
     expect(prompts[0]).toContain("review the pull request")
     await vi.waitFor(async () => expect(await turnsLeft()).toEqual(["ended-turn", "live-turn"]), { timeout: 5_000 })
     await vi.waitFor(async () => expect((await store.list({ status: ["completed"] })).invocations).toHaveLength(1), { timeout: 5_000 })
-    expect(await store.getSummary(await agentInvocationId("stopped-turn", "support"))).toMatchObject({ status: "failed" })
+    expect(await store.getSummary(await agentInvocationId("stopped-turn", "support"))).toMatchObject({ status: "failed", error: { code: "AGENT_HOST_INTERRUPTED" } })
 
     await Promise.all(sweeps.map(sweep => sweep.tick()))
     await new Promise(resolve => setTimeout(resolve, 300))
@@ -614,6 +634,27 @@ describe("step log of an inline Chat turn", () => {
       "agent.replay.resumed", "agent.replay.model", "agent.replay.blocked",
     ]))
     for (const turn of await turns()) expect(await restarted.store.getSteps(turn.id)).toEqual([])
+    first.wake()
+  })
+
+  it("preserves the tool log when a periodic sweep retries the turn", async () => {
+    const { first, locks, order, restarted, turns } = await interruptOrderTurn(true, { leaseMs })
+    first.stop()
+    for (const [key] of locks.mock.calls) await first.state.forceReleaseLock(key)
+    await new Promise(resolve => setTimeout(resolve, leaseMs * 2))
+    const startSweep = vi.spyOn(recoverySweep, "startAgentRecoverySweep")
+    restarted.boot({ recoverAtStartup: false, recoverySweep: { intervalMs: 60_000, leases: createMemoryLeaseStore() } })
+    await vi.waitFor(() => expect(startSweep).toHaveBeenCalledOnce())
+    const sweep = startSweep.mock.results[0]!
+    if (sweep.type !== "return") throw sweep.value
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + recoverySweep.agentRecoverySweepGraceMs)
+    await sweep.value.tick()
+    clock.mockRestore()
+    await vi.waitFor(async () => expect((await turns()).map(turn => turn.status).sort()).toEqual(["completed", "failed"]), { timeout: 10_000 })
+    expect(order.prompts[1]).toContain("order-42")
+    expect(order.prompts[1]).toContain("AGENT_TOOL_CALL_INTERRUPTED")
+    expect(order.lookup).toHaveBeenCalledOnce()
+    expect(order.charge).toHaveBeenCalledOnce()
     first.wake()
   })
 

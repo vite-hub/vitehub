@@ -93,6 +93,7 @@ function wrangler() {
     process.stdout.write(`${JSON.stringify([{ results, success: true, meta: {} }], null, 2)}\n`)
     return
   }
+  if (argv[0] === "preview") return wranglerPreview()
   const preview = argv[0] === "versions"
   const config = JSON.parse(readFileSync(resolve(flag("--config")), "utf8"))
   config.name = flag("--name") ?? config.name
@@ -117,6 +118,32 @@ function wrangler() {
   const entry = preview
     ? { type: "version-upload", version: 1, worker_name: config.name, version_id: `version-${state.deploys}`, ...(previewUrl ? { preview_url: previewUrl } : {}) }
     : { type: "deploy", version: 1, worker_name: config.name, version_id: `version-${state.deploys}`, targets }
+  if (process.env.WRANGLER_OUTPUT_FILE_PATH) appendFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, `${JSON.stringify(entry)}\n`)
+}
+
+// `wrangler preview` of Wrangler 4.173: `--name` names the Preview and `--worker-name` the Worker. It has no `--keep-vars`
+// and needs a `previews` block in the selected environment, which inherits the top-level one.
+function wranglerPreview() {
+  if (argv.includes("--keep-vars")) {
+    process.stderr.write("✘ [ERROR] Unknown argument: keep-vars\n")
+    process.exit(1)
+  }
+  const config = JSON.parse(readFileSync(resolve(flag("--config")), "utf8"))
+  const scope = process.env.CLOUDFLARE_ENV ? config.env?.[process.env.CLOUDFLARE_ENV] ?? {} : config
+  if (!scope.previews && !config.previews) {
+    process.stderr.write("✘ [ERROR] Your Wrangler configuration is missing a `previews` block to run this command.\n")
+    process.exit(1)
+  }
+  state.uploadedSecrets = { ...(state.uploadedSecrets ?? state.secrets), ...secretsFile?.values }
+  state.deploys++
+  save()
+  const worker = flag("--worker-name") ?? config.name
+  const slug = flag("--name") ?? "main"
+  const previewUrl = `https://${slug}-${worker}.example.workers.dev`
+  const deploymentUrl = `https://d${state.deploys}-${worker}.example.workers.dev`
+  process.stdout.write(`Preview: ${slug} (new)\nPreview URL: ${previewUrl}\nUnique Deployment URL: ${deploymentUrl}\n`)
+  if (process.env.FAKE_HOST_NO_OUTPUT) return
+  const entry = { type: "preview", version: 1, worker_name: worker, preview_id: "preview-1", preview_name: slug, preview_slug: slug, preview_urls: [previewUrl], deployment_id: `deployment-${state.deploys}`, deployment_urls: [deploymentUrl] }
   if (process.env.WRANGLER_OUTPUT_FILE_PATH) appendFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, `${JSON.stringify(entry)}\n`)
 }
 

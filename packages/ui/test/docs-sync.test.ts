@@ -25,10 +25,14 @@ const pages: Record<string, string> = {
   FileTree: "file-tree",
   DeviceFrame: "device-frame",
   DeviceFrameToolbar: "device-frame",
+  DocumentEditor: "document-editor",
+  DocumentHeader: "document-header",
+  DocumentHeaderRow: "document-header",
   Markdown: "markdown",
   MessageParts: "message-parts",
   MultiFileDiff: "diff",
   PatchDiff: "diff",
+  ReviewDiff: "review-diff",
   ChatSession: "chat-session",
   AgentSession: "agent-session",
   AgentSessionDetailsRow: "agent-session",
@@ -122,6 +126,7 @@ const pages: Record<string, string> = {
   TraceIcon: "trace",
   TraceLine: "trace",
   TraceTitle: "trace",
+  Workbench: "workbench",
 };
 
 const workspacePages: Record<string, string> = {

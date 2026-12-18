@@ -20,14 +20,14 @@ it("holds a controlled panel closed until the parent accepts the update", async 
   const wrapper = session({ panelOpen: false });
   await wrapper.get("[data-slot='agent-session-panel-toggle']").trigger("click");
   expect(wrapper.emitted("update:panelOpen")).toEqual([[true]]);
-  expect(wrapper.find("[data-slot='agent-session-panel']").exists()).toBe(false);
+  expect(wrapper.find("[data-slot='workbench-panel']").exists()).toBe(false);
   await wrapper.setProps({ panelOpen: true });
-  expect(wrapper.find("[data-slot='agent-session-panel']").exists()).toBe(true);
+  expect(wrapper.find("[data-slot='workbench-panel']").exists()).toBe(true);
   expect(wrapper.emitted("update:panelOpen")).toEqual([[true]]);
-  await wrapper.get("[data-slot='agent-session-panel-toggle']").trigger("click");
+  await wrapper.get("[data-slot='workbench-panel-toggle']").trigger("click");
   expect(wrapper.emitted("update:panelOpen")).toEqual([[true], [false]]);
   expect(wrapper.emitted("update:maximized")).toBeUndefined();
-  expect(wrapper.find("[data-slot='agent-session-panel']").exists()).toBe(true);
+  expect(wrapper.find("[data-slot='workbench-panel']").exists()).toBe(true);
   wrapper.unmount();
 });
 
@@ -81,7 +81,7 @@ it("moves between surface tabs with the keyboard and labels the active panel", a
     const trace = wrapper.get("[role='tab'][aria-selected='true']");
     expect(trace.text()).toBe("Trace");
     expect(document.activeElement).toBe(trace.element);
-    const panel = wrapper.get("[role='tabpanel']");
+    const panel = wrapper.get("[role='tabpanel']:not([hidden])");
     expect(panel.attributes("id")).toBe(trace.attributes("aria-controls"));
     expect(panel.attributes("aria-labelledby")).toBe(trace.attributes("id"));
   } finally {
@@ -97,7 +97,7 @@ it("keeps uncontrolled user changes in stored layout", async () => {
   wrapper.unmount();
   wrapper = session({ storageKey: "session-layout" });
   await flushPromises();
-  expect(wrapper.find("[data-slot='agent-session-panel']").exists()).toBe(true);
+  expect(wrapper.find("[data-slot='workbench-panel']").exists()).toBe(true);
   expect(wrapper.attributes("data-maximized")).toBe("");
   expect(wrapper.get("[role='tab'][aria-selected='true']").text()).toBe("Workspace");
   wrapper.unmount();
@@ -216,4 +216,37 @@ it("draws a details row icon from its slot and leaves a neutral row without a to
   expect(failed.find("[data-slot='agent-session-row-icon']").exists()).toBe(false);
   neutral.unmount();
   failed.unmount();
+});
+
+it("shows the launcher if the selected surface disappears between invocations", async () => {
+  const wrapper = session({ panelOpen: true, surface: "workspace" });
+  await wrapper.setProps({ surface: "trace" });
+  await wrapper.setProps({ surfaces: surfaces.slice(0, 1) });
+  expect(wrapper.get('[data-slot="agent-session-launcher"]').text()).toContain("Workspace");
+  expect(wrapper.find('[role="tab"][aria-selected="true"]').exists()).toBe(false);
+  await wrapper.setProps({ surfaces });
+  expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe("Trace");
+  wrapper.unmount();
+});
+
+it("allows callers to close the final tab and return to the launcher", async () => {
+  const wrapper = session({ defaultPanelOpen: true, defaultSurface: "workspace" });
+  wrapper.vm.closeSurface("workspace");
+  await nextTick();
+  expect(wrapper.find('[role="tab"]').exists()).toBe(false);
+  expect(wrapper.get('[data-slot="agent-session-launcher"]').text()).toContain("Workspace");
+  wrapper.unmount();
+});
+
+it("keeps the launcher after a reload when the last tab was closed", async () => {
+  let wrapper = session({ storageKey: "session-closed", defaultPanelOpen: true, defaultSurface: "workspace" });
+  await flushPromises();
+  wrapper.vm.closeSurface("workspace");
+  await flushPromises();
+  wrapper.unmount();
+  wrapper = session({ storageKey: "session-closed", defaultPanelOpen: true, defaultSurface: "workspace" });
+  await flushPromises();
+  expect(wrapper.find('[role="tab"]').exists()).toBe(false);
+  expect(wrapper.get('[data-slot="agent-session-launcher"]').text()).toContain("Workspace");
+  wrapper.unmount();
 });

@@ -63,6 +63,7 @@ async function site(visitor: ViteHubSiteVisitor, openThreads: number, { resolved
     }
     ids.push(thread!.id)
   }
+  localStorage.setItem("vitehub-pill-layout", JSON.stringify({ bar: { "comments.prompt": true } }))
   const tools = pageTools()
   await startOverlay(tools)
   await vi.waitFor(() => expect(commentsButton(tools.bar)).not.toBeNull())

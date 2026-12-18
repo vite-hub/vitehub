@@ -1,3 +1,5 @@
+import { createServer } from "node:http"
+
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { connectRealtimeNotices } from "../src/client/notices.ts"
@@ -100,6 +102,31 @@ describe("connectRealtimeNotices", () => {
     }
     finally {
       room.destroy()
+    }
+  })
+
+  it("sends handshake headers from Node, where there is no window", async () => {
+    const handshakes: Array<{ url?: string, authorization?: string }> = []
+    const server = createServer()
+    server.on("upgrade", (request, socket) => {
+      handshakes.push({ url: request.url, authorization: request.headers.authorization })
+      socket.destroy()
+    })
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+    const address = server.address()
+    const port = typeof address === "object" && address ? address.port : 0
+    const room = connectRealtimeNotices("agent", "owner-1", {
+      origin: `http://127.0.0.1:${port}`,
+      params: { id: "machine-1" },
+      headers: { authorization: "Bearer token-1" },
+    })
+    try {
+      await vi.waitFor(() => expect(handshakes.length).toBeGreaterThan(0))
+      expect(handshakes[0]).toEqual({ url: "/_vitehub/realtime/agent/owner-1?id=machine-1&notices=1", authorization: "Bearer token-1" })
+    }
+    finally {
+      room.destroy()
+      server.close()
     }
   })
 
