@@ -13,6 +13,7 @@ import { registerAgentInvocationRecovery } from "./internal/invocation-recovery.
 import { parentInvocationTrace } from "./internal/invocation-scope.ts"
 import { abortLocalAgentInvocation, createAgentInvocationCancellationError, registerAgentInvocationCancellation } from "./internal/invocation-cancellation.ts"
 import { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE, createInvocationObservationStream } from "./internal/invocation-observation-stream.ts"
+import { namedTruncationAttributes, utf8ByteLength } from "./internal/invocation-observation-bytes.ts"
 import { agentInvocationJournalContentTraceLogSymbol, agentInvocationJournalTraceLogSymbol } from "./trace.ts"
 import { createInvocationClaimId, failInterruptedAgentInvocations } from "./server/invocation-health.ts"
 import { createAgentStepLog } from "./internal/step-log.ts"
@@ -56,6 +57,7 @@ const INPUT_MESSAGES_STRING_LENGTH_FACTOR = 4
 const MAX_AGENT_CONFIGURATION_ITEMS = 32 * 1024
 const MAX_AGENT_CONFIGURATION_COLLECTION_ITEMS = 8 * 1024
 export { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE } from "./internal/invocation-observation-stream.ts"
+export { serializedObservationsByteLength } from "./internal/invocation-observation-bytes.ts"
 export const AGENT_INVOCATION_INPUT_REDACTED_ATTRIBUTE = "vitehub.input.redacted"
 const AGENT_INVOCATION_OBSERVATION_ID_ATTRIBUTE = "vitehub.observation.id"
 export const PROMPT_TRUNCATED_ATTRIBUTE = "input.prompt.truncated"
@@ -1590,36 +1592,9 @@ function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
   if (unref) unref.call(timer)
 }
 
-function namedTruncationAttributes(attributes: TraceEventLogEntry["attributes"], dropped: readonly string[]) {
-  const recorded = attributes?.[AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE]
-  if (attributes?.[AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE] === true && !Array.isArray(recorded)) return {}
-  return {
-    [AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE]: [...new Set([
-      ...(Array.isArray(recorded) ? recorded.filter(key => typeof key === "string") : []),
-      ...dropped,
-    ])],
-  }
-}
-
-const utf8Encoder = new TextEncoder()
-
-function utf8ByteLength(value: string): number {
-  return typeof Buffer === "function" ? Buffer.byteLength(value, "utf8") : utf8Encoder.encode(value).byteLength
-}
-
 export interface AgentInvocationObservationBudgetState {
   bytes?: number
   serialized?: Map<TraceEventLogEntry, string>
-}
-
-export function serializedObservationsByteLength(observations: readonly TraceEventLogEntry[]): number | undefined {
-  if (!observations.length) return 2
-  try {
-    return utf8ByteLength(JSON.stringify(observations))
-  }
-  catch {
-    return undefined
-  }
 }
 
 export function byteBoundedObservations(values: readonly TraceEventLogEntry[], limits: Required<AgentInvocationObservationOptions>): { observations: readonly TraceEventLogEntry[], truncated: boolean } {
