@@ -4,7 +4,7 @@ import { createCommentsClient, type CommentThread as CommentThreadModel, type Co
 import { createMemoryTransport } from "@vite-hub/comments/testing";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { computed, defineComponent, h, shallowRef } from "vue";
+import { defineComponent, h, shallowRef } from "vue";
 import { CommentPanel, type CommentSource, useComments } from "../src/index.ts";
 
 const ana: CommentUser = { id: "ana", name: "Ana Ruiz" };
