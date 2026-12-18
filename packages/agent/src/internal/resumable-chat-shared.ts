@@ -400,7 +400,7 @@ export function createSharedChatStreams(options: SharedChatStreamsOptions): { se
               `INSERT INTO ${streams} (id, latest, state, alive_at, expires_at) VALUES (?, ?, 'claimed', {now}, {now} + ?) ON CONFLICT (id) DO NOTHING RETURNING sequence`,
               [id, latestKey, liveTtlMs],
             )
-            if (inserted) return claimed(query, sql.dialect, Number(inserted.sequence))
+            if (inserted) return { ...claimed(query, sql.dialect, Number(inserted.sequence)), sharedId: id }
             const [existing] = await query(`SELECT sequence FROM ${streams} WHERE id = ?`, [id])
             if (!existing) continue
             return {

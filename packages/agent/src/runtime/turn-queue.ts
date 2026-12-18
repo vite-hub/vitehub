@@ -47,14 +47,15 @@ export async function runQueuedAgentTurn(job: { attempts: number, payload: Agent
   }
   if (await ended()) return
   if (invocations && !payload.invocationClaimToken && await agentInvocationClaimState(invocations, await agentInvocationId(runId, journalAgentName)) === "held") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
+  let cause: unknown
   try {
     const input = job.signal ? { ...payload.input, abortSignal: job.signal } : payload.input
     await runAgentWorkflowDefinition(agent, { driver: job.payload.host ?? "vercel", id, lastAttempt: job.attempts > agentTurnQueueRetryLimit, name, payload: { ...payload, input } }, runAgentInline)
   }
   catch (error) {
-    if (await ended()) return
-    if (agentDiagnostics.is(error) && error.code === "AGENT_INVOCATION_CLAIM_CONFLICT") throw error
-    throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ cause: error, step: "record the end of the queued Workflow turn" })
+    cause = error
   }
-  if (!await ended()) throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record the end of the queued Workflow turn" })
+  if (await ended()) return
+  if (agentDiagnostics.is(cause) && cause.code === "AGENT_INVOCATION_CLAIM_CONFLICT") throw cause
+  throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ cause, step: "record the end of the queued Workflow turn" })
 }

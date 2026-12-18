@@ -1,6 +1,7 @@
 /**
  * An opt-in stream for pages that read editable collections. Each connection follows the same ref as a Content
  * request. The only message is a request to read again. Documents, paths and revision ids stay on the server.
+ * Keep the Request alive until close. Node can stop forwarding aborts when it collects the Request.
  */
 import { contentReadDenied } from "./read-gate.ts"
 
@@ -17,7 +18,6 @@ export function defineContentChangesHandler(content: ChangeSource, options: Cont
       const denied = await contentReadDenied(content, request, options)
       if (denied) return denied
       const preview = await content.preview.run(request, () => content.preview.active())
-      const { signal } = request
       let close: () => void
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
@@ -37,10 +37,10 @@ export function defineContentChangesHandler(content: ChangeSource, options: Cont
             closed = true
             stop()
             clearTimeout(deadline)
-            signal.removeEventListener("abort", finish)
+            request.signal.removeEventListener("abort", finish)
           }
-          signal.addEventListener("abort", finish)
-          if (signal.aborted) finish()
+          request.signal.addEventListener("abort", finish)
+          if (request.signal.aborted) finish()
           else refresh()
         },
         cancel() {

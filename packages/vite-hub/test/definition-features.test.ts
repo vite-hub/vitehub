@@ -54,6 +54,16 @@ describe("resolveDefinitionFeatures", () => {
     expect(resolveDefinitionFeatures({}, { projectRoot })).toEqual({ auth: true, database: true, queue: true, realtime: true, workflow: true })
   })
 
+  it("turns on Workspace for a Realtime Definition with an inline Workspace", () => {
+    const inline = "import { defineRealtime } from \"vite-hub/realtime\"\nexport default defineRealtime({ document: { workspace: {} } })\n"
+    const projectRoot = project({ "server/realtime/notes.ts": inline })
+    expect(resolveDefinitionFeatures({}, { projectRoot })).toEqual({ realtime: true, workspace: true })
+    const off = { workspace: false }
+    expect(resolveDefinitionFeatures(off, { projectRoot })).toEqual({ realtime: true, workspace: false })
+    const named = project({ "server/realtime/notes.ts": inline.replace("{}", "\"docs\"") })
+    expect(resolveDefinitionFeatures({}, { projectRoot: named })).toEqual({ realtime: true })
+  })
+
   it("keeps `false` off and keeps the options of an object", () => {
     const projectRoot = project({ "server/auth.ts": "export default {}\n", "server/queues/jobs.ts": "export default {}\n" })
     const options = { auth: false, queue: { driver: "memory" } }

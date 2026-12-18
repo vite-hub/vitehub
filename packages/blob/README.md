@@ -217,6 +217,8 @@ The JSON Schema `x-vitehub-blob` keyword tells a form to render a Blob picker. Z
 
 `blob.media` keeps a JSON record next to each object under `_vitehub/media/records/`: dimensions read from the file header, a SHA-256 hash, alt text, a caption, a focal point, a placeholder color, and named crops. Records work on every driver, including drivers without custom metadata.
 
+Use `mediaPicture(record)` from `@vite-hub/blob/media` to render the screen versions that editors set in Content → Media. Mobile, tablet and desktop use the original until an editor uploads a replacement or you set `blob.images.onUpload: true` to prepare cached WebP files. Set `blob.images: false` to turn off all transforms and keep manual replacements. See [Screen versions](https://vitehub.dev/docs/blob/media#screen-versions-in-the-console).
+
 Pass the uploaded `file` from your app to this helper.
 
 ```ts

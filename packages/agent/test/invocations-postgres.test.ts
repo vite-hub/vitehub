@@ -231,6 +231,27 @@ describe.skipIf(!url)("Postgres Agent Invocation store", () => {
     await expect(instances[1]!.claim("claimed", "forced", 30_000, { expectedCursor: "not-a-cursor" })).resolves.toBe(false)
   })
 
+  it("waits for a concurrent claim replacement before accepting a step", async () => {
+    const journal = store(first)
+    await journal.create(invocation("handoff"))
+    await journal.claim("handoff", "original", 30_000)
+    const writer = postgres(url!, { connection: { search_path: schema }, max: 1 })
+    try {
+      await writer.unsafe("SET lock_timeout = '250ms'")
+      const log = store(writer)
+      const put = () => log.putStep("handoff", "original", { key: "begin", value: "1" })
+      await second.begin(async (transaction) => {
+        await transaction.unsafe(`UPDATE ${tablePrefix}invocations SET claim_id = 'replacement' WHERE id = 'handoff'`)
+        await expect(put()).rejects.toMatchObject({ code: "55P03" })
+      })
+      await expect(put()).resolves.toBe(false)
+      await expect(log.getSteps("handoff")).resolves.toEqual([])
+    }
+    finally {
+      await writer.end()
+    }
+  })
+
   it("expires claims by the database clock, not the host clock", async () => {
     const instances = [store(first), store(second)]
     await instances[0]!.create(invocation("expiry"))

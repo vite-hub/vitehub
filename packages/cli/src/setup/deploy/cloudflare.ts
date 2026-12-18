@@ -62,10 +62,9 @@ async function readWranglerCommand(outputDir: string): Promise<WranglerCommand> 
  * The plain vars of the Wrangler config that the build writes (`vars` in the `--config` file of `commands.deploy`). The
  * deploy sets them with the version, so the Worker has them at runtime even though `wrangler secret list` omits them.
  */
-export async function wranglerVarNames(outputDir: string): Promise<string[]> {
-  const { config } = await readWranglerCommand(outputDir)
-  const wrangler = await readWranglerConfig(outputDir, config)
-  return isRecord(wrangler.vars) ? Object.keys(wrangler.vars) : []
+export async function wranglerVarNames(outputDir: string, previews?: Record<string, unknown>): Promise<string[]> {
+  const { vars } = previews ?? await readWranglerConfig(outputDir, (await readWranglerCommand(outputDir)).config)
+  return isRecord(vars) ? Object.keys(vars) : []
 }
 
 async function readWranglerConfig(outputDir: string, config: string): Promise<Record<string, unknown>> {
@@ -80,16 +79,33 @@ async function readWranglerConfig(outputDir: string, config: string): Promise<Re
   return isRecord(value) ? value : {}
 }
 
+const oidcSections = ["federated_credentials", "oidc_tokens"]
+
+function bindingNames(scope: Record<string, unknown>, section: string): string[] {
+  const value = scope[section]
+  return (Array.isArray(value) ? value : []).flatMap((entry) => {
+    const name = isRecord(entry) ? optionalString(entry.binding) : undefined
+    return name ? [name] : []
+  })
+}
+
 async function deploymentBindings(outputDir: string, file: string, environment: string | undefined, preview: boolean) {
   const wranglerConfig = await readWranglerConfig(outputDir, file)
   const named = environment && isRecord(wranglerConfig.env) && Object.hasOwn(wranglerConfig.env, environment) ? wranglerConfig.env[environment] : undefined
   const config = isRecord(named) ? named : wranglerConfig
-  if (preview && [config, wranglerConfig].some(scope => Array.isArray(scope.containers) && scope.containers.length > 0)) {
+  const oidcBindings = oidcSections.flatMap(section => bindingNames(config, section).map(binding => ({ binding, section })))
+  const previews = preview && oidcBindings.length ? [config.previews, wranglerConfig.previews].find(isRecord) : undefined
+  if (preview && [config, wranglerConfig, previews ?? {}].some(scope => Array.isArray(scope.containers) && scope.containers.length > 0)) {
     throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PREVIEW_CONTAINERS(), setupExitCodes.conflict)
   }
-  const missingIds = d1BindingsWithoutId(config)
+  const missingPreviews = oidcBindings.filter(({ binding, section }) => !previews || !bindingNames(previews, section).includes(binding))
+  if (preview && missingPreviews.length) {
+    const bindings = missingPreviews.map(({ binding, section }) => `${section}.${binding}`).join(", ")
+    throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_PREVIEW_OIDC_BINDINGS({ bindings }), setupExitCodes.conflict)
+  }
+  const missingIds = d1BindingsWithoutId(previews ?? config)
   if (missingIds.length) {
-    const managed = isRecord(named) ? [] : await readManagedD1Bindings(outputDir, file)
+    const managed = isRecord(named) || previews ? [] : await readManagedD1Bindings(outputDir, file)
     const unprovisioned = missingIds.filter(entry => managed.some(item => isRecord(item) && item.binding === entry.binding && item.database_name === entry.database_name))
     if (unprovisioned.length) {
       throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: unprovisioned.map(entry => entry.binding).join(", ") }), setupExitCodes.error)
@@ -98,7 +114,7 @@ async function deploymentBindings(outputDir: string, file: string, environment: 
       throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_DATABASE_ID_MISSING({ bindings: missingIds.map(entry => entry.binding).join(", "), wranglerOwned: true }), setupExitCodes.error)
     }
   }
-  return { config, wranglerConfig }
+  return { config, previews, wranglerConfig }
 }
 
 export async function previewBindings(outputDir: string, environment: string | undefined) {
@@ -162,6 +178,9 @@ interface WranglerOutputEntry {
   targets?: unknown
   preview_url?: unknown
   worker_name?: unknown
+  deployment_id?: unknown
+  deployment_urls?: unknown
+  preview_urls?: unknown
 }
 
 async function readWranglerOutput(file: string): Promise<WranglerOutputEntry[]> {
@@ -240,10 +259,12 @@ export async function cloudflareAdapter(context: DeployContext): Promise<DeployA
 
   return {
     async deploy(): Promise<DeployResult> {
+      let previews: Record<string, unknown> | undefined
       if (!context.temporary) {
         const environment = env.CLOUDFLARE_ENV
-        const { config } = await deploymentBindings(context.outputDir, command.config, environment, context.preview)
-        for (const target of context.preview ? [] : await unmigratedD1Bindings(context.outputDir, command.config, config, command.migrations)) {
+        const bindings = await deploymentBindings(context.outputDir, command.config, environment, context.preview)
+        previews = bindings.previews
+        for (const target of context.preview ? [] : await unmigratedD1Bindings(context.outputDir, command.config, bindings.config, command.migrations)) {
           const pending = await pendingD1Migrations(target)
           if (!pending.length) continue
           throw setupFailure(cliErrorDiagnostics.SETUP_DEPLOY_D1_MIGRATIONS_PENDING({
@@ -257,14 +278,16 @@ export async function cloudflareAdapter(context: DeployContext): Promise<DeployA
           if (result.exitCode !== 0) throw hostCliFailed(`wrangler d1 migrations apply ${binding}`, result, context.secrets)
         }
       }
+      const step = previews ? "wrangler preview" : context.preview ? "wrangler versions upload" : "wrangler deploy"
+      const outputType = previews ? "preview" : context.preview ? "version-upload" : "deploy"
       return await untilInterrupted(async (signal) => {
         const folder = await mkdtemp(join(tmpdir(), "vitehub-deploy-"))
         const outputFile = join(folder, "wrangler-output.jsonl")
         try {
-          const args = context.preview
-            ? ["versions", "upload", "--no-experimental-provision", ...command.args.filter(arg => !plainFlags.has(arg))]
-            : ["deploy", ...command.args]
-          args.push(...target, "--keep-vars")
+          const uploadArgs = ["--no-experimental-provision", ...command.args.filter(arg => !plainFlags.has(arg))]
+          const args = previews
+            ? ["preview", "--ignore-base-config", ...uploadArgs, ...(linked ? ["--worker-name", linked.project.name] : [])]
+            : context.preview ? ["versions", "upload", ...uploadArgs, ...target, "--keep-vars"] : ["deploy", ...command.args, ...target, "--keep-vars"]
           if (context.temporary) args.push("--temporary")
           if (context.commit) args.push("--tag", context.commit.sha.slice(0, 12), "--message", commitMessage(context.commit))
           if (context.upload && Object.keys(context.upload).length) {
@@ -273,20 +296,23 @@ export async function cloudflareAdapter(context: DeployContext): Promise<DeployA
             args.push("--secrets-file", secretsFile)
           }
           const result = await run(args, { env: { ...env, WRANGLER_OUTPUT_FILE_PATH: outputFile }, show: true, signal })
-          const step = context.preview ? "wrangler versions upload" : "wrangler deploy"
           if (result.exitCode !== 0) throw hostCliFailed(step, result, context.secrets)
-          const entry = (await readWranglerOutput(outputFile)).findLast(item => item.type === (context.preview ? "version-upload" : "deploy"))
+          const entry = (await readWranglerOutput(outputFile)).findLast(item => item.type === outputType)
           const text = `${result.stdout}\n${result.stderr}`
-          const fromTargets = entry && !context.preview
-          const url = fromTargets ? wranglerTargetUrl(entry.targets) : optionalString(entry?.preview_url) ?? findUrl(text, /\.workers\.dev$/u)
+          const fromTargets = entry && outputType === "deploy"
+          const url = previews
+            ? [entry?.deployment_urls, entry?.preview_urls].flatMap(urls => Array.isArray(urls) ? urls : []).filter(item => typeof item === "string").find(item => item.startsWith("https://"))
+            : fromTargets ? wranglerTargetUrl(entry.targets) : optionalString(entry?.preview_url) ?? findUrl(text, /\.workers\.dev$/u)
           if (!url && !fromTargets) throw hostCliFailed(`${step} printed no URL`, result, context.secrets)
           const version = optionalString(entry?.version_id)
+          const deploymentId = optionalString(entry?.deployment_id)
           const claimUrl = /Claim URL:\s*(https:\/\/\S+)/u.exec(text)?.[1]
           const expiresAt = claimExpiry(text)
           const name = optionalString(entry?.worker_name)
           return {
             ...(url ? { url } : {}),
             ...(version ? { version } : {}),
+            ...(deploymentId ? { deploymentId } : {}),
             ...(claimUrl ? { claim: { url: claimUrl, ...(expiresAt ? { expiresAt } : {}) } } : {}),
             ...(name ? { project: { name, ...(accountId ? { accountId } : {}) } } : {}),
           }

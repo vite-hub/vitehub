@@ -17,7 +17,7 @@ export const photonMaxInputBytes = 10 * 1024 * 1024
  */
 export const photonMaxInputPixels = 4_000_000
 
-const decodableFormats = new Set(["gif", "jpeg", "png", "webp"])
+const decodableTypes = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"])
 const triangleFilter = 2
 
 type Region = NonNullable<BlobImageOperation["extract"]>
@@ -124,13 +124,17 @@ async function loadPhoton(): Promise<PhotonLike> {
 export function createPhotonImageTransformer({ maxPixels = photonMaxInputPixels, photon }: { maxPixels?: number, photon?: PhotonLike } = {}): BlobImageTransformer {
   return {
     name: "photon",
+    losslessWebp: true,
+    supportsInput({ contentType, size, width, height }) {
+      return decodableTypes.has(contentType) && size <= photonMaxInputBytes && !!width && !!height && width * height <= maxPixels
+    },
     async transform(input, operation) {
       if (operation.format === "avif") throw rejected("cannot write AVIF. Request webp, jpeg, or png.")
       if (input.size > photonMaxInputBytes) throw rejected(`accepts images up to ${photonMaxInputBytes} bytes. This image has ${input.size} bytes.`)
       const bytes = new Uint8Array(await input.arrayBuffer())
       const probe = probeImage(bytes)
       if (!probe) throw rejected("cannot read the image size. It reads JPEG, PNG, WebP, and GIF images.")
-      if (!decodableFormats.has(probe.format)) throw rejected(`reads JPEG, PNG, WebP, and GIF images, not ${probe.format.toUpperCase()}.`)
+      if (!decodableTypes.has(probe.contentType)) throw rejected(`reads JPEG, PNG, WebP, and GIF images, not ${probe.format.toUpperCase()}.`)
       if (probe.width * probe.height > maxPixels) {
         throw rejected(`accepts images up to ${maxPixels} pixels. This image is ${probe.width} × ${probe.height}.`)
       }

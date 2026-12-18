@@ -1,7 +1,7 @@
 import { and, eq, inArray, ne } from "drizzle-orm"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
-import { consoleProjects } from "./projects.ts"
+import { consoleProjects, projectNotInTrash } from "./projects.ts"
 
 import type { ConsoleDatabase } from "./projects.ts"
 
@@ -54,7 +54,7 @@ export async function serveCommentsEmbed(request: Request, db: ConsoleDatabase):
     id = undefined
   }
   if (!id) return refused(404, "Not found.")
-  const [project] = await db.select({ id: consoleProjects.id, url: consoleProjects.url }).from(consoleProjects).where(eq(consoleProjects.id, id)).limit(1)
+  const [project] = await db.select({ id: consoleProjects.id, url: consoleProjects.url }).from(consoleProjects).where(and(eq(consoleProjects.id, id), projectNotInTrash)).limit(1)
   const origin = project ? originOf(project.url) : undefined
   if (!project || !origin) return refused(404, "No project has this id.")
   const html = `<!doctype html><html data-origin="${attribute(origin)}" data-project="${attribute(project.id)}"><head><meta charset="utf-8"><title>ViteHub Comments</title><script type="module" src="${commentsEmbedFrameScript}"></script><script type="application/json" data-vitehub-page-tools></script></head></html>`
@@ -96,7 +96,7 @@ export async function serveCommentsProject(request: Request, db: ConsoleDatabase
   const team = authSqliteSchema.organization
   const rows = await db.select({ id: consoleProjects.id, url: consoleProjects.url, team: team.name }).from(consoleProjects)
     .leftJoin(team, eq(team.id, consoleProjects.teamId))
-    .where(and(inArray(consoleProjects.publicKey, keys), ne(consoleProjects.publicKey, "")))
+    .where(and(inArray(consoleProjects.publicKey, keys), ne(consoleProjects.publicKey, ""), projectNotInTrash))
     .orderBy(team.name, consoleProjects.id)
   const projects = rows.filter(row => originOf(row.url) === origin && new URL(row.url).pathname.replace(/\/+$/, "") === base)
     .map(row => ({ id: row.id, team: row.team ?? row.id }))

@@ -6,6 +6,7 @@ import { migrate } from "drizzle-orm/libsql/migrator"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { ConsoleOperationName, ConsoleOperationOutput } from "@vite-hub/internal/console-operations"
+import type { Result } from "whocalls"
 import type { ConsoleDatabase } from "../src/projects.ts"
 
 const state = vi.hoisted(() => ({ db: undefined as unknown, checkAuthMember: vi.fn() }))
@@ -26,7 +27,7 @@ const { createConsoleApiKey, listConsoleApiKeys, revokeConsoleApiKey, verifyCons
 const { createConsoleProjectStore } = await import("../src/projects.ts")
 const { default: listProjects } = await import("../server/api/projects/index.get.ts")
 const { default: linkProject } = await import("../server/api/projects/index.post.ts")
-const { default: unlinkProject } = await import("../server/api/projects/[id]/index.delete.ts")
+const { default: archiveProject } = await import("../server/api/projects/[id]/index.delete.ts")
 const { default: whoami } = await import("../server/api/whoami.get.ts")
 const { default: teams } = await import("../server/api/teams.get.ts")
 const { default: revoke } = await import("../server/api/api-keys/[id].delete.ts")
@@ -100,15 +101,21 @@ describe("Console API keys", () => {
     expect(await scoped.json()).toEqual({ teams: [adaTeam] })
   })
 
-  it("requires explicit confirmation to unlink a project", async () => {
+  it("moves a project to Trash with DELETE /api/projects/<id>", async () => {
     const { db, link } = await setup()
     const docs = await link("t-ada", "https://docs.example.com")
     const team = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "Team" }))!
-    const path = `/api/projects/${docs.id}`
-    expect((await unlinkProject.fetch(bearer(team.key, { path, method: "DELETE" }))).status).toBe(409)
-    expect(await createConsoleProjectStore(db, consoleSecret, "t-ada").get(docs.id)).toBeDefined()
-    expect((await unlinkProject.fetch(bearer(team.key, { path: `${path}?deleteHostedComments=true`, method: "DELETE" }))).status).toBe(204)
-    expect(await createConsoleProjectStore(db, consoleSecret, "t-ada").get(docs.id)).toBeUndefined()
+    const request = () => archiveProject.fetch(bearer(team.key, { path: `/api/projects/${docs.id}`, method: "DELETE" }))
+    const archived = await request()
+    expect(archived.status).toBe(200)
+    expect(await archived.json()).toMatchObject({ project: { id: docs.id, url: "https://docs.example.com" } })
+    const store = createConsoleProjectStore(db, consoleSecret, "t-ada")
+    expect(await store.get(docs.id)).toBeUndefined()
+    expect(await projectIds(await listProjects.fetch(bearer(team.key)))).toEqual([])
+    expect(await store.archived()).toMatchObject([{ archivedBy: { id: "u-ada", name: "Ada" }, id: docs.id }])
+    const again = await request()
+    expect(again.status).toBe(404)
+    expect(await again.json()).toMatchObject({ code: "CONSOLE_PROJECT_NOT_FOUND" })
   })
 
   it("keeps only a hash, and shows the key in no list", async () => {
@@ -233,7 +240,7 @@ describe("Console API keys", () => {
       await client.execute("update member set role = 'member' where id = 'm1'")
       expect((await link("t-ada", "https://other.example.com")).status).toBe(403)
       const [owned] = (await (await listProjects.fetch(bearer(key.key))).json() as { projects: { id: string }[] }).projects
-      expect((await unlinkProject.fetch(bearer(key.key, { method: "DELETE", path: `/api/projects/${owned!.id}?deleteHostedComments=true` }))).status).toBe(403)
+      expect((await archiveProject.fetch(bearer(key.key, { method: "DELETE", path: `/api/projects/${owned!.id}` }))).status).toBe(403)
     })
 
     it("refuses a team that the person is not in with the answer for a team that does not exist", async () => {
@@ -349,10 +356,16 @@ describe("POST /api/operations/:name", () => {
     expect(await (await send("apps.list", {}, { ...asKey(key), "x-vitehub-team": "t-bob" })).json()).toMatchObject({ output: { team: { id: "t-ada" } } })
     expect(await (await send("teams.list", {}, asKey(key))).json()).toMatchObject({ output: { teams: [{ default: true, id: "t-ada" }, { default: false, id: "t-bob" }] } })
 
-    const missing = await send("apps.list", { team: "no-such-team" }, asKey(key))
-    const outsider = await send("apps.list", { team: "t-ada" }, asKey((await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t-bob", userId: "u-bob" }))!.key))
+    const bob = (await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t-bob", userId: "u-bob" }))!
+    const missing = await send("apps.list", { team: "no-such-team" }, asKey(bob.key))
+    const outsider = await send("apps.list", { team: "t-ada" }, asKey(bob.key))
     expect(missing.status).toBe(403)
-    expect(await missing.json()).toEqual(await outsider.json())
+    expect(outsider.status).toBe(403)
+    const { durationMs: missingMs, ...missingResult } = await missing.json() as Result
+    const { durationMs: outsiderMs, ...outsiderResult } = await outsider.json() as Result
+    expect(missingMs).toBeTypeOf("number")
+    expect(outsiderMs).toBeTypeOf("number")
+    expect(missingResult).toEqual(outsiderResult)
   })
 
   it("keeps the project and its hosted comments when a session request is not same-origin", async () => {
@@ -362,10 +375,10 @@ describe("POST /api/operations/:name", () => {
       sql: "insert into console_comment_threads (id, scope, n, subject_kind, subject_id, anchor, status, author_id, created_at, updated_at) values ('thread', ?, 1, 'page', '/guide', '{}', 'open', 'u-ada', 0, 0)",
       args: [docs.id],
     })
-    const input = { deleteHostedComments: true, id: docs.id, team: "t-ada" }
+    const input = { id: docs.id, team: "t-ada" }
     const requests: Record<string, string>[] = [{}, { origin: "https://sibling.console.test" }, { origin: "https://console.test", "sec-fetch-site": "same-site" }]
     for (const headers of requests) {
-      const refused = await send("apps.unlink", input, { cookie: "session=ada", ...headers })
+      const refused = await send("apps.archive", input, { cookie: "session=ada", ...headers })
       expect(refused.status).toBe(403)
       expect(await refused.json()).toMatchObject({ failure: { code: "CONSOLE_OPERATION_ORIGIN_FORBIDDEN" } })
     }
@@ -389,17 +402,75 @@ describe("POST /api/operations/:name", () => {
     expect((await send("apps.list", {}, { ...asKey(key), "content-type": "application/json; charset=utf-8" })).status).toBe(200)
   })
 
-  it("refuses a destructive operation until its confirm key is true", async () => {
-    const { db, link } = await setup()
+  it("moves an app to Trash without a confirm key, and a restore returns it with its key and its hosted comments", async () => {
+    const { client, db, link } = await setup()
     const docs = await link("t-ada", "https://docs.example.com")
+    const store = createConsoleProjectStore(db, consoleSecret, "t-ada")
+    const signingKey = (await store.target(docs.id))!.key
+    await client.execute({
+      sql: "insert into console_comment_threads (id, scope, n, subject_kind, subject_id, anchor, status, author_id, created_at, updated_at) values ('thread', ?, 1, 'page', '/guide', '{}', 'open', 'u-ada', 0, 0)",
+      args: [docs.id],
+    })
     const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CLI" }))!
-    const refused = await send("apps.unlink", { id: docs.id }, asKey(key))
-    expect(refused.status).toBe(409)
-    expect(await refused.json()).toMatchObject({ failure: { code: "CONSOLE_OPERATION_UNCONFIRMED", fix: expect.stringContaining("deleteHostedComments: true") } })
-    expect(await createConsoleProjectStore(db, consoleSecret, "t-ada").get(docs.id)).toBeDefined()
-    const unlinked = await send("apps.unlink", { deleteHostedComments: true, id: docs.id }, asKey(key))
-    expect(await unlinked.json()).toMatchObject({ ok: true, output: { unlinked: docs.id } })
-    expect(await createConsoleProjectStore(db, consoleSecret, "t-ada").get(docs.id)).toBeUndefined()
+    const appIds = async () => (await (await send("apps.list", {}, asKey(key))).json() as { output: { apps: { id: string }[] } }).output.apps.map(app => app.id)
+    const archived = await send("apps.archive", { id: docs.id }, asKey(key))
+    expect(await archived.json()).toMatchObject({ ok: true, output: { app: { id: docs.id }, archived: docs.id } })
+    expect(await appIds()).toEqual([])
+    expect(await store.target(docs.id)).toBeUndefined()
+    expect((await send("apps.rename", { id: docs.id, label: "Hidden" }, asKey(key))).status).toBe(404)
+    expect((await send("apps.archive", { id: docs.id }, asKey(key))).status).toBe(404)
+    const linked = await send("apps.link", { url: "https://docs.example.com" }, asKey(key))
+    expect(linked.status).toBe(409)
+    expect(await linked.json()).toMatchObject({ failure: { code: "CONSOLE_PROJECT_IN_TRASH" } })
+    expect(await (await send("trash.list", {}, asKey(key))).json()).toMatchObject({ output: { items: [{ archivedBy: { id: "u-ada", name: "Ada" }, id: docs.id, kind: "app", name: "docs.example.com", team: { id: "t-ada" }, url: "https://docs.example.com" }] } })
+    const restored = await send("trash.restore", { id: docs.id, kind: "app" }, asKey(key))
+    expect(await restored.json()).toMatchObject({ ok: true, output: { restored: { id: docs.id, kind: "app" } } })
+    expect(await appIds()).toEqual([docs.id])
+    expect((await store.target(docs.id))!.key).toEqual(signingKey)
+    expect((await client.execute("select id, scope from console_comment_threads")).rows).toEqual([{ id: "thread", scope: docs.id }])
+    expect((await send("trash.restore", { id: docs.id, kind: "app" }, asKey(key))).status).toBe(404)
+  })
+
+  it("lets only owners and admins see, restore, and delete the apps in Trash", async () => {
+    const { db, link } = await setup()
+    const shop = await link("t-bob", "https://shop.example.com")
+    await createConsoleProjectStore(db, consoleSecret, "t-bob").archive(shop.id, "u-bob")
+    const member = asSession("u-ada", "t-bob")
+    expect(await (await send("trash.list", {}, member)).json()).toMatchObject({ output: { items: [] } })
+    for (const [name, input] of [["apps.archive", { id: shop.id }], ["trash.restore", { id: shop.id, kind: "app" }], ["trash.purge", { confirm: true, id: shop.id, kind: "app" }]] as const) {
+      const refused = await send(name, input, member)
+      expect(refused.status, name).toBe(403)
+      expect(await refused.json()).toMatchObject({ failure: { code: "CONSOLE_PROJECT_FORBIDDEN" } })
+    }
+    expect((await send("trash.restore", { id: shop.id, kind: "app" }, asSession("u-ada", "t-ada"))).status).toBe(404)
+    expect(await createConsoleProjectStore(db, consoleSecret, "t-bob").archived()).toHaveLength(1)
+  })
+
+  it("deletes an app in Trash forever only for a confirmed call from the Console", async () => {
+    const { client, db, link } = await setup()
+    const docs = await link("t-ada", "https://docs.example.com")
+    const store = createConsoleProjectStore(db, consoleSecret, "t-ada")
+    await client.execute({
+      sql: "insert into console_comment_threads (id, scope, n, subject_kind, subject_id, anchor, status, author_id, created_at, updated_at) values ('thread', ?, 1, 'page', '/guide', '{}', 'open', 'u-ada', 0, 0)",
+      args: [docs.id],
+    })
+    const { key } = (await createConsoleApiKey(db, { userId: "u-ada", teamId: "t-ada", name: "CLI", accountWide: true }))!
+    const owner = asSession("u-ada", "t-ada")
+    const input = { confirm: true, id: docs.id, kind: "app" }
+    expect((await send("trash.purge", input, owner)).status).toBe(404)
+    await store.archive(docs.id, "u-ada")
+    const unconfirmed = await send("trash.purge", { id: docs.id, kind: "app" }, owner)
+    expect(unconfirmed.status).toBe(409)
+    expect(await unconfirmed.json()).toMatchObject({ failure: { code: "CONSOLE_OPERATION_UNCONFIRMED" } })
+    const byKey = await send("trash.purge", input, asKey(key))
+    expect(byKey.status).toBe(403)
+    expect(await byKey.json()).toMatchObject({ failure: { code: "CONSOLE_TRASH_PURGE_FORBIDDEN" } })
+    expect(await store.archived()).toHaveLength(1)
+    const purged = await send("trash.purge", input, owner)
+    expect(await purged.json()).toMatchObject({ ok: true, output: { purged: { id: docs.id, kind: "app" } } })
+    expect(await store.archived()).toEqual([])
+    expect((await client.execute("select id from console_comment_threads")).rows).toEqual([])
+    expect((await send("apps.link", { url: "https://docs.example.com" }, asKey(key))).status).toBe(200)
   })
 
   it("refuses an unknown operation and input that does not match the schema", async () => {

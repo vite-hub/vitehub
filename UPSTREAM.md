@@ -41,6 +41,13 @@ The upstream issue or pull request is still open.
 | `packages/auth/src/web-container-cookies.ts` | `withWebContainerCookies` | Not reported. | The WebContainer preview proxy keeps `HttpOnly` `Set-Cookie` headers. Then Auth does not need to clear `HttpOnly`. |
 | `packages/realtime/src/vite.ts` | `hubRealtime.configureServer` | Not reported. | The WebContainer preview proxy omits `Sec-WebSocket-Protocol` when the browser requests no subprotocol. An empty value makes the WebSocket server reject the upgrade. |
 
+### Vivari
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/web-container/src/vivari-patch.ts` | `processTagPatches` | Not reported yet. | `Object.prototype.toString.call(process)` is `[object process]` in Vivari, as in Node. |
+| `packages/web-container/src/vivari-patch.ts`, `packages/web-container/src/vivari.ts` | `cookiePatches`, `cookieShim` | Not reported yet. | A `document.cookie` write in a Vivari preview page reaches the cookie jar of the in-VM server, so the next request carries it, with its path, expiry, and deletion. |
+
 ### vercel/chat
 
 | File | Symbol | Upstream | Remove when |
@@ -112,6 +119,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | `packages/ui/src/nuxt.ts` | `inlineShikiWasm` | [nitro#5150](https://github.com/nitrojs/nitro/issues/5150) | Nitro stops Vite service environments from resolving the `unwasm` condition without unwasm. |
 | `packages/vite-hub/src/plugins.ts` | `deploymentNitroModule` (the `nitro.options.commands.deploy` assignment) | [nitro#5147](https://github.com/nitrojs/nitro/issues/5147) | `nitro deploy` works when a parent directory has a Wrangler config. |
 | `packages/daemon/src/vite.ts` | `finalizeDaemonWrangler` | Nitro merges inline migrations before migrations from the Wrangler file. | Nitro can append a generated migration after the existing history in the default and named environments. |
+| `packages/vite-hub/src/cloudflare-resources.ts` | `writeEachCronOnce` | Not reported. `writeWranglerConfig` merges the Nitro config and the project Wrangler config with `defu`, which joins the two `triggers.crons` arrays. | Nitro writes each cron of `triggers.crons` once when the Nitro config and the project Wrangler config list the same cron, in the default and named environments. |
 | `packages/console/vite.config.ts` | Node public asset `routeRules` | Nitro sets `Vary: Accept-Encoding` only if the request accepts a supported compression format. | Nitro sets `Vary: Accept-Encoding` for all representations of a precompressed asset, including identity and 304 responses. |
 
 ### drizzle-team/drizzle-orm
@@ -126,6 +134,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | File | Symbol | Upstream | Remove when |
 | --- | --- | --- | --- |
 | `packages/vite-hub/src/nuxt.ts` | `installNitroBuildPlugins` (the `createFileUrlPlugin()` entry, from `packages/internal/src/build/rolldown.ts`) | Not reported. | The WASI binding of Rolldown (`@rolldown/binding-wasm32-wasi`, used in WebContainers) resolves `file://` import specifiers. It keeps them as external imports now, with no warning, so a Nitro dev server loads the app file with Node and fails on an extensionless import. |
+| `packages/docs/src/nuxt.ts` | `docsNuxtModule` (the `nitro.rolldownConfig` default in the `nitro:config` hook) | [rolldown#12386](https://github.com/rolldown/rolldown/pull/12386) (open) reserves the public export names first, and the reproduction builds on its branch. [Reproduction](https://github.com/onmax/repros/tree/repro/rolldown-duplicated-export/rolldown-duplicated-export): with `output.minifyInternalExports: false`, which Nitro sets, Rolldown 1.5.1 writes a chunk that exports two values under one name. In a docs site it is the `comark-ui` chart chunk, and the prerender build stops on `Duplicated export`. | The Rolldown of the lowest supported Nuxt and Nitro includes rolldown#12386 and builds the reproduction with `minifyInternalExports: false`. Then Nitro's own default can apply again. |
 
 ### nuxt/test-utils
 

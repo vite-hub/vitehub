@@ -14,9 +14,9 @@ import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { defineAgent, defineCapability, startAgentInvocation } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
-import { agentInvocationId } from "../src/invocations.ts"
-import { agentTurnQueueRetryLimit, agentTurnQueueSendLimit } from "../src/internal/turn-queue.ts"
+import { agentTurnQueueRetryLimit, agentTurnQueueSendLimit, openAgentTurn } from "../src/internal/turn-queue.ts"
 import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
+import { agentInvocationId } from "../src/invocations.ts"
 import { runQueuedAgentTurn } from "../src/runtime/turn-queue.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 import type { AgentTurnQueueMessage } from "../src/internal/turn-queue.ts"
@@ -141,7 +141,7 @@ async function withoutResendDelay<T>(dispatch: () => Promise<T>): Promise<T> {
   return await dispatched
 }
 
-function queuedTurn(options: { content?: "content", invocations?: AgentInvocations | false, leaseMs?: number, name?: string, run?: () => unknown, steps: ModelStep[], stepLog?: boolean, store?: AgentInvocationStore, tools?: Record<string, Omit<AgentToolDefinition, "name">> }) {
+function queuedTurn(options: { agentName?: string, content?: "content", invocations?: AgentInvocations | false, leaseMs?: number, run?: () => unknown, steps: ModelStep[], stepLog?: boolean, store?: AgentInvocationStore, tools?: Record<string, Omit<AgentToolDefinition, "name">> }) {
   const interruptible = interruptibleStore(options.store || createMemoryAgentInvocationStore(), options.leaseMs ?? shortLeaseMs)
   const invocations = options.invocations === false ? undefined : options.invocations ?? defineAgentInvocations({ content: options.content ?? "metadata", store: interruptible.store, stepLog: options.stepLog ?? true })
   const model = scriptedModel(options.steps)
@@ -153,15 +153,15 @@ function queuedTurn(options: { content?: "content", invocations?: AgentInvocatio
     driver: options.run ? { run: options.run } : { model: model as never },
     ...(invocations ? { invocations } : {}),
   })
-  const name = options.name ?? "queued-turn"
-  markDiscoveredAgentName(agent, name)
-  installAgentRegistry({ default: { [name]: async () => ({ default: agent }) }, metadata: {} })
+  const agentName = options.agentName ?? "queued-turn"
+  markDiscoveredAgentName(agent, agentName)
+  installAgentRegistry({ default: { [agentName]: async () => ({ default: agent }) }, metadata: {} })
   return {
     ...interruptible,
     agent,
     deliver: (attempts = 1) => runQueuedAgentTurn({ attempts, payload: sent[0]!.message }),
     model,
-    record: () => invocations!.getByRunId(sent[0]!.message.id, name),
+    record: (runId = sent[0]!.message.id) => invocations!.getByRunId(runId, agentName),
     start: () => startAgentInvocation(agent, runtime(), { prompt: "hello" }),
   }
 }
@@ -205,7 +205,7 @@ const storeOfOneInstance = () => defineAgentInvocations({ store: createMemoryAge
 async function warningsOfTwoTurns(name: string, invocations?: AgentInvocations): Promise<unknown[]> {
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
   try {
-    const turn = queuedTurn({ invocations, name, steps: ["Done.", "Done."] })
+    const turn = queuedTurn({ agentName: name, invocations, steps: ["Done.", "Done."] })
     await runAgentWithContext(turn.agent, runtime(), { prompt: "hello" })
     await runAgentWithContext(turn.agent, runtime(), { prompt: "hello" })
     return warn.mock.calls.map(([message]) => message)
@@ -263,6 +263,18 @@ it("returns a queued run from a run that does not wait", async () => {
   expect(run).toMatchObject({ driver: "vercel", id: "nightly-report", metadata: { mode: "queue" }, status: "queued" })
   await turn.deliver()
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
+it("deduplicates the same run ID separately for each Agent on the shared queue", async () => {
+  for (const agentName of ["reports", "alerts", "reports"]) {
+    const turn = queuedTurn({ agentName, steps: ["Done."] })
+    await runAgentWithContext(turn.agent, { ...runtime(), run: { runId: "nightly" } }, { prompt: "hello" })
+  }
+
+  expect(sent).toHaveLength(3)
+  const keys = sent.map(job => job.options.idempotencyKey)
+  expect(keys[0]).not.toBe(keys[1])
+  expect(keys[0]).toBe(keys[2])
 })
 
 it("continues from the step log when a new delivery follows a dead function", async () => {
@@ -360,6 +372,31 @@ it("asks for a new delivery when the store cannot say whether the turn ended", a
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
 })
 
+it("retries a successful turn until the store confirms completion", async () => {
+  const backing = createMemoryAgentInvocationStore()
+  let stale = true
+  const turn = queuedTurn({
+    content: "content",
+    steps: ["Done."],
+    store: {
+      ...backing,
+      async get(...args) {
+        const record = await backing.get(...args)
+        return stale && record?.status === "completed" ? { ...record, status: "running" as const } : record
+      },
+    },
+  })
+  const invocation = await turn.start()
+
+  await expect(turn.deliver()).rejects.toThrow("record the end of the queued Workflow turn")
+  await expect(invocation.inspect()).resolves.toEqual({ invocation: { id: invocation.id, status: "running" }, outcome: "available" })
+  stale = false
+  await turn.deliver(2)
+
+  expect(turn.model.prompts).toHaveLength(1)
+  await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
 it("asks for a new delivery at once when another delivery still runs the turn", async () => {
   const lookup = hangsOnce()
   const turn = queuedTurn({ leaseMs: 3_600_000, steps: [{ id: "call-1", tool: "lookup" }, "Done."], tools: { lookup: { execute: lookup.execute, replay: "safe" } } })
@@ -437,6 +474,22 @@ it.each([
   await turn.deliver()
   expect(turn.model.prompts).toHaveLength(0)
   await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
+})
+
+it("records a failed channel delivery under its original run ID when the queue needs a portable ID", async () => {
+  sendError = () => withRetryable(providerFailed(), false)
+  const turn = queuedTurn({ steps: ["Done."] })
+  const runId = "telegram:delivery-id"
+  const context = { "vitehub.channelDelivery": { deliveryId: "delivery-id", provider: "telegram", state: "chat" } }
+
+  await expect(startAgentInvocation(turn.agent, { ...runtime(), run: { runId } }, { context, prompt: "hello" })).rejects.toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
+
+  expect(sent[0]!.message.id).not.toBe(runId)
+  expect((await openAgentTurn(sent[0]!.message)).run?.runId).toBe(runId)
+  expect(expirations[0]!.message.expiresRunId).toBe(runId)
+  await expect(turn.record(runId)).resolves.toMatchObject({ status: "failed" })
+  await turn.deliver()
+  expect(turn.model.prompts).toHaveLength(0)
 })
 
 it("does not send the turn again when the queue says that a new send cannot work", async () => {
@@ -577,27 +630,39 @@ it("requires a confirmed end before acknowledging successful delivery", async ()
   await expect(turn.deliver()).rejects.toMatchObject({ code: "AGENT_INVOCATION_STORE_UNCONFIRMED" })
 })
 
-it("scopes the same stable run ID to each Agent on the shared queue", async () => {
-  for (const name of ["first", "second"]) {
-    const turn = queuedTurn({ name, steps: [] })
-    await runAgentWithContext(turn.agent, { ...runtime(), run: { runId: "nightly" } }, { prompt: "hello" })
-  }
-  expect(new Set(sent.map(send => send.options.idempotencyKey)).size).toBe(2)
+it("keeps an in-memory default libSQL journal local", async () => {
+  const { createDefaultAgentInvocations } = await import("../src/invocations/default.ts")
+  const { agentInvocationsAreInstanceLocal } = await import("../src/invocations.ts")
+  const journal = createDefaultAgentInvocations({ databaseUrl: ":memory:", env: {} })
+  expect(await agentInvocationsAreInstanceLocal(journal)).toBe(true)
 })
 
-it("recognizes local libSQL URLs and injected file clients", async () => {
+it("queues a Database turn only when the active libSQL client is shared", async () => {
   const { createClient } = await import("@libsql/client")
-  const { createLibsqlAgentInvocationStore } = await import("../src/invocations/sqlite.ts")
-  const { agentInvocationsAreInstanceLocal } = await import("../src/invocations.ts")
-  const client = createClient({ url: ":memory:" })
+  const { drizzle } = await import("drizzle-orm/libsql")
+  const { installAgentInvocations, resolveAgentInvocationsSetting } = await import("../src/invocations/app.ts")
+  const local = createClient({ url: ":memory:" })
+  const shared = createClient({ url: "https://journal.example.com" })
+  const sqlite = drizzle({ client: local })
+  const db = { $client: local, all: sqlite.all.bind(sqlite), batch: sqlite.batch.bind(sqlite) }
+  vi.doMock("@vite-hub/database", () => ({ useDatabase: () => ({ db }) }))
+  installAgentInvocations({ database: () => import("../src/invocations/database.ts") })
   try {
-    for (const options of [{ url: ":memory:" }, { client }]) {
-      const journal = defineAgentInvocations({ store: createLibsqlAgentInvocationStore(options) })
-      expect(agentInvocationsAreInstanceLocal(journal)).toBe(true)
-    }
+    const invocations = resolveAgentInvocationsSetting("database")!
+    const turn = queuedTurn({ invocations, steps: ["Done."] })
+    const run = await runAgentWithContext(turn.agent, runtime(), { prompt: "hello" })
+    expect(run).toMatchObject({ metadata: { mode: "inline" } })
+    expect(sent).toHaveLength(0)
+
+    db.$client = shared
+    await runAgentWithContext(turn.agent, runtime(), { prompt: "again" })
+    expect(sent).toHaveLength(1)
   }
   finally {
-    client.close()
+    installAgentInvocations({})
+    vi.doUnmock("@vite-hub/database")
+    local.close()
+    shared.close()
   }
 })
 

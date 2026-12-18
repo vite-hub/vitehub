@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, useTemplateRef, watch } from "vue";
 
-import { consoleSidebarOpen } from "../client/sidebar";
+import { consoleSidebarLabels } from "../client/sidebar";
 import Icon from "./console-icon.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 
@@ -32,7 +32,7 @@ watch(() => props.current, reveal, { flush: "post" });
 </script>
 
 <template>
-  <ConsoleTooltip :text="label" :kbds="shortcut ? [...shortcut] : undefined" side="right" :side-offset="10" :disabled="consoleSidebarOpen">
+  <ConsoleTooltip :text="label" :kbds="shortcut ? [...shortcut] : undefined" side="right" :side-offset="10" :disabled="consoleSidebarLabels">
     <component
       :is="href ? 'a' : 'button'"
       ref="row"

@@ -87,7 +87,7 @@ export interface ChannelTaskQueue {
 interface ChannelTaskRegistry {
   queues: Map<string, Set<ChannelTaskQueue>>
   starting: Set<Promise<unknown>>
-  starters?: Set<() => void>
+  starters?: Set<() => void | Promise<void>>
 }
 
 const registryKey = Symbol.for("vitehub.agent.channelTaskQueues")
@@ -98,7 +98,7 @@ function channelTaskRegistry(): ChannelTaskRegistry {
 }
 
 /** Internal: a persistent host can start its queue on demand before its background startup timer fires. */
-export function registerChannelTaskQueueStarter(start: () => void): () => void {
+export function registerChannelTaskQueueStarter(start: () => void | Promise<void>): () => void {
   installChannelTriggerDispatcher()
   const starters = channelTaskRegistry().starters ??= new Set()
   starters.add(start)
@@ -132,7 +132,7 @@ export function registerChannelTaskQueue(channels: readonly string[], queue: Cha
 
 async function channelTaskQueue(channel: string): Promise<ChannelTaskQueue> {
   const registry = channelTaskRegistry()
-  for (const start of registry.starters ?? []) start()
+  if (registry.starters?.size) await Promise.all(Array.from(registry.starters, start => start()))
   await Promise.all(registry.starting)
   const registered = [...registry.queues.get(channel) ?? []]
   if (registered.length === 1) return registered[0]!
