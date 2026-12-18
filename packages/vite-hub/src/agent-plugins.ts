@@ -333,6 +333,7 @@ export function pluginFiles(plugin: Plugin, options: PluginPackageOptions = {}):
 }
 
 const archives = new WeakMap<Plugin, Map<string, Promise<Uint8Array<ArrayBuffer>>>>()
+const maxCachedOrigins = 8
 const digests = new WeakMap<Uint8Array, Promise<string>>()
 
 async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
@@ -345,15 +346,20 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
  * encoder can vary across runtimes, so persist these bytes with any digest that you store.
  */
 export function pluginArchive(plugin: Plugin, options: PluginPackageOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
-  let byOrigin = archives.get(plugin)
-  if (!byOrigin) archives.set(plugin, byOrigin = new Map())
+  const byOrigin = archives.get(plugin) ?? new Map<string, Promise<Uint8Array<ArrayBuffer>>>()
+  archives.set(plugin, byOrigin)
   const key = options.origin ?? ""
-  let archive = byOrigin.get(key)
-  if (!archive) {
-    const executables = new Set(Object.values(plugin.hooks).flat().flatMap(hook => !isRemoteHook(hook) && hook.command.startsWith("./") ? [hook.command.slice(2)] : []))
-    archive = tarGzip(Object.entries(pluginFiles(plugin, options)).flatMap(([path, bytes]) => tarEntry(path, bytes, executables.has(path) ? 0o755 : 0o644) ?? []))
-    byOrigin.set(key, archive)
+  const cached = byOrigin.get(key)
+  byOrigin.delete(key)
+  if (cached) {
+    byOrigin.set(key, cached)
+    return cached
   }
+  const executables = new Set(Object.values(plugin.hooks).flat().flatMap(hook => !isRemoteHook(hook) && hook.command.startsWith("./") ? [hook.command.slice(2)] : []))
+  const archive = tarGzip(Object.entries(pluginFiles(plugin, options)).flatMap(([path, bytes]) => tarEntry(path, bytes, executables.has(path) ? 0o755 : 0o644) ?? []))
+  archive.catch(() => byOrigin.get(key) === archive && byOrigin.delete(key))
+  byOrigin.set(key, archive)
+  if (byOrigin.size > maxCachedOrigins) byOrigin.delete(byOrigin.keys().next().value!)
   return archive
 }
 
@@ -425,9 +431,10 @@ export async function servePlugin(request: Request, plugin: Plugin, options: Ser
     type = "application/gzip"
   }
   else if (path.startsWith(`${plugin.name}/`)) {
-    const file = pluginFiles(plugin, packageOptions)[path.slice(plugin.name.length + 1)]
-    if (!file) return notFound()
-    body = file
+    const files = pluginFiles(plugin, packageOptions)
+    const file = path.slice(plugin.name.length + 1)
+    if (!Object.hasOwn(files, file)) return notFound()
+    body = files[file]!
     type = contentType(path)
   }
   else {

@@ -1,4 +1,5 @@
 import { revisionControl, skillRevisions } from "./skills/revisions.ts"
+import { checkSkillFrontmatter, skillFrontmatterBlock } from "@vite-hub/internal/agent-plugins/format"
 import { tarEntry, tarGzip } from "@vite-hub/internal/tar"
 import { defineErrors } from "@vite-hub/runtime"
 import { files as sourceFiles } from "@vite-hub/source/internal/files"
@@ -77,7 +78,6 @@ export type SkillFiles = Readonly<Record<string, string | Uint8Array>>
 export type SkillList<TSkill extends Skill = Skill> = readonly TSkill[] | (() => readonly TSkill[] | Promise<readonly TSkill[]>)
 
 const skillFile = "SKILL.md"
-const namePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 const markdownDecoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true })
@@ -123,7 +123,7 @@ function toFile(path: string, content: string | Uint8Array): SkillFile {
 }
 
 function frontmatterOf(markdown: string): Record<string, unknown> {
-  const block = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown.replace(/^﻿/, ""))?.[1]
+  const block = skillFrontmatterBlock(markdown)
   if (block === undefined) throw skillErrors.SKILL_INVALID_FRONTMATTER({ problem: "`SKILL.md` does not start with a `---` block." })
   let parsed: unknown
   try {
@@ -144,16 +144,10 @@ function createSkill(files: SkillFiles, folder: string | undefined, path?: strin
   const main = entries.find(entry => entry.path === skillFile)
   if (!main) throw skillErrors.SKILL_FILE_MISSING({ root: folder ?? "" })
   const frontmatter = frontmatterOf(main.text ?? decoder.decode(main.bytes))
-  const { compatibility, description, metadata, name } = frontmatter
-  if (typeof name !== "string" || name.length > 64 || !namePattern.test(name)) {
-    throw skillErrors.SKILL_INVALID_FRONTMATTER({ problem: `\`name\` must be lowercase letters, digits, and single hyphens, at most 64 characters. It is ${JSON.stringify(name)}.` })
-  }
-  if (folder !== undefined && folder !== name) {
-    throw skillErrors.SKILL_INVALID_FRONTMATTER({ problem: `\`name\` is ${JSON.stringify(name)}, but the folder is ${JSON.stringify(folder)}.` })
-  }
-  if (typeof description !== "string" || !description.trim() || description.length > 1024) {
-    throw skillErrors.SKILL_INVALID_FRONTMATTER({ problem: "`description` must be a non-empty string of at most 1024 characters." })
-  }
+  const checked = checkSkillFrontmatter(frontmatter, folder)
+  if ("problem" in checked) throw skillErrors.SKILL_INVALID_FRONTMATTER({ problem: checked.problem })
+  const { description, name } = checked
+  const { compatibility, metadata } = frontmatter
   if (compatibility !== undefined && (typeof compatibility !== "string" || !compatibility.trim() || compatibility.length > 500)) {
     throw skillErrors.SKILL_INVALID_FRONTMATTER({ problem: "`compatibility` must be a non-empty string of at most 500 characters." })
   }
