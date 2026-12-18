@@ -16,6 +16,13 @@ export const agentTurnQueueRetryLimit = 3
  */
 export const agentTurnQueueVisibilityTimeoutSeconds = 60
 
+/**
+ * Wait before the queue delivers a failed delivery again, such as one that found the turn claimed by another delivery.
+ * Such a delivery fails at once, so the wait is long enough that the last delivery still comes when a running turn
+ * stops a few minutes later and can continue or end it.
+ */
+export const agentTurnQueueRetryDelaySeconds = 120
+
 export interface AgentTurnQueueMessage {
   /** The name of the Agent in the generated registry. */
   agent: string

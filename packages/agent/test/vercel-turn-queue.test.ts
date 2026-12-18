@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { installAgentRegistry } from "#vitehub/agent/registry"
 
+import { isNonRetryableQueueError } from "../../queue/src/internal/delivery-error.ts"
 import { setWorkflowRuntimeConfig } from "../../workflow/src/runtime/state.ts"
 import { defineAgent, defineCapability, startAgentInvocation } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
@@ -298,19 +299,24 @@ it("retries a successful turn until the store confirms completion", async () => 
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
 })
 
-it("does not end a turn that another delivery still runs", async () => {
+it("asks for a new delivery at once when another delivery still runs the turn", async () => {
   const lookup = hangsOnce()
   const turn = queuedTurn({ leaseMs: 3_600_000, steps: [{ id: "call-1", tool: "lookup" }, "Done."], tools: { lookup: { execute: lookup.execute, replay: "safe" } } })
   await turn.start()
   const first = turn.deliver()
   await lookup.reached
 
-  const duplicate = turn.deliver(2)
-  await new Promise(resolve => setTimeout(resolve, 200))
+  const startedAt = performance.now()
+  const error = await turn.deliver(2).then(() => undefined, (reason: unknown) => reason)
+
+  expect(performance.now() - startedAt).toBeLessThan(1_000)
+  expect(error).toMatchObject({ code: "AGENT_INVOCATION_CLAIM_CONFLICT" })
+  expect(isNonRetryableQueueError(error)).toBe(false)
+  expect(turn.model.prompts).toHaveLength(1)
   await expect(turn.record()).resolves.toMatchObject({ status: "running" })
+
   lookup.release()
   await first
-  await duplicate
 
   expect(lookup.execute).toHaveBeenCalledOnce()
   expect(turn.model.prompts).toHaveLength(2)
