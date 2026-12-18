@@ -436,16 +436,26 @@ describe("hosted Comments API", () => {
     expect(spoofed.body.error?.code).toBe("COMMENTS_INVALID_INPUT")
   })
 
-  it("deletes the threads, messages, and sessions of a project when the team unlinks it", async () => {
+  it("keeps the threads, messages, and sessions of a project in Trash, and deletes them when the project is deleted forever", async () => {
     const { db, portal, count } = await setup()
+    const store = createConsoleProjectStore(db, secret, "t-ada")
     const token = await signIn(db, portal, { userId: "u-ada" })
     const created = dataOf<{ id: string }>(await call(db, portal.id, token, "/threads", { method: "POST", json: { page: "/portal/docs", anchor, body: "Gone soon" } }))
     await call(db, portal.id, token, `/threads/${created.id}/comments`, { method: "POST", json: { body: "Reply" } })
-    expect(await count("console_comment_messages")).toBe(2)
-    expect(await createConsoleProjectStore(db, secret, "t-ada").remove(portal.id)).toBe(true)
-    for (const table of ["console_comment_threads", "console_comment_messages", "console_comment_counters", "console_comment_sessions"]) {
-      expect(await count(table)).toBe(0)
-    }
+    const tables = ["console_comment_threads", "console_comment_messages", "console_comment_counters", "console_comment_sessions"]
+    const counts = () => Promise.all(tables.map(count))
+    const before = await counts()
+    expect(before).toEqual([1, 2, 1, 1])
+
+    expect(await store.archive(portal.id, "u-ada")).toMatchObject({ id: portal.id })
+    expect(await counts()).toEqual(before)
+    expect((await call(db, portal.id, token, "/threads")).status).toBe(404)
+    expect(await store.restore(portal.id)).toMatchObject({ id: portal.id })
+    expect(dataOf<{ id: string }[]>(await call(db, portal.id, token, "/threads?page=/portal/docs"))).toMatchObject([{ id: created.id }])
+
+    await store.archive(portal.id, "u-ada")
+    expect(await store.purge(portal.id)).toBe(true)
+    expect(await counts()).toEqual([0, 0, 0, 0])
     expect((await call(db, portal.id, token, "/threads")).status).toBe(404)
   })
 })

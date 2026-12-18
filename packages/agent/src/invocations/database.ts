@@ -12,6 +12,7 @@ import { cachedChatStreamSql, postgresChatStreamSql } from "../internal/chat-str
 import { agentInvocationPostgresClient } from "./postgres-clients.ts"
 
 import type { AgentInvocationD1Database, AgentInvocationD1Statement, D1AgentInvocationStoreOptions } from "./d1.ts"
+import { markInstanceLocalAgentInvocationStore } from "../invocations.ts"
 import type { AgentInvocationStore } from "../invocations.ts"
 import type { ChatStreamSql } from "../internal/chat-stream-sql.ts"
 
@@ -174,7 +175,7 @@ export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocat
   const runtime = (): RuntimeDatabase => runtimeDatabase(name)
   let sqlite: Required<Omit<AgentInvocationStore, "open">> | undefined
   let postgres: Required<Omit<AgentInvocationStore, "open">> | undefined
-  return lazyAgentInvocationStore(async () => {
+  const store = lazyAgentInvocationStore(async () => {
     if (postgresClient(runtime(), name)) {
       if (postgres) return postgres
       const { createPostgresAgentInvocationStore } = await import("./postgres-store.ts")
@@ -206,5 +207,9 @@ export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocat
         return adapter
       },
     })
+  })
+  return markInstanceLocalAgentInvocationStore(store, () => {
+    const client = runtime().$client
+    return isRuntimeRecord(client) && client.protocol === "file"
   })
 }

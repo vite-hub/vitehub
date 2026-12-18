@@ -22,7 +22,7 @@ import { openAgentInvocationLifecycle } from "./internal/invocation-lifecycle.ts
 import { cloneWithPropertyDescriptors, toReadableAsyncIterableStream } from "./internal/stream-result.ts"
 import { validateAgentOutput } from "./internal/agent-structured-output.ts"
 import { readDiscoveredAgentName } from "./internal/discovered-agent-name.ts"
-import { sendAgentTurn } from "./internal/turn-queue.ts"
+import { sendAgentTurn, warnAgentTurnOfOneInstanceStore } from "./internal/turn-queue.ts"
 import { agentTurnQueueSend, loadAgentWorkflowModule, loadAgentWorkflowRuntimeStateModule, loadInstalledAgentWorkflowRuntimeStateModule } from "./internal/workflow-runtime-loaders.ts"
 import { cloneWorkflowJsonValue, portableWorkflowCapabilityMask } from "./internal/workflow-portability.ts"
 import { agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowBinding } from "./internal/channel-delivery.ts"
@@ -1091,11 +1091,18 @@ async function runAgentAsWorkflow<
       return false
     }
   }
-  const sendTurn = !exclusive && workflowConfig && workflowConfig.driver === "vercel" && hasAgentDefinition(agent) && agent.invocations && !agentInvocationsAreInstanceLocal(agent.invocations)
-    ? agentTurnQueueSend()
-    : undefined
-  const queuedAgentName = sendTurn ? readDiscoveredAgentName(agent) : undefined
-  const queuedTurn = queuedAgentName ? { agent: queuedAgentName, id: workflowRunId ?? crypto.randomUUID(), name: workflowName, payload } : undefined
+  const turnStore = workflowConfig && workflowConfig.driver === "vercel" && hasAgentDefinition(agent) && agentTurnQueueSend() ? agent.invocations : undefined
+  let sendTurn: ReturnType<typeof agentTurnQueueSend>
+  try {
+    if (turnStore && !await agentInvocationsAreInstanceLocal(turnStore)) sendTurn = agentTurnQueueSend()
+  }
+  catch (error) {
+    await recordPreparationFailure(error)
+    throw error
+  }
+  const queuedAgentName = turnStore ? readDiscoveredAgentName(agent) : undefined
+  if (queuedAgentName && !sendTurn) warnAgentTurnOfOneInstanceStore(queuedAgentName)
+  const queuedTurn = sendTurn && queuedAgentName ? { agent: queuedAgentName, id: workflowRunId ?? crypto.randomUUID(), name: workflowName, payload } : undefined
   let run: AgentWorkflowRun<AgentWorkflowOutput<TOutput>>
   if (replayJournal) {
     try {
@@ -3962,10 +3969,8 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
     },
     result: Promise.resolve(run),
   }
-  if (settled) {
-    controllerOptions.settled = settled
-    if (parentAbortSignal) controllerOptions.parentAbortSignal = parentAbortSignal
-  }
+  if (settled) controllerOptions.settled = settled
+  if ((settled || queuedTurnJournal) && parentAbortSignal) controllerOptions.parentAbortSignal = parentAbortSignal
   return createBackedAgentInvocationController(controllerOptions)
 }
 

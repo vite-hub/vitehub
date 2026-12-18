@@ -67,22 +67,42 @@ describe("vitehub apps", () => {
     expect(wrong.stderr).toContain("kind")
   })
 
-  it("unlinks only after a confirmation, and sends the confirm key", async () => {
+  it("moves an app to Trash without a confirmation, lists Trash, and restores the app", async () => {
     const home = await createProject()
     const console = fakeConsole()
     await runOperationCommand(["apps", "link", "https://app.example.com"], home, env(home), { fetch: console.fetch })
-    const requests = console.requests.length
-    const refused = await runOperationCommand(["apps", "unlink", "a1b2c3d4-0", "--json"], home, env(home), { fetch: console.fetch })
-    expect(refused.exitCode).toBe(1)
-    expect(refused.failure?.code).toBe("WHOCALLS_APPROVAL_REQUIRED")
-    expect(console.requests).toHaveLength(requests)
-    expect(console.apps).toHaveLength(1)
-
-    const confirmed = await runOperationCommand<{ unlinked: string, next: string }>(["apps", "unlink", "a1b2c3d4-0", "--yes", "--json"], home, env(home), { fetch: console.fetch })
-    expect(confirmed.exitCode).toBe(0)
-    expect(confirmed.json).toMatchObject({ next: "Remove VITEHUB_CONSOLE_KEY_CONSOLE_A1B2C3D4 from the environment of https://app.example.com.", unlinked: "a1b2c3d4-0" })
-    expect(console.requests.at(-1)).toMatchObject({ body: { deleteHostedComments: true, id: "a1b2c3d4-0" }, method: "POST", path: "/api/operations/apps.unlink" })
+    const archived = await runOperationCommand<{ archived: string, next: string }>(["apps", "archive", "a1b2c3d4-0", "--json"], home, env(home), { fetch: console.fetch })
+    expect(archived.exitCode, archived.stderr).toBe(0)
+    expect(archived.json).toMatchObject({ archived: "a1b2c3d4-0", next: "The app is in Trash. An owner or admin of the team can restore it there." })
+    expect(console.requests.at(-1)).toMatchObject({ body: { id: "a1b2c3d4-0" }, method: "POST", path: "/api/operations/apps.archive" })
     expect(console.apps).toHaveLength(0)
+
+    const listed = await runOperationCommand(["trash", "list"], home, env(home), { fetch: console.fetch })
+    expect(listed.exitCode, listed.stderr).toBe(0)
+    expect(listed.text).toMatch(/app\s+a1b2c3d4-0\s+app\.example\.com\s+Acme\s+Ada\s+1970-01-01T00:00:00\.001Z/)
+    const restored = await runOperationCommand(["trash", "restore", "app", "a1b2c3d4-0"], home, env(home), { fetch: console.fetch })
+    expect(restored.exitCode, restored.stderr).toBe(0)
+    expect(restored.text).toBe("Restored the app app.example.com from Trash.\n")
+    expect(console.requests.at(-1)).toMatchObject({ body: { id: "a1b2c3d4-0", kind: "app" }, path: "/api/operations/trash.restore" })
+    expect(console.apps).toHaveLength(1)
+    expect((await runOperationCommand(["trash", "list"], home, env(home), { fetch: console.fetch })).text).toBe("Trash is empty.\n")
+
+    const text = await runOperationCommand(["apps", "archive", "a1b2c3d4-0"], home, env(home), { fetch: console.fetch })
+    expect(text.text).toBe("Moved https://app.example.com to Trash. Run `vitehub trash restore app a1b2c3d4-0` to restore it.\n")
+    const missing = await runOperationCommand(["trash", "restore", "app", "no-such-app"], home, env(home), { fetch: console.fetch })
+    expect(missing.exitCode).toBe(1)
+    expect(missing.stderr).toContain("CONSOLE_PROJECT_NOT_FOUND")
+  })
+
+  it("has no command that deletes an item in Trash forever", async () => {
+    const home = await createProject()
+    const console = fakeConsole()
+    const purge = await runOperationCommand(["trash", "purge", "app", "a1b2c3d4-0", "--yes"], home, env(home), { fetch: console.fetch })
+    expect(purge.exitCode).toBe(2)
+    expect(console.requests).toEqual([])
+    const help = await runOperationCommand(["trash", "--help"], home, env(home))
+    expect(help.stdout).toContain("trash restore")
+    expect(help.stdout).not.toContain("purge")
   })
 
   it("never takes the confirm key of the Console as the approval", async () => {
@@ -90,12 +110,7 @@ describe("vitehub apps", () => {
     const console = fakeConsole()
     await runOperationCommand(["apps", "link", "https://app.example.com"], home, env(home), { fetch: console.fetch })
     const requests = console.requests.length
-    const input = JSON.stringify({ deleteHostedComments: true, id: "a1b2c3d4-0" })
     const attempts = [
-      ["apps", "unlink", "a1b2c3d4-0", "--delete-hosted-comments"],
-      ["apps", "unlink", "a1b2c3d4-0", "--delete-hosted-comments", "--yes"],
-      ["apps", "unlink", "--input", input],
-      ["apps", "unlink", "--input", input, "--yes"],
       ["apps", "move", "--input", JSON.stringify({ confirm: true, id: "a1b2c3d4-0", to: "gamma" })],
       ["apps", "move", "a1b2c3d4-0", "--to", "gamma", "--confirm", "--yes"],
     ]
@@ -107,11 +122,9 @@ describe("vitehub apps", () => {
     expect(console.requests).toHaveLength(requests)
     expect(console.apps).toHaveLength(1)
 
-    for (const command of ["unlink", "move"]) {
-      const help = await runOperationCommand(["apps", command, "--help"], home, env(home))
-      expect(help.stdout).toContain("--yes")
-      expect(help.stdout).not.toMatch(/--confirm|--delete-hosted-comments|deleteHostedComments|confirm: true/)
-    }
+    const help = await runOperationCommand(["apps", "move", "--help"], home, env(home))
+    expect(help.stdout).toContain("--yes")
+    expect(help.stdout).not.toMatch(/--confirm|confirm: true/)
   })
 
   it("ignores the --yes of an agent", async () => {
@@ -119,16 +132,16 @@ describe("vitehub apps", () => {
     const console = fakeConsole()
     await runOperationCommand(["apps", "link", "https://app.example.com"], home, env(home), { fetch: console.fetch })
     const requests = console.requests.length
-    const refused = await runOperationCommand(["apps", "unlink", "a1b2c3d4-0", "--yes", "--json"], home, { ...env(home), CLAUDECODE: "1" }, { fetch: console.fetch })
+    const refused = await runOperationCommand(["apps", "move", "a1b2c3d4-0", "--to", "gamma", "--yes", "--json"], home, { ...env(home), CLAUDECODE: "1" }, { fetch: console.fetch })
     expect(refused.failure).toMatchObject({ code: "WHOCALLS_APPROVAL_REQUIRED" })
     expect(console.requests).toHaveLength(requests)
   })
 
-  it("requires ok: true in the answer before reporting an unlink", async () => {
+  it("requires ok: true in the answer before reporting that an app is in Trash", async () => {
     const home = await createProject()
-    const console = fakeConsole({ unlinkResponse: new Response("Sign in", { headers: { "content-type": "text/html" } }) })
+    const console = fakeConsole({ archiveResponse: new Response("Sign in", { headers: { "content-type": "text/html" } }) })
     await runOperationCommand(["apps", "link", "https://app.example.com"], home, env(home), { fetch: console.fetch })
-    const result = await runOperationCommand(["apps", "unlink", "a1b2c3d4-0", "--yes"], home, env(home), { fetch: console.fetch })
+    const result = await runOperationCommand(["apps", "archive", "a1b2c3d4-0"], home, env(home), { fetch: console.fetch })
     expect(result.exitCode).toBe(1)
     expect(result.text).toBe("")
     expect(result.stderr).toContain("CLI_CONSOLE_REQUEST_FAILED")
