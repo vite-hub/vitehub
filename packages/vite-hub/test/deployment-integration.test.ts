@@ -976,6 +976,36 @@ export default defineRealtime({ access: "public", document: false })
     }
   }, 300_000)
 
+  it("builds the consumer of the Agent turn queue on Vercel", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-turn-queue-vercel-"))
+    try {
+      await mkdir(join(root, "server", "agents"), { recursive: true })
+      await symlink(resolve(import.meta.dirname, "../../../node_modules"), join(root, "node_modules"), "dir")
+      await writeFile(join(root, "index.html"), "<main>ok</main>\n")
+      await writeFile(join(root, "server", "agents", "support.ts"), "import { defineAgent } from \"vite-hub/agent\"\nexport default defineAgent({ driver: { model: \"openai/gpt-5\" } })\n")
+      const { nitro } = await import("nitro/vite" as string) as { nitro: () => unknown }
+      const builder = await createBuilder({
+        logLevel: "silent",
+        root,
+        plugins: [vitehub({ agent: true, host: "vercel", queue: true, workflow: true }), nitro() as never],
+      })
+      await builder.buildApp()
+
+      const outputDir = join(root, ".vercel", "output")
+      const files = await readdir(outputDir, { recursive: true })
+      const consumer = files.find(file => file.endsWith(".vc-config.json") && file.includes("vitehub/queues/vercel/vitehub/agent-turns"))
+      expect(consumer).toBeDefined()
+      const config = JSON.parse(await readFile(join(outputDir, consumer!), "utf8"))
+      expect(config.experimentalTriggers).toEqual([expect.objectContaining({ maxDeliveries: 4, type: "queue/v2beta" })])
+      const sources = await Promise.all(files.filter(file => file.endsWith(".mjs")).map(file => readFile(join(outputDir, file), "utf8")))
+      expect(sources.some(source => source.includes("record the end of the queued Workflow turn"))).toBe(true)
+      expect(sources.some(source => /useQueue\(["']vitehub\/agent-turns["']\)\.send/.test(source))).toBe(true)
+    }
+    finally {
+      await rm(root, { force: true, recursive: true })
+    }
+  }, 300_000)
+
   it("fails a Cloudflare Worker build with a provider Driver Agent", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-worker-provider-"))
     try {
@@ -1080,7 +1110,8 @@ export default defineRealtime({ access: "public", document: false })
       await writeFile(join(root, ".env.development"), "LOG_LEVEL=debug\n")
       await writeFile(join(root, "wrangler.json"), JSON.stringify({
         vars: { PAYMENT_LINK: "https://pay.example.com/from-wrangler" },
-        env: { staging: { vars: { DRY_RUN: "true" } }, production: { vars: { PAYMENT_LINK: "https://pay.example.com/production" } } },
+        previews: { vars: { PAYMENT_LINK: "https://pay.example.com/preview" } },
+        env: { staging: { vars: { DRY_RUN: "true" }, previews: {} }, production: { vars: { PAYMENT_LINK: "https://pay.example.com/production" } } },
       }))
       const { nitro } = await import("nitro/vite" as string) as { nitro: () => unknown }
       const builder = await createBuilder({
@@ -1125,6 +1156,8 @@ export default defineRealtime({ access: "public", document: false })
       expect(wrangler).toHaveProperty("vars", { ...generated, PAYMENT_LINK: "https://pay.example.com/from-wrangler" })
       expect(wrangler).toHaveProperty("env.staging.vars", { ...generated, DRY_RUN: "true", VITEHUB_PAYMENT_LINK: "https://pay.example.com/from-env" })
       expect(wrangler).toHaveProperty("env.production.vars", { ...generated, PAYMENT_LINK: "https://pay.example.com/production" })
+      expect(wrangler).toHaveProperty("previews.vars", { ...generated, PAYMENT_LINK: "https://pay.example.com/preview" })
+      expect(wrangler).toHaveProperty("env.staging.previews.vars", { ...generated, VITEHUB_PAYMENT_LINK: "https://pay.example.com/from-env" })
     }
     finally {
       await rm(root, { force: true, recursive: true })

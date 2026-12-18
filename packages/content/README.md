@@ -343,6 +343,8 @@ With the Blob + Database store, `defineContent({ collections, seed })` starts a 
 
 `components` lists the Comark components that bodies may use, such as `alert` for `::alert`, and the Console editor offers them in its `/` menu. Each prop has a `type`: `string`, `number`, `boolean`, `json`, `image`, or `file`. An `image` or `file` prop opens the same Media picker as `image()` and `file()` fields, limited to `store` when set. It stores the picked file as a string attribute: the served URL, such as `/media/icons/train.webp`, or the Blob pathname when the store is not served. Content stores the Markdown as written and does not check component use.
 
+Pass a [shared block definition](https://vitehub.dev/docs/cms/markdown-components) as `components: notes.componentInfo` and register `notes.plugin` in `markdown.plugins`. The JSON output of `vitehub content schema posts --json` includes the Markdown `template`, `content` rules, `slots` and prop choices. A Content Agent with draft access can read the same data with `content_list_collections`.
+
 ```ts
 import { z } from "zod"
 import { documents } from "@vite-hub/content/collections"
@@ -455,6 +457,8 @@ With Realtime enabled on a host with a room authority, ViteHub generates a `cont
 When the generated definition uses Console access, the Console server can sign and forward requests for that document. The browser connects to the Console origin. An app with its own `server/realtime/content.ts` does not advertise this route. If the route is absent or the room does not answer within eight seconds, the Console uses the usual edit lease. Set `defineContent({ live: false })` to keep one editor at a time.
 
 `contentRealtimeEditor()` and `createContentEditorCodec()` from `@vite-hub/content/editor` use the same schema and loss check for live and individual edits. Unknown components, slots, task lists, and media survive an edit.
+
+The same entry exports the Comark block helpers that the Console uses. Call `componentDefaults(component)` for a new node. For an existing node, use `componentPropName(props, name, type)` to keep the spelling of a bound field. Pass that key to `readComponentProp(props, key, type)` and `writeComponentProp(props, key, value)`.
 
 ## SEO
 

@@ -315,3 +315,11 @@ it('retains the rerun fence after an ambiguous HTTP 500 response', async () => {
  assert.equal(await rerunFailedActions(inbox, claim, provider, 241001), undefined)
  assert.equal(posts, 1)
 })
+it('prioritizes the newest diagnostics before overlapping context within the excerpt budget', () => {
+ const log = 'error: old\nbefore\nFAIL x\nafter\nTypecheck\nend'
+ assert.deepEqual(diagnosticExcerpt(log, 20, ['Typecheck']), {
+  excerpt: 'err\nFAIL x\nTypecheck', complete: false, totalLines: 6,
+  includedLineRanges: [[1, 1], [3, 3], [5, 5]], partialLines: [1],
+ })
+ assert.equal(diagnosticExcerpt(log, 30, ['Typecheck']).excerpt, 'error: old\nFAIL x\nTypecheck\nen')
+})
