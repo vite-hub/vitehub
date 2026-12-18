@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { createFakeBrowser, createFakeDisk } from "../../device/test/support.ts"
-import { operationRpcFetch, operationRpcRequest } from "./support/operation-rpc.ts"
+import { operationRpcFetch, operationRpcRequest, operationRpcResponse } from "./support/operation-rpc.ts"
 
 import type { ConsoleAccount } from "../src/console/runtime/client/account.ts"
 
@@ -372,6 +372,32 @@ describe("account Console with stored reads", () => {
     await new Promise(resolve => setTimeout(resolve, 20))
     expect(page.navigate.mock.calls).toEqual([["/mcp-client?connection=mcp_1"]])
     expect(app.sent.filter(call => call.startsWith("mcp-client.complete"))).toHaveLength(1)
+  })
+
+  it.each([
+    { change: "the label", account: { ...ada, projects: [{ ...linked, label: "New name" }] }, allowed: true },
+    { change: "the role", account: { ...ada, roles: ["member"] }, allowed: false },
+    { change: "section access", account: { ...ada, projects: [{ ...linked, memberSections: ["kv"] }] }, allowed: false },
+  ])("finishes a pending app read only with the same access when the account refresh changes $change", async ({ account, allowed }) => {
+    const app = server()
+    await firstVisit(app)
+    app.answers.account = account
+    app.answers.holdAccount = true
+    const page = await openPage(app, { pathname: "/content/landing", search: "" })
+    await page.start()
+    void page.session.openConsoleProject()
+    const projects = page.session.useConsoleProjects()
+    const { requestConsoleOperation } = await import("../src/console/runtime/client/request.ts")
+    const url = "/p/p-1/_vitehub/rpc/definitions.list"
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      if (path !== url) return app.fetch(path, init)
+      app.release()
+      await vi.waitFor(() => expect(projects.account.value).toEqual(account))
+      return operationRpcResponse(url, { ok: true, value: { collections: [] } })
+    })
+    const result = requestConsoleOperation("definitions.list", { section: "content" })
+    if (allowed) await expect(result).resolves.toEqual({ collections: [] })
+    else await expect(result).rejects.toMatchObject({ name: "AbortError" })
   })
 
   it("shows a new name or role of the same account in place", async () => {

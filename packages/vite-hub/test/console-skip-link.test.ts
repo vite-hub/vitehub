@@ -81,7 +81,8 @@ describe("Console skip link", () => {
       link.click()
       expect(document.activeElement?.id).toBe("vitehub-console-content")
       expect(document.activeElement?.getAttribute("tabindex")).toBe("-1")
-      expect(document.activeElement?.previousElementSibling?.tagName).toBe("NAV")
+      expect(document.activeElement?.previousElementSibling).toBeNull()
+      expect(document.activeElement?.parentElement?.previousElementSibling?.tagName).toBe("NAV")
     }
     finally { app.unmount() }
   })

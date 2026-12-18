@@ -24,6 +24,12 @@ export function observationRowChanges(
   observations: readonly TraceEventLogEntry[],
 ): { added: TraceEventLogEntry[], removed: number[] } | undefined {
   if (observations.length < inRecord.length || inRecord.some((observation, index) => observations[index] !== observation)) return
+  if (observations.length >= inRecord.length + rows.length
+    && rows.every((row, index) => observations[inRecord.length + index] === row.observation)) {
+    const added = observations.slice(inRecord.length + rows.length)
+    if (added.length === 0) return { added, removed: [] }
+    if (added.length === 1 && !rows.some(row => row.observation === added[0])) return { added, removed: [] }
+  }
   const positions = new Map(rows.map(row => [row.observation, row.position]))
   const kept = new Set<number>()
   const added: TraceEventLogEntry[] = []

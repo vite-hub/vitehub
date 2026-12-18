@@ -806,6 +806,20 @@ function firstText(data: Record<string, unknown>, fields: readonly string[]): st
   }
 }
 
+export function consoleSeoSummary(value: unknown): string {
+  const seo = record(value)
+  if (!seo) return "Using defaults"
+  const title = firstText(seo, ["title"])
+  const fields = [
+    seo.noindex === true && "Hidden from search",
+    title,
+    firstText(seo, ["description"]) && "Description",
+    seo.image && "Social image",
+    firstText(seo, ["canonical"]) && "Canonical URL",
+  ]
+  return fields.filter(Boolean).join(" · ") || "Using defaults"
+}
+
 /** What `contentHead()` falls back to when an SEO value is empty: the document title, then its description or summary. */
 export function consoleSeoFallbacks(data: Record<string, unknown>, titleField: string | undefined, url: string | null | undefined): ConsoleSeoFallbacks {
   const fallbacks: ConsoleSeoFallbacks = {}

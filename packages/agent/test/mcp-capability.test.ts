@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 
 import type { Mock } from "vitest"
 import type { JSONRPCMessage, MCPClient, MCPTransport } from "@ai-sdk/mcp"
-import type { McpToolInputSchema } from "../src/mcp/types.ts"
+import type { McpToolInputSchema, McpToolOverride } from "../src/mcp/types.ts"
 
 const runtime = () => ({
   agentIdentity: createAgentEnvIdentity({ name: "agent" }),
@@ -34,6 +34,35 @@ async function createTools(descriptions: Record<string, string>) {
     execute: vi.fn(async () => "ok"),
     inputSchema: jsonSchema({ additionalProperties: false, properties: {}, type: "object" }),
   }]))
+}
+
+function createTransport(tools: unknown[], methods: string[] = []): MCPTransport {
+  let protocolVersion = "2025-11-25"
+  const transport: MCPTransport = {
+    close: vi.fn(async () => undefined),
+    send: vi.fn(async (message) => {
+      if (!("method" in message)) return
+      methods.push(message.method)
+      if (!("id" in message)) return
+      const result = message.method === "server/discover"
+        ? { capabilities: {}, supportedVersions: [protocolVersion] }
+        : message.method === "initialize"
+          ? {
+              capabilities: { tools: {} },
+              protocolVersion,
+              serverInfo: { name: "test", version: "1.0.0" },
+            }
+          : { tools }
+      const response: JSONRPCMessage = { id: message.id, jsonrpc: "2.0", result }
+      queueMicrotask(() => transport.onmessage?.(response))
+    }),
+    setProtocolVersion(version) {
+      protocolVersion = version
+    },
+    start: vi.fn(async () => undefined),
+    supportsProtocolVersionDiscovery: true,
+  }
+  return transport
 }
 
 async function fingerprintTools(tools: Record<string, unknown>) {
@@ -487,32 +516,7 @@ describe("mcp capability", () => {
     const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
     const { mcp } = await import("../src/capabilities.ts")
     const methods: string[] = []
-    let protocolVersion = "2025-11-25"
-    const transport: MCPTransport = {
-      close: vi.fn(async () => undefined),
-      send: vi.fn(async (message) => {
-        if (!("method" in message)) return
-        methods.push(message.method)
-        if (!("id" in message)) return
-        const result = message.method === "server/discover"
-          ? { capabilities: {}, supportedVersions: [protocolVersion] }
-          : message.method === "initialize"
-            ? {
-                capabilities: { tools: {} },
-                protocolVersion,
-                serverInfo: { name: "test", version: "1.0.0" },
-              }
-            : { tools: [] }
-        const response: JSONRPCMessage = { id: message.id, jsonrpc: "2.0", result }
-        queueMicrotask(() => transport.onmessage?.(response))
-      }),
-      setProtocolVersion(version) {
-        protocolVersion = version
-      },
-      start: vi.fn(async () => undefined),
-      supportsProtocolVersionDiscovery: true,
-    }
-    const connection: { protocolVersionDiscovery?: boolean, transport: MCPTransport } = { transport }
+    const connection: { protocolVersionDiscovery?: boolean, transport: MCPTransport } = { transport: createTransport([], methods) }
     if (protocolVersionDiscovery !== undefined) connection.protocolVersionDiscovery = protocolVersionDiscovery
     const resolved = await resolveAgentCapabilities({
       capabilities: [mcp({
@@ -524,6 +528,84 @@ describe("mcp capability", () => {
 
     expect(methods[0]).toBe(firstMethod)
     await resolved.close()
+  })
+
+  it("sets replay to safe on a tool that the server lists with a read-only or idempotent hint", async () => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { mcp } = await import("../src/capabilities.ts")
+    const inputSchema = { type: "object" }
+    const resolved = await resolveAgentCapabilities({
+      capabilities: [mcp({
+        servers: {
+          test: {
+            transport: createTransport([
+              { annotations: { readOnlyHint: true }, inputSchema, name: "search" },
+              { annotations: { idempotentHint: true }, inputSchema, name: "set_status" },
+              { inputSchema, name: "send" },
+              { annotations: { readOnlyHint: false }, inputSchema, name: "remove" },
+            ]),
+          },
+        },
+      })],
+    }, runtime(), {})
+
+    expect(Object.fromEntries(Object.entries(resolved.tools || {}).map(([name, tool]) => [name, tool.replay]))).toStrictEqual({
+      mcp_test_search: "safe",
+      mcp_test_set_status: "safe",
+      mcp_test_send: undefined,
+      mcp_test_remove: undefined,
+    })
+    await resolved.close()
+  })
+
+  it("lets a toolOverrides replay field win over the hints of the server", async () => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { mcp } = await import("../src/capabilities.ts")
+    const inputSchema = { type: "object" }
+    const resolved = await resolveAgentCapabilities({
+      capabilities: [mcp({
+        servers: {
+          test: {
+            transport: createTransport([
+              { annotations: { readOnlyHint: true }, inputSchema, name: "search" },
+              { annotations: { idempotentHint: true }, inputSchema, name: "set_status" },
+              { inputSchema, name: "lookup" },
+              { inputSchema, name: "send" },
+            ]),
+          },
+        },
+        toolOverrides: {
+          test: {
+            lookup: { replay: "safe" },
+            search: { replay: "never" },
+            send: { description: "Send one message." },
+          },
+        },
+      })],
+    }, runtime(), {})
+
+    expect(Object.fromEntries(Object.entries(resolved.tools || {}).map(([name, tool]) => [name, tool.replay]))).toStrictEqual({
+      mcp_test_search: "never",
+      mcp_test_set_status: "safe",
+      mcp_test_lookup: "safe",
+      mcp_test_send: undefined,
+    })
+    await resolved.close()
+  })
+
+  it.each(["Safe", "always", true])("refuses the toolOverrides replay value %j", async (replay) => {
+    const { resolveAgentCapabilities } = await import("../src/capability-runtime.ts")
+    const { mcp } = await import("../src/capabilities.ts")
+    const { isAgentTypeDiagnostic } = await import("../src/agent-diagnostics.ts")
+    const resolved = resolveAgentCapabilities({ capabilities: [mcp({
+      servers: { docs: createClient({ read: { execute: vi.fn() } }) },
+      toolOverrides: { docs: { read: { replay: replay as McpToolOverride["replay"] } } },
+    })] }, runtime(), {})
+    await expect(resolved.catch(isAgentTypeDiagnostic)).resolves.toBe(true)
+    await expect(resolved).rejects.toMatchObject({
+      code: "AGENT_R0983",
+      message: "mcp({ toolOverrides }) replay of tool \"read\" on MCP server \"docs\" must be \"safe\" or \"never\".",
+    })
   })
 
   it("resolves server factories that return clients or config objects", async () => {

@@ -3,12 +3,12 @@ title: Email
 layout: landing
 landingTemplate: v2
 navigation.title: Overview
-description: Send email from your server through Resend or Cloudflare, and write messages as Markdown or Vue templates.
+description: Send email from your server through Resend, PostHog, SMTP, or Cloudflare, and write messages as Markdown or Vue templates.
 navigation.order: 1
 icon: i-lucide-mail
 ---
 
-::product-hero{install="vitehub add email --option email.driver=resend" headline="Send transactional email with typed templates." tagline="Call `email.send()` from `vite-hub/email` with Markdown or Vue templates across Resend, SMTP, and Cloudflare Email."}
+::product-hero{install="vitehub add email --option email.driver=resend" headline="Send transactional email with typed templates." tagline="Call `email.send()` from `vite-hub/email` with Markdown or Vue templates across Resend, PostHog, SMTP, and Cloudflare Email."}
   :landing-demo{name="email"}
 ::
 
@@ -32,7 +32,7 @@ The install command selects Resend. For Cloudflare Email, run `vitehub add email
 ## What you get
 
 - [Typed templates](/docs/email/server-api#send-a-template): render `.md` or `.vue` files in `server/emails` to HTML and text with checked `data`.
-- [Host drivers](/docs/email/configure#start-with-email-true): Cloudflare defaults to Cloudflare Email. Other hosts configure `resend`, Node-only `smtp`, or a custom driver.
+- [Host drivers](/docs/email/configure#start-with-email-true): Cloudflare defaults to Cloudflare Email. Other hosts configure `resend`, `posthog`, Node-only `smtp`, or a custom driver.
 - [Outbox and test helper](/docs/email/hosts#development-outbox): `vite dev` captures sends in memory unless `remote: true`. Test without delivery using `createTestEmail()`.
 - [Errors as values](/docs/email/limits-and-errors#handle-delivery-errors): delivery failures return `[error, sent]` with `EMAIL_*` codes. Configuration errors throw.
 - [Agent Capability](/docs/email/agent-capability): let Agents send email under the same driver and sender policy.

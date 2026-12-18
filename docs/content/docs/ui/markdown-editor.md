@@ -63,6 +63,10 @@ Serve the Blob store (`blob.serve`) so each file has a URL. With `upload`, the e
 
 Instead of `v-model`, pass `editor` with your own Tiptap editor, such as a Realtime room's. `MarkdownEditor` adds the upload plugin and menus and leaves the content alone. The default slot receives `{ editor }` for more menus, such as mentions or emoji.
 
+## A document page
+
+For a page that edits one document, use [Document Editor](/docs/ui/document-editor). It puts the title, the main actions, and the frontmatter above this editor.
+
 ## Accessibility
 
 The keyboard edits text and moves through the "/" menu. The bubble toolbar shows when text is selected. Give images useful alt text in the Markdown.

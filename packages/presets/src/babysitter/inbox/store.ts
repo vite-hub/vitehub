@@ -1,12 +1,13 @@
 import { invariant, invariantError } from '@vite-hub/internal/invariant'
 import { parseProviderBudget, parseProgressBudget, parseReviewPushBudget, nextReviewPushBudget, parseDailyPassBudget, nextDailyPassBudget, validateBudgets, requireEvidence, progressCooldownMs, type InboxBudgets, type ProgressBudget, type ProgressGrant, type ProgressOutcome, type ProviderBudget, type ProviderAttempt, type ProviderAttemptOutcome, type ReviewPushBudget, type DailyPassBudget, nextMinorReviewRound, type AutomatedReviewClass } from './budgets.ts'
 
+import { parseSummary } from './summary.ts'
 import { parseWait, type PullRequestWait } from './wait-state.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import * as v from 'valibot'
 import { isRuntimeNumber, isRuntimeString } from '../../internal/runtime-type.ts'
 import { isRuntimeRecord } from '../../internal/runtime-type.ts'
-import { createNodeSqliteInboxStorage, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage } from './storage.ts'
+import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
 import type { AgentRunActivity } from '@vite-hub/agent'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import type { ClaimState } from './claim-state.ts'
@@ -16,6 +17,7 @@ import type { GitHubPullRequestFilter, GitHubPullRequestFilterContext } from '@v
 import { matchesBabysitterPullRequestFilter } from '../pull-request-filter.ts'
 import { maintainerApproval, type HostHead } from '../approval.ts'
 import { parsePullRequest, parseEvidence, parseThread, parseDelivery, type GitHubDelivery, type GitHubEvidence, type GitHubReviewThread, type GitHubPullRequestRecord } from './types.ts'
+import { abortReason, executeIngestBatch, maxIngestBatchSize, type IngestBatchOutcome, type IngestMarks, type PendingIngest } from './ingest.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
 
 export type Snapshot = {
@@ -65,6 +67,7 @@ export interface GitHubInboxSummary {
   dailyPassBudget?: DailyPassBudget
   stackBlocked?: boolean; stackParent?: { number: number; state: string }
 }
+export type ClaimCandidate = { repository: string; number: number; generation: number; revision: number }
 export type Claim = {
   token: string; generation: number; snapshot: Snapshot; runId?: string; startedAt?: number; activity?: AgentRunActivity
   /** The pass's class of the automated review of the claimed head. `finish()` records it with `budgets.minorReviewRounds`. */
@@ -184,22 +187,6 @@ const databaseNow = "CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS IN
 const clockSampleIntervalMs = 30_000
 const ciEvidencePrefix = 'ci-evidence:v1:'
 const ciEvidenceAtPrefix = 'ci-evidence-at:v1:'
-const summarySchema = v.object({
-  repository: v.string(), number: v.number(), head: v.optional(v.string()), mergeReady: v.optional(v.boolean()), generation: v.number(), handled: v.number(),
-  status: v.picklist(['ready', 'working', 'waiting', 'terminal']), reasons: v.array(v.string()), wait: v.optional(v.unknown()),
-  dirty: v.boolean(), attempts: v.number(), nextAt: v.number(), lastResult: v.optional(v.string()), progressBudget: v.optional(v.unknown()), reviewPushBudget: v.optional(v.unknown()), dailyPassBudget: v.optional(v.unknown()),
-  stackBlocked: v.optional(v.boolean()), stackParent: v.optional(v.object({ number: v.number(), state: v.string() })),
-})
-function parseSummary(value: unknown): GitHubInboxSummary {
-  const { wait, progressBudget, reviewPushBudget, dailyPassBudget, ...summary } = v.parse(summarySchema, value)
-  const parsed: GitHubInboxSummary = summary
-  if (wait !== undefined) parsed.wait = parseWait(wait)
-  if (progressBudget !== undefined) parsed.progressBudget = parseProgressBudget(progressBudget)
-  if (reviewPushBudget !== undefined) parsed.reviewPushBudget = parseReviewPushBudget(reviewPushBudget)
-  if (dailyPassBudget !== undefined) parsed.dailyPassBudget = parseDailyPassBudget(dailyPassBudget)
-  return parsed
-}
-
 const passing = new Set(['success', 'neutral', 'skipped'])
 
 /**
@@ -258,7 +245,7 @@ export class PullRequestInbox {
   private ownsStorage: boolean
   private scope: string
   private ready?: Promise<void>
-  private tables: { pullRequests: string; deliveries: string; meta: string; schemaVersion: string }
+  private tables: PullRequestInboxTables
   private repositoryList: () => readonly string[]
   private clock: () => number
   private usesDatabaseClock: boolean
@@ -274,6 +261,8 @@ export class PullRequestInbox {
   private claimStackChildren: boolean
   private invalidRow?: (row: InvalidInboxRow) => void
   private reportedRows = new Set<string>()
+  private ingestQueue: PendingIngest[] = []
+  private ingestFlushing = false
   constructor({ path, storage, scope = '', repositories, filter, admitApproved = false, clock, budgets = {}, activityAuthors = [], activityAppId, priorityLabels = [], mainRepairBranchPrefix, claimStackChildren = false, invalidRow }: PullRequestInboxOptions) {
     validateBudgets(budgets)
     if ((path === undefined) === (storage === undefined)) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_INBOX_STORAGE_MISSING()
@@ -306,27 +295,7 @@ export class PullRequestInbox {
   async close(): Promise<void> { if (this.ownsStorage) await this.storage.close?.() }
   private readonly stored = new WeakMap<Snapshot, { value: string; summary: string }>()
   private async init(): Promise<void> {
-    this.ready ??= this.storage.transaction(async tx => {
-      const t = this.tables
-      await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.schemaVersion} (version INTEGER PRIMARY KEY)`)
-      const [row] = await tx.execute(`SELECT COALESCE(MAX(version), 0) AS version FROM ${t.schemaVersion}`)
-      const version = Number(row?.version ?? 0)
-      if (version >= 2) return
-      const columns = `scope TEXT NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL, status TEXT NOT NULL,
-        generation INTEGER NOT NULL, handled INTEGER NOT NULL, dirty_at INTEGER NOT NULL, next_at INTEGER NOT NULL, lease TEXT,
-        lease_until INTEGER NOT NULL, waiting INTEGER NOT NULL, progress_blocked INTEGER NOT NULL, state TEXT, head_sha TEXT,
-        head_ref TEXT, base_ref TEXT, wait_head TEXT, lease_heads TEXT, summary TEXT NOT NULL, value TEXT NOT NULL,
-        PRIMARY KEY(scope, repository, number)`
-      await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.pullRequests} (${columns})`)
-      await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_head ON ${t.pullRequests}(scope, repository, state, head_sha)`)
-      await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_refs ON ${t.pullRequests}(scope, repository, state, head_ref, base_ref)`)
-      await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_queue ON ${t.pullRequests}(scope, status, dirty_at)`)
-      await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.deliveries} (scope TEXT NOT NULL, id TEXT NOT NULL, event TEXT, received INTEGER NOT NULL,
-        payload TEXT, result TEXT, PRIMARY KEY(scope, id))`)
-      await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.deliveries}_received ON ${t.deliveries}(scope, received)`)
-      await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.meta} (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT, PRIMARY KEY(scope, key))`)
-      await tx.execute(`INSERT INTO ${t.schemaVersion} (version) VALUES (2)`)
-    }).catch((error: unknown) => {
+    this.ready ??= this.storage.transaction(tx => initPullRequestInboxSchema(tx, this.tables)).catch((error: unknown) => {
       this.ready = undefined
       throw error
     })
@@ -481,15 +450,20 @@ export class PullRequestInbox {
     const head = s.pr?.head?.sha
     const value = JSON.stringify(s), summary = JSON.stringify(summaryOf(s))
     const stored = this.stored.get(s)
-    const leaseHeads = s.lease ? [...new Set([...s.sourcePushHeads ?? [], ...s.prospectivePush?.token === s.lease ? s.prospectivePush.heads : []])] : undefined
-    if (stored?.value !== value || stored.summary !== summary) await tx.execute(`INSERT OR REPLACE INTO ${this.tables.pullRequests} (scope, repository, number, value, summary, status, generation, handled,
-      dirty_at, next_at, lease, lease_until, waiting, progress_blocked, state, head_sha, head_ref, base_ref, wait_head, lease_heads)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
-      this.scope, s.repository, s.number, value, summary, s.status, s.generation, s.handled,
-      s.dirtyAt, s.nextAt, s.lease, s.leaseUntil, s.wait ? 1 : 0, s.progressBudget?.exhausted && s.progressBudget.head === head ? 1 : 0,
-      s.pr?.state === undefined ? null : String(s.pr.state).toLowerCase(), head ?? null, s.pr?.head?.ref ?? null, s.pr?.base?.ref ?? null,
-      s.wait?.headSha ?? null, leaseHeads ? JSON.stringify(leaseHeads) : null,
-    ])
+    if (stored?.value !== value || stored.summary !== summary) {
+      const leaseHeads = s.lease ? [...new Set([...s.sourcePushHeads ?? [], ...s.prospectivePush?.token === s.lease ? s.prospectivePush.heads : []])] : undefined
+      const labels = s.pr?.labels?.length ? JSON.stringify(s.pr.labels.map(label => (typeof label === 'string' ? label : label.name).toLowerCase())) : null
+      await tx.execute(`INSERT OR REPLACE INTO ${this.tables.pullRequests} (scope, repository, number, value, summary, status, generation, handled,
+        dirty_at, next_at, lease, lease_until, waiting, progress_blocked, state, head_sha, head_ref, base_ref, wait_head, lease_heads,
+        revision, recovery_head, head_repo, base_repo, labels)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
+        this.scope, s.repository, s.number, value, summary, s.status, s.generation, s.handled,
+        s.dirtyAt, s.nextAt, s.lease, s.leaseUntil, s.wait ? 1 : 0, s.progressBudget?.exhausted && s.progressBudget.head === head ? 1 : 0,
+        s.pr?.state === undefined ? null : String(s.pr.state).toLowerCase(), head ?? null, s.pr?.head?.ref ?? null, s.pr?.base?.ref ?? null,
+        s.wait?.headSha ?? null, leaseHeads ? JSON.stringify(leaseHeads) : null,
+        s.revision ?? 0, s.recoveryHead ?? null, s.pr?.head?.repo?.full_name ?? null, s.pr?.base?.repo?.full_name ?? null, labels,
+      ])
+    }
     this.stored.set(s, { value, summary })
     if (s.pr?.state === 'closed') await this.retireFoldIn(tx, s.repository, s.number)
     if (this.activityAuthors.size && (s.status === 'terminal' || reopened || resumed || readySuperseded)) {
@@ -1042,179 +1016,97 @@ export class PullRequestInbox {
       await this.put(tx, s); return s
     }, signal)
   }
-  async ingest(id: string, event: string, value: unknown, signal?: AbortSignal, marks?: { parsed: number; transaction: number; persist: number }): Promise<GitHubInboxDeliveryResult> {
+  async ingest(id: string, event: string, value: unknown, signal?: AbortSignal, marks?: IngestMarks): Promise<GitHubInboxDeliveryResult> {
+    signal?.throwIfAborted()
     const payload = parseDelivery(value)
     if (marks) marks.parsed = performance.now()
-    return await this.transaction(async tx => {
-      if (marks) marks.transaction = performance.now()
-      const t = this.tables
-      if ((await tx.execute(`SELECT id FROM ${t.deliveries} WHERE scope=? AND id=?`, [this.scope, id])).length) return { accepted: true, duplicate: true, queued: [], updated: [] }
-      const repository = String(payload.repository?.full_name ?? '').toLowerCase()
-      const queued: number[] = []
-      const updated: number[] = []
-      const finish = async (reason?: string): Promise<GitHubInboxDeliveryResult> => {
-        if (marks) marks.persist = performance.now()
-        const result: GitHubInboxDeliveryResult = { accepted: true, queued, updated }
-        if (reason) Object.assign(result, { ignored: true, reason })
-        await tx.execute(`INSERT INTO ${t.deliveries} (scope, id, event, received, payload, result) VALUES (?,?,?,?,?,?)`, [this.scope, id, event, this.clock(), reason ? null : JSON.stringify(payload), JSON.stringify(result)])
-        return result
+    signal?.throwIfAborted()
+    return await new Promise<GitHubInboxDeliveryResult>((resolve, reject) => {
+      const entry: PendingIngest = { id, event, payload, signal, marks, resolve, reject }
+      if (signal) {
+        const onAbort = () => {
+          const index = this.ingestQueue.indexOf(entry)
+          if (index < 0) return
+          this.ingestQueue.splice(index, 1)
+          reject(abortReason(signal))
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        const cleanup = () => signal.removeEventListener('abort', onAbort)
+        entry.resolve = result => { cleanup(); resolve(result) }
+        entry.reject = error => { cleanup(); reject(error) }
       }
-      if (!this.repositories.includes(repository)) return await finish('repository not configured')
-      const commentBody = String(payload.comment?.body ?? '')
-      const marked = commentBody.startsWith('<!-- vitehub-agent-activity:')
-      const repairMarked = commentBody.startsWith('<!-- vitehub-babysitter-repair:')
-      const activity = marked && this.ownsComment(payload.comment)
-      if (event === 'issue_comment' && !payload.issue?.pull_request) return await finish('issue is not a PR')
-      if (event === 'issue_comment' && !activity && !isFeedback(payload.comment)) return await finish('irrelevant comment')
-      const supported = ['pull_request','issue_comment','pull_request_review','pull_request_review_comment','pull_request_review_thread','check_run','check_suite','workflow_run','status','push']
-      if (!supported.includes(event)) return await finish('irrelevant event')
-      if (event === 'pull_request' && !['opened','synchronize','reopened','closed','edited','ready_for_review','converted_to_draft','labeled','unlabeled','enqueued','dequeued'].includes(payload.action ?? '')) return await finish('irrelevant PR action')
-      if (event === 'pull_request_review_thread' && (!['resolved', 'unresolved'].includes(payload.action ?? '') || !payload.thread?.node_id)) return await finish('irrelevant review thread action')
-      if (event === 'check_run' && isBabysitterCheckRun(payload.check_run)) return await finish('own check run')
-      if (event === 'check_suite' && this.activityAppId !== undefined && payload.check_suite?.app?.id === this.activityAppId) return await finish('own check suite')
-      const check = payload.check_run ?? payload.check_suite ?? payload.workflow_run
-      const sha = check?.head_sha ?? (event === 'status' ? payload.sha : event === 'push' ? payload.after : undefined)
-      const numbers = new Set<number>()
-      const direct = payload.pull_request?.number ?? (payload.issue?.pull_request ? payload.issue.number : undefined)
-      if (direct) numbers.add(direct)
-      for (const pr of check?.pull_requests ?? []) if (pr.number) numbers.add(pr.number)
-      const pushedRef = event === 'push' && isRuntimeString(payload.ref) && payload.ref.startsWith('refs/heads/') ? payload.ref.slice('refs/heads/'.length) : null
-      const matches = await tx.execute(`SELECT number FROM ${t.pullRequests} WHERE scope=? AND repository=? AND state='open'
-        AND ((? IS NOT NULL AND head_sha=?) OR (? IS NOT NULL AND (base_ref=? OR head_ref=?)))`, [this.scope, repository, sha ?? null, sha ?? null, pushedRef, pushedRef, pushedRef])
-      for (const row of matches) numbers.add(Number(row.number))
-      if (sha && (check || event === 'status')) {
-        const pending = await tx.execute(`SELECT number FROM ${t.pullRequests} WHERE scope=? AND repository=? AND state='open' AND (lease IS NOT NULL OR waiting=1)
-          AND (wait_head=? OR (lease IS NOT NULL AND lease_until>? AND EXISTS (SELECT 1 FROM json_each(lease_heads) WHERE value=?)))`, [this.scope, repository, sha, this.clock(), sha])
-        for (const row of pending) numbers.add(Number(row.number))
-      }
-      for (const number of numbers) {
-        let existing: Snapshot | undefined
-        try { existing = await this.getIn(tx, repository, number) }
-        catch (error) {
-          this.reportInvalidRow(repository, number, error)
-          continue
-        }
-        const s = existing ?? this.empty(repository, number)
-        if (!existing && !matchesBabysitterPullRequestFilter({ ...pullRequestFilterContext(repository, payload.pull_request ?? null), actor: payload.sender?.login ?? payload.comment?.user?.login, action: payload.action }, { actor: this.filter?.actor, action: this.filter?.action }, 'event')) continue
-        const pushRefMatch = event === 'push' && (payload.ref === `refs/heads/${s.pr?.base?.ref}` || payload.ref === `refs/heads/${s.pr?.head?.ref}`)
-        const pendingHead = sha && (check || event === 'status') && (s.wait?.headSha === sha || s.lease && s.leaseUntil > this.clock() && (s.sourcePushHeads?.includes(sha) || s.prospectivePush?.token === s.lease && s.prospectivePush.heads.includes(sha)))
-        if (sha && s.pr?.head?.sha && s.pr.head.sha !== sha && !pushRefMatch && !pendingHead) continue
-        let changed = false
-        if (payload.pull_request) {
-          const ownEdit = event === 'pull_request' && payload.action === 'edited'
-            && payload.sender?.type?.toLowerCase() === 'bot' && this.activityAuthors.has(payload.sender.login?.toLowerCase() ?? '')
-          changed = this.updatePr(s, payload.pull_request, ownEdit ? payload.changes : undefined)
-        }
-        if (event === 'pull_request' && payload.action === 'synchronize' && s.hostUpdates?.length) this.settleHostUpdate(s, payload)
-        const upsert = (map: Record<string, GitHubEvidence>, value: GitHubEvidence | undefined, itemKey?: string) => {
-          if (!value) return
-          const key = itemKey ?? String(value.id)
-          const old = map[key]
-          if (old && stamp(value) < stamp(old)) return
-          const semantic = (v: GitHubEvidence) => Object.fromEntries(Object.entries(v).filter(([k]) => !['updated_at','url','html_url'].includes(k)))
-          const next = payload.action === 'deleted' ? { id: value.id, deleted: true, updated_at: value.updated_at } : value
-          if (old && digest(semantic(old)) === digest(semantic(next))) {
-            if (digest(old) !== digest(next)) s.revision = (s.revision ?? 0) + 1
-            map[key] = next
-            return
-          }
-          map[key] = next
-          changed = true
-        }
-        if (event === 'issue_comment') {
-          const feedback = !activity
-          if (feedback) upsert(s.comments, payload.comment)
-          if (activity || repairMarked && this.ownsComment(payload.comment)) changed = false
-        }
-        if (event === 'pull_request_review_comment') {
-          if (this.isOutcomeComment(payload.comment)) {
-            if (payload.comment) s.reviewComments[String(payload.comment.id)] = payload.comment
-            this.cleanReviewComments(s)
-          } else { upsert(s.reviewComments, payload.comment); if (changed) s.feedbackRefresh = true }
-        }
-        if (event === 'pull_request_review') { upsert(s.reviews, payload.review); if (changed) s.feedbackRefresh = true }
-        if (event === 'pull_request_review_thread' && payload.thread) {
-          const id = String(payload.thread.node_id)
-          const position = s.threads.findIndex(thread => String(thread.node_id ?? thread.id) === id)
-          const previous = position < 0 ? undefined : s.threads[position]
-          const incoming = { ...s, threads: [payload.thread] }
-          this.cleanReviewComments(incoming)
-          s.ownedReviewCommentIds = incoming.ownedReviewCommentIds
-          const incomingThread = incoming.threads[0]
-          const incomingComments: GitHubEvidence[] = Array.isArray(incomingThread?.comments) ? incomingThread.comments : incomingThread?.comments?.nodes ?? []
-          const previousComments: GitHubEvidence[] = Array.isArray(previous?.comments) ? previous.comments : previous?.comments?.nodes ?? []
-          const comments = new Map(previousComments.map(comment => [String(comment.node_id ?? comment.id), comment]))
-          for (const comment of incomingComments) {
-            const key = String(comment.node_id ?? comment.id)
-            const old = comments.get(key)
-            if (!old || stamp(comment) >= stamp(old)) comments.set(key, comment)
-            upsert(s.reviewComments, comment)
-          }
-          const isResolved = payload.action === 'resolved'
-          if (!isResolved) {
-            const reopens = s.threadReopens ??= {}
-            reopens[id] = (reopens[id] ?? 0) + 1
-            changed = true
-          }
-          if (!previous || previous.isResolved !== isResolved || digest(previousComments) !== digest([...comments.values()])) {
-            const thread = { ...previous, id, node_id: id, isResolved,
-              resolutionSource: 'webhook', resolutionObservedAt: new Date(this.clock()).toISOString(), comments: [...comments.values()] }
-            if (position < 0) s.threads.push(thread)
-            else s.threads[position] = thread
-            changed = true
-            s.feedbackRefresh = true
-          }
-        }
-        if (check) upsert(s.checks, check, `${event}:${check.id}`)
-        if (event === 'status') upsert(s.statuses, payload, payload.context)
-        if (event === 'push') {
-          if (payload.ref === `refs/heads/${s.pr?.head?.ref}` && (s.pr?.head?.repo?.full_name ?? repository).toLowerCase() === repository.toLowerCase()) {
-            s.sourcePushHead = sha ?? 'unknown'
-            if (s.lease) {
-              const heads = s.sourcePushHeads ??= []
-              if (!heads.includes(s.sourcePushHead)) {
-                if (heads.length < 64) heads.push(s.sourcePushHead)
-                else s.sourcePushOverflow = true
-              }
-            }
-          }
-          s.refresh = true; s.feedbackRefresh = true; changed = true
-        }
-        const pendingCi = check && check.status !== 'completed' && !check.conclusion
-          && ['queued', 'in_progress', 'pending', 'waiting', 'requested', 'rerequested', 'created'].includes(check.status ?? payload.action ?? '')
-          || event === 'status' && payload.state === 'pending'
-        const wake = (changed || !s.pr) && !pendingCi
-        const actor = event === 'issue_comment' || event === 'pull_request_review' || event === 'pull_request_review_comment'
-          ? (payload.comment?.user ?? payload.comment?.author ?? payload.review?.user ?? payload.review?.author ?? payload.sender)
-          : payload.sender
-        const human = String(actor?.type ?? '').toLowerCase() === 'user' && !this.activityAuthors.has(String(actor?.login ?? '').toLowerCase())
-        const feedbackEvent = ['issue_comment', 'pull_request_review', 'pull_request_review_comment'].includes(event)
-        if (changed && human && feedbackEvent && s.progressBudget?.exhausted) {
-          s.progressBudget = { ...s.progressBudget, count: 0, exhausted: false, resetReason: `${event}:${payload.sender?.login ?? 'unknown'}` }
-        }
-        else if (changed && feedbackEvent && String(actor?.type ?? '').toLowerCase() === 'bot'
-          && !this.activityAuthors.has(String(actor?.login ?? '').toLowerCase())) this.grantProgress(s, 'bot-feedback')
-        if (wake) this.dirty(s, `${event}:${payload.action ?? check?.conclusion ?? payload.state ?? 'updated'}`)
-        else if (changed) s.revision = (s.revision ?? 0) + 1
-        if (changed && human && feedbackEvent) s.humanFeedbackGeneration = s.generation
-        const exhausted = s.progressBudget?.exhausted && s.progressBudget.head === s.pr?.head?.sha
-        const eligible = this.eligible(repository, s.pr, s)
-        if (s.pr && !eligible) {
-          delete s.wait
-          s.status = 'terminal'; s.handled = s.generation
-        } else if (s.status === 'terminal') {
-          delete s.wait
-          s.status = s.lease ? 'working' : 'ready'
-        }
-        await this.put(tx, s)
-        if (changed || !s.pr) updated.push(number)
-        if (wake && !s.wait && s.status !== 'terminal' && !exhausted) queued.push(number)
-      }
-      return await finish(numbers.size ? undefined : 'no matching PR head')
-    }, signal)
+      this.ingestQueue.push(entry)
+      this.scheduleIngestFlush()
+    })
   }
-  /** Leases up to `limit` eligible PRs. `skip` leaves a candidate unclaimed for this call. */
-  async claim(limit: number, options: { only?: (snapshot: Snapshot) => boolean; skip?: (snapshot: Snapshot) => boolean; includeBlocked?: boolean; signal?: AbortSignal } = {}): Promise<Claim[]> {
+  private scheduleIngestFlush(): void {
+    if (this.ingestFlushing) return
+    this.ingestFlushing = true
+    void this.flushIngestQueue()
+  }
+  private async flushIngestQueue(): Promise<void> {
+    try {
+      await this.init()
+      while (this.ingestQueue.length) {
+        await this.settleIngestBatch(this.ingestQueue.splice(0, maxIngestBatchSize))
+      }
+    } catch (error) {
+      for (const item of this.ingestQueue.splice(0)) item.reject(error)
+    } finally {
+      this.ingestFlushing = false
+      if (this.ingestQueue.length) this.scheduleIngestFlush()
+    }
+  }
+  /** A batch that fails rolls back as one. Its deliveries then run one at a time, so one bad delivery does not fail the others. */
+  private async settleIngestBatch(batch: PendingIngest[]): Promise<void> {
+    try {
+      const outcomes = await this.ingestBatch(batch)
+      for (let i = 0; i < batch.length; i++) {
+        const outcome = outcomes[i]!
+        if (outcome.aborted) batch[i]!.reject(outcome.error)
+        else batch[i]!.resolve(outcome.result)
+      }
+    } catch (error) {
+      if (batch.length === 1) batch[0]!.reject(error)
+      else for (const item of batch) await this.settleIngestBatch([item])
+    }
+  }
+  private async ingestBatch(batch: PendingIngest[]): Promise<IngestBatchOutcome[]> {
+    if (!batch.some(item => !item.signal?.aborted)) return batch.map(item => ({ aborted: true, error: abortReason(item.signal!) }))
+    const singleSignal = batch.length === 1 ? batch[0]!.signal : undefined
+    return await this.storage.transaction(async tx => {
+      singleSignal?.throwIfAborted()
+      await this.syncClock(tx)
+      const outcomes = await executeIngestBatch(batch, {
+        tx,
+        scope: this.scope,
+        tables: this.tables,
+        repositories: this.repositories,
+        filter: this.filter,
+        activityAuthors: this.activityAuthors,
+        activityAppId: this.activityAppId,
+        clock: () => this.clock(),
+        ownsComment: comment => this.ownsComment(comment),
+        isFeedback,
+        isOutcomeComment: comment => this.isOutcomeComment(comment),
+        cleanReviewComments: snapshot => this.cleanReviewComments(snapshot),
+        getIn: (executor, repository, number) => this.getIn(executor, repository, number),
+        put: (executor, snapshot) => this.put(executor, snapshot),
+        empty: (repository, number) => this.empty(repository, number),
+        filterContext: pullRequestFilterContext,
+        updatePr: (snapshot, pr, ownChanges) => this.updatePr(snapshot, pr, ownChanges),
+        settleHostUpdate: (snapshot, payload) => this.settleHostUpdate(snapshot, payload),
+        grantProgress: (snapshot, grant) => this.grantProgress(snapshot, grant),
+        dirty: (snapshot, reason) => this.dirty(snapshot, reason),
+        eligible: (repository, pr, snapshot) => this.eligible(repository, pr, snapshot),
+        reportInvalidRow: (repository, number, error) => this.reportInvalidRow(repository, number, error),
+      })
+      singleSignal?.throwIfAborted()
+      return outcomes
+    })
+  }
+  /** Leases up to `limit` eligible PRs. `skip` and `skipCandidate` leave a candidate unclaimed for this call. */
+  async claim(limit: number, options: { only?: (snapshot: Snapshot) => boolean; skip?: (snapshot: Snapshot) => boolean; skipCandidate?: (candidate: ClaimCandidate) => boolean; includeBlocked?: boolean; onlyBlocked?: boolean; recoveryOnly?: boolean; signal?: AbortSignal } = {}): Promise<Claim[]> {
     if (!this.repositories.length || limit < 1) return []
     return await this.transaction(async tx => {
       options.signal?.throwIfAborted()
@@ -1222,24 +1114,26 @@ export class PullRequestInbox {
       const repositories = this.repositoryFilter('p.repository')
       const mainRepair = this.mainRepairBranchPrefix
       const priority = this.priorityLabels.map(() => '?').join(', ')
-      const candidates = await tx.execute(`SELECT p.repository AS repository, p.number AS number, p.base_ref AS base_ref, COALESCE(CASE WHEN json_valid(p.value) THEN json_extract(p.value, '$.pr.base.repo.full_name') END, p.repository) AS base_repository FROM ${t.pullRequests} p
+      const blockedFilter = options.onlyBlocked ? 'AND p.progress_blocked=1' : options.includeBlocked ? '' : 'AND p.progress_blocked=0'
+      const recoveryFilter = options.recoveryOnly ? "AND p.recovery_head IS NOT NULL AND p.recovery_head<>'' AND p.recovery_head=p.head_sha" : ''
+      const candidates = await tx.execute(`SELECT p.repository AS repository, p.number AS number, p.generation AS generation, p.revision AS revision, p.base_ref AS base_ref, COALESCE(p.base_repo, p.repository) AS base_repository FROM ${t.pullRequests} p
         WHERE p.scope=? AND ${repositories.sql} AND p.waiting=0 AND p.status<>'terminal' AND p.generation>p.handled AND p.next_at<=?
-          AND (p.lease IS NULL OR p.lease_until<=?) AND (p.progress_blocked=0 OR ?=1)
+          AND (p.lease IS NULL OR p.lease_until<=?) ${blockedFilter} ${recoveryFilter}
         ORDER BY ${mainRepair === undefined ? '' : 'substr(p.head_ref, 1, ?)=? DESC,'}${priority ? `
-          EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.value) THEN p.value END, '$.pr.labels') l
-            WHERE lower(CASE WHEN l.type='text' THEN l.value ELSE json_extract(l.value, '$.name') END) IN (${priority})) DESC,` : ''}
+          CASE WHEN p.labels IS NOT NULL AND json_valid(p.labels) AND EXISTS (SELECT 1 FROM json_each(p.labels) l WHERE l.value IN (${priority})) THEN 1 ELSE 0 END DESC,` : ''}
           EXISTS (SELECT 1 FROM ${t.meta} m WHERE m.scope=p.scope AND m.key='review-assessment:' || p.repository || '#' || p.number AND CASE WHEN json_valid(m.value) THEN json_extract(m.value, '$.head') END=p.head_sha) DESC,
           COALESCE(CASE WHEN json_valid(p.summary) THEN json_extract(p.summary, '$.mergeReady') END, 0) DESC,
           (SELECT COUNT(*) FROM ${t.pullRequests} c WHERE c.scope=p.scope AND c.repository=p.repository AND c.state='open' AND c.base_ref=p.head_ref) DESC,
-          p.dirty_at, p.number`, [this.scope, ...repositories.args, now, now, options.includeBlocked ? 1 : 0,
+          p.dirty_at, p.number`, [this.scope, ...repositories.args, now, now,
         ...mainRepair === undefined ? [] : [mainRepair.length, mainRepair], ...this.priorityLabels])
       for (const candidate of candidates) {
         options.signal?.throwIfAborted()
         if (claims.length >= limit) break
         const repository = stringValue(candidate.repository), number = Number(candidate.number)
+        if (options.skipCandidate?.({ repository, number, generation: Number(candidate.generation), revision: Number(candidate.revision) })) continue
         if (!this.claimStackChildren && candidate.base_ref !== null && candidate.base_ref !== undefined && (await tx.execute(`SELECT 1 FROM ${t.pullRequests}
           WHERE scope=? AND repository=? AND number<>? AND state='open' AND head_ref=?
-            AND CASE WHEN json_valid(value) THEN json_extract(value, '$.pr.head.repo.full_name') END = ? COLLATE NOCASE LIMIT 1`, [this.scope, repository, number, candidate.base_ref, candidate.base_repository])).length) continue
+            AND head_repo = ? COLLATE NOCASE LIMIT 1`, [this.scope, repository, number, candidate.base_ref, candidate.base_repository])).length) continue
         const s = await this.getRowIn(tx, candidate)
         options.signal?.throwIfAborted()
         if (!s) continue
@@ -1248,7 +1142,7 @@ export class PullRequestInbox {
         if (options.skip && options.skip(s)) continue
         s.lease = randomUUID(); s.leaseUntil = now + 2 * 60 * 60_000; s.status = 'working'; s.sourcePushHeads = []
         delete s.sourcePushOverflow
-        await this.put(tx, s); claims.push({ token: s.lease, generation: s.generation, snapshot: structuredClone(s) })
+        await this.put(tx, s); claims.push({ token: s.lease, generation: s.generation, snapshot: s })
       }
       options.signal?.throwIfAborted()
       return claims
@@ -1422,9 +1316,9 @@ export class PullRequestInbox {
   /** Checks the durable claim fence immediately before an irreversible provider action. */
   async isClaimCurrent(claim: Claim): Promise<boolean> {
     return await this.transaction(async tx => {
-      const s = await this.getIn(tx, claim.snapshot.repository, claim.snapshot.number)
-      return Boolean(s && s.lease === claim.token && s.generation === claim.generation &&
-        (s.revision ?? 0) === (claim.snapshot.revision ?? 0) && s.leaseUntil > this.clock())
+      const [row] = await tx.execute(`SELECT lease, generation, revision, lease_until FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, claim.snapshot.repository, claim.snapshot.number])
+      return Boolean(row && row.lease === claim.token && Number(row.generation) === claim.generation &&
+        Number(row.revision) === (claim.snapshot.revision ?? 0) && Number(row.lease_until) > this.clock())
     })
   }
   /**
@@ -1648,13 +1542,26 @@ export class PullRequestInbox {
       signal?.throwIfAborted()
     })
   }
+  async trackedStatuses(): Promise<Map<string, Map<number, string>>> {
+    const tracked = new Map<string, Map<number, string>>()
+    if (!this.repositories.length) return tracked
+    const repositories = this.repositoryFilter()
+    const rows = await this.read(`SELECT repository, number, status FROM ${this.tables.pullRequests} WHERE scope=? AND ${repositories.sql} ORDER BY repository, number`, [this.scope, ...repositories.args])
+    for (const row of rows) {
+      const repository = stringValue(row.repository)
+      const statuses = tracked.get(repository) ?? new Map<number, string>()
+      statuses.set(Number(row.number), stringValue(row.status))
+      tracked.set(repository, statuses)
+    }
+    return tracked
+  }
   async summary(): Promise<GitHubInboxSummary[]> {
     if (!this.repositories.length) return []
     const repositories = this.repositoryFilter()
     const rows = await this.read(`SELECT p.repository, p.number, p.summary, p.state, p.dirty_at, (SELECT parent.number FROM ${this.tables.pullRequests} parent
       WHERE parent.scope=p.scope AND parent.repository=p.repository AND parent.number<>p.number
         AND parent.state='open' AND parent.head_ref=p.base_ref
-        AND json_extract(CASE WHEN json_valid(parent.value) THEN parent.value ELSE '{}' END, '$.pr.head.repo.full_name') = COALESCE(json_extract(CASE WHEN json_valid(p.value) THEN p.value ELSE '{}' END, '$.pr.base.repo.full_name'), p.repository) COLLATE NOCASE ORDER BY +parent.number LIMIT 1) AS stack_parent
+        AND parent.head_repo = COALESCE(p.base_repo, p.repository) COLLATE NOCASE ORDER BY +parent.number LIMIT 1) AS stack_parent
       FROM ${this.tables.pullRequests} p WHERE p.scope=? AND p.${repositories.sql} ORDER BY p.repository, p.number`, [this.scope, ...repositories.args])
     return rows.flatMap(row => {
       const parsed = this.parseRow(row, parseSummary, 'summary')
