@@ -435,6 +435,7 @@ export const createContentConsoleActions: ViteHubConsoleDocumentActionsFactory =
           access: { read: Boolean(read), write: Boolean(write), publish: Boolean(publish) },
         }
         if (collection.kind === "singleton") entry.document = collection.id
+        if (collection.kind === "singleton" && collection.urlPattern) entry.url = collection.urlPattern
         if (collection.kind === "documents" && collection.singularLabel) entry.singularLabel = collection.singularLabel
         if (collection.kind === "documents" && collection.locales) entry.locales = [...collection.locales]
         if (collection.titleField) entry.titleField = collection.titleField
