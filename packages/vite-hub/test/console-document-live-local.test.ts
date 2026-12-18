@@ -13,6 +13,7 @@ import ConsoleDocumentDiff from "../src/console/runtime/components/console-docum
 
 import type { ConsoleDocument, ConsoleDocumentCollection } from "../src/console/runtime/client/documents"
 import { ButtonStub } from "./console-button"
+import { documentStubs } from "./console-document-stubs"
 
 const roomBody = vi.hoisted(() => ({ value: "" }))
 const roomSave = vi.hoisted(() => vi.fn(async (): Promise<string | null> => "room-1"))
@@ -90,7 +91,7 @@ const ConsoleMenu = defineComponent({
   setup: (_props, { slots }) => () => h("div", slots.default?.()),
 })
 const stubs = {
-  ConsolePageHeader: { template: "<header><slot name='right' /></header>" },
+  ...documentStubs,
   ConsoleAlert: { props: ["title", "description"], template: "<div>{{ title }}<slot name='description'>{{ description }}</slot><slot name='actions' /></div>" },
   Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
   StatusIndicator: { template: "<span />" },
@@ -98,7 +99,6 @@ const stubs = {
   Button: ButtonStub,
   ConsoleMenu,
   ConsoleDialog: true,
-  ConsoleTooltip: { template: "<slot />" },
 }
 
 const wrappers: Array<{ unmount(): void }> = []
@@ -126,7 +126,7 @@ describe("Remote Markdown drafts", () => {
     const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async () => structuredClone(shared)) }
     const wrapper = shallowMount(ConsoleDocumentEditor, {
       props: { changes: 0, client, collection, documentId: "hello", setup: { live: { definition: "content", signed } } },
-      global: { stubs: { ...stubs, RouterLink: true, ConsoleMarkdownEditor: false } },
+      global: { stubs: { ...stubs, ConsoleMarkdownEditor: false } },
     })
     wrappers.push(wrapper)
     await flushPromises()
@@ -152,7 +152,7 @@ describe("Remote Markdown drafts", () => {
   it("keeps fields read-only when the room only grants read access", async () => {
     roomReadOnly.value = "access"
     const wrapper = await remote(true)
-    expect(wrapper.getComponent({ name: "ConsoleSchemaForm" }).props("disabled")).toBe(true)
+    expect(wrapper.get("#field-title").element).toHaveProperty("disabled", true)
   })
 
   it("keeps a joined room when the socket reconnects at the end of the join timeout", async () => {
@@ -179,11 +179,11 @@ describe("Remote Markdown drafts", () => {
     expect(options.room()).toBe("posts/hello")
     await vi.advanceTimersByTimeAsync(7_999)
     expect(wrapper.text()).toContain("Joining the live session")
-    expect(wrapper.getComponent({ name: "ConsoleSchemaForm" }).props("disabled")).toBe(true)
-    expect(wrapper.find('[data-label="Publish"]').exists()).toBe(false)
+    expect(wrapper.get("#field-title").element).toHaveProperty("disabled", true)
+    expect(wrapper.get('[data-label="Publish"]').element).toHaveProperty("disabled", true)
     await vi.advanceTimersByTimeAsync(1)
     expect(options.room()).toBeUndefined()
-    expect(wrapper.getComponent({ name: "ConsoleSchemaForm" }).props("disabled")).toBe(false)
+    expect(wrapper.get("#field-title").element).toHaveProperty("disabled", false)
     expect(wrapper.getComponent({ name: "ConsoleMarkdownEditor" }).props("modelValue")).toBe(shared.body)
   })
 })
@@ -204,7 +204,7 @@ describe("Review a shared Markdown draft", () => {
     const props = { changes: 0, client, collection, documentId: "hello", setup: live ? { live: { definition: "content" } } : {} }
     const wrapper = shallowMount<typeof ConsoleDocumentEditor, DefineComponent<typeof props>>(ConsoleDocumentEditor, {
       props,
-      global: { stubs: { ...stubs, RouterLink: true, ConsoleMarkdownEditor: false, ConsoleDialog: {
+      global: { stubs: { ...stubs, ConsoleMarkdownEditor: false, ConsoleDialog: {
         props: ["open"], template: '<section v-if="open"><slot name="body" /><slot name="footer" /></section>',
       } } },
     })
@@ -420,6 +420,9 @@ describe("Local only from a live room", () => {
       await flushPromises()
     }
 
+    const workbench = wrapper.getComponent({ name: "Workbench" })
+    workbench.vm.$emit("update:panelOpen", false)
+    await flushPromises()
     roomBody.value = "Typed before the preview opened"
     route.current.query = { preview: null }
     await flushPromises()
@@ -427,6 +430,7 @@ describe("Local only from a live room", () => {
     await typed("Typed with the preview open")
     expect(previewBody()).toBe("Typed with the preview open")
 
+    workbench.vm.$emit("update:panelOpen", false)
     route.current.query = {}
     await flushPromises()
     expect(wrapper.findComponent({ name: "ConsoleDocumentPreview" }).exists()).toBe(false)

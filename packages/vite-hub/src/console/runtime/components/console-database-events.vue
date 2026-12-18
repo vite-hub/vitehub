@@ -109,7 +109,7 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="flex min-h-0 flex-1 flex-col overflow-hidden" aria-label="Event deliveries">
-    <div class="flex flex-wrap items-center gap-2 border-b border-default px-4 py-2">
+    <div class="flex flex-wrap items-center gap-2 border-b border-default px-4 py-2 lg:min-h-(--ui-header-height)">
       <ConsoleSelect v-model="state" :items="stateItems" aria-label="State" class="w-full sm:w-36" />
       <ConsoleInput v-model="listener" placeholder="Listener" aria-label="Listener" class="w-full sm:w-44" />
       <ConsoleInput v-model="eventId" placeholder="Event id" aria-label="Event id" class="w-full sm:w-56" />

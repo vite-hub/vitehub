@@ -687,8 +687,8 @@ describe("framework package contract", () => {
     expect(consolePage).toContain("decodeAgentRouteParam(route.params.agent)");
     expect(consoleSessionNavbar).toContain('data-part="mobile-session-navigation"');
     expect(consolePage).toContain('window.matchMedia("(min-width: 981px)")');
-    expect(consolePage).toContain('class="vitehub-console__sessions md:flex"');
-    expect(consolePage).toContain('menu-class="md:hidden w-[calc(100vw-0.75rem)] max-w-none"');
+    expect(consolePage).toContain('class="vitehub-console__sessions"');
+    expect(consolePage).toContain('breakpoint="md"');
     expect(consolePage).toContain('details: queryChoice(["closed", "open", "max"], "closed", { history: "push" })');
     expect(consolePage).toContain("}, 60_000);");
     expect(consolePage).toContain(
