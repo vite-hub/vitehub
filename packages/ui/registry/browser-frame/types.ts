@@ -9,7 +9,9 @@ export interface BrowserFrameProps {
   loading?: boolean;
   controls?: readonly BrowserFrameControl[];
   viewport?: BrowserFrameViewport;
+  defaultViewport?: BrowserFrameViewport;
   rulers?: boolean;
+  defaultRulers?: boolean;
   breakpoints?: readonly DeviceFrameBreakpoint[];
   label?: string;
   reloadLabel?: string;

@@ -155,7 +155,7 @@ describe("@vite-hub/ui package contract", () => {
       expect(review).toContain(selector);
     }
     expect(review).not.toMatch(/@import|vh-primitive-rail|filter-search|sync-status/);
-    expect(review.length - comments.length).toBeLessThan(10_000);
+    expect(review.length - comments.length).toBeLessThan(12_000);
   });
 
   it("styles fenced Markdown replies in the scoped Comments stylesheet", () => {

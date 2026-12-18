@@ -15,10 +15,11 @@
     border-block-end: 1px solid var(--vh-border);
     display: flex;
     flex: none;
+    flex-wrap: wrap;
     gap: 0.375rem;
     min-height: 2.75rem;
     min-width: 0;
-    padding-inline: 0.75rem;
+    padding: 0.5rem 0.75rem;
   }
   [data-slot="browser-frame-dots"] { display: flex; flex: none; gap: 0.375rem; margin-inline-end: 0.375rem; }
   [data-slot="browser-frame-dots"] > span { background: var(--vh-bg-accented); border-radius: 999px; height: 0.625rem; width: 0.625rem; }
@@ -41,9 +42,9 @@
   [data-slot="browser-frame-button"] > svg,
   [data-slot="browser-frame-address-icon"] { flex: none; height: 0.875rem; width: 0.875rem; }
   [data-slot="browser-frame-button"][aria-pressed="true"] { background: var(--vh-bg-elevated); color: var(--vh-highlighted); }
-  [data-slot="browser-frame-button"]:disabled { cursor: progress; }
+  [data-slot="browser-frame-button"][aria-disabled] { cursor: progress; }
   @media (hover: hover) and (pointer: fine) {
-    [data-slot="browser-frame-button"]:hover:not(:disabled) { background: var(--vh-bg-elevated); color: var(--vh-highlighted); }
+    [data-slot="browser-frame-button"]:hover:not([aria-disabled]) { background: var(--vh-bg-elevated); color: var(--vh-highlighted); }
   }
   [data-slot="browser-frame-spinner"] { animation: browser-frame-spin 1s linear infinite; }
   @keyframes browser-frame-spin { to { rotate: 1turn; } }
@@ -52,7 +53,7 @@
     background: var(--vh-bg-elevated);
     border-radius: calc(var(--vh-radius) * 0.75);
     display: flex;
-    flex: 1 1 0;
+    flex: 1 1 10rem;
     gap: 0.5rem;
     height: var(--vh-browser-frame-control);
     min-width: 0;

@@ -696,6 +696,22 @@
           "default": "[\"reload\", \"address\", \"viewport\", \"rulers\", \"open\"]"
         },
         {
+          "name": "defaultRulers",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "defaultViewport",
+          "type": "BrowserFrameViewport | undefined",
+          "required": false,
+          "values": [
+            "desktop",
+            "mobile"
+          ],
+          "default": "\"desktop\""
+        },
+        {
           "name": "href",
           "type": "string | undefined",
           "required": false
@@ -727,8 +743,7 @@
         {
           "name": "rulers",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "rulersLabel",
@@ -748,8 +763,7 @@
           "values": [
             "desktop",
             "mobile"
-          ],
-          "default": "\"desktop\""
+          ]
         },
         {
           "name": "viewportLabel",
