@@ -2,6 +2,8 @@ import { and, desc, eq } from "drizzle-orm"
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 import { authSqliteSchema } from "vite-hub/auth/schema"
 
+import { teamNotInTrash } from "./archived-teams.ts"
+
 import type { ConsoleDatabase } from "./projects.ts"
 
 const { member, organization, user } = authSqliteSchema
@@ -180,12 +182,12 @@ export function consoleApiKeyOf(request: Request): string | undefined {
 
 /**
  * The caller of a key, or `undefined` when the key is unknown, revoked, expired, or the person is no longer a member of
- * the key's team and the key is not account-wide. The roles come from the membership now, so a member who loses the admin role loses it for the key too.
+ * the key's team and the key is not account-wide. A team in Trash counts as a team that the person left. The roles come from the membership now, so a member who loses the admin role loses it for the key too.
  */
 export async function verifyConsoleApiKey(db: ConsoleDatabase, key: string, now = Date.now()): Promise<ConsoleApiKeyCaller | undefined> {
   if (!key.startsWith(consoleApiKeyPrefix)) return undefined
   const [found] = await db.select({ key: consoleApiKeys, role: member.role, name: user.name, email: user.email, emailVerified: user.emailVerified, teamName: organization.name }).from(consoleApiKeys)
-    .leftJoin(member, and(eq(member.organizationId, consoleApiKeys.teamId), eq(member.userId, consoleApiKeys.userId)))
+    .leftJoin(member, and(eq(member.organizationId, consoleApiKeys.teamId), eq(member.userId, consoleApiKeys.userId), teamNotInTrash(consoleApiKeys.teamId)))
     .innerJoin(organization, eq(organization.id, consoleApiKeys.teamId))
     .innerJoin(user, eq(user.id, consoleApiKeys.userId))
     .where(eq(consoleApiKeys.keyHash, await hashConsoleApiKey(key)))

@@ -210,12 +210,15 @@ describe("cleanup of member app lists", () => {
     expect(await rows("select * from console_member_apps")).toEqual([])
   })
 
-  it("takes an unlinked app out of the lists and keeps a list that becomes empty", async () => {
+  it("keeps an app in Trash in the lists, takes an app that is deleted forever out of them, and keeps a list that becomes empty", async () => {
     const { docs, restrict, rows, shop, store } = await setup()
     await restrict("m2", [docs.id, shop.id])
-    await store.remove(shop.id)
+    await store.archive(shop.id, "u-ada")
+    expect(await rows("select project_ids from console_member_apps")).toMatchObject([{ project_ids: JSON.stringify([docs.id, shop.id]) }])
+    await store.purge(shop.id)
     expect(await rows("select project_ids from console_member_apps")).toMatchObject([{ project_ids: JSON.stringify([docs.id]) }])
-    await store.remove(docs.id)
+    await store.archive(docs.id, "u-ada")
+    await store.purge(docs.id)
     expect(await rows("select project_ids from console_member_apps")).toMatchObject([{ project_ids: "[]" }])
   })
 })
@@ -272,10 +275,11 @@ describe("members.update with projectSections", () => {
     expect(await rows("select * from console_member_apps")).toEqual([])
   })
 
-  it("drops the sections when the member becomes an admin, and when an app is unlinked or moved", async () => {
+  it("drops the sections when the member becomes an admin, and when an app is deleted forever or moved", async () => {
     const { database, docs, rows, run, shop, store } = await setup()
     await limit([docs.id, shop.id], { [docs.id]: ["site"], [shop.id]: ["comments:read"] }, run)
-    await store.remove(shop.id)
+    await store.archive(shop.id, "u-ada")
+    await store.purge(shop.id)
     expect(await rows("select project_sections from console_member_apps")).toMatchObject([{ project_sections: JSON.stringify({ [docs.id]: ["site"] }) }])
     await moveConsoleProject(database, docs.id, "t-old", "t-new")
     expect(await rows("select project_ids, project_sections from console_member_apps")).toMatchObject([{ project_ids: "[]", project_sections: null }])
@@ -398,7 +402,8 @@ describe("the default access of a member", () => {
     await expect(siteMember(database, later, "u-bob")).resolves.toMatchObject({ id: "u-bob" })
     await expect(run("access.site-phone-link", { id: docs.id }, "u-bob")).resolves.toMatchObject({ url: expect.stringContaining("/go/") })
 
-    await store.remove(later.id)
+    await store.archive(later.id, "u-ada")
+    await store.purge(later.id)
     expect(await rows("select write_every_app from console_member_apps")).toMatchObject([{ write_every_app: 1 }])
     await expect(run("members.update", { id: "m2", access: "write", projectIds: [docs.id] })).rejects.toMatchObject({ code: "CONSOLE_MEMBER_ACCESS_INVALID", status: 400 })
     await expect(run("members.update", { id: "m2", access: "write", projectSections: { [docs.id]: ["site"] } })).rejects.toMatchObject({ code: "CONSOLE_MEMBER_SECTIONS_APP_INVALID", status: 400 })
