@@ -14,6 +14,7 @@ import { dirname, join, resolve } from "node:path"
 
 import { isLexicallyContained } from "@vite-hub/internal/agent-plugins"
 import { isRecord } from "@vite-hub/internal/object"
+import { readTarGzip } from "@vite-hub/internal/tar"
 import { normalizeWorkspaceSourceMetadata } from "@vite-hub/workspace/source-metadata"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
@@ -82,20 +83,7 @@ function addPluginFile(files: PluginFiles, key: string, path: string, file: Plug
 }
 
 async function readPluginArchive(key: string, bytes: Uint8Array<ArrayBuffer>): Promise<PluginFiles> {
-  const tar = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer())
-  const text = (offset: number, length: number) => new TextDecoder().decode(tar.subarray(offset, offset + length)).replace(/\0.*$/s, "")
-  const entries: Array<{ file: PluginFile, path: string }> = []
-  for (let offset = 0; offset + 512 <= tar.length && tar[offset] !== 0;) {
-    const size = Number.parseInt(text(offset + 124, 12).trim() || "0", 8)
-    const type = text(offset + 156, 1)
-    if (type === "" || type === "0") {
-      entries.push({
-        file: { bytes: tar.slice(offset + 512, offset + 512 + size), mode: Number.parseInt(text(offset + 100, 8).trim() || "644", 8) },
-        path: [text(offset + 345, 155), text(offset, 100)].filter(Boolean).join("/"),
-      })
-    }
-    offset += 512 + Math.ceil(size / 512) * 512
-  }
+  const entries = (await readTarGzip(bytes)).map(({ path, ...file }) => ({ file, path }))
   const [first] = entries[0]?.path.split("/") ?? []
   const wrapped = entries.every(entry => entry.path.startsWith(`${first}/`))
   const files: PluginFiles = new Map()
