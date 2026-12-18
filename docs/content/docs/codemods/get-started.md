@@ -32,7 +32,7 @@ The report has one part for each codemod that ran:
 - Notes that need no action in a specific file.
 - Commands to run next, such as an install.
 
-Do each follow-up, then run the commands from the report. The codemods do not install packages. Codemods that add `vite-hub/nuxt` require Nitro 3 (Nuxt 4.7 with `nitro`, or Nuxt 5 with `--nuxt-nightly`); see [How a migration runs](/docs/codemods/reference#how-a-migration-runs). Nuxt 5 stops auto-importing Nitro helpers like `defineEventHandler` in server code; set `experimental: { nitroAutoImports: true }` to keep them, or import them as the Nuxt 5 build error lists.
+Do each follow-up, then run the commands from the report. The codemods do not install packages. Codemods that add `vite-hub/nuxt` require Nitro 3 (Nuxt 4.7 with `nitro`, or Nuxt 5; `--nuxt-nightly` moves an older Nuxt to Nuxt 5); see [How a migration runs](/docs/codemods/reference#how-a-migration-runs). Nuxt 5 stops auto-importing Nitro helpers like `defineEventHandler` in server code; set `experimental: { nitroAutoImports: true }` to keep them, or import them as the Nuxt 5 build error lists.
 
 ## Check the result
 
