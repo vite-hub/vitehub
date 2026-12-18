@@ -29,21 +29,33 @@ export function publishedTags(documents: ReadonlyArray<{ collection: string, id:
   return [...tags]
 }
 
+const chunkSize = 100
+
 /**
- * Calls `invalidate` once with all the tags, and once more if it throws. The publish is already committed, so a second
- * failure logs a warning and reports the tags, and never throws. Undefined when there is nothing to drop.
+ * Calls `invalidate` with the tags, 100 at a time so a large publish does not write them all at once, and once more
+ * for a batch that throws. The publish is already committed, so a batch that fails twice logs a warning and reports its
+ * tags, and never throws. Undefined when there is nothing to drop.
  */
 export async function dropTags(invalidate: ContentInvalidate | undefined, tags: string[]): Promise<ContentPublishCache | undefined> {
   if (!invalidate || !tags.length) return undefined
+  const dropped: string[] = []
+  const failed: string[] = []
   let failure: unknown
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      await invalidate(tags)
-      return { dropped: tags, failed: [] }
+  for (let start = 0; start < tags.length; start += chunkSize) {
+    const batch = tags.slice(start, start + chunkSize)
+    let done = false
+    for (let attempt = 0; attempt < 2 && !done; attempt++) {
+      try {
+        await invalidate(batch)
+        done = true
+      }
+      catch (error) { failure = error }
     }
-    catch (error) { failure = error }
+    if (done) dropped.push(...batch)
+    else failed.push(...batch)
   }
-  const diagnostic = contentErrorDiagnostics.CONTENT_INVALIDATE_FAILED({ tags, cause: failure })
+  if (!failed.length) return { dropped, failed }
+  const diagnostic = contentErrorDiagnostics.CONTENT_INVALIDATE_FAILED({ tags: failed, cause: failure })
   warnDiagnostic(diagnostic)
-  return { dropped: [], failed: tags, warning: { code: "CONTENT_INVALIDATE_FAILED", message: diagnostic.message } }
+  return { dropped, failed, warning: { code: "CONTENT_INVALIDATE_FAILED", message: diagnostic.message } }
 }

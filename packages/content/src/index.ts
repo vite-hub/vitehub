@@ -365,8 +365,8 @@ export type DefineContentOptions<
    */
   collections?: TCollections
   /**
-   * Drops cached entries by tag after a publish, such as `invalidateTag` from `vite-hub/cache`. Called once with the
-   * collection tag and one tag per published document, and once more if it throws. When this instance sees a new
+   * Drops cached entries by tag after a publish, such as `invalidateTag` from `vite-hub/cache`. Called with the
+   * collection tag and one tag per published document, 100 at a time, and once more for a batch that throws. When this instance sees a new
    * published head it did not write, such as a merge with `publish: 'pr'`, it runs with the tags of the documents that
    * changed.
    */

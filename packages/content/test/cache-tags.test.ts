@@ -91,6 +91,22 @@ describe("invalidate", () => {
     expect(result.cache).toMatchObject({ dropped: [], failed: ["content:posts", "content:posts:a"], warning: { code: "CONTENT_INVALIDATE_FAILED" } })
   })
 
+  it("drops a large publish in batches of 100, and reports only the batch that failed", async () => {
+    const invalidate = vi.fn((tags: string[]) => { if (tags.includes("content:posts:d110")) throw new Error("kv is down") })
+    const { content, posts } = await setup(invalidate)
+    const reviewed: Array<{ collection: string, id: string, digest: string }> = []
+    for (let index = 0; index < 130; index++) {
+      const saved = await posts.save(`d${index}`, hello)
+      reviewed.push({ collection: "posts", id: `d${index}`, digest: saved.digest })
+    }
+    const result = await content.publish({ expect: reviewed })
+    expect(invalidate.mock.calls.map(([tags]) => tags.length)).toEqual([100, 31, 31])
+    expect(result.cache?.dropped).toHaveLength(100)
+    expect(result.cache?.failed).toHaveLength(31)
+    expect(result.cache?.failed).toContain("content:posts:d110")
+    expect(result.cache?.warning?.code).toBe("CONTENT_INVALIDATE_FAILED")
+  }, 30_000)
+
   it("succeeds when the retry works", async () => {
     const invalidate = vi.fn().mockRejectedValueOnce(new Error("blip")).mockResolvedValue(undefined)
     const { content, posts } = await setup(invalidate)

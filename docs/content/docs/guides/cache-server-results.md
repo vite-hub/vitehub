@@ -108,6 +108,7 @@ export const getPost = defineCachedFunction(
 
 - Cloudflare KV can take up to 60 seconds to show the new tag record, so a cached page can stay old that long after a publish.
 - Without the `cache` mount, tags live in one server instance's memory. A publish on one instance does not drop entries on another.
+- Tags belong to the whole app: every `defineContent()` in it shares them, so two Content instances with a collection of the same name drop each other's entries. Give such collections different names.
 - Pages that route rules cache with `isr`, `swr` or `prerender` are not dropped. Content only drops entries cached with `vite-hub/cache`.
 
 ## Serve the stored value when a call fails
