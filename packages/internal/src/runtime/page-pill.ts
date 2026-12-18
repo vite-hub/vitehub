@@ -44,7 +44,8 @@ const pillMarkBox = polygon(markBoxPoints)
 const along = (size: string) => `calc(var(--start) + ${size} / 2 + (100% - var(--start) - var(--end) - ${size}) * var(--at) / 100)`
 /** The pill's styles. A pill of its own, such as the small mark that stays when the tools are off, can reuse them. */
 export const viteHubPagePillStyles: string = `:host{all:initial;position:fixed;z-index:2147483001;pointer-events:none;filter:drop-shadow(var(--vitehub-pill-shadow));color-scheme:dark;font:500 12px/1 ui-sans-serif,system-ui,sans-serif;color:#d4d4d4;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;--vitehub-pill-text:#d4d4d4;--vitehub-pill-strong:#fafafa;--vitehub-pill-muted:#a3a3a3;--vitehub-pill-hover:rgb(255 255 255/8%);--vitehub-pill-on:#fafafa;--vitehub-pill-on-text:#0a0a0a;--vitehub-pill-line:rgb(255 255 255/12%);--vitehub-pill-surface:#111;--vitehub-pill-glass:rgb(17 17 17/92%);--vitehub-pill-radius:12px;--vitehub-pill-shadow:0 8px 24px rgb(0 0 0/25%);--vitehub-pill-notice:${viteHubPillNoticeColor};--vitehub-pill-mark:rgb(32 32 32/94%);--vitehub-pill-mark-hover:rgb(52 52 52/94%);--vitehub-pill-mark-line:#9e9e9e;--vitehub-pill-flow:row;--vitehub-hex-h:20px;--vitehub-hex-w:calc(var(--vitehub-hex-h) * 10 / 9);--vitehub-pill-fade:opacity 160ms ease-out 80ms,visibility 0s;--vitehub-pill-fade-end:opacity 160ms ease-out 120ms,visibility 0s;--at:50;--margin:16px;--safe-top:env(safe-area-inset-top,0px);--safe-right:env(safe-area-inset-right,0px);--safe-bottom:env(safe-area-inset-bottom,0px);--safe-left:env(safe-area-inset-left,0px)}
-@media(prefers-color-scheme:dark){:host{--vitehub-pill-mark:rgb(250 250 250/94%);--vitehub-pill-mark-hover:rgb(229 229 229/94%);--vitehub-pill-mark-line:#525252}}
+:host([page-tone=dark]){--vitehub-pill-mark:rgb(250 250 250/94%);--vitehub-pill-mark-hover:rgb(229 229 229/94%);--vitehub-pill-mark-line:#525252}
+:host([page-tone=mixed]){--vitehub-pill-mark:#737373;--vitehub-pill-mark-hover:#808080;--vitehub-pill-mark-line:#737373}
 :host([collapsed]){--margin:2px;--vitehub-pill-fade:opacity 80ms ease-out,visibility 0s 80ms;--vitehub-pill-fade-end:opacity 40ms ease-out,visibility 0s 40ms}
 :host(:is([edge=top],[edge=bottom])){left:${along("0px")};width:max-content;--start:max(var(--margin),var(--safe-left));--end:max(var(--margin),var(--safe-right));--x:calc(var(--at) * -1%)}
 :host(:is([edge=left],[edge=right])){top:${along("0px")};--start:max(var(--margin),var(--safe-top));--end:max(var(--margin),var(--safe-bottom));--y:calc(var(--at) * -1%);--vitehub-pill-flow:column;--vitehub-pill-justify:flex-start}
@@ -164,6 +165,80 @@ function createPillHexagon(): SVGSVGElement {
   path.setAttribute("stroke-width", "2")
   path.setAttribute("vector-effect", "non-scaling-stroke")
   return svg
+}
+
+type PageTone = "light" | "dark" | "mixed"
+
+let probe: CanvasRenderingContext2D | null | undefined
+function colorOf(css: string): [number, number, number, number] {
+  probe ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+  if (!probe) return [0, 0, 0, 0]
+  probe.clearRect(0, 0, 1, 1)
+  probe.fillStyle = css
+  probe.fillRect(0, 0, 1, 1)
+  const [r, g, b, a] = probe.getImageData(0, 0, 1, 1).data
+  return [r!, g!, b!, a! / 255]
+}
+
+function pageTone(): PageTone {
+  const root = document.documentElement
+  const scheme = getComputedStyle(root).colorScheme
+  const dark = scheme.includes("dark") && (!scheme.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches)
+  let under = dark ? [18, 18, 18] : [255, 255, 255]
+  let mixed = false
+  for (const element of [root, document.body]) {
+    if (!element) continue
+    const style = getComputedStyle(element)
+    const [r, g, b, a] = colorOf(style.backgroundColor)
+    if (a === 1) mixed = false
+    else if (style.backgroundImage !== "none") mixed = true
+    under = [r! * a + under[0]! * (1 - a), g! * a + under[1]! * (1 - a), b! * a + under[2]! * (1 - a)]
+  }
+  if (mixed) return "mixed"
+  const [r, g, b] = under.map((channel) => {
+    const value = channel / 255
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! < 0.2 ? "dark" : "light"
+}
+
+/**
+ * Sets `page-tone` on `host` to `dark`, `mixed`, or nothing, from the page that it sits on: the background color of
+ * `<html>` and `<body>` over the canvas, which follows the page's `color-scheme`. A background image over a clear color
+ * gives `mixed`, where one mid-gray shows on both light and dark. It reads again when an attribute of `<html>` or
+ * `<body>` changes, when a background transitions, when the system scheme changes, and when the page loads.
+ */
+export function watchViteHubPageTone(host: HTMLElement, signal: AbortSignal): void {
+  let frame = 0
+  const read = () => {
+    frame = 0
+    const tone = pageTone()
+    if (tone === "light") host.removeAttribute("page-tone")
+    else host.setAttribute("page-tone", tone)
+  }
+  const later = () => {
+    frame ||= requestAnimationFrame(read)
+  }
+  read()
+  const observer = new MutationObserver(() => {
+    watch()
+    later()
+  })
+  const watch = () => {
+    observer.observe(document.documentElement, { attributes: true, childList: true })
+    if (document.body) observer.observe(document.body, { attributes: true })
+  }
+  watch()
+  const reread = (event: Event) => {
+    if (event.target === document.documentElement || event.target === document.body) later()
+  }
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", later, { signal })
+  document.addEventListener("transitionend", reread, { capture: true, signal })
+  addEventListener("load", later, { once: true, signal })
+  signal.addEventListener("abort", () => {
+    observer.disconnect()
+    cancelAnimationFrame(frame)
+  }, { once: true })
 }
 
 const edges: readonly ViteHubPageToolsEdge[] = ["top", "right", "bottom", "left"]
@@ -620,6 +695,7 @@ export function mountViteHubPagePill(options: ViteHubPagePillOptions): HTMLEleme
   const parent = options.parent ?? document.documentElement
   parent.append(pill)
   keepViteHubPageToolAboveTopLayer(pill, signal)
+  watchViteHubPageTone(pill, signal)
   place(dock)
   if (!signal.aborted) {
     resized.observe(toolbar)

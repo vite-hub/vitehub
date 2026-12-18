@@ -9,12 +9,16 @@
 
   const query = new URLSearchParams(location.search)
   const state = query.get("state")
-  document.documentElement.style.background = query.get("page")
+  const page = query.get("page")
+  if (page === "canvas") document.documentElement.style.colorScheme = "light dark"
+  else document.documentElement.style.background = page
   forceReducedMotion(true)
   localStorage.clear()
   localStorage.setItem("vitehub-tools-collapsed", "1")
   if (state === "off") localStorage.setItem("vitehub-tools-off", "1")
   if (state === "mark") document.documentElement.setAttribute("data-vitehub-pill", "mark")
+  if (state === "expanded") localStorage.removeItem("vitehub-tools-collapsed")
+  window.hostPage = { head: document.head.innerHTML, html: document.documentElement.getAttributeNames().join(), body: document.body.outerHTML }
   await loadViteHubPageTools({
     session: async () => ({ tools: [{ id: "content", label: "Content", icon: "", script: "/content.js" }] }),
     load: async () => ({ default() {} }),

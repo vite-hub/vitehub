@@ -3,7 +3,7 @@ import { appearEffect, createSpring, installMotion, pressEffect, springs, writeM
 import { invariant } from "../invariant.ts"
 import { viteHubPageExitMenu } from "./page-account.ts"
 import { mountViteHubPageActions } from "./page-actions.ts"
-import { closeViteHubPagePill, dragViteHubPageDock, mountViteHubPagePill, noteViteHubPagePill, storedViteHubPageDock, viteHubPageHexagonSize, viteHubPageMarkPath, viteHubPagePillStyles, viteHubPageSvgIcon, viteHubPillMotion } from "./page-pill.ts"
+import { closeViteHubPagePill, dragViteHubPageDock, mountViteHubPagePill, noteViteHubPagePill, storedViteHubPageDock, viteHubPageHexagonSize, viteHubPageMarkPath, viteHubPagePillStyles, viteHubPageSvgIcon, viteHubPillMotion, watchViteHubPageTone } from "./page-pill.ts"
 import { readViteHubPageSession, viteHubPageToolsQuery, viteHubPillAttribute, viteHubPillButtonStyles } from "./page-tools-shared.ts"
 import { createViteHubPageWindow, dockViteHubPageWindows, hideViteHubPageWindows, viteHubPageWindowShown, watchViteHubPageWindows } from "./page-tools-window.ts"
 import { keepViteHubPageToolAboveTopLayer } from "./page-top-layer.ts"
@@ -21,6 +21,7 @@ function startOf(module: unknown): ViteHubPageToolModule["default"] | undefined 
 
 const offMarkStyles = `:host([off]){--vitehub-hex-h:14px;filter:drop-shadow(0 1px 2px rgb(0 0 0/25%))}
 :host([off]) button{position:relative;display:block;width:var(--vitehub-hex-w);min-width:0;height:var(--vitehub-hex-h);padding:0;border-radius:4px;pointer-events:auto;cursor:grab;opacity:.55;transition:opacity 150ms ease-out}
+:host([off][page-tone=mixed]) button{opacity:1}
 :host([off][edge=bottom]) button{transform-origin:calc(var(--at) * 1%) 100%}
 :host([off][edge=top]) button{transform-origin:calc(var(--at) * 1%) 0}
 :host([off][edge=left]) button{transform-origin:0 calc(var(--at) * 1%)}
@@ -32,8 +33,8 @@ svg{display:block;width:100%;height:100%;overflow:visible;fill:rgb(17 17 17/92%)
 :host([off]) button:focus-visible{opacity:1}
 :host([off][dragging]) svg{scale:none}
 @media(hover:hover){:host([off]) button:hover{opacity:1;background:none}button:hover svg{fill:rgb(38 38 38/94%)}}
-@media(prefers-color-scheme:dark){svg{fill:var(--vitehub-pill-mark);stroke:var(--vitehub-pill-mark-line)}}
-@media(prefers-color-scheme:dark) and (hover:hover){button:hover svg{fill:var(--vitehub-pill-mark-hover)}}
+:host([page-tone]) svg{fill:var(--vitehub-pill-mark);stroke:var(--vitehub-pill-mark-line)}
+@media(hover:hover){:host([page-tone]) button:hover svg{fill:var(--vitehub-pill-mark-hover)}}
 @media(any-pointer:coarse){:host([off]){--vitehub-hex-h:20px}:host([off]) button{min-width:0;height:var(--vitehub-hex-h)}:host([off]) button::before{inset:-10px}}
 @media(prefers-reduced-motion:reduce){:host([off]) button,svg{transition:none}}`
 
@@ -192,6 +193,7 @@ function mountOffMark(pill: PageToolsPill, isDefaultPill: boolean, stopped: Abor
   shadow.append(style, button)
   document.documentElement.append(mark)
   keepViteHubPageToolAboveTopLayer(mark, watching.signal)
+  watchViteHubPageTone(mark, watching.signal)
   if (from) {
     const start = from / viteHubPageHexagonSize(mark).height
     const shrink = createSpring(start, (value, velocity) => {
