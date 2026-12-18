@@ -45,19 +45,18 @@ export interface AgentTurnQueueMessage {
 }
 
 function turnPurpose(message: AgentTurnQueueMessage): string {
-  return JSON.stringify(["agent-turn", message.host ?? "vercel", message.agent, message.name, message.id])
+  return JSON.stringify(["agent-turn", message.host ?? "vercel", message.agent, message.name, message.id, ...(message.expiresRunId === undefined ? [] : [message.expiresRunId])])
 }
 
 export async function openAgentTurn(message: AgentTurnQueueMessage): Promise<AgentWorkflowInvocationPayload> {
-  if (!message.sealed) return message.payload
-  const [error, payload] = await unseal(turnPurpose(message), message.sealed)
+  const [error, payload] = await unseal(turnPurpose(message), message.sealed ?? "")
   if (error) throw error
   // SAFETY: Only the sender with the same app secret and turn identity can seal this Workflow payload.
   return payload as AgentWorkflowInvocationPayload
 }
 
 /** Sends one turn to the queue. It returns the `[error, result]` of `useQueue().send()`. */
-export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { idempotencyKey: string, delay?: "25h", retention?: "2d" }) => Promise<readonly [error: ResultError | undefined, result?: unknown]>
+export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { idempotencyKey: string, delay?: "25h" | "5m", retention?: "2d" }) => Promise<readonly [error: ResultError | undefined, result?: unknown]>
 
 /**
  * Schedules the expiry check before sending the turn. Each message has its own retry limit and keeps its
@@ -66,14 +65,17 @@ export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { ide
 export async function sendAgentTurn(send: AgentTurnQueueSend, message: AgentTurnQueueMessage, idempotencyKey: string): Promise<ResultError | undefined> {
   const sealed = await seal(turnPurpose(message), JSON.parse(JSON.stringify(message.payload)))
   const envelope = { ...message, payload: {}, sealed }
-  const expiryError = await sendWithRetry(send, {
+  const expiry = {
     agent: message.agent,
     host: message.host,
     expiresRunId: message.payload.run?.runId ?? message.id,
     id: message.id,
     name: message.name,
-    payload: { journalAgentName: message.payload.journalAgentName ?? message.payload.agentIdentity?.name },
-  }, { delay: "25h", idempotencyKey: `expire-${idempotencyKey}`, retention: "2d" })
+    payload: {},
+  }
+  const journalAgentName = message.payload.journalAgentName ?? message.payload.agentIdentity?.name
+  const expirySeal = await seal(turnPurpose(expiry), journalAgentName ? { journalAgentName } : {})
+  const expiryError = await sendWithRetry(send, { ...expiry, sealed: expirySeal }, { delay: "25h", idempotencyKey: `expire-${idempotencyKey}`, retention: "2d" })
   if (expiryError) return expiryError
   return sendWithRetry(send, envelope, { idempotencyKey })
 }

@@ -4,7 +4,6 @@ import { computed } from "vue";
 import ConsoleAppCrumb from "./console-app-crumb.vue";
 import Icon from "./console-icon.vue";
 import ConsoleSessionCopyLink from "./console-session-copy-link.vue";
-import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleDashboardNavbar from "./console-dashboard-navbar.vue";
 
@@ -60,7 +59,6 @@ defineEmits<{
       <span v-else class="text-sm font-medium">{{ title }}</span>
     </template>
     <template #leading>
-      <ConsoleSidebarTrigger />
       <ConsoleTooltip text="Open sessions">
         <Button
           data-part="mobile-session-navigation"

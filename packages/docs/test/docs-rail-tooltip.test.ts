@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { runInNewContext } from "node:vm"
 
-import { Icon, Tooltip } from "@vite-hub/ui"
+import { Button, Icon, SidebarFooter, Tooltip } from "@vite-hub/ui"
 import { mount } from "@vue/test-utils"
 import { ModuleKind, ScriptTarget, transpileModule } from "typescript"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
@@ -23,11 +23,11 @@ function loadComponent(name: string, globals: Record<string, unknown> = {}) {
   const exports: { default?: vue.Component } = {}
   const imports: Record<string, unknown> = {
     vue,
-    "@vite-hub/ui": { Icon, Tooltip },
+    "@vite-hub/ui": { Button, Icon, SidebarFooter, Tooltip },
     "#components": { NuxtLink },
     "#docs/primitive-rail": primitiveRail,
     "#docs/navigation": { docsRailEntries: () => [], docsStartPage: () => null },
-    "../composables/headerActions": { docsFilesFooterKey: Symbol() },
+    "../composables/headerActions": { docsFilesFooterKey: Symbol(), useDocsHeaderActionsTarget: () => vue.ref(null) },
     "../utils/docs-search": { prefetchDocsSearch: () => {} },
   }
   runInNewContext(outputText, { ...vue, ...globals, exports, require: (id: string) => imports[id] })
@@ -70,6 +70,27 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+it("keeps the docs links and theme control when the sidebar collapses", async () => {
+  const DocsAsideFooter = loadComponent("DocsAsideFooter", {
+    useDocsConfig: () => ({
+      site: { name: "Docs" },
+      github: { url: "https://github.com/vite-hub/vitehub", stars: 1234 },
+      socials: [{ label: "Discord", icon: "i-simple-icons-discord", to: "https://chat.vitehub.dev" }],
+    }),
+  })
+  const view = mount(DocsAsideFooter, { global: { stubs: ["DocsColorModeButton"] } })
+  try {
+    expect(view.get("a").text()).toBe("1.2K")
+    await view.setProps({ stacked: true })
+    const actions = view.get("[data-slot=sidebar-footer-actions][data-stacked]")
+    expect(actions.get('[aria-label="Docs on GitHub, 1.2K stars"]').text()).toBe("")
+    expect(actions.get('[aria-label="Discord"]').attributes("href")).toBe("https://chat.vitehub.dev")
+    expect(actions.find("[data-slot=sidebar-footer-trailing] docs-color-mode-button-stub").exists()).toBe(true)
+  } finally {
+    view.unmount()
+  }
 })
 
 it.each([0, 110])("closes or suppresses the Search tooltip when hover starts %i ms into the rail hover", async (offset) => {

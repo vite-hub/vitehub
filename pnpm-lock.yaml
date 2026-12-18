@@ -5021,8 +5021,8 @@ importers:
         specifier: 21.0.4
         version: 21.0.4
       is-mcp-ok:
-        specifier: catalog:runtime
-        version: 0.3.2(vue@3.5.47(typescript@6.0.3))
+        specifier: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@8e9f75f
+        version: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@8e9f75f(vue@3.5.47(typescript@6.0.3))
       miniflare:
         specifier: 4.20260730.0
         version: 4.20260730.0
@@ -16833,6 +16833,17 @@ packages:
 
   is-mcp-ok@0.3.2:
     resolution: {integrity: sha512-UqgAscLAnaznkjPESjaiy8NG5cGNUC97+jnMzYv9uaVypBrBcg85MzGZJFv0D30gP0bUFRj7da5CG3T15QhV6Q==}
+    engines: {node: '>=22.12.0'}
+    hasBin: true
+    peerDependencies:
+      vue: 3.5.47
+    peerDependenciesMeta:
+      vue:
+        optional: true
+
+  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@8e9f75f:
+    resolution: {integrity: sha512-pHRCt2jWahUFPIRYGN2R5k5K2763dw7Y4fef2lLfvjELCp7KahzwFjCYLYlW/fdWactNK7EFazhtnUfJ/MPDcw==, tarball: https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@8e9f75f}
+    version: 0.3.3
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
@@ -39334,6 +39345,10 @@ snapshots:
   is-interactive@2.0.0: {}
 
   is-mcp-ok@0.3.2(vue@3.5.47(typescript@6.0.3)):
+    optionalDependencies:
+      vue: 3.5.47(typescript@6.0.3)
+
+  is-mcp-ok@https://pkg.pr.new/words-with-agents/is-mcp-ok/is-mcp-ok@8e9f75f(vue@3.5.47(typescript@6.0.3)):
     optionalDependencies:
       vue: 3.5.47(typescript@6.0.3)
 
