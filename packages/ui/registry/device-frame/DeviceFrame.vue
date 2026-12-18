@@ -161,7 +161,7 @@ defineExpose<DeviceFrameExposed>({ rotate, fit: () => update({ zoom: null }) });
               v-for="mark in rulerMarks(axis === 'x' ? ruled.width : ruled.height)"
               :key="mark"
               data-slot="device-frame-ruler-mark"
-              :style="{ [axis === 'x' ? 'insetInlineStart' : 'top']: `${mark * ruled.scale}px` }"
+              :style="{ '--vh-device-frame-ruler-at': `${mark * ruled.scale}px` }"
             >{{ mark }}</span>
             <template v-if="axis === 'x'">
               <span
@@ -169,7 +169,7 @@ defineExpose<DeviceFrameExposed>({ rotate, fit: () => update({ zoom: null }) });
                 :key="band.width"
                 :data-within="band === rulerBreakpoints.at(-1) ? '' : undefined"
                 data-slot="device-frame-ruler-breakpoint"
-                :style="{ insetInlineStart: `${band.width * ruled.scale}px` }"
+                :style="{ '--vh-device-frame-ruler-at': `${band.width * ruled.scale}px` }"
               />
             </template>
           </div>

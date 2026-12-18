@@ -13,7 +13,7 @@ function reload() {
 </script>
 
 <template>
-  <div data-slot="example-browser-frame" style="display: flex; flex-direction: column; height: 32rem">
+  <div data-slot="example-browser-frame" class="example-browser-frame">
     <BrowserFrame
       v-model:rulers="rulers"
       v-model:viewport="viewport"
@@ -23,10 +23,17 @@ function reload() {
       url="example.com/blog/hello"
       @reload="reload"
     >
-      <article style="display: flex; flex-direction: column; gap: 0.75rem; height: 100%; padding: 1.5rem; font-size: 0.875rem">
-        <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600">Hello</h2>
-        <p style="margin: 0">This page renders inside the frame. Switch to the phone, or show the rulers to read its width.</p>
+      <article class="example-browser-frame-page">
+        <h2>Hello</h2>
+        <p>This page renders inside the frame. Switch to the phone, or show the rulers to read its width.</p>
       </article>
     </BrowserFrame>
   </div>
 </template>
+
+<style scoped>
+.example-browser-frame { display: flex; flex-direction: column; height: 32rem; }
+.example-browser-frame-page { display: flex; flex-direction: column; font-size: 0.875rem; gap: 0.75rem; height: 100%; padding: 1.5rem; }
+.example-browser-frame-page h2 { font-size: 1.25rem; font-weight: 600; margin: 0; }
+.example-browser-frame-page p { margin: 0; }
+</style>
