@@ -105,9 +105,13 @@ export async function archiveConsoleTeam(db: TeamDatabase, teamId: string, userI
   const linkedApps = db.select({ id: consoleProjects.id }).from(consoleProjects).where(and(eq(consoleProjects.teamId, teamId), projectNotInTrash))
   const canArchive = and(eq(organization.id, teamId), not(isPersonal), notExists(linkedApps), teamNotInTrash(organization.id))
   const eligible = exists(db.select({ id: organization.id }).from(organization).where(canArchive))
-  const [, [archived]] = await db.batch([
+  const keyTeam = nextTeam(db, consoleApiKeys.userId, teamId)
+  const personalKeyTeam = nextTeam(db, consoleApiKeys.userId, teamId, true)
+  const [, , [archived]] = await db.batch([
     db.update(session).set({ activeOrganizationId: sql`(${nextTeam(db, session.userId, teamId)})` })
       .where(and(eq(session.activeOrganizationId, teamId), eligible)),
+    db.update(consoleApiKeys).set({ teamId: sql`coalesce((${personalKeyTeam}), (${keyTeam}))` })
+      .where(and(eq(consoleApiKeys.teamId, teamId), eq(consoleApiKeys.accountWide, true), eligible, exists(keyTeam))),
     db.insert(consoleArchivedTeams)
       .select(db.select({ teamId: organization.id, archivedAt: sql<number>`${Date.now()}`.as("archived_at"), archivedBy: sql<string>`${userId}`.as("archived_by") }).from(organization).where(canArchive))
       .returning({ id: consoleArchivedTeams.teamId }),

@@ -256,7 +256,27 @@ describe("teams.archive", () => {
     expect((await client.execute("select active_organization_id from session")).rows.map(row => row.active_organization_id)).toEqual(["t1"])
     expect(await store.archive(app.id, "u-owner")).toMatchObject({ id: app.id })
     expect((await send("teams.archive", { team: "t1" }, asUser("owner"))).status).toBe(200)
-    expect((await client.execute("select team_id from console_api_keys")).rows.map(row => row.team_id)).toEqual(["t1"])
+    expect((await client.execute("select team_id from console_api_keys")).rows.map(row => row.team_id)).toEqual(["t2"])
+  })
+
+  it("keeps an account-wide key working when its default team goes to Trash", async () => {
+    const { db } = await setup()
+    const wide = (await createConsoleApiKey(db, { accountWide: true, name: "vitehub CLI", teamId: "t1", userId: "u-owner" }))!
+    expect((await send("teams.archive", { team: "t1" }, asUser("owner"))).status).toBe(200)
+    expect(await send("apps.list", {}, asKey(wide.key))).toMatchObject({ status: 200, json: { output: { team: { id: "t2" } } } })
+    expect((await send("trash.list", {}, asKey(wide.key))).json.output).toMatchObject({ items: [{ id: "t1", kind: "team" }] })
+  })
+
+  it("refuses an invitation to a team in Trash until the team is restored", async () => {
+    const { client } = await setup()
+    const now = Date.now()
+    await client.execute({ sql: "insert into invitation (id, organization_id, email, role, status, expires_at, created_at, inviter_id) values ('i1', 't1', 'u-outside@example.com', 'owner', 'pending', ?, ?, 'u-owner')", args: [now + 1e6, now] })
+    expect((await send("teams.archive", { team: "t1" }, asUser("owner"))).status).toBe(200)
+    const outside = { origin: "https://console.test", "x-test-team": "", "x-test-user": "u-outside" }
+    expect(await send("invitations.accept", { id: "i1" }, outside)).toMatchObject({ json: { failure: { code: "CONSOLE_INVITATION_NOT_FOUND" } }, status: 404 })
+    expect((await client.execute("select user_id from member where organization_id = 't1' and user_id = 'u-outside'")).rows).toEqual([])
+    expect((await send("trash.restore", { id: "t1", kind: "team" }, asUser("owner"))).status).toBe(200)
+    expect((await send("invitations.accept", { id: "i1" }, outside)).status).toBe(200)
   })
 
   it("lets an account-wide key move a team that the person owns to Trash and restore it", async () => {
