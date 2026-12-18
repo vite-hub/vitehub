@@ -2,7 +2,7 @@
  * Built-in driver option types, driver types, ask driver types, and the custom driver types.
  * Every type here is type-only. This module does not import `../types.ts`, and it adds no runtime code.
  */
-import type { providerAgentRuntime, ProviderAgentRuntimeLoader } from "../internal/provider-driver-runtime.ts"
+import type { providerAgentRuntime, ProviderAgentRuntimeLoader, providerDriverFallbacks, ProviderDriverFallbacks } from "../internal/provider-driver-runtime.ts"
 import type { ProviderHarness } from "../internal/provider-profiles.ts"
 import type { AgentInvocationsSetting } from "../invocations/app.ts"
 import type { AiGateway, ChatGPTGateway, AskQuestion, AskAnswerType } from "@vite-hub/gateways"
@@ -105,6 +105,7 @@ type AgentDriverCallOptions<CALL_OPTIONS> = {
 
 type ProviderAgentRuntimeCarrier = {
   readonly [providerAgentRuntime]: ProviderAgentRuntimeLoader
+  readonly [providerDriverFallbacks]?: ProviderDriverFallbacks
 }
 
 /** A Codex Driver. Create it with `codexDriver()`. */

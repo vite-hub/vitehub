@@ -7,8 +7,8 @@ import { activeAgentInvocationScope } from "./invocation-scope.ts"
 import { recordDriverUsage } from "./auxiliary-usage.ts"
 import { isChatGPTGateway, aiGatewayAsks } from "@vite-hub/gateways/internal"
 import { assertAgentDriverGatewaySupports, normalizeAgentDriverGateway } from "./agent-gateway.ts"
-import { providerAgentRuntime } from "./provider-driver-runtime.ts"
-import type { ProviderAgentRuntimeLoader } from "./provider-driver-runtime.ts"
+import { providerAgentRuntime, providerDriverFallbacks } from "./provider-driver-runtime.ts"
+import type { FallbackDriverOptions, ProviderAgentRuntimeLoader, ProviderDriverFallbacks } from "./provider-driver-runtime.ts"
 import { codexLaunchArgsEnv, isProviderHarness, providerHarnessProfile, providerHarnessProfiles } from "./provider-profiles.ts"
 import type { ProviderHarness } from "./provider-profiles.ts"
 
@@ -60,10 +60,13 @@ export type NormalizedAgentDriver<
     cwd?: AgentProviderWorkingDirectoryResolver<TRuntimeConfig>
     env?: AgentProviderEnvironmentResolver<TRuntimeConfig>
     execution?: { attachments?: AgentAttachmentExecutionOptions }
+    /** The Drivers from `fallbackDriver()` that run, in order, when this one fails before any output. */
+    fallbacks?: Extract<NormalizedAgentDriver<TRuntimeConfig, CALL_OPTIONS, TOutput>, { kind: "provider" }>[]
     gateway?: AiGateway | ChatGPTGateway
     instructions?: AgentAdapterInstructions<TRuntimeConfig>
     isolated?: boolean
     kind: "provider"
+    onFallback?: FallbackDriverOptions["onFallback"]
     launch?: AgentProviderLaunchResolver<TRuntimeConfig>
     model?: string
     output?: AgentOutputDefinition<TOutput>
@@ -393,8 +396,11 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
       throw agentDiagnostics.AGENT_R0979({ message: `[vitehub] defineAgent({ driver.gateway }) sets ${conflicts.join(", ")}. Remove ${conflicts.length === 1 ? "it" : "them"} from driver.env.` })
     }
   }
+  // SAFETY: Only fallbackDriver() sets this symbol, and it sets it to the Drivers that run next.
+  const fallback = Reflect.get(value, providerDriverFallbacks) as ProviderDriverFallbacks | undefined
   return {
     ...(typeof value.agentId === "string" ? { agentId: value.agentId } : {}),
+    ...(fallback?.drivers.length ? { fallbacks: fallback.drivers.map(normalizeFallbackDriver), onFallback: fallback.onFallback } : {}),
     capacity: normalizeAgentDriverCapacity(value.capacity),
     // SAFETY: credentialProfile is either absent or validated as a non-empty string above.
     credentialProfile: credentialProfile as string | undefined,
@@ -430,6 +436,12 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     toolchain: value.toolchain as SandboxToolchain | undefined,
     workspaceWrite: isConfigurationObject(value.workspaceWrite) ? { ...value.workspaceWrite } : undefined,
   }
+}
+
+function normalizeFallbackDriver(value: unknown) {
+  const driver = normalizeExplicitAgentDriver(value)
+  if (driver.kind !== "provider") throw agentDiagnostics.AGENT_R0492({ message: "[vitehub] fallbackDriver(drivers) takes provider Drivers only, such as codexDriver() and claudeCodeDriver()." })
+  return driver
 }
 
 const toolchainKeys = new Set(["fallbackNode", "node", "packageManager"])
