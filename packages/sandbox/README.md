@@ -71,206 +71,34 @@ const sandbox = useSandbox("babysitter", {
 });
 ```
 
-`useSandbox(id?, options?)` returns one handle on every host. The driver comes from the `driver` option, from `vitehub({ sandbox: { driver } })`, or from the host: a Cloudflare `SANDBOX` binding or Vercel. Every operation returns an `[error, data]` tuple:
+## Runtime API and contracts
 
-```ts
-import { useSandbox } from "@vite-hub/sandbox";
+User reference for `useSandbox()`, `sandbox.fs`, streaming, `exec()`, `spawn()`, signals, resume, snapshots, network policies, credentials, and hosted drivers lives in the docs:
 
-const sandbox = useSandbox("build", {
-  driver: "trusted-host",
-  env: { PROJECT_ENV: "test" },
-  requires: ["node", "pnpm"],
-});
+- [Sandbox configuration](https://vitehub.dev/docs/sandbox/configure), [Commands](https://vitehub.dev/docs/sandbox/commands), [Files](https://vitehub.dev/docs/sandbox/files), [Hosts](https://vitehub.dev/docs/sandbox/hosts), and [Limits and errors](https://vitehub.dev/docs/sandbox/limits-and-errors)
+- [Agent Sandboxes](https://vitehub.dev/docs/agents/sandboxes) (`checkout`, `cwd`, `home.files`, `home.state`, `requires`, and boot order)
 
-console.log(sandbox.driver, sandbox.capabilities);
+Package contracts for runtimes and integrations:
 
-try {
-  await sandbox.fs.writeFile("workspace/input.bin", new Uint8Array([0, 1, 255]));
-  const [error, result] = await sandbox.exec("node", ["workspace/run.mjs"], { timeout: "30s" });
-  if (error) throw error;
-  if (result.exitCode !== 0) throw new Error(result.stderr);
-} finally {
-  await sandbox.close();
-}
-```
-
-`sandbox.fs` has the file methods of `@vite-hub/runtime/execution`: `readFile`, `writeFile`, `appendFile`, `stat`, `exists`, `list`, `mkdir`, `rm`, `rename`, and `copyFile`. `readFile` returns text, bytes with `{ encoding: "binary" }`, or a `ReadableStream` with `{ encoding: "stream" }`. `writeFile` takes text, bytes, or a `ReadableStream`. Neither side holds the whole file in memory. The stream form of `readFile` reads the file in chunks of 384 KiB, one command for each chunk, only when you read the stream, so a slow reader never fills a process output buffer. The stream form of `writeFile` sends the file to the stdin of a process in the Sandbox, so it needs `capabilities.spawn`:
-
-```ts fragment
-const [error, stream] = await sandbox.fs.readFile("dist/app.tar", { encoding: "stream" });
-if (error) throw error;
-await sandbox.fs.writeFile("backup/app.tar", stream, { recursive: true });
-```
-
-A custom runtime implements the same names on its session: `fs.readFile`, `fs.writeFile`, `fs.rm`, and the optional `fs.rename`.
-
-An operation that the driver cannot do returns `SANDBOX_OPERATION_UNSUPPORTED` with `error.data.reason`. Read `sandbox.capabilities`, or `vitehub inspect capabilities --json`, before you call it.
-
-Set the driver for the whole app in `vite.config.ts` with `vitehub({ sandbox: { driver: "vercel" } })`. The value is a driver name or a built-in driver with plain options, such as `{ kind: "container", image: "node:24-bookworm" }`. Set `cpu`, `memory`, `networkPolicy`, and `credentials` in the `useSandbox()` options.
-
-`sandbox.open()` opens the Sandbox now and returns the session of the driver, for code that drives it directly, such as `useWorkspace(name).startSession({ host })`. `sandbox.plan()` returns what the driver prepares: the runtime, the workspace path, the Home state, and the toolchain. `sandbox.close()` closes that session too.
-
-Binary file reads and writes, directory operations, recursive listing, removal, and command execution are required across runtimes. Long-running processes and exposed ports are explicit optional capabilities through `session.spawn` and `session.ports`. `close()` is idempotent, and every operation rejects after closure.
-
-`exec()` does not leave stdin open for interactive input. Without `stdin`, built-in runtimes start the command with empty input. To send input, pass text or bytes: `session.exec("wc", ["-l"], { stdin: "a\nb\n" })`. Trusted-host, container, Vercel, and the built-in Cloudflare runtime write the input and close stdin. Built-in sessions that cannot forward input, such as Crabbox, throw `SANDBOX_OPERATION_UNSUPPORTED` with `data.operation` set to `execStdin`. A custom Cloudflare `getSandbox` stub needs a `startProcess()` that exposes stdin. Other custom runtimes implement input in their own `session.exec()`.
-
-Spawned `vercel` processes stream `stdout` and `stderr` while they run. Consume both streams concurrently, or cancel unused output. Each channel buffers up to 1 MiB; if a log entry would exceed that limit, that stream errors with `SANDBOX_R0159` and discards its queued and subsequent output. The other channel continues streaming. Cancelling both channels stops log streaming without killing the process.
-
-Spawned `cloudflare` processes stream `stdout` and `stderr` through `streamProcessLogs()` with the same 1 MiB per-channel limit and `SANDBOX_R0159` error. A custom `getSandbox` stub without `streamProcessLogs()` returns each channel's full output after the process exits. The built-in Durable Object starts each spawned command in its own process group with bash job control, and `child.kill()`, a `timeout`, or an aborted `signal` signals that whole group, so child processes stop too.
-
-For trusted-host processes, `child.kill()` sends `SIGTERM`, then sends `SIGKILL` after a 250 ms grace period if needed. On POSIX hosts it terminates the process group, including descendants. `child.kill(signal)` forwards the explicit signal and waits for the process to finish without automatic escalation. Every trusted-host command starts with the `VITEHUB_SANDBOX_SESSION` environment variable. On Linux, closing the session also stops the processes that have it and left their process group, for example with `setsid`.
-
-A `timeout` or an aborted `signal` stops only that command, on every runtime. The Sandbox and its other processes keep running. `exec()` rejects with the abort reason. For `spawn()`, the runtime kills the process and `wait()` rejects with the abort reason.
-
-`child.kill(signal)` sends the signal that you name, or rejects. The `vercel` runtime sends `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGKILL`, `SIGTERM`, `SIGCONT`, `SIGSTOP`, or a signal number. The `cloudflare` runtime sends `SIGALRM`, `SIGHUP`, `SIGINT`, `SIGKILL`, `SIGQUIT`, `SIGTERM`, `SIGUSR1`, `SIGUSR2`, or a signal number. The `crabbox` runtime sends only `SIGTERM`. Other signals reject with `SANDBOX_R0165`.
-
-A spawned `SandboxProcess` can also expose `stdin` as a `WritableStream<Uint8Array>`. The `trusted-host` and `crabbox` runtimes always forward it to the process. The `vercel` runtime forwards it only when you pass `stdin: true`, because a command that reads its input then waits until you close the writer. Close the writer to end the process input. Runtimes that cannot forward input leave `stdin` undefined:
-
-```ts fragment
-const child = await session.spawn!("node", ["workspace/filter.mjs"], { stdin: true });
-const writer = child.stdin?.getWriter();
-if (!writer) throw new Error("This Sandbox runtime does not forward process input.");
-await writer.write(new TextEncoder().encode("input\n"));
-await writer.close();
-console.log(await new Response(child.stdout).text(), await child.wait());
-```
-
-Hosted runtimes use tagged values from the same root API:
-
-```ts
-import { useSandbox } from "@vite-hub/sandbox";
-import type { CloudflareDurableObjectNamespace } from "@vite-hub/sandbox/drivers/cloudflare";
-
-// `namespace` is the Durable Object binding of the Worker, such as `env.SANDBOX`.
-export function openHostedSandboxes(namespace: CloudflareDurableObjectNamespace) {
-  const cloudflare = useSandbox("cloudflare", { driver: { kind: "cloudflare", namespace } });
-  const vercel = useSandbox("vercel", { driver: { kind: "vercel", ports: [3000] } });
-  return { cloudflare, vercel };
-}
-```
-
-Use `driver: "vercel"` for the default Vercel Sandbox configuration. Cloudflare remains tag-only because its Durable Objects namespace is required. The Vercel runtime imports `@vercel/sandbox`. Install it in the app, and the server build includes it.
-
-The Cloudflare runtime talks to the Sandbox Durable Object that the ViteHub Cloudflare host integration generates. That class starts the Container with the Workers Container API, uses `Files` from `@cloudflare/sandbox` 1.x, preserves Durable Object idle reuse, and the runtime bounds each transport operation with a deadline. It retries only operations that are safe to repeat, such as file reads and full file writes, when Cloudflare marks the error `retryable`. It retries a command or a new process only when the Container was not ready to receive it; other errors keep the Cloudflare flag in `error.retryable`. A Durable Object without a Container fails at once with `SANDBOX_CLOUDFLARE_CONTAINER_MISSING`. A Container that stops before it runs a command fails with `SANDBOX_CLOUDFLARE_CONTAINER_START_FAILED`, and calls to that Sandbox then fail at once for 30 seconds. Neither code retries, and both keep their code across Durable Object RPC. A Sandbox Task reports them as `SANDBOX_TASK_CLOUDFLARE_CONTAINER_MISSING` and `SANDBOX_TASK_CLOUDFLARE_CONTAINER_START_FAILED`. Sessions with the same Sandbox ID share one Container and its files. `open()` does not delete the Home or workspace files of an earlier or concurrent session; only a `checkout` empties the workspace first. A new Container starts with no files. Pass `getSandbox` to use another Durable Object that implements `CloudflareSandboxStub`. Its `cancelExec(id)` must stop the `exec` command that was started with that `id`, and nothing else. The Vercel runtime exposes only the ports declared when the microVM is created. Both reject host `cwd`; materialize a Workspace into their working tree instead.
-
-Both hosted runtimes take the same `networkPolicy` option for outbound traffic:
-
-```ts
-import { useSandbox } from "@vite-hub/sandbox";
-import type { CloudflareDurableObjectNamespace } from "@vite-hub/sandbox/drivers/cloudflare";
-
-export function openRestrictedSandbox(namespace: CloudflareDurableObjectNamespace) {
-  return useSandbox("restricted", {
-    driver: { kind: "cloudflare", namespace },
-    networkPolicy: { allow: ["registry.npmjs.org", "*.github.com"] },
-  });
-}
-```
-
-| Value | Outbound traffic | `executionAuthority.network` |
-| --- | --- | --- |
-| `"allow-all"` (default) | All traffic. | `"unrestricted"` |
-| `"deny-all"` | No traffic. | `"none"` |
-| `{ allow: [...] }` | HTTP and HTTPS to the listed hostnames only. Other hosts and protocols fail. | `"restricted"` |
-
-`"*.example.com"` matches subdomains of `example.com`, not `example.com` itself. Vercel matches HTTPS hosts by TLS SNI and does not decrypt the traffic. Vercel also takes `subnets` and its other policy forms. On Cloudflare, the generated Worker exports a `SandboxOutbound` entrypoint, and Cloudflare sends HTTP on port 80 and HTTPS on port 443 to an allowed host through it. The entrypoint checks the request host against the list again, because a command can send a `Host` header that differs from the TLS server name. It answers 403 for other hosts. Cloudflare decrypts that HTTPS traffic and signs it again with its own CA. ViteHub sets `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`, and `GIT_SSL_CAINFO` on every command, so Node.js, curl, Python requests, and Git trust that CA. Names of other hosts do not resolve. The Cloudflare list takes at most 64 hostnames and no IP addresses. The Worker needs a `compatibility_date` of `2025-11-17` or later.
-
-Cloudflare applies the policy when the Container starts, so each Sandbox ID has one policy at a time, not each container class. When a Sandbox ID that runs opens with another policy, ViteHub stops its Container and the next command starts a new one with the new policy. Files and processes in the old Container are lost. A custom `getSandbox` starts its own Container, so it cannot take `networkPolicy`. An invalid policy throws `SANDBOX_NETWORK_POLICY_INVALID`.
-
-If Cloudflare Sandbox or Vercel cleanup fails, retry `session.close()`. The session rejects new operations after the first close attempt. Concurrent close calls wait for the same cleanup.
-
-`sandbox.open({ initialize })` runs initialization inside runtime preparation. If initialization fails, a runtime must tear down the session and roll back state created for that failed boot.
-
-`checkout` gives each invocation a disposable real Git repository at the exact requested commit. The runtime fetches `ref` from `remote`, verifies the resulting commit against the full `sha`, and starts the process in a detached checkout. Normal Git commits work, and callers can push explicitly with `git push origin HEAD:<branch>`. Use the source repository as `remote` for fork pull requests, and keep credentials in Sandbox `env` or Home rather than embedding them in the remote URL.
-
-`checkout` and `cwd` are mutually exclusive. Use `cwd` for a caller-owned authoritative directory; use `checkout` when the Sandbox should create, isolate, and delete the working tree. Git is an implicit checkout requirement and is included in resolved Sandbox metadata.
-
-Every Sandbox session receives a new private `HOME` plus `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, and `XDG_STATE_HOME`. The runtime starts from a small operational environment allowlist, applies the declared `env`, attaches writable state, materializes files, and runs requirements before the process starts. Missing declarations fail boot; the host Home and undeclared credential variables cannot satisfy them.
-
-`home.files` targets and state paths are relative POSIX paths below the materialized Home. A `from` source is relative to `cwd`, or the ViteHub process directory when `cwd` is omitted. Files with `contents` accept text, bytes, or a `SandboxValue` callback. Every declared value is required.
-
-The project may commit declarations, non-secret files, and ciphertext. Resolve plaintext through Server Env or another runtime capability. Do not commit plaintext credentials or the capability that decrypts committed ciphertext.
-
-## Resume and snapshot a Sandbox
-
-`capabilities.resume` tells if the host keeps a Sandbox by its id. On Vercel and Cloudflare, `close()` keeps a Sandbox that has an id, and `useSandbox(id)` reaches it and its files again. `destroy()` deletes it. A Sandbox without an id is deleted when it closes, as on every other driver.
-
-```ts
-import { useSandbox } from "@vite-hub/sandbox";
-
-const first = useSandbox("review-985", { driver: "vercel" });
-await first.fs.writeFile("notes.txt", "step 1 done");
-await first.close();
-
-const again = useSandbox("review-985", { driver: "vercel" });
-const [error, notes] = await again.fs.readFile("notes.txt");
-await again.destroy();
-```
-
-On Vercel, `useSandbox(id)` opens a persistent Sandbox named `id`, and `close()` stops it. Vercel saves its files when it stops. On Cloudflare, the id names the Durable Object, and `close()` leaves the Container to sleep after `sleepAfter`. A Container that sleeps starts again with no files. With a `checkout`, each open checks out the workspace again on both hosts.
-
-`capabilities.snapshot` tells if `snapshot()` can save the files. Only Vercel can. `snapshot()` stops the Sandbox and returns `{ id }`. Pass it to `useSandbox(undefined, { snapshot: id })` to start a new Sandbox from those files. `expiration`, such as `"7d"`, deletes the snapshot after that time. Other drivers return `SANDBOX_OPERATION_UNSUPPORTED` with the reason, and a failure of the host returns `SANDBOX_OPERATION_FAILED`.
-
-## Separate files from state
-
-`home.files` is rebuilt at every boot and never becomes authoritative runtime state. Use it for `.gitconfig`, Codex configuration, arbitrary CLI settings, and immutable credential files.
-
-`home.state` attaches an opaque writable directory from the runtime's protected `stateRoot`. Its `key` is a stable project-owned identity. The runtime resolves `seed` only when that state directory does not exist, so a refreshed OAuth file is never replaced by stale bootstrap data. Sessions sharing a state key are serialized until the owning session stops its processes and releases the lease.
-
-A file may live beneath a state target. The runtime attaches state first and projects the file afterward, so committed configuration wins on every boot while adjacent CLI-owned files remain writable.
-
-`{ kind: "trusted-host", stateRoot }` requires a durable local path whenever state is declared. Keep it outside the checkout, workspace, build context, cache, and artifact directories. The runtime creates private children but does not change permissions on an existing caller-owned root.
-
-## Use generic requirement checks
-
-A string requirement checks that an executable exists on `PATH`. An object supplies a fixed command and argv after the Sandbox is prepared, without parsing a project-supplied shell command:
-
-```ts
-requires: [
-  "git",
-  { name: "GitHub CLI", command: "gh", args: ["auth", "status"] },
-  { name: "Acme CLI", command: "acme", args: ["auth", "status"] },
-];
-```
-
-Core does not contain provider names or auth-file formats. Declare every executable and authentication check required by the process that will run in the Sandbox.
-
-Requirement names, commands, and argv are inspectable declaration metadata. They verify or select executables, but they do not restrict filesystem access, network egress, inherited credentials, or child processes. Inspect `sandbox.plan.executionAuthority` for those boundaries, and keep credentials in `env` or Home files rather than arguments.
+- `sandbox.open()` opens the Sandbox now and returns the driver session, for integrations such as `useWorkspace(name).startSession({ host })`. `sandbox.plan()` returns what the driver prepares: runtime, workspace path, Home state, and toolchain. `sandbox.close()` closes that session too.
+- A custom runtime implements `fs.readFile`, `fs.writeFile`, `fs.rm`, and optional `fs.rename` on its session. Binary file reads and writes, directory operations, recursive listing, removal, and command execution are required across runtimes. Long-running processes and exposed ports are explicit optional capabilities through `session.spawn` and `session.ports`. `close()` is idempotent, and every operation rejects after closure.
+- `sandbox.open({ initialize })` runs initialization inside runtime preparation. If initialization fails, a runtime must tear down the session and roll back state created for that failed boot.
+- Every Sandbox session receives a new private `HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, and `XDG_STATE_HOME`. `home.files` targets and state paths are relative POSIX paths below the materialized Home; a `from` source is relative to `cwd` (or the ViteHub process directory when `cwd` is omitted), and `contents` accepts text, bytes, or a `SandboxValue` callback.
+- A `home.files` entry may live beneath a `home.state` target: the runtime attaches state first and projects the file afterward, so committed configuration wins on every boot while adjacent CLI-owned files remain writable. `{ kind: "trusted-host", stateRoot }` creates private children but does not change permissions on an existing caller-owned `stateRoot`.
+- Core does not contain provider names or auth-file formats. Declare every executable and authentication check in `requires`.
+- For `trusted-host` processes, `child.kill()` sends `SIGTERM`, then `SIGKILL` after a 250 ms grace period if needed, and on POSIX hosts terminates the process group including descendants. `child.kill(signal)` forwards the explicit signal without escalation. Every `trusted-host` command starts with `VITEHUB_SANDBOX_SESSION`; on Linux, closing the session also stops processes carrying it that left their process group (for example with `setsid`).
+- For custom Cloudflare `getSandbox` stubs implementing `CloudflareSandboxStub`: `startProcess()` must expose stdin for `execStdin`; without `streamProcessLogs()`, spawned processes return full output after exit; `cancelExec(id)` must stop only the `exec` command started with that `id`; custom `getSandbox` cannot take `networkPolicy` (`SANDBOX_NETWORK_POLICY_INVALID` on invalid policies).
+- If Cloudflare Sandbox or Vercel cleanup fails, retry `session.close()`. The session rejects new operations after the first close attempt, and concurrent close calls wait for the same cleanup.
 
 ## Provision the project toolchain
 
-A Sandbox does not assume that Node.js, npm, pnpm, Yarn, or Corepack exist on the host or image. Declare `toolchain` and the Sandbox installs the versions that the project pins:
+See [Provision Node.js and the package manager](https://vitehub.dev/docs/agents/sandboxes#provision-nodejs-and-the-package-manager) for `toolchain` options and the Node.js and package manager resolution order.
 
-```ts fragment
-const sandbox = useSandbox("project", {
-  driver: { kind: "trusted-host", stateRoot: "/var/lib/vitehub/sandboxes" },
-  checkout: { ref, remote, sha },
-  toolchain: "project",
-});
-```
+If no Node.js pin matches, boot fails with `SANDBOX_R0147`. The Sandbox never falls back to a Node.js on `PATH`. Bun fails with `SANDBOX_R0149`.
 
-`"project"` is short for `{ node: "project", packageManager: "project" }`. The object form accepts:
+The ViteHub process downloads official archives with `fetch`, verifies Node.js archives against `SHASUMS256.txt`, and verifies package managers against npm `dist.integrity` (sha512) and any `packageManager` hash. Yarn 2 and later use `@yarnpkg/cli-dist` (checked against `bin/yarn.js`), and a project `yarnPath` still takes effect. ViteHub does not use Corepack, nvm, or mise. On musl Linux, Node.js comes from `https://unofficial-builds.nodejs.org/download/release`. Set `VITEHUB_NODE_DIST_URL`, `VITEHUB_NODE_MUSL_DIST_URL`, or `VITEHUB_NPM_REGISTRY_URL` in the ViteHub process to use a mirror.
 
-| Option | Values |
-| --- | --- |
-| `node` | `"project"` (default), or a version, range, or alias such as `"22.11.0"`, `"22"`, `"^22.11.0"`, or `"lts/*"` |
-| `packageManager` | `"project"` (default), `false` for the npm bundled with Node.js, or `name@version` such as `"pnpm@10.2.0"` |
-| `fallbackNode` | A Node.js version, range, or alias used when the project pins none |
-
-The first match selects Node.js:
-
-1. `package.json` `devEngines.runtime`, the entry named `node` (object or array)
-2. `.node-version`
-3. `.nvmrc`
-4. `package.json` `volta.node`
-5. `package.json` `engines.node`
-6. `toolchain.fallbackNode`
-
-If none matches, boot fails with `SANDBOX_R0147`. The Sandbox never falls back to a Node.js that happens to be on `PATH`. A range or alias such as `lts/*`, `lts/iron`, or `node` resolves to the highest matching release in the distribution `index.json`. The package manager comes from `package.json` `packageManager` (`pnpm@x.y.z`, `yarn@x.y.z`, or `npm@x.y.z`, with an optional `+sha512.<hex>` hash) or `devEngines.packageManager`. Without either, the project uses the npm bundled with Node.js. Bun fails with `SANDBOX_R0149`.
-
-The ViteHub process downloads official archives with `fetch`. Node.js archives must match `SHASUMS256.txt` from the same distribution. Package managers come from the npm registry and must match its `dist.integrity` (sha512) and, when present, the `packageManager` hash. Yarn 2 and later use `@yarnpkg/cli-dist`; their `packageManager` hash is checked against its `bin/yarn.js`, as Corepack does. A project `yarnPath` still takes effect. ViteHub does not use Corepack, nvm, or mise. On musl Linux, Node.js comes from `https://unofficial-builds.nodejs.org/download/release`. Set `VITEHUB_NODE_DIST_URL`, `VITEHUB_NODE_MUSL_DIST_URL`, or `VITEHUB_NPM_REGISTRY_URL` in the ViteHub process to use a mirror.
-
-The runtime provisions after it materializes the checkout and before requirement checks. It puts the package manager and Node.js `bin` directories first on the Sandbox `PATH`, adds `node` and the package manager to the requirements, and then checks `node -v` and `<package manager> --version` with the Sandbox environment. Without `checkout`, pins come from `cwd`, or the ViteHub process directory when `cwd` is omitted, and `sandbox.plan.toolchain` lists them. A `checkout` Sandbox reads them from the checkout at each boot, so its plan reports `source: "checkout"`. An open session reports the exact versions in `session.toolchain`.
+Without `checkout`, pins come from `cwd` (or the ViteHub process directory when `cwd` is omitted), and `sandbox.plan.toolchain` lists them. A `checkout` Sandbox reads them at each boot, so its plan reports `source: "checkout"`. An open session reports the exact versions in `session.toolchain`.
 
 | Runtime | Toolchain location |
 | --- | --- |
@@ -282,28 +110,7 @@ Cache entries are content-addressed and read-only once published. Global install
 
 ## Run through Crabbox
 
-```ts fragment
-sandbox: {
-  runtime: {
-    kind: "crabbox",
-    profile: "babysitter",
-    stateRoot: "/var/lib/vitehub/sandboxes",
-  },
-  checkout: {
-    ref: ({ input }) => input.options?.ref,
-    remote: ({ input }) => input.options?.remote,
-    sha: ({ input }) => input.options?.sha,
-  },
-  env: {
-    GH_TOKEN: () => useServerEnv().githubToken.unseal(),
-  },
-  home: {
-    files: {
-      ".gitconfig": { from: ".vitehub/sandbox/gitconfig" },
-    },
-  },
-}
-```
+See [Choose a runtime](https://vitehub.dev/docs/agents/sandboxes#choose-a-runtime) for Crabbox configuration.
 
 Crabbox materializes the same declaration on the target before requirement checks. Resolved material travels through Crabbox's protected stdin channel rather than command arguments. The private Home and writable state stay outside Workspace synchronization. An authoritative `cwd` is synchronized back; a disposable `checkout` remains target-local and is deleted with the Sandbox session.
 
@@ -315,30 +122,15 @@ The marker is read from each process's environment at launch. A process that sta
 
 ## Run in a caged container
 
-```ts fragment
-sandbox: {
-  runtime: {
-    kind: "container",
-    image: "node:24-bookworm",
-    networkPolicy: { allow: ["registry.npmjs.org"] },
-    credentials: {
-      GH_TOKEN: { hosts: ["api.github.com", "github.com"], value: () => useServerEnv().githubToken.unseal() },
-    },
-    memory: 4096,
-  },
-  checkout: { ref, remote, sha },
-}
-```
+See [Caged containers with the container runtime](https://vitehub.dev/docs/sandbox/providers#caged-containers-with-the-container-runtime) for configuration, Docker daemon requirements, and network policy rules.
 
-Each session starts a new container on its own Docker network, through the Docker CLI of the ViteHub process. Without `networkPolicy` or with `"deny-all"`, the container has no network exit. With `networkPolicy: { allow }` or `credentials`, a broker container (`mitmproxy/mitmproxy`, pinned) is the only exit, for HTTP and HTTPS only. The broker refuses hosts outside the allowlist at `CONNECT` time and for each request; credential hosts are always allowed. An allowlist with `"*"` opens the broker to every HTTP and HTTPS host. With `"allow-all"` and no credentials, the container has no broker or proxy and can use any protocol or port, including to the Docker host. With `"allow-all"` and credentials, the broker is the exit for every host. `"deny-all"` takes no credentials.
+Runtime details and invariants:
 
-The Docker daemon must be Docker Engine 28 or newer. Unless the container has `"allow-all"` and no credentials, it must be rootful Docker Engine on native Linux. The isolated bridge has no host address, and the Sandbox has no `NET_RAW` capability. This blocks direct access to host services. Docker Desktop, OrbStack, WSL, and rootless Docker have additional host routes outside this boundary, so these policies are rejected there before resources are created. Only `"allow-all"` without credentials runs on those daemons. Without a reachable daemon or a `docker` CLI, `open()` fails with `SANDBOX_DOCKER_UNAVAILABLE`. The CLI may use a remote native Linux daemon. Host patterns without a port allow only port 443; use `host:port` for another HTTP or HTTPS port. The broker rejects raw TCP tunnels.
-
-Credential values resolve on the ViteHub host for each session and reach only the broker, through the Docker CLI environment. They are never on a command line. The Sandbox gets `vitehub-<NAME>-<random>` in each credential variable. The broker replaces it only in HTTPS request headers, including Basic authentication, to a host that the credential lists. A placeholder in a URL, over HTTP, to another host, or from an earlier session gets a `403` with a `SANDBOX_BROKER_B00x` code. The broker logs each request as a JSON line, without query strings. Read them with `docker logs`.
-
-The Sandbox trusts the broker certificate through `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `GIT_SSL_CAINFO`, `CURL_CA_BUNDLE`, and `REQUESTS_CA_BUNDLE`, and uses `HTTPS_PROXY`, `HTTP_PROXY`, and `NODE_USE_ENV_PROXY=1`. The CA private key stays in the broker. Home is `/vitehub/home` and the workspace is `/vitehub/workspace`. Relative file paths are relative to the workspace. `spawn` forwards input only with `stdin: true`. `kill()` signals the process group in the container. Closing the session removes both containers and the network. Each Docker object has the `dev.vitehub.sandbox` label and a `dev.vitehub.sandbox.owner` label with the host name and process of the ViteHub server. When a process is killed before it closes its sessions, such as a stopped `vite dev`, the first session of the next process on the same host removes the containers and networks of dead processes. `docker ps -a --filter label=dev.vitehub.sandbox` finds the rest.
-
-The image needs `sh`, coreutils, GNU `find`, and `git` for a checkout. When the image has Corepack, setup runs `corepack enable`, so `pnpm` and `yarn` work. The runtime has no ports, no `cwd` mount, and no durable Home state. `cpu` (vCPUs), `memory` (MiB), and `pidsLimit` (default 4096) map to the `docker run` limits, and `user` runs commands as another image user. `docker` selects another Docker CLI.
+- With `networkPolicy: { allow }` or `credentials`, a pinned `mitmproxy/mitmproxy` broker container is the only exit (HTTP and HTTPS only; raw TCP tunnels are rejected). `"deny-all"` takes no credentials. The Sandbox has no `NET_RAW` capability.
+- Credential values resolve on the ViteHub host for each session and reach only the broker through the Docker CLI environment (never on a command line). The Sandbox gets `vitehub-<NAME>-<random>` in each variable. A placeholder in a URL, over HTTP, to another host, or from an earlier session gets a `403` with a `SANDBOX_BROKER_B00x` code. The broker logs each request as a JSON line without query strings (`docker logs`). The CA private key stays in the broker.
+- Home is `/vitehub/home` and the workspace is `/vitehub/workspace`. Relative file paths are relative to the workspace. `spawn` forwards input only with `stdin: true`. `kill()` signals the process group in the container. Closing the session removes both containers and the network.
+- Each Docker object carries `dev.vitehub.sandbox` and `dev.vitehub.sandbox.owner` (host name and ViteHub server PID). When a process stops before closing its sessions, the first session of the next process on the same host removes containers and networks of dead processes (`docker ps -a --filter label=dev.vitehub.sandbox` finds the rest).
+- When the image has Corepack, setup runs `corepack enable`. `cpu` (vCPUs), `memory` (MiB), and `pidsLimit` (default 4096) map to `docker run` limits; `user` selects another image user, and `docker` selects another Docker CLI.
 
 ## Bring a custom runtime
 
@@ -386,180 +178,10 @@ A Sandbox Task is one job that runs inside one Sandbox. `@vite-hub/sandbox/task`
 
 Apps install [`vite-hub`](https://vitehub.dev/docs/getting-started/installation), turn Sandbox Tasks on with `vitehub({ sandbox: { tasks } })`, and import APIs such as `useSandboxTask` from `vite-hub/sandbox/task`. Import `@vite-hub/sandbox/task` directly in a library. `@vite-hub/sandbox/task/vite` exports `hubSandboxTask()`, the plugin that `vitehub({ sandbox: { tasks } })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
-### Install
+See the docs for Sandbox Task setup, drivers, transfer limits, timeouts, and security:
 
-Install Sandbox, TypeScript, Vite, and the Sandbox provider used by your deployment. Sandbox Tasks read their Definitions with TypeScript at build time. This first run uses Vercel Sandbox:
-
-```sh
-pnpm add vite-hub @vite-hub/sandbox typescript @vercel/sandbox vite
-```
-
-Sandbox Task requires Node.js 24.15 or newer. The Vercel provider accepts `@vercel/sandbox` 3.9 and 4. Vercel execution also requires a Vercel project with Sandbox access. On Vercel, the deployment's OIDC token signs in. Anywhere else, set `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, and `VERCEL_PROJECT_ID`, or run `npx vercel link` and `npx vercel env pull` and load `.env.local`. A build that finds no credentials prints `SANDBOX_TASK_VERCEL_CREDENTIALS_NOT_AT_BUILD`, and a run without them fails with `SANDBOX_TASK_VERCEL_CREDENTIALS_MISSING` in `error.code`.
-
-For Cloudflare, install `@cloudflare/sandbox` 1.x instead and use the ViteHub Cloudflare host integration so it can emit the required Container, Durable Object binding, migration, and Worker exports. Both providers run remote, potentially billed infrastructure.
-
-### Run with Docker in dev and on Node
-
-`vite dev` runs each Sandbox Task in a new local Docker container, on every host, with no provider account. The Node host uses the same `container` driver in production. It needs no package other than `@vite-hub/sandbox`, only a `docker` CLI that reaches a Docker daemon:
-
-```ts fragment
-vitehub({ host: "node", sandbox: { tasks: true } })
-// or, to set the driver explicitly:
-vitehub({ sandbox: { tasks: { driver: "container" } } })
-```
-
-The container driver uses the [caged container runtime](#run-in-a-caged-container) with the `node:24-bookworm` image. Set `image` for another image with `sh` and `node`, `cpu` and `memory` (MiB) for the `docker run` limits, and `docker` for another Docker CLI. `networkPolicy` defaults to `"allow-all"` for a task, so a task can open any TCP or UDP connection, such as to a database. `"deny-all"` has no network exit, and `{ allow }` is the HTTP(S) allowlist through the broker. A policy other than `"allow-all"` needs rootful Docker Engine on native Linux. With `"allow-all"`, the driver also runs on Docker Desktop, OrbStack, WSL, and rootless Docker. On those daemons the container can reach more host routes, so the `executionAuthority` says `network: "unrestricted"`.
-
-When the `docker` CLI is missing or cannot reach a daemon, the run fails with `SANDBOX_TASK_DOCKER_UNAVAILABLE`, and its `fix` names the next step. ViteHub never falls back to a process on the host. In `vite dev`, `remote: true` uses the host's Sandbox instead. `unsafeHostProcess: true` runs trusted tasks as local processes on the `trusted-host` runtime, with no isolation, on macOS, Linux, or WSL only. Nitro's `miniflare` runner cannot run local tasks; select `node-worker`.
-
-In a Docker deploy, the app container needs a Docker daemon. The Dockerfile that `vitehub()` writes for the Node host copies the static `docker` CLI from `docker:29-cli` and shows the default run command, which mounts the host socket:
-
-```sh
-docker run --init -p 3000:3000 --env-file .env \
-  -v /var/run/docker.sock:/var/run/docker.sock --group-add $(stat -c %g /var/run/docker.sock) my-app
-```
-
-With rootless Docker, mount `$XDG_RUNTIME_DIR/docker.sock` and use `--user root` in place of `--group-add`. The socket gives the app root access to the Docker host, so run only your own app this way. To keep the daemon off the app host, remove the mount and set `DOCKER_HOST` to a remote daemon, such as `tcp://sandbox-host:2376` with `DOCKER_TLS_VERIFY=1` and `DOCKER_CERT_PATH` set to a mounted folder with the client certificates. The generated image has no `ssh` client, so `ssh://` hosts do not work there. Or set `sandbox: { tasks: { driver: "vercel" } }` to use Vercel Sandbox with Vercel credentials.
-
-### Run one Sandbox Task
-
-Select the driver in `vitehub()`:
-
-```ts
-// vite.config.ts
-import { vitehub } from "vite-hub";
-import { defineConfig } from "vite";
-
-export default defineConfig({
-  plugins: [vitehub({ sandbox: { tasks: { driver: "vercel" } } })],
-});
-```
-
-Create a package-backed Definition at `server/sandbox-tasks/release-notes/package.json`. The folder path supplies the name `release-notes`, and its manifest owns the timeout for each execution attempt:
-
-```json
-{
-  "private": true,
-  "type": "module",
-  "vitehub": {
-    "sandboxTask": {
-      "timeout": "30s"
-    }
-  }
-}
-```
-
-```ts
-// server/sandbox-tasks/release-notes/index.ts
-interface ReleaseNotesPayload {
-  notes?: string;
-}
-
-export default async function releaseNotes(payload: ReleaseNotesPayload = {}) {
-  return { summary: payload.notes?.split("\n")[0] ?? "" };
-}
-```
-
-Invoke the discovered name from server code. `useSandboxTask(name).run()` returns `[error, data]` and infers its payload and decoded result from the Definition. For example, a `Date` result becomes an ISO string or `null`. A registered handler with a required payload requires that argument at invocation; optional and zero-argument handlers can be invoked without it. The handler's context defaults to `{}` when omitted:
-
-```ts
-// server/api/release-notes.get.ts
-import { defineEventHandler } from "vite-hub/server";
-import { useSandboxTask } from "vite-hub/sandbox/task";
-
-export default defineEventHandler(async () => {
-  const [error, notes] = await useSandboxTask("release-notes").run({
-    notes: "ship it\nadd tests",
-  });
-
-  if (error) throw error;
-
-  return notes;
-});
-```
-
-Build through Vite so discovery and the runtime registry are generated, then start the server and request the route:
-
-```sh
-pnpm vite build
-node .output/server/index.mjs &
-curl http://localhost:3000/api/release-notes
-```
-
-The response is:
-
-```json
-{ "summary": "ship it" }
-```
-
-The Definition entrypoint does not import `@vite-hub/sandbox/task`. ViteHub calls its default function with `(payload, context)` and returns its awaited result.
-
-`useSandboxTask(name).check()` checks provider prerequisites without opening a Sandbox or running the task. It returns `[error, undefined]` or `[undefined, { driver, capabilities, executionAuthority }]`. `capabilities` is the same object as `useSandbox().capabilities` for that driver. On Cloudflare it checks the binding and Container without starting it, and checks for a recent start failure only for a configured `sandboxId`. On Docker it checks the daemon version and any requirements for isolated egress. On Vercel it resolves credentials without verifying API access or prompting for login. A successful check does not guarantee a run will start. `useSandboxTask(name).capabilities` is a property that never throws. When the driver is unknown, every capability is false and `reasons` says why.
-
-Pass `onOutput` to get each stdout and stderr line of the handler while it runs: `useSandboxTask("release-notes").run(payload, { onOutput: line => console.log(line.stream, line.text) })`. The result does not change. If the callback throws or rejects, the run fails with that error.
-
-### Provider and lifecycle limits
-
-- Set `cpu` (vCPUs) and `memory` (MiB) next to `driver`, such as `vitehub({ sandbox: { tasks: { driver: "cloudflare", cpu: 1, memory: 4096 } } })`. They are minimums, and ViteHub picks the smallest driver size that fits both. Vercel gets `resources.vcpus`: 1 or an even number up to 32, with 2048 MiB for each vCPU. Cloudflare gets the smallest instance type from `lite` to `standard-4`, and the default is `standard-1` (1/2 vCPU, 4096 MiB). On Cloudflare the size belongs to the Container class, so it applies to every task of the app. ViteHub keeps the `instance_type` of your own `containers` entry and fails the build when it is smaller than `cpu` or `memory`. `maxInstances` sets the Cloudflare Container limit (default 12).
-- Driver selection belongs to application or host configuration, not to a Definition. `vitehub({ sandbox: { tasks: { driver: "vercel" } } })`, `"cloudflare"`, and `"container"` select a driver. The Node host infers `container`. `vitehub()` infers the driver from its Vercel, Cloudflare, and Node hosts.
-- The container driver starts and removes one container for each run. It runs on the daemon of one host, so its concurrency is the capacity of that daemon.
-- `vitehub.sandboxTask.timeout` is a Duration such as `"30s"`, longer than 0 and no longer than 2147483647 milliseconds. A bare number fails with `RUNTIME_DURATION_INVALID`. Without it, a run stops after 5 minutes on every driver. It bounds one execution attempt after driver startup, including staging and execution. The package install of a project task has its own 5 minute limit, outside the task timeout, and returns `SANDBOX_TASK_PREPARATION_TIMEOUT` with status 504 when it reaches it. Queueing, Sandbox startup, and retry delays can make the complete `run()` call take longer. An elapsed attempt timeout sends an internal abort signal to cancellable driver operations and returns `SANDBOX_TASK_TIMEOUT` in `error.code` with status 504. On Vercel, the Sandbox session gets the task timeout plus 30 seconds because its clock starts before Sandbox setup. ViteHub asks for 5 more minutes when the task installs packages. If the plan does not allow that extra time, ViteHub retries with less time for the install.
-- `vitehub.sandboxTask.transfer` accepts the same transfer limits as `defineSandboxTask()`.
-- Pass `signal` to `run()` when it belongs to a request or Agent Invocation. ViteHub forwards it to Sandbox startup and execution, cancels queued Cloudflare runs and retry backoff, and preserves the caller's abort reason. A Definition timeout remains the independent bound for each execution attempt.
-- A failed run returns the code of the failure in `error.code`, such as `SANDBOX_TASK_HANDLER_ERROR`. `error.details` and `error.cause` keep every detail for server logs. `toResponse(error)` from `@vite-hub/runtime` sends only `code`, `why`, and `fix`, so no stack or process output reaches the client. `why` is the failure message, so a handler must not throw secrets.
-- Vercel Sandbox sessions are closed in a `finally` block after success or failure. Cloudflare also creates and closes a unique Sandbox for each run unless you configure `sandboxId` or pass one to `run()`. Session cleanup failures return an error, even after a successful handler. So do Cloudflare invocation-file cleanup failures in a Sandbox that stays open after the run. A Sandbox that ViteHub closes after the run loses its files when it closes, so ViteHub does not delete them separately.
-- Cloudflare can retry the whole Task before its first command starts. After that, only the transport retries an individual command when a cold start proves it did not run. Handler errors do not replay the Task.
-- An explicit Cloudflare `sandboxId` opts into a shared Sandbox identity. ViteHub deletes invocation-local files after each attempt, caches prepared projects by digest inside that Sandbox, and serializes runs with the same ID within one runtime isolate. Separate Worker isolates can still enter the Sandbox concurrently, so use external coordination when deployment-wide serialization is required. ViteHub leaves an explicitly named Sandbox for idle shutdown after every run, also after a timeout or an abort. A timeout or an abort stops only that run's command, so runs from other isolates keep their Container. `sleepAfter` sets the idle time (default `"5m"`), and `keepAlive: true` raises it to the 6 hour Cloudflare maximum. A Sandbox without an ID still closes after each run, also with `keepAlive: true`.
-
-The `cause` of a failed run keeps the original provider diagnostic. If execution and cleanup both fail, `error.cause` is an `AggregateError` with both failures. The primary error code and message stay unchanged. `toResponse(error)` omits causes.
-
-### Security and isolation
-
-A Sandbox Task Definition name and its typed arguments select work; they are not a permission boundary. Code inside the Sandbox can use whatever filesystem, environment, network, credentials, executables, and child-process authority the selected provider exposes.
-
-Inspect that authority before execution when application policy depends on it:
-
-```ts
-import { useSandboxTask } from "@vite-hub/sandbox/task";
-
-const [error, checked] = await useSandboxTask("release-notes").check();
-console.log(error ?? checked.executionAuthority);
-```
-
-The descriptor reports the provider's complete `ExecutionAuthority`, including dimensions it cannot establish as `unknown`. Set `networkPolicy` in the `vercel`, `cloudflare`, or `container` provider options to limit outbound traffic, keep secrets in server environment or provider configuration, and do not treat container execution alone as authorization for untrusted code.
-
-Payloads, context, and results must be JSON-serializable. Nested `Blob` and `Uint8Array` values cross the Sandbox boundary through invocation-local binary files, and Node.js `Buffer` values retain their type.
-
-ViteHub limits what one run can send across the Sandbox boundary. The payload and context JSON can have at most 4 MiB of UTF-8 text, and so can the result JSON. Each direction can also have at most 64 binary files, 64 MiB of binary data, and 32 levels of nested arrays and objects. Set `transfer` on a Definition to change these limits:
-
-```ts
-import { defineSandboxTask } from "@vite-hub/sandbox/task";
-
-export default defineSandboxTask({
-  transfer: {
-    maxInputBytes: 2_097_152,
-    maxOutputBytes: 8_388_608,
-    maxDepth: 24,
-    maxSidecars: 16,
-    maxSidecarBytes: 16_777_216,
-  },
-  run: async (payload: { image: Blob }) => payload,
-});
-```
-
-Each limit is a whole number from 1 to 1073741824. A run that exceeds a limit fails with `SANDBOX_TASK_TRANSFER_LIMIT`. For input, the run fails before the handler starts and before ViteHub writes a binary file. For output, the run fails before ViteHub parses the result or reads a binary file. The byte limits count the UTF-8 JSON and the bytes of the binary values. The provider still sets its own execution and timeout limits.
-
-### Package projects
-
-ViteHub uses the package manifest's `packageManager`, then a lockfile at that package root, then npm. A matching `pnpm-workspace.yaml` moves preparation to the pnpm Workspace root and carries the transitive `workspace:*` dependency closure into the Sandbox while the entrypoint still runs from its package directory.
-
-Package entrypoints are ESM projects. Keep `"type": "module"`, use explicit relative ESM imports for local `.ts` and `.mts` source, and depend on packages that expose runtime-ready JavaScript. ViteHub compiles reachable local TypeScript without bundling package dependencies or moving relative assets. It rejects CommonJS/CTS, local package aliases and self-references, imports that escape the selected package, and Workspace dependencies that expose TypeScript runtime entries.
-
-Use `<path>.sandbox-task.ts` with `defineSandboxTask()` for a free-form Definition outside `server/sandbox-tasks`. Free-form Definitions use their nearest package project.
-
-### Read more about Sandbox Tasks
-
-- [Sandbox Task guide](https://vitehub.dev/docs/sandbox)
-- [Sandbox execution and security model](https://vitehub.dev/docs/agents/sandboxes)
-- [Runtime and host support](https://vitehub.dev/docs/hosts/support-matrix)
-- [ViteHub security policy](https://github.com/vite-hub/vitehub/blob/main/SECURITY.md)
+- [Sandbox Tasks](https://vitehub.dev/docs/sandbox/tasks) (`useSandboxTask()`, `defineSandboxTask()`, `check()`, `onOutput`, reuse, and warm snapshots)
+- [Sandbox configuration](https://vitehub.dev/docs/sandbox/configure#sandbox-task-packages) (package projects, free-form Definitions, and [transfer limits](https://vitehub.dev/docs/sandbox/configure#transfer-limits))
+- [Sandbox hosts](https://vitehub.dev/docs/sandbox/hosts#drivers) (Docker in dev and on Node, Vercel, Cloudflare, size, and network policy)
+- [Sandbox limits and errors](https://vitehub.dev/docs/sandbox/limits-and-errors#sandbox-task-errors-and-limits) (timeouts, cleanup failures, error responses, Cloudflare retries, and production checks)
+- [Sandbox execution and security model](https://vitehub.dev/docs/agents/sandboxes), [Runtime and host support](https://vitehub.dev/docs/hosts/support-matrix), and [ViteHub security policy](https://github.com/vite-hub/vitehub/blob/main/SECURITY.md)
