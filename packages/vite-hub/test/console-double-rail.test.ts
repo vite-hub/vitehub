@@ -123,3 +123,58 @@ it("opens the sidebar of the page beside the icon rail on a narrow screen and cl
   }
   finally { wrapper.unmount() }
 })
+
+it("stores the width of a section sidebar only after the person resizes it", async () => {
+  const key = "double-rail-test-sidebar-tables"
+  localStorage.removeItem(key)
+  const Page = defineComponent(() => {
+    provideConsoleDashboard("double-rail-test", "rem")
+    return () => h(DashboardSidebar, { id: "tables", defaultSize: 13, minSize: 11, maxSize: 26, resizable: true }, () => "user")
+  })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:path(.*)*", component: { render: () => null } }] })
+  const wrapper = mount(Page, { attachTo: document.body, global: { plugins: [router] } })
+  try {
+    await settle()
+    const root = wrapper.get("[data-slot='root']")
+    const handle = wrapper.get("[data-slot='handle']")
+    expect(root.attributes("style")).toContain("--width: 13rem")
+    expect(localStorage.getItem(key) ?? "").not.toContain("size")
+
+    document.documentElement.style.fontSize = "16px"
+    root.element.getBoundingClientRect = () => new DOMRect(0, 0, 208, 600)
+    await handle.trigger("mousedown", { clientX: 208 })
+    document.dispatchEvent(new MouseEvent("mousemove", { clientX: 288 }))
+    document.dispatchEvent(new MouseEvent("mouseup"))
+    await settle()
+    expect(root.attributes("style")).toContain("--width: 18rem")
+    expect(localStorage.getItem(key)).toContain("\"size\":18")
+
+    await handle.trigger("dblclick")
+    await settle()
+    expect(root.attributes("style")).toContain("--width: 13rem")
+    expect(localStorage.getItem(key)).not.toContain("size")
+  }
+  finally {
+    wrapper.unmount()
+    document.documentElement.style.fontSize = ""
+  }
+})
+
+it("keeps a stored width inside the limits of the sidebar that reads it", async () => {
+  const key = "double-rail-test-sidebar-tables"
+  localStorage.setItem(key, JSON.stringify({ size: 11, collapsed: false }))
+  const Page = defineComponent(() => {
+    provideConsoleDashboard("double-rail-test", "rem")
+    return () => h(DashboardSidebar, { id: "tables", defaultSize: 15, minSize: 12, maxSize: 24, resizable: true }, () => "user")
+  })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:path(.*)*", component: { render: () => null } }] })
+  const wrapper = mount(Page, { attachTo: document.body, global: { plugins: [router] } })
+  try {
+    await settle()
+    expect(wrapper.get("[data-slot='root']").attributes("style")).toContain("--width: 12rem")
+  }
+  finally {
+    wrapper.unmount()
+    localStorage.removeItem(key)
+  }
+})
