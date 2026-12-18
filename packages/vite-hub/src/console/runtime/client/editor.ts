@@ -1,6 +1,5 @@
 import { DOMSerializer } from "@tiptap/pm/model"
 import { ContentImage } from "@vite-hub/content/editor"
-import { writeComponentProp } from "comark-ui/editor/props"
 import { projectAppUrl } from "./project"
 import type { DOMOutputSpec } from "@tiptap/pm/model"
 import type { ConsoleDocumentComponent } from "../definitions"
@@ -64,16 +63,7 @@ export function consoleEditorComponents(components: readonly ConsoleDocumentComp
   return (components ?? []).filter(component => /^[a-z][a-z0-9-]*$/.test(component.name))
 }
 
-export { componentPropName, readComponentProp, writeComponentProp } from "comark-ui/editor/props"
-
-/** Encode defaults like edits, including bindings and typed literals. */
-export function consoleComponentDefaults(component: ConsoleDocumentComponent): Record<string, unknown> {
-  let props: Record<string, unknown> = {}
-  for (const [name, prop] of Object.entries(component.props)) {
-    if (prop.default !== undefined) props = writeComponentProp(props, name, prop.default) ?? {}
-  }
-  return props
-}
+export { componentDefaults as consoleComponentDefaults, componentPropName, readComponentProp, writeComponentProp } from "@vite-hub/content/editor"
 
 /** The `/` menu: basic blocks, media, then the components of the collection. */
 export function consoleSlashGroups(components: readonly ConsoleDocumentComponent[]): ConsoleSlashGroup[] {

@@ -366,7 +366,7 @@ export interface BlobServeResponseOptions {
   headers?: Record<string, string>
   /**
    * Serve a resized, cropped, or re-encoded image. The generated serve route reads it from `?w=&h=&fit=&fmt=&q=&crop=`.
-   * Non-image objects, GIF, SVG, and stores without an image transformer serve the original.
+   * Non-image objects, GIF and SVG serve the original. Manual replacements also work without a transformer.
    */
   variant?: BlobImageVariant
   /** Serve and cache a derived object without exposing the original. Takes precedence over `variant`. */
