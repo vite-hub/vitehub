@@ -232,6 +232,35 @@ Without a layer, give it a `client` and `subject`, or a `comments` state.
 
 The panel keeps its own open thread. A click outside does not close it, because the panel stays on screen.
 
+With `inline`, a click on a row opens the thread in that row. The other rows stay in place, and Close shows the row again. `unnumbered` leaves out the number of each row.
+
+To let a reader pick where comments come from, give `sources` a list of `{ id, label, icon }`. The panel shows one chip for each source after Open and Resolved, and `v-model:active-sources` holds the ids that are on. The panel does not know which thread belongs to a source, so filter the threads of the state you pass:
+
+::example{name="CommentPanelInlineExample" kit height=8}
+::
+
+```vue
+<script setup lang="ts">
+import { useComments } from "vite-hub/ui/headless";
+import { computed, ref } from "vue";
+
+const sources = [
+  { id: "app", label: "App", icon: "i-lucide-message-square" },
+  { id: "import", label: "Imported", icon: "i-lucide-download" },
+];
+const active = ref(["app", "import"]);
+const state = useComments({ client, subject });
+const comments = {
+  ...state,
+  threads: computed(() => state.threads.value.filter((thread) => active.value.includes(thread.messages[0]?.actor?.via ? "import" : "app"))),
+};
+</script>
+
+<template>
+  <CommentPanel v-model:active-sources="active" :comments :sources inline unnumbered />
+</template>
+```
+
 Each row shows the number, author, start of the first message as plain text, and facts such as the reply count. The `preview` slot replaces the text, and the `row` slot replaces the whole row. Both get `{ thread, text }`, where `text` is the default row text. Render `text` for rows you don't change. To group threads under headings, give `group` a function that returns a thread's heading, or `undefined` for none. Threads without a heading come first, then each group in order of first appearance. The `group-header` slot gets `{ group, threads }`:
 
 ```vue
@@ -489,7 +518,7 @@ Read more in the [`@vite-hub/comments` README](https://github.com/vite-hub/viteh
 - A pin is a button. Its label has the number, author, and start of the comment, such as "Comment 3 by Ana Ruiz: Make this bigger", and says when the thread is resolved. `aria-expanded` shows if its thread is open.
 - An open thread is a `dialog` named "Comment 3". Opening it moves focus into it. Closing it returns focus to its pin, unless the reader moved focus elsewhere.
 - The composer has a label. Its box is a `combobox`. While the mention menu is open, the box has `aria-expanded="true"`, `aria-controls`, and `aria-activedescendant`. The menu is a `listbox`. A menu with no one to show is a `status` with one line and no options, so the box keeps `aria-expanded="false"`.
-- In `CommentPanel`, threads are buttons in a list. Back moves focus to the thread that was open. The Open and Resolved filters have `aria-pressed`.
+- In `CommentPanel`, threads are buttons in a list. Back moves focus to the thread that was open, and so does Close of an `inline` thread. The Open and Resolved filters have `aria-pressed`. Each source chip is a button with `aria-pressed`, in a group named "Sources".
 - Deleting the first message asks first, because it deletes the thread.
 - The toolbar is a `toolbar`. The comment button has `aria-pressed` and `aria-keyshortcuts="C"`.
 - The bar over selected text is a `group` named "Selected text". Its buttons have `aria-keyshortcuts`, `C` for Comment and `E` for Suggest.
@@ -831,6 +860,11 @@ The thread list, one thread, and a page box in one surface. Renders a `section` 
 | `allowEmpty` | `boolean` | `false` | Allow a new page comment with files and no text. |
 | `people` | `CommentUser[]` | `[]` | People messages may mention, besides the people the state knows. |
 | `group` | `(thread: CommentThread) => string \| undefined` | | The group heading of a row. Rows without a group come first. |
+| `inline` | `boolean` | `false` | A click on a row opens its thread in that row, and the list stays. `data-view` stays `list`. |
+| `unnumbered` | `boolean` | `false` | Leave out the number of each row. |
+| `sources` | `{ id: string, label: string, icon?: string \| Component }[]` | | Chips in the list's top row, one for each place comments come from. `icon` is an icon name or a component. |
+| `activeSources` | `string[]` | | The ids of the sources that are on. Use `v-model:active-sources`. Without it, the panel keeps its own. |
+| `defaultActiveSources` | `string[]` | | The ids that are on at the start, when the panel keeps its own. Defaults to all. |
 
 #### Events
 
@@ -838,6 +872,7 @@ The thread list, one thread, and a page box in one surface. Renders a `section` 
 | --- | --- |
 | `update:thread` | A thread opened, or Back was pressed. Gets the id or `null`. |
 | `update:status` | Open or Resolved was pressed. Gets the status. |
+| `update:activeSources` | A source chip was pressed. Gets the ids that are on, in the order of `sources`. |
 | `select` | A listed thread was clicked. Gets the thread. |
 
 #### Slots
