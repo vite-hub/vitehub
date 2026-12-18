@@ -21,7 +21,7 @@ import { ActivityTimeline, mergeActivity } from "vite-hub/ui";
 
 ## Usage
 
-An event has an `id`, a `source`, a time `at`, and a `summary` without the actor. A `TicketEvent` of `@vite-hub/forge/tickets` needs only a `source`. `mergeActivity()` merges the lists of each source into one list by time:
+An event has an `id`, a `source`, a time `at`, and a `summary` without the actor. It can have a `url` or `selectable: true`. A `TicketEvent` of `@vite-hub/forge/tickets` needs only a `source`. `mergeActivity()` merges the lists of each source into one list by time:
 
 ```vue
 <script setup lang="ts">
@@ -32,7 +32,7 @@ const events = computed(() => mergeActivity([ticket.map(event => ({ ...event, so
 </script>
 
 <template>
-  <ActivityTimeline :events="events" order="oldest" />
+  <ActivityTimeline :events="events" />
 </template>
 ```
 
@@ -48,9 +48,10 @@ The component has an icon for the sources `pull_request`, `ticket`, `comment` an
 
 ## Features
 
-- `order` puts the newest or the oldest event first. Events with the same time keep the order that you gave.
+- `order` puts the oldest or the newest event first. The oldest is first by default. Events with the same time keep the order that you gave.
 - Each day has a heading. Before the page mounts, a day is the UTC day, so the server and the browser agree. Then it is the day of the reader, or of `time-zone`.
 - An event with a `url` is a link, and a click emits `select`. Call `event.preventDefault()` to handle the click in your app.
+- An event with `selectable: true` and no `url` is a button that emits `select`, for example to open the thread of a comment. Other events are plain text.
 - With no events, the timeline shows `empty-label`, or the `empty` slot.
 - `loading` shows a skeleton.
 
@@ -58,7 +59,7 @@ The component has an icon for the sources `pull_request`, `ticket`, `comment` an
 
 | Function                               | Returns                 | Description                                                                         |
 | -------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------- |
-| `mergeActivity(lists, order?)`         | `ActivityTimelineEvent[]` | One new list sorted by time, `"newest"` first by default. Equal times keep their order. |
+| `mergeActivity(lists, order?)`         | `ActivityTimelineEvent[]` | One new list sorted by time, `"oldest"` first by default. Equal times keep their order. |
 | `groupActivityByDay(events, timeZone?)` | `ActivityTimelineDay[]` | Consecutive events of the same day, as `{ day: "2026-12-18", events }`.             |
 
 ## Accessibility
@@ -76,7 +77,7 @@ Renders a `section` with `data-slot="activity-timeline"` and `data-order`. Slots
 | Prop         | Type                      | Default             | Description                                                      |
 | ------------ | ------------------------- | ------------------- | ---------------------------------------------------------------- |
 | `events`     | `ActivityTimelineEvent[]` | Required            | The events, in any order.                                        |
-| `order`      | `"newest" \| "oldest"`    | `"newest"`          | Which event comes first.                                         |
+| `order`      | `"newest" \| "oldest"`    | `"oldest"`          | Which event comes first.                                         |
 | `timeZone`   | `string`                  |                     | The IANA time zone of the days. The default is the reader's zone. |
 | `locale`     | `string`                  | `"en"`              | A BCP 47 tag for the dates and the times.                        |
 | `loading`    | `boolean`                 | `false`             | Shows a skeleton in place of the events.                         |
@@ -87,7 +88,7 @@ Renders a `section` with `data-slot="activity-timeline"` and `data-order`. Slots
 
 | Event    | Payload                                             | Description                        |
 | -------- | --------------------------------------------------- | ---------------------------------- |
-| `select` | `{ item: ActivityTimelineEvent; event: MouseEvent }` | The reader opened a linked event.  |
+| `select` | `{ item: ActivityTimelineEvent; event: MouseEvent }` | The reader opened a link or a selectable event. |
 
 ## Related
 

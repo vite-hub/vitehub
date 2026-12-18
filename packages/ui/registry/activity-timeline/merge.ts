@@ -2,7 +2,7 @@ import type { ActivityTimelineDay, ActivityTimelineEvent, ActivityTimelineOrder 
 
 const time = (event: ActivityTimelineEvent) => new Date(event.at).getTime();
 
-export function mergeActivity<T extends ActivityTimelineEvent>(lists: readonly (readonly T[])[], order: ActivityTimelineOrder = "newest"): T[] {
+export function mergeActivity<T extends ActivityTimelineEvent>(lists: readonly (readonly T[])[], order: ActivityTimelineOrder = "oldest"): T[] {
   const direction = order === "newest" ? -1 : 1;
   return lists.flat().sort((a, b) => direction * (time(a) - time(b)));
 }

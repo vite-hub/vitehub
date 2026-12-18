@@ -18,6 +18,7 @@ export interface ActivityTimelineEvent {
   actor?: ActivityTimelinePerson;
   summary: string;
   url?: string;
+  selectable?: boolean;
 }
 
 export interface ActivityTimelineDay<T extends ActivityTimelineEvent = ActivityTimelineEvent> {

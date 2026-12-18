@@ -48,6 +48,17 @@ describe("TicketView", () => {
     expect(pulls.map(pull => pull.text())).toEqual(["acme/calendar #128Fix the month rangeOpen", "Only a titleMerged"]);
     expect(pulls[0]!.get("a").attributes("href")).toBe("https://example.com/pull/128");
     expect(pulls[1]!.find("a").exists()).toBe(false);
+    expect(pulls[1]!.get("button").attributes("type")).toBe("button");
+  });
+
+  it("tells the app which linked pull request the reader opened, with or without a link", async () => {
+    const wrapper = mount(TicketView, { props: { ticket } });
+    const links = wrapper.findAll(slot("pull-request-link"));
+    await links[1]!.trigger("click");
+    await links[0]!.trigger("click");
+    const opened = wrapper.emitted<[{ pullRequest: TicketViewTicket["pullRequests"][number]; event: MouseEvent }]>("open")!;
+    expect(opened.map(([request]) => request.pullRequest)).toEqual([ticket.pullRequests[1], ticket.pullRequests[0]]);
+    expect(opened[0]![0].event).toBeInstanceOf(MouseEvent);
   });
 
   it("shows the state against the ordered states, read-only without the capability", () => {

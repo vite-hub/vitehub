@@ -44,7 +44,7 @@
             "newest",
             "oldest"
           ],
-          "default": "\"newest\""
+          "default": "\"oldest\""
         },
         {
           "name": "timeZone",

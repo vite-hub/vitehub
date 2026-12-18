@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./pull-request-view.css";
-import { ArrowRight, Check, ChevronRight, CircleCheck, CircleDashed, CircleDot, CircleMinus, CircleX, ExternalLink, FileDiff, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, MessageSquare, Tag, Users } from "@lucide/vue";
+import { ArrowLeft, Check, ChevronRight, CircleCheck, CircleDashed, CircleDot, CircleMinus, CircleX, ExternalLink, FileDiff, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, MessageSquare, Tag, Users } from "@lucide/vue";
 import { computed, ref, useId } from "vue";
 import { Avatar } from "../avatar/index.ts";
 import { initials } from "../avatar-stack/initials.ts";
@@ -10,7 +10,7 @@ import { Button } from "../button/index.ts";
 import { RelativeTime } from "../relative-time/index.ts";
 import { Skeleton } from "../skeleton/index.ts";
 import { Textarea } from "../textarea/index.ts";
-import type { PullRequestViewCheckState, PullRequestViewEmits, PullRequestViewMergeState, PullRequestViewProps, PullRequestViewReviewEvent, PullRequestViewReviewState, PullRequestViewSlots } from "./types.ts";
+import type { PullRequestViewCheckState, PullRequestViewEmits, PullRequestViewMergeState, PullRequestViewProps, PullRequestViewReviewEvent, PullRequestViewReviewState, PullRequestViewSlots, PullRequestViewState } from "./types.ts";
 
 defineOptions({ name: "PullRequestView" });
 
@@ -30,12 +30,12 @@ const props = withDefaults(defineProps<PullRequestViewProps>(), {
 const emit = defineEmits<PullRequestViewEmits>();
 defineSlots<PullRequestViewSlots>();
 
-const states = {
+const states: Record<"draft" | Exclude<PullRequestViewState, "unknown">, { label: string; tone: BadgeTone; icon: typeof GitPullRequest }> = {
   draft: { label: "Draft", tone: "neutral", icon: GitPullRequestDraft },
   open: { label: "Open", tone: "success", icon: GitPullRequest },
   merged: { label: "Merged", tone: "info", icon: GitMerge },
   closed: { label: "Closed", tone: "error", icon: GitPullRequestClosed },
-} satisfies Record<string, { label: string; tone: BadgeTone; icon: unknown }>;
+};
 const checkStates: Record<PullRequestViewCheckState, { label: string; icon: typeof CircleCheck }> = {
   success: { label: "Passed", icon: CircleCheck },
   failure: { label: "Failed", icon: CircleX },
@@ -169,9 +169,9 @@ const hiddenChecks = computed(() => (props.checks?.length ?? 0) - props.maxCheck
           </p>
           <div v-if="pull.branches || files !== undefined" data-slot="pull-request-view-refs">
             <span v-if="pull.branches" data-slot="pull-request-view-branches" role="group" :aria-label="`${pull.branches.head.ref} into ${pull.branches.base.ref}`">
-              <span data-slot="pull-request-view-branch">{{ pull.branches.head.ref }}</span>
-              <ArrowRight aria-hidden="true" />
               <span data-slot="pull-request-view-branch">{{ pull.branches.base.ref }}</span>
+              <ArrowLeft aria-hidden="true" />
+              <span data-slot="pull-request-view-branch">{{ pull.branches.head.ref }}</span>
             </span>
             <button v-if="files !== undefined" type="button" data-slot="pull-request-view-stats" title="Open the diff" @click="emit('open', { target: 'diff' })">
               <FileDiff aria-hidden="true" />

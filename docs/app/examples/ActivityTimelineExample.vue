@@ -17,7 +17,7 @@ const pull: ActivityTimelineEvent[] = [
   { id: "p2", source: "check", at: now - 4.5 * hour, summary: "7 checks passed" },
 ];
 const comments: ActivityTimelineEvent[] = [
-  { id: "c1", source: "comment", at: now - 2 * hour, actor: mira, summary: "commented on the preview" },
+  { id: "c1", source: "comment", at: now - 2 * hour, actor: mira, summary: "commented on the preview", selectable: true },
 ];
 
 const events = mergeActivity([ticket, pull, comments]);

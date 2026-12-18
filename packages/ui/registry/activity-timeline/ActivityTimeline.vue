@@ -7,12 +7,12 @@ import { Empty } from "../empty/index.ts";
 import { RelativeTime } from "../relative-time/index.ts";
 import { Skeleton } from "../skeleton/index.ts";
 import { groupActivityByDay, mergeActivity } from "./merge.ts";
-import type { ActivityTimelineEmits, ActivityTimelineProps, ActivityTimelineSlots } from "./types.ts";
+import type { ActivityTimelineEmits, ActivityTimelineEvent, ActivityTimelineProps, ActivityTimelineSlots } from "./types.ts";
 
 defineOptions({ name: "ActivityTimeline" });
 
 const props = withDefaults(defineProps<ActivityTimelineProps>(), {
-  order: "newest",
+  order: "oldest",
   locale: "en",
   label: "Activity",
   emptyLabel: "No activity yet",
@@ -21,6 +21,8 @@ const emit = defineEmits<ActivityTimelineEmits>();
 defineSlots<ActivityTimelineSlots>();
 
 const icons: Record<string, typeof Activity> = { pull_request: GitPullRequest, ticket: Ticket, comment: MessageSquare, check: CircleCheck };
+
+const tag = (event: ActivityTimelineEvent) => event.url ? "a" : event.selectable ? "button" : "span";
 
 const mounted = ref(false);
 onMounted(() => {
@@ -48,10 +50,11 @@ const dayLabel = computed(() => new Intl.DateTimeFormat(props.locale, { timeZone
               <slot name="icon" :event="event"><component :is="icons[event.source] ?? Activity" /></slot>
             </span>
             <component
-              :is="event.url ? 'a' : 'span'"
+              :is="tag(event)"
               data-slot="activity-timeline-text"
               :href="event.url"
-              @click="event.url && emit('select', { item: event, event: $event })"
+              :type="tag(event) === 'button' ? 'button' : undefined"
+              @click="tag(event) !== 'span' && emit('select', { item: event, event: $event })"
             >
               <span v-if="event.actor" data-slot="activity-timeline-actor">{{ event.actor.name ?? event.actor.login }}</span>
               <span data-slot="activity-timeline-summary">{{ event.summary }}</span>

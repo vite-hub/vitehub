@@ -44,7 +44,7 @@ describe("PullRequestView", () => {
     expect(wrapper.get(slot("state")).text()).toBe("Open");
     expect(wrapper.get(slot("author-name")).text()).toBe("Leo Park");
     expect(wrapper.get(`${slot("author")} time`).attributes("datetime")).toBe("2026-12-18T09:00:00Z");
-    expect(wrapper.findAll(slot("branch")).map(branch => branch.text())).toEqual(["fix/month-range", "main"]);
+    expect(wrapper.findAll(slot("branch")).map(branch => branch.text())).toEqual(["main", "fix/month-range"]);
     expect(wrapper.get(slot("branches")).attributes("aria-label")).toBe("fix/month-range into main");
     expect(wrapper.get(slot("stats")).text()).toBe("1 file+12−3");
     expect(wrapper.get(slot("description")).text()).toBe("Rendered by the app");

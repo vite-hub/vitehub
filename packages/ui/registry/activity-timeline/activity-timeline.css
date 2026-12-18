@@ -89,12 +89,21 @@
     text-decoration: none;
   }
 
-  a[data-slot="activity-timeline-text"]:hover > [data-slot="activity-timeline-summary"] {
+  button[data-slot="activity-timeline-text"] {
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+    font: inherit;
+    padding-inline: 0;
+    text-align: start;
+  }
+
+  :is(a, button)[data-slot="activity-timeline-text"]:hover > [data-slot="activity-timeline-summary"] {
     text-decoration: underline;
     text-underline-offset: 3px;
   }
 
-  a[data-slot="activity-timeline-text"]:focus-visible {
+  :is(a, button)[data-slot="activity-timeline-text"]:focus-visible {
     outline: 2px solid var(--vh-ring);
     outline-offset: 2px;
   }

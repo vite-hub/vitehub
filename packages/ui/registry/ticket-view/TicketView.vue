@@ -123,10 +123,11 @@ function check(item: TicketViewChecklistItem, event: Event) {
               <ul>
                 <li v-for="(pullRequest, index) in ticket.pullRequests" :key="index" data-slot="ticket-view-pull-request" :data-pull="pullRequest.state">
                   <component
-                    :is="pullRequest.url ? 'a' : 'span'"
+                    :is="pullRequest.url ? 'a' : 'button'"
                     data-slot="ticket-view-pull-request-link"
                     :href="pullRequest.url"
-                    @click="pullRequest.url && emit('open', { pullRequest, event: $event })"
+                    :type="pullRequest.url ? undefined : 'button'"
+                    @click="emit('open', { pullRequest, event: $event })"
                   >
                     <span v-if="pullName(pullRequest)" data-slot="ticket-view-pull-request-name">{{ pullName(pullRequest) }}</span>
                     <span data-slot="ticket-view-pull-request-title">{{ pullRequest.title }}</span>

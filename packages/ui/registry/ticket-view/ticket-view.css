@@ -250,7 +250,16 @@
     text-decoration: none;
   }
 
-  a[data-slot="ticket-view-pull-request-link"]:hover {
+  button[data-slot="ticket-view-pull-request-link"] {
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+    font: inherit;
+    padding: 0;
+    text-align: start;
+  }
+
+  [data-slot="ticket-view-pull-request-link"]:hover {
     text-decoration: underline;
     text-underline-offset: 3px;
   }

@@ -15,7 +15,7 @@ const ticket: ActivityTimelineEvent[] = [
   { id: "t2", source: "ticket", kind: "opened", at: at(16, 8).getTime(), actor: { login: "mira", name: "Mira Chen" }, summary: "opened NOR-142" },
 ];
 const others: ActivityTimelineEvent[] = [
-  { id: "c1", source: "comment", at: at(18, 10), actor: { login: "max" }, summary: "commented on the preview" },
+  { id: "c1", source: "comment", at: at(18, 10), actor: { login: "max" }, summary: "commented on the preview", selectable: true },
   { id: "k1", source: "check", at: at(17, 12), summary: "3 checks passed" },
 ];
 
@@ -23,12 +23,12 @@ const ids = (events: ActivityTimelineEvent[]) => events.map(event => event.id);
 const slot = (name: string) => `[data-slot="activity-timeline-${name}"]`;
 
 describe("mergeActivity", () => {
-  it("merges the lists by time, newest first, and keeps the given order of equal times", () => {
-    expect(ids(mergeActivity([pull, ticket, others]))).toEqual(["p2", "c1", "k1", "p1", "t1", "t2"]);
+  it("merges the lists by time, oldest first, and keeps the given order of equal times", () => {
+    expect(ids(mergeActivity([pull, ticket, others]))).toEqual(["t2", "p1", "t1", "k1", "p2", "c1"]);
   });
 
-  it("merges oldest first with the same order of equal times", () => {
-    expect(ids(mergeActivity([pull, ticket, others], "oldest"))).toEqual(["t2", "p1", "t1", "k1", "p2", "c1"]);
+  it("merges newest first with the same order of equal times", () => {
+    expect(ids(mergeActivity([pull, ticket, others], "newest"))).toEqual(["p2", "c1", "k1", "p1", "t1", "t2"]);
   });
 
   it("returns a new list and accepts none", () => {
@@ -54,27 +54,28 @@ describe("ActivityTimeline", () => {
 
     expect(wrapper.attributes("data-slot")).toBe("activity-timeline");
     const days = wrapper.findAll(slot("day"));
-    expect(days.map(day => day.get("h3").text())).toEqual(["Fri, Dec 18", "Thu, Dec 17", "Wed, Dec 16"]);
-    expect(days.map(day => day.get("h3 time").attributes("datetime"))).toEqual(["2026-12-18", "2026-12-17", "2026-12-16"]);
-    expect(days.map(day => day.findAll("li").length)).toEqual([2, 3, 1]);
+    expect(wrapper.attributes("data-order")).toBe("oldest");
+    expect(days.map(day => day.get("h3").text())).toEqual(["Wed, Dec 16", "Thu, Dec 17", "Fri, Dec 18"]);
+    expect(days.map(day => day.get("h3 time").attributes("datetime"))).toEqual(["2026-12-16", "2026-12-17", "2026-12-18"]);
+    expect(days.map(day => day.findAll("li").length)).toEqual([1, 3, 2]);
 
     const events = wrapper.findAll(slot("event"));
-    expect(events.map(event => event.attributes("data-source"))).toEqual(["pull_request", "comment", "check", "pull_request", "ticket", "ticket"]);
-    expect(events[3]!.get(slot("actor")).text()).toBe("Leo Park");
-    expect(events[3]!.get(slot("summary")).text()).toBe("opened pull request #128");
-    expect(events[3]!.get("a").attributes("href")).toBe("https://example.com/pull/128");
-    expect(events[3]!.get(`${slot("text")} time`).attributes("datetime")).toBe("2026-12-17T09:00:00Z");
-    expect(events[2]!.find(slot("actor")).exists()).toBe(false);
-    expect(events[2]!.find("a").exists()).toBe(false);
+    expect(events.map(event => event.attributes("data-source"))).toEqual(["ticket", "pull_request", "ticket", "check", "pull_request", "comment"]);
+    expect(events[1]!.get(slot("actor")).text()).toBe("Leo Park");
+    expect(events[1]!.get(slot("summary")).text()).toBe("opened pull request #128");
+    expect(events[1]!.get("a").attributes("href")).toBe("https://example.com/pull/128");
+    expect(events[1]!.get(`${slot("text")} time`).attributes("datetime")).toBe("2026-12-17T09:00:00Z");
+    expect(events[3]!.find(slot("actor")).exists()).toBe(false);
+    expect(events[3]!.find("a, button").exists()).toBe(false);
     expect(events.every(event => event.find(`${slot("icon")} svg`).exists())).toBe(true);
   });
 
-  it("reads oldest first on request and takes the app's icon", () => {
+  it("reads newest first on request and takes the app's icon", () => {
     const wrapper = mount(ActivityTimeline, {
-      props: { events: [...pull, ...ticket], order: "oldest", timeZone: "UTC" },
+      props: { events: [...pull, ...ticket], order: "newest", timeZone: "UTC" },
       slots: { icon: ({ event }: { event: ActivityTimelineEvent }) => h("b", event.source) },
     });
-    expect(wrapper.findAll(slot("event")).map(event => event.get(slot("icon")).text())).toEqual(["ticket", "pull_request", "ticket", "pull_request"]);
+    expect(wrapper.findAll(slot("event")).map(event => event.get(slot("icon")).text())).toEqual(["pull_request", "pull_request", "ticket", "ticket"]);
   });
 
   it("tells the app which linked event the reader opened", async () => {
@@ -82,6 +83,18 @@ describe("ActivityTimeline", () => {
     await wrapper.get("a").trigger("click");
     const [payload] = wrapper.emitted<[{ item: ActivityTimelineEvent; event: MouseEvent }]>("select")![0]!;
     expect(payload.item).toEqual(pull[0]);
+    expect(payload.event).toBeInstanceOf(MouseEvent);
+  });
+
+  it("makes a selectable event without a link a button that tells the app", async () => {
+    const wrapper = mount(ActivityTimeline, { props: { events: others, timeZone: "UTC" } });
+    const button = wrapper.get(`button${slot("text")}`);
+    expect(button.attributes("type")).toBe("button");
+    expect(button.text()).toContain("commented on the preview");
+    expect(wrapper.findAll("button")).toHaveLength(1);
+    await button.trigger("click");
+    const [payload] = wrapper.emitted<[{ item: ActivityTimelineEvent; event: MouseEvent }]>("select")![0]!;
+    expect(payload.item).toEqual(others[0]);
     expect(payload.event).toBeInstanceOf(MouseEvent);
   });
 

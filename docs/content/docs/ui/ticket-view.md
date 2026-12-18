@@ -51,7 +51,7 @@ const emit = defineEmits<{ state: [id: string]; item: [id: string, done: boolean
 - The current state shows among `ticket.states`, in the order of the tracker. With `can-set-state`, each state is a button that emits `move`.
 - With `can-check`, each checklist item is a checkbox that emits `check`. Without it, the checklist is a read-only list.
 - The component does not change the ticket. A state or a checkbox changes when you pass the new ticket.
-- A linked pull request with a `url` is a link, and a click emits `open`. Call `event.preventDefault()` to show the pull request in your app.
+- A click on a linked pull request emits `open`. With a `url` it is a link: call `event.preventDefault()` to show the pull request in your app. Without a `url` it is a button.
 - A part with no data does not show: no assignees, no priority, no labels, no pull requests, no checklist.
 - `loading` shows a skeleton in place of the ticket.
 
