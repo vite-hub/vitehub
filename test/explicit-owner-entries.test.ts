@@ -82,6 +82,7 @@ const knownRelativeStarExports: Record<string, readonly string[]> = {
     "./components/comments.ts",
     "./components/connection-status.ts",
     "./components/copy-button.ts",
+    "./components/browser-frame.ts",
     "./components/device-frame.ts",
     "./components/filter-search.ts",
     "./components/marker.ts",
