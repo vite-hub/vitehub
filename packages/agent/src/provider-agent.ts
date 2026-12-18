@@ -10,6 +10,9 @@ import type { ChatGPTGateway } from "@vite-hub/gateways"
 import { copyProviderCallbackMetadata, providerCallbackMetadata, withProviderCallbackMetadata } from "./internal/provider-callback-metadata.ts"
 import { protectGeneratedProviderGitFiles, unmergedProviderGitFiles } from "./internal/generated-provider-git-files.ts"
 import { preparedProviderCheckoutHead } from "./internal/prepared-provider-checkout.ts"
+import { installCodexPlugins } from "./internal/codex-plugins.ts"
+import { getLoadedPlugins } from "./internal/plugin-loader.ts"
+import { pluginDiagnostics } from "./plugin-diagnostics.ts"
 import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs, withCodexIsolation } from "./internal/codex-launch-args.ts"
 import { agentDriverGatewayReplacesHome, agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayEnvironment } from "./internal/agent-gateway.ts"
 import type { ResolvedAgentDriverGateway } from "./internal/agent-gateway.ts"
@@ -132,6 +135,8 @@ export interface ProviderAgentAdapterOptions<
   instructions?: AgentAdapterInstructions<TRuntimeConfig>
   /** Codex only. Run Codex in a private Home and turn off the host features. See `CodexDriverOptions.isolated`. */
   isolated?: boolean
+  /** Codex only. Keys of `agentPlugins()` that Codex loads natively. See `CodexDriverOptions.plugins`. */
+  plugins?: string[]
   launch?: AgentProviderLaunchResolver<TRuntimeConfig>
   model?: string
   permissions?: AgentProviderPermissions
@@ -3265,7 +3270,25 @@ async function startProviderDriver<
       : []),
     ...(state.codexCredentialHome ? ['-c "cli_auth_credentials_store=\\"file\\""'] : []),
   ].filter(Boolean).join(" ") || undefined
-  const launchArgs = isolated ? withCodexIsolation(combinedLaunchArgs) : combinedLaunchArgs
+  const nativePlugins = isolated && options.plugins?.length ? options.plugins : undefined
+  if (nativePlugins) {
+    if (!isolatedCodexHome || !temporaryRoot || emulatedCodexHome || gateway?.chatgpt || typeof providerCommand !== "string") throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
+    const loaded = new Map(getLoadedPlugins(context.context).map(plugin => [plugin.key, plugin]))
+    await waitForProviderOperation(installCodexPlugins({
+      codex: providerCommand,
+      cwd: state.providerCwd,
+      env: state.providerRuntimeEnvironment,
+      home: isolatedCodexHome,
+      signal: effectiveSignal,
+      stage: join(temporaryRoot.root, "codex-plugins"),
+      plugins: nativePlugins.map((key) => {
+        const plugin = loaded.get(key)
+        if (!plugin) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_NOT_LOADED({ plugin: key })
+        return plugin
+      }),
+    }), effectiveSignal)
+  }
+  const launchArgs = isolated ? withCodexIsolation(combinedLaunchArgs, { plugins: Boolean(nativePlugins) }) : combinedLaunchArgs
   if (options.provider === "claude-code"
     && materializeInstructions
     && typeof options.providerSettings?.launchArgs === "string"
