@@ -116,6 +116,7 @@ import type { SandboxDefinition, SandboxToolchain } from "@vite-hub/sandbox"
 import { redactCredentialText } from "./internal/credential-redaction.ts"
 import { createWorkspaceSetupObservers } from "./internal/workspace-observability.ts"
 import { agentDiagnostics } from "./agent-diagnostics.ts"
+import { stageClaudePlugins } from "./internal/claude-plugin.ts"
 
 export interface ProviderAgentAdapterOptions<
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
@@ -135,7 +136,7 @@ export interface ProviderAgentAdapterOptions<
   instructions?: AgentAdapterInstructions<TRuntimeConfig>
   /** Codex only. Run Codex in a private Home and turn off the host features. See `CodexDriverOptions.isolated`. */
   isolated?: boolean
-  /** Codex only. Keys of `agentPlugins()` that Codex loads natively. See `CodexDriverOptions.plugins`. */
+  /** Keys of `agentPlugins()` that Codex or Claude Code loads natively. See `CodexDriverOptions.plugins` and `ClaudeCodeDriverOptions.plugins`. */
   plugins?: string[]
   launch?: AgentProviderLaunchResolver<TRuntimeConfig>
   model?: string
@@ -2993,6 +2994,20 @@ async function startProviderDriver<
       : {}),
   })
   if (options.provider === "antigravity" && options.launch === undefined) preserveAntigravityInstallPath(state.providerRuntimeEnvironment)
+  let claudePluginArgs: string | undefined
+  if (options.provider === "claude-code" && options.plugins?.length && !auxiliary) {
+    if (!temporaryRoot) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "the Agent runs Claude Code in a Sandbox." })
+    if (providerEnvironmentOverrides?.CLAUDE_CONFIG_DIR !== undefined) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNSUPPORTED({ driver: "claudeCodeDriver", problem: "driver.env sets CLAUDE_CONFIG_DIR." })
+    const loaded = getLoadedPlugins(context.context)
+    const plugins = options.plugins.map((key) => {
+      const plugin = loaded.find(candidate => candidate.key === key)
+      if (!plugin) throw agentDiagnostics.AGENT_PLUGIN_DRIVER_UNKNOWN({ driver: "claudeCodeDriver", plugin: key })
+      return plugin
+    })
+    const staged = await stageClaudePlugins(plugins, join(temporaryRoot.root, "claude-plugins"))
+    state.providerRuntimeEnvironment.CLAUDE_CONFIG_DIR = staged.configDir
+    claudePluginArgs = staged.launchArgs
+  }
   if (emulatedCodexHome) state.providerRuntimeEnvironment.CODEX_HOME = emulatedCodexHome
   const providerAgentTools = withAgentToolExecutionBudget(context.tools ?? {}, context.executionBudget)
   const toolNames = Object.keys(providerAgentTools)
@@ -3243,6 +3258,7 @@ async function startProviderDriver<
   const combinedLaunchArgs = [
     overrideLaunchArgs ?? options.providerSettings?.launchArgs,
     ...(claudePromptFile ? [`--append-system-prompt-file ${JSON.stringify(claudePromptFile)}`] : []),
+    claudePluginArgs,
     ...(providerSkillDirectory && providerHarnessProfile(options.provider).skills?.extra.kind === "added-directory" ? [`--add-dir ${JSON.stringify(providerSkillDirectory)}`] : []),
     composeEnvironmentLaunchArgs ? environmentLaunchArgs : undefined,
     generatedLaunchArgs,
