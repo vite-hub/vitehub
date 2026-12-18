@@ -42,7 +42,7 @@ afterEach(async () => {
   for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
-async function setup(options: { authorize?: () => boolean, database?: boolean, files?: Record<string, string>, path?: string[], publish?: "commit" | "pr", root?: string, url?: ContentDocumentUrl<{ title: string }>, seed?: boolean, token?: string | undefined } = {}) {
+async function setup(options: { authorize?: () => boolean, database?: boolean, files?: Record<string, string>, path?: string[], publish?: "commit" | "pr", invalidate?: (tags: string[]) => void, root?: string, url?: ContentDocumentUrl<{ title: string }>, seed?: boolean, token?: string | undefined } = {}) {
   if (options.seed !== false) fake.commit("main", options.files ?? {
     "README.md": "# Docs\n",
     "package.json": "{}\n",
@@ -75,6 +75,7 @@ async function setup(options: { authorize?: () => boolean, database?: boolean, f
     collections: { posts: documents({ path: options.path ?? ["content/posts/**/*.md"], fields: { title: z.string() }, ...(options.url ? { url: options.url } : {}) }) },
     logger: false,
     ...(options.authorize ? { authorize: options.authorize } : {}),
+    ...(options.invalidate ? { invalidate: options.invalidate } : {}),
   })
   cleanup.push(() => content.dispose())
   return { content, posts: content.collection("posts"), workspace }
@@ -609,6 +610,21 @@ describe("Content on the GitHub store", () => {
       expect(branch.parents).toEqual([main])
       expect(branch.tree.some(entry => entry.path === "content/posts/b.md")).toBe(true)
       expect(result.revision!.id).toBe(fake.head(fake.pulls[0]!.head))
+    })
+
+    it("drops the tags of the merged document when the merge reaches the instance, not when the pull request opens", async () => {
+      const invalidate = vi.fn()
+      const { posts, content } = await setup({ publish: "pr", invalidate })
+      await content.list("posts")
+      await posts.save("b", { data: { title: "B" }, body: "New\n" })
+      await content.publish()
+      await content.list("posts")
+      expect(invalidate).not.toHaveBeenCalled()
+      fake.mergePullRequest(1)
+      vi.advanceTimersByTime(60_000)
+      await content.list("posts")
+      expect(invalidate).toHaveBeenCalledTimes(1)
+      expect(invalidate).toHaveBeenCalledWith(["content:posts", "content:posts:b"])
     })
 
     it("retries failed preparation after an abandoned reservation expires", async () => {

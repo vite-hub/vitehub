@@ -26,6 +26,7 @@ import {
 } from "./documents.ts"
 import { coalesce, defaultRoute, draftBases, draftSynced, markdownCode, markdownFence, normalizeRoute, pullRequestTitle, singleFlight, textOf, writeMetadata } from "./collections-helpers.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
+import { dropTags, publishedTags } from "./tags.ts"
 import { prepareDocumentSave } from "./frontmatter.ts"
 import { createCollectionHistory } from "./collection-history.ts"
 import { contentScheduleCancelled, contentScheduleKey, createContentSchedules } from "./schedules.ts"
@@ -451,6 +452,18 @@ export interface ContentPublishResult {
    * document with a `url`. The pull request is private, as every CMS publish branch is, so the link carries a token.
    */
   previews?: ContentPublishPreview[]
+  /** With `invalidate`: the cache tags that this publish dropped, and the ones it could not. */
+  cache?: ContentPublishCache
+}
+
+/** A function that drops the cached entries with these tags, such as `invalidateTag` from `vite-hub/cache`. */
+export type ContentInvalidate = (tags: string[]) => unknown
+
+export interface ContentPublishCache {
+  dropped: string[]
+  failed: string[]
+  /** Set when `invalidate` failed twice. The publish itself succeeded. */
+  warning?: { code: "CONTENT_INVALIDATE_FAILED", message: string }
 }
 
 /** The document that an app path shows. */
@@ -654,8 +667,15 @@ interface CollectionEntry {
   digest: string
 }
 
-/** A Comark Source over one ref of a collection. `loadedRevision` is the head its last enumeration read. */
-export type ContentHistorySource = ComarkContentSource & { readonly loadedRevision?: string | null }
+/**
+ * A Comark Source over one ref of a collection. `loadedRevision` is the head its last enumeration read, and
+ * `loadedFiles` the digest of each document path it read then. `idFor` maps such a path to its document id.
+ */
+export type ContentHistorySource = ComarkContentSource & {
+  readonly loadedRevision?: string | null
+  readonly loadedFiles?: ReadonlyMap<string, string>
+  idFor: (path: string) => string
+}
 
 export interface ContentCollectionsOptions {
   workspace: string
@@ -675,6 +695,8 @@ export interface ContentCollectionsOptions {
   live?: "auto" | false
   /** `pr` publishes through a pull request on a Store that has them. Defaults to `commit`. */
   publish?: "commit" | "pr"
+  /** Drops cached entries by tag after a publish. */
+  invalidate?: ContentInvalidate
   /** Parses a Markdown file with the app's Comark options, so `get()` returns `nodes`. */
   parseMarkdown?: (collection: string, path: string, text: string, schema: JsonSchema) => Promise<MarkdownDocument["nodes"]>
 }
@@ -2402,7 +2424,14 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
         else throw error
       }
       finally { release() }
-      if (options.publish !== "pr") await events.published(result, ({ collection, id, locale }) => requireCollection(collection).pathFor(id, locale))
+      if (options.publish === "pr") return result
+      try {
+        await events.published(result, ({ collection, id, locale }) => requireCollection(collection).pathFor(id, locale))
+      }
+      finally {
+        const cache = await dropTags(options.invalidate, publishedTags(result.documents))
+        if (cache) result = { ...result, cache }
+      }
       return result
     }
   }
@@ -2599,6 +2628,10 @@ export function createContentCollections(options: ContentCollectionsOptions): Co
       get loadedRevision() {
         return current?.revision
       },
+      get loadedFiles() {
+        return current?.files
+      },
+      idFor: collection.idFor,
     }
   }
 

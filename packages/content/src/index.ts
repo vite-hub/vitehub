@@ -3,6 +3,8 @@ import { readConsoleContentAccess } from "@vite-hub/internal/console"
 import { getStandardContext } from "@vite-hub/runtime/internal/h3"
 
 import { warnDiagnostic } from "./diagnostic-log.ts"
+import { createHeadSync } from "./head-sync.ts"
+import { contentTags, dropTags, publishedTags } from "./tags.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { buildArtifact } from "comark-content"
 import comarkUi from "comark-ui/html"
@@ -67,18 +69,19 @@ import type {
   ContentResolved,
   ContentResolveOptions,
   ContentPublishResult,
+  ContentInvalidate,
+  ContentPublishCache,
   ContentPullRequest,
   ContentRawDocument,
   ContentReadOptions,
   ContentRef,
   ContentRevisionsOptions,
-  ContentRevision,
   ContentRevisionsResult,
   ContentSingleton,
 } from "./collections-types.ts"
 import type { ContentSourceCommits, ContentSourceInput } from "./content-source.ts"
 import type { ContentSearchSectionsOptions, ContentSourceSearchSection } from "./search-sections.ts"
-import type { ContentCollectionDefinition, ContentFields, DocumentsDefinition, SingletonDefinition } from "./documents.ts"
+import type { ContentCollectionDefinition, DocumentsDefinition, SingletonDefinition } from "./documents.ts"
 import type { ContentPreview } from "./preview.ts"
 import type { ContentPublishDueOptions, ContentPublishDueResult, ContentSchedule, ContentScheduleOptions, ContentSchedulesOptions, ContentUnscheduleOptions } from "./schedules.ts"
 import type { ContentPurgeTrashOptions, ContentTrashEntry } from "./trash.ts"
@@ -206,6 +209,8 @@ export type {
   ContentResolveOptions,
   ContentPublishPreview,
   ContentPublishResult,
+  ContentInvalidate,
+  ContentPublishCache,
   ContentPullRequest,
   ContentRawDocument,
   ContentReadOptions,
@@ -343,6 +348,13 @@ export type DefineContentOptions<
    * serves the `published` ref.
    */
   collections?: TCollections
+  /**
+   * Drops cached entries by tag after a publish, such as `invalidateTag` from `vite-hub/cache`. Called with the
+   * collection tag and one tag per published document, 100 at a time, and once more for a batch that throws. When this instance sees a new
+   * published head it did not write, such as a merge with `publish: 'pr'`, it runs with the tags of the documents that
+   * changed.
+   */
+  invalidate?: ContentInvalidate
   /** Initial published files by collection path. Applied once when neither draft nor published history exists. */
   seed?: Readonly<Record<string, string>>
   /**
@@ -397,6 +409,8 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
   onChange(ref: ContentRef, listener: (revision: string) => void): () => void
   /** Open one collection or singleton to list, read, save, remove, restore, and compare documents. */
   collection<TName extends CollectionName<TCollections>>(name: TName): CollectionOf<TCollections[TName]>
+  /** The cache tags of a collection, and of one document with `id`, for `defineCachedFunction({ tags })`. */
+  tags(collection: CollectionName<TCollections>, id?: string): string[]
   /** Copy draft documents to the `published` ref in one revision. Pass `expect` to publish exactly what was reviewed. */
   publish(options?: ContentPublishOptions<CollectionName<TCollections>>): Promise<ContentPublishResult>
   /** Whether the Workspace store supports scheduled publishing. False for the GitHub store; does not check for a Schedule runner. */
@@ -572,7 +586,7 @@ export function defineContent<
   if (options.store !== undefined && options.workspace !== undefined) {
     throw contentErrorDiagnostics.CONTENT_STORE_WORKSPACE_CONFLICT()
   }
-  const { source, sources, collections, seed, store, authorize, authorizeDraftRender, seo: seoOptions, check: checkOptions = {}, live = "auto", route = true, access, previews = false, ...sharedOptions } = options
+  const { source, sources, collections, seed, store, authorize, authorizeDraftRender, seo: seoOptions, check: checkOptions = {}, live = "auto", route = true, access, previews = false, invalidate, ...sharedOptions } = options
   if (previews !== true && previews !== false && (Object(previews) !== previews || typeof previews.source !== "string")) {
     throw contentErrorDiagnostics.CONTENT_R0045({ message: "[vitehub] defineContent({ previews }) must be true, false, or { source: \"<github() Source name>\" }." })
   }
@@ -716,6 +730,7 @@ export function defineContent<
         live,
         ...(defaultStore ? { defaultStore: true } : {}),
         ...(defaultStore?.publish ? { publish: defaultStore.publish } : {}),
+        ...(invalidate ? { invalidate } : {}),
         async parseMarkdown(name, path, text, schema) {
           const source: ComarkContentSource = { schema, keys: () => [path], getItem: () => text, getItemRaw: () => text }
           const instance = createContentInstance(name, source, { ...sharedOptions, cache: false, basePath: "/api/content" })
@@ -760,28 +775,11 @@ export function defineContent<
     return draft
   }
 
-  const syncing = new Map<ContentRef, Promise<void>>()
-  async function sync(ref: ContentRef): Promise<void> {
-    if (!documentsRuntime) return
-    let pending = syncing.get(ref)
-    if (!pending) {
-      pending = (async () => {
-        const loaded = (ref === "draft" ? draftHub().instances : collectionInstances)
-          .filter(({ instance }) => instance.status !== "created" && instance.status !== "disposed")
-        if (!loaded.length) return
-        const head = await documentsRuntime.head(ref)
-        const stale: Array<Promise<unknown>> = []
-        for (const { instance, source } of loaded) {
-          if (source.loadedRevision !== head) stale.push(instance.refresh())
-        }
-        await Promise.all(stale)
-      })().finally(() => {
-        syncing.delete(ref)
-      })
-      syncing.set(ref, pending)
-    }
-    await pending
-  }
+  const sync = createHeadSync({
+    loaded: ref => ref === "draft" ? draftHub().instances : collectionInstances,
+    head: ref => documentsRuntime!.head(ref),
+    refreshed: async (ref, instance, ids) => { if (ref === "published") await dropTags(invalidate, publishedTags(ids.map(id => ({ collection: instance.name, id })))) },
+  })
   documentsRuntime?.events.onPublish(async (names) => {
     const refreshes: Array<Promise<unknown>> = []
     for (const { instance } of collectionInstances) {
@@ -1039,6 +1037,7 @@ export function defineContent<
     references: (collection: string, id: string, referenceOptions?: ContentReferencesOptions) => contentReferences(documentCollections(), requireDocuments().collection(collection), id, referenceOptions?.ref),
     usedIn: (collection: string, id: string, referenceOptions?: ContentReferencesOptions) => contentUsedIn(documentCollections(), requireDocuments().collection(collection).name, id, referenceOptions?.ref),
     missingReferences: (referenceOptions: ContentMissingReferencesOptions = {}) => contentMissingReferences(documentCollections(), referenceOptions.ref, referenceOptions.collection === undefined ? undefined : [requireDocuments().collection(referenceOptions.collection)]),
+    tags: contentTags,
     publish: async (publishOptions?: ContentPublishOptions) => await withPublishPreviews(await requireDocuments().publish(publishOptions)),
     resolve: (path: string, resolveOptions?: ContentResolveOptions) => requireDocuments().resolve(path, resolveOptions),
     supportsScheduling: () => requireDocuments().supportsScheduling(),
