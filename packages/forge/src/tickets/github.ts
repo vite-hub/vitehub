@@ -7,8 +7,8 @@
  *   GitHub. `mapTasks()` is the one reader and writer of the items, and it changes only the mark of an item, so the
  *   other bytes of the body stay.
  * - GitHub's timeline has no entry for the opening of the issue. `events()` adds it from the issue.
- * - A ref of another tracker, a key that is not `owner/name#number`, or the number of a pull request rejects with
- *   `NotFoundError`, the same as an issue that does not exist. `get()` turns that error into `undefined`. GitHub's
+ * - A ref of another tracker, a key that is not `owner/name#number`, the number of a pull request, or a state id
+ *   that is not in `states` rejects with `NotFoundError`, the same as an issue that does not exist. `get()` turns that error into `undefined`. GitHub's
  *   issues API also serves pull requests, so every verb reads the issue first and checks its kind before it writes.
  * - With a token, `get()` also asks GraphQL for the closing pull requests, and GraphQL reports a missing issue as a
  *   `ForgeApiError`, so the result of the REST read decides first.
@@ -83,7 +83,7 @@ export function githubTickets(provider: ForgeProvider): Required<TicketProvider>
       return (await collect(provider.threads.closingIssues(pull, options))).map(thread => ticketRef(thread.ref))
     },
     async setState(ref, state, options) {
-      if (!states.some(candidate => candidate.id === state)) throw new TypeError(`${state} is not a state of a GitHub issue. Use one of ${states.map(candidate => candidate.id).join(", ")}.`)
+      if (!states.some(candidate => candidate.id === state)) throw new NotFoundError(`A GitHub issue has no state ${state}. Use one of ${states.map(candidate => candidate.id).join(", ")}.`, 404, "")
       const issue = issueRef(ref)
       await readIssue(issue, options)
       if (state === open.id) await provider.threads.reopen(issue, options)

@@ -164,7 +164,7 @@ describe("githubTickets()", () => {
 
   it("rejects a state that a GitHub issue does not have, before it sends anything", async () => {
     const { issue, tickets } = tracker()
-    await expect(tickets.setState(ref, "reopened")).rejects.toBeInstanceOf(TypeError)
+    await expect(tickets.setState(ref, "reopened")).rejects.toBeInstanceOf(NotFoundError)
     expect(issue.state).toBe("open")
   })
 
