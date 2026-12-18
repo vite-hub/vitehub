@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { AvatarStack, Bubble, BubbleContent, Button, CopyButton, Icon, Message, MessageContent, MessageHeader, TabList } from "@vite-hub/ui";
 import { ring } from "@vite-hub/ui/motion";
-import { Markdown } from "@comark/vue";
 import { parseFrontmatter } from "comark/plugins/frontmatter";
 import { useDocumentVisibility, useElementVisibility, useIntervalFn, useMounted, usePreferredReducedMotion } from "@vueuse/core";
 import seed from "../../../../templates/nuxt/cms/server/seed.json";
@@ -32,7 +31,7 @@ const writers = [
 const files = { home: "home.md", pricing: "pages/pricing.md", changelog: "pages/changelog.md" } as const;
 const pages = (["home", "pricing", "changelog"] as const).map(slug => {
   const { data, content } = parseFrontmatter(seed[files[slug]]);
-  return { slug, title: String(data.title), text: content.trim(), cover: props.covers.findIndex(cover => cover.src === data.cover) };
+  return { slug, title: String(data.title), text: `${content.trim()}\n`, cover: props.covers.findIndex(cover => cover.src === data.cover) };
 });
 const paths = { home: "/", pricing: "/pricing", changelog: "/changelog" };
 const start = 1;
@@ -230,9 +229,11 @@ const prompt = "Draft a changelog.md entry for scheduled maintenance windows.";
 const suggestionDate = "December 18, 2026";
 const suggestion = "Added scheduled maintenance windows. Pause checks during planned deploys so status pages stay accurate and your team gets no false alerts.";
 
+const suggestionLine = `- ${suggestionDate}: ${suggestion}`;
+
 function applySuggestion() {
   navigate(2);
-  draft.value.text = `## ${suggestionDate}\n\n${suggestion}\n\n${draft.value.text}`;
+  draft.value.text = draft.value.text.replace("::changelog\n", `::changelog\n${suggestionLine}\n`);
 }
 </script>
 
@@ -278,7 +279,7 @@ function applySuggestion() {
         <div class="px-5 pt-3 pb-6 sm:px-6" @focusin="takeOver" @input="takeOver">
           <textarea v-model="draft.title" aria-label="Title" :rows="1" maxlength="70" class="w-full p-0 text-3xl font-semibold tracking-tight" placeholder="Untitled" />
           <div ref="paragraph" class="ui-sdk mt-3 max-h-64 min-h-28 flex-auto overflow-y-auto pe-2 text-base/6" :class="{ playback: !manual, writing: showing && frame >= timeline.edit && frame < timeline.check }">
-            <MarkdownEditor v-if="mounted" :key="post.slug" v-model="draft.text" v-slot="{ editor }">
+            <MarkdownEditor v-if="mounted" :key="post.slug" v-model="draft.text" :components="false" v-slot="{ editor }">
               <button
                 type="button"
                 class="mt-2 block w-full cursor-text py-1 text-left text-sm text-muted hover:text-highlighted"
@@ -353,9 +354,9 @@ function applySuggestion() {
                   </span>
                   <span v-else class="col-start-1 row-start-1">{{ opening }} {{ typed }}</span>
                 </p>
-                <Suspense><Markdown :value="remainder" /></Suspense>
+                <Suspense><LandingCmsRendered :text="remainder" /></Suspense>
               </template>
-              <Suspense v-else><Markdown :value="previewText" /></Suspense>
+              <Suspense v-else><LandingCmsRendered :text="previewText" /></Suspense>
             </div>
           </LandingCmsFeedback>
         </div>
@@ -390,10 +391,10 @@ function applySuggestion() {
         </div>
         <div class="mt-3 grid text-lg/6">
           <div class="col-start-1 row-start-1 rendered max-h-48 overflow-hidden" :class="{ invisible: version === 'draft' }" :inert="version === 'draft'">
-            <Suspense><Markdown :value="post.published.text" /></Suspense>
+            <Suspense><LandingCmsRendered :text="post.published.text" /></Suspense>
           </div>
           <div class="col-start-1 row-start-1 rendered max-h-48 overflow-hidden" :class="{ invisible: version === 'published', 'bg-amber-100 dark:bg-amber-900': draft.text !== post.published.text }" :inert="version === 'published'">
-            <Suspense><Markdown :value="draftsText" /></Suspense>
+            <Suspense><LandingCmsRendered :text="draftsText" /></Suspense>
           </div>
         </div>
         <p v-if="draft.title !== post.published.title" class="mt-4 font-sans text-xs text-muted" :class="{ invisible: version === 'published' }">Previous headline <del class="bg-error/10 px-1">{{ post.published.title }}</del></p>
@@ -419,7 +420,7 @@ function applySuggestion() {
         <LandingCmsFeedback :key="post.key" v-model="post.reviewNote" :suggestion="suggestionTitle" v-slot="{ compose }" :title="post.published.title" example @interact="takeOver" @comment="comment">
           <h3 data-headline class="font-serif text-3xl tracking-tight"><mark class="bg-warning/20 text-inherit"><button type="button" class="cursor-text text-left select-text" @click="compose">{{ post.published.title }}</button></mark></h3>
           <div class="mt-4 rendered max-h-48 overflow-hidden font-serif text-lg/7">
-            <Suspense><Markdown :value="post.published.text" /></Suspense>
+            <Suspense><LandingCmsRendered :text="post.published.text" /></Suspense>
           </div>
         </LandingCmsFeedback>
       </div>
@@ -470,8 +471,7 @@ function applySuggestion() {
           <p class="mt-5 text-neutral-300">&gt; {{ prompt }}</p>
           <p class="mt-5">Proposed run_operation <span class="text-sky-300">content.save</span></p>
           <p class="mb-2 text-neutral-400">changelog.md</p>
-          <ins class="block bg-emerald-950 px-3 py-1 text-emerald-200 no-underline">+ ## {{ suggestionDate }}</ins>
-          <ins class="block bg-emerald-950 px-3 py-1 text-emerald-200 no-underline">+ {{ suggestion }}</ins>
+          <ins class="block bg-emerald-950 px-3 py-1 text-emerald-200 no-underline">+ - {{ suggestionDate }}: {{ suggestion }}</ins>
           <p class="mt-4 text-emerald-300">Ready to apply</p>
         </div>
         <div class="ui-sdk absolute top-3 right-3 sm:top-5 sm:right-5" :class="{ dark: agent === 'MCP' }">
@@ -482,7 +482,7 @@ function applySuggestion() {
         <Button data-motion-press to="#editor" variant="outline" @click="applySuggestion">
           <template #trailing><Icon name="i-lucide-arrow-up" /></template>
           Apply to draft</Button>
-        <CopyButton :value="`## ${suggestionDate}\n\n${suggestion}`" aria-label="Copy response" title="Copy response" />
+        <CopyButton :value="suggestionLine" aria-label="Copy response" title="Copy response" />
       </div>
     </div>
   </section>
@@ -593,6 +593,10 @@ function applySuggestion() {
   border-bottom: 1px solid var(--ui-border);
 }
 
+.rendered :deep(ul[class]), .rendered :deep(ol[class]) { padding: 0; margin: 0; list-style: none; }
+.rendered :deep(li[class]) { margin: 0; }
+.ui-sdk :deep([data-comark-block]) { margin: 0.75rem 0; padding: 0.25rem 0.75rem 0.5rem; border: 1px dashed var(--ui-border-accented, currentColor); border-radius: 0.5rem; }
+.ui-sdk :deep([data-comark-block])::before { content: "::" attr(data-comark-block); display: block; font: 500 0.6875rem/1.8 ui-monospace, monospace; color: var(--ui-text-muted, gray); }
 .playback :deep(.ProseMirror > p:first-child) {
   min-height: 2lh;
 }

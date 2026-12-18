@@ -22,7 +22,7 @@ export async function downloadSite(pages: PublishedPage[]) {
     fields.set("title", title);
     fields.set("cover", cover.src);
     fields.set("alt", cover.alt);
-    seed[path] = `---\n${fields.toString({ lineWidth: 0 })}---\n${text}\n`;
+    seed[path] = `---\n${fields.toString({ lineWidth: 0 })}---\n${text.trim()}\n`;
   }
 
   downloadZip({ ...files, "server/seed.json": `${JSON.stringify(seed, null, 2)}\n` }, "cms");

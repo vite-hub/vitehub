@@ -186,13 +186,13 @@ test("the CMS demo keeps drafts and comments with their page", async (t) => {
   }
   await agent.getByRole("link", { name: "Apply to draft" }).click();
   assert.equal(await button("changelog.md").getAttribute("aria-pressed"), "true");
-  await body.getByRole("heading", { name: "December 18, 2026", level: 2 }).waitFor();
-  await body.getByText(/scheduled maintenance windows/).waitFor();
+  await body.getByText(/December 18, 2026: Added scheduled maintenance windows/).waitFor();
+  await demo.locator("article").getByText("DECEMBER 18, 2026", { exact: false }).first().waitFor();
   assert.ok(await button("Publish").isEnabled());
   await title.fill("Another draft");
   await button("View published").click();
   assert.equal(await article.locator("h2").first().innerText(), "Release notes");
-  await article.getByRole("heading", { name: "December 18, 2026" }).waitFor({ state: "detached" });
+  await article.getByText("Added scheduled maintenance windows.").waitFor({ state: "detached" });
   const downloadButton = page.getByRole("button", { name: "Download cms.zip" });
   const local = page.locator("#local");
   assert.equal(await local.locator("video").count(), 1);
@@ -223,7 +223,8 @@ test("the CMS demo keeps drafts and comments with their page", async (t) => {
     assert.equal(parse(changelog.split(/^---$/m)[1]).title, "Release notes");
     assert.equal(text(changelog), text(original["pages/changelog.md"]));
     const pricing = pages["pages/pricing.md"];
-    assert.ok(text(pricing).startsWith(text(original["pages/pricing.md"])));
+    assert.ok(text(pricing).startsWith(text(original["pages/pricing.md"]).split("\n\n")[0]));
+    assert.match(pricing, /::pricing\{featured="Team"\}/);
     assert.equal(parse(pricing.split(/^---$/m)[1]).title, "A new heading");
     assert.match(pricing, /## New section/);
     assert.match(pricing, /\/images\/cms\/terns.webp/);
@@ -284,8 +285,8 @@ test("the CMS preview highlights only the new words until publication", async (t
   await page.evaluate(() => document.fonts.ready);
   const mark = demo.locator("article mark");
   const height = await demo.evaluate(el => el.offsetHeight);
-  await page.clock.runFor(10_000);
-  assert.match(await mark.innerText(), /^Annual billing/);
+  await page.clock.runFor(10_500);
+  assert.match(await mark.innerText(), /^Annual bill/);
   assert.equal(await demo.evaluate(el => el.offsetHeight), height);
   await page.clock.runFor(6_000);
   await demo.getByRole("button", { name: "Replay" }).waitFor();
