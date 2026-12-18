@@ -9,7 +9,7 @@ const commentsOf = (thread: GitHubReviewThread): GitHubEvidence[] => Array.isArr
 const headRelation = (sha: unknown, head: unknown) => !sha ? 'unknown' : sha === head ? 'current' : 'historical'
 const timestamp = (value: unknown) => typeof value === 'string' ? Date.parse(value) || 0 : 0
 const currentHeadFirst = (left: { headRelation: string }, right: { headRelation: string }) => Number(right.headRelation === 'current') - Number(left.headRelation === 'current')
-const resolutionPriority = { unresolved: 0, unknown: 1, resolved: 2 } as const
+const resolutionRank = (state: 'resolved' | 'unresolved' | 'unknown') => state === 'unresolved' ? 0 : state === 'unknown' ? 1 : 2
 const passedConclusions = new Set(['success', 'neutral', 'skipped'])
 
 type ThreadResolution = { state: 'resolved' | 'unresolved' | 'unknown'; thread: GitHubReviewThread }
@@ -87,7 +87,9 @@ function projectSnapshotContext(snapshot: Snapshot) {
     const createdAt = value.created_at ?? value.createdAt
     const updatedAt = value.updated_at ?? value.updatedAt
     const commit = value.commit_id ?? value.commit?.oid
+    const state = linked?.state ?? 'unknown'
     feedbackEntries.push({
+      rank: resolutionRank(state),
       time: timestamp(updatedAt ?? createdAt),
       item: {
         id: value.id ?? value.node_id ?? null,
@@ -108,12 +110,12 @@ function projectSnapshotContext(snapshot: Snapshot) {
         commit: optional(commit),
         originalCommit: distinct(value.original_commit_id, commit),
         headRelation: headRelation(commit, head),
-        resolution: linked?.state ?? 'unknown',
+        resolution: state,
         thread: linked ? threadProjection(linked.thread, value) : null,
       },
     })
   }
-  feedbackEntries.sort((left, right) => resolutionPriority[left.item.resolution] - resolutionPriority[right.item.resolution]
+  feedbackEntries.sort((left, right) => left.rank - right.rank
     || currentHeadFirst(left.item, right.item)
     || right.time - left.time)
   const feedback = feedbackEntries.map(entry => entry.item)
@@ -236,7 +238,7 @@ function appendXml(out: string[], name: string, value: unknown): void {
     return
   }
   if (Array.isArray(value)) {
-    const itemName = collectionItems[name] ?? 'item'
+    const itemName = Object.hasOwn(collectionItems, name) ? collectionItems[name] : 'item'
     out.push(`<${name}>`)
     for (const item of value) appendXml(out, itemName, item)
     out.push(`</${name}>`)
