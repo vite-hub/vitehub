@@ -224,13 +224,15 @@ onBeforeUnmount(() => {
           <p class="mt-3 min-h-5 text-xs text-muted" role="status">{{ stillSignedOut ? "The app still refuses this Console." : "" }}</p>
         </main>
         <main v-else class="mx-auto w-full max-w-4xl px-4 pt-8 pb-16 sm:px-8 sm:pt-14">
-          <ConsoleState
-            v-if="!loading && error && !availableSections.length"
-            icon="i-lucide-cloud-off"
-            title="Could not load sections"
-            :error="error"
-            :retry="loadSections"
-          />
+          <template v-if="!loading && error && !availableSections.length">
+            <h1 class="sr-only">{{ app.name }}</h1>
+            <ConsoleState
+              icon="i-lucide-cloud-off"
+              title="Could not load sections"
+              :error="error"
+              :retry="loadSections"
+            />
+          </template>
           <div v-else class="grid grid-cols-1 gap-8">
             <header class="grid min-w-0 grid-cols-1 gap-3">
               <div class="flex items-center gap-3">
