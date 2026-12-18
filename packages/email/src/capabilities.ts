@@ -37,7 +37,7 @@ export const posthogCapabilities: EmailCapabilities = defineDriverCapabilities("
   delay: true,
   tags: true,
 }, {
-  multipleRecipients: "The PostHog email API sends a message to one `to` recipient, and ViteHub counts `cc` and `bcc` as recipients. Send one message for each recipient.",
+  multipleRecipients: "The PostHog driver sends a message to one `to` recipient, without `cc` or `bcc`. Send one message for each recipient.",
   metadata: "PostHog has no field for metadata. Use tags, which PostHog adds to the events of the email as `$email_tags`.",
 })
 

@@ -156,6 +156,29 @@ describe("PostHog Email driver", () => {
     expect(fetchFake).not.toHaveBeenCalled()
   })
 
+  it.each([
+    [{ idempotencyKey: "order 42" }, "visible ASCII"],
+    [{ delay: "8d" }, "7 days"],
+    [{ cc: "grace@example.com" }, "without `cc` or `bcc`"],
+  ] as const)("rejects %o before it sends", async (fields, problem) => {
+    const fetchFake = vi.fn(async () => accepted())
+
+    const [error] = await posthog({ apiKey: "phs_test", fetch: fetchFake }).send({ ...message, ...fields }, context)
+
+    expect(error).toMatchObject({ code: "INVALID_OPTIONS" })
+    expect(error?.message).toContain(problem)
+    expect(fetchFake).not.toHaveBeenCalled()
+  })
+
+  it("sends nothing when PostHog gives no place to upload a file", async () => {
+    const fetchFake = vi.fn(async () => Response.json({ files: [] }))
+
+    const [error] = await posthog({ apiKey: "phs_test", fetch: fetchFake }).send({ ...message, attachments: [{ content: "invoice", filename: "invoice.txt" }] }, context)
+
+    expect(error).toMatchObject({ code: "PROVIDER", retryable: true })
+    expect(fetchFake).toHaveBeenCalledTimes(1)
+  })
+
   it("returns a provider error when PostHog returns no message id", async () => {
     const [error] = await posthog({ apiKey: "phs_test", fetch: async () => Response.json({}, { status: 202 }) }).send(message, context)
 
