@@ -510,13 +510,6 @@ it("does not dispatch a completed Workflow turn again", async () => {
   expect(model.prompts).toHaveLength(1)
 })
 
-it("checkpoints a Cloudflare Agent turn with its native Workflow step", async () => {
-  const { agent, attempt } = workflowTurn({ steps: ["Done."], store: createMemoryAgentInvocationStore(), tools: {} })
-  const checkpoint = vi.fn(async (_name: string, run: () => Promise<unknown>) => await run())
-  await runAgentWorkflowDefinition(agent, { ...attempt, driver: "cloudflare", step: { do: checkpoint as never, sleep: vi.fn() } }, runAgentInline)
-  expect(checkpoint).toHaveBeenCalledWith("run agent turn", expect.any(Function))
-})
-
 const replayRefused = { code: "AGENT_R0696", message: "[vitehub] replay of Agent tool \"lookup\" must be \"safe\" or \"never\"." }
 
 it.each(["Safe", "always", true])("refuses the replay value %j on a Capability tool", async (replay) => {

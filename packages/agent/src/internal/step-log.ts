@@ -136,6 +136,7 @@ export function createAgentStepLog(id: string, report: (event: ReplayEvent) => v
   let recorded = new Map<string, string>()
   let active = false
   let modelCalls = 0
+  let streaming = false
   const unconfirmed = () => agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record a step of the turn" })
   const stop = async (): Promise<boolean> => {
     if (!await put("incomplete", formatVersion)) return false
@@ -162,6 +163,7 @@ export function createAgentStepLog(id: string, report: (event: ReplayEvent) => v
     middleware: {
       wrapGenerate: async ({ doGenerate }) => {
         if (!active) return await doGenerate()
+        streaming = false
         const key = `model:${modelCalls}`
         const stored = recorded.get(key)
         if (stored !== undefined) {
@@ -181,6 +183,7 @@ export function createAgentStepLog(id: string, report: (event: ReplayEvent) => v
         if (!active) return await options.doStream()
         const key = `model:${modelCalls}`
         const stored = recorded.get(key)
+        streaming = stored === undefined
         if (stored !== undefined) {
           report("model")
           modelCalls++
@@ -207,7 +210,7 @@ export function createAgentStepLog(id: string, report: (event: ReplayEvent) => v
       },
     },
     async repair<T>(toolCallId: string, run: () => Promise<T>) {
-      if (!active) return await run()
+      if (!active || streaming) return await run()
       const key = `tool-repair:${modelCalls - 1}:${toolCallId}`
       const stored = recorded.get(key)
       if (stored !== undefined) report("repair")
@@ -235,7 +238,7 @@ export function createAgentStepLog(id: string, report: (event: ReplayEvent) => v
       const endKey = `tool-end:${modelCalls - 1}:${toolCallId}`
       const ended = recorded.get(endKey)
       const interrupted = recorded.has(startKey) && ended === undefined
-      const blocked = interrupted && (!safe || recorded.get(startKey) !== "safe")
+      const blocked = interrupted && (!safe || recorded.get(startKey) === "never")
       if (blocked) report("blocked")
       return {
         blocked,
