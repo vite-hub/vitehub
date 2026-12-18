@@ -779,11 +779,11 @@
         },
         {
           "name": "update:rulers",
-          "type": "unknown[]"
+          "type": "[rulers: boolean]"
         },
         {
           "name": "update:viewport",
-          "type": "unknown[]"
+          "type": "[viewport: BrowserFrameViewport]"
         }
       ],
       "slots": [
