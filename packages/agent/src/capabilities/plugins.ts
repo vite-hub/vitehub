@@ -4,8 +4,9 @@
  * Each entry of `plugins` is a source: a local directory, a Workspace Source such as `github()`, or `pluginArchive()`.
  * For each Invocation the Capability opens each source, loads the plugin, and gives the Skills of the plugin to the
  * Agent under `.agents/skills/<name>/`, the same location that `mcp()` uses for the Skills of an MCP server. It keeps
- * the loaded plugins for the owners of MCP servers and hooks (`getLoadedPlugins`), records the reports of each part
- * that it ignored (`getPluginReports`), and sets the inspection state.
+ * the loaded plugins for the owners of hooks (`getLoadedPlugins`), connects the MCP servers of the plugins and adds
+ * their tools, records the reports of each part that it ignored or could not connect (`getPluginReports`), and sets the
+ * inspection state. It closes the MCP clients and server processes when the Invocation ends.
  *
  * A plugin that is rejected stops the Invocation with an `AGENT_PLUGIN_*` diagnostic. A remote source that is not
  * pinned stops the definition of the Agent.
@@ -18,19 +19,23 @@ import { defineCapability, workspaceMaterializationPathsSymbol } from "../capabi
 import { colocatedAgentSkillsContextKey } from "../internal/colocated-agent-skills.ts"
 import { mcpSkillsRoot, mcpSkillsWorkspaceContribution } from "../internal/mcp-skills.ts"
 import { getLoadedPlugins, loadPlugin, setLoadedPlugins } from "../internal/plugin-loader.ts"
+import { definePluginMcp } from "../internal/plugin-mcp.ts"
 import { openPluginSource, pluginArchiveKind, resolvePluginSource } from "../internal/plugin-source.ts"
 
 import type { PluginComponentSwitches } from "../internal/plugin-loader.ts"
+import type { PluginMcpServerOptions } from "../internal/plugin-mcp.ts"
 import type { AgentPluginSource, OpenedPluginSource, PluginArchiveSource } from "../internal/plugin-source.ts"
 import type { AgentCapabilityDefinition, AgentRunInput } from "../types.ts"
 import type { PluginReport } from "@vite-hub/internal/agent-plugins"
 
-export type { AgentPluginSource, PluginArchiveSource, PluginComponentSwitches }
+export type { AgentPluginSource, PluginArchiveSource, PluginComponentSwitches, PluginMcpServerOptions }
 
 export interface AgentPluginOptions {
   source: AgentPluginSource
   /** Set a component type to `false` to leave it out. Each component type is on by default. */
   components?: PluginComponentSwitches
+  /** Options for the MCP servers of the plugin, by server name. */
+  mcp?: Record<string, PluginMcpServerOptions>
 }
 
 export interface AgentPluginsCapabilityOptions {
@@ -80,10 +85,11 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
     if (!/^[\w-][\w.-]*$/.test(key)) {
       throw agentDiagnostics.AGENT_PLUGIN_SOURCE_INVALID({ plugin: key, problem: "The key can contain only letters, digits, `_`, `-`, and `.`, and cannot start with `.`." })
     }
-    const { components, source } = isPluginOptions(entry) ? entry : { components: undefined, source: entry }
-    return { components, key, source: resolvePluginSource(key, source) }
+    const { components, mcp, source } = isPluginOptions(entry) ? entry : { components: undefined, mcp: undefined, source: entry }
+    return { components, key, mcp, source: resolvePluginSource(key, source) }
   })
   const opened = new Map<string, Promise<OpenedPluginSource>>()
+  const mcp = definePluginMcp({ servers: new Map(entries.flatMap(entry => entry.mcp ? [[entry.key, entry.mcp]] : [])) })
 
   const capability = defineCapability({
     id: "agent-plugins",
@@ -118,6 +124,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
         return await loadPlugin({ ...await pending, components, key })
       }))
       setLoadedPlugins(context.context, plugins)
+      await mcp.resolve(context)
 
       const reports: AgentPluginReport[] = plugins.flatMap(plugin => plugin.reports.map(report => ({ ...report, plugin: plugin.key })))
       if (reports.length) {
@@ -143,6 +150,9 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
     async workspace(context) {
       const servers = getLoadedPlugins(context.context).map(plugin => ({ server: plugin.key, skills: plugin.skills }))
       return await mcpSkillsWorkspaceContribution(servers, context.workspaceDefinition, context.workspaceMaterializationPaths, context.context.get(colocatedAgentSkillsContextKey), "plugin.skills")
+    },
+    async close(context) {
+      await mcp.close(context)
     },
   })
   return Object.assign(capability, { [workspaceMaterializationPathsSymbol]: [mcpSkillsRoot] })

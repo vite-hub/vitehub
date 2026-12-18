@@ -14,10 +14,11 @@
 import type { PluginHookEvent, PluginHookHandler, PluginHookInput, PluginHookResult, PluginReport } from "@vite-hub/internal/agent-plugins"
 import type { SandboxProcess, SandboxSession } from "@vite-hub/sandbox"
 
-import { combinePluginHookContext, combinePreToolUse, combineStop, combineUserPromptSubmit, commandTokenForm, expandPluginArgs, parsePluginHookOutput, resolveContainedPath, resolvePluginRelativePath } from "@vite-hub/internal/agent-plugins"
+import { combinePluginHookContext, combinePreToolUse, combineStop, combineUserPromptSubmit, expandPluginArgs, parsePluginHookOutput } from "@vite-hub/internal/agent-plugins"
 
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { createBoundedTextAccumulator } from "./bounded-text.ts"
+import { resolvePluginCommand, spawnPluginProcess } from "./plugin-stdio-transport.ts"
 
 /** One enabled plugin and its handlers for the event. Paths are paths in the session. */
 export interface PluginHookTarget {
@@ -74,8 +75,6 @@ export interface PluginHookEventRun<TEvent extends PluginHookEvent> {
 
 const stderrLimit = 8192
 
-const launchScript = "exec env -i ${PATH+\"PATH=$PATH\"} ${HOME+\"HOME=$HOME\"} ${LANG+\"LANG=$LANG\"} ${TMPDIR+\"TMPDIR=$TMPDIR\"} \"PLUGIN_ROOT=$PLUGIN_ROOT\" \"PLUGIN_DATA=$PLUGIN_DATA\" \"$0\" \"$@\""
-
 interface PreparedPlugin {
   root: string
   data: string
@@ -127,7 +126,7 @@ async function runHandler<TEvent extends PluginHookEvent>(
   let command: string | undefined
   try {
     prepared = await prepare()
-    command = await resolveCommand(handler.command, plugin.root, prepared.realpath)
+    command = await resolvePluginCommand(handler.command, plugin.root, prepared.realpath)
   }
   catch (error) {
     return fail(error instanceof Error ? error.message : String(error))
@@ -146,13 +145,6 @@ async function runHandler<TEvent extends PluginHookEvent>(
   return { outcome: result, exitCode: exit.code, stderr: exit.stderr }
 }
 
-async function resolveCommand(command: string, root: string, realpath: PreparedPlugin["realpath"]): Promise<string | undefined> {
-  if (commandTokenForm(command) !== "plugin-relative") return command
-  const contained = resolvePluginRelativePath(command, root)
-  if (!contained) return
-  return await resolveContainedPath(contained, realpath).catch(() => undefined)
-}
-
 type ProcessExit = { code: number, stdout: Uint8Array, stderr: string } | { failure: string, code?: number, stderr: string }
 
 async function runProcess<TEvent extends PluginHookEvent>(
@@ -165,14 +157,9 @@ async function runProcess<TEvent extends PluginHookEvent>(
 ): Promise<ProcessExit> {
   const signal = options.signal
   if (signal?.aborted) return { failure: "aborted before launch", stderr: "" }
-  if (!options.session.spawn) return { failure: "the Sandbox cannot start processes", stderr: "" }
   let child: SandboxProcess
   try {
-    child = await options.session.spawn("sh", ["-c", launchScript, command, ...args], {
-      cwd,
-      env: { PLUGIN_ROOT: directories.root, PLUGIN_DATA: directories.data },
-      stdin: true,
-    })
+    child = await spawnPluginProcess(options.session, { args, command, cwd, directories })
   }
   catch (error) {
     return { failure: `could not launch: ${error instanceof Error ? error.message : String(error)}`, stderr: "" }

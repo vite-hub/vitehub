@@ -20,6 +20,18 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] The plugin.json of plugin "${plugin}" is not valid: ${problem}`,
       fix: "Fix the root `plugin.json` of the plugin so it matches the Agent Plugins manifest schema that its `$schema` names.",
     },
+    AGENT_PLUGIN_MCP_ORIGIN_REFUSED: {
+      why: ({ from, kind, to }: { from: string, kind: string, to: string }) => `[vitehub] Refused a cross-origin ${kind} from ${from} to ${to}: configured headers stay on the origin of the server URL.`,
+      fix: "Set the `url` of the MCP server in the `mcp.json` of the plugin to the origin that serves it, so that no request or redirect leaves that origin.",
+    },
+    AGENT_PLUGIN_MCP_PROCESS_STOPPED: {
+      why: "[vitehub] The MCP server process is not running.",
+      fix: "Read the report of the MCP server for how its process exited, then fix its `command` in the `mcp.json` of the plugin.",
+    },
+    AGENT_PLUGIN_MCP_REDIRECT_LIMIT: {
+      why: ({ max, url }: { max: number, url: string }) => `[vitehub] Refused to follow more than ${max} redirects from ${url}.`,
+      fix: "Set the `url` of the MCP server in the `mcp.json` of the plugin to the address that answers without a redirect.",
+    },
     AGENT_PLUGIN_PATH_ESCAPES_ROOT: {
       why: ({ path, plugin }: { path: string, plugin: string }) => `[vitehub] The path "${path}" of plugin "${plugin}" resolves outside the plugin root.`,
       fix: "Keep every file of the plugin inside its root directory. Replace a link that leaves the root with a copy of its target.",
