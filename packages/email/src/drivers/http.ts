@@ -36,7 +36,7 @@ export type HttpResult =
   | [error: EmailProviderError, reply: undefined]
   | [error: undefined, reply: { response: Response, text: string }]
 
-export function cancelled(signal: AbortSignal | undefined, cause: unknown): boolean {
+function cancelled(signal: AbortSignal | undefined, cause: unknown): boolean {
   return signal?.aborted === true || (isRecord(cause) && cause.name === "AbortError")
 }
 
@@ -69,7 +69,7 @@ export function validateIdempotencyKey(driver: string, value: string | undefined
   }
 }
 
-export async function readResponseText(
+async function readResponseText(
   provider: HttpProvider,
   response: Response,
   signal: AbortSignal,

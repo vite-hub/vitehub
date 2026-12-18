@@ -128,7 +128,7 @@ describe("PostHog Email driver", () => {
     [429, "throttled", "RATE_LIMIT", true, undefined],
     [429, "quota_limited", "RATE_LIMIT", false, "monthly"],
     [429, "upload_quota_exceeded", "RATE_LIMIT", false, "daily"],
-    [503, "delivery_unavailable", "NETWORK", true, undefined],
+    [503, "delivery_unavailable", "NETWORK", false, undefined],
     [502, "", "NETWORK", false, undefined],
   ] as const)("maps HTTP %s %s to %s", async (status, code, expected, retryable, quota) => {
     const driver = posthog({ apiKey: "phs_test", fetch: async () => Response.json({ attr: null, code, detail: "PostHog detail.", type: "validation_error" }, { status }) })

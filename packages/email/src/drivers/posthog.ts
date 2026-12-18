@@ -57,7 +57,6 @@ function responseError(response: Response, body: Record<string, unknown>, retrya
     quota,
     retryable: (code === "RATE_LIMIT" && !quota)
       || body.code === "idempotency_key_in_flight"
-      || body.code === "delivery_unavailable"
       || ((code === "TIMEOUT" || code === "NETWORK") && retryable),
     status,
   })
