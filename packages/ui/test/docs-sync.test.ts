@@ -127,6 +127,9 @@ const pages: Record<string, string> = {
   TraceLine: "trace",
   TraceTitle: "trace",
   Workbench: "workbench",
+  PullRequestView: "pull-request-view",
+  TicketView: "ticket-view",
+  ActivityTimeline: "activity-timeline",
 };
 
 const workspacePages: Record<string, string> = {

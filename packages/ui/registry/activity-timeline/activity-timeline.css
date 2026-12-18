@@ -1,0 +1,116 @@
+@layer components {
+  [data-slot="activity-timeline"] {
+    --vh-timeline-mark: 1.625rem;
+    align-content: start;
+    color: var(--vh-text);
+    display: grid;
+    font-size: 0.8125rem;
+    gap: 0.75rem;
+    line-height: 1.5;
+    min-width: 0;
+    padding: 0.875rem 0.75rem 1.25rem;
+  }
+
+  [data-slot="activity-timeline-skeleton"] {
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  [data-slot="activity-timeline-skeleton"] > * {
+    height: var(--vh-timeline-mark);
+  }
+
+  [data-slot="activity-timeline-skeleton"] > :nth-child(even) {
+    width: 70%;
+  }
+
+  [data-slot="activity-timeline-day"] {
+    display: grid;
+    gap: 0.25rem;
+    min-width: 0;
+  }
+
+  [data-slot="activity-timeline-date"] {
+    color: var(--vh-muted);
+    font-size: 0.75rem;
+    font-weight: 500;
+    margin: 0;
+    padding-inline: 0.5rem;
+  }
+
+  [data-slot="activity-timeline-day"] > ol {
+    display: grid;
+    gap: 0.125rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  [data-slot="activity-timeline-event"] {
+    align-items: start;
+    display: flex;
+    gap: 0.625rem;
+    min-width: 0;
+    padding: 0.3125rem 0.5rem;
+    position: relative;
+  }
+
+  [data-slot="activity-timeline-event"]:not(:last-child)::before {
+    background: var(--vh-border);
+    content: "";
+    inset-block: calc(0.3125rem + var(--vh-timeline-mark)) calc(-0.4375rem);
+    inset-inline-start: calc(0.5rem + var(--vh-timeline-mark) / 2);
+    position: absolute;
+    width: 1px;
+  }
+
+  [data-slot="activity-timeline-icon"] {
+    background: var(--vh-bg-muted);
+    border-radius: 9999px;
+    color: var(--vh-muted);
+    display: grid;
+    flex: none;
+    height: var(--vh-timeline-mark);
+    place-items: center;
+    width: var(--vh-timeline-mark);
+  }
+
+  [data-slot="activity-timeline-icon"] > svg {
+    height: 0.8125rem;
+    width: 0.8125rem;
+  }
+
+  [data-slot="activity-timeline-text"] {
+    border-radius: calc(var(--vh-radius) * 0.5);
+    color: inherit;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    padding-block: 0.1875rem;
+    text-decoration: none;
+  }
+
+  a[data-slot="activity-timeline-text"]:hover > [data-slot="activity-timeline-summary"] {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  a[data-slot="activity-timeline-text"]:focus-visible {
+    outline: 2px solid var(--vh-ring);
+    outline-offset: 2px;
+  }
+
+  [data-slot="activity-timeline-actor"] {
+    color: var(--vh-highlighted);
+    font-weight: 500;
+    margin-inline-end: 0.25rem;
+  }
+
+  [data-slot="activity-timeline-time"] {
+    color: var(--vh-muted);
+    white-space: nowrap;
+  }
+
+  [data-slot="activity-timeline-time"]::before {
+    content: " · ";
+  }
+}

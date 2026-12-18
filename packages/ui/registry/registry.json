@@ -844,6 +844,24 @@
       "description": "A document title, actions and metadata, with secondary fields that expand on request."
     },
     {
+      "name": "pull-request-view",
+      "type": "registry:component",
+      "title": "Pull request view",
+      "description": "A pull request: title, state, branches, checks, reviewers and labels, with a review box that emits the verdict."
+    },
+    {
+      "name": "ticket-view",
+      "type": "registry:component",
+      "title": "Ticket view",
+      "description": "A ticket of any tracker: its state among the ordered states, people, labels, linked pull requests and a checklist."
+    },
+    {
+      "name": "activity-timeline",
+      "type": "registry:component",
+      "title": "Activity timeline",
+      "description": "Events from several sources in one list, merged by time and grouped by day."
+    },
+    {
       "name": "workbench",
       "type": "registry:component",
       "title": "Workbench",

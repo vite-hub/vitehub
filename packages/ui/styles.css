@@ -47,6 +47,12 @@
 @import "./registry/document-header/document-header.css";
 @import "./registry/document-editor/document-editor.css";
 @import "./registry/workbench/workbench.css";
+@import "./registry/avatar/avatar.css";
+@import "./registry/badge/badge.css";
+@import "./registry/skeleton/skeleton.css";
+@import "./registry/pull-request-view/pull-request-view.css";
+@import "./registry/ticket-view/ticket-view.css";
+@import "./registry/activity-timeline/activity-timeline.css";
 @import "./styles/tokens.css";
 @import "./styles/comment-remove-badge.css";
 @import "./styles/primitive-rail-parts.css";
