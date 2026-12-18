@@ -107,6 +107,16 @@ describe("AI gateway capabilities", () => {
     anthropic({ apiKey: "k", binding: "CLAUDE" })
     // @ts-expect-error Cloudflare has no OpenRouter provider.
     openrouter({ binding: "ROUTER" })
+    languageModel(anthropic({ federation: { federationRuleId: "fdrl_1", identityToken: async () => "jwt", organizationId: "org_1" } }), "m")
+    languageModel(openai({ federation: { identityProviderId: "idp_1", serviceAccountId: "sa_1" } }), "m", { api: "responses" })
+    // @ts-expect-error OpenAI federation needs serviceAccountId.
+    openai({ federation: { identityProviderId: "idp_1" } })
+    // @ts-expect-error Anthropic federation takes Anthropic IDs.
+    anthropic({ federation: { identityProviderId: "idp_1", serviceAccountId: "sa_1" } })
+    // @ts-expect-error A binding and federation both supply the credential.
+    openai({ binding: "OPENAI", federation: { identityProviderId: "idp_1", serviceAccountId: "sa_1" } })
+    // @ts-expect-error A federation gateway takes no API key.
+    anthropic({ apiKey: "k", federation: { federationRuleId: "fdrl_1", organizationId: "org_1" } })
     languageModel(cloudflare(), "workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast")
     languageModel(defineAiGateway({ apiKey: "k", baseURL: { codex: "https://proxy.example/v1" }, name: "internal" }), "m", { api: "responses" })
     // @ts-expect-error A codex-only gateway has no Chat Completions URL.

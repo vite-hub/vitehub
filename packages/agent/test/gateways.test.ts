@@ -17,6 +17,7 @@ const context = { purpose: "inspection" } as never
 
 afterEach(() => {
   vi.unstubAllEnvs()
+  vi.restoreAllMocks()
 })
 
 describe("gateway presets", () => {
@@ -95,6 +96,25 @@ describe("gateway resolution", () => {
       ANTHROPIC_API_KEY: "anthropic-key",
       ANTHROPIC_AUTH_TOKEN: "",
     })
+  })
+
+  it("gives Claude Code and Codex the access token of a federation gateway", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "stored-anthropic-key")
+    const exchanges: string[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      exchanges.push(String(input))
+      return Response.json({ access_token: `access-${exchanges.length}`, expires_in: 3600 })
+    })
+    const claude = anthropic({ federation: { federationRuleId: "fdrl_1", identityToken: async () => "jwt", organizationId: "org_1" } })
+    expect((await resolveAgentDriverGateway(claude, "claude-code", context)).environment).toEqual({
+      ANTHROPIC_API_KEY: "",
+      ANTHROPIC_AUTH_TOKEN: "access-1",
+      ANTHROPIC_BASE_URL: "https://api.anthropic.com",
+      ANTHROPIC_CUSTOM_HEADERS: "",
+    })
+    const codex = openai({ federation: { identityProviderId: "idp_1", identityToken: async () => "jwt", serviceAccountId: "sa_1" } })
+    expect((await resolveAgentDriverGateway(codex, "codex", context)).environment).toEqual({ VITEHUB_GATEWAY_API_KEY: "access-2" })
+    expect(exchanges).toEqual(["https://api.anthropic.com/v1/oauth/token", "https://auth.openai.com/oauth/token"])
   })
 
   it("reads the preset key variable and names it when it is missing", async () => {

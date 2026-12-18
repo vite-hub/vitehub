@@ -62,6 +62,14 @@ export const gatewayDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ binding, gateway }: { binding: string, gateway: string }) => `[vitehub] Gateway "${gateway}" found no Cloudflare binding "${binding}" with a fetch() method.`,
       fix: ({ binding, gateway }: { binding: string, gateway: string }) => `Add { "binding": "${binding}", "provider": "${gateway}" } with its provider IDs to \`federated_credentials\` in the Wrangler config. The binding exists only in a deployed Worker, so pass \`apiKey\` in local development.`,
     },
+    GATEWAYS_FEDERATION_EXCHANGE_FAILED: {
+      why: ({ provider, status }: { provider: string, status?: number }) => `[vitehub] The ${provider} token exchange failed${status === undefined ? " before a response arrived" : ` with HTTP status ${status}`}.`,
+      fix: ({ provider }: { provider: string }) => `Check the IDs in ${provider}({ federation }), and check that the federation rule of ${provider} accepts the issuer, audience, and subject of the identity token.`,
+    },
+    GATEWAYS_FEDERATION_TOKEN_MISSING: {
+      why: ({ provider }: { provider: string }) => `[vitehub] ${provider}({ federation }) found no identity token.`,
+      fix: "Pass `federation.identityToken`, such as `() => env.OIDC.getToken()` for a Cloudflare `oidc_tokens` binding, or run on Vercel with OIDC federation on. No API key is read.",
+    },
     GATEWAYS_JEV_INPUT_TOO_LARGE: {
       why: ({ question }: { question?: string }) => question === undefined
         ? "[vitehub] Jev shared state exceeds the safe per-question input budget."

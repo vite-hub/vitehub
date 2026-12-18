@@ -243,6 +243,44 @@ const model = languageModel(anthropic({ binding: 'CLAUDE' }), 'claude-opus-5-5')
 - It serves AI SDK models only. The Codex and Claude Code Drivers run a separate process that cannot use a binding.
 - The binding exists only in a deployed Worker. Elsewhere the request fails with `GATEWAYS_BINDING_MISSING`, and no API key variable is read. Use an API key for local development.
 
+## Workload identity federation
+
+`anthropic()` and `openai()` can trade an OIDC identity token for a short-lived access token, so the app stores no provider key. This is [Anthropic workload identity federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation) and [OpenAI workload identity federation](https://developers.openai.com/api/docs/guides/workload-identity-federation). Unlike `binding`, it also serves the Claude Code and Codex Drivers.
+
+On Vercel, turn on OIDC federation for the project, register the Vercel issuer with the provider, and pass the IDs of the federation rule:
+
+```ts [server/api/answer.ts]
+import { anthropic, openai } from 'vite-hub/gateways'
+import { languageModel } from 'vite-hub/gateways/ai-sdk'
+
+const claude = anthropic({ federation: { organizationId: '<organization-id>', federationRuleId: 'fdrl_...' } })
+const gpt = openai({ federation: { identityProviderId: '<identity-provider-id>', serviceAccountId: '<service-account-id>' } })
+
+const model = languageModel(claude, 'claude-opus-5-5')
+```
+
+Anthropic also takes `serviceAccountId` and `workspaceId`. Set `workspaceId` when the rule is on for more than one workspace.
+
+ViteHub reads the identity token of the running Function: the `x-vercel-oidc-token` request header, then the `VERCEL_OIDC_TOKEN_FILE` file, then `VERCEL_OIDC_TOKEN`. On another host, pass `identityToken`, a function that returns the token. On Cloudflare Workers, add an `oidc_tokens` binding to the Wrangler config, with the provider's audience, such as `https://api.openai.com/v1`, and register the issuer `https://oidc.cloudflare.com/accounts/<account-id>`. That issuer has no `/federated` suffix, because `getToken()` tokens do not come from a `federated_credentials` binding.
+
+```ts [server/utils/gpt.ts] fragment
+import { env } from 'cloudflare:workers'
+import { openai } from 'vite-hub/gateways'
+
+export const gpt = openai({
+  federation: {
+    identityProviderId: '<identity-provider-id>',
+    serviceAccountId: '<service-account-id>',
+    identityToken: () => env.OPENAI_OIDC.getToken(),
+  },
+})
+```
+
+- `federation` replaces `apiKey`, `binding`, and `headers`. No API key variable is read. Without an identity token the request fails with `GATEWAYS_FEDERATION_TOKEN_MISSING`.
+- The gateway keeps the access token until 60 seconds before it expires, and concurrent requests share one exchange. It does not keep a failed exchange.
+- A failed exchange fails with `GATEWAYS_FEDERATION_EXCHANGE_FAILED`, which names the provider and the HTTP status. The error holds no token and no response body.
+- A Driver gets the access token when the Invocation starts, and Claude Code or Codex cannot renew it. A Driver run that lasts longer than the token lifetime fails. Set a longer token lifetime in the federation rule, up to 24 hours on Anthropic, or split the work into shorter Invocations.
+
 ## Cloudflare AI Gateway
 
 `cloudflare()` sends AI SDK model requests through a Cloudflare AI Gateway, which logs each request and applies its caching and rate limits. It uses the gateway's [OpenAI-compatible endpoint](https://developers.cloudflare.com/ai-gateway/usage/chat-completion/), `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat/chat/completions`, which supports only `api: 'chat'` (ViteHub rejects `api: 'responses'`). Model IDs are `{provider}/{model}`, such as `openai/gpt-5` or `workers-ai/@cf/meta/llama-3.3-70b-instruct-fp8-fast`.
