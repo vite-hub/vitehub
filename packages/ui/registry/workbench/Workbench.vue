@@ -471,9 +471,9 @@ function move(id: string, kind: string) {
         :style="{ '--vh-workbench-column-count': main.shown.value.length }"
       >
         <template v-if="tabbed">
-          <Tabs v-for="(column, index) in main.shown.value" :key="index" :value="column.active" @update:value="$event && main.activate($event)">
+          <Tabs v-for="(column, index) in main.shown.value" :key="column.tabs[0]" :value="column.active" @update:value="$event && main.activate($event)">
             <template #render="{ props: part, children }">
-              <div v-bind="part" data-slot="workbench-column-header" :data-column="index" :style="{ gridColumn: index + 1 }">
+              <div v-bind="part" data-slot="workbench-column-header" :data-column="index" :style="{ '--vh-workbench-column': index + 1 }">
                 <component :is="children" />
               </div>
             </template>
@@ -519,7 +519,7 @@ function move(id: string, kind: string) {
           :aria-labelledby="inMain(id) && tabbed ? tabId(id) : undefined"
           :data-column="shownColumn(id) < 0 ? undefined : shownColumn(id)"
           :hidden="inMain(id) && shownColumn(id) < 0"
-          :style="{ gridColumn: shownColumn(id) < 0 ? undefined : shownColumn(id) + 1 }"
+          :style="{ '--vh-workbench-column': shownColumn(id) < 0 ? undefined : shownColumn(id) + 1 }"
         >
           <slot :name="`surface-${id}`" :surface="surfaceById.get(id)!">
             <slot name="surface" :surface="surfaceById.get(id)!" />
