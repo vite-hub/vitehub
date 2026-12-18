@@ -1623,6 +1623,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
   const logs = options.logs === true ? {} : options.logs || undefined
   const telemetry = Boolean(observabilityOptions.service)
   const workflowEnabled = Boolean(options.workflow)
+  const netlifyTurns = plan.host === "netlify" && queueEnabled && plan.services.queue.supported && !workflowEnabled && Boolean(options.agent)
   const enabledFeatures = ([
     ["agent", options.agent || telemetry],
     ["auth", options.auth],
@@ -1645,7 +1646,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
     ["sandbox", sandboxTaskEnabled],
     ["schedule", options.schedule],
     ["webContainer", options.webContainer],
-    ["workflow", workflowEnabled],
+    ["workflow", workflowEnabled || netlifyTurns],
     ["workspace", options.workspace],
   ] as const).filter(([, enabled]) => enabled).map(([feature]) => feature)
   assertFeaturePackages(enabledFeatures, hostFeaturePackages(enabledFeatures, plan.host, options), reportVersionError)
@@ -1869,9 +1870,10 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         ...runtimeCapabilityImports,
         auth: "vite-hub/auth/agent",
       },
-      workflowModules: workflowEnabled
+      workflowModules: workflowEnabled || netlifyTurns
         ? {
             index: "vite-hub/workflow",
+            ...(netlifyTurns ? { queue: "vite-hub/queue", turnQueueHost: "netlify" } : {}),
             ...(plan.host === "vercel" && queueEnabled && plan.services.queue.supported ? { queue: "vite-hub/queue" } : {}),
             state: requireOptionalOwner(workflowVite, "workflow").workflowRuntimeModule("state"),
           }
