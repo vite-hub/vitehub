@@ -2,18 +2,23 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { installAgentRegistry } from "#vitehub/agent/registry"
 
+import { withRetryable } from "@vite-hub/runtime"
+
+import { queueErrorDiagnostics } from "../../queue/src/error-diagnostics.ts"
 import { isNonRetryableQueueError } from "../../queue/src/internal/delivery-error.ts"
 import { setWorkflowRuntimeConfig } from "../../workflow/src/runtime/state.ts"
 import { defineAgent, defineCapability, startAgentInvocation } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
-import { agentTurnQueueRetryLimit } from "../src/internal/turn-queue.ts"
+import { agentTurnQueueRetryLimit, agentTurnQueueSendLimit } from "../src/internal/turn-queue.ts"
 import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
+import { agentInvocationId } from "../src/invocations.ts"
 import { runQueuedAgentTurn } from "../src/runtime/turn-queue.ts"
 import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
 import type { AgentTurnQueueMessage } from "../src/internal/turn-queue.ts"
 import type { AgentInvocations, AgentInvocationStore } from "../src/server.ts"
 import type { AgentRuntimeContext } from "../src/index.ts"
+import type { ResultError } from "@vite-hub/runtime"
 import type { AgentToolDefinition } from "../src/types.ts"
 
 const shortLeaseMs = 300
@@ -23,20 +28,23 @@ const workflowLoaders = {
   workflow: () => import("../../workflow/src/index.ts"),
 }
 let sent: Array<{ message: AgentTurnQueueMessage, options: { idempotencyKey: string } }> = []
+let sendError: (sends: number) => ResultError | undefined = () => undefined
 
 beforeEach(() => {
   sent = []
+  sendError = () => undefined
   setWorkflowRuntimeConfig({ driver: "vercel" })
   setAgentWorkflowRuntimeLoaders({
     ...workflowLoaders,
     turnQueue: async (message, options) => {
       sent.push({ message: JSON.parse(JSON.stringify(message)), options })
-      return [undefined, { status: "accepted" }]
+      return [sendError(sent.length), { status: "accepted" }]
     },
   })
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   setWorkflowRuntimeConfig(undefined)
   installAgentRegistry({ default: {}, metadata: {} })
   setAgentWorkflowRuntimeLoaders({ state: () => import("@vite-hub/workflow/runtime/state"), workflow: () => import("@vite-hub/workflow") })
@@ -107,6 +115,18 @@ function runtime(): AgentRuntimeContext {
 
 const leaseExpired = () => new Promise(resolve => setTimeout(resolve, shortLeaseMs * 2))
 
+const providerFailed = () => queueErrorDiagnostics.QUEUE_PROVIDER_FAILED({ cause: new Error("The connection closed."), operation: "send", provider: "vercel" })
+
+async function withoutResendDelay<T>(dispatch: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  let settled = false
+  const dispatched = dispatch().finally(() => { settled = true })
+  dispatched.catch(() => {})
+  while (!settled) await vi.advanceTimersByTimeAsync(60_000)
+  vi.useRealTimers()
+  return await dispatched
+}
+
 function queuedTurn(options: { agentName?: string, content?: "content", invocations?: AgentInvocations | false, leaseMs?: number, run?: () => unknown, steps: ModelStep[], stepLog?: boolean, store?: AgentInvocationStore, tools?: Record<string, Omit<AgentToolDefinition, "name">> }) {
   const interruptible = interruptibleStore(options.store || createMemoryAgentInvocationStore(), options.leaseMs ?? shortLeaseMs)
   const invocations = options.invocations === false ? undefined : options.invocations ?? defineAgentInvocations({ content: options.content ?? "metadata", store: interruptible.store, stepLog: options.stepLog ?? true })
@@ -127,7 +147,7 @@ function queuedTurn(options: { agentName?: string, content?: "content", invocati
     agent,
     deliver: (attempts = 1) => runQueuedAgentTurn({ attempts, payload: sent[0]!.message }),
     model,
-    record: () => invocations!.getByRunId(sent[0]!.message.id, agentName),
+    record: (runId = sent[0]!.message.id) => invocations!.getByRunId(runId, agentName),
     start: () => startAgentInvocation(agent, runtime(), { prompt: "hello" }),
   }
 }
@@ -338,12 +358,60 @@ it("asks for a new delivery at once when another delivery still runs the turn", 
   await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
 })
 
-it("reports a refused queue message as a failed turn", async () => {
-  setAgentWorkflowRuntimeLoaders({ ...workflowLoaders, turnQueue: async () => [new Error("The queue refused the message.")] })
+it("sends the turn again with the same key when the first send fails", async () => {
+  sendError = sends => sends === 1 ? providerFailed() : undefined
   const turn = queuedTurn({ steps: ["Done."] })
 
-  await expect(turn.start()).rejects.toThrow("The queue refused the message.")
+  const run = await withoutResendDelay(() => runAgentWithContext(turn.agent, { ...runtime(), run: { runId: "nightly-report" } }, { prompt: "hello" }))
+
+  expect(run).toMatchObject({ id: "nightly-report", metadata: { mode: "queue" }, status: "queued" })
+  const key = await agentInvocationId("nightly-report", "queued-turn")
+  expect(sent.map(send => send.options.idempotencyKey)).toEqual([key, key])
+  await turn.deliver()
+  await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
+it.each([
+  ["an Invocation", (turn: ReturnType<typeof queuedTurn>) => turn.start()],
+  ["a run without a run ID", (turn: ReturnType<typeof queuedTurn>) => runAgentWithContext(turn.agent, runtime(), { prompt: "hello" })],
+])("ends %s as failed when no send reaches the queue, so a late message does not run it", async (_case, dispatch) => {
+  sendError = providerFailed
+  const turn = queuedTurn({ steps: ["Done."] })
+
+  await expect(withoutResendDelay(async () => await dispatch(turn))).rejects.toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
+
+  expect(sent).toHaveLength(agentTurnQueueSendLimit)
+  expect(new Set(sent.map(send => send.options.idempotencyKey))).toEqual(new Set([await agentInvocationId(sent[0]!.message.id, "queued-turn")]))
+  await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
+  await turn.deliver()
   expect(turn.model.prompts).toHaveLength(0)
+  await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
+})
+
+it("records a failed channel delivery under its original run ID when the queue needs a portable ID", async () => {
+  sendError = () => withRetryable(providerFailed(), false)
+  const turn = queuedTurn({ steps: ["Done."] })
+  const runId = "telegram:delivery-id"
+  const context = { "vitehub.channelDelivery": { deliveryId: "delivery-id", provider: "telegram", state: "chat" } }
+
+  await expect(startAgentInvocation(turn.agent, { ...runtime(), run: { runId } }, { context, prompt: "hello" })).rejects.toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
+
+  expect(sent[0]!.message.id).not.toBe(runId)
+  expect(sent[0]!.message.payload.run?.runId).toBe(runId)
+  await expect(turn.record(runId)).resolves.toMatchObject({ status: "failed" })
+  await turn.deliver()
+  expect(turn.model.prompts).toHaveLength(0)
+})
+
+it("does not send the turn again when the queue says that a new send cannot work", async () => {
+  sendError = () => withRetryable(providerFailed(), false)
+  const turn = queuedTurn({ steps: ["Done."] })
+
+  await expect(turn.start()).rejects.toMatchObject({ code: "QUEUE_PROVIDER_FAILED" })
+
+  expect(sent).toHaveLength(1)
+  expect(turn.model.prompts).toHaveLength(0)
+  await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
 })
 
 it.each([

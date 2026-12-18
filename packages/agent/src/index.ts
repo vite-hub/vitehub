@@ -22,6 +22,7 @@ import { openAgentInvocationLifecycle } from "./internal/invocation-lifecycle.ts
 import { cloneWithPropertyDescriptors, toReadableAsyncIterableStream } from "./internal/stream-result.ts"
 import { validateAgentOutput } from "./internal/agent-structured-output.ts"
 import { readDiscoveredAgentName } from "./internal/discovered-agent-name.ts"
+import { sendAgentTurn } from "./internal/turn-queue.ts"
 import { agentTurnQueueSend, loadAgentWorkflowModule, loadAgentWorkflowRuntimeStateModule, loadInstalledAgentWorkflowRuntimeStateModule } from "./internal/workflow-runtime-loaders.ts"
 import { cloneWorkflowJsonValue, portableWorkflowCapabilityMask } from "./internal/workflow-portability.ts"
 import { agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowBinding } from "./internal/channel-delivery.ts"
@@ -1094,6 +1095,7 @@ async function runAgentAsWorkflow<
     ? agentTurnQueueSend()
     : undefined
   const queuedAgentName = sendTurn ? readDiscoveredAgentName(agent) : undefined
+  const queuedTurn = queuedAgentName ? { agent: queuedAgentName, id: workflowRunId ?? crypto.randomUUID(), name: workflowName, payload } : undefined
   let run: AgentWorkflowRun<AgentWorkflowOutput<TOutput>>
   if (replayJournal) {
     try {
@@ -1112,13 +1114,12 @@ async function runAgentAsWorkflow<
   }
   try {
     replayJournal?.abortSignal.throwIfAborted()
-    if (sendTurn && queuedAgentName) {
-      const id = workflowRunId ?? crypto.randomUUID()
-      const idempotencyKey = await agentInvocationId(id, queuedAgentName)
-      const [error] = await sendTurn({ agent: queuedAgentName, id, name: workflowName, payload }, { idempotencyKey })
+    if (sendTurn && queuedTurn) {
+      const idempotencyKey = await agentInvocationId(queuedTurn.id, queuedTurn.agent)
+      const error = await sendAgentTurn(sendTurn, queuedTurn, idempotencyKey)
       if (error) throw error
       workflowEvent.onDispatch()
-      run = { driver: "vercel", id, metadata: { mode: "queue" }, payload, status: "queued" }
+      run = { driver: "vercel", id: queuedTurn.id, metadata: { mode: "queue" }, payload, status: "queued" }
     }
     else {
       const [error, started] = await workflowRuntimeState.runWithWorkflowRuntimeEvent(workflowEvent, () => handle.start(
@@ -1135,9 +1136,11 @@ async function runAgentAsWorkflow<
     await activity?.update(status, error)
     const ambiguous = Boolean(replayJournal && (workflowConfig && workflowConfig.driver) === "vercel" && inputHandedOff)
       || isAmbiguousAgentWorkflowStartFailure(error)
-    const failedRunId = !options.fresh && context.run?.runId
-      ? context.run.runId
-      : workflowRunId || (ambiguous ? undefined : createTraceId())
+    const failedRunId = queuedTurn
+      ? queuedTurn.payload.run?.runId ?? queuedTurn.id
+      : !options.fresh && context.run?.runId
+        ? context.run.runId
+        : workflowRunId || (ambiguous ? undefined : createTraceId())
     if (hasAgentDefinition(agent) && failedRunId) {
       const recoveryAccepted = !ambiguous
         || !(workflowConfig && workflowConfig.driver === "cloudflare" && workflowRunId)
@@ -1178,7 +1181,7 @@ async function runAgentAsWorkflow<
   const started: StartedAgentWorkflow<CALL_OPTIONS, AgentWorkflowOutput<TOutput>> = { activity, handle, run }
   if (settled) started.settled = settled
   let invocationJournal: AgentInvocationJournal<TRuntimeConfig> | undefined
-  const queued = Boolean(sendTurn && queuedAgentName)
+  const queued = Boolean(queuedTurn)
   if (hasAgentDefinition(agent) && agent.invocations && (run.driver !== "vercel" || replayJournal || queued)) {
     const snapshot = agentInvocationSnapshotFromWorkflow(run)
     if (!queued && (!snapshot || (snapshot.status !== "cancelled" && snapshot.status !== "completed" && snapshot.status !== "failed"))) {
