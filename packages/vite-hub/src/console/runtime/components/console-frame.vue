@@ -12,7 +12,7 @@ defineProps<{
   sectionsBase: string;
 }>();
 const embed = isConsoleEmbed();
-const dashboard = provideConsoleDashboard("vitehub-console-v2", "rem");
+const dashboard = provideConsoleDashboard("vitehub-console-v3", "rem");
 </script>
 
 <template>

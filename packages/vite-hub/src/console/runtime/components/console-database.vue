@@ -336,9 +336,9 @@ onBeforeUnmount(() => request?.abort());
       id="console-navigation"
       class="vitehub-console__nav"
       v-model:open="sidebarOpen"
-      :default-size="16"
+      :default-size="13"
       :collapsed-size="4"
-      :min-size="13"
+      :min-size="11"
       :max-size="26"
       resizable
     >
