@@ -96,6 +96,7 @@ export const componentNames = [
   "RollNumber",
   "SwapIcon",
   "RelativeTime",
+  "SidebarFooter",
   "MotionList",
   "Progress",
   "DropField",

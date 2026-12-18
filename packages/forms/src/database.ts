@@ -1,6 +1,6 @@
 import { canStageHubEvent, emitCommittedHubEvent, emitHubEvent, hasHubEventListeners, stageHubEvent } from "@vite-hub/runtime/internal/hub-events"
 import { and, asc, desc, eq, is, lt, lte, ne, or, sql } from "drizzle-orm"
-import { bigint, index as pgIndex, pgTable, PgDatabase, text as pgText } from "drizzle-orm/pg-core"
+import { bigint, index as pgIndex, PgAsyncDatabase, pgTable, text as pgText } from "drizzle-orm/pg-core"
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
 import * as v from "valibot"
 
@@ -83,7 +83,7 @@ export const formsPostgresTables: readonly string[] = [
 type FormsSqliteDatabase = SQLiteAsyncDatabase<"async", unknown, AnyRelations>
 
 /** A Drizzle Postgres Database, such as `node-postgres`, `postgres-js`, or PGlite. */
-export type FormsPostgresDatabase = PgDatabase<PgQueryResultHKT, AnyRelations>
+export type FormsPostgresDatabase = PgAsyncDatabase<PgQueryResultHKT, AnyRelations>
 
 /** A Drizzle Database of a ViteHub app: SQLite (libSQL, D1) or Postgres. */
 export type FormsDatabase = FormsSqliteDatabase | FormsPostgresDatabase
@@ -202,7 +202,7 @@ async function writeWithEvent<Row>(db: FormsSqliteDatabase, submission: { id: st
   const options = { database: db, key: submission.id }
   if (canStageHubEvent("forms.submit", db)) {
     const batch: unknown = Reflect.get(db, "batch")
-    if (typeof batch === "function" && !is(db, PgDatabase)) {
+    if (typeof batch === "function" && !is(db, PgAsyncDatabase)) {
       const { statements } = await stageHubEvent("forms.submit", event, { ...options, ifChanged: true })
       // SAFETY: the first result of a SQLite batch contains the rows of the first statement, write(db).
       const [rows] = await Reflect.apply(batch, db, [[write(db), ...statements]]) as [Row[], ...unknown[]]
@@ -225,7 +225,7 @@ async function writeWithEvent<Row>(db: FormsSqliteDatabase, submission: { id: st
  */
 export function createDrizzleFormsStore(database: FormsDatabase | (() => FormsDatabase)): FormsStoreWithReservations {
   const connect = typeof database === "function" ? database : () => database
-  const postgres = () => is(connect(), PgDatabase)
+  const postgres = () => is(connect(), PgAsyncDatabase)
   // SAFETY: Both tables have the same columns and the same query builder methods, so one store serves both dialects.
   const table = () => (postgres() ? formSubmissionsPostgres : formSubmissions) as typeof formSubmissions
   // SAFETY: The Database of a dialect runs the builder calls of the table of the same dialect.

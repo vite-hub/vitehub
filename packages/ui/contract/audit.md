@@ -9,6 +9,7 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 | Family | Today | Redesigned | Breaks | Unit |
 | --- | --- | --- | --- | --- |
 | `PrimitiveRailLayout`, `PrimitiveRailSidebar`, `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem` | Section navigation, sidebar and page slots, a sidebar set from the page, a drawer sidebar beside the rail | Use the render slot for links and the default slot for icons | none | U4 |
+| `SidebarFooter` | Registry footer with a default slot | Export the footer and add `stacked`, `#actions` and `#trailing` | none | U4 |
 | `Button`, `Icon`, `Tooltip`, `TabList` | Shared actions, icon provider, hints and view switches | Use slots for the button icons and tab labels | none | U4 |
 | `Empty` | `title`, `description`, `tone`, `size`, `variant` | Keep the default slot and add icon and action slots | none | U4 |
 | `Status`, `StatusIndicator`, `StatusLabel` | `StatusProps { tone, size: "sm" \| "md", colored, pulse, label }`; `#default` on Status and StatusLabel | Export props types for both parts and a slots type for StatusLabel | none | U2 pilot |
@@ -39,7 +40,7 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 | `PierreCodeView`, `PierreDiff`, `PierreFile`, `PierreUnresolvedFile` | Diff engine adapters for the registry parts | Exported `<Name>Props` and root `data-slot` defaults | none | U5 |
 | `PierreFileTree` | Tree engine adapter for the registry part | Exported props and emits types, root `data-slot="pierre-file-tree"`, and `defaultSelectedPath` for a tree that owns its model | none | U5 |
 | `Markdown` | `value`, `components`, `plugins`, `options`, `streaming`; `components` is `Record<string, any>` | Same props with `Record<string, Component>`; root `data-slot="markdown"` | none | U5 |
-| `MarkdownEditor` | `v-model`, `editor`, `extensions`, `plugins`, `upload`, `accept`; emits `uploadError` with two arguments | Same props with `v-model` and `defaultValue`; emits `error: [{ error, file }]` | event `uploadError` to `error` | U5 |
+| `MarkdownEditor` | `v-model`, `editor`, `extensions`, `plugins`, `upload`, `accept`; emits `uploadError` with two arguments | Same props plus `components` and `field`, with `v-model` and `defaultValue`; emits `error: [{ error, file }]` | event `uploadError` to `error` | U5 |
 | `MarkdownRenderer` | Comark renderer on `./markdown`, without the Markdown item's wrapper | Engine for the `markdown` item | none | U5 |
 | `EditorDragHandle`, `EditorSuggestionMenu`, `EditorToolbar`, `EditorView` | Shared Tiptap view and controls on `./editor` | Engines for the `markdown-editor` item | none | U5 |
 

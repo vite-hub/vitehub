@@ -11,9 +11,6 @@ import {
 } from "./internal/stream-result.ts"
 import { loadAiSdk } from "./internal/ai-sdk-runtime.ts"
 import { markMessageChannelInstructionConsumer, resolveMessageChannelInstructions } from "./internal/channels.ts"
-import {
-  applyCapabilityToolTransforms,
-} from "./capability-runtime.ts"
 import { agentInvocationCallbackContextValues } from "./invocation-context.ts"
 import { boundedIdentity } from "./invocations.ts"
 import { composeInstructionDocument } from "./instruction-composition.ts"
@@ -25,7 +22,7 @@ import { emulatedGateway, isModelEmulationRequested, languageModelRoute, resolve
 import { emulatedModelOverride, materializeAgentModel } from "./internal/agent-model.ts"
 import { chatgptLanguageModel } from "./internal/chatgpt-model.ts"
 import type { ChatGPTGateway } from "@vite-hub/gateways"
-import { updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
+import { hasAgentTelemetryConfiguration, updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts"
 import { isAuxiliaryAgentAdapterContext } from "./internal/channels.ts"
 import { ownedAgentInvocationControlId } from "./internal/agent-invocation-response-owner.ts"
 import { openModelSteering, type ModelSteering } from "./internal/model-steering.ts"
@@ -33,15 +30,13 @@ import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 import { inspectAgentTools } from "./tool-inspection.ts"
-import { withAgentToolJsonSchemas } from "./tool-schema.ts"
+import { withAgentToolJsonSchema } from "./tool-schema.ts"
 import {
-  applyAgentToolPolicies,
   copyToolWithOverrides,
+  prepareAgentTools,
   reportWorkspaceMaterialization,
   withAgentToolExecutionBudget,
   withAgentToolReplay,
-  withAgentToolStepReporting,
-  withJsonCompatibleToolOutputs,
   toJsonCompatibleValue,
 } from "./tool-runtime.ts"
 import {
@@ -605,34 +600,6 @@ function createWorkspaceFallbackEvidenceCapture(maxToolResults: number) {
   }
 }
 
-function withWorkspaceFallbackToolEvidence<TTools extends AgentToolSet | undefined>(
-  tools: TTools,
-  capture?: ReturnType<typeof createWorkspaceFallbackEvidenceCapture>,
-): TTools {
-  if (!capture || !tools || typeof tools !== "object") return tools
-
-  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
-    if (!tool || typeof tool !== "object" || typeof (tool as { execute?: unknown }).execute !== "function") {
-      return [name, tool]
-    }
-
-    const execute = (tool as { execute: (...args: unknown[]) => unknown }).execute
-    return [name, copyToolWithOverrides(tool, {
-      async execute(input: unknown, ...args: unknown[]) {
-        try {
-          const output = await execute.call(tool, input, ...args)
-          capture.collect({ output, toolName: name, type: "tool-result" })
-          return output
-        }
-        catch (error) {
-          capture.collect({ error: formatRuntimeDiagnosticError(error), toolName: name, type: "tool-error" })
-          throw error
-        }
-      },
-    })]
-  })) as TTools
-}
-
 function streamEventText(event: unknown): string | undefined {
   if (typeof event === "string") return event
   if (typeof event !== "object" || event === null) return undefined
@@ -847,13 +814,9 @@ async function composeInstructions(
 
 async function resolveTools(options: AiSdkAdapterOptions, context: AgentAdapterMetadataContext, reportToolStep?: AgentAdapterRunContext["toolStepReporter"]) {
   if (!options.tools) return undefined
-  const resolved = await resolveValue(options.tools as never, context)
-  const tools = withAgentToolJsonSchemas(withJsonCompatibleToolOutputs(applyAgentToolPolicies(resolved as AgentToolSet | undefined) || {}))
-  const { materialize_sources: materializeSources, ...reportableTools } = tools
-  return {
-    ...withAgentToolStepReporting(reportableTools, reportToolStep as never),
-    ...(materializeSources ? { materialize_sources: materializeSources } : {}),
-  }
+  // SAFETY: The tools option is a tool set or a resolver of one, and resolveValue returns the tool set it resolves to.
+  const resolved = await resolveValue(options.tools as never, context) as AgentToolSet | undefined
+  return prepareAgentTools(resolved || {}, { normalizeSchema: withAgentToolJsonSchema, reportToolStep })
 }
 
 const defaultToolInputSchemaJson = {
@@ -862,53 +825,68 @@ const defaultToolInputSchemaJson = {
   type: "object",
 } as const
 
-function withToolDiagnosticMessages(tools: AgentToolSet | undefined): AgentToolSet | undefined {
-  if (!tools) return tools
-  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
-    const execute = tool?.execute
-    if (typeof execute !== "function") return [name, tool]
-    return [name, copyToolWithOverrides(tool, {
-      async execute(...args: Parameters<typeof execute>) {
+function prepareAiSdkTools(
+  tools: AgentToolSet,
+  capture: ReturnType<typeof createWorkspaceFallbackEvidenceCapture> | undefined,
+  createJsonSchema: (schema: JSONSchema7) => unknown,
+): AgentToolSet {
+  let defaultToolInputSchema: unknown
+  let changed = false
+  const next: Record<string, AgentToolSet[string]> = Object.create(null)
+  for (const [name, tool] of Object.entries(tools)) {
+    if (!tool || typeof tool !== "object") {
+      next[name] = tool
+      continue
+    }
+    const overrides: { execute?: AgentToolSet[string]["execute"], inputSchema?: unknown } = {}
+    let hasOverrides = false
+    const execute = typeof tool.execute === "function" ? tool.execute : undefined
+    if (execute) {
+      overrides.execute = async (input, ...args) => {
         try {
-          return await execute.apply(tool, args)
+          const output = await execute.call(tool, input, ...args)
+          capture?.collect({ output, toolName: name, type: "tool-result" })
+          return output
         }
         catch (error) {
-          const name = readAgentErrorProperty(error, "name")
+          if (capture) capture.collect({ error: formatRuntimeDiagnosticError(error), toolName: name, type: "tool-error" })
+          const errorName = readAgentErrorProperty(error, "name")
           const code = readAgentErrorProperty(error, "code")
           const why = readAgentErrorProperty(error, "why")
-          if (typeof name === "string"
-            && (typeof why === "string" || typeof code === "string" && name === code)) {
+          if (typeof errorName === "string"
+            && (typeof why === "string" || typeof code === "string" && errorName === code)) {
             throw agentDiagnostics.AGENT_R0009({ message: formatRuntimeDiagnosticError(error), cause: error })
           }
           throw error
         }
-      },
-    })]
-  }))
-}
-
-function withDefaultToolInputSchemas<TTools extends Record<string, unknown> | undefined>(tools: TTools, createJsonSchema: (schema: JSONSchema7) => unknown): TTools {
-  if (!tools) return tools
-  let defaultToolInputSchema: unknown
-  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
-    const record = tool as { inputSchema?: unknown, type?: unknown } | undefined
-    if (!record || typeof record !== "object" || record.type === "provider" || record.type === "provider-defined") {
-      return [name, tool]
-    }
-    if (record.inputSchema != null) {
-      const inputSchema = record.inputSchema
-      if (typeof inputSchema !== "object" || inputSchema === null || isStandardSchemaInput(inputSchema) || Object.hasOwn(inputSchema, "jsonSchema")) {
-        return [name, tool]
       }
-      return [name, copyToolWithOverrides(record, {
-        inputSchema: createJsonSchema(inputSchema as JSONSchema7),
-      })]
+      hasOverrides = true
     }
-    defaultToolInputSchema ??= createJsonSchema(defaultToolInputSchemaJson)
-    return [name, copyToolWithOverrides(record, {
-      inputSchema: defaultToolInputSchema,
-    })]
-  })) as TTools
+    const record = tool as { inputSchema?: unknown, type?: unknown }
+    if (record.type !== "provider" && record.type !== "provider-defined") {
+      if (record.inputSchema != null) {
+        const inputSchema = record.inputSchema
+        if (typeof inputSchema === "object" && !isStandardSchemaInput(inputSchema) && !Object.hasOwn(inputSchema, "jsonSchema")) {
+          overrides.inputSchema = createJsonSchema(inputSchema as JSONSchema7)
+          hasOverrides = true
+        }
+      }
+      else {
+        defaultToolInputSchema ??= createJsonSchema(defaultToolInputSchemaJson)
+        overrides.inputSchema = defaultToolInputSchema
+        hasOverrides = true
+      }
+    }
+    if (hasOverrides) {
+      // SAFETY: The overrides replace only execute and/or inputSchema while preserving the tool contract.
+      next[name] = copyToolWithOverrides(tool, overrides) as AgentToolSet[string]
+      changed = true
+    }
+    else {
+      next[name] = tool
+    }
+  }
+  return changed ? next : tools
 }
 
 function isStandardSchemaInput(value: unknown): boolean {
@@ -1457,25 +1435,25 @@ async function createAgent(
     context.workspaceInstructionBindings,
   ) || undefined
   const adapterTools = await resolveTools(options, metadataContext, context.toolStepReporter)
-  const resolvedTools = withDefaultToolInputSchemas(withToolDiagnosticMessages(withWorkspaceFallbackToolEvidence((await applyCapabilityToolTransforms({
-    ...context.tools,
-    ...adapterTools,
-  }, [])).tools, fallbackCapture)), jsonSchema)
+  const combinedTools = adapterTools ? { ...context.tools, ...adapterTools } : (context.tools ?? {})
+  const resolvedTools = prepareAiSdkTools(combinedTools, fallbackCapture, jsonSchema)
   const emulatorTools = languageModelRoute(model)?.gateway === emulatedGateway
     ? createEmulatorToolFilter(context, isModelEmulationRequested(modelContext) ? "switch" : "gateway")
     : undefined
-  const providerTools = Object.fromEntries((context.providerTools || []).map(tool => [tool.name, {
-    args: tool.args || {},
-    id: tool.id,
-    name: tool.name,
-    type: "provider",
-  }]))
-  const modelTools = { ...resolvedTools, ...providerTools }
+  const providerTools = context.providerTools?.length
+    ? Object.fromEntries(context.providerTools.map(tool => [tool.name, {
+        args: tool.args || {},
+        id: tool.id,
+        name: tool.name,
+        type: "provider",
+      }]))
+    : undefined
+  const modelTools = providerTools ? { ...resolvedTools, ...providerTools } : resolvedTools
   const loggedSteps = stepLog && typeof aiSdk.wrapLanguageModel === "function" && await stepLog.begin(await stepLogDefinition(model, modelTools)) ? stepLog : undefined
   const toolSet = withAgentToolReplay(withAgentToolExecutionBudget(emulatorTools ? await emulatorTools.tools(modelTools) : modelTools, context.executionBudgetActive ? context.executionBudget : undefined), loggedSteps)
-  const inspectedTools = inspectAgentTools(toolSet)
-  const telemetryModel = model && typeof model === "object" ? model as { modelId?: unknown, provider?: unknown } : undefined
-  if (!isAuxiliaryAgentAdapterContext(context)) {
+  if (!isAuxiliaryAgentAdapterContext(context) && hasAgentTelemetryConfiguration(context.context)) {
+    const inspectedTools = inspectAgentTools(toolSet)
+    const telemetryModel = model && typeof model === "object" ? model as { modelId?: unknown, provider?: unknown } : undefined
     await updateAgentTelemetryConfiguration(context.context, {
       driver: {
         model: {
@@ -1670,7 +1648,7 @@ async function createAgent(
 
 export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
   const staticTools = typeof options.tools === "object" && options.tools
-    ? withAgentToolStepReporting(withAgentToolJsonSchemas(withJsonCompatibleToolOutputs(applyAgentToolPolicies(options.tools as AgentToolSet) || {})))
+    ? prepareAgentTools(options.tools as AgentToolSet, { normalizeSchema: withAgentToolJsonSchema })
     : undefined
   return markMessageChannelInstructionConsumer({
     async generate(context) {
