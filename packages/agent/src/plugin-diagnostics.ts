@@ -40,6 +40,10 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ plugin }: { plugin: string }) => `[vitehub] Plugin "${plugin}" has a hooks.json, but this host cannot start the hook processes.`,
       fix: "Run the Agent on a host that can start processes, or set `components: { hooks: false }` for this plugin in `agentPlugins()`.",
     },
+    AGENT_PLUGIN_HOOKS_UNMEDIATED: {
+      why: ({ event, plugin, provider }: { event: string, plugin: string, provider: string }) => `[vitehub] The ${event} hooks of plugin "${plugin}" run only for the Agent tools that ViteHub serves to ${provider}, not for the tools of ${provider} itself, such as its shell and file edits.`,
+      fix: "Name the plugin in the `plugins` of the Driver so that the harness runs its hooks for every tool, or run the Agent with a model Driver.",
+    },
     AGENT_PLUGIN_MANIFEST_INVALID: {
       why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] The plugin.json of plugin "${plugin}" is not valid: ${problem}`,
       fix: "Fix the root `plugin.json` of the plugin so it matches the Agent Plugins manifest schema that its `$schema` names.",

@@ -1,6 +1,6 @@
 /*
- * Applies the hooks of loaded plugins in the AI SDK model Driver (Agent Plugins specification 1.1.0, sections 7.3.4
- * to 7.3.8).
+ * Applies the hooks of loaded plugins in the AI SDK model Driver and in provider Drivers (Agent Plugins specification
+ * 1.1.0, sections 7.3.4 to 7.3.8).
  *
  * `agentPlugins()` creates one `PluginHooks` for each Invocation whose plugins have hook handlers and closes it with
  * the Invocation. The Driver opens one `PluginHookTurn` for each model run of the root Agent, with one `session_id`:
@@ -14,15 +14,25 @@
  *   `maxContinuations` in a row. A stream cannot grow after it ends, so a streamed run does not run `Stop`; section 7.3.8
  *   limits the event to the modes where the client implements continuation.
  * A handler that fails gives no decision and no context and adds a report to its plugin. It never stops the turn.
+ *
+ * A provider Driver runs a harness such as Codex or Claude Code, so it runs only the events that ViteHub mediates:
+ * - Mediated: `SessionStart` and `UserPromptSubmit` before ViteHub sends the prompt or steering text, with their context
+ *   in that text; `PreToolUse` and `PostToolUse` around the Agent tools that ViteHub serves to the harness over MCP,
+ *   with the `PostToolUse` context in the tool result; `Stop` when a turn completes, as a new turn with the reasons.
+ * - Unavailable: `PreToolUse` and `PostToolUse` for the tools of the harness itself, such as its shell and file edits.
+ *   ViteHub neither sees nor stops these calls, so `agentPlugins()` reports `AGENT_PLUGIN_HOOKS_UNMEDIATED`.
+ * - Native: the harness runs every hook of a plugin that the Driver loads natively (`plugins` of `codexDriver()` or
+ *   `claudeCodeDriver()`), so ViteHub runs none of them.
  */
 import { buildPluginHookInput } from "@vite-hub/internal/agent-plugins"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { agentInvocationControlId } from "./agent-invocation-control.ts"
 import { runPluginHookEvent } from "./plugin-hook-runner.ts"
 import { openPluginHostSession } from "./plugin-mcp.ts"
 import { projectPluginToolProfile, projectPluginToolResultProfile } from "./plugin-tool-profile.ts"
 
-import type { AgentToolExecutionContext } from "../types.ts"
+import type { AgentAdapterRunContext, AgentToolExecutionContext } from "../types.ts"
 import type { PluginHookEventRun } from "./plugin-hook-runner.ts"
 import type { LoadedPlugin } from "./plugin-loader.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
@@ -46,10 +56,12 @@ export interface PluginToolCall {
 export type PluginPromptReview = { denied: string } | { context: string[] }
 
 export interface PluginHookTurn {
-  submit: (prompt: string) => Promise<void>
+  /** Returns the context for the request, which `addContext` also receives. */
+  submit: (prompt: string) => Promise<string[]>
   review: (prompt: string) => Promise<PluginPromptReview>
   beforeTool: (call: PluginToolCall) => Promise<void>
-  afterTool: (call: PluginToolCall & ({ output: unknown } | { error: unknown })) => Promise<void>
+  /** Returns the context for the next step, which `addContext` also receives. */
+  afterTool: (call: PluginToolCall & ({ output: unknown } | { error: unknown })) => Promise<string[]>
   stop: () => Promise<string[] | undefined>
 }
 
@@ -64,9 +76,9 @@ export function getPluginHooks(invocationContext: object): PluginHooks | undefin
   return hooksByInvocation.get(invocationContext)
 }
 
-/** The hooks of `plugins`, or `undefined` when no plugin has a hook handler. */
+/** The hooks of `plugins`, or `undefined` when no plugin has a hook handler. The harness runs those of native plugins. */
 export function createPluginHooks(plugins: readonly LoadedPlugin[]): PluginHooks | undefined {
-  const byKey = new Map(plugins.filter(plugin => plugin.hooks).map(plugin => [plugin.key, plugin]))
+  const byKey = new Map(plugins.filter(plugin => plugin.hooks && !plugin.native).map(plugin => [plugin.key, plugin]))
   if (!byKey.size) return
   let host: ReturnType<typeof openPluginHostSession> | undefined
   const report = (plugin: string, entry: PluginReport) => byKey.get(plugin)?.reports.push(entry)
@@ -106,6 +118,11 @@ export function createPluginHooks(plugins: readonly LoadedPlugin[]): PluginHooks
   }
 }
 
+/** The `session_id` of the hooks of a run: the chat session, else the Invocation. */
+export function pluginHookSessionId(context: Pick<AgentAdapterRunContext, "context" | "runtime">): string {
+  return context.context.get("chat.sessionId") ?? agentInvocationControlId(context.runtime) ?? crypto.randomUUID()
+}
+
 export interface PluginHookTurnOptions {
   /** Absolute working directory of the Agent. */
   cwd: string
@@ -113,8 +130,8 @@ export interface PluginHookTurnOptions {
   newSession: boolean
   sessionId: string
   signal?: AbortSignal
-  /** Give text to the next model request. */
-  addContext: (texts: string[]) => void
+  /** Give text to the next model request. A provider Driver sends the returned context itself. */
+  addContext?: (texts: string[]) => void
 }
 
 export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOptions): PluginHookTurn {
@@ -133,7 +150,9 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       const started = options.newSession ? (await run("SessionStart", {}))?.result ?? [] : []
       const reviewed = await review(prompt)
       if ("denied" in reviewed) throw agentDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
-      options.addContext([...started, ...reviewed.context])
+      const context = [...started, ...reviewed.context]
+      options.addContext?.(context)
+      return context
     },
     review,
     async beforeTool(call) {
@@ -155,8 +174,9 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
         tool_profile: await projectPluginToolResultProfile(call.tool, completion),
         tool_result: "output" in call ? call.output ?? null : { error: call.error instanceof Error ? call.error.message : String(call.error) },
         tool_use_id: call.id,
-      }))?.result
-      options.addContext(result ?? [])
+      }))?.result ?? []
+      options.addContext?.(result)
+      return result
     },
     async stop() {
       const stopped = await run("Stop", { continuation_active: continuations > 0 })
@@ -171,7 +191,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
         return
       }
       continuations++
-      options.addContext(stopped.result.reasons)
+      options.addContext?.(stopped.result.reasons)
       return stopped.result.reasons
     },
   }
