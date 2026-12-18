@@ -13,7 +13,7 @@ import { interactiveTerminal } from "../interactive.ts"
 import { build, readBuildOutput } from "./build-output.ts"
 import { dotenvLine } from "./console-env.ts"
 import { decryptEnvValues, envKeysFile, isEncryptedEnvValue } from "./env-encrypted.ts"
-import { cloudflareEnv, wranglerVarNames } from "./deploy/cloudflare.ts"
+import { cloudflareEnv, previewBindings, wranglerVarNames } from "./deploy/cloudflare.ts"
 import { consoleKeyPrefix } from "./deploy/console.ts"
 import { denoEnv } from "./deploy/deno.ts"
 import { githubEnv, isGitHubSecretName, resolveGitHubRepository, resolveGitHubToken } from "./deploy/github.ts"
@@ -685,7 +685,8 @@ export async function checkDeployEnv(options: DeployEnvOptions): Promise<DeployE
   for (const [name, value] of Object.entries(host === "cloudflare" ? options.consoleKeys ?? {} : {})) {
     if (onHost.has(name) && !values.has(name)) values.set(name, { encrypted: false, files: [], source: "console", value })
   }
-  const configVars = await configVarNames(host, options.outputDir)
+  const previews = options.preview && host === "cloudflare" ? (await previewBindings(options.outputDir, context.env.CLOUDFLARE_ENV)).previews : undefined
+  const configVars = previews ? new Set(await wranglerVarNames(options.outputDir, previews)) : await configVarNames(host, options.outputDir)
   const stored = planPush(entries, values, [], options.pushEnv || host === "cloudflare" ? configVars : onHost).planned
   if (host === "cloudflare") {
     for (const name of onHost) {
