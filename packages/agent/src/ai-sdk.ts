@@ -29,9 +29,8 @@ import { updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts
 import { isAuxiliaryAgentAdapterContext } from "./internal/channels.ts"
 import { ownedAgentInvocationControlId } from "./internal/agent-invocation-response-owner.ts"
 import { openModelSteering, type ModelSteering } from "./internal/model-steering.ts"
-import { getPluginHooks, openPluginHookTurn, type PluginHookTurn } from "./internal/plugin-hooks.ts"
+import { getPluginHooks, openPluginHookTurn, pluginHookSessionId, type PluginHookTurn } from "./internal/plugin-hooks.ts"
 import { continueAfterStop } from "./internal/plugin-stop.ts"
-import { agentInvocationControlId } from "./internal/agent-invocation-control.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
@@ -1317,7 +1316,7 @@ function openAgentSteering(context: AgentAdapterRunContext): { plugins?: PluginH
     addContext: steering.inject,
     cwd: context.workspace ? "/workspace" : process.cwd(),
     newSession: !context.messages.some(message => message.role === "assistant"),
-    sessionId: context.context.get("chat.sessionId") ?? agentInvocationControlId(context.runtime) ?? crypto.randomUUID(),
+    sessionId: pluginHookSessionId(context),
     signal: context.input.abortSignal,
   })
   context.input.abortSignal?.addEventListener("abort", steering.close, { once: true })

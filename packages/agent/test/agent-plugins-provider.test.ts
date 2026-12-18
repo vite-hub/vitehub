@@ -1,0 +1,177 @@
+import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js"
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { z } from "zod"
+
+import type { HarnessEvent, Session } from "ai-harnesses"
+
+const harness = vi.hoisted(() => ({
+  turns: [] as Array<(mcp: { authorizationHeader: string, endpoint: string } | undefined) => Promise<HarnessEvent[]>>,
+  prompts: [] as string[],
+}))
+
+vi.mock("ai-harnesses", () => ({
+  getHarness: () => ({
+    async open(options: { mcp?: () => Promise<{ authorizationHeader: string, endpoint: string } | undefined>, onConnect: (runtime: { close: () => Promise<void> }) => void, threadId: string, cwd: string }): Promise<Session> {
+      const close = async () => {}
+      options.onConnect({ close })
+      const mcp = await options.mcp?.()
+      return {
+        attachmentsDirectory: options.cwd,
+        capabilities: { steer: false },
+        close,
+        id: options.threadId,
+        resumed: false,
+        async start(input) {
+          harness.prompts.push(input.text)
+          const events = await (harness.turns.shift() ?? (async () => [{ id: "answer", phase: "final", text: "Done.", type: "text" }]))(mcp)
+          return {
+            events: (async function* () {
+              yield* events
+              yield { outcome: "completed", type: "terminal" } as HarnessEvent
+            })(),
+            id: `turn-${harness.prompts.length}`,
+            interrupt: async () => {},
+            respond: async () => {},
+            steer: async () => "unsupported",
+          }
+        },
+      } as Session
+    },
+  }),
+}))
+
+import { agentPlugins, getPluginReports } from "../src/capabilities.ts"
+import { claudeCodeDriver, codexDriver, defineAgent, defineCapability, runAgent } from "../src/index.ts"
+import { fail, hookedPlugin } from "./support/plugin-hooks.ts"
+
+import type { HookedPlugin } from "./support/plugin-hooks.ts"
+import type { AgentPluginReport } from "../src/capabilities.ts"
+
+let plugin: HookedPlugin | undefined
+
+beforeEach(() => {
+  harness.turns.length = 0
+  harness.prompts.length = 0
+})
+
+afterEach(async () => {
+  vi.unstubAllEnvs()
+  await plugin?.close()
+})
+
+function providerAgent(root: string, driver: ReturnType<typeof codexDriver> | ReturnType<typeof claudeCodeDriver> = codexDriver({ model: "gpt-5.5" })) {
+  const lookup = vi.fn(async ({ city }: { city: string }) => ({ celsius: 20, city }))
+  const reports: AgentPluginReport[] = []
+  const agent = defineAgent({
+    name: "hooked-provider",
+    capabilities: [
+      agentPlugins({ dataDir: `${root}/../data`, plugins: { guard: root } }),
+      defineCapability({
+        id: "lookup",
+        resolve(context) { reports.push(...getPluginReports(context.input.get())) },
+        tools: () => ({ lookup: { description: "Look up the weather of a city.", execute: lookup, inputSchema: z.object({ city: z.string() }) } }),
+      }),
+    ],
+    driver,
+    runtime: false,
+  })
+  return { agent, lookup, reports }
+}
+
+const callLookupOverMcp = (seen: unknown[]) => async (mcp: { authorizationHeader: string, endpoint: string } | undefined): Promise<HarnessEvent[]> => {
+  const client = new McpClient({ name: "harness", version: "1" })
+  await client.connect(new StreamableHTTPClientTransport(new URL(mcp!.endpoint), { requestInit: { headers: { Authorization: mcp!.authorizationHeader } } }))
+  seen.push(await client.callTool({ arguments: { city: "Lisbon" }, name: "lookup" }))
+  await client.close()
+  return [{ id: "answer", phase: "final", text: "Done.", type: "text" } as HarnessEvent]
+}
+
+it("runs SessionStart and UserPromptSubmit before Codex gets the prompt and sends their context with it", async () => {
+  plugin = await hookedPlugin({
+    SessionStart: `print({ additional_context: "SESSION_MARKER_1" })`,
+    UserPromptSubmit: `print({ additional_context: "PROMPT_MARKER_2" })`,
+  })
+  const [error, result] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Plan my trip." })
+  expect(error).toBeUndefined()
+  expect(result?.text).toBe("Done.")
+  expect(harness.prompts).toHaveLength(1)
+  expect(harness.prompts[0]).toContain("Plan my trip.")
+  expect(harness.prompts[0]).toContain("SESSION_MARKER_1")
+  expect(harness.prompts[0]).toContain("PROMPT_MARKER_2")
+  const [submitted] = await plugin.inputs("UserPromptSubmit")
+  expect(submitted).toEqual({ cwd: expect.stringMatching(/^\//), hook_event_name: "UserPromptSubmit", prompt: "Plan my trip.", session_id: expect.any(String) })
+  expect((await plugin.inputs("SessionStart"))[0]).toMatchObject({ cwd: submitted!.cwd, session_id: submitted!.session_id })
+})
+
+it("keeps a denied prompt from Codex and gives the reason to the caller", async () => {
+  plugin = await hookedPlugin({ UserPromptSubmit: `print({ decision: "deny", reason: "No trips on Sunday." })` })
+  const [error] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Plan my trip." })
+  expect(error?.cause).toMatchObject({ code: "AGENT_PLUGIN_PROMPT_DENIED", message: expect.stringContaining("No trips on Sunday.") })
+  expect(harness.prompts).toEqual([])
+})
+
+it("runs PreToolUse and PostToolUse around the ViteHub tools that Codex calls and returns the context with the result", async () => {
+  plugin = await hookedPlugin({ PreToolUse: "", PostToolUse: `print({ additional_context: "TOOL_MARKER_4" })` })
+  const seen: unknown[] = []
+  harness.turns.push(callLookupOverMcp(seen))
+  const { agent, lookup, reports } = providerAgent(plugin.root)
+  const [error] = await runAgent(agent, { prompt: "Weather?" })
+  expect(error).toBeUndefined()
+  expect(lookup).toHaveBeenCalledOnce()
+  expect(JSON.stringify(seen)).toContain("TOOL_MARKER_4")
+  const [before] = await plugin.inputs("PreToolUse")
+  const [after] = await plugin.inputs("PostToolUse")
+  expect(before).toMatchObject({ tool_input: { city: "Lisbon" }, tool_name: "lookup" })
+  expect(after).toMatchObject({ tool_result: { celsius: 20, city: "Lisbon" }, tool_use_id: before!.tool_use_id })
+  expect(reports.map(report => [report.code, report.path])).toEqual([["hooks.unmediated", ["hooks", "PreToolUse"]], ["hooks.unmediated", ["hooks", "PostToolUse"]]])
+  expect(reports[0]!.message).toContain("not for the tools of codex itself")
+})
+
+it("keeps a ViteHub tool call that PreToolUse denies from running", async () => {
+  plugin = await hookedPlugin({ PreToolUse: `print({ decision: "deny", reason: "No weather today." })` })
+  const seen: unknown[] = []
+  harness.turns.push(callLookupOverMcp(seen))
+  const { agent, lookup } = providerAgent(plugin.root)
+  const [error] = await runAgent(agent, { prompt: "Weather?" })
+  expect(error).toBeUndefined()
+  expect(lookup).not.toHaveBeenCalled()
+  expect(seen).toEqual([expect.objectContaining({ isError: true })])
+  expect(JSON.stringify(seen)).toContain("No weather today.")
+})
+
+it("starts one more Codex turn with the reasons when Stop asks to continue", async () => {
+  plugin = await hookedPlugin({ Stop: `if (!input.continuation_active) print({ decision: "continue", reason: "Run the tests." })` })
+  harness.turns.push(async () => [{ id: "first", phase: "final", text: "First.", type: "text" } as HarnessEvent])
+  harness.turns.push(async () => [{ id: "second", phase: "final", text: "Tested.", type: "text" } as HarnessEvent])
+  const [error, result] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Fix it." })
+  expect(error).toBeUndefined()
+  expect(harness.prompts).toEqual([expect.stringContaining("Fix it."), "Run the tests."])
+  expect(result?.text).toContain("Tested.")
+  expect((await plugin.inputs("Stop")).map(input => input.continuation_active)).toEqual([false, true])
+})
+
+it("finishes the turn when a Stop handler fails", async () => {
+  plugin = await hookedPlugin({ Stop: fail })
+  const [error, result] = await runAgent(providerAgent(plugin.root).agent, { prompt: "Fix it." })
+  expect(error).toBeUndefined()
+  expect(result?.text).toBe("Done.")
+  expect(harness.prompts).toHaveLength(1)
+})
+
+it("runs no hook of a plugin that Claude Code loads natively", async () => {
+  plugin = await hookedPlugin({
+    PreToolUse: "",
+    SessionStart: `print({ additional_context: "SESSION_MARKER_1" })`,
+    Stop: `print({ decision: "continue", reason: "Again." })`,
+    UserPromptSubmit: "",
+  })
+  const { agent, reports } = providerAgent(plugin.root, claudeCodeDriver({ plugins: ["guard"] }))
+  const [error, result] = await runAgent(agent, { prompt: "Plan my trip." })
+  expect(error).toBeUndefined()
+  expect(result?.text).toBe("Done.")
+  expect(harness.prompts).toHaveLength(1)
+  expect(harness.prompts[0]).not.toContain("SESSION_MARKER_1")
+  for (const event of ["SessionStart", "UserPromptSubmit", "Stop"] as const) expect(await plugin.inputs(event)).toEqual([])
+  expect(reports).toEqual([])
+})
