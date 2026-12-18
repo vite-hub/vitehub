@@ -240,7 +240,7 @@ export function createPullRequestWorkspaces(options: {
         finally { await handle.close(); }
         return true;
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
+        const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
         if (!createDirectory && code === "ENOENT") return false;
         if (code !== "EEXIST") throw error;
       }
