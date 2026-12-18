@@ -22,6 +22,7 @@ export async function failInterruptedAgentInvocations(
     claimLeaseMs?: number
     limit?: number
     message?: string
+    failureCode?: string
     agentName?: string
     recoveryTimeoutMs?: number
     /** Waits `recoveryTimeoutMs` and retries Invocations that a claim blocked. The periodic sweep turns it off. */
@@ -59,7 +60,7 @@ export async function failInterruptedAgentInvocations(
       if (!await options.recover(current) || !canRecover()) return false
       const steps = options.interruptedSteps && await store.getSteps?.(invocation.id)
       if (steps?.length) await options.interruptedSteps?.(invocation.id, steps)
-      updated = await store.update(invocation.id, { error: { message }, status: "failed", timestamp }, claimId)
+      updated = await store.update(invocation.id, { error: { message, ...(options.failureCode ? { code: options.failureCode } : {}) }, status: "failed", timestamp }, claimId)
     }
     finally {
       await store.release(invocation.id, claimId)

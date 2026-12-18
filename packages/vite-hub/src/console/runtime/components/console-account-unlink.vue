@@ -1,16 +1,14 @@
 <script setup lang="ts">
 import { Button } from "@ui-sdk/vue/button";
-import { computed, ref, watch } from "vue";
+import { ref, watch } from "vue";
 
-import { forgetConsoleProject, useConsoleProjects } from "../client/project-session";
+import { forgetConsoleProject } from "../client/project-session";
 import ConsoleDialog from "./console-dialog.vue";
 import Icon from "./console-icon.vue";
 
 const props = defineProps<{ projectId: string, name: string }>();
 const open = defineModel<boolean>("open", { required: true });
 
-const { account } = useConsoleProjects();
-const keyed = computed(() => Boolean(account.value?.projects.find(project => project.id === props.projectId)?.publicKey));
 const busy = ref(false);
 const problem = ref<string>();
 
@@ -27,7 +25,7 @@ async function unlink(): Promise<void> {
     await forgetConsoleProject(props.projectId);
   }
   catch {
-    problem.value = `${props.name} was not unlinked. Check the connection and try again.`;
+    problem.value = `${props.name} was not moved to Trash. Check the connection and try again.`;
     busy.value = false;
   }
 }
@@ -36,8 +34,8 @@ async function unlink(): Promise<void> {
 <template>
   <ConsoleDialog
     v-model:open="open"
-    :title="`Unlink ${name}?`"
-    :description="`${keyed ? 'The Console key stops working. ' : ''}Hosted comment threads and replies for this app are permanently deleted.`"
+    :title="`Move ${name} to Trash?`"
+    description="The app leaves the lists of the team and keeps its key and its hosted comments. An owner or admin can restore it from Trash."
     :dismissible="!busy"
     :close="{ disabled: busy }"
   >
@@ -47,7 +45,7 @@ async function unlink(): Promise<void> {
     <template #footer>
       <div class="flex w-full justify-end gap-2">
         <Button data-variant="outline" data-size="sm" :disabled="busy" @click="open = false"><span data-slot="label">Cancel</span></Button>
-        <Button data-variant="solid" data-color="error" data-size="sm" :disabled="busy" :aria-busy="busy || undefined" @click="unlink"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Unlink and delete comments</span></Button>
+        <Button data-variant="solid" data-size="sm" :disabled="busy" :aria-busy="busy || undefined" @click="unlink"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><span data-slot="label">Move to Trash</span></Button>
       </div>
     </template>
   </ConsoleDialog>

@@ -147,7 +147,7 @@ describe("the Console account operations on the CLI, MCP, HTTP, and the Console 
     const input = { clientId: "c-1", email: "bob@example.com", grants: ["comments-write"], id: "a-1", invite: "i-1", label: "Docs", name: "API_KEY", session: "s-1", to: "t-2", url: "https://app.example.com", value: "v" }
     const { problems } = await checkBoundary(refusing, [http, account], {
       denied: { app: httpCall("account.whoami", {}) },
-      operations: Object.fromEntries(refusing.operations.map(({ name }) => [name, input])),
+      operations: Object.fromEntries(refusing.operations.map(({ name }) => [name, name.startsWith("trash.") ? { ...input, kind: "app" } : input])),
     })
     expect(problems).toEqual([])
     expect([...codes].filter(([, code]) => code !== "WHOCALLS_NOT_ALLOWED")).toEqual([])

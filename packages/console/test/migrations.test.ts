@@ -83,6 +83,33 @@ describe("Console migrations", () => {
     expect(await readFile(resolve(folder, added, "migration.sql"), "utf8")).not.toMatch(/\b(?:DROP TABLE|INSERT INTO|UPDATE|DELETE)\b/)
   })
 
+  it("add Trash and keep every existing app and team out of it", async () => {
+    const { cp, mkdtemp, readFile } = await import("node:fs/promises")
+    const { tmpdir } = await import("node:os")
+    const added = "20261218065819_trash"
+    const before = await mkdtemp(resolve(tmpdir(), "console-migrations-"))
+    await cp(folder, before, { filter: source => (/\/(\d{14})_/.exec(source.slice(folder.length))?.[1] ?? "") < added.slice(0, 14), recursive: true })
+    const client = createClient({ url: ":memory:" })
+    const db = drizzle({ client })
+    await migrate(db, { migrationsFolder: before })
+    const now = Date.now()
+    await client.execute("PRAGMA foreign_keys = ON")
+    await client.execute({ sql: "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Ada', 'ada@example.com', 0, ?, ?)", args: [now, now] })
+    await client.execute({ sql: "insert into organization (id, name, slug, created_at) values ('t1', 'Acme', 'acme', ?)", args: [now] })
+    await client.execute({ sql: "insert into member (id, organization_id, user_id, role, created_at) values ('m1', 't1', 'u1', 'owner', ?)", args: [now] })
+    await client.execute({ sql: "insert into console_projects (id, team_id, url, label, key_sealed, public_key, created_by, created_at) values ('p1', 't1', 'https://app.example.com', 'App', 'sealed', 'public', 'u1', ?)", args: [now] })
+
+    await migrate(db, { migrationsFolder: folder })
+    expect((await client.execute("select name, \"notnull\", type from pragma_table_info('console_projects') where name like 'archived_%' order by name")).rows.map(row => ({ ...row }))).toEqual([{ name: "archived_at", notnull: 0, type: "INTEGER" }, { name: "archived_by", notnull: 0, type: "TEXT" }])
+    expect((await client.execute("select id, team_id, url, label, key_sealed, public_key, archived_at, archived_by from console_projects")).rows.map(row => ({ ...row }))).toEqual([{ archived_at: null, archived_by: null, id: "p1", key_sealed: "sealed", label: "App", public_key: "public", team_id: "t1", url: "https://app.example.com" }])
+    expect((await client.execute("select team_id from console_archived_teams")).rows).toEqual([])
+    expect((await client.execute("select id from member")).rows).toHaveLength(1)
+    await client.execute({ sql: "insert into console_archived_teams (team_id, archived_at, archived_by) values ('t1', ?, 'u1')", args: [now] })
+    await client.execute("delete from organization where id = 't1'")
+    expect((await client.execute("select team_id from console_archived_teams")).rows).toEqual([])
+    expect(await readFile(resolve(folder, added, "migration.sql"), "utf8")).not.toMatch(/\b(?:DROP TABLE|INSERT INTO|UPDATE|DELETE FROM)\b/)
+  })
+
   it("backs up the old admin columns before migrating a self-hosted Console", async () => {
     const { cp, mkdir, mkdtemp, readdir, rm } = await import("node:fs/promises")
     const { tmpdir } = await import("node:os")

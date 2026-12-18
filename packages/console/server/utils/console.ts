@@ -11,6 +11,7 @@ import { forwardProjectRequest } from "../../src/forward.ts"
 import { runHostedCommentsOperation } from "../../src/hosted-comments.ts"
 import { consumeForwardBudget, forwardBudget } from "../../src/forward-budget.ts"
 import { consoleCallerOf, consoleCallerUser, type ConsoleCallOptions } from "../../src/caller.ts"
+import { teamNotInTrash } from "../../src/archived-teams.ts"
 import { consoleApiKeyOf, createConsoleApiKey, defaultApiKeyDays, maxApiKeyDays, verifyConsoleApiKey } from "../../src/api-keys.ts"
 import { bothProjectLists, consoleMemberApps, memberAppColumns, memberAppIds, memberAppPolicy, memberPolicyFor, projectSectionsIn } from "../../src/member-apps.ts"
 import { createConsoleProjectStore, listConsoleProjects, moveConsoleProject, scopeConsoleProjectStore } from "../../src/projects.ts"
@@ -77,7 +78,7 @@ export async function consoleTeamCaller(user: ConsoleCallerUser, teamId: string)
   const [membership] = teamId
     ? await db.select({ role: member.role, email: authUser.email, emailVerified: authUser.emailVerified, ...memberAppColumns }).from(member)
       .innerJoin(authUser, eq(authUser.id, member.userId))
-      .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id)).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).limit(1)
+      .leftJoin(consoleMemberApps, eq(consoleMemberApps.memberId, member.id)).where(and(eq(member.organizationId, teamId), eq(member.userId, userId), teamNotInTrash(member.organizationId))).limit(1)
     : []
   if (!membership) return consoleProblem(403, "CONSOLE_TEAM_REQUIRED", "Choose a team that you are a member of.")
   const projects = useConsoleProjects(teamId)
@@ -195,12 +196,12 @@ export async function consoleActiveTeam(userId: string): Promise<{ id: string, n
   const [opened] = await db.select({ id: organization.id, name: organization.name }).from(session)
     .innerJoin(member, and(eq(member.organizationId, session.activeOrganizationId), eq(member.userId, userId)))
     .innerJoin(organization, eq(organization.id, member.organizationId))
-    .where(and(eq(session.userId, userId), isNotNull(session.activeOrganizationId)))
+    .where(and(eq(session.userId, userId), isNotNull(session.activeOrganizationId), teamNotInTrash(organization.id)))
     .orderBy(desc(session.updatedAt))
     .limit(1)
   const [team] = opened ? [opened] : await db.select({ id: organization.id, name: organization.name }).from(member)
     .innerJoin(organization, eq(organization.id, member.organizationId))
-    .where(eq(member.userId, userId))
+    .where(and(eq(member.userId, userId), teamNotInTrash(organization.id)))
     .orderBy(member.createdAt)
     .limit(1)
   return team ? { id: String(team.id), name: String(team.name) } : undefined
@@ -228,7 +229,7 @@ export async function consoleTeams(userId: string, scope: { defaultId?: string }
   const defaultId = "teamId" in scope ? scope.teamId : scope.defaultId
   const rows = await db.select({ id: organization.id, logo: organization.logo, name: organization.name, role: member.role, slug: organization.slug }).from(member)
     .innerJoin(organization, eq(organization.id, member.organizationId))
-    .where(and(eq(member.userId, userId), "teamId" in scope ? eq(member.organizationId, scope.teamId) : undefined))
+    .where(and(eq(member.userId, userId), teamNotInTrash(organization.id), "teamId" in scope ? eq(member.organizationId, scope.teamId) : undefined))
     .orderBy(member.createdAt, member.id)
   return rows.map(row => ({ default: row.id === defaultId, id: row.id, logo: row.logo ?? null, name: row.name, roles: String(row.role).split(",").map(role => role.trim()), slug: row.slug }))
 }
@@ -266,16 +267,17 @@ export async function linkProject(caller: ConsoleTeamCaller, body: unknown): Pro
   const project = kind === "site" ? await caller.projects.registerSite(input) : await caller.projects.create(input)
   if (project) return consoleJson({ project }, 201)
   const linked = (await caller.projects.list()).find(found => found.url === parsed.url)
+  if (!linked && (await caller.projects.archived()).some(found => found.url === parsed.url)) return consoleDiagnosticProblem(409, consoleErrorDiagnostics.CONSOLE_PROJECT_IN_TRASH({ url: parsed.url }))
   if (!linked) return consoleProblem(409, "CONSOLE_PROJECT_EXISTS", `This team already linked ${parsed.url}.`)
   if ((linked.keyVariable === null) === (kind === "site")) {
     if (kind === "site") return consoleJson({ project: linked })
     const target = await caller.projects.target(linked.id)
     if (target) return consoleJson({ project: target.project })
-    return consoleProblem(409, "CONSOLE_PROJECT_EXISTS", `The Console cannot open the signing key for project ${linked.id}. Restore the VITEHUB_CONSOLE_SECRET used to link it, or unlink the project and link it again.`)
+    return consoleProblem(409, "CONSOLE_PROJECT_EXISTS", `The Console cannot open the signing key for project ${linked.id}. Restore the VITEHUB_CONSOLE_SECRET used to link it, or move the project to Trash, delete it forever there, and link it again.`)
   }
   return consoleProblem(409, "CONSOLE_PROJECT_EXISTS", linked.keyVariable === null
-    ? `This team registered ${parsed.url} as a site for Hosted Comments. Unlink project ${linked.id} first to link it as a ViteHub app.`
-    : `This team linked ${parsed.url} as a ViteHub app. Unlink project ${linked.id} first to register it as a site.`)
+    ? `This team registered ${parsed.url} as a site for Hosted Comments. Move project ${linked.id} to Trash and delete it forever there to link it as a ViteHub app.`
+    : `This team linked ${parsed.url} as a ViteHub app. Move project ${linked.id} to Trash and delete it forever there to register it as a site.`)
 }
 
 export async function renameProject(caller: ConsoleTeamCaller, id: string, body: unknown): Promise<Response> {
@@ -291,18 +293,19 @@ export async function moveProject(caller: ConsoleTeamCaller, id: string, target:
   if (!target.roles.some(role => role === "owner" || role === "admin")) return consoleProblem(403, "CONSOLE_PROJECT_FORBIDDEN", `Only owners and admins of ${target.name} receive projects. Ask one of them to move it, or to make you an admin.`)
   if (target.id === caller.teamId) return consoleProblem(400, "CONSOLE_PROJECT_INVALID", "The project is already in this team. Choose another team.")
   const moved = await moveConsoleProject(useDatabase("default").db, id, caller.teamId, target.id)
-  if (moved === "exists") {
+  if (moved === "exists" || moved === "in-trash") {
     const url = (await caller.projects.get(id))?.url ?? ""
-    return consoleProblem(409, "CONSOLE_PROJECT_EXISTS", `${target.name} already linked ${url}. Unlink it there, or unlink project ${id} here, then try again.`)
+    return consoleProblem(409, "CONSOLE_PROJECT_EXISTS", moved === "exists"
+      ? `${target.name} already linked ${url}. Move one of the two apps to Trash and delete it forever there, then try again.`
+      : `${url} is in the Trash of ${target.name}. Restore it there, or delete it forever there, then try again.`)
   }
   return moved ? consoleJson({ project: moved.project, revokedKeys: moved.revokedKeys }) : consoleProblem(404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project.")
 }
 
-export async function unlinkProject(caller: ConsoleTeamCaller, id: string, deleteHostedComments: boolean): Promise<Response> {
-  if (!canManageProjects(caller)) return consoleProblem(403, "CONSOLE_PROJECT_FORBIDDEN", "Only owners and admins of the team unlink projects.")
-  if (!deleteHostedComments) return consoleDiagnosticProblem(409, consoleErrorDiagnostics.CONSOLE_HOSTED_COMMENTS_DELETE_UNCONFIRMED())
-  if (!await caller.projects.remove(id)) return consoleProblem(404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project.")
-  return new Response(null, { status: 204 })
+export async function archiveProject(caller: ConsoleTeamCaller, id: string): Promise<Response> {
+  if (!canManageProjects(caller)) return consoleProblem(403, "CONSOLE_PROJECT_FORBIDDEN", "Only owners and admins of the team move projects to Trash.")
+  const project = await caller.projects.archive(id, caller.user.id)
+  return project ? consoleJson({ project }) : consoleProblem(404, "CONSOLE_PROJECT_NOT_FOUND", "There is no such project.")
 }
 
 export type ProjectOperationResult =

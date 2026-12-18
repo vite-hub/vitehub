@@ -13,6 +13,7 @@ import { ConsoleOperationProblem, consoleOperationMember } from "./context.ts"
 import { keysHandlers } from "./keys.ts"
 import { membersHandlers } from "./members.ts"
 import { teamsHandlers } from "./teams.ts"
+import { trashHandlers } from "./trash.ts"
 
 import type { ConsoleOperationName, ConsoleOperationOf } from "@vite-hub/internal/console-operations"
 import type { OperationCaller } from "@vite-hub/internal/operations"
@@ -26,6 +27,7 @@ const handlers: ConsoleOperationHandlers = {
   ...accountHandlers,
   ...appsHandlers,
   ...teamsHandlers,
+  ...trashHandlers,
   ...membersHandlers,
   ...keysHandlers,
   ...appEnvHandlers,

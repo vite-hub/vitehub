@@ -878,15 +878,15 @@ describe("the Comments segment, as in Drop", () => {
     await vi.waitFor(() => expect(eye()).toBeNull())
   })
 
-  it("keeps Comments and Copy prompt on the bar and puts the other actions in the pill's menu", async () => {
+  it("starts with Comments on the bar and Copy prompt in the menu", async () => {
     const { bar } = await site(ada, {}, comments => comments.create({ page: "/pricing", anchor, body: "Open one", author: ada }))
-    const menu = ["HighlightB", "Hide comments⇧C", "All comments", "Customize pill…"]
-    await vi.waitFor(() => expect(barActions(bar)).toEqual(["Comments, 1 open", "Copy prompt"]))
+    const menu = ["Copy prompt", "HighlightB", "Hide comments⇧C", "All comments", "Customize pill…"]
+    await vi.waitFor(() => expect(barActions(bar)).toEqual(["Comments, 1 open"]))
     await vi.waitFor(() => expect(menuItems(bar)).toEqual(menu))
 
     commentsButton(bar)!.click()
     await vi.waitFor(() => expect(commentsButton(bar)!.getAttribute("aria-pressed")).toBe("true"))
-    expect(barActions(bar)).toEqual(["Comments, 1 open", "Copy prompt"])
+    expect(barActions(bar)).toEqual(["Comments, 1 open"])
     expect(menuItems(bar)).toEqual(menu)
   })
 
