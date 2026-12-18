@@ -79,3 +79,14 @@ it("lets the app render the editor, the source and the body", async () => {
   expect(custom.get("[data-slot='document-editor-body']").text()).toBe("own rich editor");
   custom.unmount();
 });
+
+it("opens the more properties from outside and reports the toggle", async () => {
+  const wrapper = mount(DocumentEditor, {
+    props: { title: "Release notes", expanded: true },
+    slots: { more: () => h("div", "Slug") },
+  });
+  expect(wrapper.get("[data-slot='document-header']").attributes("data-expanded")).toBe("");
+  await wrapper.get("[data-slot='document-header-toggle']").trigger("click");
+  expect(wrapper.emitted("update:expanded")).toEqual([[false]]);
+  wrapper.unmount();
+});

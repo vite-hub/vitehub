@@ -7,6 +7,8 @@ export interface DocumentEditorProps {
   mode?: DocumentEditorMode;
   defaultMode?: DocumentEditorMode;
   sourceToggle?: boolean;
+  expanded?: boolean;
+  defaultExpanded?: boolean;
   modeLabel?: string;
   richLabel?: string;
   sourceLabel?: string;
@@ -15,6 +17,7 @@ export interface DocumentEditorProps {
 export interface DocumentEditorEmits {
   "update:modelValue": [value: string];
   "update:mode": [mode: DocumentEditorMode];
+  "update:expanded": [expanded: boolean];
 }
 
 export interface DocumentEditorSlots {

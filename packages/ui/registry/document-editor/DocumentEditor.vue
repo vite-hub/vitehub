@@ -11,6 +11,7 @@ const props = withDefaults(defineProps<DocumentEditorProps>(), {
   modelValue: undefined,
   defaultValue: undefined,
   mode: undefined,
+  expanded: undefined,
   defaultMode: "rich",
   modeLabel: "Editor",
   richLabel: "Visual",
@@ -45,7 +46,13 @@ function chooseMode(value: string | null) {
 
 <template>
   <div data-slot="document-editor" :data-mode="mode">
-    <DocumentHeader v-if="title || $slots.title || $slots.eyebrow || $slots.actions || $slots.properties || $slots.more" :title="title">
+    <DocumentHeader
+      v-if="title || $slots.title || $slots.eyebrow || $slots.actions || $slots.properties || $slots.more"
+      :title="title"
+      :expanded="expanded"
+      :default-expanded="defaultExpanded"
+      @update:expanded="emit('update:expanded', $event)"
+    >
       <template v-if="$slots.eyebrow" #eyebrow><slot name="eyebrow" /></template>
       <template v-if="$slots.title" #title><slot name="title" /></template>
       <template v-if="$slots.actions" #actions><slot name="actions" /></template>

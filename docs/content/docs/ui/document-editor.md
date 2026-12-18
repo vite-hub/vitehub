@@ -101,6 +101,8 @@ The root. Renders a `div` with `data-slot="document-editor"` and `data-mode`.
 | `mode` | `"rich" \| "source"` | | The side that shows. Use with `v-model:mode`. |
 | `defaultMode` | `"rich" \| "source"` | `"rich"` | The side that shows first. |
 | `sourceToggle` | `boolean` | `false` | Shows the switch between the editor and the source. |
+| `expanded` | `boolean` | | Whether the `more` properties show. Use with `v-model:expanded`. |
+| `defaultExpanded` | `boolean` | `false` | Whether the `more` properties show at first. |
 | `modeLabel` | `string` | `"Editor"` | Accessible name of the switch. |
 | `richLabel` | `string` | `"Visual"` | Text of the editor option. |
 | `sourceLabel` | `string` | `"Markdown"` | Text of the source option, and the name of the source field. |
@@ -111,6 +113,7 @@ The root. Renders a `div` with `data-slot="document-editor"` and `data-mode`.
 | --- | --- | --- |
 | `update:modelValue` | `string` | The reader changed the source. |
 | `update:mode` | `"rich" \| "source"` | The reader switched sides. |
+| `update:expanded` | `boolean` | The reader opened or closed the `more` properties. |
 
 #### Slots
 
