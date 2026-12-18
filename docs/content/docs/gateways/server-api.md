@@ -38,6 +38,31 @@ The default `api` is `'chat'` with an `openai-compatible` URL, else `'messages'`
 - Put `providerOptions` under the gateway name for compatible Chat (such as `{ openrouter: { ... } }`), `openai` for `openai()` Chat and Responses, and `anthropic` for Messages. Compatible Chat passes request fields to the gateway. `openai()` Chat reads native SDK options and still sends raw Chat Completions fields such as `parallel_tool_calls`. A raw field takes precedence over its SDK option.
 - Chat keeps JSON mode for schema output. It adds the JSON schema to the system instructions if you supply them, or to the user message if you do not. `ask()` validates the result locally and accepts schemas with optional fields. `emulate()` sends the schema as a structured output instead.
 
+### Fall back to another model
+
+`fallbackModel(models, options?)` returns one AI SDK model for a list of models. It sends each request to the first model. When that model fails before it produced any output, it sends the request to the next one:
+
+```ts [answer.ts]
+import { generateText } from 'ai'
+import { anthropic, openai } from 'vite-hub/gateways'
+import { fallbackModel, languageModel } from 'vite-hub/gateways/ai-sdk'
+
+const model = fallbackModel([
+  languageModel(openai(), 'gpt-6.3', { api: 'responses' }),
+  languageModel(anthropic(), 'claude-opus-5-5'),
+], {
+  onFallback: ({ error, from }) => console.warn(`No answer from ${from.modelId}.`, error),
+})
+
+const { text } = await generateText({ model, prompt: 'What is a Server Primitive?' })
+```
+
+- The error of the last model surfaces. `onFallback` gets each earlier error.
+- A stream that fails after its first output keeps its error, because the caller has read part of the answer.
+- A request that you aborted is not sent again.
+- Each model reads only its own `providerOptions`, so one object can hold the options of all the models.
+- The AI SDK retries a request on the whole list. Set `maxRetries: 0` to try each model once.
+
 ## Get typed data from a model
 
 `ask(prompt, { model, schema })` sends one request to a model and returns the answer that your schema validated, as `[error, data]`. Use it for one structured answer, such as a summary or fields read from text. It needs the `ai` package:
