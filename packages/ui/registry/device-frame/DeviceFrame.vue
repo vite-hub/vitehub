@@ -80,8 +80,14 @@ onMounted(() => {
   local.value = initial(readStored(props.storageKey));
   if (!stage.value || typeof ResizeObserver === "undefined") return;
   let rect: DOMRectReadOnly | undefined;
+  let measured = false;
   observer = new ResizeObserver(([entry]) => {
     rect = entry?.contentRect ?? rect;
+    if (!measured && rect) {
+      measured = true;
+      room.value = { width: rect.width, height: rect.height };
+      return;
+    }
     frame ||= requestAnimationFrame(() => {
       frame = 0;
       if (rect) room.value = { width: rect.width, height: rect.height };

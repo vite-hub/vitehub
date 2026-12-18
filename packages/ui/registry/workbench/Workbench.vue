@@ -229,11 +229,20 @@ onMounted(() => {
   else if (stored.tabs) localActive.value = tabs.value[0] ?? null;
   if (active.value && known(active.value) && !tabs.value.includes(active.value)) tabs.value = [...tabs.value, active.value];
   if (floatable && stored.windows) windows.value = stored.windows;
+  const measure = () => {
+    rootWidth.value = root.value?.clientWidth ?? 0;
+    rootHeight.value = root.value?.clientHeight ?? 0;
+  };
+  let measured = false;
   observer = new ResizeObserver(() => {
+    if (!measured) {
+      measured = true;
+      measure();
+      return;
+    }
     frame ||= requestAnimationFrame(() => {
       frame = 0;
-      rootWidth.value = root.value?.clientWidth ?? 0;
-      rootHeight.value = root.value?.clientHeight ?? 0;
+      measure();
     });
   });
   if (root.value) observer.observe(root.value);
