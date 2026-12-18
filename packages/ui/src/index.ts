@@ -24,6 +24,7 @@ export * from "./components/code-block.ts";
 export * from "./components/comments.ts";
 export * from "./components/connection-status.ts";
 export * from "./components/copy-button.ts";
+export * from "./components/browser-frame.ts";
 export * from "./components/device-frame.ts";
 export { DropField } from "./components/drop-field.ts";
 export type * from "./components/drop-field.ts";

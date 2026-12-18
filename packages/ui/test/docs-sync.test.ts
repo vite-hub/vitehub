@@ -23,6 +23,7 @@ const pages: Record<string, string> = {
   FileView: "code-view",
   FileDiff: "diff",
   FileTree: "file-tree",
+  BrowserFrame: "browser-frame",
   DeviceFrame: "device-frame",
   DeviceFrameToolbar: "device-frame",
   DocumentEditor: "document-editor",
