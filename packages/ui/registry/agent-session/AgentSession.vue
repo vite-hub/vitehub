@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./agent-session.css";
-import { Bot, Maximize2, Minimize2, PanelRight, Plus, SquareMenu, X } from "@lucide/vue";
-import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/vue/tabs";
+import { Bot, Maximize2, Minimize2, PanelRight, SquareMenu } from "@lucide/vue";
+import { Workbench, type WorkbenchExposed } from "../workbench/index.ts";
 import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch, type PropType } from "vue";
 import AgentSessionTitle from "./AgentSessionTitle.vue";
-import { DETAILS_WIDTH, LANE_MAX_WIDTH, PANEL_MIN_WIDTH, readLayout, writeLayout } from "./layout.ts";
+import { DETAILS_WIDTH, LANE_MAX_WIDTH, readLayout, writeLayout } from "./layout.ts";
 import { agentSessionProviderLabel, providerLogo } from "./providers.ts";
 import type { AgentSessionEmits, AgentSessionExposed, AgentSessionProps, AgentSessionSlots } from "./types.ts";
 
@@ -28,8 +28,7 @@ const { title, subtitle, provider, surfaces, storageKey, surface, defaultSurface
 const emit = defineEmits<AgentSessionEmits>();
 defineSlots<AgentSessionSlots>();
 
-const known = (id: string | null | undefined) => surfaces.some((item) => item.id === id);
-
+const bench = useTemplateRef<WorkbenchExposed>("bench");
 const localPanelOpen = ref(defaultPanelOpen);
 const panelOpen = computed({
   get: () => panelOpenProp ?? localPanelOpen.value,
@@ -51,26 +50,9 @@ const maximized = computed({
 const detailsOpen = ref(!defaultDetailsClosed);
 const popoverOpen = ref(false);
 const detailsId = useId();
-const width = ref(defaultWidth);
-const initialTabs = (defaultSurface ? [defaultSurface] : []).filter(known);
-const tabs = ref<string[]>(initialTabs);
-const localActive = ref<string | null>(initialTabs[0] ?? null);
-const active = computed({
-  get: () => (surface !== undefined ? surface : localActive.value),
-  set: (id: string | null) => {
-    if (id === (surface !== undefined ? surface : localActive.value)) return;
-    if (surface === undefined) localActive.value = id;
-    emit("update:surface", id);
-  },
-});
-const visibleTabs = computed(() => (active.value && !tabs.value.includes(active.value) ? [...tabs.value, active.value] : tabs.value));
-if (active.value && !tabs.value.includes(active.value)) tabs.value.push(active.value);
-
-const root = useTemplateRef<HTMLElement>("root");
 const body = useTemplateRef<HTMLElement>("body");
 const details = useTemplateRef<HTMLElement>("details");
 const bodyWidth = ref(0);
-const rootWidth = ref(0);
 const detailsInline = computed(() => bodyWidth.value >= LANE_MAX_WIDTH + DETAILS_WIDTH + 72);
 watch(detailsInline, (inline) => {
   if (inline) popoverOpen.value = false;
@@ -128,20 +110,9 @@ function detailsToggled(event: Event) {
   else stopFollowing();
 }
 
-watch([panelOpen, detailsOpen, width, tabs, active, maximized], () => {
-  writeLayout(storageKey, {
-    panelOpen: panelOpen.value,
-    detailsOpen: detailsOpen.value,
-    width: width.value,
-    tabs: visibleTabs.value,
-    active: active.value,
-    maximized: maximized.value,
-  });
-}, { deep: true });
-watch([() => surface, () => surfaces], ([id]) => {
-  if (id === undefined || (id !== null && !known(id))) return;
-  if (id && !tabs.value.includes(id)) tabs.value = [...tabs.value, id];
-}, { immediate: true });
+watch([detailsOpen, maximized], () => {
+  writeLayout(storageKey, { detailsOpen: detailsOpen.value, maximized: maximized.value });
+});
 
 let observer: ResizeObserver | undefined;
 onMounted(() => {
@@ -149,18 +120,11 @@ onMounted(() => {
   localPanelOpen.value = stored.panelOpen ?? localPanelOpen.value;
   detailsOpen.value = stored.detailsOpen ?? detailsOpen.value;
   localMaximized.value = stored.maximized ?? localMaximized.value;
-  width.value = stored.width ?? width.value;
-  if (stored.tabs) tabs.value = stored.tabs.filter(known);
-  if (known(stored.active)) localActive.value = stored.active ?? null;
-  else if (stored.tabs) localActive.value = tabs.value[0] ?? null;
-  if (active.value && !tabs.value.includes(active.value)) tabs.value = [...tabs.value, active.value];
   observer = new ResizeObserver(() => {
     bodyWidth.value = body.value?.clientWidth ?? 0;
-    rootWidth.value = root.value?.clientWidth ?? 0;
     if (following) followSoon();
   });
   if (body.value) observer.observe(body.value);
-  if (root.value) observer.observe(root.value);
 });
 onBeforeUnmount(() => {
   observer?.disconnect();
@@ -168,15 +132,11 @@ onBeforeUnmount(() => {
 });
 
 function openSurface(id: string) {
-  if (!tabs.value.includes(id)) tabs.value = [...tabs.value, id];
-  active.value = id;
-  panelOpen.value = true;
+  bench.value?.openSurface(id);
 }
 
 function closeSurface(id: string) {
-  const index = visibleTabs.value.indexOf(id);
-  tabs.value = visibleTabs.value.filter((tab) => tab !== id);
-  if (active.value === id) active.value = tabs.value[Math.max(0, index - 1)] ?? null;
+  bench.value?.closeSurface(id);
 }
 
 function togglePanel() {
@@ -187,33 +147,6 @@ function togglePanel() {
 
 defineExpose<AgentSessionExposed>({ openSurface, closeSurface, togglePanel });
 
-function startResize(event: PointerEvent) {
-  const handle = event.currentTarget as HTMLElement;
-  const startX = event.clientX;
-  const startWidth = width.value;
-  handle.setPointerCapture(event.pointerId);
-  const move = (next: PointerEvent) => {
-    const max = Math.max(PANEL_MIN_WIDTH, rootWidth.value - 360);
-    width.value = Math.round(Math.min(max, Math.max(PANEL_MIN_WIDTH, startWidth + startX - next.clientX)));
-  };
-  const stop = () => {
-    handle.removeEventListener("pointermove", move);
-    handle.removeEventListener("pointerup", stop);
-    handle.removeEventListener("pointercancel", stop);
-  };
-  handle.addEventListener("pointermove", move);
-  handle.addEventListener("pointerup", stop);
-  handle.addEventListener("pointercancel", stop);
-}
-
-function resizeWithKeys(event: KeyboardEvent) {
-  const step = event.shiftKey ? 64 : 16;
-  if (event.key === "ArrowLeft") width.value += step;
-  else if (event.key === "ArrowRight") width.value = Math.max(PANEL_MIN_WIDTH, width.value - step);
-  else return;
-  event.preventDefault();
-}
-
 function launcherKeys(event: KeyboardEvent) {
   const match = surfaces.find((item) => item.shortcut?.toLowerCase() === event.key.toLowerCase());
   if (!match) return;
@@ -223,196 +156,124 @@ function launcherKeys(event: KeyboardEvent) {
 
 const open = computed(() => panelOpen.value && surfaces.length > 0);
 const showDetails = computed(() => detailsInline.value ? detailsOpen.value : popoverOpen.value);
-const current = computed(() => surfaces.find((item) => item.id === active.value));
-const surfaceById = computed(() => new Map(surfaces.map((item) => [item.id, item])));
-const closable = computed(() => visibleTabs.value.length > 1);
 const logo = computed(() => (provider ? providerLogo(provider) : undefined));
 const panelLabel = computed(() => (panelOpen.value ? "Close the right panel" : "Open the right panel"));
 const detailsPressed = computed(() => (detailsInline.value ? detailsOpen.value : popoverOpen.value));
-
-function selectTab(id: string | null) {
-  active.value = id;
-}
-
-function closeWithMiddleClick(event: MouseEvent, id: string) {
-  if (closable.value && event.button === 1) closeSurface(id);
-}
 </script>
 
 <template>
   <section
-    ref="root"
     v-bind="$attrs"
     data-slot="agent-session"
     :aria-label="($attrs['aria-label'] as string | undefined) ?? title"
     :data-panel-open="open ? '' : undefined"
     :data-maximized="open && maximized ? '' : undefined"
     :data-details="$slots.details && showDetails ? (detailsInline ? 'inline' : 'popover') : undefined"
-    :style="{ '--vh-agent-panel-width': `${width}px` }"
   >
-    <div data-slot="agent-session-main">
-      <header data-slot="agent-session-header">
-        <div data-slot="agent-session-heading">
-          <slot name="heading">
-            <AgentSessionTitle>{{ title }}</AgentSessionTitle>
-            <span v-if="provider" data-slot="agent-session-provider" :data-provider="provider">
-              <svg v-if="logo" data-slot="agent-session-provider-logo" aria-hidden="true" fill="currentColor" :viewBox="logo.viewBox" xmlns="http://www.w3.org/2000/svg"><path :d="logo.path" /></svg>
-              <Bot v-else aria-hidden="true" />
-              <span>{{ agentSessionProviderLabel(provider) }}</span>
-            </span>
-            <span v-if="subtitle" data-slot="agent-session-subtitle">{{ subtitle }}</span>
-          </slot>
-        </div>
-        <div data-slot="agent-session-controls">
-          <slot name="actions" />
-          <button
-            v-if="$slots.details && detailsInline"
-            type="button"
-            data-slot="agent-session-details-toggle"
-            aria-label="Session details"
-            title="Session details"
-            :aria-pressed="detailsPressed ? 'true' : 'false'"
-            @click="detailsOpen = !detailsOpen"
-          >
-            <SquareMenu aria-hidden="true" />
-          </button>
-          <button
-            v-else-if="$slots.details"
-            type="button"
-            data-slot="agent-session-details-toggle"
-            aria-label="Session details"
-            title="Session details"
-            :aria-pressed="detailsPressed ? 'true' : 'false'"
-            :popovertarget="detailsId"
-          >
-            <SquareMenu aria-hidden="true" />
-          </button>
-          <button
-            v-if="!open && surfaces.length"
-            type="button"
-            data-slot="agent-session-panel-toggle"
-            :aria-label="panelLabel"
-            :title="panelLabel"
-            :aria-pressed="panelOpen ? 'true' : 'false'"
-            @click="togglePanel"
-          >
-            <PanelRight aria-hidden="true" />
-          </button>
-        </div>
-      </header>
-      <div ref="body" data-slot="agent-session-body">
-        <slot name="body">
-          <div data-slot="agent-session-scroll">
-            <div data-slot="agent-session-lane"><slot /></div>
+    <Workbench
+      ref="bench"
+      :surfaces="surfaces"
+      :surface="surface"
+      :default-surface="defaultSurface"
+      :panel-open="panelOpen"
+      :default-width="defaultWidth"
+      :storage-key="storageKey"
+      panel-label="The right panel"
+      @update:surface="emit('update:surface', $event)"
+      @update:panel-open="togglePanel"
+    >
+      <div data-slot="agent-session-main">
+        <header data-slot="agent-session-header">
+          <div data-slot="agent-session-heading">
+            <slot name="heading">
+              <AgentSessionTitle>{{ title }}</AgentSessionTitle>
+              <span v-if="provider" data-slot="agent-session-provider" :data-provider="provider">
+                <svg v-if="logo" data-slot="agent-session-provider-logo" aria-hidden="true" fill="currentColor" :viewBox="logo.viewBox" xmlns="http://www.w3.org/2000/svg"><path :d="logo.path" /></svg>
+                <Bot v-else aria-hidden="true" />
+                <span>{{ agentSessionProviderLabel(provider) }}</span>
+              </span>
+              <span v-if="subtitle" data-slot="agent-session-subtitle">{{ subtitle }}</span>
+            </slot>
           </div>
-        </slot>
-        <aside v-if="$slots.details && detailsInline && detailsOpen" key="inline" data-slot="agent-session-details" aria-label="Session details">
-          <div data-slot="agent-session-details-card"><slot name="details" /></div>
-        </aside>
-        <aside
-          v-if="$slots.details && !detailsInline"
-          :id="detailsId"
-          key="popover"
-          ref="details"
-          popover="auto"
-          data-slot="agent-session-details"
-          aria-label="Session details"
-          @beforetoggle="detailsToggled"
-        >
-          <div v-if="popoverOpen" data-slot="agent-session-details-card"><slot name="details" /></div>
-        </aside>
-      </div>
-    </div>
-    <div
-      v-if="open"
-      data-slot="agent-session-resizer"
-      role="separator"
-      tabindex="0"
-      aria-orientation="vertical"
-      aria-label="Resize the right panel"
-      :aria-valuenow="width"
-      @pointerdown="startResize"
-      @keydown="resizeWithKeys"
-      @dblclick="width = defaultWidth"
-    />
-    <Tabs v-if="open" :value="active" @update:value="selectTab">
-      <template #render="{ props: part, children }">
-        <aside v-bind="part" data-slot="agent-session-panel" aria-label="Right panel"><component :is="children" /></aside>
-      </template>
-      <div data-slot="agent-session-panel-header">
-        <TabsList>
-          <template #render="{ props: part, children }">
-            <div v-bind="part" data-slot="agent-session-tabs"><component :is="children" /></div>
-          </template>
-          <template v-for="id in visibleTabs" :key="id">
-            <div
-              v-if="surfaceById.get(id)"
-              data-slot="agent-session-tab"
-              :data-active="id === active ? '' : undefined"
-              :data-closable="closable ? '' : undefined"
+          <div data-slot="agent-session-controls">
+            <slot name="actions" />
+            <button
+              v-if="$slots.details && detailsInline"
+              type="button"
+              data-slot="agent-session-details-toggle"
+              aria-label="Session details"
+              title="Session details"
+              :aria-pressed="detailsPressed ? 'true' : 'false'"
+              @click="detailsOpen = !detailsOpen"
             >
-              <TabsTab :value="id">
-                <template #render="{ props: part, children }">
-                  <button v-bind="part" data-slot="agent-session-tab-button" @auxclick="closeWithMiddleClick($event, id)"><component :is="children" /></button>
-                </template>
-                <component :is="surfaceById.get(id)!.icon" data-slot="agent-session-tab-icon" aria-hidden="true" />
-                <span>{{ surfaceById.get(id)!.label }}</span>
-              </TabsTab>
-              <button
-                v-if="closable"
-                type="button"
-                data-slot="agent-session-tab-close"
-                :aria-label="`Close ${surfaceById.get(id)!.label}`"
-                @click="closeSurface(id)"
-              >
-                <X aria-hidden="true" />
-              </button>
+              <SquareMenu aria-hidden="true" />
+            </button>
+            <button
+              v-else-if="$slots.details"
+              type="button"
+              data-slot="agent-session-details-toggle"
+              aria-label="Session details"
+              title="Session details"
+              :aria-pressed="detailsPressed ? 'true' : 'false'"
+              :popovertarget="detailsId"
+            >
+              <SquareMenu aria-hidden="true" />
+            </button>
+            <button
+              v-if="!open && surfaces.length"
+              type="button"
+              data-slot="agent-session-panel-toggle"
+              :aria-label="panelLabel"
+              :title="panelLabel"
+              :aria-pressed="panelOpen ? 'true' : 'false'"
+              @click="togglePanel"
+            >
+              <PanelRight aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+        <div ref="body" data-slot="agent-session-body">
+          <slot name="body">
+            <div data-slot="agent-session-scroll">
+              <div data-slot="agent-session-lane"><slot /></div>
             </div>
-          </template>
-          <button
-            type="button"
-            data-slot="agent-session-new-tab"
-            aria-label="Open a surface"
-            title="Open a surface"
-            :aria-pressed="active === null ? 'true' : 'false'"
-            @click="active = null"
+          </slot>
+          <aside v-if="$slots.details && detailsInline && detailsOpen" key="inline" data-slot="agent-session-details" aria-label="Session details">
+            <div data-slot="agent-session-details-card"><slot name="details" /></div>
+          </aside>
+          <aside
+            v-if="$slots.details && !detailsInline"
+            :id="detailsId"
+            key="popover"
+            ref="details"
+            popover="auto"
+            data-slot="agent-session-details"
+            aria-label="Session details"
+            @beforetoggle="detailsToggled"
           >
-            <Plus aria-hidden="true" />
-          </button>
-        </TabsList>
-        <div data-slot="agent-session-controls">
-          <button
-            type="button"
-            data-slot="agent-session-maximize"
-            :aria-label="maximized ? 'Restore panel size' : 'Maximize panel'"
-            :title="maximized ? 'Restore panel size' : 'Maximize panel'"
-            :aria-pressed="maximized ? 'true' : 'false'"
-            @click="maximized = !maximized"
-          >
-            <Minimize2 v-if="maximized" aria-hidden="true" />
-            <Maximize2 v-else aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            data-slot="agent-session-panel-toggle"
-            :aria-label="panelLabel"
-            :title="panelLabel"
-            :aria-pressed="panelOpen ? 'true' : 'false'"
-            @click="togglePanel"
-          >
-            <PanelRight aria-hidden="true" />
-          </button>
+            <div v-if="popoverOpen" data-slot="agent-session-details-card"><slot name="details" /></div>
+          </aside>
         </div>
       </div>
-      <TabsPanel v-if="current" :key="current.id" :value="current.id">
-        <template #render="{ props: part, children }">
-          <div v-bind="part" data-slot="agent-session-panel-body"><component :is="children" /></div>
-        </template>
-        <slot :name="`surface-${current.id}`" :surface="current">
-          <slot name="surface" :surface="current" />
+      <template #panel-controls>
+        <button
+          type="button"
+          data-slot="agent-session-maximize"
+          :aria-label="maximized ? 'Restore panel size' : 'Maximize panel'"
+          :title="maximized ? 'Restore panel size' : 'Maximize panel'"
+          :aria-pressed="maximized ? 'true' : 'false'"
+          @click="maximized = !maximized"
+        >
+          <Minimize2 v-if="maximized" aria-hidden="true" />
+          <Maximize2 v-else aria-hidden="true" />
+        </button>
+      </template>
+      <template #surface="{ surface: item }">
+        <slot :name="`surface-${item.id}`" :surface="item">
+          <slot name="surface" :surface="item" />
         </slot>
-      </TabsPanel>
-      <div v-else data-slot="agent-session-panel-body">
+      </template>
+      <template #launcher>
         <div data-slot="agent-session-launcher" tabindex="0" aria-label="Open a surface" @keydown="launcherKeys">
           <div data-slot="agent-session-launcher-inner">
             <h3 data-slot="agent-session-launcher-title">Open a surface</h3>
@@ -425,7 +286,7 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
             </div>
           </div>
         </div>
-      </div>
-    </Tabs>
+      </template>
+    </Workbench>
   </section>
 </template>

@@ -122,28 +122,16 @@
         "agent-session-launcher-title",
         "agent-session-main",
         "agent-session-maximize",
-        "agent-session-new-tab",
-        "agent-session-panel",
-        "agent-session-panel-body",
-        "agent-session-panel-header",
         "agent-session-panel-toggle",
         "agent-session-provider",
         "agent-session-provider-logo",
-        "agent-session-resizer",
         "agent-session-scroll",
-        "agent-session-subtitle",
-        "agent-session-tab",
-        "agent-session-tab-button",
-        "agent-session-tab-close",
-        "agent-session-tab-icon",
-        "agent-session-tabs"
+        "agent-session-subtitle"
       ],
       "rootDataSlots": [
         "agent-session"
       ],
       "dataAttributes": [
-        "data-active",
-        "data-closable",
         "data-details",
         "data-maximized",
         "data-panel-open",
@@ -3538,6 +3526,147 @@
       ]
     },
     {
+      "name": "DocumentHeader",
+      "entries": [
+        "."
+      ],
+      "source": "registry/document-header/DocumentHeader.vue",
+      "props": [
+        {
+          "name": "defaultExpanded",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "expanded",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "lessLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"See less\""
+        },
+        {
+          "name": "moreLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"See more\""
+        },
+        {
+          "name": "title",
+          "type": "string | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "update:expanded",
+          "type": "[expanded: boolean]"
+        }
+      ],
+      "slots": [
+        "actions",
+        "default",
+        "eyebrow",
+        "more",
+        "title"
+      ],
+      "dataSlots": [
+        "document-header",
+        "document-header-actions",
+        "document-header-eyebrow",
+        "document-header-heading",
+        "document-header-meta",
+        "document-header-more",
+        "document-header-more-inner",
+        "document-header-primary",
+        "document-header-title",
+        "document-header-toggle",
+        "document-header-toggle-icon",
+        "document-header-toggle-word",
+        "document-header-top"
+      ],
+      "rootDataSlots": [
+        "document-header"
+      ],
+      "dataAttributes": [
+        "data-expanded"
+      ],
+      "types": [
+        "DocumentHeaderProps",
+        "DocumentHeaderEmits",
+        "DocumentHeaderSlots"
+      ]
+    },
+    {
+      "name": "DocumentHeaderRow",
+      "entries": [
+        "."
+      ],
+      "source": "registry/document-header/DocumentHeaderRow.vue",
+      "props": [
+        {
+          "name": "control",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "description",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "error",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "required": true
+        },
+        {
+          "name": "missing",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "wide",
+          "type": "boolean | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [
+        "default",
+        "icon",
+        "label-trailing"
+      ],
+      "dataSlots": [
+        "document-header-error",
+        "document-header-label",
+        "document-header-label-icon",
+        "document-header-label-text",
+        "document-header-missing",
+        "document-header-row",
+        "document-header-value"
+      ],
+      "rootDataSlots": [
+        "document-header-row"
+      ],
+      "dataAttributes": [
+        "data-error",
+        "data-wide"
+      ],
+      "types": [
+        "DocumentHeaderRowProps",
+        "DocumentHeaderRowSlots"
+      ]
+    },
+    {
       "name": "DropField",
       "entries": [
         "."
@@ -6783,6 +6912,146 @@
       "dataAttributes": [],
       "types": [
         "UnresolvedFileProps"
+      ]
+    },
+    {
+      "name": "Workbench",
+      "entries": [
+        "."
+      ],
+      "source": "registry/workbench/Workbench.vue",
+      "props": [
+        {
+          "name": "defaultPanelOpen",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "defaultSurface",
+          "type": "string | null | undefined",
+          "required": false,
+          "default": "null"
+        },
+        {
+          "name": "defaultWidth",
+          "type": "number | undefined",
+          "required": false,
+          "default": "560"
+        },
+        {
+          "name": "floatable",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "floatingToggle",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "keepMounted",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "mainMinWidth",
+          "type": "number | undefined",
+          "required": false,
+          "default": "WORKBENCH_MAIN_MIN_WIDTH"
+        },
+        {
+          "name": "minWidth",
+          "type": "number | undefined",
+          "required": false,
+          "default": "WORKBENCH_MIN_WIDTH"
+        },
+        {
+          "name": "panelLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Right panel\""
+        },
+        {
+          "name": "panelOpen",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "storageKey",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "surface",
+          "type": "string | null | undefined",
+          "required": false
+        },
+        {
+          "name": "surfaces",
+          "type": "WorkbenchSurface[] | undefined",
+          "required": false,
+          "default": "[]"
+        }
+      ],
+      "events": [
+        {
+          "name": "update:panelOpen",
+          "type": "[open: boolean]"
+        },
+        {
+          "name": "update:surface",
+          "type": "[surface: string | null]"
+        }
+      ],
+      "slots": [
+        "default",
+        "launcher",
+        "panel-controls",
+        "surface",
+        "surface-*"
+      ],
+      "dataSlots": [
+        "workbench",
+        "workbench-controls",
+        "workbench-main",
+        "workbench-new-tab",
+        "workbench-panel",
+        "workbench-panel-body",
+        "workbench-panel-header",
+        "workbench-panel-toggle",
+        "workbench-resize-shield",
+        "workbench-resizer",
+        "workbench-tab",
+        "workbench-tab-button",
+        "workbench-tab-close",
+        "workbench-tab-icon",
+        "workbench-tabs",
+        "workbench-window",
+        "workbench-window-bar",
+        "workbench-window-body",
+        "workbench-window-grip"
+      ],
+      "rootDataSlots": [
+        "workbench"
+      ],
+      "dataAttributes": [
+        "data-action",
+        "data-active",
+        "data-closable",
+        "data-docking",
+        "data-motion",
+        "data-moving",
+        "data-panel-open",
+        "data-resizing",
+        "data-window-body"
+      ],
+      "types": [
+        "WorkbenchProps",
+        "WorkbenchEmits",
+        "WorkbenchSlots"
       ]
     },
     {

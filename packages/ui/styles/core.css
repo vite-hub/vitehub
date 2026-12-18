@@ -23,6 +23,8 @@
 @import "../registry/file-tree/file-tree.css";
 @import "../registry/markdown/markdown.css";
 @import "../registry/markdown-editor/markdown-editor.css";
+@import "../registry/document-header/document-header.css";
+@import "../registry/workbench/workbench.css";
 @import "./tokens.css";
 @import "./image.css";
 @import "./primitive-rail-parts.css";
