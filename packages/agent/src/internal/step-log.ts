@@ -19,6 +19,7 @@ import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { readAgentErrorProperty } from "../agent-error.ts"
 import type { LanguageModelMiddleware } from "ai"
 import { loadAiSdk } from "./ai-sdk-runtime.ts"
+import { bytesToBase64 } from "./base64.ts"
 
 const formatVersion = "1"
 const maxStepLength = 1_048_576
@@ -34,8 +35,7 @@ type ModelStep = Pick<GenerateResult, "content" | "finishReason" | "providerMeta
 type ToolCallOutcome = { output: unknown } | { error: { code?: unknown, message: string, name: string } }
 
 export interface AgentStepToolCall {
-  /** An earlier attempt started this call and did not record its end. */
-  interrupted: boolean
+  blocked: boolean
   /** Returns the recorded output or throws the recorded error. Absent when the call has no recorded end. */
   replay?: () => unknown
   /** Records the start. Throws when `required` and the store does not confirm it. */
@@ -50,18 +50,19 @@ export interface AgentStepLog {
    * Throws `AGENT_INVOCATION_DRIVER_INTERRUPTED` when the steps of an interrupted attempt have another `definition`.
    */
   begin(definition: string): Promise<boolean>
+  repair<T>(toolCallId: string, run: () => Promise<T>): Promise<T>
   middleware: LanguageModelMiddleware
   /** Loads the steps of an interrupted attempt. Returns false when a retry cannot continue from them. */
   resume(steps: ReadonlyArray<{ key: string, value: string }>): boolean
   /** The log entry of one tool call of the current step. Undefined while the log is off. */
-  toolCall(toolCallId: string): AgentStepToolCall | undefined
+  toolCall(toolCallId: string, safe: boolean): AgentStepToolCall | undefined
 }
 
 function encodeStep(value: unknown): string {
   return JSON.stringify(value, function (this: Record<string, unknown>, key: string, item: unknown) {
     const raw = this[key]
     if (raw instanceof Date) return { [dateTag]: raw.toISOString() }
-    if (raw instanceof Uint8Array) return { [bytesTag]: btoa(Array.from(raw, byte => String.fromCharCode(byte)).join("")) }
+    if (raw instanceof Uint8Array) return { [bytesTag]: bytesToBase64(raw) }
     return item
   })
 }
@@ -129,10 +130,13 @@ function collectStreamedStep(): (part: StreamPart) => ModelStep | undefined {
   }
 }
 
-export function createAgentStepLog(id: string, put: (key: string, value: string) => Promise<boolean>): AgentStepLog {
-  const recorded = new Map<string, string>()
+type ReplayEvent = "oversized" | "resumed" | "model" | "repair" | "tool" | "blocked" | "retried" | "incomplete" | "missing"
+
+export function createAgentStepLog(id: string, report: (event: ReplayEvent) => void, put: (key: string, value: string) => Promise<boolean>): AgentStepLog {
+  let recorded = new Map<string, string>()
   let active = false
   let modelCalls = 0
+  let streaming = false
   const unconfirmed = () => agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "record a step of the turn" })
   const stop = async (): Promise<boolean> => {
     if (!await put("incomplete", formatVersion)) return false
@@ -141,7 +145,11 @@ export function createAgentStepLog(id: string, put: (key: string, value: string)
   }
   const record = async (key: string, value: unknown): Promise<boolean> => {
     const text = encodeStep(value)
-    return text.length <= maxStepLength ? await put(key, text) : await stop()
+    const maxUtf8Bytes = 3 * text.length
+    if (maxUtf8Bytes <= maxStepLength || (text.length <= maxStepLength && new TextEncoder().encode(text).byteLength <= maxStepLength)) return await put(key, text)
+    report("oversized")
+    console.warn(`[vitehub] Invocation ${id} exceeded the ${maxStepLength} bytes per step limit. The turn continues, but it cannot resume from its step log.`)
+    return await stop()
   }
   return {
     async begin(definition) {
@@ -155,9 +163,11 @@ export function createAgentStepLog(id: string, put: (key: string, value: string)
     middleware: {
       wrapGenerate: async ({ doGenerate }) => {
         if (!active) return await doGenerate()
+        streaming = false
         const key = `model:${modelCalls}`
         const stored = recorded.get(key)
         if (stored !== undefined) {
+          report("model")
           modelCalls++
           // SAFETY: Both middleware methods store model steps in the shape of a generate result.
           return decodeStep(stored) as GenerateResult
@@ -173,7 +183,9 @@ export function createAgentStepLog(id: string, put: (key: string, value: string)
         if (!active) return await options.doStream()
         const key = `model:${modelCalls}`
         const stored = recorded.get(key)
+        streaming = stored === undefined
         if (stored !== undefined) {
+          report("model")
           modelCalls++
           const { simulateStreamingMiddleware } = await loadAiSdk()
           // SAFETY: wrapGenerate and wrapStream write each `model:` step as a ModelStep, which has the fields of a generate result that the simulated stream reads.
@@ -197,22 +209,42 @@ export function createAgentStepLog(id: string, put: (key: string, value: string)
         }
       },
     },
+    async repair<T>(toolCallId: string, run: () => Promise<T>) {
+      if (!active || streaming) return await run()
+      const key = `tool-repair:${modelCalls - 1}:${toolCallId}`
+      const stored = recorded.get(key)
+      if (stored !== undefined) report("repair")
+      // SAFETY: The repair callback wrote this result for the same model step and tool call.
+      if (stored !== undefined) return decodeStep(stored) as T
+      const result = await run()
+      if (!await record(key, result)) throw unconfirmed()
+      return result
+    },
     resume(steps) {
-      const entries = new Map(steps.map(step => [step.key, step.value]))
+      const entries = new Map<string, string>()
+      for (const step of steps) entries.set(step.key, step.value)
       const begin = entries.get("begin")
-      if (!(begin === formatVersion || begin?.startsWith(`${formatVersion}:`)) || entries.has("incomplete")) return false
-      for (const [key, value] of entries) recorded.set(key, value)
+      if (!(begin === formatVersion || begin?.startsWith(`${formatVersion}:`)) || entries.has("incomplete")) {
+        report(entries.has("incomplete") ? "incomplete" : "missing")
+        return false
+      }
+      report("resumed")
+      recorded = entries
       return true
     },
-    toolCall(toolCallId) {
+    toolCall(toolCallId, safe) {
       if (!active) return
       const startKey = `tool-start:${modelCalls - 1}:${toolCallId}`
       const endKey = `tool-end:${modelCalls - 1}:${toolCallId}`
       const ended = recorded.get(endKey)
+      const interrupted = recorded.has(startKey) && ended === undefined
+      const blocked = interrupted && (!safe || recorded.get(startKey) === "never")
+      if (blocked) report("blocked")
       return {
-        interrupted: recorded.has(startKey) && ended === undefined,
+        blocked,
         ...(ended === undefined ? {} : {
           replay() {
+            report("tool")
             // SAFETY: Only finish and fail below write `tool-end:` steps.
             const outcome = decodeStep(ended) as ToolCallOutcome
             if ("error" in outcome) throw Object.assign(new Error(outcome.error.message), { code: outcome.error.code, name: outcome.error.name })
@@ -220,7 +252,8 @@ export function createAgentStepLog(id: string, put: (key: string, value: string)
           },
         }),
         async start(required) {
-          if (!recorded.has(startKey) && !await put(startKey, formatVersion) && required) throw unconfirmed()
+          if (interrupted) report("retried")
+          if (!recorded.has(startKey) && !await put(startKey, required ? "never" : "safe") && required) throw unconfirmed()
         },
         async finish(output) {
           await record(endKey, { output })
