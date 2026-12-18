@@ -346,6 +346,49 @@ describe("recovery at boot on processes that share one journal and one State", (
     await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 3000 })
   })
 
+  it("does not dispatch when another worker takes over after the notice", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "abandoned")
+    const worker = await startProcess(files, [])
+    const dispatch = vi.spyOn(Chat.prototype, "processMessage")
+    const commit = worker.state.mutateWithLock.bind(worker.state)
+    let replaced = false
+    const writes = vi.spyOn(worker.state, "mutateWithLock").mockImplementation(async (lock, mutations) => {
+      const committed = await commit(lock, mutations)
+      const records = await worker.state.get<Record<string, { recoveryToken?: string, recoveryNoticeId?: string }>>(indexKey)
+      if (!replaced && records?.abandoned?.recoveryNoticeId) {
+        replaced = true
+        records.abandoned.recoveryToken = "other-worker"
+        await worker.state.set(indexKey, records)
+      }
+      return committed
+    })
+    worker.boot()
+    await vi.waitFor(() => {
+      expect(replaced).toBe(true)
+      expect(writes.mock.calls.length).toBeGreaterThanOrEqual(5)
+    }, { timeout: 5000 })
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it("rechecks interrupted turns on a warm webhook after the grace period", async () => {
+    const files = await sharedFiles()
+    const prompts: string[] = []
+    const worker = await startProcess(files, prompts)
+    const listed = vi.spyOn(worker.store, "list")
+    worker.boot({ recoverAtStartup: false, recoverOnRequest: true })
+    await vi.waitFor(() => expect(listed).toHaveBeenCalled())
+    await writeInterruptedTurn(files, "abandoned", 3002, 789)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 31_000)
+    try {
+      await worker.say(2002, "another request")
+    } finally {
+      clock.mockRestore()
+    }
+    await vi.waitFor(() => expect(prompts.some(prompt => prompt.includes("[Retry after interruption]"))).toBe(true), { timeout: 5000 })
+  })
+
   it("recovers other chats on request when one failed turn's summary is unavailable", async () => {
     const files = await sharedFiles()
     await writeInterruptedTurn(files, "unreadable", 3002, 789, { status: "failed" })
