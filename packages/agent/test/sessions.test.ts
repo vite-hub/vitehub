@@ -360,4 +360,122 @@ describe("importAgentSession", () => {
     const stored = await store.get(first.id)
     expect(stored?.observations.find(observation => observation.name === "agent.invocation.start")?.attributes).toMatchObject({ "session.provider": "claude-code" })
   })
+
+  it("keeps imported tool values independent and preserves own __proto__ fields", async () => {
+    const session = readProviderRuntimeSession(jsonl(
+      { type: "meta", kind: "codex", threadId: "t-copy" },
+      { type: "tool-start", id: "tool-1", name: "custom", input: { items: [{ id: 1 }] }, turnId: "turn-1" },
+      { type: "tool-end", id: "tool-1", name: "custom", output: { ["__proto__"]: { id: 2 }, body: "x".repeat(40_000) }, turnId: "turn-1" },
+      { type: "terminal", outcome: "completed", turnId: "turn-1" },
+    ))
+    const record = await agentSessionInvocation(session, options)
+    const input = record.observations.find(obs => obs.name === "agent.tool.start")?.attributes?.["tool.input"]
+    const output = record.observations.find(obs => obs.name === "agent.tool.finish")?.attributes?.["tool.output"]
+    const source = session.steps[0] as { input: { items: { id: number }[] } }
+    source.input.items[0]!.id = 3
+    expect(input).toEqual({ items: [{ id: 1 }] })
+    expect(Object.keys(output ?? {})).toContain("__proto__")
+    expect(Object.getPrototypeOf(output)).toBe(Object.prototype)
+  })
+
+  it("truncates oversized nested tool values without mutating the source session", async () => {
+    const huge = "x".repeat(40_000)
+    const session = readProviderRuntimeSession(jsonl(
+      { type: "meta", kind: "codex", threadId: "t-bound", startedAt: "2026-11-01T10:00:00.000Z" },
+      { type: "tool-start", id: "tool-1", name: "custom", input: { items: ["short", huge] }, turnId: "turn-1", createdAt: "2026-11-01T10:00:01.000Z" },
+      { type: "tool-end", id: "tool-1", name: "custom", output: { nested: { ok: true, body: huge } }, turnId: "turn-1", createdAt: "2026-11-01T10:00:02.000Z" },
+      { type: "terminal", outcome: "completed", turnId: "turn-1", createdAt: "2026-11-01T10:00:03.000Z" },
+    ))
+    const record = await agentSessionInvocation(session, { agentName: "coder", runId: "bound-1", title: "Bounded" })
+    expect(record.titleSequence).toBe(3)
+    const startObs = record.observations.find(obs => obs.name === "agent.tool.start")
+    const finishObs = record.observations.find(obs => obs.name === "agent.tool.finish")
+    expect(startObs?.attributes?.["tool.input"]).toEqual({ items: ["short", expect.stringContaining("more characters")] })
+    expect(finishObs?.attributes?.["tool.output"]).toEqual({ nested: { ok: true, body: expect.stringContaining("more characters") } })
+    expect((session.steps[0] as { input: { items: string[] } }).input.items[1]).toBe(huge)
+  })
+})
+
+describe("streaming NDJSON and parser edge cases", () => {
+  it("handles leading whitespace, CRLF, non-object lines, and malformed first lines consistently", () => {
+    const meta = JSON.stringify({ type: "meta", kind: "acp", agentId: "gemini", threadId: "t-ws" })
+    const done = JSON.stringify({ type: "terminal", outcome: "completed", turnId: "turn-1", createdAt: "2026-11-01T10:00:01.000Z" })
+    expect(isProviderRuntimeEventLog(`\n  \t \r\n\u00A0\n${meta}\r\n${done}\r\n`)).toBe(true)
+    expect(isProviderRuntimeEventLog(`[1, 2, 3]\n${meta}\n${done}\n`)).toBe(false)
+    expect(isProviderRuntimeEventLog(`not-json\n${meta}\n${done}\n`)).toBe(false)
+    expect(readProviderRuntimeSession(`not-json\n[1,2]\n${meta}\r\n${done}\r\n`)).toMatchObject({
+      provider: "gemini",
+      id: "t-ws",
+      status: "completed",
+    })
+  })
+
+  it("keeps a lone carriage return at the end of a diff", () => {
+    const diff = "--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-old\n+new\r"
+    const session = readAgentSession("codex", jsonl(
+      { type: "meta", kind: "codex", cwd: "/work", threadId: "t-cr" },
+      { type: "item.completed", threadId: "t-cr", turnId: "turn-1", itemId: "edit-1", payload: { itemType: "file_change", status: "completed", data: { diff } } },
+    ))
+    expect(session.steps).toMatchObject([{ kind: "change", output: { item: { changes: [{ path: "app.ts", diff: "@@ -1 +1 @@\n-old\n+new\r\n" }] } } }])
+  })
+
+  it("parses JSON primitives and skips throwing on plain-text Codex tool outputs", () => {
+    const session = readCodexSession(jsonl(
+      { timestamp: "2026-11-01T10:00:00.000Z", type: "session_meta", payload: { id: "c-edge", cwd: "/work" } },
+      { timestamp: "2026-11-01T10:00:01.000Z", type: "response_item", payload: { type: "function_call", name: "custom_bool", call_id: "c1", arguments: "{\"flag\":true}" } },
+      { timestamp: "2026-11-01T10:00:02.000Z", type: "response_item", payload: { type: "function_call_output", call_id: "c1", output: " true " } },
+      { timestamp: "2026-11-01T10:00:03.000Z", type: "response_item", payload: { type: "function_call", name: "custom_text", call_id: "c2", arguments: "{}" } },
+      { timestamp: "2026-11-01T10:00:04.000Z", type: "response_item", payload: { type: "function_call_output", call_id: "c2", output: "true story: 1 failed" } },
+      { timestamp: "2026-11-01T10:00:05.000Z", type: "response_item", payload: { type: "function_call", name: "custom_num", call_id: "c3", arguments: "{}" } },
+      { timestamp: "2026-11-01T10:00:06.000Z", type: "response_item", payload: { type: "function_call_output", call_id: "c3", output: "42" } },
+      { timestamp: "2026-11-01T10:00:07.000Z", type: "response_item", payload: { type: "function_call", name: "custom_null", call_id: "c4", arguments: "{}" } },
+      { timestamp: "2026-11-01T10:00:08.000Z", type: "response_item", payload: { type: "function_call_output", call_id: "c4", output: "null" } },
+      { timestamp: "2026-11-01T10:00:09.000Z", type: "response_item", payload: { type: "function_call", name: "exec_command", call_id: "c5", arguments: JSON.stringify({ cmd: "apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: /work/a.ts\n*** Move to: /work/b.ts\n@@ fn\n-old\n+new\n*** End Patch\nEOF" }) } },
+      { timestamp: "2026-11-01T10:00:10.000Z", type: "response_item", payload: { type: "function_call_output", call_id: "c5", output: "Wall time: 0.1 seconds\nProcess exited with code 0\nOutput:\ndone\n" } },
+    ))
+    const tools = session.steps.filter(step => step.type === "tool")
+    expect(tools[0]?.output).toBe(true)
+    expect(tools[1]?.output).toBe("true story: 1 failed")
+    expect(tools[2]?.output).toBe(42)
+    expect(tools[3]?.output).toBeNull()
+    expect(tools[4]).toMatchObject({
+      name: "command_execution",
+      kind: "change",
+      output: { output: "done\n", exitCode: 0, item: { type: "fileChange", changes: [{ path: "b.ts", kind: "update", diff: "@@ -1,1 +1,1 @@ fn\n-old\n+new\n" }] } },
+    })
+  })
+
+  it("preserves Unicode-escaped Claude Code record types and skips progress lines", () => {
+    const unicodeEscaped = [
+      "{\"type\":\"progress\",\"data\":{\"step\":1}}",
+      "{\"type\":\"\\u0075ser\",\"sessionId\":\"c-u\",\"timestamp\":\"2026-11-01T10:00:00.000Z\",\"message\":{\"role\":\"user\",\"content\":\"Hello\"}}",
+      "{\"type\":\"\\u0061ssistant\",\"sessionId\":\"c-u\",\"timestamp\":\"2026-11-01T10:00:01.000Z\",\"message\":{\"id\":\"m1\",\"content\":[{\"type\":\"text\",\"text\":\"World\"}]}}",
+    ].join("\n")
+    expect(readClaudeCodeSession(unicodeEscaped)).toMatchObject({
+      id: "c-u",
+      prompt: "Hello",
+      text: "World",
+      steps: [{ type: "message", phase: "final", text: "World" }],
+    })
+  })
+
+  it("accumulates multi-turn native deltas and preserves CRLF unified diffs with stray separator lines", () => {
+    const crlfDiff = "--- stray divider\r\n--- a/app.ts\r\n+++ b/app.ts\r\n@@ -1,1 +1,1 @@\r\n-old\r\n+new\r\n"
+    const log = jsonl(
+      { type: "meta", kind: "codex", cwd: "/work", threadId: "t-multi", startedAt: "2026-11-01T10:00:00.000Z" },
+      { type: "text", id: "m1", phase: "final", text: "Part 1 ", turnId: "turn-1", createdAt: "2026-11-01T10:00:01.000Z" },
+      { type: "text", id: "m1", phase: "final", text: "Part 2", turnId: "turn-1", createdAt: "2026-11-01T10:00:02.000Z" },
+      { type: "terminal", outcome: "completed", turnId: "turn-1", createdAt: "2026-11-01T10:00:03.000Z" },
+      { type: "item.completed", threadId: "t-multi", turnId: "turn-2", itemId: "edit-1", createdAt: "2026-11-01T10:00:04.000Z", payload: { itemType: "file_change", status: "completed", data: { diff: crlfDiff } } },
+      { type: "text", id: "m2", phase: "final", text: "Done", turnId: "turn-2", createdAt: "2026-11-01T10:00:05.000Z" },
+      { type: "terminal", outcome: "completed", turnId: "turn-2", createdAt: "2026-11-01T10:00:06.000Z" },
+    )
+    const session = readAgentSession("codex", log)
+    expect(session.text).toBe("Done")
+    expect(session.steps).toMatchObject([
+      { type: "message", id: "m1", phase: "final", text: "Part 1 Part 2" },
+      { type: "tool", id: "edit-1", kind: "change", output: { item: { changes: [{ path: "app.ts", kind: "update", diff: "@@ -1,1 +1,1 @@\n-old\n+new\n" }] } } },
+      { type: "message", id: "m2", phase: "final", text: "Done" },
+    ])
+  })
 })

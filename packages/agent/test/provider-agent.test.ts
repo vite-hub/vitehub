@@ -2902,8 +2902,9 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-private-tmpdir"
     let environment: Record<string, string | undefined> | undefined
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
-      onStartSession: async () => {
+      beforeEvent: async () => {
         environment = connectHarness.mock.lastCall?.[0].environment
+        await expect(access(join(dirname(environment!.TMPDIR!), "provider-events.ndjson"))).rejects.toMatchObject({ code: "ENOENT" })
         await mkdir(join(environment!.TMPDIR!, "node-compile-cache"), { recursive: true })
         await writeFile(join(environment!.TMPDIR!, "node-compile-cache", "entry"), "cache")
       },

@@ -55,7 +55,7 @@ describe("vitehub({ observability })", () => {
       expect(source).toContain(`import { installObservability } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/agent/observability/host")))}`)
       expect(source).toContain(`import { posthog } from ${JSON.stringify(fileURLToPath(import.meta.resolve("@vite-hub/agent/observability/posthog")))}`)
       expect(source).toContain("loadServerEnv()")
-      expect(source).toContain(`papercuts: { ...{"eventPrefix":"acme.papercut"}, invocations: getConsoleInvocations }`)
+      expect(source).toContain(`papercuts: { ...{"eventPrefix":"acme.papercut"}, invocations: loadConsoleInvocations }`)
     }
     finally {
       await rm(root, { force: true, recursive: true })

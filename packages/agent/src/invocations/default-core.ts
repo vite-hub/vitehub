@@ -1,7 +1,7 @@
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { d1ChatStreamSql, libsqlChatStreamSql, registerChatStreamSql } from "../internal/chat-stream-sql.ts"
 import { isWorkersRuntime } from "../internal/workers-runtime.ts"
-import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../invocations.ts"
+import { createMemoryAgentInvocationStore, defineAgentInvocations, markInstanceLocalAgentInvocationStore } from "../invocations.ts"
 import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { agentJournalBesideState, defaultAgentInvocationsAuthTokenEnv, defaultAgentInvocationsUrlEnv } from "./default-location.ts"
 
@@ -251,7 +251,8 @@ function libsqlJournal(target: DefaultAgentInvocationsTarget, options: DefaultAg
       opened = undefined
       throw error
     })
-  const invocations = journal(lazyAgentInvocationStore(async () => (await open()).store), options.observations)
+  const store = lazyAgentInvocationStore(async () => (await open()).store)
+  const invocations = journal(target.kind === "file" ? markInstanceLocalAgentInvocationStore(store) : store, options.observations)
   let ready: Promise<Client> | undefined
   const database = () => ready ??= open()
     .then(async ({ client, store }) => {

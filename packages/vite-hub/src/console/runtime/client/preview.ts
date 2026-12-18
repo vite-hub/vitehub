@@ -15,8 +15,6 @@ export interface ConsolePreviewDocument {
 /** The narrowest preview, in pixels, and the narrowest editor next to it. */
 export const consolePreviewMinWidth = 320
 export const consoleEditorMinWidth = 420
-/** The phone viewport of the preview. */
-export const consolePreviewMobileWidth = 390
 
 /** The page URL of a document on this origin, or undefined when the page is elsewhere or has no URL. */
 export function consolePreviewUrl(url: string | undefined, origin: string): URL | undefined {

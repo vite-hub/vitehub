@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest"
 import { consoleEnv as env, fakeConsole } from "./fake-console.ts"
 import { createProject, runOperationCommand } from "./setup-helpers.ts"
 
-describe("vitehub teams create, update, delete, and leave", () => {
+describe("vitehub teams create, update, archive, and leave", () => {
   it("creates a team and prints how to act on it", async () => {
     const home = await createProject()
     const console = fakeConsole({ accountWide: true })
@@ -44,19 +44,19 @@ describe("vitehub teams create, update, delete, and leave", () => {
     expect(result.stderr).toContain("Only owners and admins of the team change it.")
   })
 
-  it("deletes a team only after --yes, and shows why a team with apps stays", async () => {
+  it("moves a team to Trash without --yes, and shows why a team with apps stays", async () => {
     const home = await createProject()
     const console = fakeConsole({ accountWide: true })
-    const unconfirmed = await runOperationCommand(["teams", "delete", "--team", "beta", "--json"], home, env(home), { fetch: console.fetch })
-    expect(unconfirmed.exitCode).not.toBe(0)
-    expect(console.requests).toEqual([])
-    const done = await runOperationCommand(["teams", "delete", "--team", "beta", "--yes"], home, env(home), { fetch: console.fetch })
+    const done = await runOperationCommand(["teams", "archive", "--team", "beta"], home, env(home), { fetch: console.fetch })
     expect(done.exitCode, done.stderr).toBe(0)
-    expect(done.text).toBe("Deleted team Beta (beta).\n")
-    expect(console.requests.at(-1)?.body).toEqual({ confirm: true, team: "beta" })
-    const apps = await runOperationCommand(["teams", "delete", "--yes"], home, env(home), { fetch: console.fetch })
+    expect(done.text).toBe("Moved team Beta (beta) to Trash. Run `vitehub trash restore team t2` to restore it.\n")
+    expect(console.requests.at(-1)).toMatchObject({ body: { team: "beta" }, path: "/api/operations/teams.archive" })
+    const apps = await runOperationCommand(["teams", "archive"], home, env(home), { fetch: console.fetch })
     expect(apps.exitCode).toBe(1)
     expect(apps.stderr).toContain("CONSOLE_TEAM_HAS_APPS")
+    const member = await runOperationCommand(["teams", "archive", "--team", "beta"], home, env(home), { fetch: fakeConsole({ accountWide: true, role: "member" }).fetch })
+    expect(member.exitCode).toBe(1)
+    expect(member.stderr).toContain("CONSOLE_TEAM_FORBIDDEN")
   })
 
   it("leaves a team after --yes, and refuses the last owner", async () => {

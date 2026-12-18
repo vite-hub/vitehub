@@ -10,7 +10,7 @@ vi.mock("../src/console/runtime/client/project-session", async importOriginal =>
 }))
 vi.mock("../src/console/runtime/components/console-hosted-comments-embed.vue", () => ({ default: defineComponent({ render: () => null }) }))
 vi.mock("../src/console/runtime/components/console-account-unlink.vue", () => ({
-  default: defineComponent({ props: { name: String }, setup: props => () => h("div", { "data-dialog": `Unlink ${props.name}?` }) }),
+  default: defineComponent({ props: { name: String }, setup: props => () => h("div", { "data-dialog": `Move ${props.name} to Trash?` }) }),
 }))
 
 import ConsoleAccountSetup from "../src/console/runtime/components/console-account-setup.vue"
@@ -43,14 +43,14 @@ async function render(roles: string[], publicKey: string | null) {
 }
 
 describe("Console app setup", () => {
-  it.each([["key", "pk"], ["hosted Comments", null]])("shows Unlink to owners and admins only, on the %s setup", async (_kind, publicKey) => {
+  it.each([["key", "pk"], ["hosted Comments", null]])("shows Move to Trash to owners and admins only, on the %s setup", async (_kind, publicKey) => {
     for (const roles of [["owner"], ["admin"]]) {
       const { buttons, dialogs } = await render(roles, publicKey)
-      expect(buttons).toContain("Unlink docs.example.com")
-      expect(dialogs).toEqual(["Unlink docs.example.com?"])
+      expect(buttons).toContain("Move docs.example.com to Trash")
+      expect(dialogs).toEqual(["Move docs.example.com to Trash?"])
     }
     const member = await render(["member"], publicKey)
-    expect(member.buttons).not.toContain("Unlink docs.example.com")
+    expect(member.buttons).not.toContain("Move docs.example.com to Trash")
     expect(member.dialogs).toEqual([])
   })
 })
