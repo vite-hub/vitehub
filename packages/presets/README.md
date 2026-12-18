@@ -110,7 +110,7 @@ Installation runs after merge preparation. The worker resolves dependency confli
 Unattended Codex runs preauthorize only the assigned host tools. Capability checks
 still run on the host, and the native shell keeps its edit sandbox.
 
-Direct merges use GitHub's asynchronous API, including native stacks. The inbox
+A direct merge request pins the head SHA, so a concurrent push makes GitHub reject it. Direct merges use GitHub's asynchronous API, including native stacks. The inbox
 records the request UUID and waits for GitHub to confirm a merge. Finished owners
 release their queue lease while preserving any unresolved merge attempt. Expired
 GitHub request results re-enter the current head's normal merge gates. An enqueued request retains its fence until the PR closes, merges, or changes head: queue absence and removal timeline commits do not identify the accepted request safely.
@@ -149,7 +149,9 @@ GitHub reports otherwise. New job evidence or feedback reopens the work.
 
 ### Host coordination, status delivery, and claims
 
-Use `{ mode: "replace", value: "..." }` on `driver.instructions` to replace the complete instruction document. With a ViteHub Database, one server at a time runs the process host, and another server takes over about 30 seconds after it stops. PR leases in the inbox end on the clock of the Agent State database, not on the server clock.
+Use `{ mode: "replace", value: "..." }` on `driver.instructions` to replace the complete instruction document. With a ViteHub Database, one server at a time runs the process host, and another server takes over about 30 seconds after it stops. PR leases in the inbox end on the clock of the Agent State database, not on the server clock. Without `filter.repository.allow`, discovery skips archived repositories and `filter.repository.deny`.
+
+With `warmWorkspaces: { resumeThreads: true }`, the host stores the provider session in `provider-sessions.sqlite`. It deletes the session of every pass that cannot be resumed, and the last one when the PR's workspace goes. Without `resumeThreads`, it stores no provider session.
 
 Pass results and their GitHub status deliveries commit in one inbox transaction.
 The host publishes the saved result through its verified GitHub identity, retries
@@ -195,7 +197,7 @@ retries, check dependencies, and maintainer credential blockers keep their exist
 wake conditions. Health can reuse admission accounting for at most two minutes
 and reports its observation time; dispatch shares a fresh accounting read.
 
-Each pass uses a disposable provider workspace with unattended edit permission; native permission escalation is denied without prompting, and the provider does not run in full-access mode. Unless `merge` is `"auto"`, the worker has no merge tool and the host rejects auto-merge operations. Workers never merge directly or delete branches.
+Each pass uses a disposable provider workspace with unattended edit permission; native permission escalation is denied without prompting, and the provider does not run in full-access mode. With `merge: "auto"`, the worker may call `requestAutoMerge`, which requests GitHub native auto-merge. Otherwise the worker has no merge tool and the host rejects auto-merge operations. Workers never merge directly or delete branches.
 
 Before a repair push, the host durably associates the exact candidate commit with
 its active claim. Check and status webhooks for that commit are retained even when

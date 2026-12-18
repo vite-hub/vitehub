@@ -145,6 +145,9 @@ See [Env Bridge](https://vitehub.dev/docs/env/bridge) for `createEnvBridge()`, `
 
 Package contracts for contributors:
 
+- An empty variable, such as `PRIMARY_TOKEN=`, counts as missing for every `env.source()` name. It does not shadow a later name, and it does not satisfy a required value or a secret.
+- `ENV_REQUIRED_MISSING` is the one code whose message and `details.names` name the variables to set; it never holds a value. Other raw labels, package paths, and provider diagnostics stay behind `cause`, which `toJSON()` omits. Cancellation and existing `ViteHubError` instances pass through unchanged.
+- The `env.inspect` operation answers on the signed `POST /_vitehub/rpc` endpoint and needs the `env` Console section (`env:read` is enough).
 - `createDatabaseEnvStore()` stores each sealed value as `v2:<keyId>:<iv>:<ciphertext>`, where `keyId` is `sealKeyId()` of the key that sealed it. Reads select the key by id; legacy `<iv>:<ciphertext>` values try the current key, then each previous key. AES-GCM additional data binds each value to its namespace, key, and revision.
 - `@vite-hub/env/seal` exports `importSealKey`, `sealWithKey`, `unsealWithKey`, and `sealKeyId` for other owner packages to store sealed values in the same format. For app values sealed with a key derived from `VITEHUB_SECRET`, see [Sign and seal values](https://vitehub.dev/docs/env/seal).
 - The Agent integration verifies the exact identity object registered during Agent Definition resolution. A name, a copied identity, or an authenticated Agent token cannot establish Agent runtime authority. The optional Agent peer is used only by this integration; the Env bridge and HTTP authenticator do not load it.

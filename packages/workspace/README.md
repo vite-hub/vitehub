@@ -84,7 +84,7 @@ Built-in coding Agent Drivers use Workspace Sessions to materialize the selected
 
 `@vite-hub/workspace/vite` exports `hubWorkspace()`, the plugin that `vitehub({ workspace })` adds. It is for `vitehub()` and library authors. An app that adds it to `plugins` gets Doctor rule [VHUB0040](https://vitehub.dev/docs/reference/doctor-rules#vhub0040).
 
-The GitHub Store caches commit answers in memory and, when `registerWorkspaceKV()` is called (Content calls it with ViteHub KV), in KV for 7 days.
+The GitHub Store talks to GitHub through `@vite-hub/forge`, an optional peer. A Store chosen only at runtime without it fails on the first request with `INTERNAL_FORGE_NOT_INSTALLED`. The GitHub Store caches commit answers in memory and, when `registerWorkspaceKV()` is called (Content calls it with ViteHub KV), in KV for 7 days.
 
 Built on [`@vite-hub/source`](../source/README.md) and [isomorphic-git](https://isomorphic-git.org/). Shell-backed Workspace tools load `@vite-hub/shell` only when the shell tool executes.
 
