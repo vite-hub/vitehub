@@ -77,6 +77,10 @@ export function getPluginReports(input: AgentRunInput): AgentPluginReport[] {
   })
 }
 
+function nativePluginKeys(driver: unknown): ReadonlySet<string> {
+  return new Set(isRecord(driver) && driver.kind === "provider" && Array.isArray(driver.plugins) ? driver.plugins : [])
+}
+
 function isPluginOptions(entry: AgentPluginSource | AgentPluginOptions): entry is AgentPluginOptions {
   return isRecord(entry) && "source" in entry && !("mount" in entry)
 }
@@ -115,6 +119,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
     metadata: { plugins: entries.map(entry => entry.key) },
     async resolve(context) {
       const agent = context.agentIdentity?.name ?? "agent"
+      const native = nativePluginKeys(context.agentDriver)
       const plugins = await Promise.all(entries.map(async ({ components, key, source }) => {
         const cacheKey = `${agent}\0${key}`
         let pending = opened.get(cacheKey)
@@ -123,7 +128,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
           opened.set(cacheKey, pending)
           pending.catch(() => opened.delete(cacheKey))
         }
-        return await loadPlugin({ ...await pending, components, key })
+        return { ...await loadPlugin({ ...await pending, components, key }), native: native.has(key) }
       }))
       setLoadedPlugins(context.context, plugins)
       const hooks = createPluginHooks(plugins)
@@ -152,7 +157,7 @@ export function agentPlugins(options: AgentPluginsCapabilityOptions): AgentCapab
       })
     },
     async workspace(context) {
-      const servers = getLoadedPlugins(context.context).map(plugin => ({ server: plugin.key, skills: plugin.skills }))
+      const servers = getLoadedPlugins(context.context).filter(plugin => !plugin.native).map(plugin => ({ server: plugin.key, skills: plugin.skills }))
       return await mcpSkillsWorkspaceContribution(servers, context.workspaceDefinition, context.workspaceMaterializationPaths, context.context.get(colocatedAgentSkillsContextKey), "plugin.skills")
     },
     async close(context) {

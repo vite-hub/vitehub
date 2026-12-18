@@ -58,6 +58,8 @@ export interface LoadedPlugin {
   hooks: ParsedPluginHooks | undefined
   /** Whether the host can start the processes of stdio MCP servers and hook handlers. */
   processHost: boolean
+  /** Whether the provider harness loads the plugin itself, so ViteHub installs no Skills and connects no MCP server of it. */
+  native?: boolean
   reports: PluginReport[]
 }
 

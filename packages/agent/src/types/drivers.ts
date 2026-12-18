@@ -66,6 +66,14 @@ export interface CodexDriverOptions<TOutput = unknown> extends AgentProviderDriv
 export interface ClaudeCodeDriverOptions<TOutput = unknown> extends Omit<AgentProviderDriverOptions<AgentRuntimeConfig, TOutput>, "gateway"> {
   /** A gateway with a `claude-code` URL, such as `cliproxy()` or `anthropic()`. */
   gateway?: AiGateway<{ routes: "claude-code" }>
+  /**
+   * Keys of `agentPlugins({ plugins })` that Claude Code loads natively, through `--plugin-dir`. ViteHub then installs
+   * no Skills and connects no MCP server of these plugins itself. Claude Code runs in a private config directory with
+   * its built-in plugins off, so it loads only these plugins and none of the host user's. Sign in with `gateway` or
+   * `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` in `env`, since the host sign-in is not read. Not supported with
+   * a Sandbox.
+   */
+  plugins?: readonly string[]
 }
 
 /** Options of a Driver whose harness takes no gateway, because it signs in to its own service. */
