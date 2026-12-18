@@ -340,6 +340,7 @@ With `EXECUTOR_URL=https://executor.example.com` and `LABELLER_DRY_RUN=false` in
 - A name read by a secret declaration is not copied to `vars`, even if another declaration also reads it. Set secrets with `wrangler secret put` or [upload them with the version](#upload-secrets-with-the-version).
 - A missing or empty value, a default, a literal, and a provider source stay out. The default applies at runtime.
 - A var that your Wrangler config already sets keeps its value. Named Wrangler environments get the same vars, since they do not inherit them.
+- Each `previews` block gets the same vars in `previews.vars`, since `wrangler preview` reads no other vars.
 
 ::warning
 Build where the deployment values are set, such as Workers Builds. A build that reads a `.env` made for local testing sends those values to the Worker.

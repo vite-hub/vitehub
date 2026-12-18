@@ -2,6 +2,7 @@ import { H3, readValidatedBody } from "h3"
 import * as v from "valibot"
 
 import { useWorkflow } from "@vite-hub/workflow"
+import { probeAgentRetryWorkflow, readAgentRetryRequest } from "../server/api/tests/agent-retry-workflow"
 
 const app = new H3()
 const workflowName = "welcome"
@@ -36,6 +37,12 @@ app.get("/api/workflows/welcome/:id", async (event) => {
   const [error, run] = await useWorkflow(workflowName).get(id)
   if (error) throw error
   return run
+})
+
+app.post("/api/tests/agent-retry", async (event) => {
+  const { driver, marker, id } = await readAgentRetryRequest(event)
+  if (driver === "vercel" || driver === "netlify") throw new Error("This build has no queue.")
+  return await probeAgentRetryWorkflow({ id, marker })
 })
 
 export default app

@@ -1,5 +1,7 @@
 import { invariant } from "@vite-hub/internal/invariant"
 
+import type { AgentTurnQueueSend } from "./turn-queue.ts"
+
 const workflowSpecifier = "@vite-hub/workflow"
 const workflowRuntimeStateSpecifier = "@vite-hub/workflow/runtime/state"
 const blobSpecifier = "@vite-hub/blob"
@@ -11,6 +13,8 @@ type WorkflowRuntimeStateModule = typeof import("@vite-hub/workflow/runtime/stat
 export interface AgentWorkflowRuntimeLoaders {
   state: () => Promise<WorkflowRuntimeStateModule>
   workflow: () => Promise<WorkflowModule>
+  /** Set by the generated Vercel host when Queue is on. */
+  turnQueue?: AgentTurnQueueSend
 }
 
 export interface AgentWorkflowCapabilityLoaders {
@@ -51,6 +55,11 @@ export async function loadConfiguredAgentWorkflowCapabilities(
     return load ? [name, await load()] as const : undefined
   }))
   return Object.fromEntries(entries.filter((entry): entry is readonly [string, unknown] => entry !== undefined))
+}
+
+/** The sender of the Agent turn queue, when the host has one. */
+export function agentTurnQueueSend(): AgentTurnQueueSend | undefined {
+  return workflowRuntimeLoaders === false ? undefined : workflowRuntimeLoaders.turnQueue
 }
 
 export function loadAgentWorkflowModule(): Promise<WorkflowModule> {

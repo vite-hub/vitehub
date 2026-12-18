@@ -239,6 +239,36 @@ describe("vitehub deploy checks Server Env", () => {
     }
   })
 
+  it("uploads the preview stage of a Worker with OIDC bindings with `wrangler preview --secrets-file`", async () => {
+    const claude = { binding: "CLAUDE", provider: "anthropic", organization_id: "org-1", federation_rule_id: "rule-1" }
+    const wrangler = JSON.stringify({ name: "my-app", main: "index.mjs", federated_credentials: [claude], previews: { federated_credentials: [claude] } })
+    const root = await project("cloudflare", [apiKey], { files: { ".output/server/wrangler.json": wrangler, ".env.production": `API_KEY=${canary}\n`, ".env.preview": `API_KEY=${previewCanary}\n` } })
+    const hosts = await fakeHosts(hostEnv.cloudflare)
+    const result = await deploy(["--preview", "--allow-shared", "federated_credentials:CLAUDE"], root, hosts.env)
+
+    expect(result.exitCode, result.stderr).toBe(0)
+    const call = (await hosts.calls())[1]!
+    expect(call.argv.slice(0, 7)).toEqual(["preview", "--ignore-base-config", "--no-experimental-provision", "--config", "./server/wrangler.json", "--worker-name", "my-app"])
+    const file = call.argv[call.argv.indexOf("--secrets-file") + 1]!
+    expect(call.secretsFile).toEqual({ mode: 0o600, path: file, values: { API_KEY: previewCanary } })
+    expect(existsSync(file)).toBe(false)
+    expect(result.json).toMatchObject({ url: "https://d1-my-app.example.workers.dev", env: { pushed: ["API_KEY"], stage: "preview" } })
+    expectNoLeak(await hosts.calls(), result.stdout + result.stderr, [canary, previewCanary])
+  })
+
+  it("does not count a var outside `previews.vars` as set for `wrangler preview`", async () => {
+    const claude = { binding: "CLAUDE" }
+    const vars = { API_KEY: "plain" }
+    for (const [previewVars, exitCode] of [[{}, 2], [{ vars }, 0]] as const) {
+      const wrangler = JSON.stringify({ name: "my-app", main: "index.mjs", vars, federated_credentials: [claude], previews: { federated_credentials: [claude], ...previewVars } })
+      const root = await project("cloudflare", [apiKey], { files: { ".output/server/wrangler.json": wrangler } })
+      const hosts = await fakeHosts(hostEnv.cloudflare)
+      const result = await deploy(["--preview", "--allow-shared", "federated_credentials:CLAUDE"], root, hosts.env)
+      expect(result.exitCode, result.stderr).toBe(exitCode)
+      if (exitCode) expect(result.json.error).toMatchObject({ code: "SETUP_DEPLOY_ENV_MISSING", why: expect.stringContaining("API_KEY") })
+    }
+  })
+
   it("uploads the preview stage with `wrangler versions upload` and leaves production values alone", async () => {
     const root = await project("cloudflare", [apiKey], { files: { ".env.production": `API_KEY=${canary}\n`, ".env.preview": `API_KEY=${previewCanary}\n` } })
     const hosts = await fakeHosts(hostEnv.cloudflare)

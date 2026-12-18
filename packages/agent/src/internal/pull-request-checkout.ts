@@ -9,7 +9,6 @@ export interface PullRequestCheckoutPlan {
   headBranch?: string
   /** Head repository when it differs from the base repository. */
   headRepository?: string
-  headRef: string
   headSha: string
   mount: string
   repository: string
@@ -95,7 +94,7 @@ export function pullRequestCheckoutPlan(context: ContextStore): PullRequestCheck
     throw agentDiagnostics.AGENT_R0069({ message: "[vitehub] GitHub pull request checkout requires an explicit head repository to track the head branch." })
   }
 
-  const plan: PullRequestCheckoutPlan = { headRef: remoteRef(headRef), headSha, mount, repository }
+  const plan: PullRequestCheckoutPlan = { headSha, mount, repository }
   if (baseRef) plan.baseRef = remoteRef(baseRef)
   if (headBranch) plan.headBranch = headBranch
   if (headRepository && headRepository.toLowerCase() !== repository.toLowerCase()) plan.headRepository = headRepository
@@ -212,7 +211,7 @@ export async function preparePullRequestCheckout(
 
   const baseTrackingRef = plan.baseRef ? `refs/remotes/origin/${branchName(plan.baseRef)}` : undefined
   const fetchRefspecs = [
-    `${plan.headRef}:refs/vitehub/head`,
+    `${plan.headSha}:refs/vitehub/head`,
     ...(plan.baseRef && baseTrackingRef ? [`${plan.baseRef}:${baseTrackingRef}`] : []),
   ].map(shellQuote).join(" ")
   const headRemote = plan.headRepository ? "head" : "origin"
@@ -228,8 +227,7 @@ export async function preparePullRequestCheckout(
     "git init -q",
     `git remote add origin ${shellQuote(`https://github.com/${plan.repository}.git`)}`,
     ...(plan.headRepository ? [`git remote add head ${shellQuote(`https://github.com/${plan.headRepository}.git`)}`] : []),
-    `git fetch --no-tags --depth=100 origin ${fetchRefspecs}`,
-    `test "$(git rev-parse refs/vitehub/head)" = ${shellQuote(plan.headSha)} || { echo "[vitehub] fetched pull request head does not match the expected SHA." >&2; exit 1; }`,
+    `git fetch -q --no-tags --depth=100 origin ${fetchRefspecs}`,
     plan.mount ? "git checkout -q --detach refs/vitehub/head" : "git reset -q --hard refs/vitehub/head",
     ...(baseTrackingRef ? [`git branch -f vitehub-base ${shellQuote(baseTrackingRef)} >/dev/null`] : []),
     "git branch -f vitehub-head HEAD >/dev/null",

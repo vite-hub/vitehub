@@ -21,6 +21,7 @@ describe("@vite-hub/email package contract", () => {
       "./capabilities",
       "./drivers/cloudflare",
       "./drivers/log",
+      "./drivers/posthog",
       "./drivers/resend",
       "./drivers/smtp",
       "./markdown",

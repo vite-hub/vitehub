@@ -693,6 +693,11 @@ function startAccountState(account: ConsoleAccount | undefined, options: Console
   return consoleInviteRequested.value ? options.pathname : address ?? (missingApp ? options.home : undefined)
 }
 
+function projectAccessKey(account: ConsoleAccount, id: string): string {
+  const app = account.projects.find(project => project.id === id)
+  return JSON.stringify([account.teamId, account.roles, app?.url, app?.publicKey, app?.memberSections])
+}
+
 function refreshConsoleAccount(fresh: ConsoleAccount | undefined, reloadPath: string): void {
   const projects = useState()
   const shown = projects.account.value
@@ -710,7 +715,7 @@ function refreshConsoleAccount(fresh: ConsoleAccount | undefined, reloadPath: st
     return
   }
   projects.account.value = fresh
-  if (current) applyTransport(targetOf(projects, current))
+  if (current && projectAccessKey(shown, current.id) !== projectAccessKey(fresh, current.id)) applyTransport(targetOf(projects, current))
   projects.store = store
   projects.projects.value = store.list()
 }
