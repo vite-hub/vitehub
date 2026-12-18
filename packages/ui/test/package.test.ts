@@ -95,11 +95,13 @@ describe("@vite-hub/ui package contract", () => {
 
   it("ships flat console surfaces that fill their containers", () => {
     expect(stylesheet).not.toContain("/*");
-    for (const slot of ["chat", "chat-session", "agent-session"]) {
+    for (const slot of ["chat", "chat-session", "agent-session", "workbench"]) {
       expect(stylesheet, slot).toMatch(new RegExp(`\\[data-slot=["']?${slot}["']?\\]\\{[^}]*height:\\s*100%[^}]*min-height:\\s*0|min-height:\\s*0[^}]*height:\\s*100%`));
     }
     const surfaces = stylesheet.replace(/\[data-slot=["']?agent-session-bubble["']?\]\[data-folded\]\s*\[data-slot=["']?agent-session-bubble-text["']?\]\s*\{[^}]*\}/g, "");
-    expect(surfaces).not.toMatch(/backdrop-filter|mask-image|linear-gradient/);
+    expect(surfaces).not.toMatch(/mask-image|linear-gradient/);
+    const blurred = [...surfaces.matchAll(/([^{}]+)\{[^{}]*backdrop-filter:/g)].map(match => match[1]);
+    expect(blurred).toEqual([":is([data-slot=dropdown-menu-content],[data-slot=dropdown-menu-sub-content])"]);
   });
 
   it("ships minified scoped surface stylesheets smaller than the full bundle", () => {
@@ -231,7 +233,7 @@ describe("@vite-hub/ui package contract", () => {
 
   it("keeps the Pierre renderer behind an on-demand chunk", () => {
     const dist = new URL("../dist/", import.meta.url);
-    const sources = ["index.js", ...readdirSync(dist).filter((name) => /^code-view-[^/]+\.js$/.test(name))]
+    const sources = ["index.js", ...readdirSync(dist).filter((name) => /^(?:code-view|PatchDiff)-[^/]+\.js$/.test(name))]
       .map((name) => readFileSync(new URL(name, dist), "utf8"));
     const rendererImport = sources
       .map((source) => source.match(/import\("\.\/(diffs\.js)"\)/)?.[1])

@@ -39,8 +39,8 @@ it("hydrates AgentSession, then opens the stored panel at the stored width", asy
     localStorage.setItem("layout", JSON.stringify({ panelOpen: true, tabs: ["files"], active: "files", width: 480 }));
   });
   expect(mismatches).toEqual([]);
-  expect(container.querySelector("[data-slot='agent-session-panel']")).not.toBeNull();
-  expect(container.querySelector<HTMLElement>("[data-slot=\"agent-session\"]")?.style.getPropertyValue("--vh-agent-panel-width")).toBe("480px");
+  expect(container.querySelector("[data-slot='workbench-panel']")).not.toBeNull();
+  expect(container.querySelector<HTMLElement>("[data-slot=\"workbench\"]")?.style.getPropertyValue("--vh-workbench-panel-width")).toBe("480px");
 });
 
 it("hydrates DeviceFrame, then shows the stored device size", async () => {

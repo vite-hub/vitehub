@@ -59,9 +59,50 @@ export default defineEventHandler(async (event) => {
 
 Serve the Blob store (`blob.serve`) so each file has a URL. With `upload`, the editor takes pasted and dropped images, video, and audio. The "/" menu gets an Image item that opens the file picker. Each file shows a placeholder with preview and percentage until its URL returns. The placeholder is only on your screen, so a shared room never holds a half-uploaded file.
 
+## Comark blocks
+
+A block such as `::trail-card{variant="outline"}` shows as an editable block, with its name and props in a header. Pass `components` to give each block a label and typed props. A string prop with `options` becomes a select. The editor reads `components` once, when it is created, and an `editor` you pass has its own, so set it there.
+
+```vue
+<script setup lang="ts">
+import { ref } from "vue";
+import { MarkdownEditor } from "vite-hub/ui/markdown-editor";
+
+const markdown = ref("");
+const components = {
+  "trail-card": {
+    label: "Trail card",
+    props: {
+      variant: { type: "string", options: ["outline", "solid"] },
+      href: { type: "string", description: "The trail's page." },
+    },
+  },
+} as const;
+</script>
+
+<template>
+  <MarkdownEditor v-model="markdown" :components="components" />
+</template>
+```
+
+To draw a field yourself, such as a media picker, pass `field`. It receives `{ component, name, prop, value, update, editable, id }` for each typed prop and returns a VNode, or `undefined` to keep the editor's own field. Call `update(value)` to write the prop, and put `id` on your control so the label points at it.
+
+```ts
+import { h } from "vue";
+import type { MarkdownEditorProps } from "vite-hub/ui/markdown-editor";
+
+const field: MarkdownEditorProps["field"] = ({ name, value, update, id }) => name === "href"
+  ? h("input", { id, type: "url", value, onChange: (event: Event) => update((event.target as HTMLInputElement).value) })
+  : undefined;
+```
+
 ## An editor from your app
 
 Instead of `v-model`, pass `editor` with your own Tiptap editor, such as a Realtime room's. `MarkdownEditor` adds the upload plugin and menus and leaves the content alone. The default slot receives `{ editor }` for more menus, such as mentions or emoji.
+
+## A document page
+
+For a page that edits one document, use [Document Editor](/docs/ui/document-editor). It puts the title, the main actions, and the frontmatter above this editor.
 
 ## Accessibility
 
@@ -81,6 +122,8 @@ The keyboard edits text and moves through the "/" menu. The bubble toolbar shows
 | `upload` | A Blob upload route, or `(file, progress) => Promise<url>` for other storage. `progress` takes 0 to 1. |
 | `accept` | Files to take. Images, video, and audio by default. |
 | `plugins` | The parse plugins the page renders with, so a document that needs them opens read-only. |
+| `components` | What each Comark block shows in its header: a label and its props as typed fields. `false` draws blocks as bare elements. Read once, and not used with `editor`. |
+| `field` | `(field) => VNode \| undefined`. Draws the field of a typed prop. Return `undefined` to keep the editor's own field. Read once, and not used with `editor`. |
 | `extensions` | More Tiptap extensions for the editor bound to `modelValue`. |
 
 `error` fires with `{ error, file }` when an upload fails. Its placeholder is gone by then. A string `upload` uses `blobUpload(route)`.

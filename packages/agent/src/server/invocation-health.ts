@@ -9,6 +9,7 @@ import { getInstanceId } from "@vite-hub/runtime"
 import { emitRunFailed } from "@vite-hub/runtime/internal/run-failed"
 
 import { invocationDiagnostics } from "../invocation-diagnostics.ts"
+import { reportAgentRecoveryFailure } from "./recovery-sweep.ts"
 
 /** A claim id that starts with `getInstanceId()`, so the journal shows which instance holds an Invocation. */
 export function createInvocationClaimId(prefix = ""): string {
@@ -24,12 +25,13 @@ export async function failInterruptedAgentInvocations(
     limit?: number
     message?: string
     failureCode?: string
-    onFailed?: (invocation: AgentInvocationSummary) => void
     agentName?: string
     recoveryTimeoutMs?: number
     /** Waits `recoveryTimeoutMs` and retries Invocations that a claim blocked. The periodic sweep turns it off. */
     waitForBlocked?: boolean
     canRecover?: () => boolean
+    /** Runs with each Invocation that recovery failed. */
+    onFailed?: (invocation: AgentInvocationSummary) => void
     recover: (invocation: AgentInvocationSummary) => boolean | Promise<boolean>
     /** Gets the steps of each Invocation that has a step log, before the `failed` status deletes them. */
     interruptedSteps?: (id: string, steps: AgentInvocationStep[]) => Promise<void>
@@ -58,8 +60,15 @@ export async function failInterruptedAgentInvocations(
       const current = await store.getSummary(invocation.id)
       if (!canRecover() || (current?.status !== "pending" && current?.status !== "running")) return false
       if (!await options.recover(current) || !canRecover()) return false
-      const steps = options.interruptedSteps && await store.getSteps?.(invocation.id)
-      if (steps?.length) await options.interruptedSteps?.(invocation.id, steps)
+      if (options.interruptedSteps) {
+        try {
+          const steps = await store.getSteps?.(invocation.id)
+          if (steps?.length) await options.interruptedSteps(invocation.id, steps)
+        }
+        catch (error) {
+          reportAgentRecoveryFailure("[vitehub] Interrupted Invocation steps could not be saved for the chat retry.", error)
+        }
+      }
       updated = await store.update(invocation.id, { error: { message, ...(options.failureCode ? { code: options.failureCode } : {}) }, status: "failed", timestamp }, claimId)
     }
     finally {

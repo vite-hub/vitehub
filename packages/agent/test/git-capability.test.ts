@@ -296,9 +296,7 @@ describe("git capability", () => {
 
     expect(startSession).toHaveBeenCalledWith({ paths: ["vitehub"] })
     expect(session.exec).toHaveBeenNthCalledWith(1, "git", ["rev-parse", "--is-inside-work-tree"], expect.objectContaining({ cwd: "/workspace/vitehub" }))
-    expect(session.exec).toHaveBeenNthCalledWith(2, "sh", ["-c", expect.stringContaining("git fetch --no-tags --depth=100 origin 'refs/pull/42/head:refs/vitehub/head' 'refs/heads/main:refs/remotes/origin/main'")], expect.objectContaining({ cwd: "/workspace" }))
-    const setupScript = session.exec.mock.calls[1]?.[1]?.[1]
-    expect(setupScript).toContain(`test "$(git rev-parse refs/vitehub/head)" = '${pullRequestHeadSha}'`)
+    expect(session.exec).toHaveBeenNthCalledWith(2, "sh", ["-c", expect.stringContaining(`git fetch -q --no-tags --depth=100 origin '${pullRequestHeadSha}:refs/vitehub/head' 'refs/heads/main:refs/remotes/origin/main'`)], expect.objectContaining({ cwd: "/workspace" }))
     expect(session.exec).toHaveBeenNthCalledWith(3, "git", ["status", "--short"], expect.objectContaining({ cwd: "/workspace/vitehub" }))
   })
 
@@ -589,7 +587,7 @@ describe("git capability", () => {
     })
 
     const setupScript = session.exec.mock.calls.find(([command]) => command === "sh")?.[1]?.[1]
-    expect(setupScript).toContain("git fetch --no-tags --depth=100 origin 'refs/pull/42/head:refs/vitehub/head'")
+    expect(setupScript).toContain(`git fetch -q --no-tags --depth=100 origin '${pullRequestHeadSha}:refs/vitehub/head'`)
     expect(setupScript).not.toContain("refs/heads/main")
     expect(setupScript).not.toContain("vitehub-base")
   })

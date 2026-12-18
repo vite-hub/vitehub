@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Button } from "@ui-sdk/vue/button";
+import { useConsoleMediaPicker } from "../client/media";
 import { NumberInput, NumberInputControl, NumberInputDecrement, NumberInputIncrement } from "@ui-sdk/vue/number-input";
 import { TagsInput, TagsInputInput, TagsInputItem, TagsInputItemDelete, TagsInputItemText } from "@vite-hub/kit/tags-input";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
@@ -220,9 +222,21 @@ watch(nestedError, (invalid) => {
 const parts = computed(() => consoleValueParts(props.field, model.value));
 const summary = computed(() => consoleValueSummary(props.field, model.value));
 
+const picker = useConsoleMediaPicker();
+async function chooseImage(): Promise<void> {
+  const image = props.field.image;
+  if (!picker || !image || props.disabled) return;
+  const [picked] = await picker.pick({ files: [], kind: "image" });
+  if (!picked) return;
+  const next = withChild(model.value, image.src, picked.src);
+  if (image.alt) next[image.alt] = picked.alt ?? "";
+  model.value = next;
+}
+
 const imageSource = computed(() => {
   const source = props.field.image ? record(model.value)[props.field.image.src] : undefined;
-  return String(source) === source && source.trim() ? source.trim() : undefined;
+  if (String(source) !== source || !source.trim()) return undefined;
+  return picker?.resolveSrc?.(source.trim()) ?? source.trim();
 });
 const imageAlt = computed(() => {
   const alt = props.field.image?.alt ? record(model.value)[props.field.image.alt] : undefined;
@@ -286,6 +300,9 @@ function updateChild(name: string, value: unknown): void {
       </button>
     </ConsolePropertyRow>
     <div v-if="expanded" :id="`${inputId}-fields`" class="grid grid-cols-1 ms-3 border-s border-default ps-[calc(0.75rem-1px)]">
+      <ConsolePropertyRow v-if="field.image && picker && !disabled" icon="i-lucide-image" label="Media" :depth="level + 1">
+        <Button type="button" data-variant="ghost" data-size="sm" @click="chooseImage"><span data-slot="label">Choose image…</span></Button>
+      </ConsolePropertyRow>
       <ConsolePropertyRow v-if="field.image && imageSource && !imageFailed" icon="i-lucide-eye" label="Preview" :depth="level + 1">
         <div class="px-2.5 py-1.5">
           <img :src="imageSource" :alt="imageAlt" class="vitehub-image-backdrop max-h-24 max-w-full rounded-md object-contain p-2 outline outline-(--border) -outline-offset-1" @error="imageFailed = true">

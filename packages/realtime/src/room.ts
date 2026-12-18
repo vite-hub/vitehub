@@ -5,7 +5,7 @@ import { runtimeErrorDiagnostics } from "@vite-hub/runtime/internal/error-diagno
 import runtime from "#vitehub/realtime/availability"
 
 import { cloudflareCapabilities, memoryCapabilities, postgresCapabilities, redisCapabilities } from "./capabilities.ts"
-import { readRoomPeople, refreshRooms } from "./room-calls.ts"
+import { countRoomConnections, readRoomPeople, refreshRooms } from "./room-calls.ts"
 import { defaultRequestTimeout, defaultRequestWait, notifyRooms, requestRooms, roomsBinding } from "./request.ts"
 
 import type { Result } from "@vite-hub/runtime"
@@ -64,6 +64,11 @@ export interface RealtimeServerRoom<TSchema extends RealtimeSchema = RealtimeSch
   refresh(): Promise<Result<{ reseeded: boolean }, RealtimeRoomErrorCode>>
   /** The people in the room, from the awareness that the server holds. */
   people(): Promise<Result<RealtimePerson[], RealtimeRoomErrorCode>>
+  /**
+   * How many WebSockets are open to the room now, notice-only clients included. On Cloudflare it counts the sockets
+   * that stayed open while the Durable Object hibernated. With Redis or Postgres it counts this instance only.
+   */
+  connections(): Promise<Result<number, RealtimeRoomErrorCode>>
 }
 
 /** The server handle of one Realtime Definition, from `useRealtime(name)`. */
@@ -131,6 +136,7 @@ export function useRealtime(name: string): RealtimeHandle {
         },
         refresh: () => refreshRooms(name, id),
         people: () => readRoomPeople(name, id, user),
+        connections: () => countRoomConnections(name, id, user),
       }
     },
   }

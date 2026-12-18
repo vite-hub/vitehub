@@ -36,7 +36,7 @@ To authenticate through a [ViteHub Connection](/docs/connections), pass `{ conne
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `servers` | `Record<string, McpClient \| McpClientConfig \| McpConnectionServerConfig \| Resolver \| false \| null \| undefined>` | required | Named MCP servers exposed to the Agent. Static `McpClient` instances remain open across runs; config and resolver clients close after each Invocation. |
-| `toolOverrides` | `McpToolOverrides` | none | Overrides tool descriptions or object JSON Schema inputs per server and original tool name before the Agent sees them. |
+| `toolOverrides` | `McpToolOverrides` | none | Overrides tool descriptions, object JSON Schema inputs, or the `replay` policy per server and original tool name before the Agent sees them. |
 | `integrity` | `Record<string, McpToolFingerprints>` | none | Approved tool-definition fingerprints keyed by server and tool name; blocks added or changed definitions before the Driver sees them. |
 
 ## Warnings and diagnostics
