@@ -719,11 +719,11 @@ export default defineAgent({
 ```
 
 - The error of the last Driver surfaces. `onFallback` gets each earlier error.
-- A Driver that already produced text or called a tool does not hand the Invocation to the next Driver, because its work would run twice.
-- An Invocation that the caller aborted does not run again.
+- A Driver that already started the work does not hand the Invocation to the next Driver, because its work would run twice. Text, reasoning, a tool call, an approval, a question to the user, a plan, a file change, or steered input counts as started.
+- An Invocation that the caller aborted or that reached its `timeout` does not run again. The `timeout` covers all the Drivers together.
 - The Drivers can use different providers, gateways, and models. Each Driver keeps its own options, such as `env` and `permissions`.
 - A Driver after the first one that sets no `instructions` uses the instructions of the first Driver. These include the colocated instructions and the ones a Channel adds.
-- Each Driver has its own provider session. When a thread moves to the next Driver, that Driver starts a new session for the thread.
+- Only the first Driver keeps a provider session between turns. A later Driver starts a new session with the whole thread each time it runs.
 - `capacity`, `output`, and provider inspection come from the first Driver.
 
 ### Provider options

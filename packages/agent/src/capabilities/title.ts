@@ -506,6 +506,7 @@ async function generateTitle(context: AgentCapabilityRuntimeContext, options: Ti
       const providerDriver = {
         ...inheritedDriver,
         credentialProfile: undefined,
+        fallbacks: inheritedDriver.fallbacks?.map(fallback => ({ ...fallback, instructions: options.instructions })),
         instructions: options.instructions,
         ...(typeof options.model === "string" ? { model: options.model } : {}),
         ...(options.reasoningEffort !== undefined ? { reasoningEffort: options.reasoningEffort } : {}),

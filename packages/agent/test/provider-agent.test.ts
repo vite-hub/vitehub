@@ -979,6 +979,33 @@ describe("Provider Agent Driver", () => {
       expect(launched()).toEqual(["codex"])
     })
 
+    it("does not run the next Driver after the provider asked the user a question", async () => {
+      const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }] })
+      runtime("fallback-question", [{ type: "input", id: "question-1", questions: [{ id: "q", question: "Which branch?" }] }, failed()])
+      await expect(collect(await adapter.stream!(context("fallback-question") as never))).rejects.toThrow("out of quota")
+      expect(launched()).toEqual(["codex"])
+    })
+
+    it("starts a new provider session on the next Driver each turn", async () => {
+      const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }] })
+      for (const _turn of [1, 2]) {
+        runtime("fallback-session", [failed()])
+        const next = runtime("fallback-session", answered(), { terminalCursor: "next-cursor" })
+        await collect(await adapter.stream!(context("fallback-session") as never))
+        expect(next.open.mock.calls[0]?.[0].cursor).toBeUndefined()
+      }
+    })
+
+    it("does not run the next Driver after the Invocation timed out", async () => {
+      const onFallback = vi.fn()
+      const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }], onFallback })
+      runtime("fallback-timeout", [failed()], { beforeEvent: () => new Promise(resolve => setTimeout(resolve, 100)) })
+      const run = context("fallback-timeout")
+      await expect(collect(await adapter.stream!({ ...run, input: { ...run.input, timeout: 20 } } as never))).rejects.toThrow()
+      expect(launched()).toEqual(["codex"])
+      expect(onFallback).not.toHaveBeenCalled()
+    })
+
     it("does not run the next Driver when the caller aborted the Invocation", async () => {
       const onFallback = vi.fn()
       const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }], onFallback })

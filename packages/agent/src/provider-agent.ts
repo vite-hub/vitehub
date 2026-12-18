@@ -129,7 +129,7 @@ export interface ProviderAgentAdapterOptions<
   /** Provider process environment. Every resolved value is treated as a credential in persisted diagnostics. */
   env?: AgentProviderEnvironmentResolver<TRuntimeConfig>
   execution?: { attachments?: { maxBytes?: number } }
-  /** The Drivers that run, in order, when this one fails before any output or tool call. Each one runs in this Driver's Sandbox, and with its instructions unless it sets its own. */
+  /** The Drivers that run, in order, when this one fails before any output or tool call. Each one runs in this Driver's Sandbox, with its instructions unless it sets its own, and starts a new provider session with the whole thread. */
   fallbacks?: readonly ProviderAgentAdapterOptions<TRuntimeConfig, _CALL_OPTIONS>[]
   /** LLM proxy or gateway for model requests. It replaces `credentials`. */
   gateway?: AiGateway | ChatGPTGateway
@@ -2422,6 +2422,7 @@ async function* runProvider<
   resumeCursors: Map<string, ProviderResumeState>,
   sessionLocks: Map<string, Promise<void>>,
   cwdLocks: Map<string, Promise<void>>,
+  keepsSession: boolean,
   context: AgentAdapterRunContext<CALL_OPTIONS, TRuntimeConfig>,
   sessionLog?: ProviderSessionLog,
   keyAttempt?: GatewayKeyAttempt,
@@ -2465,7 +2466,7 @@ async function* runProvider<
     : undefined
   const threadId = transportSessionId || crypto.randomUUID()
   const auxiliary = isAuxiliaryAgentAdapterContext(context)
-  const preservesProviderSession = !auxiliary && !options.sandbox && !chatgptExpiry && !emulated && !(options.gateway && agentDriverGatewayReplacesHome(options.provider)) && (options.provider !== "codex"
+  const preservesProviderSession = keepsSession && !auxiliary && !options.sandbox && !chatgptExpiry && !emulated && !(options.gateway && agentDriverGatewayReplacesHome(options.provider)) && (options.provider !== "codex"
     || options.credentials === undefined
     || Boolean(options.credentialProfile?.trim()))
   const releaseSessionLock = sessionKey && !auxiliary
@@ -3448,12 +3449,12 @@ async function generateProvider<CALL_OPTIONS, TRuntimeConfig extends AgentRuntim
 
 function createProviderLaunch<CALL_OPTIONS, TRuntimeConfig extends AgentRuntimeConfig>(
   configuredOptions: ProviderAgentAdapterOptions<TRuntimeConfig, CALL_OPTIONS>,
+  locks: { cwd: Map<string, Promise<void>>, session: Map<string, Promise<void>> },
+  keepsSession: boolean,
 ) {
   assertProviderExecutionOptions(configuredOptions.provider, configuredOptions)
   const options = withoutReplacedCredentials(configuredOptions)
   const resumeCursors = new Map<string, ProviderResumeState>()
-  const sessionLocks = new Map<string, Promise<void>>()
-  const cwdLocks = new Map<string, Promise<void>>()
   const sessionLogs = new WeakMap<AgentAdapterRunContext["context"], ProviderSessionLog>()
   const launch = async function* (
     context: AgentAdapterRunContext<CALL_OPTIONS, TRuntimeConfig>,
@@ -3489,7 +3490,7 @@ function createProviderLaunch<CALL_OPTIONS, TRuntimeConfig extends AgentRuntimeC
       reportSessionLog?.(path)
     }
     yield* failOverGatewayKey(options.gateway, keyAttempt => retryProviderLaunch(
-      () => runProvider(options, resumeCursors, sessionLocks, cwdLocks, retryContext, sessionLog, keyAttempt),
+      () => runProvider(options, resumeCursors, locks.session, locks.cwd, keepsSession, retryContext, sessionLog, keyAttempt),
       retrySignal,
       providerLaunchRetryDelaysMs,
     ))
@@ -3501,25 +3502,37 @@ export function createProviderAgentAdapter<
   CALL_OPTIONS = unknown,
   TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
 >(configuredOptions: ProviderAgentAdapterOptions<TRuntimeConfig, CALL_OPTIONS>): AgentAdapter<CALL_OPTIONS, TRuntimeConfig> {
-  const first = createProviderLaunch(configuredOptions)
+  const locks = { cwd: new Map<string, Promise<void>>(), session: new Map<string, Promise<void>>() }
+  const first = createProviderLaunch(configuredOptions, locks, true)
   const { options } = first
   const drivers = [first, ...(configuredOptions.fallbacks ?? []).map(fallback => createProviderLaunch({
     ...fallback,
     instructions: fallback.instructions ?? configuredOptions.instructions,
     sandbox: configuredOptions.sandbox,
-  }))]
+  }, locks, false))]
   const launch: typeof first.launch = drivers.length === 1
     ? first.launch
-    : (context, reportSessionLog) => failOverDriver(
-        drivers,
-        driver => driver.launch(context, reportSessionLog),
-        context.input.abortSignal,
-        configuredOptions.onFallback && (({ error, from, to }) => configuredOptions.onFallback?.({
-          error,
-          from: { kind: from.options.provider, model: from.options.model },
-          to: { kind: to.options.provider, model: to.options.model },
-        })),
-      )
+    : (context, reportSessionLog) => {
+        const timeout = context.input.timeout
+        const deadline = timeout !== undefined && timeout >= 0 && timeout <= 2_147_483_647 ? Date.now() + timeout : undefined
+        const stopSignals = [context.input.abortSignal, deadline === undefined ? undefined : AbortSignal.timeout(timeout!)].filter(signal => signal !== undefined)
+        const remaining = (driver: typeof first) => {
+          if (deadline === undefined || driver === first) return context
+          const next = copyProviderCallbackMetadata(context, { ...context, input: { ...context.input, timeout: Math.max(0, deadline - Date.now()) } })
+          if (isAuxiliaryAgentAdapterContext(context)) markAuxiliaryMessageChannelInstructionContext(next)
+          return next
+        }
+        return failOverDriver(
+          drivers,
+          driver => driver.launch(remaining(driver), reportSessionLog),
+          stopSignals.length > 1 ? AbortSignal.any(stopSignals) : stopSignals[0],
+          configuredOptions.onFallback && (({ error, from, to }) => configuredOptions.onFallback?.({
+            error,
+            from: { kind: from.options.provider, model: from.options.model },
+            to: { kind: to.options.provider, model: to.options.model },
+          })),
+        )
+      }
   return {
     async generate(context) {
       let sessionLog: string | undefined

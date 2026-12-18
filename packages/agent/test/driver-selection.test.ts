@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { claudeCodeDriver, codexDriver, defineAgent, fallbackDriver } from "../src/index.ts"
 import { createAgentInspectionMetadata, resolveAgentInspectionMetadata } from "../src/workspace-agent.ts"
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts";
+import { mergeAgentChannelDriver } from "../src/agent-layers.ts";
 
 describe("built-in Agent Driver selection", () => {
   it("preserves and validates static provider exit callbacks", () => {
@@ -29,6 +30,12 @@ describe("built-in Agent Driver selection", () => {
     });
     expect(() => defineAgent({ driver: fallbackDriver([codexDriver(), claudeCodeDriver({ requirements: ["git; rm -rf /"] })]) })).toThrow("driver.requirements");
     expect(() => defineAgent({ driver: fallbackDriver([codexDriver(), { model: "openai/gpt-6.3" } as never]) })).toThrow("provider Drivers only");
+  });
+
+  it("checks the fallback Drivers of a Sandbox Agent and keeps a Channel's own fallbackDriver()", () => {
+    expect(() => defineAgent({ driver: fallbackDriver([codexDriver(), codexDriver({ credentialProfile: "work" })]), sandbox: { runtime: "trusted-host" } as never })).toThrow("credentialProfile");
+    const merged = mergeAgentChannelDriver(codexDriver(), fallbackDriver([codexDriver({ model: "channel-model" }), claudeCodeDriver({ model: "next-model" })]));
+    expect(normalizeAgentDriver({ driver: merged as never })).toMatchObject({ fallbacks: [{ model: "next-model", provider: "claude-code" }], model: "channel-model" });
   });
 
   it("keeps and validates provider Driver requirements", () => {

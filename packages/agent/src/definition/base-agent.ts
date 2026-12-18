@@ -223,7 +223,9 @@ export function defineBaseAgent<
   if (driver.kind === "provider") {
     for (const each of [driver, ...driver.fallbacks ?? []]) assertProviderExecutionOptions(each.provider, { ...each, sandbox })
   }
-  if (sandbox !== undefined) validateAgentSandbox(sandbox, driver, { hasWorkspace: Boolean(workspace) })
+  if (sandbox !== undefined) {
+    for (const each of [driver, ...driver.kind === "provider" ? driver.fallbacks ?? [] : []]) validateAgentSandbox(sandbox, each, { hasWorkspace: Boolean(workspace) })
+  }
   const modelGateway = driver.kind === "model" ? driver.gateway : undefined
   const inheritedModel: AgentModelResolver<TRuntimeConfig> | undefined = driver.kind === "model"
     ? modelGateway
