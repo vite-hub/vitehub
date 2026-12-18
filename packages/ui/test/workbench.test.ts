@@ -110,3 +110,27 @@ it("moves a tab into a window and back without remounting its content", async ()
   expect(wrapper.get('[data-slot="workbench-panel"]').element.contains(outline)).toBe(true);
   expect(wrapper.attributes("data-panel-open")).toBe("");
 });
+
+it("measures its width once per frame, however often the size changes", async () => {
+  let resized = () => {};
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { resized = callback; } observe() {} disconnect() {} });
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+  const narrow = mount(Workbench, { attachTo: document.body, props: { surfaces, defaultPanelOpen: true, defaultSurface: "browser", floatable: true }, slots: { "surface-browser": () => h("div", "Preview frame") } });
+  const width = vi.fn(() => 500);
+  Object.defineProperty(narrow.element, "clientWidth", { get: width });
+
+  resized();
+  resized();
+  resized();
+  await nextTick();
+  expect(width).not.toHaveBeenCalled();
+  expect(narrow.find('[data-action="float"]').exists()).toBe(true);
+  expect(frames).toHaveLength(1);
+
+  frames[0]!(0);
+  await nextTick();
+  expect(width).toHaveBeenCalledTimes(1);
+  expect(narrow.find('[data-action="float"]').exists()).toBe(false);
+  narrow.unmount();
+});

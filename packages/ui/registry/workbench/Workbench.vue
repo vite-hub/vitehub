@@ -216,6 +216,7 @@ watch([() => surface, () => surfaces], ([id]) => {
 }, { immediate: true });
 
 let observer: ResizeObserver | undefined;
+let frame = 0;
 onMounted(() => {
   const stored = readWorkbenchLayout(storageKey);
   localPanelOpen.value = stored.panelOpen ?? localPanelOpen.value;
@@ -229,13 +230,17 @@ onMounted(() => {
   if (active.value && known(active.value) && !tabs.value.includes(active.value)) tabs.value = [...tabs.value, active.value];
   if (floatable && stored.windows) windows.value = stored.windows;
   observer = new ResizeObserver(() => {
-    rootWidth.value = root.value?.clientWidth ?? 0;
-    rootHeight.value = root.value?.clientHeight ?? 0;
+    frame ||= requestAnimationFrame(() => {
+      frame = 0;
+      rootWidth.value = root.value?.clientWidth ?? 0;
+      rootHeight.value = root.value?.clientHeight ?? 0;
+    });
   });
   if (root.value) observer.observe(root.value);
 });
 onBeforeUnmount(() => {
   observer?.disconnect();
+  cancelAnimationFrame(frame);
 });
 
 function openSurface(id: string) {
