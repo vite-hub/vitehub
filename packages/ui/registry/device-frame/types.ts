@@ -28,6 +28,7 @@ export interface DeviceFrameProps {
   presets?: readonly DeviceFramePreset[];
   breakpoints?: readonly DeviceFrameBreakpoint[];
   disabled?: boolean;
+  rulers?: boolean;
   insetBottom?: number;
 }
 
