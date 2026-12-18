@@ -12,10 +12,16 @@ export const agentTurnQueueRetryLimit = 3
 
 /**
  * Vercel delivers the message again this long after a dead function last renewed it. The time is longer than the
- * 30 second claim of an Invocation, so the new delivery owns the turn. A delivery that failed, such as one that found
- * the turn claimed by another delivery, is retried after the same time, so the retries still cover a turn that runs.
+ * 30 second claim of an Invocation, so the new delivery owns the turn.
  */
 export const agentTurnQueueVisibilityTimeoutSeconds = 60
+
+/**
+ * Wait before the queue delivers a failed delivery again, such as one that found the turn claimed by another delivery.
+ * Such a delivery fails at once, so the wait is long enough that the last delivery still comes when a running turn
+ * stops a few minutes later and can continue or end it.
+ */
+export const agentTurnQueueRetryDelaySeconds = 120
 
 export interface AgentTurnQueueMessage {
   /** The name of the Agent in the generated registry. */
