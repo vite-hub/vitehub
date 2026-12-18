@@ -12,6 +12,22 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ plugin, status, url }: { plugin: string, status: number, url: string }) => `[vitehub] The archive of plugin "${plugin}" at ${url} answered ${status}.`,
       fix: "Check that the URL of `pluginArchive({ url })` serves the `.tar.gz` archive of the plugin without authentication.",
     },
+    AGENT_PLUGIN_CODEX_HOME_REQUIRED: {
+      why: "[vitehub] codexDriver({ plugins }) installs plugins in a private Codex Home, which this run does not have.",
+      fix: "Set `isolated: true` on codexDriver(), and remove `credentials`, `driver.env.CODEX_HOME`, `providerSettings.homePath`, the `chatgpt()` gateway, and the Sandbox from the Driver.",
+    },
+    AGENT_PLUGIN_CODEX_HOOKS_UNLISTED: {
+      why: ({ problem }: { problem: string }) => `[vitehub] The Codex app server did not list the hooks: ${problem}`,
+      fix: "Update the Codex CLI to a version whose `codex app-server` answers `hooks/list`.",
+    },
+    AGENT_PLUGIN_CODEX_INSTALL_FAILED: {
+      why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] Codex could not install plugin "${plugin}": ${problem}`,
+      fix: "Check that the Codex CLI supports `codex plugin add` and that the plugin name in plugin.json is a valid Codex plugin name.",
+    },
+    AGENT_PLUGIN_CODEX_NOT_LOADED: {
+      why: ({ plugin }: { plugin: string }) => `[vitehub] codexDriver({ plugins }) names plugin "${plugin}", but agentPlugins() did not load it for this Invocation.`,
+      fix: "Add the plugin under this key to `agentPlugins({ plugins })` of the same Agent, or remove the key from `codexDriver({ plugins })`.",
+    },
     AGENT_PLUGIN_HOOKS_HOST_UNSUPPORTED: {
       why: ({ plugin }: { plugin: string }) => `[vitehub] Plugin "${plugin}" has a hooks.json, but this host cannot start the hook processes.`,
       fix: "Run the Agent on a host that can start processes, or set `components: { hooks: false }` for this plugin in `agentPlugins()`.",

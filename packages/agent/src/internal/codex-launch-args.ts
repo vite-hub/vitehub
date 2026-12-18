@@ -36,14 +36,18 @@ export function parseCodexArgs(input: string) {
   return { tokens, quote }
 }
 
-/** Keep caller arguments, then disable isolated features with config overrides for Codex version compatibility. */
-export function withCodexIsolation(launchArgs: string | undefined): string {
+/**
+ * Keep caller arguments, then disable isolated features with config overrides for Codex version compatibility.
+ * `plugins` keeps the plugins feature on for the plugins that `codexDriver({ plugins })` installs in the private Home.
+ */
+export function withCodexIsolation(launchArgs: string | undefined, options: { plugins?: boolean } = {}): string {
   const { tokens, quote } = parseCodexArgs(launchArgs ?? "")
   if (quote || launchArgs?.endsWith("\\") || tokens.includes("--") || tokens.some((arg, index) => {
     const feature = arg === "--enable" ? tokens[index + 1] : arg.startsWith("--enable=") ? arg.slice("--enable=".length) : undefined
     return feature !== undefined && isolatedFeatures.has(feature)
   })) throw agentDiagnostics.AGENT_CODEX_ISOLATION_LAUNCH_ARGS()
-  return [launchArgs, ...Array.from(isolatedFeatures, feature => codexConfigArg(`features.${feature}`, "false")), codexConfigArg("skills.bundled.enabled", "false")].filter(Boolean).join(" ")
+  const disabled = Array.from(isolatedFeatures).filter(feature => !(options.plugins && feature === "plugins"))
+  return [launchArgs, ...disabled.map(feature => codexConfigArg(`features.${feature}`, "false")), codexConfigArg("skills.bundled.enabled", "false")].filter(Boolean).join(" ")
 }
 
 export function codexLaunchArgs(options: { reasoningEffort?: string, reasoningSummary?: string }): string | undefined {

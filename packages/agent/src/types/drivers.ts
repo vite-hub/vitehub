@@ -50,6 +50,12 @@ export interface CodexDriverOptions<TOutput = unknown> extends AgentProviderDriv
    * has its own Home, so there isolation only turns off the features. Defaults to `false`.
    */
   isolated?: boolean
+  /**
+   * Keys of `agentPlugins({ plugins })` that Codex loads as native plugins. ViteHub installs each one in the private
+   * Home of an `isolated` run and keeps every other Codex plugin off. Codex runs the hooks of these plugins. Their Skills
+   * and MCP servers stay with `agentPlugins()`.
+   */
+  plugins?: string[]
   /** Advanced Codex runtime settings passed to the provider runtime. */
   providerSettings?: Record<string, unknown>
   reasoningEffort?: CodexReasoningEffort

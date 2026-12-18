@@ -38,6 +38,7 @@ import type {
 } from "../types.ts"
 import type { SandboxToolchain } from "@vite-hub/sandbox"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
+import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { getMessageText } from "../messages.ts"
 
 export type NormalizedAgentDriver<
@@ -63,6 +64,7 @@ export type NormalizedAgentDriver<
     gateway?: AiGateway | ChatGPTGateway
     instructions?: AgentAdapterInstructions<TRuntimeConfig>
     isolated?: boolean
+    plugins?: string[]
     kind: "provider"
     launch?: AgentProviderLaunchResolver<TRuntimeConfig>
     model?: string
@@ -184,7 +186,7 @@ export function normalizeAgentDriverCapacity(value: unknown): AgentDriverCapacit
 }
 
 const modelDriverKeys = new Set(["capacity", "execution", "gateway", "instructions", "maxRetries", "model", "output"])
-const providerDriverKeys = new Set(["agentId", "capacity", "credentialProfile", "credentials", "cwd", "env", "execution", "gateway", "instructions", "isolated", "kind", "launch", "model", "output", "permissions", "providerSettings", "reasoningEffort", "reasoningSummary", "requirements", "sessionLog", "sessionStorePath", "toolchain", "workspaceWrite"])
+const providerDriverKeys = new Set(["agentId", "capacity", "credentialProfile", "credentials", "cwd", "env", "execution", "gateway", "instructions", "isolated", "kind", "launch", "model", "output", "permissions", "plugins", "providerSettings", "reasoningEffort", "reasoningSummary", "requirements", "sessionLog", "sessionStorePath", "toolchain", "workspaceWrite"])
 const runDriverKeys = new Set(["capacity", "output", "run"])
 const askDriverKeys = new Set(["ask", "capacity", "gateway"])
 
@@ -312,10 +314,11 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     throw agentDiagnostics.AGENT_R0970({ message: "[vitehub] defineAgent({ driver.requirements }) requires a launch resolver when driver.launch is set." })
   }
   validateProviderToolchain(value.toolchain)
-  const codexOptions = ["credentialProfile", "credentials", "isolated", "reasoningEffort", "reasoningSummary", "workspaceWrite"].filter(key => value[key] !== undefined)
+  const codexOptions = ["credentialProfile", "credentials", "isolated", "plugins", "reasoningEffort", "reasoningSummary", "workspaceWrite"].filter(key => value[key] !== undefined)
   if (!profile.codexOptions && codexOptions.length) {
     throw agentDiagnostics.AGENT_R0477({ message: `[vitehub] defineAgent({ driver: { kind: "${provider}" } }) does not support Codex option${codexOptions.length === 1 ? "" : "s"}: ${codexOptions.join(", ")}.` })
   }
+  if (value.plugins !== undefined && value.isolated !== true) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
   if (provider === "acp" ? typeof value.agentId !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(value.agentId) : value.agentId !== undefined) {
     throw agentDiagnostics.AGENT_R0492({ message: provider === "acp"
       ? "[vitehub] acpDriver({ agentId }) needs the agent's id in the ACP registry, such as \"cline\"."
@@ -408,6 +411,7 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     // SAFETY: normalizeProviderDriver receives the typed AgentSettings driver after validating its provider-owned fields.
     instructions: value.instructions as AgentAdapterInstructions | undefined,
     isolated: value.isolated === true ? true : undefined,
+    plugins: Array.isArray(value.plugins) ? value.plugins.filter((key): key is string => typeof key === "string") : undefined,
     kind: "provider",
     launch: normalizeProviderLaunch(value.launch),
     model: value.model,
