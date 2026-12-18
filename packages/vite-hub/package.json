@@ -58,6 +58,11 @@
       "import": "./dist/agent.js",
       "default": "./dist/agent.js"
     },
+    "./agent-plugins": {
+      "types": "./dist/agent-plugins.d.ts",
+      "import": "./dist/agent-plugins.js",
+      "default": "./dist/agent-plugins.js"
+    },
     "./agent/capabilities": {
       "types": "./dist/agent/capabilities.d.ts",
       "import": "./dist/agent/capabilities.js",
