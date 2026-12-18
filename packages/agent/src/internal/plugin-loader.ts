@@ -56,6 +56,8 @@ export interface LoadedPlugin {
   mcp: ParsedPluginMcp | undefined
   /** The valid handlers of `hooks.json`, or `undefined` when the component is absent, invalid, or switched off. */
   hooks: ParsedPluginHooks | undefined
+  /** Whether the host can start the processes of stdio MCP servers and hook handlers. */
+  processHost: boolean
   reports: PluginReport[]
 }
 
@@ -187,7 +189,7 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
   const skills = await discoverSkills()
   const mcp = await componentDocument("mcp", input => parsePluginMcp(input, { manifestVersion: specVersion }))
   const hooks = await componentDocument("hooks", input => parsePluginHooks(input, { manifestVersion: specVersion }))
-  return { data: options.data, hooks, key, manifest, mcp, reports, root, skills, specVersion }
+  return { data: options.data, hooks, key, manifest, mcp, processHost: options.processHost, reports, root, skills, specVersion }
 }
 
 const loadedByInvocation = new WeakMap<object, LoadedPlugin[]>()
