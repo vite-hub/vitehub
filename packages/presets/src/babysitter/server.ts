@@ -51,7 +51,7 @@ import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, ty
 import { approvalReviewers } from "./approval.ts";
 import { babysitterActivity, statusProjectionText } from "./inbox/status-delivery.ts";
 import { applyCounterpartOutcome, createCounterparts } from "./counterpart.ts";
-import { directMergeReadiness, feedbackFingerprints, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey } from "./merge.ts";
+import { directMergeReadiness, feedbackFingerprints, foldCheckPolicy, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey } from "./merge.ts";
 import { checksDependencyEvidence, checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failedConclusions, failureKeys, hasPendingChecks, humanFeedbackExemption, latestCheckSignals, missingRequiredChecks, pushCause, severeReviewSettled, reviewCheckRunning, reviewPushBudgetSpent, reviewPushBudgetWork, wakeReasons, type BabysitterWaitPolicy } from "./wait.ts";
 import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type ProgressOutcome } from "./inbox/budgets.ts";
 import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderRateLimit } from "./provider-quota.ts";
@@ -1398,7 +1398,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const base = snapshot.pr?.base?.ref ?? "";
     const defaultBranch = snapshot.pr?.base?.repo?.default_branch;
     if (!fold || !defaultBranch) return await requiredChecks.read(snapshot.repository, base);
-    return { ...await requiredChecks.read(snapshot.repository, defaultBranch), branch: base };
+    return foldCheckPolicy({ ...await requiredChecks.read(snapshot.repository, defaultBranch), branch: base }, snapshot, merge);
   }
 
   async function requiredCheckEvaluation(snapshot: Snapshot, signal: AbortSignal = AbortSignal.timeout(120_000), fold = false) {

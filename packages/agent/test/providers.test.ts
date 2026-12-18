@@ -802,7 +802,7 @@ describe("agent Vite plugin", () => {
       expect(definition).toContain('import { defineQueue } from "vite-hub/queue"')
       expect(definition).toContain(`import { runQueuedAgentTurn } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
       expect(definition).toContain("callbackOptions: { visibilityTimeoutSeconds: 60 },")
-      expect(definition).toContain("retries: { limit: 3 },")
+      expect(definition).toContain("retries: { backoff: \"constant\", delay: \"120 seconds\", limit: 3 },")
 
       expect(await hubAgent({ workflowModules } as never).vitehub?.queues?.({ projectRoot: root, root })).toEqual([])
     }

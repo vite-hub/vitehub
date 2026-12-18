@@ -208,6 +208,11 @@ export interface SingletonOptions<TFields extends ContentFields> {
   /** Display name, such as `Site settings`. Defaults to the collection name in title case. */
   label?: string
   /**
+   * Comark components that a Markdown body may use, keyed by tag, such as `hero` for `::hero` on a page. Editors such
+   * as the Console offer them in their insert menu. Content still stores and returns the Markdown as written.
+   */
+  components?: Record<string, DocumentComponent>
+  /**
    * The string field that names the document, such as for SEO fallbacks. Defaults like the `titleField` of
    * `documents()`. Lists and the dashboard name a singleton by its `label`.
    */
@@ -262,6 +267,7 @@ export interface DocumentsDefinition<TFields extends ContentFields = ContentFiel
 /** A singleton definition created by `singleton()`: one document at a fixed path, such as site settings. */
 export interface SingletonDefinition<TFields extends ContentFields = ContentFields> extends CollectionDefinitionBase<TFields> {
   readonly kind: "singleton"
+  readonly components?: Readonly<Record<string, DocumentComponent>>
 }
 
 /** Any entry of `defineContent({ collections })`. */
@@ -330,7 +336,7 @@ export function documents<const TFields extends ContentFields>(options: Document
   }
   if (options.search) definition.search = [...options.search]
   if (sort) definition.sort = sort
-  if (options.components !== undefined) definition.components = documentComponents(display, options.components)
+  if (options.components !== undefined) definition.components = documentComponents("documents", display, options.components)
   if (options.url !== undefined) definition.url = options.url
   const markdown = markdownOption("documents", display, options.markdown, options.url)
   if (markdown) definition.markdown = markdown
@@ -433,6 +439,7 @@ export function singleton<const TFields extends ContentFields>(options: Singleto
     paths: [compiled.path],
     editing: editingOptions("singleton", options.path, options.editing),
   }
+  if (options.components !== undefined) definition.components = documentComponents("singleton", options.path, options.components)
   if (options.url !== undefined) definition.url = options.url
   const markdown = markdownOption("singleton", options.path, options.markdown, options.url)
   if (markdown) definition.markdown = markdown

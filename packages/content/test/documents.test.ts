@@ -1002,6 +1002,22 @@ describe("document collections", { timeout: 30_000 }, () => {
     expect(content.collection("notes").components).toEqual({})
   })
 
+  it("declares the Comark components of a singleton page", async () => {
+    const workspace = await historyWorkspace()
+    const content = defineContent({
+      workspace,
+      collections: {
+        home: singleton({ path: "pages/home.md", fields: { title: z.string() }, components: { hero: { label: "Hero", props: { typing: { type: "boolean" } } } } }),
+        settings: singleton({ path: "settings.json", fields: { name: z.string() } }),
+      },
+      logger: false,
+    })
+    cleanup.push(() => content.dispose())
+    expect(content.collection("home").components).toEqual({ hero: { kind: "block", label: "Hero", props: { typing: { type: "boolean" } } } })
+    expect(content.collection("settings").components).toEqual({})
+    expect(() => singleton({ path: "pages/home.md", fields: { title: z.string() }, components: [] as never })).toThrow("singleton(\"pages/home.md\") components must be a record")
+  })
+
   it("declares image and file props that keep a picked Media file as a string attribute", async () => {
     const workspace = await historyWorkspace()
     const content = defineContent({

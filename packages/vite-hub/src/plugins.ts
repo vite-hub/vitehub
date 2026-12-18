@@ -42,6 +42,7 @@ import { generatedModules } from "./internal/generated-modules.ts"
 import { readLinkedProject } from "./internal/linked-project.ts"
 import { agentChannelEnvPlugin } from "./agent-channel-env.ts"
 import { agentInvocationsVitePlugin } from "./agent-invocations-vite.ts"
+import { agentTurnQueueOffVitePlugin } from "./agent-turn-queue-vite.ts"
 import { devDefinesVitePlugin } from "./dev-defines-vite.ts"
 import { nuxtLayersPlugin } from "./internal/nuxt-layers.ts"
 import { vitestInlinePlugin } from "./vitest-inline.ts"
@@ -1856,6 +1857,7 @@ function createViteHubPlugins(options: ViteHubOptions, reportVersionError: boole
         stateUrl: agentJournalStateUrl(options),
       })))
     }
+    if (plan.host === "vercel" && workflowEnabled && !(queueEnabled && plan.services.queue.supported)) plugins.push(agentTurnQueueOffVitePlugin())
     plugins.push(requireOptionalOwner(ownerModules.agentVite, "agent").hubAgent({
       ...agentOptions,
       channelProjectRoot: typeof options.channels === "object" ? options.channels.projectRoot : undefined,
