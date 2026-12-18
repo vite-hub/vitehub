@@ -1,0 +1,84 @@
+import { buildPluginHookInput } from "@vite-hub/internal/agent-plugins"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { fetch } from "../src/capabilities/fetch.ts"
+import { createWebSearchToolSet } from "../src/capabilities/web-search/tool-mode.ts"
+import { projectPluginToolProfile, projectPluginToolResultProfile } from "../src/internal/plugin-tool-profile.ts"
+
+import type { PluginToolCompletion } from "../src/internal/plugin-tool-profile.ts"
+import type { AgentToolDefinition } from "../src/types.ts"
+
+afterEach(() => vi.unstubAllGlobals())
+
+async function project(tool: AgentToolDefinition, completion: PluginToolCompletion) {
+  const pre = await projectPluginToolProfile(tool, completion.input)
+  const post = await projectPluginToolResultProfile(tool, completion)
+  const call = { cwd: "/workspace", session_id: "s", tool_input: completion.input, tool_name: tool.name, tool_use_id: "t" }
+  const preInput = buildPluginHookInput("PreToolUse", { ...call, tool_profile: pre })
+  const postInput = buildPluginHookInput("PostToolUse", { ...call, tool_profile: post, tool_result: "output" in completion ? completion.output : null })
+  expect([...preInput.reports, ...postInput.reports]).toEqual([])
+  return { post, pre }
+}
+
+function fetchTools(options: Parameters<typeof fetch>[0]) {
+  return fetch(options).tools as Record<string, AgentToolDefinition>
+}
+
+describe("Agent Plugins tool profiles", () => {
+  it("projects MCP tools from their original name", async () => {
+    const tool: AgentToolDefinition = { metadata: { mcpServer: "weather", originalName: "get_weather" }, name: "weather_get_weather" }
+    const output = { content: [{ text: "Sunny", type: "text" }], isError: false }
+    expect(await project(tool, { input: { location: "Chicago" }, output })).toEqual({
+      post: { input: { arguments: { location: "Chicago" }, name: "get_weather" }, name: "mcp", result: output },
+      pre: { input: { arguments: { location: "Chicago" }, name: "get_weather" }, name: "mcp" },
+    })
+    expect((await projectPluginToolProfile(tool, undefined))?.input).toEqual({ arguments: {}, name: "get_weather" })
+  })
+
+  it("projects a declared file.read tool, including a failed read", async () => {
+    const tool: AgentToolDefinition = {
+      pluginProfile: { input: input => ({ path: (input as { path: string }).path }), name: "file.read", result: output => ({ content: [{ text: output, type: "text" }] }) },
+      name: "read",
+    }
+    expect(await project(tool, { input: { path: "/workspace/a.md" }, output: "# A\n" })).toEqual({
+      post: { input: { path: "/workspace/a.md" }, name: "file.read", result: { content: [{ text: "# A\n", type: "text" }] } },
+      pre: { input: { path: "/workspace/a.md" }, name: "file.read" },
+    })
+    expect((await project(tool, { error: new Error("File not found: /workspace/b.md"), input: { path: "/workspace/b.md" } })).post?.result)
+      .toEqual({ error: "File not found: /workspace/b.md" })
+  })
+
+  it("projects a GET fetch() tool into web.fetch with its response status", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("page", { status: 203 })))
+    const tool = fetchTools({ tools: { docs: { request: { query: { q: "a b" } }, responseType: "text", url: "https://example.com/docs" } } }).docs!
+    const context = { toolCallId: "t" }
+    const output = await tool.execute!({}, context)
+    expect(await project(tool, { context, input: {}, output })).toEqual({
+      post: { input: { url: "https://example.com/docs?q=a+b" }, name: "web.fetch", result: { content: [{ text: "page", type: "text" }], status_code: 203 } },
+      pre: { input: { url: "https://example.com/docs?q=a+b" }, name: "web.fetch" },
+    })
+  })
+
+  it("gives a POST fetch() tool no profile, because it is a general-purpose HTTP request", async () => {
+    const tool = fetchTools({ tools: { create: { method: "POST", url: "https://example.com/items" } } }).create!
+    expect(await project(tool, { input: {}, output: {} })).toEqual({ post: undefined, pre: undefined })
+  })
+
+  it("projects web_search into web.search and web_read into web.fetch", async () => {
+    const { web_read: read, web_search: search } = createWebSearchToolSet({ apiKey: "key", name: "exa" })
+    const output = [{ snippet: "Hooks.", title: "Plugins", url: "https://example.com/plugins" }]
+    expect(await project(search!, { input: { query: "agent hooks" }, output })).toEqual({
+      post: { input: { queries: ["agent hooks"] }, name: "web.search", result: { items: output } },
+      pre: { input: { queries: ["agent hooks"] }, name: "web.search" },
+    })
+    expect(await project(read!, { input: { url: "https://example.com/a" }, output: { content: "A", url: "https://example.com/a" } })).toEqual({
+      post: undefined,
+      pre: { input: { url: "https://example.com/a" }, name: "web.fetch" },
+    })
+  })
+
+  it("omits the profile of a tool that declares none", async () => {
+    const tool: AgentToolDefinition = { metadata: { title: "Lookup" }, name: "lookup_order" }
+    expect(await project(tool, { input: { command: "ls", path: "/workspace/a" }, output: { ok: true } })).toEqual({ post: undefined, pre: undefined })
+  })
+})

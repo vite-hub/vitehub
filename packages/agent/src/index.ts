@@ -588,6 +588,7 @@ export type {
   AgentShutdownOptions,
   AgentSourceProvenance,
   AgentToolDefinition,
+  AgentToolPluginProfile,
   AgentToolSchema,
   AgentToolStandardSchema,
   AgentToolTransform,
