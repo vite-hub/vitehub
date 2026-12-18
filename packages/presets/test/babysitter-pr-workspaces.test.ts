@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
@@ -303,6 +303,7 @@ describe("Babysitter PR workspaces", () => {
       throw new Error("status failed");
     })).rejects.toThrow("status failed");
     expect(deleteSession).toHaveBeenCalledWith("acme/app", 1, "run-1");
+    expect((await readdir(root)).filter(name => name.startsWith(".trash-") || name === "acme+app+1")).toEqual([]);
   });
 
   it.each([0, 100])("skips a workspace refreshed during eviction with minFreePercent %i", async (minFreePercent) => {

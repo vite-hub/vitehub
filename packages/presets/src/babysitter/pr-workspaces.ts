@@ -400,44 +400,47 @@ export function createPullRequestWorkspaces(options: {
           const reason = state === "terminal" ? "terminal" : state === "unknown" ? "unknown" : now() - usedAt > idleMs ? "idle" : undefined;
           return { usedAt, reason };
         };
-        await runBounded(names, sweepInspectConcurrency, async (name) => {
-          if (await hasActiveLock(name)) return;
-          const directory = join(root, name);
-          const record = await readRecord(directory);
-          const classified = await classify(directory, record);
-          if (!classified) return;
-          if (!classified.reason && record) {
-            candidates.push({ name, directory, usedAt: classified.usedAt, bytes: freshBytes(record) });
-            return;
-          }
-          const release = await tryLock(name);
-          if (!release) return;
-          let trash: string | undefined;
-          let current: StoredRecord | undefined;
-          let reason = classified.reason;
-          try {
-            current = await readRecord(directory);
-            if (current && (!record || current.at !== record.at)) {
-              const refreshed = await classify(directory, current);
-              if (!refreshed) return;
-              if (!refreshed.reason) {
-                candidates.push({ name, directory, usedAt: refreshed.usedAt, bytes: freshBytes(current) });
-                return;
-              }
-              reason = refreshed.reason;
+        try {
+          await runBounded(names, sweepInspectConcurrency, async (name) => {
+            if (await hasActiveLock(name)) return;
+            const directory = join(root, name);
+            const record = await readRecord(directory);
+            const classified = await classify(directory, record);
+            if (!classified) return;
+            if (!classified.reason && record) {
+              candidates.push({ name, directory, usedAt: classified.usedAt, bytes: freshBytes(record) });
+              return;
             }
-            trash = await trashLocked(name);
-          } finally {
-            await release(trash !== undefined);
-          }
-          if (trash) {
-            removed.push({ name, reason: reason ?? "unknown" });
-            pendingTrash.push(trash);
-            await deleteSession(current ?? record);
-          }
-        });
-        await runBounded(staleTrash, sweepIoConcurrency, path => deleteTrash(path).catch(() => undefined));
-        await runBounded(pendingTrash, sweepIoConcurrency, deleteTrash);
+            const release = await tryLock(name);
+            if (!release) return;
+            let trash: string | undefined;
+            let current: StoredRecord | undefined;
+            let reason = classified.reason;
+            try {
+              current = await readRecord(directory);
+              if (current && (!record || current.at !== record.at)) {
+                const refreshed = await classify(directory, current);
+                if (!refreshed) return;
+                if (!refreshed.reason) {
+                  candidates.push({ name, directory, usedAt: refreshed.usedAt, bytes: freshBytes(current) });
+                  return;
+                }
+                reason = refreshed.reason;
+              }
+              trash = await trashLocked(name);
+            } finally {
+              await release(trash !== undefined);
+            }
+            if (trash) {
+              removed.push({ name, reason: reason ?? "unknown" });
+              pendingTrash.push(trash);
+              await deleteSession(current ?? record);
+            }
+          });
+        } finally {
+          await runBounded(staleTrash, sweepIoConcurrency, path => deleteTrash(path).catch(() => undefined));
+          await runBounded(pendingTrash, sweepIoConcurrency, deleteTrash);
+        }
         candidates.sort((left, right) => left.usedAt - right.usedAt);
         const checkedNotLowDisk = await evictLowDisk(candidates);
         const surviving = candidates.filter(entry => !entry.evicted && !entry.dropped);
@@ -475,22 +478,25 @@ export function createPullRequestWorkspaces(options: {
         let total = surviving.reduce((sum, entry) => entry.dropped ? sum : sum + (entry.bytes ?? 0), 0);
         const budgetTrash: string[] = [];
         if (total > budgetBytes) {
-          for (const entry of surviving) {
-            if (total <= budgetBytes) break;
-            if (entry.dropped || entry.evicted) continue;
-            const result = await trashEntry(entry);
-            if (result.locked) {
-              if (entry.bytes === undefined) entry.dropped = true;
-              continue;
+          try {
+            for (const entry of surviving) {
+              if (total <= budgetBytes) break;
+              if (entry.dropped || entry.evicted) continue;
+              const result = await trashEntry(entry);
+              if (result.locked) {
+                if (entry.bytes === undefined) entry.dropped = true;
+                continue;
+              }
+              if (!result.trash) { entry.dropped = true; continue; }
+              total -= entry.bytes ?? 0;
+              entry.evicted = true;
+              removed.push({ name: entry.name, reason: "budget" });
+              budgetTrash.push(result.trash);
+              await deleteSession(result.record);
             }
-            total -= entry.bytes ?? 0;
-            if (!result.trash) { entry.dropped = true; continue; }
-            entry.evicted = true;
-            removed.push({ name: entry.name, reason: "budget" });
-            budgetTrash.push(result.trash);
-            await deleteSession(result.record);
+          } finally {
+            await runBounded(budgetTrash, sweepIoConcurrency, deleteTrash);
           }
-          await runBounded(budgetTrash, sweepIoConcurrency, deleteTrash);
         }
         if (!checkedNotLowDisk || measuredAny || budgetTrash.length > 0) await evictLowDisk(surviving);
         let keptBytes = 0;
