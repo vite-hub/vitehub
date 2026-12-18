@@ -314,11 +314,17 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     throw agentDiagnostics.AGENT_R0970({ message: "[vitehub] defineAgent({ driver.requirements }) requires a launch resolver when driver.launch is set." })
   }
   validateProviderToolchain(value.toolchain)
-  const codexOptions = ["credentialProfile", "credentials", "isolated", "plugins", "reasoningEffort", "reasoningSummary", "workspaceWrite"].filter(key => value[key] !== undefined)
+  if (value.plugins !== undefined && provider !== "claude-code" && provider !== "codex") {
+    throw agentDiagnostics.AGENT_R0454({ message: `[vitehub] defineAgent({ driver: { kind: "${provider}" } }) does not support option: plugins.` })
+  }
+  if (value.plugins !== undefined && (!Array.isArray(value.plugins) || !value.plugins.every(name => typeof name === "string" && /^[\w-][\w.-]*$/.test(name)))) {
+    throw agentDiagnostics.AGENT_R0454({ message: `[vitehub] ${provider === "codex" ? "codexDriver" : "claudeCodeDriver"}({ plugins }) must be a list of agentPlugins() keys, such as ["release"].` })
+  }
+  const codexOptions = ["credentialProfile", "credentials", "isolated", "plugins", "reasoningEffort", "reasoningSummary", "workspaceWrite"].filter(key => value[key] !== undefined && !(key === "plugins" && provider === "claude-code"))
   if (!profile.codexOptions && codexOptions.length) {
     throw agentDiagnostics.AGENT_R0477({ message: `[vitehub] defineAgent({ driver: { kind: "${provider}" } }) does not support Codex option${codexOptions.length === 1 ? "" : "s"}: ${codexOptions.join(", ")}.` })
   }
-  if (value.plugins !== undefined && value.isolated !== true) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
+  if (provider === "codex" && value.plugins !== undefined && value.isolated !== true) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_HOME_REQUIRED()
   if (provider === "acp" ? typeof value.agentId !== "string" || !/^[a-z0-9][a-z0-9._-]*$/.test(value.agentId) : value.agentId !== undefined) {
     throw agentDiagnostics.AGENT_R0492({ message: provider === "acp"
       ? "[vitehub] acpDriver({ agentId }) needs the agent's id in the ACP registry, such as \"cline\"."
@@ -411,13 +417,14 @@ function normalizeProviderDriver(provider: ProviderHarness, value: Record<string
     // SAFETY: normalizeProviderDriver receives the typed AgentSettings driver after validating its provider-owned fields.
     instructions: value.instructions as AgentAdapterInstructions | undefined,
     isolated: value.isolated === true ? true : undefined,
-    plugins: Array.isArray(value.plugins) ? value.plugins.filter((key): key is string => typeof key === "string") : undefined,
     kind: "provider",
     launch: normalizeProviderLaunch(value.launch),
     model: value.model,
     // SAFETY: The typed AgentSettings boundary establishes the provider output definition; provider-owned fields are validated here.
     output: value.output as AgentOutputDefinition | undefined,
     permissions: normalizeProviderPermissions(value.permissions),
+    // SAFETY: plugins is either absent or validated as a list of plugin keys above.
+    plugins: Array.isArray(value.plugins) && value.plugins.length ? [...value.plugins as string[]] : undefined,
     provider,
     providerSettings: value.providerSettings ? { ...value.providerSettings } : undefined,
     reasoningEffort: typeof value.reasoningEffort === "string" ? value.reasoningEffort.trim() : undefined,

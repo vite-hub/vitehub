@@ -28,6 +28,14 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ plugin }: { plugin: string }) => `[vitehub] codexDriver({ plugins }) names plugin "${plugin}", but agentPlugins() did not load it for this Invocation.`,
       fix: "Add the plugin under this key to `agentPlugins({ plugins })` of the same Agent, or remove the key from `codexDriver({ plugins })`.",
     },
+    AGENT_PLUGIN_DRIVER_UNKNOWN: {
+      why: ({ driver, plugin }: { driver: string, plugin: string }) => `[vitehub] ${driver}({ plugins }) names plugin "${plugin}", but no agentPlugins() Capability of the Agent loaded a plugin with that key.`,
+      fix: "Add the plugin to `agentPlugins({ plugins })` of the same Agent under that key, or remove the name from the `plugins` of the Driver.",
+    },
+    AGENT_PLUGIN_DRIVER_UNSUPPORTED: {
+      why: ({ driver, problem }: { driver: string, problem: string }) => `[vitehub] ${driver}({ plugins }) cannot load plugins natively here: ${problem}`,
+      fix: "Run the Agent without a Sandbox and without `CLAUDE_CONFIG_DIR` in `driver.env`, or remove `plugins` from the Driver so ViteHub loads the plugins itself.",
+    },
     AGENT_PLUGIN_HOOKS_HOST_UNSUPPORTED: {
       why: ({ plugin }: { plugin: string }) => `[vitehub] Plugin "${plugin}" has a hooks.json, but this host cannot start the hook processes.`,
       fix: "Run the Agent on a host that can start processes, or set `components: { hooks: false }` for this plugin in `agentPlugins()`.",

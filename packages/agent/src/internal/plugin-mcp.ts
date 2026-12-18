@@ -54,7 +54,7 @@ export function definePluginMcp(options: { servers: ReadonlyMap<string, Readonly
     invalidServerMessage: "[vitehub] A plugin MCP server gave no MCP client config.",
     servers(context) {
       const invocation = invocations.get(context)!
-      return getLoadedPlugins(context.context).flatMap(plugin => Object.entries(plugin.mcp?.servers ?? {}).map(([server, config]) => {
+      return getLoadedPlugins(context.context).filter(plugin => !plugin.native).flatMap(plugin => Object.entries(plugin.mcp?.servers ?? {}).map(([server, config]) => {
         const name = `${plugin.key}/${server}`
         const serverOptions = options.servers.get(plugin.key)
         const connection = serverOptions && Object.hasOwn(serverOptions, server) ? serverOptions[server]!.connection : undefined
