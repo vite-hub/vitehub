@@ -25,8 +25,8 @@ import {
   resolveStaticCapabilityTools,
 } from "../capability-runtime.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
-import { withAgentToolStepReporting, withJsonCompatibleToolOutputs, applyAgentToolPolicies } from "../tool-runtime.ts"
-import { withAgentToolJsonSchemas } from "../tool-schema.ts"
+import { prepareAgentTools } from "../tool-runtime.ts"
+import { withAgentToolJsonSchema } from "../tool-schema.ts"
 import type {
   AgentDefinition,
   AgentRuntimeConfig,
@@ -333,8 +333,8 @@ export function defineBaseAgent<
       const resolvedTools = driver.kind === "model" && normalizedCapabilities.length && !workspace
         ? await resolveStaticCapabilityTools({ capabilities: normalizedCapabilities }, resolvedContext)
         : undefined
-      const capabilityTools = Object.keys(resolvedTools || {}).length
-        ? withAgentToolStepReporting(withAgentToolJsonSchemas(withJsonCompatibleToolOutputs(applyAgentToolPolicies(resolvedTools) || {})), context.toolStepReporter)
+      const capabilityTools = resolvedTools && Object.keys(resolvedTools).length
+        ? prepareAgentTools(resolvedTools, { normalizeSchema: withAgentToolJsonSchema, reportToolStep: context.toolStepReporter })
         : undefined
       return capabilityTools
         ? { ...adapterInstance, tools: capabilityTools }
