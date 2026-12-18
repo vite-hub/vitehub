@@ -2,7 +2,7 @@
 import "../core/vitehub.css";
 import "./browser-frame.css";
 import { ExternalLink, Globe, LoaderCircle, Monitor, RotateCw, Ruler, Smartphone } from "@lucide/vue";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import { DeviceFrame } from "../device-frame/index.ts";
 import BrowserFrameButton from "./BrowserFrameButton.vue";
 import type { BrowserFrameControl, BrowserFrameEmits, BrowserFrameProps, BrowserFrameSlots, BrowserFrameViewport } from "./types.ts";
@@ -13,7 +13,9 @@ const {
   href,
   loading = false,
   controls = ["reload", "address", "viewport", "rulers", "open"],
+  viewport: boundViewport,
   defaultViewport = "desktop",
+  rulers: boundRulers = undefined,
   defaultRulers = false,
   breakpoints,
   label = "Browser",
@@ -24,10 +26,20 @@ const {
 } = defineProps<BrowserFrameProps>();
 const emit = defineEmits<BrowserFrameEmits>();
 defineSlots<BrowserFrameSlots>();
-const viewportModel = defineModel<BrowserFrameViewport>("viewport");
-const rulersModel = defineModel<boolean | undefined>("rulers", { default: undefined });
-const viewport = computed(() => viewportModel.value ?? defaultViewport);
-const rulers = computed(() => rulersModel.value ?? defaultRulers);
+const ownViewport = ref(defaultViewport);
+const ownRulers = ref(defaultRulers);
+const viewport = computed(() => boundViewport ?? ownViewport.value);
+const rulers = computed(() => boundRulers ?? ownRulers.value);
+
+function setViewport(next: BrowserFrameViewport) {
+  ownViewport.value = next;
+  emit("update:viewport", next);
+}
+
+function setRulers(next: boolean) {
+  ownRulers.value = next;
+  emit("update:rulers", next);
+}
 
 const has = (control: BrowserFrameControl) => controls.includes(control);
 const viewports = [
@@ -52,11 +64,11 @@ const viewports = [
       </div>
       <slot name="actions" />
       <div v-if="has('viewport')" :aria-label="viewportLabel" data-slot="browser-frame-viewports" role="group">
-        <BrowserFrameButton v-for="item in viewports" :key="item.id" :label="item.label" :pressed="viewport === item.id" @click="viewportModel = item.id">
+        <BrowserFrameButton v-for="item in viewports" :key="item.id" :label="item.label" :pressed="viewport === item.id" @click="setViewport(item.id)">
           <component :is="item.icon" aria-hidden="true" :stroke-width="1.75" />
         </BrowserFrameButton>
       </div>
-      <BrowserFrameButton v-if="has('rulers')" :label="rulersLabel" :pressed="rulers" @click="rulersModel = !rulers">
+      <BrowserFrameButton v-if="has('rulers')" :label="rulersLabel" :pressed="rulers" @click="setRulers(!rulers)">
         <Ruler aria-hidden="true" :stroke-width="1.75" />
       </BrowserFrameButton>
       <BrowserFrameButton v-if="has('open') && href" :href="href" :label="openLabel">
