@@ -62,7 +62,7 @@ const normalizeTemplateModulePath = (id: string) => {
   return /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("/") ? normalized : `/${normalized}`
 }
 const normalizeWatchedPath = (file: string) => file.replaceAll("\\", "/")
-export type EmailDriverName = "cloudflare" | "log" | "resend" | "smtp"
+export type EmailDriverName = "cloudflare" | "log" | "posthog" | "resend" | "smtp"
 /**
  * The path of a module, relative to the project root, that default-exports a driver factory. The factory receives
  * `email.options` with Env values resolved, and returns an `EmailDriver`.
@@ -216,7 +216,7 @@ function relativeImport(from: string, to: string): string {
 }
 
 function resolveDriverImport(driver: string): string {
-  if (driver !== "resend" && driver !== "smtp" && driver !== "cloudflare" && driver !== "log") {
+  if (driver !== "resend" && driver !== "posthog" && driver !== "smtp" && driver !== "cloudflare" && driver !== "log") {
     throw emailErrorDiagnostics.EMAIL_UNKNOWN_DRIVER({ driver: JSON.stringify(driver) ?? String(driver) })
   }
   const extension = import.meta.url.endsWith(".ts") ? "ts" : "js"
@@ -674,7 +674,7 @@ export function hubEmail(options: EmailOptions): EmailVitePlugin {
       generateForNitro = undefined
       addedEmailBinding = false
       if (!waitForNitroRunner) validateProviderHost()
-      contributeServerEnv(config, "email", emailServerEnv(configured.options))
+      contributeServerEnv(config, "email", emailServerEnv(configured.options, configured.driver))
       updateTemplateRoots(resolveEmailProjectRoot(config))
       if (cloudflare && configureNitroCloudflareWorkers(config as Record<string, unknown>, cloudflareEmail)) addedEmailBinding = true
       if (isRecord(configRecord.nitro)) {

@@ -783,6 +783,34 @@ describe("agent Vite plugin", () => {
     })
   })
 
+  it("adds the Agent turn queue when the host passes the Queue module", async () => {
+    const root = await mkdtemp(join(tmpdir(), "vitehub-agent-turn-queue-"))
+    try {
+      await mkdir(join(root, "server", "agents", "digest"), { recursive: true })
+      await writeFile(join(root, "server", "agents", "digest", "agent.ts"), "export default {}", "utf8")
+      const workflowModules = { index: "vite-hub/workflow", state: "/workflow/dist/runtime/state.js" }
+      const plugin = hubAgent({ workflowModules: { ...workflowModules, queue: "vite-hub/queue" } } as never)
+      const configResolvedHook: unknown = plugin.configResolved
+      const configResolved = configResolvedHook as (config: { command: "serve", plugins: Array<{ name: string }>, root: string }) => Promise<void>
+      await configResolved({ command: "serve", plugins: [], root })
+
+      expect(await readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8"))
+        .toContain('turnQueue: async (message, options) => (await import("vite-hub/queue")).useQueue("vitehub/agent-turns").send(message, options),')
+      const queues = await plugin.vitehub?.queues?.({ projectRoot: root, root })
+      expect(queues).toEqual([{ definition: { module: join(root, ".vitehub/agent/turn-queue.mjs") }, name: "vitehub/agent-turns", reason: expect.any(String) }])
+      const definition = await readFile(join(root, ".vitehub/agent/turn-queue.mjs"), "utf8")
+      expect(definition).toContain('import { defineQueue } from "vite-hub/queue"')
+      expect(definition).toContain(`import { runQueuedAgentTurn } from ${JSON.stringify(agentRuntimeModule("server/internal"))}`)
+      expect(definition).toContain("callbackOptions: { visibilityTimeoutSeconds: 60 },")
+      expect(definition).toContain("retries: { backoff: \"constant\", delay: \"120 seconds\", limit: 3 },")
+
+      expect(await hubAgent({ workflowModules } as never).vitehub?.queues?.({ projectRoot: root, root })).toEqual([])
+    }
+    finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it("imports generated runtime Capabilities in hosted Agent routes", async () => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-agent-route-capabilities-"))
     try {
@@ -3086,7 +3114,7 @@ export default defineAgent({
         expect(webhookRoute).toContain("if (!queueOpens && !recoverySweep) return async () => undefined")
         expect(webhookRoute).toContain("return opensLibsqlAgentState(runtimeUrl || viteHubChatStateOptions.url, { configured: true })")
         expect(webhookRoute).toContain("const discoveredJournalNames = Object.entries(agents).map(([name, agent]) => agent.name || name)")
-        expect(webhookRoute).toContain("handler.resume({ agentIdentity: agentIdentities[name], discoveredJournalNames, recoverInterruptedBefore, recoverySweep: recoverySweep && { ...recoverySweep, withoutQueue: !queueOpens }, webhookState: queueOpens ? chatStateFromLibsql() : undefined, waitUntil })")
+        expect(webhookRoute).toContain("handler.resume({ agentIdentity: agentIdentities[name], discoveredJournalNames, recoverOnRequest: recoverInterruptedBefore === undefined && !recoverySweep, recoverInterruptedBefore, recoverySweep: recoverySweep && { ...recoverySweep, withoutQueue: !queueOpens }, webhookState: queueOpens ? chatStateFromLibsql() : undefined, waitUntil })")
         expect(webhookRoute).toContain("return async () => await Promise.all(stops.map(stop => stop()))")
         expect(queuePlugin).toContain('import { resumeWebhookQueues, warmWebhookRoutes } from "./chat-webhook-route"')
         expect(queuePlugin).not.toContain("nitroApp.hooks.hook('request'")
@@ -3173,6 +3201,7 @@ export default defineAgent({
       expect(queuePlugin).toContain("nitroApp.hooks.hook('request', event => {")
       expect(queuePlugin).toContain("waitUntil ||= waitUntilFromContext(event)")
       expect(queuePlugin).toContain("    startWebhookQueues()")
+      await expect(readFile(join(root, ".vitehub/agent/chat-webhook-route.ts"), "utf8")).resolves.toContain("recoverOnRequest: recoverInterruptedBefore === undefined && !recoverySweep")
       expect(queuePlugin).not.toContain("setTimeout")
     } finally {
       await rm(root, { force: true, recursive: true })
@@ -12506,7 +12535,7 @@ describe("server helpers", () => {
     }
   })
 
-  it.each(["normal", "citation notice", "cutoff", "initialize failure", "retry failure", "slow persistence", "second restart", "concurrent recovery", "expired recovery lease", "claim lease loss", "cleanup lease loss", "replacement recovery owner", "index contention"])("tells the thread about a host restart and retries the interrupted inline chat once: %s", async (scenario) => {
+  it.each(["normal", "stale recovery", "slow recovery fallback", "citation notice", "cutoff", "initialize failure", "retry failure", "slow persistence", "second restart", "concurrent recovery", "expired recovery lease", "claim lease loss", "cleanup lease loss", "replacement recovery owner", "index contention"])("tells the thread about a host restart and retries the interrupted inline chat once: %s", async (scenario) => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined)
     const stateDir = await mkdtemp(join(tmpdir(), "vitehub-inline-chat-restart-"))
     const state = createLibsqlAgentState({ url: `file:${join(stateDir, "state.sqlite")}` })
@@ -12528,15 +12557,25 @@ describe("server helpers", () => {
       observeMutation?.()
       return committed
     })
+    const fallbackStarted = deferred<void>()
+    const releaseFallback = deferred<void>()
+    let pauseFallback = false
     const processStartedAt = Date.now()
     const prompts: string[] = []
     const createAgent = (adapter: ReturnType<typeof createTestChatAdapter>) => defineAgent({
       name: "support",
-      ...(scenario === "citation notice" ? { channels: {
+      ...(scenario === "citation notice" || scenario === "slow recovery fallback" ? { channels: {
         telegram: testTelegram(adapter, {
-          errorFallbackText: ({ publicError, defaultText }) => publicError.code === "HOST_RESTARTED"
-            ? "Restarted. citeturn0view0"
-            : defaultText,
+          errorFallbackText: async ({ publicError, defaultText }) => {
+            if (pauseFallback) {
+              pauseFallback = false
+              fallbackStarted.resolve()
+              await releaseFallback.promise
+            }
+            return scenario === "citation notice" && publicError.code === "HOST_RESTARTED"
+              ? "Restarted. citeturn0view0"
+              : defaultText
+          },
         }),
       } } : { capabilities: [
         defineChatCapability({
@@ -12591,8 +12630,49 @@ describe("server helpers", () => {
       await Promise.allSettled(waitUntilTasks)
       const interrupted = await state.get<Record<string, { transcriptUserKey?: string | null }>>("chat:support:telegram:vitehub:interrupted-chat")
       expect(Object.values(interrupted ?? {}).map(record => record.transcriptUserKey)).toEqual(["telegram:123"])
+      if (scenario === "stale recovery") {
+        const stale = Object.entries(interrupted ?? {}).map(([id, record]) => [id, { ...record, recoveryToken: "dead", startedAt: new Date(0).toISOString() }])
+        await state.set("chat:support:telegram:vitehub:interrupted-chat", Object.fromEntries(stale))
+      }
       const restartNotice = scenario === "citation notice" ? "Restarted. [source link unavailable]" : "The server restarted while I was working on this. I'll retry it automatically."
       expect([...firstAdapter.postMessage.mock.calls, ...firstAdapter.editMessage.mock.calls].flat()).toContainEqual(expect.stringContaining(restartNotice))
+
+      if (scenario === "slow recovery fallback") {
+        const key = "chat:support:telegram:vitehub:interrupted-chat"
+        const saved = Object.entries(interrupted ?? {}).map(([id, record]) => [id, { ...record, recoveryNoticeId: "sent" }])
+        await state.set(key, Object.fromEntries(saved))
+        const boot = () => createChannelWebhookRouteHandler(createAgent(createTestChatAdapter({ deferMessageProcessing: true })) as never).resume({
+          agentIdentity: { name: "support" }, recoverInterruptedBefore: Date.now() + 1, state, webhookState: state,
+        })
+        let dispatchedAt = 0
+        const dispatch = vi.spyOn(Chat.prototype, "processMessage").mockImplementation(async () => {
+          dispatchedAt = Date.now()
+        })
+        pauseFallback = true
+        stop = boot()
+        let stopSecond: typeof stop | undefined
+        try {
+          await fallbackStarted.promise
+          const claims = await state.get<Record<string, Record<string, unknown>>>(key)
+          const startedAt = new Date(Date.now() - 29_000).toISOString()
+          await state.set(key, Object.fromEntries(Object.entries(claims ?? {}).map(([id, record]) => [id, { ...record, startedAt }])))
+          stopSecond = boot()
+          await vi.waitFor(async () => expect(await state.get(key)).toBeNull(), { timeout: 5_000 })
+          expect(dispatch).toHaveBeenCalledTimes(1)
+          expect(dispatchedAt).toBeGreaterThanOrEqual(Date.parse(startedAt) + 30_000)
+          const resumed = deferred<void>()
+          observeMutation = () => resumed.resolve()
+          releaseFallback.resolve()
+          await resumed.promise
+          expect(dispatch).toHaveBeenCalledTimes(1)
+        }
+        finally {
+          releaseFallback.resolve()
+          await stopSecond?.()
+          dispatch.mockRestore()
+        }
+        return
+      }
 
       if (scenario === "concurrent recovery" || scenario === "expired recovery lease" || scenario === "claim lease loss" || scenario === "cleanup lease loss" || scenario === "replacement recovery owner" || scenario === "index contention") {
         const indexKey = setSpy.mock.calls.flatMap(([, mutations]) => mutations).find(mutation => mutation.key.endsWith("vitehub:interrupted-chat"))!.key
@@ -19751,7 +19831,7 @@ describe("server helpers", () => {
         cloudflare: { env: {} },
         waitUntil: () => undefined,
       }).catch((error) => error)
-      await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0), { interval: 0 })
+      await vi.waitFor(() => expect(adapter.editMessage).toHaveBeenCalledOnce(), { interval: 0 })
       await vi.advanceTimersByTimeAsync(28_000)
 
       await expect(responseError).resolves.toMatchObject({

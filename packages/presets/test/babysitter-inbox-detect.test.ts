@@ -57,7 +57,7 @@ describe("GitHub inbox change detection", () => {
     await f.inbox.close()
   })
 
-  it("reuses the tracked summary while detecting many pull requests", async () => {
+  it("skips summaries and pending probes for unchanged pull requests", async () => {
     const prs = Array.from({ length: 20 }, (_, index) => node(index + 1))
     const f = setup(() => prs)
     for (const pr of prs) {
@@ -69,9 +69,14 @@ describe("GitHub inbox change detection", () => {
         base: { ref: "main" },
       })
     }
+    for (const pr of prs) await f.inbox.setMeta(`change-fingerprint:${repository}:${pr.number}`, openPullRequestFingerprint(pr))
+    const summaries = vi.spyOn(f.inbox, "summary")
+    const meta = vi.spyOn(f.inbox, "meta")
     const get = vi.spyOn(f.inbox, "get")
     await detectChangedPullRequests(f.inbox, () => f.graphql, [repository], f.clock() + 61_000)
     expect(get).not.toHaveBeenCalled()
+    expect(summaries).not.toHaveBeenCalled()
+    expect(meta.mock.calls.filter(([key]) => key.startsWith("snapshot-changed:"))).toHaveLength(0)
     await f.inbox.close()
   })
 
@@ -86,7 +91,7 @@ describe("GitHub inbox change detection", () => {
     await f.inbox.close()
   })
 
-  it("coalesces concurrent scans before reading the full snapshot summary", async () => {
+  it("coalesces concurrent scans before reading tracked pull requests", async () => {
     const f = setup(() => [])
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })

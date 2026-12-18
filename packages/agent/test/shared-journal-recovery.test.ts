@@ -185,13 +185,13 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
       stopped = new Promise((resolve) => { wake = resolve })
     },
     wake: () => wake(),
-    boot({ recoverAtStartup = true, ...options }: { recoverySweep?: { leases: LeaseStore, intervalMs?: number, withoutQueue?: boolean }, discoveredJournalNames?: string[], recoverAtStartup?: boolean } = {}) {
+    boot({ recoverAtStartup = true, ...options }: { recoverOnRequest?: boolean, recoverySweep?: { leases: LeaseStore, intervalMs?: number, withoutQueue?: boolean }, discoveredJournalNames?: string[], recoverAtStartup?: boolean } = {}) {
       stops.push(handler.resume({ ...routeOptions, ...options, recoverInterruptedBefore: recoverAtStartup ? Date.now() : undefined }))
     },
   }
 }
 
-async function writeInterruptedTurn(files: Awaited<ReturnType<typeof sharedFiles>>, runId: string, messageId = 3001, chatId = 456) {
+async function writeInterruptedTurn(files: Awaited<ReturnType<typeof sharedFiles>>, runId: string, messageId = 3001, chatId = 456, journal: { claimLeaseMs?: number, status?: "running" | "failed" } = {}) {
   const state = createLibsqlAgentState({ url: files.state })
   const store = createLibsqlAgentInvocationStore({ url: files.journal })
   await state.connect()
@@ -202,8 +202,8 @@ async function writeInterruptedTurn(files: Awaited<ReturnType<typeof sharedFiles
     [runId]: { agentName: "support", message: message.toJSON(), runId, startedAt, threadId: message.threadId, transcriptUserKey: null },
   })
   const id = await agentInvocationId(runId, "support")
-  await store.create({ agentName: "support", createdAt: startedAt, id, observations: [], startedAt, status: "running", traceId: runId, updatedAt: startedAt })
-  expect(await store.claim(id, "stopped-process", 1)).toBe(true)
+  await store.create({ agentName: "support", createdAt: startedAt, id, observations: [], startedAt, status: journal.status ?? "running", traceId: runId, updatedAt: startedAt })
+  expect(await store.claim(id, "stopped-process", journal.claimLeaseMs ?? 1)).toBe(true)
   await new Promise(resolve => setTimeout(resolve, 10))
   await state.disconnect()
 }
@@ -391,6 +391,130 @@ describe("recovery at boot on processes that share one journal and one State", (
     expect(await processes[1]!.store.getSummary(id)).toMatchObject({ status: "failed" })
   })
 
+  it("continues after the previous recovery worker failed the journal but never claimed Chat", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "abandoned")
+    const prompts: string[] = []
+    const worker = await startProcess(files, prompts)
+    const id = await agentInvocationId("abandoned", "support")
+    await worker.store.update(id, { status: "failed", error: { code: "AGENT_HOST_INTERRUPTED", message: "Worker stopped" }, timestamp: new Date().toISOString() })
+    worker.boot({ recoverAtStartup: false, recoverOnRequest: true })
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 3000 })
+  })
+
+  it("does not dispatch when another worker takes over after the notice", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "abandoned")
+    const worker = await startProcess(files, [])
+    const dispatch = vi.spyOn(Chat.prototype, "processMessage")
+    const commit = worker.state.mutateWithLock.bind(worker.state)
+    let replaced = false
+    const writes = vi.spyOn(worker.state, "mutateWithLock").mockImplementation(async (lock, mutations) => {
+      const committed = await commit(lock, mutations)
+      const records = await worker.state.get<Record<string, { recoveryToken?: string, recoveryNoticeId?: string }>>(indexKey)
+      if (!replaced && records?.abandoned?.recoveryNoticeId) {
+        replaced = true
+        records.abandoned.recoveryToken = "other-worker"
+        await worker.state.set(indexKey, records)
+      }
+      return committed
+    })
+    worker.boot()
+    await vi.waitFor(() => {
+      expect(replaced).toBe(true)
+      expect(writes.mock.calls.length).toBeGreaterThanOrEqual(5)
+    }, { timeout: 5000 })
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it("rechecks interrupted turns on a warm webhook after the grace period", async () => {
+    const files = await sharedFiles()
+    const prompts: string[] = []
+    const worker = await startProcess(files, prompts)
+    const listed = vi.spyOn(worker.store, "list")
+    worker.boot({ recoverAtStartup: false, recoverOnRequest: true })
+    await vi.waitFor(() => expect(listed).toHaveBeenCalled())
+    await writeInterruptedTurn(files, "abandoned", 3002, 789)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 31_000)
+    try {
+      await worker.say(2002, "another request")
+    } finally {
+      clock.mockRestore()
+    }
+    await vi.waitFor(() => expect(prompts.some(prompt => prompt.includes("[Retry after interruption]"))).toBe(true), { timeout: 5000 })
+  })
+
+  it("recovers other chats on request when one failed turn's summary is unavailable", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "unreadable", 3002, 789, { status: "failed" })
+    await writeInterruptedTurn(files, "stopped-turn")
+    const prompts: string[] = []
+    const worker = await startProcess(files, prompts)
+    const id = await agentInvocationId("unreadable", "support")
+    const getSummary = worker.store.getSummary
+    vi.spyOn(worker.store, "getSummary").mockImplementation(async (summaryId) => {
+      if (summaryId === id) throw new Error("journal unavailable")
+      return await getSummary(summaryId)
+    })
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    worker.boot({ recoverAtStartup: false, recoverOnRequest: true })
+
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 5000 })
+    expect(logged.mock.calls.some(([message]) => typeof message === "string" && message.includes("summary lookup failed"))).toBe(true)
+    await vi.waitFor(async () => expect(Object.keys(await worker.state.get<Record<string, unknown>>(indexKey) ?? {})).toEqual(["unreadable"]))
+  })
+
+  it("recovers an abandoned chat once on concurrent cold starts", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "stopped-turn")
+    await writeInterruptedTurn(files, "live-turn", 3002, 789, { claimLeaseMs: 60_000 })
+    await writeInterruptedTurn(files, "ended-turn", 3003, 790, { status: "failed" })
+    const prompts: string[] = []
+    const processes = await Promise.all([startProcess(files, prompts), startProcess(files, prompts)])
+    for (const instance of processes) instance.boot({ recoverAtStartup: false, recoverOnRequest: true })
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 5000 })
+    const { state, store } = processes[0]!
+    await vi.waitFor(async () => expect(Object.keys(await state.get<Record<string, unknown>>(indexKey) ?? {}).sort()).toEqual(["ended-turn", "live-turn"]))
+    expect(await store.getSummary(await agentInvocationId("live-turn", "support"))).toMatchObject({ status: "running" })
+    expect(prompts).toHaveLength(1)
+  })
+
+  it("sends a chat turn of a stopped process again once from the sweep of a live process", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "stopped-turn")
+    await writeInterruptedTurn(files, "live-turn", 3002, 789, { claimLeaseMs: 60_000 })
+    await writeInterruptedTurn(files, "ended-turn", 3003, 790, { status: "failed" })
+    const prompts: string[] = []
+    const leases = createMemoryLeaseStore()
+    const processes = await Promise.all([startProcess(files, prompts), startProcess(files, prompts)])
+    const { state, store } = processes[0]!
+    const startSweep = vi.spyOn(recoverySweep, "startAgentRecoverySweep")
+    for (const instance of processes) instance.boot({ recoverAtStartup: false, recoverySweep: { intervalMs: 60_000, leases } })
+    const sweeps = await vi.waitFor(() => {
+      const started = startSweep.mock.results.flatMap(result => result.type === "return" ? [result.value] : [])
+      expect(started).toHaveLength(2)
+      return started
+    }, { timeout: 5_000 })
+    const turnsLeft = async () => Object.keys(await state.get<Record<string, unknown>>(indexKey) ?? {}).sort()
+
+    expect((await Promise.all(sweeps.map(sweep => sweep.tick()))).filter(Boolean)).toHaveLength(1)
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 10_000 })
+    expect(prompts[0]).toContain("[Retry after interruption]")
+    expect(prompts[0]).toContain("review the pull request")
+    await vi.waitFor(async () => expect(await turnsLeft()).toEqual(["ended-turn", "live-turn"]), { timeout: 5_000 })
+    await vi.waitFor(async () => expect((await store.list({ status: ["completed"] })).invocations).toHaveLength(1), { timeout: 5_000 })
+    expect(await store.getSummary(await agentInvocationId("stopped-turn", "support"))).toMatchObject({ status: "failed", error: { code: "AGENT_HOST_INTERRUPTED" } })
+
+    await Promise.all(sweeps.map(sweep => sweep.tick()))
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(prompts).toHaveLength(1)
+    const notices = processes.flatMap(instance => [...instance.adapter.postMessage.mock.calls, ...instance.adapter.editMessage.mock.calls]).flat()
+    expect(notices.filter(value => typeof value === "string" && value.includes("The server restarted"))).toHaveLength(1)
+    expect(await turnsLeft()).toEqual(["ended-turn", "live-turn"])
+    expect(await store.getSummary(await agentInvocationId("live-turn", "support"))).toMatchObject({ status: "running" })
+  })
+
   it.each([false, true])("recovers named and unnamed inline runs without taking Workflow custody (Workflow route: %s)", async (workflow) => {
     const files = await sharedFiles()
     const prompts: string[] = []
@@ -503,6 +627,27 @@ describe("step log of an inline Chat turn", () => {
     expect(order.lookup).toHaveBeenCalledOnce()
     expect(order.charge).toHaveBeenCalledOnce()
     for (const turn of await turns()) expect(await restarted.store.getSteps(turn.id)).toEqual([])
+    first.wake()
+  })
+
+  it("preserves the tool log when a periodic sweep retries the turn", async () => {
+    const { first, locks, order, restarted, turns } = await interruptOrderTurn(true, leaseMs)
+    first.stop()
+    for (const [key] of locks.mock.calls) await first.state.forceReleaseLock(key)
+    await new Promise(resolve => setTimeout(resolve, leaseMs * 2))
+    const startSweep = vi.spyOn(recoverySweep, "startAgentRecoverySweep")
+    restarted.boot({ recoverAtStartup: false, recoverySweep: { intervalMs: 60_000, leases: createMemoryLeaseStore() } })
+    await vi.waitFor(() => expect(startSweep).toHaveBeenCalledOnce())
+    const sweep = startSweep.mock.results[0]!
+    if (sweep.type !== "return") throw sweep.value
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + recoverySweep.agentRecoverySweepGraceMs)
+    await sweep.value.tick()
+    clock.mockRestore()
+    await vi.waitFor(async () => expect((await turns()).map(turn => turn.status).sort()).toEqual(["completed", "failed"]), { timeout: 10_000 })
+    expect(order.prompts[1]).toContain("order-42")
+    expect(order.prompts[1]).toContain("AGENT_TOOL_CALL_INTERRUPTED")
+    expect(order.lookup).toHaveBeenCalledOnce()
+    expect(order.charge).toHaveBeenCalledOnce()
     first.wake()
   })
 

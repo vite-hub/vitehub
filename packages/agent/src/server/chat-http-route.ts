@@ -582,7 +582,7 @@ export function createChannelChatRouteHandler(
           : {}),
       } as never, invoker) as AgentChatMessageTriggerInput, invoker)
       if (resumableClaim?.sharedId && triggerInput.run) {
-        const runId = await boundedIdentity(canonicalJson([resumableClaim.sharedId, invoker.id, body]))
+        const runId = await boundedIdentity(canonicalJson([resumableClaim.sharedId, invoker.id, JSON.parse(parsed.rawBody)]))
         triggerInput.run = { ...triggerInput.run, runId, annotations: { "vitehub.sharedChat": true, ...triggerInput.run.annotations } }
         Object.assign(context, { [sharedChatInvocation]: true })
       }

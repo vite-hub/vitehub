@@ -58,7 +58,7 @@ the same behavior.
 | `vite-hub/i18n/vue` | [`createI18n()`](/docs/i18n/configure#add-i18n-to-a-vue-app) and `useLocale()` for Vue apps. Re-exports `@vite-hub/i18n/vue`; `vite-hub/nuxt` installs the plugin and auto-imports `useLocale()`. |
 | `vite-hub/i18n/runtime` and `vite-hub/i18n/server` | The i18n runtime and the Nitro request scope that the generated i18n code imports. Apps do not import them. |
 | `vite-hub/gateways` | [AI Gateways](/docs/gateways): routes for Codex and Claude Code model requests, and `ask()` for TypeSafe Jev questions. Re-exports `@vite-hub/gateways`. |
-| `vite-hub/gateways/ai-sdk` | [`languageModel()`](/docs/gateways/server-api#use-a-model-with-the-ai-sdk): an AI SDK model that sends requests through a gateway. Re-exports `@vite-hub/gateways/ai-sdk`. |
+| `vite-hub/gateways/ai-sdk` | [`languageModel()`](/docs/gateways/server-api#use-a-model-with-the-ai-sdk): an AI SDK model that sends requests through a gateway. [`fallbackModel()`](/docs/gateways/server-api#fall-back-to-another-model): one model that moves to the next model of a list when one fails. Re-exports `@vite-hub/gateways/ai-sdk`. |
 | `vite-hub/gateways/testing` | [`scriptedAsk()` and `answers`](/docs/gateways/server-api#test-without-a-key): a gateway whose `ask()` answers from your script, for tests. Re-exports `@vite-hub/gateways/testing`. |
 | `vite-hub/presets/babysitter` | Composable [Babysitter](/docs/presets/babysitter) repair-loop preset. |
 | `vite-hub/presets/babysitter/server` | Babysitter host runtime integration. |
@@ -105,6 +105,7 @@ the same behavior.
 | `vite-hub/web-container/env` | `isWebContainer()`: detect code that runs inside a WebContainer. Re-exports `@vite-hub/web-container/env`. |
 | `vite-hub/web-container/snapshot` | Install `node_modules` at build time and pack it as a snapshot. Node only. Re-exports `@vite-hub/web-container/snapshot`. |
 | `vite-hub/web-container/connect` | Static connection-provider metadata and credential-to-process environment mapping with [`defineConnect()` and `connectEnv()`](/docs/web-container/configure#describe-connectable-accounts). Re-exports `@vite-hub/web-container/connect`. |
+| `vite-hub/web-container/gateway` | [`createWebContainerGateway()`](/docs/web-container/backend): send requests and WebSockets from code in a container to the connections you name, with the credentials kept on your server. Re-exports `@vite-hub/web-container/gateway`. |
 | `vite-hub/browser/controllers/cdp` and `vite-hub/browser/controllers/playwright` | Advanced raw CDP and Playwright Browser Session controllers. |
 | `vite-hub/browser/drivers/cdp`, `vite-hub/browser/drivers/cloudflare`, and `vite-hub/browser/drivers/local` | Advanced explicit driver selection for low-level Browser Clients. |
 | `vite-hub/browser/sidecar` | [`startBrowserSidecar()`](/docs/browser/hosts#run-chromium-in-a-sidecar-container): run Chromium in its own container behind the ViteHub egress proxy, for `BROWSER_CDP_EGRESS=vitehub-sidecar`. Re-exports `@vite-hub/browser/sidecar`. |
