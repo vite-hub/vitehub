@@ -11,6 +11,7 @@
   const state = query.get("state")
   const page = query.get("page")
   if (page === "canvas") document.documentElement.style.colorScheme = "light dark"
+  else if (page?.startsWith("meta:")) document.head.append(Object.assign(document.createElement("meta"), { name: "color-scheme", content: page.slice(5) }))
   else document.documentElement.style.background = page
   forceReducedMotion(true)
   localStorage.clear()

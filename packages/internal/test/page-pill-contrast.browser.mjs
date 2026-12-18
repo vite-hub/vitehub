@@ -95,6 +95,9 @@ for (const [state, { name }] of Object.entries(states)) {
 for (const [state, { name }] of Object.entries(states)) {
   for (const scheme of schemes) {
     test(`the ${name} has 3:1 contrast with a page without a color, in the ${scheme} system scheme`, t => check(t, { state, page: "canvas", scheme }, `${state}-canvas-${scheme}-scheme`))
+    for (const content of ["dark", "light dark"]) {
+      test(`the ${name} has 3:1 contrast with a page whose meta color-scheme is "${content}", in the ${scheme} system scheme`, t => check(t, { state, page: `meta:${content}`, scheme }, `${state}-meta-${content.replace(" ", "-")}-${scheme}-scheme`))
+    }
     for (const [tone, page] of Object.entries({ light: "linear-gradient(#ffffff,#e0e0e0)", dark: "linear-gradient(#000000,#262626)" })) {
       test(`the ${name} has 3:1 contrast with a ${tone} gradient page in the ${scheme} system scheme`, t => check(t, { state, page, scheme }, `${state}-${tone}-gradient-${scheme}-scheme`))
     }
@@ -105,6 +108,7 @@ const changes = {
   "a page that sets its background": [{ page: "#ffffff", scheme: "light" }, "document.documentElement.style.background = '#0a0a0a'", "dark"],
   "a page that sets its background back": [{ page: "#0a0a0a", scheme: "dark" }, "document.documentElement.style.background = '#ffffff'", undefined],
   "a page that sets its body background": [{ page: "#ffffff", scheme: "light" }, "document.body.style.cssText = 'background:#0a0a0a'", "dark"],
+  "a page that adds a stylesheet": [{ page: "#ffffff", scheme: "light" }, "document.head.append(Object.assign(document.createElement('style'), { textContent: 'html{background:#0a0a0a !important}' }))", "dark"],
   "a page that follows the system scheme": [{ page: "canvas", scheme: "light" }, "undefined", "dark"],
 }
 

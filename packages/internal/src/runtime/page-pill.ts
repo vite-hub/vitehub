@@ -180,33 +180,36 @@ function colorOf(css: string): [number, number, number, number] {
   return [r!, g!, b!, a! / 255]
 }
 
+let lastTone: { key: string, tone: PageTone } | undefined
 function pageTone(): PageTone {
-  const root = document.documentElement
-  const scheme = getComputedStyle(root).colorScheme
-  const dark = scheme.includes("dark") && (!scheme.includes("light") || matchMedia("(prefers-color-scheme: dark)").matches)
-  let under = dark ? [18, 18, 18] : [255, 255, 255]
+  const root = getComputedStyle(document.documentElement)
+  const layers = [root, ...document.body ? [getComputedStyle(document.body)] : []]
+  const key = [root.color, ...layers.flatMap(style => [style.backgroundColor, style.backgroundImage])].join("|")
+  if (lastTone?.key === key) return lastTone.tone
+  const [textRed, textGreen, textBlue] = colorOf(root.color)
+  let under = textRed + textGreen + textBlue > 382 ? [18, 18, 18] : [255, 255, 255]
   let mixed = false
-  for (const element of [root, document.body]) {
-    if (!element) continue
-    const style = getComputedStyle(element)
+  for (const style of layers) {
     const [r, g, b, a] = colorOf(style.backgroundColor)
     if (a === 1) mixed = false
     else if (style.backgroundImage !== "none") mixed = true
-    under = [r! * a + under[0]! * (1 - a), g! * a + under[1]! * (1 - a), b! * a + under[2]! * (1 - a)]
+    under = [r * a + under[0]! * (1 - a), g * a + under[1]! * (1 - a), b * a + under[2]! * (1 - a)]
   }
-  if (mixed) return "mixed"
   const [r, g, b] = under.map((channel) => {
     const value = channel / 255
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
   })
-  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! < 0.2 ? "dark" : "light"
+  const tone = mixed ? "mixed" : 0.2126 * r! + 0.7152 * g! + 0.0722 * b! < 0.2 ? "dark" : "light"
+  lastTone = { key, tone }
+  return tone
 }
 
 /**
  * Sets `page-tone` on `host` to `dark`, `mixed`, or nothing, from the page that it sits on: the background color of
- * `<html>` and `<body>` over the canvas, which follows the page's `color-scheme`. A background image over a clear color
- * gives `mixed`, where one mid-gray shows on both light and dark. It reads again when an attribute of `<html>` or
- * `<body>` changes, when a background transitions, when the system scheme changes, and when the page loads.
+ * `<html>` and `<body>` over the canvas, which is dark when the default text color is light, as it is for a
+ * `color-scheme` that is dark, from CSS or from a meta tag. A background image over a clear color gives `mixed`, where
+ * one mid-gray shows on both light and dark. It reads again when an attribute of `<html>` or `<body>` changes, when
+ * `<head>` changes, when a stylesheet loads, when a background transitions, and when the system scheme changes.
  */
 export function watchViteHubPageTone(host: HTMLElement, signal: AbortSignal): void {
   let frame = 0
@@ -227,6 +230,7 @@ export function watchViteHubPageTone(host: HTMLElement, signal: AbortSignal): vo
   const watch = () => {
     observer.observe(document.documentElement, { attributes: true, childList: true })
     if (document.body) observer.observe(document.body, { attributes: true })
+    observer.observe(document.head, { attributes: true, childList: true, subtree: true, characterData: true })
   }
   watch()
   const reread = (event: Event) => {
@@ -234,7 +238,9 @@ export function watchViteHubPageTone(host: HTMLElement, signal: AbortSignal): vo
   }
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", later, { signal })
   document.addEventListener("transitionend", reread, { capture: true, signal })
-  addEventListener("load", later, { once: true, signal })
+  document.addEventListener("load", (event) => {
+    if (event.target instanceof HTMLLinkElement) later()
+  }, { capture: true, signal })
   signal.addEventListener("abort", () => {
     observer.disconnect()
     cancelAnimationFrame(frame)
