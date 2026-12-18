@@ -21,7 +21,8 @@
 import { isUnsupported, NotFoundError, repoRef, threadSlug } from "forges"
 import type { Actor, ForgeEvent, ForgeIterable, ForgeProvider, Thread, ThreadRef, ThreadState } from "forges"
 
-import type { Ticket, TicketChecklistItem, TicketEvent, TicketEventKind, TicketOptions, TicketPerson, TicketProvider, TicketRef, TicketState } from "./model.ts"
+import { mapTasks, readChecklist } from "./checklist.ts"
+import type { Ticket, TicketEvent, TicketEventKind, TicketOptions, TicketPerson, TicketProvider, TicketRef, TicketState } from "./model.ts"
 
 const source = "github"
 const name = "GitHub"
@@ -29,8 +30,6 @@ const open: TicketState = { id: "open", name: "Open", type: "unstarted" }
 const completed: TicketState = { id: "completed", name: "Completed", type: "completed" }
 const states = [open, completed, { id: "not_planned", name: "Not planned", type: "canceled" }, { id: "duplicate", name: "Duplicate", type: "canceled" }] satisfies TicketState[]
 const eventKinds: Partial<Record<ForgeEvent["kind"], TicketEventKind>> = { assignment: "assignment", comment: "comment", label: "label" }
-const fence = /^[ \t]*(`{3,}|~{3,})(.*)$/
-const task = /^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)([ xX])(\][ \t]+)(.*)$/
 
 /**
  * GitHub Issues as a tracker: an issue is a ticket, its close reason is its state, and the task list of its body is
@@ -99,11 +98,6 @@ export function githubTickets(provider: ForgeProvider): Required<TicketProvider>
 }
 
 function toTicket(thread: Thread, pulls: Thread[]): Ticket {
-  const checklist: TicketChecklistItem[] = []
-  mapTasks(thread.body ?? "", (task) => {
-    checklist.push(task)
-    return task.done
-  })
   return {
     ref: ticketRef(thread.ref),
     sourceName: name,
@@ -114,7 +108,7 @@ function toTicket(thread: Thread, pulls: Thread[]): Ticket {
     states,
     assignees: thread.assignees.map(toPerson),
     labels: thread.labels,
-    checklist,
+    checklist: readChecklist(thread.body ?? ""),
     pullRequests: pulls.map(pull => ({ ref: pull.ref, title: pull.title, state: pull.state, url: pull.url })),
     createdAt: thread.createdAt,
     updatedAt: thread.updatedAt,
@@ -144,37 +138,6 @@ function ticketRef(thread: ThreadRef): TicketRef {
 
 function toPerson(actor: Actor): TicketPerson {
   return { id: actor.id, login: actor.login, name: actor.name, avatarUrl: actor.avatarUrl, url: actor.url }
-}
-
-function mapTasks(body: string, each: (task: TicketChecklistItem) => boolean): string {
-  let fenced: string | undefined
-  let comment = false
-  let index = 0
-  return body.replace(/^.*$/gm, (line) => {
-    if (comment) {
-      comment = !line.includes("-->")
-      return line
-    }
-    const marker = fence.exec(line)
-    if (fenced) {
-      if (marker?.[1]![0] === fenced[0] && marker[1]!.length >= fenced.length && !marker[2]!.trim()) fenced = undefined
-      return line
-    }
-    if (marker) {
-      fenced = marker[1]
-      return line
-    }
-    const start = /^[ \t]*<!--/.exec(line)
-    if (start) {
-      comment = !line.includes("-->", start[0].length)
-      return line
-    }
-    const [, prefix, mark, suffix, text] = task.exec(line) ?? []
-    if (prefix === undefined || text === undefined) return line
-    const was = mark !== " "
-    const done = each({ id: String(index++), text, done: was })
-    return done === was ? line : `${prefix}${done ? "x" : " "}${suffix}${text}`
-  })
 }
 
 async function collect<T>(listing: ForgeIterable<T>): Promise<T[]> {
