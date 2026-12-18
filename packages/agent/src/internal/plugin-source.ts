@@ -29,7 +29,7 @@ export interface PluginArchiveSource {
   kind: typeof pluginArchiveKind
   /** The URL of the `.tar.gz` archive of the plugin. */
   url: string
-  /** The `sha256-<base64>` digest of the archive. */
+  /** The digest of the archive: `sha256-<base64>`, or `sha256:<hex>` as the `index.json` of `servePlugin()` lists it. */
   integrity?: string
 }
 
@@ -63,9 +63,10 @@ async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
 export function resolvePluginSource(key: string, input: AgentPluginSource): ResolvedPluginSource {
   if (typeof input === "string") return { kind: "local", path: input }
   if (isPluginArchiveSource(input)) {
-    const digest = /^sha256-([A-Za-z0-9+/]{43}=)$/.exec(input.integrity ?? "")?.[1]
+    const match = /^sha256(?:-([A-Za-z0-9+/]{43}=)|:([0-9a-f]{64}))$/.exec(input.integrity ?? "")
+    const digest = match?.[1] ? hex(Uint8Array.from(atob(match[1]), char => char.charCodeAt(0))) : match?.[2]
     if (!digest) throw agentDiagnostics.AGENT_PLUGIN_SOURCE_UNPINNED({ plugin: key })
-    return { kind: "archive", digest: hex(Uint8Array.from(atob(digest), char => char.charCodeAt(0))), url: input.url }
+    return { kind: "archive", digest, url: input.url }
   }
   const { source } = normalizeWorkspaceSourceMetadata(key, input)
   const ref = isRecord(source.fingerprint) ? source.fingerprint.ref : undefined
