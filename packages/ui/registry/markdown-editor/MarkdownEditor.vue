@@ -16,6 +16,7 @@ const props = defineProps({
   upload: [String, Function] as PropType<MarkdownEditorProps["upload"]>,
   accept: Function as PropType<MarkdownEditorProps["accept"]>,
   plugins: Array as PropType<MarkdownEditorProps["plugins"]>,
+  components: { type: [Object, Boolean] as PropType<MarkdownEditorProps["components"]>, default: undefined },
   extensions: Array as PropType<AnyExtension[]>,
 });
 const emit = defineEmits<MarkdownEditorEmits>();
@@ -34,6 +35,7 @@ const { editor, toolbarItems, menuItems } = useMarkdownEditor(markdown, {
   upload: toRef(props, "upload"),
   accept: toRef(props, "accept"),
   plugins: props.plugins,
+  components: props.components,
   extensions: props.extensions,
   onError: event => emit("error", event),
 });

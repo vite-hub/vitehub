@@ -59,6 +59,34 @@ export default defineEventHandler(async (event) => {
 
 Serve the Blob store (`blob.serve`) so each file has a URL. With `upload`, the editor takes pasted and dropped images, video, and audio. The "/" menu gets an Image item that opens the file picker. Each file shows a placeholder with preview and percentage until its URL returns. The placeholder is only on your screen, so a shared room never holds a half-uploaded file.
 
+## Comark blocks
+
+A block such as `::trail-card{variant="outline"}` shows as an editable block, with its name and props in a header. Pass `components` to give each block a label and typed props. A string prop with `options` becomes a select.
+
+```vue
+<script setup lang="ts">
+import { ref } from "vue";
+import { MarkdownEditor } from "vite-hub/ui/markdown-editor";
+
+const markdown = ref("");
+const components = {
+  "trail-card": {
+    kind: "block",
+    label: "Trail card",
+    description: "A card that links to a trail.",
+    props: {
+      variant: { type: "string", options: ["outline", "solid"] },
+      href: { type: "string" },
+    },
+  },
+} as const;
+</script>
+
+<template>
+  <MarkdownEditor v-model="markdown" :components="components" />
+</template>
+```
+
 ## An editor from your app
 
 Instead of `v-model`, pass `editor` with your own Tiptap editor, such as a Realtime room's. `MarkdownEditor` adds the upload plugin and menus and leaves the content alone. The default slot receives `{ editor }` for more menus, such as mentions or emoji.
@@ -85,6 +113,7 @@ The keyboard edits text and moves through the "/" menu. The bubble toolbar shows
 | `upload` | A Blob upload route, or `(file, progress) => Promise<url>` for other storage. `progress` takes 0 to 1. |
 | `accept` | Files to take. Images, video, and audio by default. |
 | `plugins` | The parse plugins the page renders with, so a document that needs them opens read-only. |
+| `components` | What each Comark block shows in its header: a label and its props as typed fields. `false` draws blocks as bare elements. |
 | `extensions` | More Tiptap extensions for the editor bound to `modelValue`. |
 
 `error` fires with `{ error, file }` when an upload fails. Its placeholder is gone by then. A string `upload` uses `blobUpload(route)`.

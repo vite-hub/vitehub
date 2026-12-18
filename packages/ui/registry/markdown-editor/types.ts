@@ -10,6 +10,7 @@ export interface MarkdownEditorProps {
   upload?: string | MarkdownEditorUpload;
   accept?: (file: File) => boolean;
   plugins?: UseMarkdownEditorOptions["plugins"];
+  components?: UseMarkdownEditorOptions["components"];
   extensions?: AnyExtension[];
 }
 
