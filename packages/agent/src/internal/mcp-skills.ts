@@ -12,8 +12,8 @@ const fileLimit = 64
 const byteLimit = 1024 * 1024
 
 export interface McpSkillFile {
-  content: string
-  mediaType: string
+  content: string | Uint8Array
+  mediaType?: string
   path: string
 }
 
@@ -159,12 +159,14 @@ function pathsOverlap(left: string, right: string): boolean {
  * Workspace Sources for the Skills discovered on each server, at `.agents/skills/<name>/<path>`.
  * A Skill directory that one of the Agent's own Sources already occupies is left out, so the
  * Agent's own Skill wins. Servers are in configured order, and the first server that serves a name wins.
+ * `owner` starts each Source key: `agentPlugins()` installs the Skills of its plugins through this function too.
  */
 export async function mcpSkillsWorkspaceContribution(
   servers: ReadonlyArray<{ server: string, skills: readonly McpSkill[] }>,
   definition: WorkspaceDefinition | undefined,
   materializationPaths: readonly string[] = [],
   bundledSkills?: Record<string, WorkspaceSourceInput>,
+  owner = "mcp.skills",
 ): Promise<AgentCapabilityWorkspaceContribution | undefined> {
   const occupied = [...await occupiedPaths(definition, bundledSkills), ...materializationPaths.filter(path => path !== mcpSkillsRoot)]
   const taken = new Set<string>()
@@ -176,7 +178,7 @@ export async function mcpSkillsWorkspaceContribution(
       taken.add(skill.name)
       for (const file of skill.files) {
         const workspacePath = `${directory}/${file.path}`
-        sources[`mcp.skills.${server}:${workspacePath}`] = { content: file.content, mediaType: file.mediaType, workspacePath }
+        sources[`${owner}.${server}:${workspacePath}`] = { content: file.content, ...(file.mediaType ? { mediaType: file.mediaType } : {}), workspacePath }
       }
     }
   }
