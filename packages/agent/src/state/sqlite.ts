@@ -616,7 +616,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
         if (queued) {
           for (const mutation of writes.mutations) {
             if (mutation.type === "delete") await this.sql(tx, `DELETE FROM ${this.tables.cache} WHERE key = ?`, [mutation.key])
-            else await this.sql(tx, `INSERT INTO ${this.tables.cache} (key, value, expires_at) VALUES (?, ?, NULL) ${this.cacheUpsert}`, [mutation.key, JSON.stringify(mutation.value)])
+            else await this.sql(tx, `INSERT INTO ${this.tables.cache} (key, value, expires_at) VALUES (?, ?, ${mutation.ttlMs ? this.dialect.time : "NULL"}) ${this.cacheUpsert}`, [mutation.key, JSON.stringify(mutation.value), ...(mutation.ttlMs ? [mutation.ttlMs] : [])])
           }
         }
         return queued
@@ -856,7 +856,7 @@ export class ViteHubSqliteAgentStateAdapter implements WebhookQueueStateAdapter 
       if (held.length === 0) return false
       for (const mutation of mutations) {
         if (mutation.type === "delete") await this.sql(tx, `DELETE FROM ${this.tables.cache} WHERE key = ?`, [mutation.key])
-        else await this.sql(tx, `INSERT INTO ${this.tables.cache} (key, value, expires_at) VALUES (?, ?, NULL) ${this.cacheUpsert}`, [mutation.key, JSON.stringify(mutation.value)])
+        else await this.sql(tx, `INSERT INTO ${this.tables.cache} (key, value, expires_at) VALUES (?, ?, ${mutation.ttlMs ? this.dialect.time : "NULL"}) ${this.cacheUpsert}`, [mutation.key, JSON.stringify(mutation.value), ...(mutation.ttlMs ? [mutation.ttlMs] : [])])
       }
       return true
     }))
