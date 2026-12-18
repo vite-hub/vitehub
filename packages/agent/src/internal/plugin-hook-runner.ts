@@ -1,0 +1,260 @@
+/*
+ * Runs the portable hook handlers of one hook event occurrence (Agent Plugins specification 1.1.0, sections 7.3.2,
+ * 7.3.3 and 9).
+ *
+ * The runner starts each handler as a fresh process through a `SandboxSession`, with the plugin root as its working
+ * directory and only `PATH`, `HOME`, `LANG`, `TMPDIR`, `PLUGIN_ROOT` and `PLUGIN_DATA` in its environment. The base
+ * values come from the session; `env -i` drops every other variable that the session adds. A `./` command must stay in
+ * the plugin root after links are resolved, else the handler is skipped and reported. The runner writes the event input
+ * to stdin and closes it, caps stdout, keeps the end of stderr for diagnostics, and kills the process on timeout or
+ * abort. A launch failure, an exceeded limit, a nonzero exit or invalid output fails the invocation: it gives no
+ * result and one `hooks.invocation-failed` report. The handlers of all plugins run with bounded concurrency and no
+ * order. The format core combines their results. The runner does not decide what a failure does to the Agent loop.
+ */
+import type { PluginHookEvent, PluginHookHandler, PluginHookInput, PluginHookResult, PluginReport } from "@vite-hub/internal/agent-plugins"
+import type { SandboxProcess, SandboxSession } from "@vite-hub/sandbox"
+
+import { combinePluginHookContext, combinePreToolUse, combineStop, combineUserPromptSubmit, commandTokenForm, expandPluginArgs, parsePluginHookOutput, resolveContainedPath, resolvePluginRelativePath } from "@vite-hub/internal/agent-plugins"
+
+import { pluginDiagnostics } from "../plugin-diagnostics.ts"
+import { createBoundedTextAccumulator } from "./bounded-text.ts"
+
+/** One enabled plugin and its handlers for the event. Paths are paths in the session. */
+export interface PluginHookTarget {
+  key: string
+  root: string
+  /** Created before the first handler starts. */
+  dataDir: string
+  handlers: readonly PluginHookHandler[]
+}
+
+export interface RunPluginHookEventOptions<TEvent extends PluginHookEvent> {
+  event: TEvent
+  input: PluginHookInput<TEvent>
+  plugins: readonly PluginHookTarget[]
+  session: SandboxSession
+  /** Milliseconds for each handler. Default 60 000. */
+  timeout?: number
+  /** Handlers that run at the same time. Default 4. */
+  concurrency?: number
+  /** Bytes of stdout for each handler. Default 1 MiB. */
+  maxOutputBytes?: number
+  signal?: AbortSignal
+}
+
+export type PluginHookOutcome<TEvent extends PluginHookEvent> = PluginHookResult<TEvent> | { kind: "skipped", reports: PluginReport[] }
+
+/** What one handler did, for reports and telemetry. */
+export interface PluginHookHandlerRun<TEvent extends PluginHookEvent> {
+  plugin: string
+  /** Position of the handler in the event array of its plugin. */
+  index: number
+  command: string
+  outcome: PluginHookOutcome<TEvent>
+  exitCode?: number
+  /** The end of standard error. */
+  stderr: string
+  durationMs: number
+}
+
+const combiners = {
+  SessionStart: combinePluginHookContext,
+  UserPromptSubmit: (results: PluginHookResult<"UserPromptSubmit">[]) => combineUserPromptSubmit(results),
+  PreToolUse: (results: PluginHookResult<"PreToolUse">[]) => combinePreToolUse(results),
+  PostToolUse: combinePluginHookContext,
+  Stop: combineStop,
+}
+
+export type PluginHookEventResult<TEvent extends PluginHookEvent> = ReturnType<(typeof combiners)[TEvent]>
+
+export interface PluginHookEventRun<TEvent extends PluginHookEvent> {
+  result: PluginHookEventResult<TEvent>
+  handlers: PluginHookHandlerRun<TEvent>[]
+}
+
+const stderrLimit = 8192
+
+const launchScript = "exec env -i ${PATH+\"PATH=$PATH\"} ${HOME+\"HOME=$HOME\"} ${LANG+\"LANG=$LANG\"} ${TMPDIR+\"TMPDIR=$TMPDIR\"} \"PLUGIN_ROOT=$PLUGIN_ROOT\" \"PLUGIN_DATA=$PLUGIN_DATA\" \"$0\" \"$@\""
+
+interface PreparedPlugin {
+  root: string
+  data: string
+  realpath: (path: string) => Promise<string>
+}
+
+/** Run every handler of one event occurrence across `plugins` and combine their results. */
+export async function runPluginHookEvent<TEvent extends PluginHookEvent>(options: RunPluginHookEventOptions<TEvent>): Promise<PluginHookEventRun<TEvent>> {
+  const { event, plugins, session } = options
+  const stdin = JSON.stringify(options.input)
+  const directories = new Map<PluginHookTarget, Promise<PreparedPlugin>>()
+  const prepare = (plugin: PluginHookTarget) => directories.get(plugin) ?? directories.set(plugin, preparePlugin(session, plugin)).get(plugin)!
+  const jobs = plugins.flatMap(plugin => plugin.handlers.map((handler, index) => ({ plugin, handler, index })))
+  const handlers = await mapLimit(jobs, options.concurrency ?? 4, async ({ plugin, handler, index }): Promise<PluginHookHandlerRun<TEvent>> => {
+    const started = performance.now()
+    const run = await runHandler(event, plugin, handler, index, () => prepare(plugin), stdin, options)
+    return { plugin: plugin.key, index, command: handler.command, ...run, durationMs: performance.now() - started }
+  })
+  const results = handlers.flatMap(handler => handler.outcome.kind === "skipped" ? [] : [handler.outcome])
+  // SAFETY: `combiners[event]` takes the results of `event`; TypeScript cannot narrow the map with a type parameter.
+  const combine = (Object.hasOwn(combiners, event) ? combiners[event] : undefined) as (results: PluginHookResult<TEvent>[]) => PluginHookEventResult<TEvent>
+  return { result: combine(results), handlers }
+}
+
+async function preparePlugin(session: SandboxSession, plugin: PluginHookTarget): Promise<PreparedPlugin> {
+  if (!session.fs.realpath) throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "cannot resolve real paths" })
+  const realpath = session.fs.realpath.bind(session.fs)
+  await session.fs.mkdir(plugin.dataDir, { recursive: true })
+  const [root, data] = await Promise.all([realpath(plugin.root), realpath(plugin.dataDir)])
+  return { root, data, realpath }
+}
+
+async function runHandler<TEvent extends PluginHookEvent>(
+  event: TEvent,
+  plugin: PluginHookTarget,
+  handler: PluginHookHandler,
+  index: number,
+  prepare: () => Promise<PreparedPlugin>,
+  stdin: string,
+  options: RunPluginHookEventOptions<TEvent>,
+): Promise<Pick<PluginHookHandlerRun<TEvent>, "outcome" | "exitCode" | "stderr">> {
+  const path = ["hooks", event, index]
+  const fail = (message: string, reports: PluginReport[] = [], exitCode?: number, stderr = "") => ({
+    outcome: { kind: "failed" as const, reports: [{ code: "hooks.invocation-failed", message: `Hook handler "${handler.command}" failed: ${message}`, path }, ...reports] },
+    exitCode,
+    stderr,
+  })
+  let prepared: PreparedPlugin
+  let command: string | undefined
+  try {
+    prepared = await prepare()
+    command = await resolveCommand(handler.command, plugin.root, prepared.realpath)
+  }
+  catch (error) {
+    return fail(error instanceof Error ? error.message : String(error))
+  }
+  if (command === undefined) {
+    return { outcome: { kind: "skipped", reports: [{ code: "hooks.handler-invalid", message: `Hook command "${handler.command}" does not resolve to a file in the plugin root.`, path: [...path, "command"] }] }, stderr: "" }
+  }
+  const args = expandPluginArgs(handler.args, prepared)
+  const exit = await runProcess(command, args, plugin.root, prepared, stdin, options)
+  if ("failure" in exit) return fail(exit.failure, [], exit.code, exit.stderr)
+  if (exit.code !== 0) return fail(`exited with status ${exit.code}`, [], exit.code, exit.stderr)
+  const text = decodeUtf8(exit.stdout)
+  if (text === undefined) return fail("stdout is not UTF-8", [], exit.code, exit.stderr)
+  const result = parsePluginHookOutput(event, text)
+  if (result.kind === "failed") return fail("invalid output", result.reports, exit.code, exit.stderr)
+  return { outcome: result, exitCode: exit.code, stderr: exit.stderr }
+}
+
+async function resolveCommand(command: string, root: string, realpath: PreparedPlugin["realpath"]): Promise<string | undefined> {
+  if (commandTokenForm(command) !== "plugin-relative") return command
+  const contained = resolvePluginRelativePath(command, root)
+  if (!contained) return
+  return await resolveContainedPath(contained, realpath).catch(() => undefined)
+}
+
+type ProcessExit = { code: number, stdout: Uint8Array, stderr: string } | { failure: string, code?: number, stderr: string }
+
+async function runProcess<TEvent extends PluginHookEvent>(
+  command: string,
+  args: string[],
+  cwd: string,
+  directories: PreparedPlugin,
+  stdin: string,
+  options: RunPluginHookEventOptions<TEvent>,
+): Promise<ProcessExit> {
+  const signal = options.signal
+  if (signal?.aborted) return { failure: "aborted before launch", stderr: "" }
+  if (!options.session.spawn) return { failure: "the Sandbox cannot start processes", stderr: "" }
+  let child: SandboxProcess
+  try {
+    child = await options.session.spawn("sh", ["-c", launchScript, command, ...args], {
+      cwd,
+      env: { PLUGIN_ROOT: directories.root, PLUGIN_DATA: directories.data },
+      stdin: true,
+    })
+  }
+  catch (error) {
+    return { failure: `could not launch: ${error instanceof Error ? error.message : String(error)}`, stderr: "" }
+  }
+  let stopped: string | undefined
+  const stop = (reason: string) => {
+    stopped ??= reason
+    child.kill("KILL").catch(() => undefined)
+  }
+  const timeout = options.timeout ?? 60_000
+  const timer = setTimeout(() => stop(`timed out after ${timeout} ms`), timeout)
+  const onAbort = () => stop("aborted")
+  signal?.addEventListener("abort", onAbort, { once: true })
+  try {
+    if (!child.stdin) {
+      stop("the Sandbox does not forward stdin")
+    }
+    else {
+      const writer = child.stdin.getWriter()
+      writer.write(new TextEncoder().encode(stdin)).then(() => writer.close()).catch(() => undefined)
+    }
+    const maxOutputBytes = options.maxOutputBytes ?? 1_048_576
+    const [stdout, stderr, exit] = await Promise.all([
+      readCapped(child.stdout, maxOutputBytes, () => stop(`stdout passed ${maxOutputBytes} bytes`)),
+      readTail(child.stderr),
+      child.wait(),
+    ])
+    if (stopped) return { failure: stopped, code: exit.code, stderr }
+    return { code: exit.code, stdout, stderr }
+  }
+  finally {
+    clearTimeout(timer)
+    signal?.removeEventListener("abort", onAbort)
+  }
+}
+
+async function readCapped(stream: ReadableStream<Uint8Array>, limit: number, exceeded: () => void): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for await (const chunk of stream) {
+    size += chunk.byteLength
+    if (size > limit) {
+      exceeded()
+      continue
+    }
+    chunks.push(chunk)
+  }
+  const bytes = new Uint8Array(Math.min(size, limit))
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
+}
+
+async function readTail(stream: ReadableStream<Uint8Array>): Promise<string> {
+  const tail = createBoundedTextAccumulator(stderrLimit)
+  const decoder = new TextDecoder()
+  for await (const chunk of stream) tail.append(decoder.decode(chunk, { stream: true }))
+  tail.append(decoder.decode())
+  return tail.value()
+}
+
+function decodeUtf8(bytes: Uint8Array): string | undefined {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+  }
+  catch {
+    return undefined
+  }
+}
+
+async function mapLimit<TItem, TResult>(items: readonly TItem[], limit: number, run: (item: TItem) => Promise<TResult>): Promise<TResult[]> {
+  const results: TResult[] = Array.from({ length: items.length })
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++
+      results[index] = await run(items[index]!)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
+  return results
+}
