@@ -360,7 +360,7 @@ export function createLibsqlAgentInvocationStore(options: LibsqlAgentInvocationS
 }
 
 export function createFileBackedWasmJournalStore(options: LibsqlAgentInvocationStoreOptions & { client: Client }, backingFile: string): Required<AgentInvocationStore> {
-  return createSqliteJournalStore(options, backingFile)
+  return markInstanceLocalAgentInvocationStore(createSqliteJournalStore(options, backingFile))
 }
 
 function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, backingFile?: string): Required<AgentInvocationStore> {
