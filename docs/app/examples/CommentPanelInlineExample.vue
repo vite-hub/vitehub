@@ -39,9 +39,14 @@ const sources = [
 ];
 const active = ref(["app", "import"]);
 const state = useComments({ client, hotkey: false, subject });
+const threads = computed(() => state.threads.value.filter((item) => active.value.includes(item.messages[0]?.actor?.via ? "import" : "app")));
 const comments = {
   ...state,
-  threads: computed(() => state.threads.value.filter((item) => active.value.includes(item.messages[0]?.actor?.via ? "import" : "app"))),
+  threads,
+  counts: computed(() => ({
+    open: threads.value.filter((item) => item.status === "open").length,
+    resolved: threads.value.filter((item) => item.status === "resolved").length,
+  })),
 };
 </script>
 

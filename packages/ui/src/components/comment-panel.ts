@@ -4,6 +4,7 @@ import { RollNumber } from "./motion.ts";
 import { type CommentCan, type CommentsState, provideComments, useComments, useCommentsContext } from "../headless/comments.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { useCommentAttachments } from "../internal/comment-attachments.ts";
+import { shakeDirtyComposers } from "../internal/comment-outside.ts";
 import CommentRow from "../../registry/comments/CommentRow.vue";
 import { rowSlotScope } from "../../registry/comments/row.ts";
 import type { CommentRowSlots } from "../../registry/comments/types.ts";
@@ -111,10 +112,10 @@ export const CommentPanel = defineComponent({
     const scoped = computed(() =>
       state.threads.value.filter((thread) => state.scope.value === "site" || sameSubject(thread.subject, state.subject.value)),
     );
-    const rows = computed(() =>
-      scoped.value.filter((thread) => thread.status === status.value),
-    );
     const opened = useSelectedComment(state.threads, threadId);
+    const rows = computed(() =>
+      scoped.value.filter((thread) => thread.status === status.value || (props.inline && thread.id === opened.value?.id)),
+    );
     const single = computed(() => (props.inline ? undefined : opened.value));
 
     watch(opened, (thread, _previous, onCleanup) => {
@@ -144,6 +145,8 @@ export const CommentPanel = defineComponent({
       emit("update:activeSources", next);
     }
     function select(thread: CommentThreadModel) {
+      const expanded = props.inline ? root.value?.querySelector<HTMLElement>("[data-slot='comment-thread']") : null;
+      if (expanded && shakeDirtyComposers(expanded)) return;
       emit("select", thread);
       setThread(thread.id);
       void nextTick(() => root.value?.querySelector<HTMLElement>("[data-slot='comment-thread']")?.focus());
@@ -221,7 +224,7 @@ export const CommentPanel = defineComponent({
       return found.sort((a, b) => Number(a.label !== undefined) - Number(b.label !== undefined));
     });
     const row = (thread: CommentThreadModel) =>
-      h("li", { "data-thread-id": thread.id, key: thread.id }, [
+      h("li", { ...(props.inline ? { "data-thread-id": thread.id } : {}), key: thread.id }, [
         props.inline && opened.value?.id === thread.id ? threadView(thread) : h(
           "button",
           {
