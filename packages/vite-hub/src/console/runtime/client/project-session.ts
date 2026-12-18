@@ -61,7 +61,7 @@ export type ConsoleProjectGate =
   | { kind: "ready" }
 
 /** The pages of an `account` Console outside the projects. Each one has its own path, such as `/team`. */
-export const consoleAccountPages = ["home", "team", "team-settings", "env-values", "mcp-client", "settings"] as const
+export const consoleAccountPages = ["home", "team", "team-settings", "env-values", "mcp-client", "trash", "settings"] as const
 export type ConsoleAccountPage = typeof consoleAccountPages[number]
 
 function accountPageOf({ home, pathname }: ConsoleAccountBoot): ConsoleAccountPage | undefined {
@@ -319,12 +319,12 @@ export function switchConsoleProject(id: string): void {
   void openConsoleProject()
 }
 
-/** Unlink a project from the team of an `account` Console. The project itself does not change. */
+/** Move a project of the team of an `account` Console to Trash. The project itself does not change. */
 export async function forgetConsoleProject(id: string): Promise<void> {
   const projects = useState()
   if (projects.mode !== "account" || !projects.store.get(id)) return
-  const { unlinkConsoleAccountProject } = await import("./account")
-  await unlinkConsoleAccountProject(id)
+  const { archiveConsoleAccountProject } = await import("./account")
+  await archiveConsoleAccountProject(id)
   reloadConsoleAccount()
 }
 
@@ -926,12 +926,14 @@ export async function renameAccountProject(id: string, label: string): Promise<v
 
 /**
  * Load the Console again from its home page, such as after a sign-in, a team switch, or a new project. The account
- * changed, so the next page must not open from the stored one: the stored answers go first.
+ * changed, so the next page must not open from the stored one: the stored answers go first. With `page`, the Console
+ * opens that account page, such as Trash after a restore.
  */
-export function reloadConsoleAccount(): void {
+export function reloadConsoleAccount(page?: ConsoleAccountPage): void {
   const projects = useState()
   const gate = projects.gate.value
-  reloadConsolePage(gate.kind === "account" && gate.invitation ? appsPath(projects.home) : projects.home)
+  if (page) reloadConsolePage(`${projects.home.replace(/\/+$/, "")}/${page}`)
+  else reloadConsolePage(gate.kind === "account" && gate.invitation ? appsPath(projects.home) : projects.home)
 }
 
 /** Sign out of the Console, delete the stored answers in every tab, and load the Console again. */
