@@ -25,7 +25,6 @@ import ConsoleDocsButton from "./console-docs-button.vue";
 import ConsoleProjectSwitcher from "./console-project-switcher.vue";
 import ConsoleSidebar from "./console-sidebar.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
-import ConsoleSidebarTrigger from "./console-sidebar-trigger.vue";
 import ConsoleToaster from "./console-toaster.vue";
 import Icon from "./console-icon.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
@@ -258,9 +257,6 @@ async function retry(): Promise<void> {
     <ConsoleDashboardPanel id="console-account-page" body-class="flex flex-col flex-1 overflow-y-auto min-h-0 gap-0 sm:gap-0 p-0 sm:p-0">
       <template #header>
         <ConsoleDashboardNavbar title-tag="div">
-          <template #leading>
-            <ConsoleSidebarTrigger />
-          </template>
           <template #title>
             <span class="flex min-w-0 items-center gap-2 text-sm">
               <template v-if="page === 'app' && projects.current.value">

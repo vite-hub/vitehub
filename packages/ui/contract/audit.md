@@ -9,6 +9,7 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 | Family | Today | Redesigned | Breaks | Unit |
 | --- | --- | --- | --- | --- |
 | `PrimitiveRailLayout`, `PrimitiveRailSidebar`, `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem` | Section navigation, sidebar and page slots, a sidebar set from the page, a drawer sidebar beside the rail | Use the render slot for links and the default slot for icons | none | U4 |
+| `SidebarFooter` | Registry footer with a default slot | Export the footer and add `stacked`, `#actions` and `#trailing` | none | U4 |
 | `Button`, `Icon`, `Tooltip`, `TabList` | Shared actions, icon provider, hints and view switches | Use slots for the button icons and tab labels | none | U4 |
 | `Empty` | `title`, `description`, `tone`, `size`, `variant` | Keep the default slot and add icon and action slots | none | U4 |
 | `Status`, `StatusIndicator`, `StatusLabel` | `StatusProps { tone, size: "sm" \| "md", colored, pulse, label }`; `#default` on Status and StatusLabel | Export props types for both parts and a slots type for StatusLabel | none | U2 pilot |
