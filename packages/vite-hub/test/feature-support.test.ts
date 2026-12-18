@@ -8,6 +8,7 @@ import type { ViteHubHost } from "@vite-hub/internal/deployment"
 import { resolveDeploymentPlan } from "@vite-hub/internal/deployment"
 import type { FeatureId } from "@vite-hub/internal/features"
 import { featureIds, features, featureSupport } from "@vite-hub/internal/features"
+import type { hubAgent } from "@vite-hub/agent/vite"
 import type { hubSource } from "@vite-hub/source/vite"
 import type { Plugin, PluginOption } from "vite"
 
@@ -105,6 +106,18 @@ describe("feature catalog host checks", () => {
         expect(webhook).toContain('useQueue("vitehub-content-prewarm").send(job)')
         expect(queues).toMatchObject([{ name: "vitehub-content-prewarm" }])
       }
+    }
+    finally {
+      await rm(projectRoot, { recursive: true, force: true })
+    }
+  })
+
+  it.each(["node", "cloudflare", "vercel"] as const)("adds the Agent turn queue on Vercel only, for %s", async (host) => {
+    const projectRoot = await mkdtemp(join(tmpdir(), "agent-turn-queue-host-"))
+    try {
+      const agent = findPlugin(vitehub({ agent: true, host, queue: true, workflow: true }), "@vite-hub/agent/vite") as ReturnType<typeof hubAgent>
+      const queues = await agent.vitehub?.queues?.({ projectRoot, root: projectRoot })
+      expect(queues).toMatchObject(host === "vercel" ? [{ name: "vitehub/agent-turns" }] : [])
     }
     finally {
       await rm(projectRoot, { recursive: true, force: true })

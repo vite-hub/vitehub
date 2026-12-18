@@ -42,9 +42,9 @@ In Nuxt a button with `to` uses Nuxt Link. In Vue it uses an anchor unless you p
 
 Import components from the root. A production build keeps only the components that the app imports. `markdown-editor` and `workspace` have their own entries because their dependencies are large, and a chat page must not load them. The components do not need a ViteHub Agent: `Chat` and `PromptInput` render the messages and status of any AI SDK chat, such as `new Chat()` of `@ai-sdk/vue` on a route that returns `streamText().toUIMessageStreamResponse()`.
 
-`vite-hub/nuxt` registers the `vitehub` Iconify collection, so `i-vitehub-kv` works in the `Icon` component of `@nuxt/icon`. Import `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem`, and `PrimitiveRailLayout` from `@vite-hub/ui/primitive-rail`. The `@vite-hub/docs/primitive-rail` entry keeps the docs link and icon props. Load `@vite-hub/ui/styles/primitive-rail.css` or the full `@vite-hub/ui/styles.css`.
+`vite-hub/nuxt` registers the `vitehub` Iconify collection, so `i-vitehub-kv` works in the `Icon` component of `@nuxt/icon`. Import `PrimitiveRail`, `PrimitiveRailGroup`, `PrimitiveRailItem`, `PrimitiveRailLayout`, and `PrimitiveRailSidebar` from `@vite-hub/ui/primitive-rail`. The `@vite-hub/docs/primitive-rail` entry keeps the docs link and icon props. Load `@vite-hub/ui/styles/primitive-rail.css` or the full `@vite-hub/ui/styles.css`.
 
-Give the layout a parent with a height. The icon rail expands over the sidebar. The sidebar and content scroll separately. Set `--vh-rail-sidebar-width` to change the default width of 16rem. The sidebar takes at most half the layout width. In containers narrower than 40rem it moves above the page and takes at most a third of the height. Omit the sidebar slot when the section has no list.
+Give the layout a parent with a height. The icon rail expands over the sidebar. The sidebar and content scroll separately. Set `--vh-rail-sidebar-width` to change the default width of 16rem. The sidebar takes at most half the layout width. In containers narrower than 40rem it moves above the page and takes at most a third of the height, unless the layout is a `drawer`. Omit the sidebar slot when the section has no list.
 
 ```vue
 <PrimitiveRailLayout>
@@ -60,7 +60,22 @@ Give the layout a parent with a height. The icon rail expands over the sidebar. 
 </PrimitiveRailLayout>
 ```
 
-For narrow screens, bind `drawer` to your app’s breakpoint and `v-model:open` to a boolean ref. The same rail shows its labels in a modal drawer. Selecting a page closes it. A menu trigger with `aria-haspopup` keeps it open. Set `close-label` to translate the close button.
+When each page has its own sidebar, put a `PrimitiveRailSidebar` in the page and omit the `sidebar` slot. Its content shows in the sidebar of the layout while the page is mounted. On a narrow screen, set `drawer` on the layout and bind `v-model:open` to the button that opens the sidebar. The rail stays in its column and the open sidebar shows over the page beside it. Escape or a click on the page closes it. The area over the page is a button for assistive technology. Set `close-label` to translate its name. Close the sidebar yourself when the route changes.
+
+```vue
+<PrimitiveRailLayout v-model:open="open" :drawer="narrow">
+  <template #rail><AppRail /></template>
+  <RouterView />
+</PrimitiveRailLayout>
+
+<!-- In a page -->
+<PrimitiveRailSidebar><nav aria-label="Tables"><TableList /></nav></PrimitiveRailSidebar>
+<main><TableRows /></main>
+```
+
+A rail of your own gets the same behavior from two composables. `usePrimitiveRailLayout()` returns `sidebar`, `drawer` and `open` of the layout around it, so a rail that can stay open goes back to its icons while `sidebar` is true. `usePrimitiveRailExpansion({ item })` returns `expanded` and the `events` to bind on the rail: it expands after the pointer rests on it or the keyboard focus enters it, and closes when the person chooses an item.
+
+For narrow screens without a layout sidebar, bind `drawer` on the rail to your app’s breakpoint and `v-model:open` to a boolean ref. The same rail shows its labels in a modal drawer. Selecting a page closes it. A menu trigger with `aria-haspopup` keeps it open. Set `close-label` to translate the close button.
 
 ```vue
 <button v-if="narrow" type="button" aria-haspopup="dialog" @click="open = true">Menu</button>

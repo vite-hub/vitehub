@@ -34,8 +34,8 @@ describe("docus", () => {
     await expect(formatReport(run)).toMatchFileSnapshot(join(fixtures, "docus", "output", "report.txt"))
   })
 
-  it("leaves a host app's own controls and styles at their installed versions", async () => {
-    const host = { "@nuxt/ui": "4.12.0", tailwindcss: "4.3.5" }
+  it("keeps the host app's versions of Nuxt UI, Comark UI and Tailwind CSS", async () => {
+    const host = { "@nuxt/ui": "4.12.0", "comark-ui": "0.17.0", tailwindcss: "4.3.5" }
     const cwd = await createApp({
       "nuxt.config.ts": "export default defineNuxtConfig({ extends: 'docus', modules: ['@nuxt/ui'] })\n",
       "package.json": JSON.stringify({ dependencies: { docus: "^5.0.0", ...host } }),
