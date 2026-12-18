@@ -8,7 +8,7 @@ import { useShortcut } from "@ui-sdk/vue/shortcuts";
 import { TimeInput, TimeInputSegment } from "@ui-sdk/vue/time-input";
 import { useMediaQuery } from "@vueuse/core";
 import { computed, defineAsyncComponent, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
-import { AvatarStack, ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel, CopyButton, DocumentHeader, DocumentHeaderRow, Status, StatusIndicator, StatusLabel, useCopy, Workbench } from "@vite-hub/ui";
+import { AvatarStack, ConnectionStatus, ConnectionStatusIndicator, ConnectionStatusLabel, CopyButton, DocumentEditor, DocumentHeaderRow, Status, StatusIndicator, StatusLabel, useCopy, Workbench } from "@vite-hub/ui";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import {
   consoleDocumentSlug,
@@ -2055,7 +2055,11 @@ const menuItems = computed(() => [[
           Read-only. You can read drafts of this collection but not change them.
         </p>
 
-        <DocumentHeader v-model:expanded="metaExpanded" :class="{ 'mb-0 border-b-0 pb-1': mode === 'rich' && seoPanel }">
+        <DocumentEditor
+          v-model:expanded="metaExpanded"
+          :mode="mode"
+          :class="{ '*:data-[slot=document-header]:mb-0 *:data-[slot=document-header]:border-b-0 *:data-[slot=document-header]:pb-1': mode === 'rich' && seoPanel }"
+        >
           <template v-if="back || localeOptions.length || schedule" #eyebrow>
             <RouterLink
               v-if="back"
@@ -2149,81 +2153,83 @@ const menuItems = computed(() => [[
             </ConsoleTooltip>
           </template>
 
-          <DocumentHeaderRow v-if="headerStatus || liveActive || sessionOthers.length || sessionsUnchecked" label="Status">
-            <template #icon><Icon name="i-lucide-circle-dot" /></template>
-            <span class="inline-flex flex-wrap items-center gap-2" role="status" aria-live="polite">
-              <Button
-                v-if="headerStatus?.action && !savingVisible"
-                data-variant="ghost"
-                data-size="xs"
-                @click="onHeaderAction(headerStatus.action)"
-              >
-                <Status :label="headerStatus.label" :tone="headerStatus.tone" class="underline decoration-dotted underline-offset-4" />
-              </Button>
-              <ConsoleTooltip v-else-if="headerStatus" :text="creating ? 'Create saves the first draft' : 'Drafts save as you type. ⌘S saves now.'">
-                <Status :tone="headerStatus.tone" :pulse="headerStatus.pending">
-                  <StatusIndicator />
-                  <StatusLabel>{{ headerStatus.label }}</StatusLabel>
-                  <span v-if="headerStatus.savedAt" class="inline-flex items-center gap-2 text-muted">
-                    <span class="ms-0.5 text-dimmed" aria-hidden="true">·</span>
-                    <ConsoleRelativeTime :value="headerStatus.savedAt" prefix="Saved" seconds />
-                  </span>
-                </Status>
-              </ConsoleTooltip>
-              <template v-if="liveActive">
-                <AvatarStack v-if="liveOthers.length" :people="liveOthers" :max="4" size="sm" variant="outline" />
-                <ConsoleTooltip text="Everyone here edits together. The draft saves a few seconds after typing stops.">
-                  <ConnectionStatus :status="liveStatus">
-                    <ConnectionStatusIndicator />
-                    <ConnectionStatusLabel v-slot="{ state: liveState }">{{ liveState === "connected" ? "Live" : liveState === "reconnecting" ? "Reconnecting…" : "Connecting…" }}</ConnectionStatusLabel>
-                  </ConnectionStatus>
+          <template #properties>
+            <DocumentHeaderRow v-if="headerStatus || liveActive || sessionOthers.length || sessionsUnchecked" label="Status">
+              <template #icon><Icon name="i-lucide-circle-dot" /></template>
+              <span class="inline-flex flex-wrap items-center gap-2" role="status" aria-live="polite">
+                <Button
+                  v-if="headerStatus?.action && !savingVisible"
+                  data-variant="ghost"
+                  data-size="xs"
+                  @click="onHeaderAction(headerStatus.action)"
+                >
+                  <Status :label="headerStatus.label" :tone="headerStatus.tone" class="underline decoration-dotted underline-offset-4" />
+                </Button>
+                <ConsoleTooltip v-else-if="headerStatus" :text="creating ? 'Create saves the first draft' : 'Drafts save as you type. ⌘S saves now.'">
+                  <Status :tone="headerStatus.tone" :pulse="headerStatus.pending">
+                    <StatusIndicator />
+                    <StatusLabel>{{ headerStatus.label }}</StatusLabel>
+                    <span v-if="headerStatus.savedAt" class="inline-flex items-center gap-2 text-muted">
+                      <span class="ms-0.5 text-dimmed" aria-hidden="true">·</span>
+                      <ConsoleRelativeTime :value="headerStatus.savedAt" prefix="Saved" seconds />
+                    </span>
+                  </Status>
                 </ConsoleTooltip>
-              </template>
-              <ConsolePresenceAvatars v-else-if="sessionOthers.length" :sessions="sessionOthers" :user="sessionPresence?.user" />
-              <ConsoleTooltip v-if="!liveActive && liveUnavailableReason && sessionOthers.length" :text="liveUnavailableReason">
-                <Status :label="consoleLiveUnavailable" />
-              </ConsoleTooltip>
-              <ConsoleTooltip v-if="sessionsUnchecked" :text="sessionPresence?.reason ?? 'The Console could not reach the server. Saves still refuse to overwrite a newer version.'">
-                <Status label="Can't check who else is editing" />
-              </ConsoleTooltip>
-            </span>
-          </DocumentHeaderRow>
+                <template v-if="liveActive">
+                  <AvatarStack v-if="liveOthers.length" :people="liveOthers" :max="4" size="sm" variant="outline" />
+                  <ConsoleTooltip text="Everyone here edits together. The draft saves a few seconds after typing stops.">
+                    <ConnectionStatus :status="liveStatus">
+                      <ConnectionStatusIndicator />
+                      <ConnectionStatusLabel v-slot="{ state: liveState }">{{ liveState === "connected" ? "Live" : liveState === "reconnecting" ? "Reconnecting…" : "Connecting…" }}</ConnectionStatusLabel>
+                    </ConnectionStatus>
+                  </ConsoleTooltip>
+                </template>
+                <ConsolePresenceAvatars v-else-if="sessionOthers.length" :sessions="sessionOthers" :user="sessionPresence?.user" />
+                <ConsoleTooltip v-if="!liveActive && liveUnavailableReason && sessionOthers.length" :text="liveUnavailableReason">
+                  <Status :label="consoleLiveUnavailable" />
+                </ConsoleTooltip>
+                <ConsoleTooltip v-if="sessionsUnchecked" :text="sessionPresence?.reason ?? 'The Console could not reach the server. Saves still refuse to overwrite a newer version.'">
+                  <Status label="Can't check who else is editing" />
+                </ConsoleTooltip>
+              </span>
+            </DocumentHeaderRow>
 
-          <ConsolePropertyRow v-if="creating && folders.length > 1" icon="i-lucide-folder" label="Folder" control="field-folder">
-            <ConsoleSelect
-              id="field-folder"
-              v-model="folderIndex"
-              class="w-full font-mono"
-              variant="ghost"
-              :items="folders.map((entry, index) => ({ label: entry.folder || '/', value: index }))"
-            />
-          </ConsolePropertyRow>
-          <ConsolePropertyRow v-if="creating" icon="i-lucide-file" label="Id" control="field-id" :error="idError" :missing="!newId.trim() && !idError">
-            <ConsoleInput
-              id="field-id"
-              v-model="newId"
-              class="w-full font-mono"
-              variant="ghost"
-              placeholder="hello-world"
-              :aria-invalid="idError ? 'true' : undefined"
-              :aria-describedby="idError ? 'field-id-error' : 'field-id-hint'"
-              @update:model-value="idEdited = true"
-            />
-            <p id="field-id-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs wrap-anywhere text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</p>
-          </ConsolePropertyRow>
+            <ConsolePropertyRow v-if="creating && folders.length > 1" icon="i-lucide-folder" label="Folder" control="field-folder">
+              <ConsoleSelect
+                id="field-folder"
+                v-model="folderIndex"
+                class="w-full font-mono"
+                variant="ghost"
+                :items="folders.map((entry, index) => ({ label: entry.folder || '/', value: index }))"
+              />
+            </ConsolePropertyRow>
+            <ConsolePropertyRow v-if="creating" icon="i-lucide-file" label="Id" control="field-id" :error="idError" :missing="!newId.trim() && !idError">
+              <ConsoleInput
+                id="field-id"
+                v-model="newId"
+                class="w-full font-mono"
+                variant="ghost"
+                placeholder="hello-world"
+                :aria-invalid="idError ? 'true' : undefined"
+                :aria-describedby="idError ? 'field-id-error' : 'field-id-hint'"
+                @update:model-value="idEdited = true"
+              />
+              <p id="field-id-hint" class="px-2.5 pt-0.5 pb-1.5 text-xs wrap-anywhere text-dimmed">{{ `${folders[folderIndex]?.folder ?? ''}${newId || 'hello-world'}${fileExtension}` }}</p>
+            </ConsolePropertyRow>
 
-          <ConsoleSchemaForm
-            v-if="mode === 'rich' && hasBody && primaryMetaFields.length"
-            v-model="draft.data"
-            :schema="collection.schema"
-            :only="primaryMetaFields"
-            :errors="fieldErrors"
-            :disabled="!editable"
-            unfolded
-            @submit="saveFromShortcut"
-            @focusin="onFieldFocus"
-            @focusout="onFieldBlur"
-          />
+            <ConsoleSchemaForm
+              v-if="mode === 'rich' && hasBody && primaryMetaFields.length"
+              v-model="draft.data"
+              :schema="collection.schema"
+              :only="primaryMetaFields"
+              :errors="fieldErrors"
+              :disabled="!editable"
+              unfolded
+              @submit="saveFromShortcut"
+              @focusin="onFieldFocus"
+              @focusout="onFieldBlur"
+            />
+          </template>
 
           <template v-if="mode === 'rich' && (base || (hasBody && secondaryMetaFields.length) || (canWrite && !creating && !missing && !deleted && !loadError && !locale))" #more>
             <DocumentHeaderRow v-if="base?.url" label="URL">
@@ -2313,97 +2319,99 @@ const menuItems = computed(() => [[
               @focusout="onFieldBlur"
             />
           </template>
-        </DocumentHeader>
 
-        <template v-if="mode === 'rich'">
-          <template v-if="seoPanel">
-            <ConsoleTabs v-model="pageTab" segmented :items="[{ value: 'content', label: 'Content' }, { value: 'seo', label: 'SEO' }]" aria-label="Page editor" class="mb-5 w-fit" />
-            <section v-if="pageTab === 'seo'" class="vitehub-document-seo" aria-label="Page SEO">
-              <p class="mb-4 text-sm text-muted">Leave a field empty to use the page default.</p>
-              <ConsoleSeoPanel v-bind="seoPanel" embedded @update:model-value="updateSeo" />
+          <template #body>
+            <template v-if="mode === 'rich'">
+              <template v-if="seoPanel">
+                <ConsoleTabs v-model="pageTab" segmented :items="[{ value: 'content', label: 'Content' }, { value: 'seo', label: 'SEO' }]" aria-label="Page editor" class="mb-5 w-fit" />
+                <section v-if="pageTab === 'seo'" class="vitehub-document-seo" aria-label="Page SEO">
+                  <p class="mb-4 text-sm text-muted">Leave a field empty to use the page default.</p>
+                  <ConsoleSeoPanel v-bind="seoPanel" embedded @update:model-value="updateSeo" />
+                </section>
+              </template>
+              <ConsoleSchemaForm
+                v-if="!hasBody"
+                v-show="showBody"
+                v-model="draft.data"
+                :schema="collection.schema"
+                :exclude="[titleField?.name, seoField?.name].filter(name => name !== undefined)"
+                :errors="fieldErrors"
+                :disabled="!editable"
+                unfolded
+                @submit="saveFromShortcut"
+                @focusin="onFieldFocus"
+                @focusout="onFieldBlur"
+              />
+            </template>
+
+            <section v-else class="mb-4 grid gap-3" aria-label="Stored file">
+              <div class="flex flex-wrap items-center gap-2 text-xs text-muted">
+                <Icon name="i-lucide-file-code" class="size-4 shrink-0" aria-hidden="true" />
+                <span class="font-mono text-highlighted">{{ base?.path }}</span>
+                <span class="ms-auto">{{ liveActive ? "Read-only during a live session. Edit in Rich." : dataDirty ? "Fields are saving…" : "Fields are read-only here. Edit them in Rich." }}</span>
+              </div>
+              <pre
+                v-if="sourceParts?.frontmatter"
+                class="overflow-x-auto rounded-lg bg-muted px-4 py-3 font-mono text-[13px]/6 text-muted select-text"
+                aria-label="Frontmatter, read-only"
+              >{{ sourceParts.frontmatter.trimEnd() }}</pre>
             </section>
+
+            <!-- Live: the body is the room. Each new room seed mounts a new editor. -->
+            <ConsoleMarkdownEditor
+              v-if="hasBody && liveBinding"
+              v-show="showBody"
+              :key="`live-${liveEpoch}`"
+              ref="bodyEditor"
+              :model-value="draft.body"
+              :live="liveBinding"
+              :active="mode === 'rich'"
+              :collection="collection.name"
+              :components="collection.components"
+              :reveal="previewUrl && base ? showInLive : undefined"
+              :document-id="id"
+              :page="base?.url ?? undefined"
+              :disabled="!editable"
+              label="Body"
+              @change="onBodyChange"
+              @outline="outline = $event"
+            />
+            <div v-else-if="hasBody && liveRoom" v-show="showBody" class="flex min-h-[40vh] items-start gap-2 text-[13px] text-muted" role="status">
+              <Icon name="i-lucide-loader-circle" class="mt-0.5 size-4 animate-spin" aria-hidden="true" />
+              Joining the live session…
+            </div>
+            <ConsoleMarkdownEditor
+              v-else-if="hasBody"
+              v-show="showBody"
+              ref="bodyEditor"
+              v-model="draft.body"
+              :active="mode === 'rich'"
+              :collection="collection.name"
+              :components="collection.components"
+              :reveal="previewUrl && base ? showInLive : undefined"
+              :document-id="creating ? undefined : id"
+              :page="base?.url ?? undefined"
+              :disabled="!editable"
+              label="Body"
+              @outline="outline = $event"
+            />
+            <pre
+              v-if="hasBody && mode === 'source' && liveActive"
+              class="min-h-80 overflow-x-auto font-mono text-[13px] leading-6 whitespace-pre-wrap text-muted select-text"
+              aria-label="Markdown body as last saved, read-only"
+            >{{ sourceParts?.body ?? draft.body }}</pre>
+            <ConsoleTextarea
+              v-else-if="hasBody && mode === 'source'"
+              v-model="draft.body"
+              :disabled="!editable"
+              autoresize
+              :rows="16"
+              variant="none"
+              class="w-full font-mono"
+              aria-label="Markdown body"
+            />
           </template>
-          <ConsoleSchemaForm
-            v-if="!hasBody"
-            v-show="showBody"
-            v-model="draft.data"
-            :schema="collection.schema"
-            :exclude="[titleField?.name, seoField?.name].filter(name => name !== undefined)"
-            :errors="fieldErrors"
-            :disabled="!editable"
-            unfolded
-            @submit="saveFromShortcut"
-            @focusin="onFieldFocus"
-            @focusout="onFieldBlur"
-          />
-        </template>
-
-        <section v-else class="mb-4 grid gap-3" aria-label="Stored file">
-          <div class="flex flex-wrap items-center gap-2 text-xs text-muted">
-            <Icon name="i-lucide-file-code" class="size-4 shrink-0" aria-hidden="true" />
-            <span class="font-mono text-highlighted">{{ base?.path }}</span>
-            <span class="ms-auto">{{ liveActive ? "Read-only during a live session. Edit in Rich." : dataDirty ? "Fields are saving…" : "Fields are read-only here. Edit them in Rich." }}</span>
-          </div>
-          <pre
-            v-if="sourceParts?.frontmatter"
-            class="overflow-x-auto rounded-lg bg-muted px-4 py-3 font-mono text-[13px]/6 text-muted select-text"
-            aria-label="Frontmatter, read-only"
-          >{{ sourceParts.frontmatter.trimEnd() }}</pre>
-        </section>
-
-        <!-- Live: the body is the room. Each new room seed mounts a new editor. -->
-        <ConsoleMarkdownEditor
-          v-if="hasBody && liveBinding"
-          v-show="showBody"
-          :key="`live-${liveEpoch}`"
-          ref="bodyEditor"
-          :model-value="draft.body"
-          :live="liveBinding"
-          :active="mode === 'rich'"
-          :collection="collection.name"
-          :components="collection.components"
-          :reveal="previewUrl && base ? showInLive : undefined"
-          :document-id="id"
-          :page="base?.url ?? undefined"
-          :disabled="!editable"
-          label="Body"
-          @change="onBodyChange"
-          @outline="outline = $event"
-        />
-        <div v-else-if="hasBody && liveRoom" v-show="showBody" class="flex min-h-[40vh] items-start gap-2 text-[13px] text-muted" role="status">
-          <Icon name="i-lucide-loader-circle" class="mt-0.5 size-4 animate-spin" aria-hidden="true" />
-          Joining the live session…
-        </div>
-        <ConsoleMarkdownEditor
-          v-else-if="hasBody"
-          v-show="showBody"
-          ref="bodyEditor"
-          v-model="draft.body"
-          :active="mode === 'rich'"
-          :collection="collection.name"
-          :components="collection.components"
-          :reveal="previewUrl && base ? showInLive : undefined"
-          :document-id="creating ? undefined : id"
-          :page="base?.url ?? undefined"
-          :disabled="!editable"
-          label="Body"
-          @outline="outline = $event"
-        />
-        <pre
-          v-if="hasBody && mode === 'source' && liveActive"
-          class="min-h-80 overflow-x-auto font-mono text-[13px] leading-6 whitespace-pre-wrap text-muted select-text"
-          aria-label="Markdown body as last saved, read-only"
-        >{{ sourceParts?.body ?? draft.body }}</pre>
-        <ConsoleTextarea
-          v-else-if="hasBody && mode === 'source'"
-          v-model="draft.body"
-          :disabled="!editable"
-          autoresize
-          :rows="16"
-          variant="none"
-          class="w-full font-mono"
-          aria-label="Markdown body"
-        />
+        </DocumentEditor>
       </article>
 
       <ConsoleDocumentPill
