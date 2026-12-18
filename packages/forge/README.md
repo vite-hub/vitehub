@@ -70,6 +70,24 @@ For Gitea, `useForge()` uses `VITEHUB_GITEA_WEBHOOK_SECRET` (or `FORGES_GITEA_WE
 
 `@vite-hub/forge/build/node` exports `readForgeBuild(root, env)`, the commit, branch, repository and pull request of a build, from the CI or host, else Git. `VITEHUB_BUILD_COMMIT`, `VITEHUB_BUILD_BRANCH` and `VITEHUB_BUILD_REPOSITORY` each replace their own field. `@vite-hub/forge/build` has no Node code and exports `buildMetaName`, `buildMetaContent(build)` and `parseBuildMeta(content)` for the `<meta name="vitehub:build">` tag. The tag is a claim; check it against the Forge. See [Name the build of a page](https://vitehub.dev/docs/forge/server-api#name-the-build-of-a-page).
 
+## Tickets
+
+`@vite-hub/forge/tickets` reads the ticket that a pull request implements, with one shape for every tracker. `githubTickets(provider)` is the adapter for GitHub Issues. See [Read the ticket of a pull request](https://vitehub.dev/docs/forge/server-api#read-the-ticket-of-a-pull-request).
+
+| Call | Returns |
+| --- | --- |
+| `githubTickets(provider)` | A `TicketProvider` for GitHub Issues, from a `forges` provider. Its `source` is `"github"`, and the key of a ticket is `owner/name#number`. |
+| `tickets.get(ref)` | The `Ticket`, or `undefined` when the tracker has no such ticket or the credentials cannot see it. |
+| `tickets.events(ref)` | `TicketEvent[]`, oldest first: `opened`, `state`, `assignment`, `label`, `comment` or `other`, each with `at`, `actor` and a `summary`. |
+| `tickets.forPullRequest(pull)` | The `TicketRef` of each ticket that the pull request implements. On GitHub, the issues that the pull request closes. |
+| `tickets.setState(ref, state)` | Moves the ticket to one of `ticket.states`, by id. On GitHub, `open` reopens the issue and the other ids close it with that reason. |
+| `tickets.setChecklistItem(ref, item, done)` | Ticks or clears one item of `ticket.checklist`, by id. On GitHub, it edits the task list in the issue body. |
+| `tickets.capabilities` | `{ events, setState, setChecklistItem }`. A tracker without one of the writes has `false` and no method, so check it before you show the control. |
+
+A `Ticket` has `ref`, `sourceName`, `url`, `title`, `description` (Markdown), `state`, `states`, `assignees`, `priority`, `labels`, `checklist`, `pullRequests`, `createdAt` and `updatedAt`. A state has an `id`, a `name` and a `type`: `backlog`, `unstarted`, `started`, `completed` or `canceled`. Use `type` to style a state, because each tracker has its own names. On GitHub the states are `open`, `completed`, `not_planned` and `duplicate`, the checklist is the task list (`- [ ]`) of the issue body, which `description` also holds, and `priority` is absent.
+
+To add a tracker, return a `TicketProvider`: `source`, `name`, `capabilities`, `get()`, `events()` and `forPullRequest()`, plus `setState()` and `setChecklistItem()` where the tracker can write. Map each state of the tracker to a `type`, and its priority to `urgent`, `high`, `medium` or `low`.
+
 ## Public imports
 
 `useForge()` and `checkForge()` are the app API. The other exports are the building blocks that ViteHub packages use.
