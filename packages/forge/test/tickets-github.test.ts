@@ -1,4 +1,6 @@
+import { ForgeApiError, NotFoundError } from "forges"
 import { fake } from "forges/fake"
+import type { ForgeProvider, ThreadRef } from "forges"
 import type { FakeOptions } from "forges/fake"
 import { describe, expect, it } from "vitest"
 
@@ -36,6 +38,10 @@ function tracker(support?: FakeOptions["support"]) {
   const issue = forge.store.repos.get("acme/app")!.threads.get("12")!.thread
   issue.labels = [{ name: "bug", colour: "d73a4a" }, { name: "calendar", colour: "1d76db" }]
   return { forge, issue, pull: forge.store.repos.get("acme/app")!.threads.get("14")!.thread.ref, tickets: githubTickets(forge) }
+}
+
+function withThreads(forge: ForgeProvider, threads: Partial<ForgeProvider["threads"]>): ForgeProvider {
+  return Object.assign(Object.create(forge), { threads: Object.assign(Object.create(forge.threads), threads) })
 }
 
 describe("githubTickets()", () => {
@@ -127,5 +133,59 @@ describe("githubTickets()", () => {
   it("finds the tickets that a pull request closes", async () => {
     const { pull, tickets } = tracker()
     expect(await tickets.forPullRequest(pull)).toEqual([ref])
+  })
+  it("does not read or write a pull request as a ticket", async () => {
+    const { forge } = tracker()
+    const tickets = githubTickets(withThreads(forge, {
+      get: (thread: ThreadRef, options?: { signal?: AbortSignal }) => forge.threads.get({ ...thread, kind: forge.store.repos.get("acme/app")!.threads.get(thread.number)!.thread.kind }, options),
+    }))
+    const pull = { source: "github", key: "acme/app#14" }
+    expect(await tickets.get(pull)).toBeUndefined()
+    await expect(tickets.setState(pull, "completed")).rejects.toBeInstanceOf(NotFoundError)
+    await expect(tickets.setChecklistItem(pull, "0", true)).rejects.toBeInstanceOf(NotFoundError)
+    await expect(tickets.events(pull)).rejects.toBeInstanceOf(NotFoundError)
+    expect(forge.store.repos.get("acme/app")!.threads.get("14")!.thread.state).toBe("open")
+  })
+
+  it("returns undefined for a missing issue when the closing pull requests fail first", async () => {
+    const { forge } = tracker()
+    const tickets = githubTickets(withThreads(forge, {
+      get: async (thread: ThreadRef, options?: { signal?: AbortSignal }) => {
+        await new Promise(resolve => setTimeout(resolve, 10))
+        return forge.threads.get(thread, options)
+      },
+      closingPullRequests: async function* () {
+        yield* []
+        throw new ForgeApiError("GraphQL ClosingPullRequests failed: Could not resolve to an Issue.", 200, "")
+      },
+    }))
+    expect(await tickets.get({ source: "github", key: "acme/app#99" })).toBeUndefined()
+  })
+
+  it("rejects a state that a GitHub issue does not have, before it sends anything", async () => {
+    const { issue, tickets } = tracker()
+    await expect(tickets.setState(ref, "reopened")).rejects.toBeInstanceOf(TypeError)
+    expect(issue.state).toBe("open")
+  })
+
+  it("skips task lines in code fences and HTML comments, as GitHub does", async () => {
+    const { issue, tickets } = tracker()
+    issue.body = [
+      "<!--",
+      "- [ ] A template hint",
+      "-->",
+      "```",
+      "~~~",
+      "- [ ] Inside the backtick fence",
+      "```",
+      "````md",
+      "```",
+      "- [ ] Inside the four-backtick fence",
+      "````",
+      "- [ ] The real task",
+    ].join("\n")
+    expect((await tickets.get(ref))!.checklist).toEqual([{ id: "0", text: "The real task", done: false }])
+    await tickets.setChecklistItem(ref, "0", true)
+    expect(issue.body.split("\n").at(-1)).toBe("- [x] The real task")
   })
 })

@@ -206,16 +206,16 @@ export default defineEventHandler(async (event) => {
 | Call | Returns |
 | --- | --- |
 | `githubTickets(provider)` | A `TicketProvider` for GitHub Issues, from a `forges` provider. Its `source` is `"github"`, and the key of a ticket is `owner/name#number`. |
-| `tickets.get(ref)` | The `Ticket`, or `undefined` when the tracker has no such ticket or the credentials cannot see it. |
+| `tickets.get(ref)` | The `Ticket`, or `undefined` when the tracker has no such ticket or the credentials cannot see it. On GitHub, the number of a pull request is not a ticket. |
 | `tickets.events(ref)` | `TicketEvent[]`, oldest first: `opened`, `state`, `assignment`, `label`, `comment` or `other`, each with `at`, `actor` and a `summary`. |
 | `tickets.forPullRequest(pull)` | The `TicketRef` of each ticket that the pull request implements. On GitHub, the issues that the pull request closes. |
-| `tickets.setState(ref, state)` | Moves the ticket to one of `ticket.states`, by id. On GitHub, `open` reopens the issue and the other ids close it with that reason. |
+| `tickets.setState(ref, state)` | Moves the ticket to one of `ticket.states`, by id, and rejects any other id. On GitHub, `open` reopens the issue and the other ids close it with that reason. |
 | `tickets.setChecklistItem(ref, item, done)` | Ticks or clears one item of `ticket.checklist`, by id. On GitHub, it edits the task list in the issue body. |
 | `tickets.capabilities` | `{ events, setState, setChecklistItem }`. A tracker without one of the writes has `false` and no method, so check it before you show the control. |
 
-A `Ticket` has `ref`, `sourceName`, `url`, `title`, `description` (Markdown), `state`, `states`, `assignees`, `priority`, `labels`, `checklist`, `pullRequests`, `createdAt` and `updatedAt`. A state has an `id`, a `name` and a `type`: `backlog`, `unstarted`, `started`, `completed` or `canceled`. Use `type` to style a state, because each tracker has its own names. On GitHub the states are `open`, `completed`, `not_planned` and `duplicate`, the checklist is the task list (`- [ ]`) of the issue body, which `description` also holds, and `priority` is absent.
+A `Ticket` has `ref`, `sourceName`, `url`, `title`, `description` (Markdown), `state`, `states`, `assignees`, `priority`, `labels`, `checklist`, `pullRequests`, `createdAt` and `updatedAt`. A state has an `id`, a `name` and a `type`: `backlog`, `unstarted`, `started`, `completed` or `canceled`. Use `type` to style a state, because each tracker has its own names. On GitHub the states are `open`, `completed`, `not_planned` and `duplicate`, the checklist is the task list (`- [ ]`) of the issue body outside code blocks and HTML comments, which `description` also holds, and `priority` is absent.
 
-GitHub lists the pull requests that close an issue only with a token. With an anonymous provider, `pullRequests` is empty and `forPullRequest()` rejects. `events()` reads the issue and its timeline, and `get()` reads the issue and the pull requests that close it, so each call sends two requests. `setChecklistItem()` reads the body and writes it back, so an edit of the body between the two is lost.
+GitHub lists the pull requests that close an issue only with a token. With an anonymous provider, `pullRequests` is empty and `forPullRequest()` rejects. `events()` reads the issue and its timeline, `get()` reads the issue and the pull requests that close it, and `setState()` reads the issue to check that it is not a pull request, so each call sends two requests. `setChecklistItem()` reads the body and writes it back, so an edit of the body between the two is lost.
 
 ## Public imports
 
