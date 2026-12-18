@@ -30,6 +30,7 @@
     "test/document-header.test.ts",
     "test/document-editor.test.ts",
     "test/workbench.test.ts",
+    "test/workbench-columns.test.ts",
     "test/trace.test.ts"
   ]
 }

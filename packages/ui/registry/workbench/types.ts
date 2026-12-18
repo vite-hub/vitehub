@@ -6,10 +6,20 @@ export interface WorkbenchSurface {
   icon: Component;
   shortcut?: string;
   pinned?: boolean;
+  mainOnly?: boolean;
 }
+
+export type WorkbenchPlace
+  = | { kind: "column"; column?: number }
+    | { kind: "split"; column?: number; before?: boolean }
+    | { kind: "panel" }
+    | { kind: "window"; x?: number; y?: number };
+
+export type WorkbenchLocation = { kind: "column"; column: number } | { kind: "panel" } | { kind: "window" } | null;
 
 export interface WorkbenchProps {
   surfaces?: WorkbenchSurface[];
+  home?: string;
   storageKey?: string;
   surface?: string | null;
   defaultSurface?: string | null;
@@ -39,6 +49,8 @@ export interface WorkbenchSlots {
 
 export interface WorkbenchExposed {
   openSurface: (id: string) => void;
+  putSurface: (id: string, place: WorkbenchPlace) => boolean;
+  locateSurface: (id: string) => WorkbenchLocation;
   closeSurface: (id: string) => void;
   togglePanel: () => void;
   floatSurface: (id: string) => void;
