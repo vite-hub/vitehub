@@ -51,8 +51,9 @@ async function mountPage(path = "/databases/main/orders") {
   })
   onTestFinished(() => wrapper.unmount())
   await vi.waitFor(() => expect(wrapper.find("table").exists()).toBe(true))
-  const menu = (column?: string): ConsoleMenuItem[] => wrapper.getComponent(ConsoleDatabaseGrid).props("cellMenu")(0, column)
-  return { menu, router, wrapper }
+  const grid = () => wrapper.getComponent(ConsoleDatabaseGrid).vm as unknown as { cellMenu: (row: number, column?: string) => ConsoleMenuItem[], rows: unknown[] }
+  const menu = (column?: string): ConsoleMenuItem[] => grid().cellMenu(0, column)
+  return { grid, menu, router, wrapper }
 }
 
 function tables(wrapper: Awaited<ReturnType<typeof mountPage>>["wrapper"]): string[] {
@@ -113,7 +114,7 @@ it("names the page and returns from a page past the end", async () => {
 it("builds the row menu from the cell under the pointer", async () => {
   const cut = { ...row, owner: { kind: "text", truncated: true, value: "user_1" } }
   stubConsoleRpc(page(), page({ rows: [cut], table: "users" }))
-  const { menu, router, wrapper } = await mountPage()
+  const { grid, menu, router, wrapper } = await mountPage()
   const labels = (column?: string) => menu(column).map(item => item.label)
   expect(labels("owner")).toEqual(["View row", "Copy cell", "Copy row as JSON", "Filter by this value", "Open in users"])
   expect(labels("id")).toEqual(["View row", "Copy cell", "Copy row as JSON", "Filter by this value"])
@@ -128,7 +129,7 @@ it("builds the row menu from the cell under the pointer", async () => {
   menu("owner").find(item => item.label === "Open in users")!.onSelect!(new Event("select"))
   await flushPromises()
   expect(router.currentRoute.value.fullPath).toBe("/databases/main/users?q=user_1")
-  await vi.waitFor(() => expect(wrapper.getComponent(ConsoleDatabaseGrid).props("rows")).toEqual([{ id: "7", owner: "user_1…", note: null }]))
+  await vi.waitFor(() => expect(grid().rows).toEqual([{ id: "7", owner: "user_1…", note: null }]))
   expect(labels("owner")).toEqual(["View row"])
 })
 
