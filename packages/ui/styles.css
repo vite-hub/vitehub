@@ -57,6 +57,7 @@
 @import "./registry/activity-timeline/activity-timeline.css";
 @import "./styles/tokens.css";
 @import "./styles/comment-remove-badge.css";
+@import "./styles/comment-image-editor.css";
 @import "./styles/primitive-rail-parts.css";
 @import "./styles/image.css";
 @import "./styles/collaboration.css";

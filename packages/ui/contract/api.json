@@ -1999,6 +1999,12 @@
           "default": "\"\""
         },
         {
+          "name": "editImages",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "error",
           "type": "string | undefined",
           "required": false
@@ -2134,6 +2140,12 @@
         },
         {
           "name": "busy",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
+          "name": "editImages",
           "type": "boolean | undefined",
           "required": false,
           "default": "false"
