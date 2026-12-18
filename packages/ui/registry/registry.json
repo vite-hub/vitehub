@@ -280,6 +280,12 @@
       "description": "A page at a phone's, a tablet's, or any size, with a device toolbar above it."
     },
     {
+      "name": "browser-frame",
+      "type": "registry:component",
+      "title": "Browser frame",
+      "description": "A page in a browser window: a bar with reload, the address, a desktop and phone switch, pixel rulers, and open in a new tab."
+    },
+    {
       "name": "code-block",
       "type": "registry:component",
       "title": "Code block",
@@ -620,6 +626,12 @@
       "type": "registry:block",
       "title": "Device frame example",
       "description": "A page shown at the size of an iPhone."
+    },
+    {
+      "name": "example-browser-frame",
+      "type": "registry:block",
+      "title": "Browser frame example",
+      "description": "A page in a browser window with window dots, rulers, and a phone switch."
     },
     {
       "name": "example-code-block",
