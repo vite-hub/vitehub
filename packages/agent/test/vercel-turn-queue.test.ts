@@ -685,14 +685,38 @@ it("does not start the Driver after losing the queue claim", async () => {
   expect(turn.model.prompts).toHaveLength(0)
 })
 
+it("schedules another expiry check while a worker still owns the turn", async () => {
+  const filing = hangsOnce("Done.")
+  const turn = queuedTurn({ leaseMs: 3_600_000, run: filing.execute, steps: [] })
+  await turn.start()
+  const first = turn.deliver()
+  await filing.reached
+  try {
+    await runQueuedAgentTurn({ attempts: agentTurnQueueRetryLimit + 1, payload: expirations[0]!.message })
+    expect(expirations).toHaveLength(2)
+    expect(expirations[1]!.message).toEqual(expirations[0]!.message)
+    expect(expirations[1]!.options).toMatchObject({ delay: "5m" })
+    expect(expirations[1]!.options.idempotencyKey).not.toBe(expirations[0]!.options.idempotencyKey)
+  }
+  finally {
+    filing.release()
+    await first
+  }
+  await runQueuedAgentTurn({ attempts: 1, payload: expirations[1]!.message })
+  expect(expirations).toHaveLength(2)
+  expect(filing.execute).toHaveBeenCalledOnce()
+})
+
 it("ends a turn that the queue never delivered without sending its input twice", async () => {
   const turn = queuedTurn({ steps: ["Unexpected."] })
   await turn.start()
+  const list = vi.spyOn(turn.store, "list")
   expect(expirations).toHaveLength(1)
   expect(expirations[0]!.message.payload.input).toBeUndefined()
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime(Date.now() + 25 * 60 * 60 * 1000)
   await runQueuedAgentTurn({ attempts: 1, payload: expirations[0]!.message })
+  expect(list).not.toHaveBeenCalled()
   await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
   await turn.deliver()
   expect(turn.model.prompts).toHaveLength(0)
