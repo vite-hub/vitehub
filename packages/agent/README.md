@@ -1135,6 +1135,10 @@ A `launch` resolver can return `onExit({ cwd, abortSignal })` with its command. 
 
 The callback is skipped when provider shutdown fails or exceeds the cleanup deadline, and during provider inspection. Missing evidence must remain unknown. This callback does not verify model claims, grant push authority, or make closure state durable across host crashes. Validate the checkout in host code and persist the result before returning when durability is required.
 
+### Inspect a replay
+
+Run `vitehub agent invocations get <id>` or open the Session details in Console. Events under `agent.replay.*` identify resumed turns, reused model replies, tool repairs, tool results, safe retries and blocked calls. A missing, incomplete or finished log can stop recovery. The journal stores these events without inputs or outputs. Observation limits and redaction also apply to replay history.
+
 ### Child Agents in a Workflow
 
 Inside a Workflow on OpenWorkflow or Cloudflare, call `await runAgentStep(step, "review", reviewer, { prompt })`. The parent stores the child's JSON output and text. Keep the step order stable. Name the child or pass a unique `version` for an anonymous Agent. Bump it when the same name refers to different behavior. Use JSON input. A change to the child, version, input or wait settings rejects a saved result. Start a new run for a changed step. A replay reuses a completed child. The default allows one attempt. Before the first attempt the parent saves a unique delivery key. Use `input.context.workflowIdempotencyKey` as the idempotency key for an external write. Add a distinct suffix for each write in the same child. A retry reuses this key even when the worker stopped before saving the result. The receiving service must deduplicate writes. Only pass results you can store in Workflow history.

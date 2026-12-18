@@ -2566,7 +2566,12 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
       const baseTraceLog = context.traceLog || createTraceEventLog()
       const { getSteps, putStep } = store
       const stepLog = options.stepLog && bindOptions.driverAtMostOnce && getSteps && putStep
-        ? createAgentStepLog((key, value) => boundedStore(() => putStep.call(store, recordId, claimId, { key, value })).then(put => put === true))
+        ? createAgentStepLog(recordId, event => observe({
+            name: `agent.replay.${event}`,
+            sequence: ++observationSequence,
+            timestamp: new Date().toISOString(),
+            type: "lifecycle",
+          }), (key, value) => boundedStore(() => putStep.call(store, recordId, claimId, { key, value })).then(put => put === true))
         : undefined
       const update = async (input: AgentInvocationStoreUpdateInput, force = false): Promise<boolean> => {
         let updated = false
@@ -2765,6 +2770,11 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         pendingObservations.push(queuedObservation)
         writeNextObservation()
       }
+      const releaseClaim = async () => {
+        stopHeartbeat()
+        if (ownsRecord) await write(() => boundedStore(() => store.release(recordId, claimId)))
+        ownsRecord = false
+      }
       return {
         abortSignal: cancellation.signal,
         get createdNew() { return createdNew },
@@ -2775,7 +2785,11 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         async resumeInterruptedDriver() {
           if (!stepLog || !getSteps || !interruptedWhileRunning || !ownsRecord) return false
           const steps = await boundedStore(() => getSteps.call(store, recordId))
-          if (!Array.isArray(steps) || !stepLog.resume(steps)) return false
+          if (!Array.isArray(steps)) {
+            await releaseClaim()
+            throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "read the interrupted Workflow steps" })
+          }
+          if (!stepLog.resume(steps)) return false
           driverInterrupted = false
           return true
         },
@@ -2823,11 +2837,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
           })
           return confirmed
         },
-        async releaseClaim() {
-          stopHeartbeat()
-          if (ownsRecord) await write(() => boundedStore(() => store.release(recordId, claimId)))
-          ownsRecord = false
-        },
+        releaseClaim,
         ...(agentName ? { agentName } : {}),
         configuration: options.configuration,
         id: recordId,
