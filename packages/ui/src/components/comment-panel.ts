@@ -113,21 +113,21 @@ export const CommentPanel = defineComponent({
       state.threads.value.filter((thread) => state.scope.value === "site" || sameSubject(thread.subject, state.subject.value)),
     );
     const opened = useSelectedComment(state.threads, threadId);
-    const kept = ref<string | undefined>();
+    const pinned = computed(() => (props.inline ? opened.value : undefined));
     const rows = computed(() =>
-      scoped.value.filter((thread) => thread.status === status.value || thread.id === kept.value),
+      scoped.value.filter((thread) => thread.status === status.value || thread.id === pinned.value?.id),
     );
     const single = computed(() => (props.inline ? undefined : opened.value));
 
-    watch(() => [opened.value?.id, opened.value?.status], ([id, current], [previousId, previous]) => {
-      if (id !== previousId) kept.value = undefined;
-      else if (props.inline && id !== undefined && current !== previous) kept.value = id;
-    });
     watch(opened, (thread, _previous, onCleanup) => {
       if (thread) onCleanup(state.retainMark(thread.id));
     }, { immediate: true, flush: "sync" });
-    watch(opened, thread => {
+    watch(opened, (thread, previous) => {
       if (thread && thread.id !== threadId.value) setThread(thread.id);
+      if (props.inline && !thread && previous && threadId.value === previous.id) {
+        const focused = root.value?.querySelector("[data-slot='comment-thread']")?.contains(document.activeElement) === true;
+        close(previous.id, focused);
+      }
     });
 
     const body = ref("");
@@ -149,11 +149,11 @@ export const CommentPanel = defineComponent({
         if (expandedHasDraft()) return;
         setThread(null);
       }
-      kept.value = undefined;
       localStatus.value = value;
       emit("update:status", value);
     }
     function toggleSource(id: string) {
+      if (expandedHasDraft()) return;
       const next = (props.sources ?? []).map((source) => source.id).filter((item) => (item === id) !== activeSources.value.includes(item));
       localSources.value = next;
       emit("update:activeSources", next);
@@ -164,12 +164,17 @@ export const CommentPanel = defineComponent({
       setThread(thread.id);
       void nextTick(() => root.value?.querySelector<HTMLElement>("[data-slot='comment-thread']")?.focus());
     }
-    function back() {
-      const id = opened.value?.id;
-      setThread(null);
+    const indexOf = (id: string | undefined) =>
+      [...(root.value?.querySelectorAll<HTMLElement>("[data-slot='comment-panel-items'] > li") ?? [])].findIndex((item) => item.dataset.threadId === id);
+    function close(id = opened.value?.id, focus = true, at = indexOf(id)) {
+      if (threadId.value !== null) setThread(null);
+      if (!focus) return;
       void nextTick(() => {
-        const rowsOf = root.value?.querySelectorAll<HTMLElement>("[data-slot='comment-panel-item']") ?? [];
-        [...rowsOf].find((row) => row.dataset.threadId === id)?.focus();
+        const rowsOf = [...(root.value?.querySelectorAll<HTMLElement>("[data-slot='comment-panel-item']") ?? [])];
+        const target = rowsOf.find((row) => row.dataset.threadId === id)
+          ?? rowsOf[Math.min(Math.max(at, 0), rowsOf.length - 1)]
+          ?? root.value?.querySelector<HTMLElement>("[data-slot='comment-panel-filter'][aria-checked='true']");
+        target?.focus();
       });
     }
     const { enabled: attachmentsOn, prepare, queued } = useCommentAttachments(state, props);
@@ -237,10 +242,11 @@ export const CommentPanel = defineComponent({
       return found.sort((a, b) => Number(a.label !== undefined) - Number(b.label !== undefined));
     });
     const row = (thread: CommentThreadModel) =>
-      h("li", { ...(props.inline ? { "data-thread-id": thread.id } : {}), key: thread.id }, [
-        props.inline && opened.value?.id === thread.id ? threadView(thread) : h(
+      h("li", { ...(props.inline ? { "data-thread-id": thread.id } : {}), key: commentThreadKey(thread) }, [
+        pinned.value?.id === thread.id ? threadView(thread) : h(
           "button",
           {
+            ...(props.inline ? { "aria-expanded": "false" } : {}),
             "data-focus-inset": "",
             "data-slot": "comment-panel-item",
             "data-status": thread.status,
@@ -366,9 +372,10 @@ export const CommentPanel = defineComponent({
         dismissible: false,
         key: commentThreadKey(thread),
         navigation: props.inline ? "close" : "back",
-        onClose: back,
+        onClose: () => close(),
         onDelete: async (messageId: string) => {
-          if (!(await state.remove(thread.id, messageId))) back();
+          const at = indexOf(thread.id);
+          if (!(await state.remove(thread.id, messageId))) close(thread.id, true, at);
         },
         onEdit: (messageId: string, text: string, ids: string[]) => state.edit(thread.id, messageId, text, ids),
         onReopen: () => state.reopen(thread.id),
