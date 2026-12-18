@@ -146,11 +146,35 @@ describe("EditorPreview", () => {
     expect(sourcePathAt(editor.state.doc, editor.state.selection.from)).toBe("3");
   });
 
+  it("selects a block with no text, such as a rule, on Edit", async () => {
+    await mounted({ modelValue: "Before.\n\n---\n\nAfter.\n" }, { default: () => [h("p", { "data-source-path": "0" }, "Before."), h("hr", { "data-source-path": "1" }), h("p", { "data-source-path": "2" }, "After.")] });
+    await preview("hr").trigger("pointerover");
+    await wrapper.find('[data-slot="editor-preview-edit"]').trigger("click");
+    const { selection } = editor.state;
+    expect(selection.from).toBe(sourceBlock(editor.state.doc, "1")!.pos);
+    expect(editor.state.doc.nodeAt(selection.from)?.type.name).toBe("horizontalRule");
+  });
+
+  it("keeps Edit while it has focus and the pointer leaves the preview", async () => {
+    await mounted();
+    await preview("blockquote").trigger("pointerover");
+    const edit = wrapper.find<HTMLButtonElement>('[data-slot="editor-preview-edit"]');
+    edit.element.focus();
+    await preview("").trigger("pointerleave");
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(wrapper.find('[data-slot="editor-preview-edit"]').exists()).toBe(true);
+    edit.element.blur();
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(wrapper.find('[data-slot="editor-preview-edit"]').exists()).toBe(false);
+  });
+
   it("takes another editor and another preview through the slots", async () => {
     await mounted({}, {
       editor: ({ value, update }: { value: string; update: (value: string) => void }) => h("textarea", { value, onInput: (event: Event) => update((event.target as HTMLTextAreaElement).value) }),
-      preview: ({ value }: { value: string }) => h("output", value),
+      preview: ({ value }: { value: string }) => h("output", { "data-source-path": "0" }, value),
     });
+    await wrapper.find("output").trigger("pointerover");
+    expect(wrapper.find('[data-slot="editor-preview-edit"]').exists()).toBe(false);
     expect(wrapper.find('[data-slot="browser-frame"]').exists()).toBe(false);
     await wrapper.find("textarea").setValue("# Changed");
     expect(emitted("update:modelValue")).toBe("# Changed");

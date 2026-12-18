@@ -103,6 +103,8 @@ function mark(name: "active" | "hovered" | "revealed", element: HTMLElement | un
   element?.setAttribute(`data-source-${name}`, "");
 }
 function applyMarks() {
+  const color = previewPane.value && frameRoots().length ? getComputedStyle(previewPane.value).getPropertyValue("--vh-source-link") : "";
+  for (const root of frameRoots()) root.style.setProperty("--vh-source-link", color);
   mark("hovered", target(hoveredPath.value));
   mark("active", target(activePath.value));
 }
@@ -144,6 +146,7 @@ function hoverPreview(element?: HTMLElement) {
     return;
   }
   leaving = setTimeout(() => {
+    if (editButton.value && editButton.value === document.activeElement) return;
     editTarget.value = undefined;
     placeEdit();
     if (origin.value === "preview") hover(undefined, "preview");
@@ -160,7 +163,7 @@ function instrument(root: HTMLElement) {
   root.addEventListener("focusin", over);
   root.addEventListener("pointerleave", () => hoverPreview());
   root.addEventListener("focusout", () => hoverPreview());
-  root.addEventListener("scroll", placeEdit, true);
+  (root === root.ownerDocument.documentElement ? root.ownerDocument : root).addEventListener("scroll", placeEdit, true);
   root.addEventListener("keydown", (event) => {
     const element = linked(event.target);
     const path = event.key === "Enter" && element === event.target && !element.matches("a[href], button, input, select, textarea") ? pathOf(element) : undefined;
@@ -174,7 +177,6 @@ function instrumentFrames() {
   for (const root of frameRoots()) {
     if (instrumented.has(root) || !previewPane.value) continue;
     instrumented.add(root);
-    root.style.setProperty("--vh-source-link", getComputedStyle(previewPane.value).getPropertyValue("--vh-source-link"));
     root.append(Object.assign(root.ownerDocument.createElement("style"), { textContent: sourceLinkCss }));
     instrument(root);
   }
@@ -206,7 +208,9 @@ function revealInPreview(path: string) {
 function focusInEditor(path: string) {
   const current = editor.value;
   const block = current ? sourceBlock(current.state.doc, path) : undefined;
-  if (current && block) current.chain().focus(Selection.near(current.state.doc.resolve(block.pos + 1)).from).scrollIntoView().run();
+  if (!current || !block) return;
+  if (block.node.isLeaf) current.chain().focus().setNodeSelection(block.pos).scrollIntoView().run();
+  else current.chain().focus(Selection.near(current.state.doc.resolve(block.pos + 1)).from).scrollIntoView().run();
 }
 onBeforeUnmount(() => {
   observer?.disconnect();
@@ -247,7 +251,7 @@ defineExpose<EditorPreviewExposed>({ revealInPreview, focusInEditor });
               <slot v-bind="render" />
             </BrowserFrame>
           </slot>
-          <button v-if="editAt && hoveredPath" ref="editButton" data-slot="editor-preview-edit" :style="{ '--vh-editor-preview-top': editAt.top, '--vh-editor-preview-left': editAt.left }" type="button" @click="focusInEditor(hoveredPath)">
+          <button v-if="editor && editAt && hoveredPath" ref="editButton" data-slot="editor-preview-edit" :style="{ '--vh-editor-preview-top': editAt.top, '--vh-editor-preview-left': editAt.left }" type="button" @click="focusInEditor(hoveredPath)">
             <PencilLine aria-hidden="true" :stroke-width="1.75" />
             <span>{{ editLabel }}</span>
           </button>
