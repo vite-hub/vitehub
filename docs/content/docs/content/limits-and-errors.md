@@ -59,6 +59,14 @@ icon: i-lucide-circle-alert
 - `save()`, `remove()`, and `restore()` run one more Database query for the lease check, except with `editing: { lease: false }` or `lease: 'override'`. It runs once before the commit, so a lease taken during the commit does not stop that write.
 - Workspace commits to the draft, such as `vitehub push` or raw history commits, check leases with one Database query per document in a collection with leases. Workspace `fs` writes to the working tree do not check leases.
 
+## Tenants
+
+- [Tenants](/docs/cms/configure#tenants) need the Blob + Database store. `tenants` with the GitHub store throws `CONTENT_TENANTS_STORE_UNSUPPORTED` when `defineContent()` runs.
+- Tenant ids are 1 to 63 lower-case letters, digits, dots, and dashes. They start and end with a letter or digit, and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
+- A runtime keeps up to 64 tenant runtimes and drops the least recently used one. A tenant runtime that your code still holds keeps reading and writing, but its `onChange` listeners no longer hear writes made through the runtime that replaced it.
+- A tenant has no live co-editing or previews yet. `content.publishDue()` publishes the schedules of the base content only. Call `content.tenant(id).publishDue()` for a tenant.
+- `content.tenants.remove(id)` keeps the tenant's rows in `vitehub_content_sessions` until they expire.
+
 ## Errors
 
 For stale draft digests or conflicts when you publish, see [Workspace conflicts](/docs/workspace/diagnostics/workspace_conflict#content-and-cms).
@@ -86,6 +94,8 @@ For stale draft digests or conflicts when you publish, see [Workspace conflicts]
 | `CONTENT_R0077` | `vitehub content previews comment --post` has no `VITEHUB_GITHUB_TOKEN`. | Set a token that can write pull request comments, or leave out `--post` to print the comment. |
 | `CONTENT_R0078` | GitHub refused to list, create, or update the preview comment. | Check that the token can write issues and pull requests of the repository. |
 | `CONTENT_R0079` | `content.sources.previewLinks()` ran without `defineContent({ previews: true })`. | Set `previews: true`, so the app serves `/pr/<number>/<path>`. |
+| `CONTENT_TENANTS_STORE_UNSUPPORTED` | `defineContent()` has `tenants` with the GitHub store. | Use the Blob + Database store, or remove `tenants`. See [Tenants](/docs/cms/configure#tenants). |
+| `CONTENT_TENANT_ID_INVALID` | `content.tenant()` or `content.tenants.remove()` got an id that is not 1 to 63 lower-case letters, digits, dots, and dashes. | Pass an id such as `acme` or `acme.example-1`. |
 | `CONTENT_UNDEFINED` | `vitehub content` found no default-exported `defineContent()` runtime. | Write `export default defineContent({ ... })` in `server/content.ts`. |
 | `CONTENT_PUBLISH_UNCONFIRMED` | `vitehub content publish` or `schedule` ran without an interactive terminal or `--yes`. | Pass `--yes`, or `--dry-run` to only list changes. |
 | `CONTENT_DEV_RUNTIME_UNAVAILABLE` | The Development Server does not run Nitro in the Vite process, as with Nuxt or plain Vite. | Run the commands against a Vite + Nitro app. |

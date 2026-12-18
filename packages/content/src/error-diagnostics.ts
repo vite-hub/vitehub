@@ -518,6 +518,14 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Remove `workspace` from `defineContent()` to use a store, and name its Workspace with `store: { workspace }`. Or remove `store` to use your own Workspace.",
       why: () => "[vitehub] defineContent({ store, workspace }) sets both. `store` adds a Workspace, and `workspace` names your own.",
     },
+    CONTENT_TENANTS_STORE_UNSUPPORTED: {
+      fix: "Use the Blob + Database store, which keeps each tenant in its own Workspace partition. Or remove `tenants` from `defineContent()`.",
+      why: () => "[vitehub] defineContent({ tenants }) needs a store with Workspace partitions. The GitHub store keeps all content in one repository.",
+    },
+    CONTENT_TENANT_ID_INVALID: {
+      fix: "Pass a tenant id of 1 to 63 lower-case letters, digits, dots, and dashes that starts and ends with a letter or digit, such as `acme` or `acme.example-1`.",
+      why: ({ id }: { id: unknown }) => `[vitehub] Content tenant id ${typeof id === "string" ? JSON.stringify(id) : `of type ${typeof id}`} is not valid.`,
+    },
     CONTENT_WRITE_LEASE_INVALID: {
       fix: "Pass `lease: \"override\"` to write over the edit lease of another tab, or omit `lease`.",
       why: () => "[vitehub] Content write lease must be 'override' or omitted.",

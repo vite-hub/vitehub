@@ -84,6 +84,33 @@ export default defineContent({
 - [Access](/docs/content/configure#access) lists every field that `authorize` gets, and shows how to give Agents less access than their user.
 - [Give editors only the Content section](/docs/content/console#give-editors-only-the-content-section) keeps editors out of other Console sections.
 
+## Tenants
+
+Set `tenants` to keep separate content for each customer of one app. Each tenant has its own files, history, schedules, and editor sessions in the same Blob store and Database. `content.tenant(id)` opens one tenant:
+
+```ts [server/content.ts] fragment
+export default defineContent({
+  tenants: true,
+  collections: { posts },
+})
+```
+
+```ts [server/api/sites/[site]/posts.get.ts]
+import { defineEventHandler, getRouterParam } from 'vite-hub/server'
+import content from '../../../content'
+
+export default defineEventHandler(event =>
+  content.tenant(getRouterParam(event, 'site')!).collection('posts').list(),
+)
+```
+
+- **Blob + Database store only.** The GitHub store has one repository for all content, so `tenants` with `repo` throws `CONTENT_TENANTS_STORE_UNSUPPORTED`.
+- **A tenant starts empty.** `seed` fills only the base content, the content without a tenant. A tenant gets no files from `seed` or from the base. Reading a tenant that has no saves adds no rows.
+- **Top-level calls use the base.** `content.collection()` and the other methods on `content` read and write the base content, also when `tenants` is set. `content.base` is the same runtime. A later release takes the tenant from the request.
+- **Tenant ids** are 1 to 63 lower-case letters, digits, dots, and dashes, as in `acme.example-1`. They start and end with a letter or digit and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
+
+`authorize` gets the `tenant` of the call, or `null` for the base. [Tenants](/docs/content/server-api#tenants) lists the runtime API.
+
 ## GitHub store
 
 Set `repo` to keep documents in a Git repository instead of Blob and the Database. Published content and drafts live on separate branches, and a publish is a commit. Use this store when someone edits content files in a checkout, so local and online edits meet in Git. Without `repo`, the Blob + Database store holds the content, not the files on collection paths. It needs no GitHub access.
