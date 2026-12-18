@@ -5,7 +5,7 @@
 import type { TraceEventLogEntry } from "@vite-hub/runtime"
 import { AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE, AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE } from "./invocation-observation-stream.ts"
 
-export function namedTruncationAttributes(attributes: TraceEventLogEntry["attributes"], dropped: readonly string[]) {
+export function namedTruncationAttributes(attributes: TraceEventLogEntry["attributes"], dropped: readonly string[]): Record<string, string[]> {
   const recorded = attributes?.[AGENT_INVOCATION_TRUNCATED_ATTRIBUTES_ATTRIBUTE]
   if (attributes?.[AGENT_INVOCATION_OBSERVATION_TRUNCATED_ATTRIBUTE] === true && !Array.isArray(recorded)) return {}
   return {
