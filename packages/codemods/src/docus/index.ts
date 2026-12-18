@@ -26,7 +26,7 @@ const docsPeers = {
   "@comark/html": "^0.10.0",
   "@comark/vue": "^0.10.0",
   "comark": "^0.10.0",
-  "comark-ui": "^0.15.4 || ^0.16.0",
+  "comark-ui": "^0.15.4 || ^0.16.0 || ^0.17.0",
 } satisfies Record<string, string>
 const guide = "https://vitehub.dev/docs/docs-site"
 
