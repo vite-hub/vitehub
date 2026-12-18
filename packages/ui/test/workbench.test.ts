@@ -117,8 +117,15 @@ it("measures its width once per frame, however often the size changes", async ()
   vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { resized = callback; } observe() {} disconnect() {} });
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
   const narrow = mount(Workbench, { attachTo: document.body, props: { surfaces, defaultPanelOpen: true, defaultSurface: "browser", floatable: true }, slots: { "surface-browser": () => h("div", "Preview frame") } });
-  const width = vi.fn(() => 500);
+  const width = vi.fn(() => 1000);
   Object.defineProperty(narrow.element, "clientWidth", { get: width });
+
+  resized();
+  await nextTick();
+  expect(width).toHaveBeenCalledTimes(1);
+  expect(frames).toHaveLength(0);
+  width.mockClear();
+  width.mockImplementation(() => 500);
 
   resized();
   resized();
