@@ -1282,7 +1282,6 @@
     "ai": "catalog:ai",
     "better-auth": "catalog:auth",
     "comark": "catalog:markdown-ui",
-    "comark-ui": "catalog:markdown-ui",
     "drizzle-kit": "catalog:database",
     "drizzle-orm": "catalog:database",
     "esbuild": "catalog:tooling",

@@ -38,10 +38,11 @@ const pageCode = {
   "team-settings": () => import("./console-account-team-settings.vue"),
   "env-values": () => import("./console-account-env.vue"),
   "mcp-client": () => import("./console-mcp-client.vue"),
+  "trash": () => import("./console-account-trash.vue"),
   "settings": () => import("./console-account-settings.vue"),
 };
 type LazyPage = keyof typeof pageCode;
-const loadedPages = shallowReactive<Partial<Record<LazyPage, Component>>>({ "team": views.team, "team-settings": views.teamSettings, "env-values": views.envValues, "mcp-client": views.mcpClient, "settings": views.settings });
+const loadedPages = shallowReactive<Partial<Record<LazyPage, Component>>>({ "team": views.team, "team-settings": views.teamSettings, "env-values": views.envValues, "mcp-client": views.mcpClient, "trash": views.trash, "settings": views.settings });
 const pageCodeHost = browserConsoleChunkHost(window, path => window.location.assign(path));
 const pageCodeRecovery = createConsoleChunkRecovery(pageCodeHost);
 const currentPagePath = () => `${window.location.pathname}${window.location.search}${window.location.hash}`;
@@ -66,6 +67,7 @@ const ConsoleAccountTeam = computed(() => loadedPages.team ?? lazyPage("team"));
 const ConsoleAccountTeamSettings = computed(() => loadedPages["team-settings"] ?? lazyPage("team-settings"));
 const ConsoleAccountEnv = computed(() => loadedPages["env-values"] ?? lazyPage("env-values"));
 const ConsoleAccountMcpClient = computed(() => loadedPages["mcp-client"] ?? lazyPage("mcp-client"));
+const ConsoleAccountTrash = computed(() => loadedPages.trash ?? lazyPage("trash"));
 const ConsoleAccountSettings = computed(() => loadedPages.settings ?? lazyPage("settings"));
 
 const projects = useConsoleProjects();
@@ -97,6 +99,7 @@ const title = computed(() => {
   if (page.value === "team-settings") return "Team settings";
   if (page.value === "env-values") return "Env values";
   if (page.value === "mcp-client") return "MCP client";
+  if (page.value === "trash") return "Trash";
   if (page.value === "settings") return "Account settings";
   if (page.value === "home") return "Apps";
   if (gate.value.kind === "setup") return gate.value.project.publicKey === null ? appName(gate.value.project) : `Connect ${appName(gate.value.project)}`;
@@ -171,6 +174,7 @@ onMounted(() => {
     preparePage("team-settings");
     preparePage("env-values");
     preparePage("mcp-client");
+    preparePage("trash");
     preparePage("settings");
   });
 });
@@ -236,6 +240,15 @@ async function retry(): Promise<void> {
         @focus="intent('mcp-client')"
         @click="follow($event, () => showConsoleAccountPage('mcp-client'))"
       />
+      <ConsoleSidebarItem
+        label="Trash"
+        icon="i-lucide-trash-2"
+        :href="pagePath('trash')"
+        :current="page === 'trash'"
+        @pointerenter="intent('trash')"
+        @focus="intent('trash')"
+        @click="follow($event, () => showConsoleAccountPage('trash'))"
+      />
 
       <template #footer>
         <ConsoleAccountMenu :current="page === 'settings'" />
@@ -272,6 +285,7 @@ async function retry(): Promise<void> {
           <component :is="ConsoleAccountTeamSettings" v-else-if="page === 'team-settings'" />
           <component :is="ConsoleAccountEnv" v-else-if="page === 'env-values'" />
           <component :is="ConsoleAccountMcpClient" v-else-if="page === 'mcp-client'" />
+          <component :is="ConsoleAccountTrash" v-else-if="page === 'trash'" />
           <component :is="ConsoleAccountSettings" v-else-if="page === 'settings'" />
           <ConsoleAccountSetup v-else-if="gate.kind === 'setup'" :key="gate.project.id" :project="gate.project" :problem="gate.problem" @checked="(value) => { status[gate.project.id] = value; }" />
           <p v-else-if="gate.kind === 'opening'" role="status" class="flex max-w-2xl items-center gap-2 text-sm text-muted">
@@ -291,7 +305,7 @@ async function retry(): Promise<void> {
             <div class="flex flex-wrap gap-2">
               <Button :data-variant="problemPrompt ? 'outline' : 'solid'" :data-color="problemPrompt ? 'neutral' : 'primary'" data-size="sm" :disabled="busy" :aria-busy="busy || undefined" @click="retry"><Icon v-if="busy" name="i-lucide-loader-circle" data-slot="spinner" /><Icon v-else name="i-lucide-refresh-cw" data-slot="leadingIcon" /><span data-slot="label">Try again</span></Button>
               <ConsoleDocsButton v-if="!problemPrompt" :href="gate.problem.docs" variant="ghost" size="md" />
-              <Button v-if="manage && projects.current.value?.id" data-variant="ghost" data-size="sm" @click="unlinking = true"><Icon name="i-lucide-unlink" data-slot="leadingIcon" /><span data-slot="label">{{ `Unlink ${appName(projects.current.value)}` }}</span></Button>
+              <Button v-if="manage && projects.current.value?.id" data-variant="ghost" data-size="sm" @click="unlinking = true"><Icon name="i-lucide-trash-2" data-slot="leadingIcon" /><span data-slot="label">{{ `Move ${appName(projects.current.value)} to Trash` }}</span></Button>
             </div>
             <ConsoleAccountUnlink v-if="manage && projects.current.value?.id" v-model:open="unlinking" :project-id="projects.current.value.id" :name="appName(projects.current.value)" />
           </div>

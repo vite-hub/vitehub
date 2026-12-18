@@ -86,6 +86,7 @@ export function createWebSearchToolSet(provider: WebSearchProviderInput): AgentT
     web_read: {
       description: "Read a web page by URL and return normalized Markdown or text.",
       name: "web_read",
+      replay: "safe",
       async execute(input) {
         const value = normalizeReadInput(input)
         web ||= loadWeb()
@@ -106,6 +107,7 @@ export function createWebSearchToolSet(provider: WebSearchProviderInput): AgentT
     web_search: {
       description: "Search the web with the configured provider.",
       name: "web_search",
+      replay: "safe",
       async execute(input) {
         const { options, query } = normalizeSearchInput(input)
         web ||= loadWeb()

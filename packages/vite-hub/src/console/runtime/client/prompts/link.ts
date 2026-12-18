@@ -1,7 +1,7 @@
 import { agentPrompt } from "@vite-hub/ui"
 
 export const consoleLinkDocs = "https://vitehub.dev/docs/console/get-started#link-a-deployed-app"
-export const consoleUnlinkDocs = "https://vitehub.dev/docs/console/get-started#unlink-an-app"
+export const consoleUnlinkDocs = "https://vitehub.dev/docs/console/get-started#move-an-app-to-trash"
 
 export function consoleLinkPrompt(): string {
   return agentPrompt({
