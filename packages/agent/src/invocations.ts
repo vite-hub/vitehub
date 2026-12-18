@@ -1,4 +1,5 @@
 import { boxedPrimitive } from "./internal/boxed-primitive.ts"
+import { regExpFlags, regExpLastIndex } from "./internal/regexp-value.ts"
 import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stream-sql.ts"
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
 import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
@@ -751,32 +752,6 @@ function isRegExpValue(value: unknown): value is RegExp {
   catch {
     return false
   }
-}
-
-
-function regExpFlags(value: RegExp): string {
-  const flags = [
-    ["hasIndices", "d"],
-    ["global", "g"],
-    ["ignoreCase", "i"],
-    ["multiline", "m"],
-    ["dotAll", "s"],
-    ["unicode", "u"],
-    ["unicodeSets", "v"],
-    ["sticky", "y"],
-  ] as const
-  return flags.filter(([property]) => {
-    try {
-      return Object.getOwnPropertyDescriptor(RegExp.prototype, property)?.get?.call(value) === true
-    }
-    catch {
-      return false
-    }
-  }).map(([, flag]) => flag).join("")
-}
-
-function regExpLastIndex(value: RegExp): unknown {
-  return Object.getOwnPropertyDescriptor(value, "lastIndex")?.value
 }
 
 function normalizedTimestamp(value: Date | string): string {
