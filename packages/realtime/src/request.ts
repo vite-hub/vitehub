@@ -9,6 +9,8 @@ import type { RealtimeRoomErrorCode, RealtimeRoomRequestErrorCode } from "./type
 export const routePrefix = "/_vitehub/realtime/"
 /** Marks the request that `room.request()` sends to a Durable Object. The Worker strips it from client requests. */
 export const internalRequestHeader = "x-vitehub-realtime-request"
+/** The origin of every room call that a server sends to the Durable Object. A client request keeps the app's public URL. */
+export const internalRoomOrigin = "https://vitehub.internal"
 export const defaultRequestTimeout = 30_000
 export const defaultRequestWait = 5_000
 /**
@@ -171,9 +173,18 @@ export function localNotifiers(): Set<WeakRef<LocalNotify>> {
 export function durableRoomRequest(binding: RealtimeDurableObjectNamespace, definition: string, documentId: string, query: string, init: RequestInit): Promise<Response> {
   const room = documentId.split("/").map(encodeURIComponent).join("/")
   return binding.get(binding.idFromName(durableRoomsInstance)).fetch(new Request(
-    `https://vitehub.internal${runtime.routeBase ?? ""}${routePrefix}${encodeURIComponent(definition)}/${room}?${query}`,
+    `${internalRoomOrigin}${runtime.routeBase ?? ""}${routePrefix}${encodeURIComponent(definition)}/${room}?${query}`,
     { method: "POST", ...init, headers: { [internalRequestHeader]: "1", "content-type": "application/json", ...init.headers } },
   ))
+}
+
+/**
+ * Tells a room call that a server sent from a client request that names the internal headers. Nitro's Cloudflare
+ * entry hands each WebSocket upgrade to the Durable Object before the app can strip those headers, so a client can
+ * send them. A client cannot send a request without `Upgrade` there, and its URL keeps the app's public origin.
+ */
+export function isInternalRoomCall(request: Request): boolean {
+  return !request.headers.has("upgrade") && new URL(request.url).origin === internalRoomOrigin
 }
 
 export async function notifyRooms(definition: string, documentId: string, body: unknown, user: RealtimeNoticeTarget): Promise<Result<{ delivered: number }, RealtimeRoomErrorCode>> {

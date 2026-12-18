@@ -80,6 +80,7 @@ import {
   defaultRequestWait,
   durableRoomsInstance,
   internalRequestHeader,
+  isInternalRoomCall,
   isDurableSockets,
   isRealtimeDurableObjectNamespace,
   localNotifiers,
@@ -2279,6 +2280,11 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   const handler = defineEventHandler(async (event) => {
     const forwarded = await forwardToCloudflareDurableObject(event)
     if (forwarded) return forwarded
+    const internalCall = event.req.headers.has(internalRefreshHeader) || event.req.headers.has(internalRequestHeader)
+    if (internalCall && resolveRealtimeRoomSql(event) && !isInternalRoomCall(event.req)) {
+      redactRealtimePath(event)
+      return new Response(null, { status: 403 })
+    }
     if (event.req.headers.has(internalRefreshHeader) && resolveRealtimeRoomSql(event)) {
       redactRealtimePath(event)
       const { definitionName, documentId } = parseRoomPath(event.req.url)

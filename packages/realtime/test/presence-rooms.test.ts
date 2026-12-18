@@ -155,7 +155,7 @@ describe("rooms of a definition without a document", () => {
       get: () => ({
         fetch: (request: Request) => {
           if (!new URL(request.url).pathname.startsWith("/portal/_vitehub/realtime/")) return Promise.resolve(new Response(null, { status: 404 }))
-          const inside = new Request(request.url.replace("https://vitehub.internal", "https://example.com"), request) as Request & { runtime?: unknown }
+          const inside = new Request(request.url, request) as Request & { runtime?: unknown }
           inside.runtime = { cloudflare: { env: {}, context: { storage: { sql: sql.carrier } } } }
           return server.handler.fetch(inside)
         },
@@ -170,6 +170,39 @@ describe("rooms of a definition without a document", () => {
     await expect(runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => room.refresh())).resolves.toEqual([undefined, { reseeded: false }])
     const [requestError] = await runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => room.request({}, { wait: "0ms" }))
     expect(requestError?.code).toBe("REALTIME_ROOM_REQUESTS_OFF")
+  })
+
+  it("refuses a client request that names the internal headers in the Durable Object, and still takes the server's own calls", async () => {
+    const sql = new FakeSql()
+    const server = createTestServer(presenceDefinition(), { durable: sql })
+    const page = await server.connect("drops/abc")
+    await settle()
+    const inside = (request: Request) => {
+      Object.assign(request, { runtime: { cloudflare: { env: {}, context: { storage: { sql: sql.carrier } } } } })
+      return server.handler.fetch(request)
+    }
+    const forged = (origin: string, headers: Record<string, string>) => inside(new Request(`${origin}/portal/_vitehub/realtime/docs/drops/abc?notice=1`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "upgrade": "websocket", ...headers },
+      body: JSON.stringify({ body: { type: "forged" } }),
+    }))
+
+    for (const origin of ["https://app.example.com", "https://vitehub.internal"]) {
+      expect((await forged(origin, { "x-vitehub-realtime-request": "1" })).status).toBe(403)
+      expect((await forged(origin, { "x-vitehub-realtime-refresh": "1" })).status).toBe(403)
+    }
+    const noUpgrade = new Request("https://app.example.com/portal/_vitehub/realtime/docs/drops/abc?notice=1", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-vitehub-realtime-request": "1" },
+      body: JSON.stringify({ body: { type: "forged" } }),
+    })
+    expect((await inside(noUpgrade)).status).toBe(403)
+    await settle()
+    expect(page.notices).toEqual([])
+
+    const durableObjects = { idFromName: (name: string) => name, get: () => ({ fetch: (request: Request) => inside(new Request(request.url, request)) }) }
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => useRealtime("docs").room("drops/abc").notify({ type: "threads" }))).resolves.toEqual([undefined, { delivered: 1 }])
+    expect(page.notices).toEqual([{ type: "threads" }])
   })
 
   it("notifies only the listed user rooms on Node", async () => {
