@@ -275,6 +275,7 @@ export default defineConfig({
           "console-checkbox.vue",
           "console-radio-group.vue",
           "console-section-icon.vue",
+          "console-section-toggle.vue",
           "console-session-code-preview.vue",
           "console-session-code-language.ts",
           "console-session-actions.vue",
@@ -415,7 +416,7 @@ export default defineConfig({
       ],
       deps: {
         neverBundle: ["vite", "#vitehub/console/app", /^@vite-hub\/(?!internal(?:\/|$)|icons$|database\/runtime\/libsql-drizzle$)/],
-        alwaysBundle: [/^@vite-hub\/internal/, "comark-ui/editor/props", "@vite-hub/icons", "@vite-hub/database/runtime/libsql-drizzle"],
+        alwaysBundle: [/^@vite-hub\/internal/, "@vite-hub/icons", "@vite-hub/database/runtime/libsql-drizzle"],
         onlyBundle: false,
       },
       dts: { entry: runtimeEntries.filter(entry => !["src/index.ts", "src/nuxt.ts"].includes(entry)) },

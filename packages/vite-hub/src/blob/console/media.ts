@@ -307,6 +307,15 @@ async function update(context: MediaContext, input: Record<string, unknown>): Pr
     if (value !== null && String(value) !== value) throw failure(400, "MEDIA_INPUT", `${key} must be a string or null.`)
     patch[key] = value === null || !value.trim() ? null : value
   }
+  if (input.screens !== undefined) {
+    const { isMediaScreens } = await import("@vite-hub/blob/media")
+    if (input.screens !== null && !isMediaScreens(input.screens)) throw failure(400, "MEDIA_INPUT", "Use 1 to 8 named screens with distinct widths from 1 to 10000.")
+    patch.screens = input.screens
+  }
+  if (input.quality !== undefined) {
+    if (input.quality !== null && typeof input.quality !== "number") throw failure(400, "MEDIA_INPUT", "Use a quality from 1 to 100.")
+    patch.quality = input.quality
+  }
   const focal = focalPoint(input.focal, "focal")
   if (focal !== undefined) patch.focal = focal
   if (input.crops !== undefined) {
