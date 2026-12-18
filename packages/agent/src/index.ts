@@ -22,7 +22,7 @@ import { openAgentInvocationLifecycle } from "./internal/invocation-lifecycle.ts
 import { cloneWithPropertyDescriptors, toReadableAsyncIterableStream } from "./internal/stream-result.ts"
 import { validateAgentOutput } from "./internal/agent-structured-output.ts"
 import { readDiscoveredAgentName } from "./internal/discovered-agent-name.ts"
-import { sendAgentTurn } from "./internal/turn-queue.ts"
+import { sendAgentTurn, warnAgentTurnOfOneInstanceStore } from "./internal/turn-queue.ts"
 import { agentTurnQueueSend, loadAgentWorkflowModule, loadAgentWorkflowRuntimeStateModule, loadInstalledAgentWorkflowRuntimeStateModule } from "./internal/workflow-runtime-loaders.ts"
 import { cloneWorkflowJsonValue, portableWorkflowCapabilityMask } from "./internal/workflow-portability.ts"
 import { agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowBinding } from "./internal/channel-delivery.ts"
@@ -1091,11 +1091,11 @@ async function runAgentAsWorkflow<
       return false
     }
   }
-  const sendTurn = !exclusive && workflowConfig && workflowConfig.driver === "vercel" && hasAgentDefinition(agent) && agent.invocations && !agentInvocationsAreInstanceLocal(agent.invocations)
-    ? agentTurnQueueSend()
-    : undefined
-  const queuedAgentName = sendTurn ? readDiscoveredAgentName(agent) : undefined
-  const queuedTurn = queuedAgentName ? { agent: queuedAgentName, id: workflowRunId ?? crypto.randomUUID(), name: workflowName, payload } : undefined
+  const turnStore = !exclusive && workflowConfig && workflowConfig.driver === "vercel" && hasAgentDefinition(agent) && agentTurnQueueSend() ? agent.invocations : undefined
+  const sendTurn = turnStore && !agentInvocationsAreInstanceLocal(turnStore) ? agentTurnQueueSend() : undefined
+  const queuedAgentName = turnStore ? readDiscoveredAgentName(agent) : undefined
+  if (queuedAgentName && !sendTurn) warnAgentTurnOfOneInstanceStore(queuedAgentName)
+  const queuedTurn = sendTurn && queuedAgentName ? { agent: queuedAgentName, id: workflowRunId ?? crypto.randomUUID(), name: workflowName, payload } : undefined
   let run: AgentWorkflowRun<AgentWorkflowOutput<TOutput>>
   if (replayJournal) {
     try {
