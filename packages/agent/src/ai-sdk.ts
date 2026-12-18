@@ -812,6 +812,7 @@ async function composeInstructions(
 
 async function resolveTools(options: AiSdkAdapterOptions, context: AgentAdapterMetadataContext, reportToolStep?: AgentAdapterRunContext["toolStepReporter"]) {
   if (!options.tools) return undefined
+  // SAFETY: The tools option is a tool set or a resolver of one, and resolveValue returns the tool set it resolves to.
   const resolved = await resolveValue(options.tools as never, context) as AgentToolSet | undefined
   return prepareAgentTools(resolved || {}, { normalizeSchema: withAgentToolJsonSchema, reportToolStep })
 }

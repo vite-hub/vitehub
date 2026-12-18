@@ -27,7 +27,7 @@ const maxModelRuntimeDecisions = 256
 function wrapPropertyDescriptor(
   key: PropertyKey,
   descriptor: PropertyDescriptor,
-  tool: object,
+  tool: unknown,
   bindExecute: boolean,
 ): PropertyDescriptor | undefined {
   const bindMethod = bindExecute && key === "execute"
@@ -105,6 +105,7 @@ function copyWithOverrides<T extends object, Overrides extends object>(tool: T, 
   if (policyOwner && (!Object.hasOwn(overrides, "execute") || (typeof overrideExecute === "function" && approvalPreservingExecutorOwners.get(overrideExecute) === policyOwner))) {
     agentToolPolicyOwners.set(copied, policyOwner)
   }
+  // SAFETY: The copy carries every own descriptor of the tool and every override, which is the Omit and Overrides intersection.
   return copied as Omit<T, keyof Overrides> & Overrides
 }
 
@@ -298,6 +299,7 @@ export function applyAgentToolPolicies<TTools extends Record<string, unknown>>(t
     if (resolved !== tool) changed = true
     next[name] = resolved
   }
+  // SAFETY: Each policy-wrapped entry keeps the shape of its source tool, so the rebuilt record has the caller's tool set type.
   return changed ? next as TTools : tools
 }
 
@@ -364,6 +366,7 @@ export function withAgentToolExecutionBudget<TTools extends AgentToolSet>(tools:
     next[name] = wrappedTool
     changed = true
   }
+  // SAFETY: Each budget-wrapped entry keeps the shape of its source tool, so the rebuilt record has the caller's tool set type.
   return changed ? next as TTools : tools
 }
 
@@ -479,7 +482,7 @@ export async function reportWorkspaceMaterialization(
 
 function wrapStepReportingExecute(
   name: string,
-  tool: object,
+  tool: unknown,
   execute: NonNullable<AgentToolDefinition["execute"]>,
   reportToolStep: NonNullable<AgentToolStepReporter>,
 ): NonNullable<AgentToolDefinition["execute"]> {
