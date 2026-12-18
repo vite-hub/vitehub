@@ -130,4 +130,4 @@ The root. Renders a `div` with `data-slot="workbench"`, and `data-panel-open` wh
 ## Related
 
 - [Agent Session](/docs/ui/agent-session) is a session page built on this panel.
-- [Document Header](/docs/ui/document-header) is the top of the page beside it.
+- [Document Editor](/docs/ui/document-editor) is the document page beside it.

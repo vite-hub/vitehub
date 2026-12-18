@@ -1,0 +1,29 @@
+export type DocumentEditorMode = "rich" | "source";
+
+export interface DocumentEditorProps {
+  defaultValue?: string;
+  title?: string;
+  mode?: DocumentEditorMode;
+  defaultMode?: DocumentEditorMode;
+  sourceToggle?: boolean;
+  modeLabel?: string;
+  richLabel?: string;
+  sourceLabel?: string;
+}
+
+export interface DocumentEditorEmits {
+  "update:modelValue": [value: string];
+  "update:mode": [mode: DocumentEditorMode];
+}
+
+export interface DocumentEditorSlots {
+  eyebrow?: () => unknown;
+  title?: () => unknown;
+  actions?: () => unknown;
+  properties?: () => unknown;
+  more?: () => unknown;
+  toolbar?: (props: { mode: DocumentEditorMode }) => unknown;
+  body?: (props: { mode: DocumentEditorMode }) => unknown;
+  editor?: () => unknown;
+  source?: () => unknown;
+}

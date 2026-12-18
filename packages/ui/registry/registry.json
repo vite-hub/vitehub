@@ -724,6 +724,24 @@
       ]
     },
     {
+      "name": "document-editor",
+      "type": "registry:component",
+      "title": "Document editor",
+      "description": "A document page: the document header with its title, actions and properties, a switch between the visual editor and the Markdown source, and the Markdown editor below.",
+      "dependencies": [
+        "@tiptap/core",
+        "@tiptap/pm",
+        "@tiptap/starter-kit",
+        "@tiptap/extension-image",
+        "@tiptap/extension-list",
+        "@tiptap/extension-table",
+        "@tiptap/extension-drag-handle",
+        "@tiptap/extension-drag-handle-vue-3",
+        "@tiptap/vue-3",
+        "@floating-ui/dom"
+      ]
+    },
+    {
       "name": "example-markdown",
       "type": "registry:block",
       "title": "Markdown example",
