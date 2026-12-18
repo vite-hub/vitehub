@@ -3411,6 +3411,7 @@ async function simulatedChannelPageResponse(
 }
 
 export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRouteRuntimeContext>): AgentChannelWebhookRouteHandler {
+  let recoverOnWebhook: ((waitUntil: ViteAgentRouteRuntimeContext["waitUntil"]) => void) | undefined
   const activeInvocationScope: WebhookActiveInvocationScope = { owner: "webhook" }
   const webhookQueue = createWebhookQueue<AgentChannelWebhookRouteOptions, StateAdapter>({
     execute: async ({ backendId, delivery, lifecycleSignal, options, state }): Promise<number | undefined> =>
@@ -3466,6 +3467,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       handlerOptions.capabilities,
       routeAgentIdentity(handlerOptions),
     )
+    recoverOnWebhook?.(context.waitUntil)
     const maximumInvocationDeadline =
       context.runtime === "cloudflare-agents" && handlerOptions.waitUntil ? webhookStartedAt + cloudflareChatInvocationTimeoutMs : undefined
     return await runWithRuntimeCloudflareEnv(context, async () => {
@@ -4306,6 +4308,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
     const pendingRecoveries = new Set<ReturnType<typeof setTimeout>>()
     let sweep: AgentRecoverySweep | undefined
     let stopped = false
+    let installedRecheck: typeof recoverOnWebhook
     async function recoverStale(context: ViteAgentRouteRuntimeContext, queues: Parameters<typeof recoverInterruptedWebhookAgentInvocations>[3], resumesChat: boolean, canRecover: () => boolean) {
       const failed = new Set<string>()
       try {
@@ -4408,6 +4411,14 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       }
       if (coldStart) {
         coldStart = false
+        let nextCheck = Date.now() + agentRecoverySweepGraceMs
+        recoverOnWebhook = installedRecheck = waitUntil => {
+          if (stopped || Date.now() < nextCheck) return
+          nextCheck = Date.now() + agentRecoverySweepGraceMs
+          const check = recoverStale({ ...context, waitUntil }, recoveryQueues, true, () => !stopped)
+            .catch(error => reportAgentRecoveryFailure("[vitehub] Webhook recovery failed.", error))
+          waitUntil(check)
+        }
         const recovery = recoverStale(context, recoveryQueues, true, () => !stopped)
           .catch(error => reportAgentRecoveryFailure("[vitehub] Cold start recovery failed.", error))
         context.waitUntil?.(recovery)
@@ -4424,6 +4435,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
     }, { scopePrefix: agentScopePrefix })
     return async () => {
       stopped = true
+      if (recoverOnWebhook === installedRecheck) recoverOnWebhook = undefined
       for (const timer of pendingRecoveries) clearTimeout(timer)
       pendingRecoveries.clear()
       unregisterChannelTasks()

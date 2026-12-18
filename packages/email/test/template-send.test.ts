@@ -4,11 +4,12 @@ import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { build } from "esbuild"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 
 import { getEmailOutboxMessage, listEmailOutbox } from "../src/runtime/console.ts"
 import { hubEmail } from "../src/vite.ts"
 
+import type { EmailOptions } from "../src/vite.ts"
 import type { EmailClient, EmailSendMessage } from "../src/types.ts"
 
 type ConfigHook = (config: Record<string, unknown>, env: { command: "build" | "serve", mode: string }) => Promise<unknown>
@@ -19,6 +20,7 @@ const tempDirs: string[] = []
 afterEach(async () => {
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.email.outbox"))
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.email.devCapture"))
+  vi.unstubAllGlobals()
   await Promise.all(tempDirs.splice(0).map(dir => rm(dir, { force: true, recursive: true })))
 })
 
@@ -28,7 +30,7 @@ const untyped = (email: EmailClient<EmailSendMessage>) => email.send as UntypedS
 
 const envelope = { from: "hello@example.com", subject: "Welcome", to: "ada@example.com" }
 
-async function loadDevEmail(): Promise<{ email: EmailClient<EmailSendMessage>, emailOutboxRuntimeId: string }> {
+async function loadDevEmail(options: EmailOptions = { driver: "resend" }): Promise<{ email: EmailClient<EmailSendMessage>, emailOutboxRuntimeId: string }> {
   const root = await mkdtemp(join(tmpdir(), "vitehub-email-template-send-"))
   tempDirs.push(root)
   await writeFile(join(root, "package.json"), JSON.stringify({ private: true }))
@@ -43,7 +45,7 @@ async function loadDevEmail(): Promise<{ email: EmailClient<EmailSendMessage>, e
   ].join("\n"))
   await writeFile(join(root, "server", "emails", "invite.md"), "---\nsubject: Join {{ data.team }}\n---\n\nHi {{ data.name }}, join {{ data.team }}.\n")
   await writeFile(join(root, "server", "emails", "_layout.md"), "Layout {{ data.name }}\n")
-  const plugin = hubEmail({ driver: "resend" })
+  const plugin = hubEmail(options)
   await (plugin.config as ConfigHook)({ root }, { command: "serve", mode: "development" })
   await (plugin.configResolved as ConfigResolvedHook)({ root })
   const definition = plugin.api.getDefinition()?.handler
@@ -79,6 +81,19 @@ it("renders a template with its data and sends it through the dev outbox", async
   expect(message?.text).toBe("# Welcome Ada\n\nYour trial is active.")
   expect(message?.html).toContain("Welcome Ada</h1>")
   expect(message?.html).toContain("<p>Your trial is active.</p>")
+})
+
+it("gives the name of the template to the driver, which PostHog uses as the template key", async () => {
+  const fetchFake = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({ message_id: "ph_1" }, { status: 202 }))
+  vi.stubGlobal("fetch", fetchFake)
+  const { email } = await loadDevEmail({ driver: "posthog", options: { apiKey: "phs_test" }, remote: true })
+
+  const [error, sent] = await email.send({ ...envelope, template: "welcome", data: { trial: true, user: { name: "Ada" } } })
+  await email.send({ ...envelope, text: "Hello" })
+
+  expect(error).toBeUndefined()
+  expect(sent).toMatchObject({ driver: "posthog", id: "ph_1" })
+  expect(fetchFake.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).template_key)).toEqual(["welcome", "email"])
 })
 
 it("does not start any deliveries after the batch deadline has expired", async () => {
