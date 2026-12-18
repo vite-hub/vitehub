@@ -29,6 +29,7 @@
 @import "./registry/empty/empty.css";
 @import "./registry/filter-search/filter-search.css";
 @import "./registry/device-frame/device-frame.css";
+@import "./registry/browser-frame/browser-frame.css";
 @import "./registry/code-block/code-block.css";
 @import "./registry/code-view/code-view.css";
 @import "./registry/file-tree/file-tree.css";

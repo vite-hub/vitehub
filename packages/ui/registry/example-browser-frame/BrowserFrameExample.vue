@@ -1,0 +1,32 @@
+<script setup lang="ts">
+import { ref } from "vue";
+import { BrowserFrame, type BrowserFrameViewport } from "../browser-frame/index.ts";
+
+const viewport = ref<BrowserFrameViewport>("desktop");
+const rulers = ref(true);
+const loading = ref(false);
+
+function reload() {
+  loading.value = true;
+  setTimeout(() => (loading.value = false), 800);
+}
+</script>
+
+<template>
+  <div data-slot="example-browser-frame" style="display: flex; flex-direction: column; height: 32rem">
+    <BrowserFrame
+      v-model:rulers="rulers"
+      v-model:viewport="viewport"
+      :controls="['dots', 'reload', 'address', 'viewport', 'rulers', 'open']"
+      href="https://example.com/blog/hello"
+      :loading="loading"
+      url="example.com/blog/hello"
+      @reload="reload"
+    >
+      <article style="display: flex; flex-direction: column; gap: 0.75rem; height: 100%; padding: 1.5rem; font-size: 0.875rem">
+        <h2 style="margin: 0; font-size: 1.25rem; font-weight: 600">Hello</h2>
+        <p style="margin: 0">This page renders inside the frame. Switch to the phone, or show the rulers to read its width.</p>
+      </article>
+    </BrowserFrame>
+  </div>
+</template>
