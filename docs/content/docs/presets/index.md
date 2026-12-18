@@ -31,13 +31,7 @@ import { babysitter } from 'vite-hub/presets/babysitter'
 export default defineAgent({
   extends: babysitter,
   workspace: {},
-  options: {
-    filter: { repository: { allow: ['acme/app'] } },
-    lifecycle: {
-      labels: { require: ['agent:repair'], deny: ['agent:paused'] },
-    },
-    merge: false,
-  },
+  options: { filter: { repository: { allow: ['acme/app'] } } },
   driver: { model: 'your-codex-model' },
 })
 ```
@@ -52,20 +46,11 @@ Put workflow settings in `options` and provider settings in `driver`. For exampl
 
 When a preset has an instruction slot, put `instructions.md` next to `agent.ts`. Your file fills the slot, and the preset keeps its workflow instructions. Read [Instructions](/docs/agents/instructions) before you replace a whole instruction template.
 
-When you extend a preset:
-
-- The child Agent gets a fresh runtime.
-- Capabilities and Channels with matching keys replace inherited ones.
-- A hook with the same name runs after the inherited hook.
-- Other arrays and option callbacks replace inherited ones.
-
-See [Agent presets and inheritance](/docs/presets/inheritance#extend-an-agent) for the full rules.
+See [Agent presets and inheritance](/docs/presets/inheritance#extend-an-agent) for how Capabilities, Channels, hooks, and arrays merge.
 
 ## Share your own preset
 
-Export a `defineAgent()` definition. If users need workflow settings, add typed `options` and a synchronous `configure` callback. Keep credentials and network calls out of `configure`.
-
-Declare `@vite-hub/agent` as a peer dependency and include instruction content and required assets explicitly. Selecting a preset does not discover files inside its package. See [Presets from a package](/docs/presets/inheritance#presets-from-a-package) for the authoring API.
+Export a `defineAgent()` definition with optional typed `options` and a synchronous `configure` callback, and declare `@vite-hub/agent` as a peer dependency. See [Presets from a package](/docs/presets/inheritance#presets-from-a-package) for the authoring API.
 
 If a preset needs a long-running Node host, attach one with `withAgentProcessHost()` from `vite-hub/agent/process`. List the preset subpath in the `vitehub.agent.processHost` field of your `package.json`, so ViteHub starts the host and rejects hosts that cannot run it:
 
