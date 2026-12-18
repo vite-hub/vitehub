@@ -80,6 +80,17 @@ Set `home` to the ID of a surface to put tabs in the main area too. The main are
 
 The + button of a tab strip lists the surfaces that are not open there. The menu beside it moves the selected tab to a new column, to the panel, or to a window. A surface is in one place at a time, and its content moves without being mounted again.
 
+### Drag a tab
+
+People can also drag a tab from any tab strip. While they drag, the place under the pointer is highlighted:
+
+- Another tab strip puts the tab there, at the position under the pointer. The same strip reorders it.
+- The left or right side of a column opens a new column on that side.
+- The panel, or the right edge of the page while the panel is closed, puts the tab in the panel and opens it.
+- Anywhere else in the main area opens it in a window, with `floatable`.
+
+A drag starts after the pointer moves 10 pixels, so a press still selects the tab. Escape cancels it. Dragging the last tab out of a column closes the column. A place the surface can't go shows no highlight and ignores the drop, such as the panel for a `mainOnly` surface. Tabs don't drag below 768 pixels.
+
 The home surface can't close or leave while it is the only tab in the main area, and it comes back when the last other column closes. A surface with `mainOnly: true` stays out of the panel and out of windows. Closing every tab of the panel leaves its header, with the + button and the button that closes it.
 
 `putSurface` puts a surface in a place, and `locateSurface` says where one is:
@@ -87,6 +98,7 @@ The home surface can't close or leave while it is the only tab in the main area,
 ```ts
 workbench.value?.putSurface("changes", { kind: "split" }); // a new column on the right
 workbench.value?.putSurface("changes", { kind: "column", column: 0 }); // a tab in the first column
+workbench.value?.putSurface("changes", { kind: "column", column: 0, index: 0 }); // the first tab there
 workbench.value?.putSurface("changes", { kind: "panel" });
 workbench.value?.locateSurface("changes"); // { kind: "panel" }
 ```
@@ -95,7 +107,7 @@ workbench.value?.locateSurface("changes"); // { kind: "panel" }
 
 ## Windows
 
-Set `floatable` to let people pull a tab out of the panel into a window over the main content. They drag the tab away from the tab strip, or use the window button beside the one that closes the panel. A window moves by its title bar and resizes from its corner. Its dock button, or dropping it on the right edge, puts it back in the panel.
+Set `floatable` to let people pull a tab out of the panel into a window over the main content. They drag the tab out of the panel and drop it over the main content, or use the window button beside the one that closes the panel. A window moves by its title bar and resizes from its corner. Its dock button puts it back in the panel, and so does dropping it on the panel. Dropping it on a tab strip makes it a tab there.
 
 The content moves with the tab and is not mounted again, so a draft survives. With every tab in a window, the panel closes and the main content takes the full width. Below 768 pixels the tabs stay in the panel. With `storageKey`, the windows are restored with the rest of the layout.
 
@@ -105,7 +117,7 @@ With a `launcher` slot, the + button opens a view inside the panel where people 
 
 ## Accessibility
 
-The panel is an `aside` named by `panelLabel`. The tabs follow the tabs pattern, with arrow keys to move between them. Each column of the main area is a tab list named after its position, and its + and move buttons are menu buttons. After a tab closes or moves, focus goes to the tab that takes its place. The edge of the panel is a separator: Left and Right resize it, Shift makes the step larger, and a double click restores the default width. A closed panel kept by `keepMounted` is `inert`. A window is a `section` named after its surface; its move button takes the arrow keys, and Shift makes the step larger.
+The panel is an `aside` named by `panelLabel`. The tabs follow the tabs pattern, with arrow keys to move between them. Each column of the main area is a tab list named after its position, and its + and move buttons are menu buttons. After a tab closes or moves, focus goes to the tab that takes its place. Dragging needs a pointer, and the move menu does the same from the keyboard. After a drop, focus goes to the moved tab and a polite live region says where it went. The edge of the panel is a separator: Left and Right resize it, Shift makes the step larger, and a double click restores the default width. A closed panel kept by `keepMounted` is `inert`. A window is a `section` named after its surface; its move button takes the arrow keys, and Shift makes the step larger.
 
 ## API Reference
 
@@ -155,7 +167,7 @@ The root. Renders a `div` with `data-slot="workbench"`, and `data-panel-open` wh
 | --- | --- |
 | `openSurface(id)` | Selects a tab where it is. A closed one opens in the panel, or where it was closed from. |
 | `closeSurface(id)` | Closes a tab that is not pinned. With a launcher, closing the last tab returns to it. |
-| `putSurface(id, place)` | Puts a surface in a column, a new column, the panel, or a window. Returns `false` when it can't go there. |
+| `putSurface(id, place)` | Puts a surface in a column, a new column, the panel, or a window. A column or panel place takes an `index` for the position among its tabs. Returns `false` when it can't go there. |
 | `locateSurface(id)` | Returns `{ kind: "column", column }`, `{ kind: "panel" }`, `{ kind: "window" }`, or `null` when it is closed. |
 | `togglePanel()` | Opens or closes the panel. |
 | `floatSurface(id)` | Moves a tab into a window. Needs `floatable`. |

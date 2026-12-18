@@ -20,7 +20,7 @@ Use `@vite-hub/ui` structures and controls before building local equivalents. Ke
 
 ## Use the same panel as Agents
 
-Pass the available tabs to `Workbench` as `surfaces`. Give each surface a stable `id`, a label and an icon. Use `pinned: true` for tabs that stay open. The built-in + button lists the remaining surfaces. Set `home` to a surface ID to show surfaces in the main area as columns of tabs; `putSurface(id, place)` moves one and `locateSurface(id)` finds it.
+Pass the available tabs to `Workbench` as `surfaces`. Give each surface a stable `id`, a label and an icon. Use `pinned: true` for tabs that stay open. The built-in + button lists the remaining surfaces. Set `home` to a surface ID to show surfaces in the main area as columns of tabs; `putSurface(id, place)` moves one and `locateSurface(id)` finds it. People can also drag a tab to another tab strip, the side of a column, the panel, or out to a window with `floatable`.
 
 Render each tab in its `#surface-<id>` slot. Use `v-model:panel-open` and `v-model:surface` when a route controls the panel. Call `openSurface(id)` from a shortcut or button outside the panel.
 

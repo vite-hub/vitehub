@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import "../core/vitehub.css";
 import "./workbench.css";
-import { Columns2, Ellipsis, GripVertical, PanelLeft, PanelRight, PictureInPicture2, Plus, X } from "@lucide/vue";
-import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/vue/tabs";
+import { Columns2, Ellipsis, GripVertical, PanelLeft, PanelRight, PictureInPicture2, Plus } from "@lucide/vue";
+import { Tabs, TabsPanel } from "@ui-sdk/vue/tabs";
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, useId, useTemplateRef, watch } from "vue";
 import { useWorkbenchColumns } from "./columns.ts";
+import { useWorkbenchDrag } from "./drag.ts";
 import { readWorkbenchLayout, WORKBENCH_MAIN_MIN_WIDTH, WORKBENCH_MIN_WIDTH, writeWorkbenchLayout } from "./layout.ts";
 import type { WorkbenchWindow } from "./layout.ts";
 import type { Component } from "vue";
 import type { WorkbenchEmits, WorkbenchExposed, WorkbenchLocation, WorkbenchPlace, WorkbenchProps, WorkbenchSlots } from "./types.ts";
 import WorkbenchMenu from "./WorkbenchMenu.vue";
+import WorkbenchTabs from "./WorkbenchTabs.vue";
 
 defineOptions({ name: "Workbench", inheritAttrs: false });
 
@@ -82,8 +84,7 @@ if (active.value && known(active.value) && !tabs.value.includes(active.value)) t
 const uid = useId();
 const windows = ref<Record<string, WorkbenchWindow>>({});
 const stack = ref<string[]>([]);
-const moving = ref<string | null>(null);
-const docking = ref(false);
+const announcement = ref("");
 const floating = computed(() => (floatable && !narrow.value ? visibleTabs.value.filter(id => id in windows.value) : []));
 const dockedTabs = computed(() => visibleTabs.value.filter(id => !floating.value.includes(id)));
 const dockedActive = computed(() => (active.value && floating.value.includes(active.value) ? null : active.value));
@@ -194,7 +195,10 @@ function putSurface(id: string, place: WorkbenchPlace) {
     if (place.kind === "window") floatWindow(id, place);
     else {
       dropWindow(id);
-      if (!tabs.value.includes(id)) tabs.value = [...tabs.value, id];
+      const rest = tabs.value.filter(tab => tab !== id);
+      const before = place.index === undefined ? undefined : dockedTabs.value.filter(tab => tab !== id)[place.index];
+      if (before) tabs.value = rest.toSpliced(Math.max(0, rest.indexOf(before)), 0, id);
+      else if (place.index !== undefined || !tabs.value.includes(id)) tabs.value = [...rest, id];
       active.value = id;
       panelOpen.value = true;
     }
@@ -222,39 +226,33 @@ watch(active, (id) => {
   if (id && floating.value.includes(id)) raise(id);
 });
 
-function trackPointer(event: PointerEvent, move: (dx: number, dy: number, next: PointerEvent) => void, done: (next: PointerEvent) => void) {
-  const stop = (next: PointerEvent) => {
-    window.removeEventListener("pointermove", step);
-    window.removeEventListener("pointerup", stop);
-    window.removeEventListener("pointercancel", stop);
-    done(next);
-  };
-  const step = (next: PointerEvent) => move(next.clientX - event.clientX, next.clientY - event.clientY, next);
-  window.addEventListener("pointermove", step);
-  window.addEventListener("pointerup", stop);
-  window.addEventListener("pointercancel", stop);
-}
+const { drag, start: startDrag } = useWorkbenchDrag({
+  root: () => root.value,
+  columns: () => main.columns.value,
+  panelTabs: () => dockedTabs.value,
+  allowed,
+  drop(id, place) {
+    if (!putSurface(id, place)) return;
+    const at = locateSurface(id);
+    const where = at?.kind === "column" ? `column ${at.column + 1}` : at?.kind === "window" ? "a window" : panelLabel.toLowerCase();
+    announcement.value = `${surfaceById.value.get(id)!.label} moved to ${where}`;
+    void focusTab(id);
+  },
+});
 
-const nearDock = (event: PointerEvent) => !!root.value && event.clientX > root.value.getBoundingClientRect().right - 24;
-
-function moveWindow(event: PointerEvent, id: string, origin = placed(id)) {
-  moving.value = id;
-  raise(id);
-  trackPointer(event, (dx, dy, next) => {
-    windows.value = { ...windows.value, [id]: { ...origin, x: origin.x + dx, y: origin.y + dy } };
-    docking.value = nearDock(next);
-  }, (next) => {
-    moving.value = null;
-    docking.value = false;
-    if (nearDock(next)) dockSurface(id);
-    else windows.value = { ...windows.value, [id]: placed(id) };
-  });
+function startTabDrag(event: PointerEvent, id: string) {
+  if (!narrow.value) startDrag(event, id);
 }
 
 function startWindowMove(event: PointerEvent, id: string) {
   if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button:not([data-slot='workbench-window-grip'])"))) return;
   event.preventDefault();
-  moveWindow(event, id);
+  const origin = placed(id);
+  raise(id);
+  startDrag(event, id, {
+    move: (dx, dy) => { windows.value = { ...windows.value, [id]: { ...origin, x: origin.x + dx, y: origin.y + dy } }; },
+    settle: (dropped) => { windows.value = { ...windows.value, [id]: dropped ? placed(id) : origin }; },
+  });
 }
 
 function moveWindowWithKeys(event: KeyboardEvent, id: string) {
@@ -267,22 +265,9 @@ function moveWindowWithKeys(event: KeyboardEvent, id: string) {
   windows.value = { ...windows.value, [id]: placed(id) };
 }
 
-function startTabDrag(event: PointerEvent, id: string) {
-  if (!floatable || narrow.value || event.button !== 0 || !root.value) return;
-  const box = root.value.getBoundingClientRect();
-  let pulled = false;
-  trackPointer(event, (dx, dy, next) => {
-    if (pulled || Math.hypot(dx, dy) < 24) return;
-    pulled = true;
-    const windowWidth = Math.min(width.value, 420);
-    floatSurface(id, { x: next.clientX - box.left - windowWidth / 2, y: next.clientY - box.top - 16 });
-    moveWindow(next, id, windows.value[id]);
-  }, () => {});
-}
-
 function keepWindowSize(event: PointerEvent, id: string) {
   const el = event.currentTarget;
-  if (!(el instanceof HTMLElement) || moving.value) return;
+  if (!(el instanceof HTMLElement) || drag.value) return;
   const rect = windows.value[id]!;
   if (el.offsetWidth !== rect.width || el.offsetHeight !== rect.height)
     windows.value = { ...windows.value, [id]: { ...placed(id), width: el.offsetWidth, height: el.offsetHeight } };
@@ -413,6 +398,7 @@ const panelMounted = computed(() => open.value || ((!!keepMounted || floating.va
 const available = computed(() => surfaces.filter(item => !visibleTabs.value.includes(item.id) && allowed(item.id, { kind: "panel" })));
 const columnAvailable = (tabs: string[]) => surfaces.filter(item => !tabs.includes(item.id) && allowed(item.id, { kind: "column" }));
 const surfaceById = computed(() => new Map(surfaces.map(item => [item.id, item])));
+const tabItems = (ids: string[]) => ids.map(id => surfaceById.value.get(id)!);
 const closable = (id: string) => (inMain(id) ? id !== home || tabbed.value : (known(home) || visibleTabs.value.length > 1) && !surfaceById.value.get(id)?.pinned);
 const toggleTitle = computed(() => (panelOpen.value ? `Close ${panelLabel.toLowerCase()}` : `Open ${panelLabel.toLowerCase()}`));
 
@@ -420,14 +406,11 @@ function selectTab(id: string | null) {
   active.value = id;
 }
 
-function closeWithMiddleClick(event: MouseEvent, id: string) {
-  if (closable(id) && event.button === 1) closeSurface(id);
-}
-
 async function focusTab(id: string | null) {
   await nextTick();
   const tab = [...root.value?.querySelectorAll<HTMLElement>("[data-tab]") ?? []].find(item => item.dataset.tab === id);
-  (tab ?? columnsEl.value)?.focus();
+  const grip = id && floating.value.includes(id) ? root.value?.querySelector(`[data-window-body='${windowBody(id)}']`)?.parentElement?.querySelector("button") : null;
+  (tab ?? grip ?? columnsEl.value)?.focus();
 }
 
 function closeColumnTab(id: string) {
@@ -462,8 +445,7 @@ function move(id: string, kind: string) {
     data-slot="workbench"
     :data-panel-open="open ? '' : undefined"
     :data-resizing="resizing ? '' : undefined"
-    :data-moving="moving ? '' : undefined"
-    :data-docking="docking ? '' : undefined"
+    :data-moving="drag ? '' : undefined"
     :style="{
       '--vh-workbench-panel-width': `${width}px`,
       '--vh-workbench-panel-min': `${minWidth}px`,
@@ -486,37 +468,16 @@ function move(id: string, kind: string) {
                 <component :is="children" />
               </div>
             </template>
-            <TabsList :aria-label="`Tabs in column ${index + 1}`">
-              <template #render="{ props: part, children }">
-                <div v-bind="part" data-slot="workbench-tabs"><component :is="children" /></div>
-              </template>
-              <div
-                v-for="id in column.tabs"
-                :key="id"
-                data-slot="workbench-tab"
-                :data-active="id === column.active ? '' : undefined"
-                :data-closable="closable(id) ? '' : undefined"
-              >
-                <TabsTab :value="id">
-                  <template #render="{ props: part, children }">
-                    <button v-bind="part" :id="tabId(id)" data-slot="workbench-tab-button" :data-tab="id" @auxclick="$event.button === 1 && closable(id) && closeColumnTab(id)">
-                      <component :is="children" />
-                    </button>
-                  </template>
-                  <component :is="surfaceById.get(id)!.icon" data-slot="workbench-tab-icon" aria-hidden="true" />
-                  <span>{{ surfaceById.get(id)!.label }}</span>
-                </TabsTab>
-                <button
-                  v-if="closable(id)"
-                  type="button"
-                  data-slot="workbench-tab-close"
-                  :aria-label="`Close ${surfaceById.get(id)!.label}`"
-                  @click="closeColumnTab(id)"
-                >
-                  <X aria-hidden="true" />
-                </button>
-              </div>
-            </TabsList>
+            <WorkbenchTabs
+              :label="`Tabs in column ${index + 1}`"
+              :tabs="tabItems(column.tabs)"
+              :active="column.active"
+              :closable="closable"
+              :tab-id="tabId"
+              :draggable="!narrow"
+              @close="closeColumnTab"
+              @drag="startTabDrag"
+            />
             <WorkbenchMenu
               v-if="columnAvailable(column.tabs).length"
               data-slot="workbench-new-tab"
@@ -633,38 +594,7 @@ function move(id: string, kind: string) {
       </template>
 
       <div data-slot="workbench-panel-header" :data-empty="hosted.length && !dockedTabs.length ? '' : undefined">
-        <TabsList>
-          <template #render="{ props: part, children }">
-            <div v-bind="part" data-slot="workbench-tabs"><component :is="children" /></div>
-          </template>
-          <template v-for="id in dockedTabs" :key="id">
-            <div
-              v-if="surfaceById.get(id)"
-              data-slot="workbench-tab"
-              :data-active="id === active ? '' : undefined"
-              :data-closable="closable(id) ? '' : undefined"
-            >
-              <TabsTab :value="id">
-                <template #render="{ props: part, children }">
-                  <button v-bind="part" data-slot="workbench-tab-button" :data-tab="id" @auxclick="closeWithMiddleClick($event, id)" @pointerdown="startTabDrag($event, id)">
-                    <component :is="children" />
-                  </button>
-                </template>
-                <component :is="surfaceById.get(id)!.icon" data-slot="workbench-tab-icon" aria-hidden="true" />
-                <span>{{ surfaceById.get(id)!.label }}</span>
-              </TabsTab>
-              <button
-                v-if="closable(id)"
-                type="button"
-                data-slot="workbench-tab-close"
-                :aria-label="`Close ${surfaceById.get(id)!.label}`"
-                @click="closeSurface(id)"
-              >
-                <X aria-hidden="true" />
-              </button>
-            </div>
-          </template>
-        </TabsList>
+        <WorkbenchTabs :tabs="tabItems(dockedTabs)" :active="active" :closable="closable" :draggable="!narrow" @close="closeSurface" @drag="startTabDrag" />
         <button v-if="$slots.launcher" type="button" data-slot="workbench-new-tab" aria-label="Open a surface" @click="selectTab(null)">
           <Plus aria-hidden="true" />
         </button>
@@ -723,5 +653,24 @@ function move(id: string, kind: string) {
       </TabsPanel>
       <div v-if="!active && $slots.launcher" data-slot="workbench-panel-body"><slot name="launcher" /></div>
     </Tabs>
+
+    <div
+      v-if="drag?.zone?.box"
+      data-slot="workbench-drop-zone"
+      :data-place="drag.zone.place.kind"
+      :data-mark="drag.zone.mark === undefined ? undefined : ''"
+      :style="{
+        '--vh-workbench-zone-x': `${drag.zone.box.left}px`,
+        '--vh-workbench-zone-y': `${drag.zone.box.top}px`,
+        '--vh-workbench-zone-width': `${drag.zone.box.width}px`,
+        '--vh-workbench-zone-height': `${drag.zone.box.height}px`,
+        '--vh-workbench-zone-mark': `${drag.zone.mark}px`,
+      }"
+    />
+    <div v-if="drag && !drag.window" data-slot="workbench-drag-ghost" :style="{ '--vh-workbench-ghost-x': `${drag.x}px`, '--vh-workbench-ghost-y': `${drag.y}px` }">
+      <component :is="surfaceById.get(drag.id)!.icon" data-slot="workbench-tab-icon" aria-hidden="true" />
+      {{ surfaceById.get(drag.id)!.label }}
+    </div>
+    <div data-slot="workbench-status" aria-live="polite">{{ announcement }}</div>
   </div>
 </template>

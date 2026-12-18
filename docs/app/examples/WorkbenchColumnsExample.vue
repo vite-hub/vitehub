@@ -20,7 +20,7 @@ onMounted(() => workbench.value?.putSurface("changes", { kind: "split" }));
     <template #surface-summary>
       <article class="h-full overflow-auto p-6">
         <h3 class="text-lg font-semibold">Add a footer to the home page</h3>
-        <p class="mt-2 text-sm text-muted">Summary is the home tab. Open Preview from the + button of a column, or move a tab to the panel from the menu beside it.</p>
+        <p class="mt-2 text-sm text-muted">Summary is the home tab. Drag a tab to another tab strip, to the side of a column, or to the panel. The + button of a column opens Preview, and the menu beside it moves a tab from the keyboard.</p>
       </article>
     </template>
     <template #surface-changes>
