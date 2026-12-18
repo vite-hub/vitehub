@@ -148,6 +148,18 @@ describe("Console media library", () => {
     await expect(media("info")).resolves.toMatchObject({ status: 200, body: { ok: true, value: { store: "default", access: roles.editor } } })
   })
 
+  it("keeps manual screens editable without granting optimization or bypassing read-only access", async () => {
+    await upload({ file: file("cover.jpg", "photo", "image/jpeg") })
+    const screens = { mobile: 480, desktop: 1440 }
+    const pathname = "cover.jpg"
+    await expect(media("update", { pathname, screens })).resolves.toMatchObject({ status: 200, body: { value: { screens } } })
+    await expect(media("update", { pathname, quality: 90 })).resolves.toMatchObject({ status: 400 })
+    await expect(media("update", { pathname, screens: { mobile: -1 } })).resolves.toMatchObject({ status: 400 })
+    role = "reader"
+    await expect(media("update", { pathname, screens: null })).resolves.toMatchObject({ status: 403 })
+    await expect(media("get", { pathname })).resolves.toMatchObject({ status: 200, body: { value: { screens } } })
+  })
+
   it("names uploads for URLs and Markdown", () => {
     expect(consoleMediaName("Launch Day (final).PNG")).toBe("launch-day-final.png")
     expect(consoleMediaName("Café crème.jpg")).toBe("cafe-creme.jpg")
