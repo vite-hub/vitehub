@@ -63,7 +63,7 @@ import { registerAgentInvocationInputHandler } from "./internal/agent-invocation
 import { ownedAgentInvocationControlId } from "./internal/agent-invocation-response-owner.ts"
 import { agentSteeringInput } from "./internal/model-steering.ts"
 import { isAuxiliaryAgentAdapterContext, markAuxiliaryMessageChannelInstructionContext, resolveMessageChannelInstructions } from "./internal/channels.ts"
-import { attachmentStringBytes, currentInputAttachments, isArrayBufferValue, isAttachmentBlob, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "./messages.ts"
+import { attachmentStringBytes, currentInputAttachments, getPromptText, isArrayBufferValue, isAttachmentBlob, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "./messages.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 export { isArrayBufferValue, isBlobValue, isUint8ArrayValue } from "./messages.ts"
 import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget, withPluginToolHooks } from "./tool-runtime.ts"
@@ -2589,7 +2589,7 @@ async function* runProvider<
       cleanup => deferRuntimeCleanup(state, cleanup),
       () => finalizeDeferredRuntime(state),
     )
-    const promptContext = await plugins?.submit(prompt) ?? []
+    const promptContext = await plugins?.submit(getPromptText(context), { resumed }) ?? []
     let turn = await startTurn({ attachments, text: [turnInstructions, prompt, ...promptContext].filter(Boolean).join("\n\n") })
     let rejectAbort: ((reason: unknown) => void) | undefined
     const aborted = new Promise<never>((_resolve, reject) => {
@@ -3326,7 +3326,7 @@ async function startProviderDriver<
       stage: join(temporaryRoot.root, "codex-plugins"),
       plugins: nativePlugins.map((key) => {
         const plugin = loaded.get(key)
-        if (!plugin) throw pluginDiagnostics.AGENT_PLUGIN_CODEX_NOT_LOADED({ plugin: key })
+        if (!plugin) throw pluginDiagnostics.AGENT_PLUGIN_DRIVER_UNKNOWN({ driver: "codexDriver", plugin: key })
         return plugin
       }),
     }), effectiveSignal)

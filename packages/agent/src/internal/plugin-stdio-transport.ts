@@ -1,11 +1,14 @@
 /*
  * Starts plugin processes and speaks MCP over their stdio (Agent Plugins specification 1.1.0, sections 7.2.1 and 9).
  *
- * A plugin process runs through a `SandboxSession` with `env -i`: its environment is `PATH`, `HOME`, `LANG` and
- * `TMPDIR` from the session, then the configured `env`, then `PLUGIN_ROOT` and `PLUGIN_DATA`. Later values win. The
- * session drops nothing else on its own, so `env -i` is what keeps the host environment out. The MCP transport writes
- * one JSON-RPC message per line to stdin and reads one per line from stdout. Standard error is drained and its end kept
- * for the report when the process exits on its own.
+ * A plugin process starts through a `SandboxSession` as `sh -c 'exec "$0" "$@"' <command> <args>`: the session runs
+ * a command without arguments as shell text, and the wrapper keeps the command one word. The environment goes to the
+ * session as an object, never as `NAME=value` words, so no name or value can be read as an option. It is the base
+ * environment of the session, which the trusted-host driver builds from a short list of host variables and its own
+ * `HOME`, then the configured `env`, then `PLUGIN_ROOT` and `PLUGIN_DATA`. Later values win. The session refuses an
+ * `env` name that is not a portable variable name or that it reserves, such as `HOME` or `PWD`, which fails the start
+ * of that process. The MCP transport writes one JSON-RPC message per line to stdin and reads one per line from stdout.
+ * Standard error is drained and its end kept for the report when the process exits on its own.
  */
 import type { MCPTransport } from "@ai-sdk/mcp"
 import type { PluginDirectories, PluginRealpath } from "@vite-hub/internal/agent-plugins"
@@ -16,8 +19,6 @@ import { isNativeError } from "@vite-hub/runtime/internal/runtime-type"
 
 import { pluginDiagnostics } from "../plugin-diagnostics.ts"
 import { createBoundedTextAccumulator } from "./bounded-text.ts"
-
-const launchScript = "exec env -i ${PATH+\"PATH=$PATH\"} ${HOME+\"HOME=$HOME\"} ${LANG+\"LANG=$LANG\"} ${TMPDIR+\"TMPDIR=$TMPDIR\"} \"$@\""
 
 export interface PluginProcessOptions {
   command: string
@@ -43,10 +44,9 @@ export async function resolvePluginCommand(command: string, root: string, realpa
 /** Start a plugin process with stdin open. */
 export async function spawnPluginProcess(session: SandboxSession, options: PluginProcessOptions): Promise<SandboxProcess> {
   if (!session.spawn) throw pluginDiagnostics.AGENT_PLUGIN_SANDBOX_UNSUPPORTED({ problem: "cannot start processes" })
-  const env = [...Object.entries(options.env ?? {}), ["PLUGIN_ROOT", options.directories.root], ["PLUGIN_DATA", options.directories.data]]
-  return await session.spawn("sh", ["-c", launchScript, "sh", ...env.map(([name, value]) => `${name}=${value}`), options.command, ...options.args], {
+  return await session.spawn("sh", ["-c", "exec \"$0\" \"$@\"", options.command, ...options.args], {
     cwd: options.cwd,
-    env: {},
+    env: { ...options.env, PLUGIN_ROOT: options.directories.root, PLUGIN_DATA: options.directories.data },
     stdin: true,
   })
 }

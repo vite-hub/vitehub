@@ -44,6 +44,7 @@ interface PluginMcpInvocation {
 }
 
 const maxRedirects = 5
+const redirectStatuses = new Set([301, 302, 303, 307, 308])
 
 /** The MCP servers of the plugins that `agentPlugins()` loaded for an Invocation. */
 export function definePluginMcp(options: { servers: ReadonlyMap<string, Readonly<Record<string, PluginMcpServerOptions>>> }) {
@@ -54,7 +55,7 @@ export function definePluginMcp(options: { servers: ReadonlyMap<string, Readonly
     invalidServerMessage: "[vitehub] A plugin MCP server gave no MCP client config.",
     servers(context) {
       const invocation = invocations.get(context)!
-      return getLoadedPlugins(context.context).filter(plugin => !plugin.native).flatMap(plugin => Object.entries(plugin.mcp?.servers ?? {}).map(([server, config]) => {
+      return getLoadedPlugins(context.context).filter(plugin => !plugin.native?.mcp).flatMap(plugin => Object.entries(plugin.mcp?.servers ?? {}).map(([server, config]) => {
         const name = `${plugin.key}/${server}`
         const serverOptions = options.servers.get(plugin.key)
         const connection = serverOptions && Object.hasOwn(serverOptions, server) ? serverOptions[server]!.connection : undefined
@@ -159,12 +160,15 @@ async function remoteServer(context: AgentCapabilityRuntimeContext, name: string
 /**
  * A fetch that adds the configured headers that a request does not already have, follows redirects on the origin of
  * `url`, and refuses a request or a redirect to another origin, so that configured headers never leave their origin.
+ * It follows only the redirect statuses of the Fetch standard, and like it turns a `POST` after 301 or 302, and any
+ * method but `HEAD` after 303, into a `GET` without a body.
  */
 export function pluginRemoteFetch(url: string, headers: Readonly<Record<string, string>>, fetch: typeof globalThis.fetch): typeof globalThis.fetch {
   const origin = new URL(url).origin
   return async (input, init) => {
     const request = new Request(input, init)
-    const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text()
+    let body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text()
+    let method = request.method
     const outgoing = new Headers(request.headers)
     for (const [name, value] of Object.entries(headers)) {
       if (!outgoing.has(name)) outgoing.set(name, value)
@@ -172,9 +176,14 @@ export function pluginRemoteFetch(url: string, headers: Readonly<Record<string, 
     let target = new URL(request.url)
     for (let redirects = 0; ; redirects++) {
       if (target.origin !== origin) throw pluginDiagnostics.AGENT_PLUGIN_MCP_ORIGIN_REFUSED({ from: origin, kind: redirects ? "redirect" : "request", to: target.origin })
-      const response = await fetch(target, { body, headers: outgoing, method: request.method, redirect: "manual", signal: request.signal })
-      const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null
+      const response = await fetch(target, { body, headers: outgoing, method, redirect: "manual", signal: request.signal })
+      const location = redirectStatuses.has(response.status) ? response.headers.get("location") : null
       if (location === null) return response
+      if ((response.status === 303 && method !== "HEAD") || ((response.status === 301 || response.status === 302) && method === "POST")) {
+        method = "GET"
+        body = undefined
+        for (const name of ["content-encoding", "content-language", "content-location", "content-type"]) outgoing.delete(name)
+      }
       await response.body?.cancel()
       if (redirects === maxRedirects) throw pluginDiagnostics.AGENT_PLUGIN_MCP_REDIRECT_LIMIT({ max: maxRedirects, url })
       target = new URL(location, target)

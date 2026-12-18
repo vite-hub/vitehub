@@ -75,13 +75,20 @@ describe("runPluginHookEvent", () => {
     expect(run.result).toEqual([join(base, "plugins/cwd")])
   })
 
-  it("gives only PATH, HOME, LANG, TMPDIR, PLUGIN_ROOT and PLUGIN_DATA", async () => {
+  it("gives the sanitized environment of the session and PLUGIN_ROOT and PLUGIN_DATA, not the host environment", async () => {
     const { base, session, plugin } = await setup()
     const target = await plugin("env", { "hooks/env.cjs": print("JSON.stringify(process.env)") }, [{ command: "./hooks/env.cjs" }])
     const run = await runPluginHookEvent({ event: "SessionStart", input: sessionStart, plugins: [target], session })
     const env = JSON.parse((run.result as string[])[0]!) as Record<string, string>
-    expect(Object.keys(env).sort()).toEqual(["HOME", "LANG", "PATH", "PLUGIN_DATA", "PLUGIN_ROOT", "TMPDIR"])
-    expect(env).toMatchObject({ LANG: "C.UTF-8", PATH: process.env.PATH, TMPDIR: base, PLUGIN_ROOT: join(base, "plugins/env"), PLUGIN_DATA: join(base, "data/env") })
+    expect(env).not.toHaveProperty("VITEHUB_PLUGIN_HOOK_CANARY")
+    expect(env).toMatchObject({ LANG: "C.UTF-8", PATH: process.env.PATH, PLUGIN_ROOT: join(base, "plugins/env"), PLUGIN_DATA: join(base, "data/env") })
+  })
+
+  it("starts a command whose path contains `=` as that command", async () => {
+    const { base, session, plugin } = await setup()
+    const target = await plugin("odd", { "hooks/A=1": print("process.argv[1]") }, [{ command: "./hooks/A=1", args: ["-i"] }])
+    const run = await runPluginHookEvent({ event: "SessionStart", input: sessionStart, plugins: [target], session })
+    expect(run.result).toEqual([join(base, "plugins/odd/hooks/A=1")])
   })
 
   it("expands placeholders in args only once and keeps other text literal", async () => {

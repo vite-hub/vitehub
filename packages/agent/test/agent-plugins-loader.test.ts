@@ -19,7 +19,7 @@ import { defineAgent, defineCapability, runAgent } from "../src/index.ts"
 import { getAgentTelemetryConfiguration, setAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
 import { createAgentEnvIdentity } from "../src/internal/env-identity.ts"
 import { getLoadedPlugins, loadPlugin } from "../src/internal/plugin-loader.ts"
-import { ensurePluginData, openPluginSource, resolvePluginSource } from "../src/internal/plugin-source.ts"
+import { openPluginSource, resolvePluginSource } from "../src/internal/plugin-source.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 
 import type { AiSeedConfig } from "@emulators/ai"
@@ -153,6 +153,13 @@ describe("filesystem containment", () => {
     ])
   })
 
+  it("reads each file of a Skill once when a link inside the Skill points back at the Skill", async () => {
+    const root = await pluginDirectory({ "skills/inside/SKILL.md": skillMarkdown("inside"), "skills/inside/notes.md": "Notes." })
+    await symlink(".", join(root, "skills/inside/loop"))
+    const plugin = await load(root)
+    expect(plugin.skills).toMatchObject([{ files: [{ path: "SKILL.md" }, { path: "notes.md" }], name: "inside" }])
+  })
+
   it("disables a component whose fixed location has the wrong kind", async () => {
     const plugin = await load(await pluginDirectory({ "mcp.json/keep": "", "skills": "not a directory" }))
     expect(plugin).toMatchObject({ mcp: undefined, skills: [] })
@@ -204,7 +211,8 @@ describe("plugin sources", () => {
   it("keeps PLUGIN_DATA when the digest of the source changes", async () => {
     const dataDir = join(scratch, "data-survives")
     const first = await load(pluginArchive(serveArchive(await pluginDirectory({ "skills/one/SKILL.md": skillMarkdown("one") }), "/first.tar.gz")), { dataDir })
-    await writeFile(join(await ensurePluginData(first), "state.json"), "{}")
+    await mkdir(first.data, { recursive: true })
+    await writeFile(join(first.data, "state.json"), "{}")
     const second = await load(pluginArchive(serveArchive(await pluginDirectory({ "skills/two/SKILL.md": skillMarkdown("two") }), "/second.tar.gz")), { dataDir })
     expect(names(second)).toEqual(["two"])
     expect(second.root).not.toBe(first.root)

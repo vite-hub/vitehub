@@ -3,7 +3,7 @@ import { resolveAgentInstructions } from "./agent-instructions.ts"
 import { formatRuntimeDiagnosticError, type ExecutionBudget, type ExecutionBudgetExceededError } from "@vite-hub/runtime"
 import { isExecutionBudgetExceededError } from "@vite-hub/runtime/internal/execution-budget"
 import { readAgentErrorProperty } from "./agent-error.ts"
-import { getMessageText, isArrayBufferValue, isAttachmentBlob, isAttachmentData, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "./messages.ts"
+import { getMessageText, getPromptText, isArrayBufferValue, isAttachmentBlob, isAttachmentData, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "./messages.ts"
 import {
   cloneWithPropertyDescriptors,
   isAsyncIterable,
@@ -530,12 +530,6 @@ function collectToolResults(
 
 function hasToolResults(result: { steps?: Array<{ content?: Array<{ type: string }> }> }) {
   return result.steps?.some(step => collectToolResultOutputs(step).length > 0) || false
-}
-
-function getPromptText(context: AgentAdapterRunContext) {
-  if (context.prompt) return context.prompt
-  const latestUserMessage = [...context.messages].reverse().find(message => message.role === "user")
-  return latestUserMessage ? getMessageText(latestUserMessage) : ""
 }
 
 async function synthesizeWorkspaceFallback(

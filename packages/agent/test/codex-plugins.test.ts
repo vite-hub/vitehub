@@ -1,14 +1,16 @@
 import { execFile, spawn } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { agentPlugins } from "../src/capabilities.ts"
 import { codexDriver, defineAgent, defineCapability, runAgent } from "../src/index.ts"
-import { codexHookShim, codexNativeHooks, installCodexPlugins } from "../src/internal/codex-plugins.ts"
-import { loadPlugin, setLoadedPlugins } from "../src/internal/plugin-loader.ts"
+import { codexNativeHooks, installCodexPlugins } from "../src/internal/codex-plugins.ts"
+import { nativePluginShim, nativePluginShimFile } from "../src/internal/native-plugin-shim.ts"
+import { getLoadedPlugins, loadPlugin, setLoadedPlugins } from "../src/internal/plugin-loader.ts"
 import { openPluginSource, resolvePluginSource } from "../src/internal/plugin-source.ts"
 
 import type { LoadedPlugin } from "../src/internal/plugin-loader.ts"
@@ -63,6 +65,7 @@ else if (args[0] === "plugin" && args[1] === "add") appendFileSync(config, "[plu
 else if (args.length === 1 && args[0] === "app-server") {
   for await (const line of createInterface({ input: process.stdin })) {
     if (JSON.parse(line).method !== "hooks/list") continue
+    console.log("codex app-server: listing hooks")
     const hook = (event, pluginId) => ({ key: pluginId + ":hooks/hooks.json:" + event + ":0:0", pluginId, currentHash: "sha256:" + event + "/sha256:manifest" })
     console.log(JSON.stringify({ id: 2, result: { data: [{ hooks: [hook("session_start", "demo@vitehub"), hook("pre_tool_use", "demo@vitehub"), hook("pre_tool_use", "host@other")] }] } }))
   }
@@ -106,9 +109,10 @@ describe("codexDriver({ plugins })", () => {
     for (const path of ["plugin.json", "hooks.json", "mcp.json", ".mcp.json", "skills", "bin/outside.txt"]) expect(existsSync(join(staged, path)), path).toBe(false)
     expect(existsSync(join(staged, "bin/hook.mjs"))).toBe(true)
     expect(existsSync(join(snapshot, "plugins/other"))).toBe(false)
-    expect(await readJson(join(staged, "hooks/hooks.json"))).toEqual(codexNativeHooks(plugins[0]!.hooks!))
-    expect(await readJson(join(staged, ".vitehub/codex-hooks.json"))).toEqual({ data: plugins[0]!.data, hooks: plugins[0]!.hooks!.hooks })
-    await expect(readFile(join(staged, ".vitehub/codex-hook-shim.mjs"), "utf8")).resolves.toBe(codexHookShim)
+    const native = codexNativeHooks(plugins[0]!)
+    expect(await readJson(join(staged, "hooks/hooks.json"))).toEqual({ hooks: native.hooks })
+    expect(await readJson(join(staged, ".vitehub/processes.json"))).toEqual(native.shim)
+    await expect(readFile(join(staged, `.vitehub/${nativePluginShimFile}`), "utf8")).resolves.toBe(nativePluginShim)
 
     expect(await readFile(join(directory, "config.toml"), "utf8")).toBe([
       "[plugins.\"demo@vitehub\"]\nenabled = true\n",
@@ -121,11 +125,36 @@ describe("codexDriver({ plugins })", () => {
     expect(argv).toContain("skills.bundled.enabled=false")
   })
 
+  posix("loads the hooks of a plugin of agentPlugins() natively and leaves its Skills and MCP servers to ViteHub", async () => {
+    const directory = await mkdtemp(join(scratch, "run-"))
+    let loaded: LoadedPlugin[] = []
+    const agent = defineAgent({
+      runtime: false,
+      capabilities: [
+        agentPlugins({ dataDir: join(scratch, "data"), plugins: { demo: { components: { mcp: false }, source: await pluginRoot("demo") } } }),
+        defineCapability({ id: "read-plugins", resolve(context) { loaded = getLoadedPlugins(context.context) } }),
+      ],
+      driver: codexDriver({ isolated: true, plugins: ["demo"], providerSettings: { binaryPath: await fakeCodex(directory) } }),
+    })
+    await runAgent(agent, { prompt: "hello", timeout: 10_000 }).catch(() => undefined)
+    expect(loaded.map(plugin => [plugin.key, plugin.native])).toEqual([["demo", { hooks: true, mcp: false, skills: false }]])
+    const calls = (await readFile(join(directory, "calls.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line) as { args: string[] })
+    expect(calls.filter(call => call.args[0] === "plugin").map(call => call.args.slice(0, 3))).toEqual([["plugin", "marketplace", "add"], ["plugin", "add", "demo@vitehub"]])
+    expect(existsSync(join(directory, "snapshot/plugins/demo/skills"))).toBe(false)
+  })
+
+  posix("refuses two plugins with one name, which Codex would install as one", async () => {
+    const plugins = [await load("first", await pluginRoot("demo")), await load("second", await pluginRoot("demo"))]
+    const home = await mkdtemp(join(scratch, "home-"))
+    await expect(installCodexPlugins({ codex: "codex-is-not-run", cwd: home, env: {}, home, plugins, stage: join(home, "stage") }))
+      .rejects.toMatchObject({ code: "AGENT_PLUGIN_CODEX_INSTALL_FAILED", message: expect.stringContaining("same name") })
+  })
+
   posix("rejects a plugin that agentPlugins() did not load", async () => {
     const directory = await mkdtemp(join(scratch, "run-"))
     const agent = defineAgent({ runtime: false, driver: codexDriver({ isolated: true, plugins: ["missing"], providerSettings: { binaryPath: await fakeCodex(directory) } }) })
     const [error] = await runAgent(agent, { prompt: "hello", timeout: 10_000 })
-    expect(error).toMatchObject({ cause: { code: "AGENT_PLUGIN_CODEX_NOT_LOADED" } })
+    expect(error).toMatchObject({ cause: { code: "AGENT_PLUGIN_DRIVER_UNKNOWN" } })
   })
 
   it("needs an isolated run", () => {
@@ -134,24 +163,25 @@ describe("codexDriver({ plugins })", () => {
 })
 
 describe("the Codex hook shim", () => {
-  async function shim(event: string, stdout: string, exitCode = 0) {
-    const root = await mkdtemp(join(scratch, "shim-"))
+  async function shim(event: string, stdout: string, exitCode = 0, options: { handler?: string, timeout?: number } = {}) {
+    const root = await realpath(await mkdtemp(join(scratch, "shim-")))
     const data = join(root, "..", `${root.split("/").at(-1)}-data`)
     await mkdir(join(root, ".vitehub"))
     await mkdir(join(root, "bin"))
-    await writeFile(join(root, ".vitehub/codex-hook-shim.mjs"), codexHookShim)
+    await writeFile(join(root, `.vitehub/${nativePluginShimFile}`), nativePluginShim)
     await writeFile(join(root, "bin/handler.mjs"), `#!${process.execPath}
 import { writeFileSync } from "node:fs"
 let input = ""
 for await (const chunk of process.stdin) input += chunk
 writeFileSync(process.argv[2], JSON.stringify({ input: JSON.parse(input), env: process.env, cwd: process.cwd() }))
+${options.handler ?? ""}
 process.stdout.write(${JSON.stringify(stdout)})
 process.exit(${exitCode})
 `, { mode: 0o755 })
     const hooks = { [event]: [{ command: "./bin/handler.mjs", args: ["${PLUGIN_DATA}/seen.json"] }] }
-    await writeFile(join(root, ".vitehub/codex-hooks.json"), JSON.stringify({ data, hooks }))
-    const native = codexNativeHooks({ specVersion: "1.1.0", hooks })
-    const command = (native.hooks[event]![0] as { hooks: Array<{ command: string }> }).hooks[0]!.command.replace("${PLUGIN_ROOT}", root)
+    const native = codexNativeHooks({ data, hooks: { specVersion: "1.1.0", hooks } })
+    await writeFile(join(root, ".vitehub/processes.json"), JSON.stringify({ ...native.shim, timeout: options.timeout }))
+    const command = (native.hooks[event]![0] as { hooks: Array<{ command: string }> }).hooks[0]!.command.replaceAll("${PLUGIN_ROOT}", root)
     return { command, data, root }
   }
 
@@ -194,6 +224,22 @@ process.exit(${exitCode})
     const stop = await shim("Stop", "")
     await runHook(stop.command, { session_id: "s1", cwd: "/work", stop_hook_active: true })
     expect((await readJson(join(stop.data, "seen.json")) as { input: unknown }).input).toEqual({ hook_event_name: "Stop", session_id: "s1", cwd: "/work", continuation_active: true })
+  })
+
+  posix("gives Stop continuation_active false and UserPromptSubmit an empty prompt when Codex leaves them out", async () => {
+    const stop = await shim("Stop", "")
+    await runHook(stop.command, { session_id: "s1", cwd: "/work" })
+    expect((await readJson(join(stop.data, "seen.json")) as { input: unknown }).input).toEqual({ hook_event_name: "Stop", session_id: "s1", cwd: "/work", continuation_active: false })
+    const prompt = await shim("UserPromptSubmit", "")
+    await runHook(prompt.command, { session_id: "s1", cwd: "/work" })
+    expect((await readJson(join(prompt.data, "seen.json")) as { input: unknown }).input).toEqual({ hook_event_name: "UserPromptSubmit", session_id: "s1", cwd: "/work", prompt: "" })
+  })
+
+  posix("fails with exit 1 when the handler runs too long or writes more than 1 MiB", async () => {
+    const slow = await shim("PreToolUse", "", 0, { handler: "await new Promise(done => setTimeout(done, 10_000))", timeout: 200 })
+    await expect(runHook(slow.command, nativeInput)).resolves.toEqual({ code: 1, stdout: "" })
+    const large = await shim("PreToolUse", "", 0, { handler: "process.stdout.write(\"x\".repeat(1_100_000))" })
+    await expect(runHook(large.command, nativeInput)).resolves.toEqual({ code: 1, stdout: "" })
   })
 
   posix.each([
@@ -241,5 +287,5 @@ realCodex("installs the plugin in a real Codex with only that plugin enabled and
   child.kill()
   const hooks = (JSON.parse(output.split("\n").find(line => line.includes("\"id\":2"))!) as { result: { data: Array<{ hooks: Array<{ eventName: string, trustStatus: string, command: string }> }> } }).result.data[0]!.hooks
   expect(hooks.map(hook => [hook.eventName, hook.trustStatus]).sort()).toEqual([["preToolUse", "trusted"], ["sessionStart", "trusted"]])
-  expect(hooks.every(hook => hook.command.includes(join(".codex", "plugins", "cache", "vitehub", "demo", "1.2.3", ".vitehub", "codex-hook-shim.mjs")))).toBe(true)
+  expect(hooks.every(hook => hook.command.includes(join(".codex", "plugins", "cache", "vitehub", "demo", "1.2.3", ".vitehub", nativePluginShimFile)))).toBe(true)
 }, 60_000)

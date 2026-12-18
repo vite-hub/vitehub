@@ -3,11 +3,13 @@
  * 1.1.0, sections 7.3.4 to 7.3.8).
  *
  * `agentPlugins()` creates one `PluginHooks` for each Invocation whose plugins have hook handlers and closes it with
- * the Invocation. The Driver opens one `PluginHookTurn` for each model run of the root Agent, with one `session_id`:
- * the chat session, else the Invocation.
- * - `submit` runs `SessionStart` when the run has no earlier assistant message, then `UserPromptSubmit`. A denial
- *   throws `AGENT_PLUGIN_PROMPT_DENIED` before the first model request. Otherwise the context of both reaches that
- *   request through steering. `review` runs `UserPromptSubmit` for input that steers the running turn.
+ * the Invocation. The Driver opens one `PluginHookTurn` for each model run, with one `session_id`: the chat session,
+ * else the Invocation. A child Invocation, such as a subagent, runs neither `SessionStart` nor `Stop`.
+ * - `submit` runs `SessionStart` once for a new session: when the run has no earlier assistant message and the
+ *   provider did not resume a session. Then it runs `UserPromptSubmit` with the text of the current submission. A
+ *   denial throws `AGENT_PLUGIN_PROMPT_DENIED` before the first model request, and the next prompt of the session gets
+ *   the `SessionStart` context without a second run. Otherwise the context of both reaches that request through
+ *   steering. `review` runs `UserPromptSubmit` for input that steers the running turn.
  * - `beforeTool` and `afterTool` run `PreToolUse` and `PostToolUse` around each tool call with one `tool_use_id`. A
  *   denial fails the call with `AGENT_PLUGIN_TOOL_DENIED` and its reasons. `PostToolUse` context reaches the next step.
  * - `stop` runs `Stop` when a `generate` run ends normally and returns the reasons of one continuation, at most
@@ -23,6 +25,7 @@
  *   ViteHub neither sees nor stops these calls, so `agentPlugins()` reports `AGENT_PLUGIN_HOOKS_UNMEDIATED`.
  * - Native: the harness runs every hook of a plugin that the Driver loads natively (`plugins` of `codexDriver()` or
  *   `claudeCodeDriver()`), so ViteHub runs none of them.
+ * Reports of failed handlers go to the plugin, and `agentPlugins()` publishes them when the Invocation ends.
  */
 import { buildPluginHookInput } from "@vite-hub/internal/agent-plugins"
 
@@ -38,6 +41,8 @@ import type { LoadedPlugin } from "./plugin-loader.ts"
 import type { PluginHookEvent, PluginHookInput, PluginReport } from "@vite-hub/internal/agent-plugins"
 
 export interface PluginHooks {
+  /** Whether the Invocation is a root Invocation, which runs `SessionStart` and `Stop`. */
+  root: boolean
   /** Run one event occurrence. `undefined` when no handler runs, which is no opinion. */
   run: <TEvent extends PluginHookEvent>(event: TEvent, fields: Omit<PluginHookInput<TEvent>, "hook_event_name">, signal?: AbortSignal) => Promise<PluginHookEventRun<TEvent> | undefined>
   report: (plugin: string, report: PluginReport) => void
@@ -57,7 +62,7 @@ export type PluginPromptReview = { denied: string } | { context: string[] }
 
 export interface PluginHookTurn {
   /** Returns the context for the request, which `addContext` also receives. */
-  submit: (prompt: string) => Promise<string[]>
+  submit: (prompt: string, options?: { resumed?: boolean }) => Promise<string[]>
   review: (prompt: string) => Promise<PluginPromptReview>
   beforeTool: (call: PluginToolCall) => Promise<void>
   /** Returns the context for the next step, which `addContext` also receives. */
@@ -67,6 +72,8 @@ export interface PluginHookTurn {
 
 const maxContinuations = 4
 const hooksByInvocation = new WeakMap<object, PluginHooks>()
+const sessionStarts = new Map<string, { context: Promise<string[]>, delivered: boolean }>()
+const maxSessionStarts = 1000
 
 export function setPluginHooks(invocationContext: object, hooks: PluginHooks): void {
   hooksByInvocation.set(invocationContext, hooks)
@@ -77,8 +84,8 @@ export function getPluginHooks(invocationContext: object): PluginHooks | undefin
 }
 
 /** The hooks of `plugins`, or `undefined` when no plugin has a hook handler. The harness runs those of native plugins. */
-export function createPluginHooks(plugins: readonly LoadedPlugin[]): PluginHooks | undefined {
-  const byKey = new Map(plugins.filter(plugin => plugin.hooks && !plugin.native).map(plugin => [plugin.key, plugin]))
+export function createPluginHooks(plugins: readonly LoadedPlugin[], options: { root: boolean }): PluginHooks | undefined {
+  const byKey = new Map(plugins.filter(plugin => plugin.hooks && !plugin.native?.hooks).map(plugin => [plugin.key, plugin]))
   if (!byKey.size) return
   let host: ReturnType<typeof openPluginHostSession> | undefined
   const report = (plugin: string, entry: PluginReport) => byKey.get(plugin)?.reports.push(entry)
@@ -112,6 +119,7 @@ export function createPluginHooks(plugins: readonly LoadedPlugin[]): PluginHooks
       }
     },
     report,
+    root: options.root,
     async close() {
       await (await host?.catch(() => undefined))?.close()
     },
@@ -145,11 +153,23 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
     if (result?.decision === "deny") return { denied: result.reasons.join("\n") }
     return { context: result?.additionalContext ?? [] }
   }
+  const sessionStart = (resumed: boolean) => {
+    if (!hooks.root || !options.newSession || resumed) return
+    let state = sessionStarts.get(options.sessionId)
+    if (!state) {
+      state = { context: run("SessionStart", {}).then(result => result?.result ?? []), delivered: false }
+      sessionStarts.set(options.sessionId, state)
+      if (sessionStarts.size > maxSessionStarts) sessionStarts.delete(sessionStarts.keys().next().value!)
+    }
+    return state.delivered ? undefined : state
+  }
   return {
-    async submit(prompt) {
-      const started = options.newSession ? (await run("SessionStart", {}))?.result ?? [] : []
+    async submit(prompt, submitOptions) {
+      const state = sessionStart(submitOptions?.resumed === true)
+      const started = await state?.context ?? []
       const reviewed = await review(prompt)
       if ("denied" in reviewed) throw agentDiagnostics.AGENT_PLUGIN_PROMPT_DENIED({ reasons: reviewed.denied })
+      if (state) state.delivered = true
       const context = [...started, ...reviewed.context]
       options.addContext?.(context)
       return context
@@ -179,6 +199,7 @@ export function openPluginHookTurn(hooks: PluginHooks, options: PluginHookTurnOp
       return result
     },
     async stop() {
+      if (!hooks.root) return
       const stopped = await run("Stop", { continuation_active: continuations > 0 })
       if (stopped?.result.decision !== "continue") {
         continuations = 0
