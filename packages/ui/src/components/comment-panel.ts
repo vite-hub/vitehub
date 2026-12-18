@@ -4,6 +4,7 @@ import { RollNumber } from "./motion.ts";
 import { type CommentCan, type CommentsState, provideComments, useComments, useCommentsContext } from "../headless/comments.ts";
 import { uiErrorDiagnostics } from "../error-diagnostics.ts";
 import { useCommentAttachments } from "../internal/comment-attachments.ts";
+import { shakeDirtyComposers } from "../internal/comment-outside.ts";
 import CommentRow from "../../registry/comments/CommentRow.vue";
 import { rowSlotScope } from "../../registry/comments/row.ts";
 import type { CommentRowSlots } from "../../registry/comments/types.ts";
@@ -111,12 +112,17 @@ export const CommentPanel = defineComponent({
     const scoped = computed(() =>
       state.threads.value.filter((thread) => state.scope.value === "site" || sameSubject(thread.subject, state.subject.value)),
     );
-    const rows = computed(() =>
-      scoped.value.filter((thread) => thread.status === status.value),
-    );
     const opened = useSelectedComment(state.threads, threadId);
+    const kept = ref<string | undefined>();
+    const rows = computed(() =>
+      scoped.value.filter((thread) => thread.status === status.value || thread.id === kept.value),
+    );
     const single = computed(() => (props.inline ? undefined : opened.value));
 
+    watch(() => [opened.value?.id, opened.value?.status], ([id, current], [previousId, previous]) => {
+      if (id !== previousId) kept.value = undefined;
+      else if (props.inline && id !== undefined && current !== previous) kept.value = id;
+    });
     watch(opened, (thread, _previous, onCleanup) => {
       if (thread) onCleanup(state.retainMark(thread.id));
     }, { immediate: true, flush: "sync" });
@@ -134,7 +140,16 @@ export const CommentPanel = defineComponent({
       localThread.value = id;
       emit("update:thread", id);
     }
+    function expandedHasDraft() {
+      const expanded = props.inline ? root.value?.querySelector<HTMLElement>("[data-slot='comment-thread']") : null;
+      return expanded ? shakeDirtyComposers(expanded) : false;
+    }
     function setStatus(value: CommentStatus) {
+      if (props.inline && opened.value && opened.value.status !== value) {
+        if (expandedHasDraft()) return;
+        setThread(null);
+      }
+      kept.value = undefined;
       localStatus.value = value;
       emit("update:status", value);
     }
@@ -144,6 +159,7 @@ export const CommentPanel = defineComponent({
       emit("update:activeSources", next);
     }
     function select(thread: CommentThreadModel) {
+      if (expandedHasDraft()) return;
       emit("select", thread);
       setThread(thread.id);
       void nextTick(() => root.value?.querySelector<HTMLElement>("[data-slot='comment-thread']")?.focus());
@@ -221,7 +237,7 @@ export const CommentPanel = defineComponent({
       return found.sort((a, b) => Number(a.label !== undefined) - Number(b.label !== undefined));
     });
     const row = (thread: CommentThreadModel) =>
-      h("li", { "data-thread-id": thread.id, key: thread.id }, [
+      h("li", { ...(props.inline ? { "data-thread-id": thread.id } : {}), key: thread.id }, [
         props.inline && opened.value?.id === thread.id ? threadView(thread) : h(
           "button",
           {

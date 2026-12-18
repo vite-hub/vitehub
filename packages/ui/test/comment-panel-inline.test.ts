@@ -85,10 +85,61 @@ describe("CommentPanel inline", () => {
     const { wrapper } = await panel({ inline: true, thread: "thread-2" });
     const items = () => wrapper.findAll("[data-slot=comment-panel-items] > li").map(item => item.attributes("data-thread-id"));
     expect(items()).toEqual(["thread-1", "thread-2", "thread-3"]);
-    expect(wrapper.get('[data-thread-id="thread-2"]').find("[data-slot=comment-thread]").exists()).toBe(true);
+    expect(wrapper.get('li[data-thread-id="thread-2"]').find("[data-slot=comment-thread]").exists()).toBe(true);
+  });
 
-    await wrapper.setProps({ inline: false, thread: null });
-    expect(items()).toEqual(["thread-1", "thread-2", "thread-3"]);
+  it("leaves the list items without a thread id when not inline", async () => {
+    const { wrapper } = await panel();
+    expect(wrapper.findAll("[data-slot=comment-panel-items] > li").map(item => item.attributes("data-thread-id"))).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("keeps a resolved thread open in its row until it is closed", async () => {
+    const { comments, wrapper } = await panel({ inline: true });
+    await wrapper.get('[data-slot=comment-panel-item][data-thread-id="thread-1"]').trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-slot=comment-thread] [aria-label=Resolve]").trigger("click");
+    await vi.waitFor(() => expect(comments.threads.find(item => item.id === "thread-1")?.status).toBe("resolved"));
+    await flushPromises();
+    expect(wrapper.get("[data-slot=comment-panel-items] > li:first-child").find("[data-slot=comment-thread]").exists()).toBe(true);
+    expect(wrapper.emitted("update:thread")).toEqual([["thread-1"]]);
+
+    await wrapper.get("[data-slot=comment-thread] [aria-label=Close]").trigger("click");
+    await flushPromises();
+    expect(wrapper.findAll("[data-slot=comment-panel-item]").map(row => row.attributes("data-thread-id"))).toEqual(["thread-2", "thread-3"]);
+  });
+
+  it("closes the open thread when the filter changes, and keeps it when a draft is unsent", async () => {
+    const { wrapper } = await panel({ inline: true });
+    const resolvedFilter = () => wrapper.findAll("button").find(button => button.text().startsWith("Resolved"))!;
+    await wrapper.get('[data-slot=comment-panel-item][data-thread-id="thread-1"]').trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-slot=comment-thread] [data-variant=reply] textarea").setValue("Not sent yet");
+    await flushPromises();
+    await resolvedFilter().trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("update:status")).toBeUndefined();
+    expect(wrapper.find("[data-slot=comment-thread]").exists()).toBe(true);
+
+    await wrapper.get("[data-slot=comment-thread] [data-variant=reply] textarea").setValue("");
+    await flushPromises();
+    await resolvedFilter().trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("update:status")).toEqual([["resolved"]]);
+    expect(wrapper.emitted("update:thread")?.at(-1)).toEqual([null]);
+    expect(wrapper.find("[data-slot=comment-thread]").exists()).toBe(false);
+    expect(wrapper.find("[data-slot=comment-panel-empty]").exists()).toBe(true);
+  });
+
+  it("keeps the open thread when another row is clicked while a reply is unsent", async () => {
+    const { wrapper } = await panel({ inline: true });
+    await wrapper.get('[data-slot=comment-panel-item][data-thread-id="thread-1"]').trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-slot=comment-thread] [data-variant=reply] textarea").setValue("Not sent yet");
+    await flushPromises();
+    await wrapper.get('[data-slot=comment-panel-item][data-thread-id="thread-2"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.emitted("select")).toHaveLength(1);
+    expect(wrapper.get("[data-slot=comment-panel-items] > li:first-child").find("[data-slot=comment-thread]").exists()).toBe(true);
   });
 
   it("replies and resolves from the inline thread", async () => {

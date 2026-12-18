@@ -844,14 +844,14 @@ describe("CommentPanel", () => {
     }), { attachTo: document.body, global }));
     await vi.waitFor(() => expect(selected.status).toBe("ready"));
     expect([...state.shown.value]).toEqual([]);
-    await wrapper.get('[data-slot=comment-panel-item][data-thread-id="thread-1"]').trigger("click");
+    await wrapper.get('[data-thread-id="thread-1"]').trigger("click");
     expect(state.isShown("thread-1")).toBe(true);
     expect(state.openId.value).toBe(null);
     expect(state.opened.value).toBeUndefined();
     expect(state.visibility.value).toBe("hidden");
     await wrapper.get("[aria-label='Back to comments']").trigger("click");
     expect(state.isShown("thread-1")).toBe(false);
-    await wrapper.get('[data-slot=comment-panel-item][data-thread-id="thread-1"]').trigger("click");
+    await wrapper.get('[data-thread-id="thread-1"]').trigger("click");
     selection.value = "thread-2";
     await flushPromises();
     expect(state.isShown("thread-1")).toBe(false);
