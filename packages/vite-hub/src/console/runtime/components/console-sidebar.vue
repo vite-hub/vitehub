@@ -166,7 +166,7 @@ onBeforeUnmount(() => {
   padding: 0 0.5rem;
 }
 
-.vitehub-sidebar:not([data-open]) .vitehub-sidebar__top {
+.vitehub-sidebar:not([data-expanded]) .vitehub-sidebar__top {
   flex-direction: column;
   height: auto;
   padding-block: 0.25rem;
