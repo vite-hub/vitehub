@@ -321,6 +321,46 @@ describe("rooms of a definition without a document", () => {
     }
   })
 
+  it("closes the sockets of the listed user rooms and leaves the others open", async () => {
+    const server = createTestServer({
+      ...presenceDefinition(),
+      awareness: false,
+      scope: "user",
+      identify: ({ request }) => ({ id: request.headers.get("x-person")! }),
+    })
+    const [ada, adaAgain, grace, bob] = await Promise.all(["ada", "ada", "grace", "bob"].map(user => server.connect("closing?notices=1", { headers: { "x-person": user } })))
+    await settle()
+
+    await expect(useRealtime("docs").room("closing").close({ users: ["ada", "grace"] })).resolves.toEqual([undefined, { closed: 3 }])
+
+    for (const client of [ada!, adaAgain!, grace!]) expect(client.closed).toEqual({ code: 4401, reason: "The server closed this room." })
+    expect(bob!.closed).toBeUndefined()
+    expect(await useRealtime("docs").room("closing", { user: "ada" }).connections()).toEqual([undefined, 0])
+    await useRealtime("docs").room("closing").notify("changed", { users: ["ada", "bob"] })
+    expect(ada!.notices).toEqual([])
+    expect(bob!.notices).toEqual(["changed"])
+  })
+
+  it("closes the sockets of a user room in the Durable Object", async () => {
+    const sql = new FakeSql()
+    const server = createTestServer({ ...presenceDefinition(), scope: "user" }, { durable: sql })
+    const sockets = ["ada", "grace"].map(id => ({
+      deserializeAttachment: () => ({ i: id, t: new Set([`vitehub:realtime:${JSON.stringify(["docs", "page", `user:${id}`])}`]) }),
+      send: vi.fn(),
+      close: vi.fn(),
+    }))
+    const fetch = (request: Request) => {
+      const inside = new Request(request.url, request) as Request & { runtime?: unknown }
+      inside.runtime = { cloudflare: { env: {}, context: { getWebSockets: () => sockets, storage: { sql: sql.carrier } } } }
+      return server.handler.fetch(inside)
+    }
+    const durableObjects = { idFromName: (name: string) => name, get: () => ({ fetch }) }
+
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => useRealtime("docs").room("page", { user: "ada" }).close())).resolves.toEqual([undefined, { closed: 1 }])
+    expect(sockets[0]!.close).toHaveBeenCalledWith(4401, "The server closed this room.")
+    expect(sockets[1]!.close).not.toHaveBeenCalled()
+  })
+
   it("delivers a list of user rooms in one Durable Object call and one scan of its sockets", async () => {
     const sql = new FakeSql()
     const server = createTestServer({ ...presenceDefinition(), scope: "user" }, { durable: sql })
