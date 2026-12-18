@@ -4308,6 +4308,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
     const pendingRecoveries = new Set<ReturnType<typeof setTimeout>>()
     let sweep: AgentRecoverySweep | undefined
     let stopped = false
+    let installedRecheck: typeof recoverOnWebhook
     async function recoverStale(context: ViteAgentRouteRuntimeContext, queues: Parameters<typeof recoverInterruptedWebhookAgentInvocations>[3], resumesChat: boolean, canRecover: () => boolean) {
       const failed = new Set<string>()
       try {
@@ -4411,7 +4412,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
       if (coldStart) {
         coldStart = false
         let nextCheck = Date.now() + agentRecoverySweepGraceMs
-        recoverOnWebhook = waitUntil => {
+        recoverOnWebhook = installedRecheck = waitUntil => {
           if (stopped || Date.now() < nextCheck) return
           nextCheck = Date.now() + agentRecoverySweepGraceMs
           const check = recoverStale({ ...context, waitUntil }, recoveryQueues, true, () => !stopped)
@@ -4434,7 +4435,7 @@ export function createChannelWebhookRouteHandler(agent: AgentInput<ViteAgentRout
     }, { scopePrefix: agentScopePrefix })
     return async () => {
       stopped = true
-      recoverOnWebhook = undefined
+      if (recoverOnWebhook === installedRecheck) recoverOnWebhook = undefined
       for (const timer of pendingRecoveries) clearTimeout(timer)
       pendingRecoveries.clear()
       unregisterChannelTasks()
