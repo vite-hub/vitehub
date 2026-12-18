@@ -387,6 +387,10 @@ it("retries a successful turn until the store confirms completion", async () => 
         const record = await backing.get(...args)
         return stale && record?.status === "completed" ? { ...record, status: "running" as const } : record
       },
+      async getSummary(...args) {
+        const record = await backing.getSummary(...args)
+        return stale && record?.status === "completed" ? { ...record, status: "running" as const } : record
+      },
     },
   })
   const invocation = await turn.start()
