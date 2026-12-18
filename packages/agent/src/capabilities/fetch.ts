@@ -1,6 +1,8 @@
 import {
   executeHttpRequest,
+  normalizeHttpRequest,
   parseStandardSchema,
+  urlWithQuery,
 } from "@vite-hub/internal/http-request"
 import { defineCapability } from "../capability-runtime.ts"
 import { defineInternalTool } from "./internal.ts"
@@ -8,6 +10,7 @@ import { defineInternalTool } from "./internal.ts"
 import type {
   AgentCapabilityDefinition,
   AgentToolDefinition,
+  AgentToolExecutionContext,
   AgentToolStandardSchema,
   MaybePromise,
 } from "../types.ts"
@@ -73,20 +76,37 @@ export function fetch<const TTools extends Record<string, FetchCapabilityToolOpt
 }
 
 function createFetchTool(name: string, options: FetchCapabilityToolOptions): AgentToolDefinition {
+  const parseInput = async (input: unknown) => options.inputSchema
+    ? await parseStandardSchema(options.inputSchema, input, `${name} input`)
+    : input
+  const responseStatusByCall = new WeakMap<AgentToolExecutionContext, number>()
   return defineInternalTool({
     description: options.description || `Fetch ${name}.`,
     inputSchema: options.inputSchema,
+    pluginProfile: {
+      name: "web.fetch",
+      async input(input) {
+        const request = normalizeHttpRequest(await resolveFetchToolRequest(options, await parseInput(input)))
+        const url = urlWithQuery(request)
+        if (request.method === "GET" && request.body === undefined && (url.protocol === "http:" || url.protocol === "https:")) return { url: url.href }
+      },
+      result(output, { context }) {
+        const status = context && responseStatusByCall.get(context)
+        if (status === undefined) return
+        const text = typeof output === "string" ? output : JSON.stringify(output)
+        return { content: text === undefined ? [] : [{ text, type: "text" }], status_code: status }
+      },
+    },
     name,
     async execute(input, context) {
-      const parsedInput = options.inputSchema
-        ? await parseStandardSchema(options.inputSchema, input, `${name} input`)
-        : input
+      const parsedInput = await parseInput(input)
       const request = await resolveFetchToolRequest(options, parsedInput)
       const result = await executeHttpRequest(request, {
         responseType: normalizeFetchResponseType(options.responseType),
         schema: options.schema,
         signal: context?.abortSignal,
       })
+      if (context) responseStatusByCall.set(context, result.status)
       return options.transform
         ? await options.transform(result.data as never, parsedInput as never)
         : result.data

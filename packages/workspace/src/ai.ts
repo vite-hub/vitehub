@@ -341,6 +341,30 @@ function cleanMutationPath(path: string) {
   return normalized
 }
 
+interface WorkspaceToolPluginProfile {
+  input: (input: Record<string, unknown>) => Record<string, unknown> | undefined
+  name: "file.modify" | "shell"
+  result: (output: unknown) => Record<string, unknown> | undefined
+}
+
+const shellPluginProfile: WorkspaceToolPluginProfile = {
+  name: "shell",
+  input: ({ command }) => typeof command === "string" ? { command } : undefined,
+  result: (output) => {
+    // SAFETY: `result` receives what the shell tool's `execute` returned, a `WorkspaceShellResult`.
+    const { exitCode, stderr, stdout } = output as WorkspaceShellResult
+    return Number.isInteger(exitCode) ? { exit_code: exitCode, output: stdout + stderr } : undefined
+  },
+}
+
+function fileModifyPluginProfile(kind: "edit" | "write"): WorkspaceToolPluginProfile {
+  return {
+    input: ({ path }) => typeof path === "string" ? { operations: [{ kind, path: `${workspaceMountPoint}/${cleanMutationPath(path)}` }] } : undefined,
+    name: "file.modify",
+    result: () => ({}),
+  }
+}
+
 function resolveReadOperations(operations: WorkspaceReadOperations | WorkspaceToolOperations | undefined) {
   return {
     list: operations?.list !== false,
@@ -512,7 +536,7 @@ function createWriteTools(workspace: Workspace, enabled: ReturnType<typeof resol
   const result: Partial<WorkspaceWriteToolMap> = {}
 
   if (enabled.writeFile) {
-    result.writeFile = tool({
+    result.writeFile = Object.assign(tool({
       description: "Write a text file to the workspace.",
       inputSchema: jsonSchema<{ content: string, mediaType?: string, path: string }>({
         additionalProperties: false,
@@ -530,11 +554,11 @@ function createWriteTools(workspace: Workspace, enabled: ReturnType<typeof resol
         await workspace.writeFile(normalized, content, { mediaType } satisfies WriteFileOptions)
         return { path: normalized }
       },
-    })
+    }), { pluginProfile: fileModifyPluginProfile("write") })
   }
 
   if (enabled.appendFile) {
-    result.appendFile = tool({
+    result.appendFile = Object.assign(tool({
       description: "Append text to a workspace file, creating it if it does not exist.",
       inputSchema: jsonSchema<{ content: string, path: string }>({
         additionalProperties: false,
@@ -551,7 +575,7 @@ function createWriteTools(workspace: Workspace, enabled: ReturnType<typeof resol
         await appendWorkspaceFile(workspace, normalized, content)
         return { path: normalized }
       },
-    })
+    }), { pluginProfile: fileModifyPluginProfile("edit") })
   }
 
   if (enabled.deletePath) {
@@ -719,7 +743,7 @@ export function createWorkspaceTools<Operations extends WorkspaceToolOperations 
         }
         return await runShellCommand(input, command, { ...resolved, budget: executionBudget, budgetCharged: Boolean(executionBudget), signal: abortSignal })
       },
-    }))
+    }), { pluginProfile: shellPluginProfile })
     if (resolved.budget) markExecutionBudgetHandled(result.shell, resolved.budget)
   }
 
