@@ -2,7 +2,7 @@ import { asMetadataTarget, copyDefinitionDecorations, getAgentLayerOptions } fro
 import { forgeAccessKey } from "./internal/forge-access.ts"
 import type { AgentDefinition, AgentInterceptOutputCarrier, AgentSettings } from "./types.ts"
 
-export { activeProviderSandbox } from "./internal/provider-sandbox.ts"
+export { activeProviderSandbox } from "./internal/active-provider-sandbox.ts"
 export { recordProviderCheckout } from "./internal/prepared-provider-checkout.ts"
 export type { ProviderSandboxSession } from "./internal/provider-sandbox.ts"
 

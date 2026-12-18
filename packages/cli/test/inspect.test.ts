@@ -778,7 +778,7 @@ describe("vitehub inspect capabilities", () => {
     expect(result).toMatchObject({ exitCode: 0, stderr: "" })
     const reports: Array<{ driver: string, flags: Record<string, unknown>, reasons: Record<string, string> }> = JSON.parse(result.stdout).capabilities
     const byDriver = Object.fromEntries(reports.map(report => [report.driver, report]))
-    expect(Object.keys(byDriver).sort()).toEqual(["cloudflare", "log", "resend", "smtp"])
+    expect(Object.keys(byDriver).sort()).toEqual(["cloudflare", "log", "posthog", "resend", "smtp"])
     expect(byDriver.cloudflare.flags).toMatchObject({ multipleRecipients: true, delay: false })
     expect(byDriver.cloudflare.reasons.delay).toContain("no delayed delivery")
     expect(byDriver.resend.flags).toMatchObject({ idempotencyKey: true, delay: true })

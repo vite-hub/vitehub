@@ -155,7 +155,7 @@ describe("rooms of a definition without a document", () => {
       get: () => ({
         fetch: (request: Request) => {
           if (!new URL(request.url).pathname.startsWith("/portal/_vitehub/realtime/")) return Promise.resolve(new Response(null, { status: 404 }))
-          const inside = new Request(request.url.replace("https://vitehub.internal", "https://example.com"), request) as Request & { runtime?: unknown }
+          const inside = new Request(request.url, request) as Request & { runtime?: unknown }
           inside.runtime = { cloudflare: { env: {}, context: { storage: { sql: sql.carrier } } } }
           return server.handler.fetch(inside)
         },
@@ -172,6 +172,39 @@ describe("rooms of a definition without a document", () => {
     expect(requestError?.code).toBe("REALTIME_ROOM_REQUESTS_OFF")
   })
 
+  it("refuses a client request that names the internal headers in the Durable Object, and still takes the server's own calls", async () => {
+    const sql = new FakeSql()
+    const server = createTestServer(presenceDefinition(), { durable: sql })
+    const page = await server.connect("drops/abc")
+    await settle()
+    const inside = (request: Request) => {
+      Object.assign(request, { runtime: { cloudflare: { env: {}, context: { storage: { sql: sql.carrier } } } } })
+      return server.handler.fetch(request)
+    }
+    const forged = (origin: string, headers: Record<string, string>) => inside(new Request(`${origin}/portal/_vitehub/realtime/docs/drops/abc?notice=1`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "upgrade": "websocket", ...headers },
+      body: JSON.stringify({ body: { type: "forged" } }),
+    }))
+
+    for (const origin of ["https://app.example.com", "https://vitehub.internal"]) {
+      expect((await forged(origin, { "x-vitehub-realtime-request": "1" })).status).toBe(403)
+      expect((await forged(origin, { "x-vitehub-realtime-refresh": "1" })).status).toBe(403)
+    }
+    const noUpgrade = new Request("https://app.example.com/portal/_vitehub/realtime/docs/drops/abc?notice=1", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-vitehub-realtime-request": "1" },
+      body: JSON.stringify({ body: { type: "forged" } }),
+    })
+    expect((await inside(noUpgrade)).status).toBe(403)
+    await settle()
+    expect(page.notices).toEqual([])
+
+    const durableObjects = { idFromName: (name: string) => name, get: () => ({ fetch: (request: Request) => inside(new Request(request.url, request)) }) }
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => useRealtime("docs").room("drops/abc").notify({ type: "threads" }))).resolves.toEqual([undefined, { delivered: 1 }])
+    expect(page.notices).toEqual([{ type: "threads" }])
+  })
+
   it("notifies only the listed user rooms on Node", async () => {
     const server = createTestServer({
       ...presenceDefinition(),
@@ -186,6 +219,158 @@ describe("rooms of a definition without a document", () => {
     expect(ada!.notices).toEqual(["changed"])
     expect(grace!.notices).toEqual(["changed"])
     expect(bob!.notices).toEqual([])
+  })
+
+  it("counts the open connections of a room and of each user scope, notice-only clients included", async () => {
+    const server = createTestServer({
+      ...presenceDefinition(),
+      awareness: false,
+      scope: "user",
+      identify: ({ request }) => ({ id: request.headers.get("x-person")! }),
+    })
+    const ada = await server.connect("counted?notices=1", { headers: { "x-person": "ada" } })
+    await server.connect("counted?notices=1", { headers: { "x-person": "ada" } })
+    await server.connect("counted?notices=1", { headers: { "x-person": "grace" } })
+    await settle()
+
+    expect(await useRealtime("docs").room("counted", { user: "ada" }).connections()).toEqual([undefined, 2])
+    expect(await useRealtime("docs").room("counted", { user: "grace" }).connections()).toEqual([undefined, 1])
+    expect(await useRealtime("docs").room("counted", { user: "bob" }).connections()).toEqual([undefined, 0])
+    expect(await useRealtime("docs").room("counted", { user: "ada" }).people()).toEqual([undefined, []])
+
+    ada.close()
+    await settle()
+    expect(await useRealtime("docs").room("counted", { user: "ada" }).connections()).toEqual([undefined, 1])
+  })
+
+  it("counts the sockets that stayed open while the Durable Object hibernated", async () => {
+    const sql = new FakeSql()
+    const server = createTestServer({ ...presenceDefinition(), scope: "user" }, { durable: sql })
+    const sockets = ["ada", "ada", "grace"].map((id, index) => ({
+      deserializeAttachment: () => ({ i: `${id}-${index}`, t: new Set([`vitehub:realtime:${JSON.stringify(["docs", "page", `user:${id}`])}`]) }),
+      send: vi.fn(),
+    }))
+    const fetch = vi.fn((request: Request) => {
+      const inside = new Request(request.url, request) as Request & { runtime?: unknown }
+      inside.runtime = { cloudflare: { env: {}, context: { getWebSockets: () => sockets, storage: { sql: sql.carrier } } } }
+      return server.handler.fetch(inside)
+    })
+    const durableObjects = { idFromName: (name: string) => name, get: () => ({ fetch }) }
+
+    const count = (user: string) => runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => useRealtime("docs").room("page", { user }).connections())
+
+    expect(await count("ada")).toEqual([undefined, 2])
+    expect(await count("grace")).toEqual([undefined, 1])
+    expect(await count("bob")).toEqual([undefined, 0])
+    expect(sockets.every(socket => socket.send.mock.calls.length === 0)).toBe(true)
+  })
+
+  it("counts only the sockets seen in the last 45 seconds", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const server = createTestServer({ ...presenceDefinition(), awareness: false })
+      const live = await server.connect("alive?notices=1")
+      await server.connect("alive?notices=1")
+      await settle()
+      const hooks = (live.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws
+      vi.setSystemTime(Date.now() + 30_000)
+      hooks.message(live.peer, { uint8Array: () => new TextEncoder().encode("ping") })
+      expect(await useRealtime("docs").room("alive").connections()).toEqual([undefined, 2])
+
+      vi.setSystemTime(Date.now() + 20_000)
+      expect(await useRealtime("docs").room("alive").connections()).toEqual([undefined, 1])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("counts only the Durable Object sockets that pinged or sent a message in the last 45 seconds", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const sql = new FakeSql()
+      const server = createTestServer({ ...presenceDefinition(), scope: "user" }, { durable: sql })
+      const topics = new Set([`vitehub:realtime:${JSON.stringify(["docs", "page", "user:ada"])}`])
+      const socket = (id: string, pinged: number | null) => {
+        let attachment: unknown = { i: id, t: topics }
+        return { pinged, deserializeAttachment: () => attachment, serializeAttachment: (value: unknown) => { attachment = value }, send: vi.fn() }
+      }
+      const now = Date.now()
+      const sockets = [socket("pinging", now - 10_000), socket("silent", now - 60_000), socket("new", null)]
+      const context = {
+        getWebSockets: () => sockets,
+        getWebSocketAutoResponseTimestamp: (ws: (typeof sockets)[number]) => ws.pinged === null ? null : new Date(ws.pinged),
+        storage: { sql: sql.carrier },
+      }
+      const fetch = (request: Request) => {
+        const inside = new Request(request.url, request) as Request & { runtime?: unknown }
+        inside.runtime = { cloudflare: { env: {}, context } }
+        return server.handler.fetch(inside)
+      }
+      const count = () => runWithActiveCloudflareEnv({ $DurableObject: { idFromName: (name: string) => name, get: () => ({ fetch }) } }, () => useRealtime("docs").room("page", { user: "ada" }).connections())
+
+      expect(await count()).toEqual([undefined, 2])
+      vi.setSystemTime(now + 40_000)
+      sockets[0]!.pinged = now + 30_000
+      expect(await count()).toEqual([undefined, 2])
+      vi.setSystemTime(now + 50_000)
+      expect(await count()).toEqual([undefined, 1])
+
+      const hooks = ((await server.connect("page")).response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws
+      hooks.message({ id: "silent", send: vi.fn() }, { uint8Array: () => new Uint8Array([0]) })
+      expect(await count()).toEqual([undefined, 2])
+
+      vi.setSystemTime(now + 100_000)
+      expect(await count()).toEqual([undefined, 0])
+      const bare = new Request("https://example.com/_vitehub/realtime/docs/page") as Request & { runtime?: unknown }
+      bare.runtime = { cloudflare: { env: {}, context } }
+      const restored = ((await server.handler.fetch(bare)) as Response & { crossws: typeof hooks }).crossws
+      restored.message({ id: "silent", send: vi.fn() }, { uint8Array: () => new Uint8Array([0]) })
+      expect(await count()).toEqual([undefined, 1])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("closes the sockets of the listed user rooms and leaves the others open", async () => {
+    const server = createTestServer({
+      ...presenceDefinition(),
+      awareness: false,
+      scope: "user",
+      identify: ({ request }) => ({ id: request.headers.get("x-person")! }),
+    })
+    const [ada, adaAgain, grace, bob] = await Promise.all(["ada", "ada", "grace", "bob"].map(user => server.connect("closing?notices=1", { headers: { "x-person": user } })))
+    await settle()
+
+    await expect(useRealtime("docs").room("closing").close({ users: ["ada", "grace"] })).resolves.toEqual([undefined, { closed: 3 }])
+
+    for (const client of [ada!, adaAgain!, grace!]) expect(client.closed).toEqual({ code: 4401, reason: "The server closed this room." })
+    expect(bob!.closed).toBeUndefined()
+    expect(await useRealtime("docs").room("closing", { user: "ada" }).connections()).toEqual([undefined, 0])
+    await useRealtime("docs").room("closing").notify("changed", { users: ["ada", "bob"] })
+    expect(ada!.notices).toEqual([])
+    expect(bob!.notices).toEqual(["changed"])
+  })
+
+  it("closes the sockets of a user room in the Durable Object", async () => {
+    const sql = new FakeSql()
+    const server = createTestServer({ ...presenceDefinition(), scope: "user" }, { durable: sql })
+    const sockets = ["ada", "grace"].map(id => ({
+      deserializeAttachment: () => ({ i: id, t: new Set([`vitehub:realtime:${JSON.stringify(["docs", "page", `user:${id}`])}`]) }),
+      send: vi.fn(),
+      close: vi.fn(),
+    }))
+    const fetch = (request: Request) => {
+      const inside = new Request(request.url, request) as Request & { runtime?: unknown }
+      inside.runtime = { cloudflare: { env: {}, context: { getWebSockets: () => sockets, storage: { sql: sql.carrier } } } }
+      return server.handler.fetch(inside)
+    }
+    const durableObjects = { idFromName: (name: string) => name, get: () => ({ fetch }) }
+
+    await expect(runWithActiveCloudflareEnv({ $DurableObject: durableObjects }, () => useRealtime("docs").room("page", { user: "ada" }).close())).resolves.toEqual([undefined, { closed: 1 }])
+    expect(sockets[0]!.close).toHaveBeenCalledWith(4401, "The server closed this room.")
+    expect(sockets[1]!.close).not.toHaveBeenCalled()
   })
 
   it("delivers a list of user rooms in one Durable Object call and one scan of its sockets", async () => {

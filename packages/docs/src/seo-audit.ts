@@ -111,6 +111,8 @@ export interface DocsSeoOptions {
    * gets an error status, so pages must show these URLs as code instead of linking to them.
    */
   endpoints?: readonly string[]
+  /** App paths of `layout: playground` pages. Their content is the editor, so they have no text to count. */
+  playgrounds?: readonly string[]
   /** Whether the site has `site.url`. Without it, pages have no canonical URL and no `og:url` to check. */
   siteUrl?: boolean
   withSourceLocation?: (page: DocsSeoPage, field: "title" | "description", message: string) => string
@@ -138,8 +140,8 @@ export interface DocsSeoProblem {
  * The problems of a site: each page in the sitemap must be a prerendered page and not a redirect, and each page that
  * search engines index needs its own title and description within the limits, one `h1`, headings in order, enough
  * text, complete Open Graph tags, and a link from another page. A page that is a copy, through `noindex` or a canonical
- * link to another page, is left out of those checks. Every page must stay below the size limit and must not link to a
- * redirect or to an endpoint.
+ * link to another page, is left out of those checks, and a playground page is left out of the text check. Every page
+ * must stay below the size limit and must not link to a redirect or to an endpoint.
  */
 export function docsSeoProblems(pages: readonly DocsSeoPage[], sitemap: readonly string[], options: DocsSeoOptions = {}): DocsSeoProblem[] {
   const problems: DocsSeoProblem[] = []
@@ -173,6 +175,7 @@ export function docsSeoProblems(pages: readonly DocsSeoPage[], sitemap: readonly
   const indexed = pages.filter(page => !page.redirect && !page.noindex && (page.canonical === null || page.canonical === page.path))
   const { title, description, words } = docsSeoLimits
   const withSourceLocation = options.withSourceLocation ?? ((_page, _field, message) => message)
+  const playgrounds = new Set(options.playgrounds)
   for (const page of indexed) {
     const at = page.path
     if (!page.title) add("DOCS_SEO_TITLE_INVALID", `${at} has no title. Set \`title\` in its frontmatter.`)
@@ -181,7 +184,7 @@ export function docsSeoProblems(pages: readonly DocsSeoPage[], sitemap: readonly
     else if (page.description.length < description.min || page.description.length > description.max) add("DOCS_SEO_DESCRIPTION_INVALID", withSourceLocation(page, "description", `${at} has a description of ${page.description.length} characters. Keep it between ${description.min} and ${description.max}.`))
     if (page.h1 !== 1) add("DOCS_SEO_HEADINGS_INVALID", `${at} has ${page.h1} h1 headings. Give it one.`)
     if (page.headingSkip) add("DOCS_SEO_HEADINGS_INVALID", `${at} skips a heading level, ${page.headingSkip}. Go down one level at a time.`)
-    if (page.words < words) add("DOCS_SEO_PAGE_THIN", `${at} has ${page.words} words. Write at least ${words}, or merge it into another page.`)
+    if (page.words < words && !playgrounds.has(page.path)) add("DOCS_SEO_PAGE_THIN", `${at} has ${page.words} words. Write at least ${words}, or merge it into another page.`)
     const missing = page.openGraphMissing.filter(tag => !(tag === "og:image" && page.twitterCard === "summary") && !(tag === "og:url" && options.siteUrl === false))
     if (missing.length) add("DOCS_SEO_OPEN_GRAPH_INCOMPLETE", `${at} has no ${missing.join(", ")} tag, so share previews and site audits call its Open Graph tags incomplete. Pages from \`useDocsSeo()\` set them; an app page that writes its own head needs them too.`)
   }

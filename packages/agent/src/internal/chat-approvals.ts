@@ -4,6 +4,7 @@ import { defineGrant, type Grant } from "@vite-hub/runtime/internal/grant"
 import { agentHttpError, type AgentHttpError } from "../http-error.ts"
 
 import type { UIMessageLike } from "../chat-message-input.ts"
+import { requireAtomicAgentStateLock, type AgentStateCacheMutation } from "./state-lock.ts"
 import type { StateAdapter } from "chat"
 
 interface AgentChatPendingApproval {
@@ -14,6 +15,7 @@ interface AgentChatPendingApproval {
 }
 
 interface AgentChatConsumedApproval extends AgentChatPendingApproval {
+  submissionRunId?: string
   approved: boolean
   reason?: string
 }
@@ -139,22 +141,29 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
     return createAgentChatApprovalGrant({ invokerId, sessionId, tools: new Set(tools) })
   }
 
-  async function withApprovalLock<T>(callback: () => Promise<T>): Promise<T> {
-    const lock = await state.acquireLock(
+  async function withApprovalLock<T>(callback: (writes: AgentStateCacheMutation[]) => Promise<T>): Promise<T> {
+    const atomic = requireAtomicAgentStateLock(state)
+    const owner = atomic.forCacheLocks?.() ?? atomic
+    const lock = await owner.acquireLock(
       `${agentChatApprovalKey(invokerId, sessionId)}:lock`,
       agentChatApprovalLockTtlMs,
     )
     if (!lock)
       throw approvalError(409, "Agent chat session is already handling an approval response.")
     try {
-      return await callback()
+      const writes: AgentStateCacheMutation[] = []
+      const result = await callback(writes)
+      if (writes.length && !await owner.mutateWithLock(lock, writes))
+        throw approvalError(409, "Agent chat approval lock expired.")
+      return result
     } finally {
-      await state.releaseLock(lock)
+      await owner.releaseLock(lock)
     }
   }
 
   async function authorize(
     messages: UIMessageLike[],
+    submissionRunId?: string,
   ): Promise<{ grant: AgentChatApprovalGrant | undefined; messages: UIMessageLike[] }> {
     const submitted = messages.flatMap((message, messageIndex) =>
       (message.parts || []).flatMap((part) => {
@@ -169,7 +178,7 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
     }
     if (!submitted.length) return { grant: grantFor(await approvedTools()), messages }
 
-    return await withApprovalLock(async () => {
+    return await withApprovalLock(async (writes) => {
       const pending = new Map(
         await Promise.all(
           submitted
@@ -189,7 +198,6 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
       const historical = new Map(
         await Promise.all(
           submitted
-            .filter((part) => part.historical)
             .map((part) => part.approval.id)
             .filter((id, index, ids) => ids.indexOf(id) === index)
             .map(async (id) => {
@@ -200,6 +208,9 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
             }),
         ),
       )
+      for (const [id, decision] of historical) {
+        if (decision) pending.delete(id)
+      }
       const consumed = new Set<string>()
       const newMessageDeniesPendingApprovals = messages.at(-1)?.role === "user"
       const denied = new Map<string, AgentChatPendingApproval>()
@@ -218,9 +229,12 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
               if (!submittedPart) return part
               const id = submittedPart.approval.id
               const historicalDecision = historical.get(id)
+              const sameSubmission = submissionRunId && historicalDecision?.submissionRunId === submissionRunId
+                && submittedPart.record.state === "approval-responded"
+                && submittedPart.approval.approved === historicalDecision.approved
               const request =
                 pending.get(id) ??
-                (messageIndex < messages.length - 1 ? historicalDecision : undefined)
+                (messageIndex < messages.length - 1 || sameSubmission ? historicalDecision : undefined)
               if (!request)
                 throw approvalError(
                   400,
@@ -277,9 +291,32 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
         }))
         .filter((message) => message.parts.length > 0)
 
+      for (const id of consumed) {
+        const request = pending.get(id)
+        const decision = submitted.find(
+          part => part.approval.id === id && part.record.state === "approval-responded",
+        )?.approval
+        if (!request || denied.has(id) || typeof decision?.approved !== "boolean") continue
+        writes.push({
+          type: "set", key: agentChatConsumedApprovalKey(invokerId, sessionId, id), ttlMs,
+          value: {
+            ...request,
+            approved: decision.approved,
+            ...(submissionRunId ? { submissionRunId } : {}),
+            ...(typeof decision.reason === "string" ? { reason: decision.reason } : {}),
+          } satisfies AgentChatConsumedApproval,
+        })
+      }
+      for (const [id, request] of denied) {
+        writes.push({
+          type: "set", key: agentChatConsumedApprovalKey(invokerId, sessionId, id), ttlMs,
+          value: { ...request, approved: false, reason: agentChatApprovalSupersededReason } satisfies AgentChatConsumedApproval,
+        })
+      }
       const newlyApproved = submitted.flatMap((part) => {
         const id = part.approval.id
-        const request = pending.get(id)
+        const prior = historical.get(id)
+        const request = pending.get(id) ?? (submissionRunId && prior?.submissionRunId === submissionRunId && prior.approved ? prior : undefined)
         return part.record.state === "approval-responded" &&
           part.approval.approved === true &&
           !denied.has(id) &&
@@ -290,43 +327,10 @@ export function createAgentChatApprovalCustody(options: AgentChatApprovalCustody
       let persistedApprovedTools = await approvedTools()
       if (authenticated && newlyApproved.length) {
         persistedApprovedTools = [...new Set([...persistedApprovedTools, ...newlyApproved])]
-        await state.set(
-          agentChatApprovedToolsKey(invokerId, sessionId),
-          persistedApprovedTools,
-          ttlMs,
-        )
+        writes.push({ type: "set", key: agentChatApprovedToolsKey(invokerId, sessionId), value: persistedApprovedTools, ttlMs })
       }
-      await Promise.all(
-        [...consumed].map(async (id) => {
-          const request = pending.get(id)
-          const decision = submitted.find(
-            (part) => part.approval.id === id && part.record.state === "approval-responded",
-          )?.approval
-          if (request && typeof decision?.approved === "boolean") {
-            await state.set(
-              agentChatConsumedApprovalKey(invokerId, sessionId, id),
-              {
-                ...request,
-                approved: decision.approved,
-                ...(typeof decision.reason === "string" ? { reason: decision.reason } : {}),
-              } satisfies AgentChatConsumedApproval,
-              ttlMs,
-            )
-          }
-        }),
-      )
-      await Promise.all(
-        [...denied].map(async ([id, request]) => {
-          await state.set(
-            agentChatConsumedApprovalKey(invokerId, sessionId, id),
-            { ...request, approved: false, reason: agentChatApprovalSupersededReason } satisfies AgentChatConsumedApproval,
-            ttlMs,
-          )
-        }),
-      )
-      await Promise.all(
-        [...consumed, ...denied.keys()].map((id) => state.delete(agentChatApprovalKey(invokerId, sessionId, id))),
-      )
+      for (const id of new Set([...consumed, ...denied.keys()]))
+        writes.push({ type: "delete", key: agentChatApprovalKey(invokerId, sessionId, id) })
       return { grant: grantFor(persistedApprovedTools), messages: authorized }
     })
   }

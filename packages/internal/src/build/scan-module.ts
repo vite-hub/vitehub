@@ -158,6 +158,19 @@ export function findProperty(object: ObjectExpression, name: string): StaticProp
   return objectProperties(object).findLast(property => property.key === name)
 }
 
+/**
+ * Whether the options of `export default defineX({ ... })` in `file` hold an object literal at `path`, with an object
+ * literal at each step, as in `document: { workspace: { ... } }`.
+ */
+export function hasObjectOption(file: string, names: readonly string[], path: readonly string[]): boolean {
+  let object = findDefaultExportCall(scanSourceFile(file), names)?.options
+  for (const name of path) {
+    const value = object && findProperty(object, name)?.value
+    object = value?.type === "ObjectExpression" ? value : undefined
+  }
+  return object !== undefined
+}
+
 function staticTemplate(node: TemplateLiteral): string | Dynamic {
   if (node.expressions.length) return dynamic
   return node.quasis[0]?.value.cooked ?? dynamic

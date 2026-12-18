@@ -64,6 +64,7 @@ import { resolveProviderRuntimePackages } from "./internal/provider-runtime-pack
 import { isPortableAgentWorkflowCapability } from "./internal/final-channel-output.ts"
 import { agentTurnQueueName } from "./internal/turn-queue.ts"
 import { contributeAgentTurnQueue } from "./vite/turn-queue.ts"
+import { webhookQueuePluginSource } from "./vite/webhook-queue-plugin.ts"
 import { agentRouteUsesParam, defaultAgentChatRoute, normalizeAgentRoute } from "./internal/routes.ts"
 import { readColocatedAgentInstructions } from "./vite/colocated-agent-instructions.ts"
 import { readColocatedAgentSkills, resolveColocatedAgentSkillsRoot } from "./vite/colocated-agent-skills.ts"
@@ -206,6 +207,7 @@ const generatedAgentPreparationPlugin = "agent/preparation-plugin.ts"
 const generatedAgentPreparationHandler = "agent/preparation-route.ts"
 const generatedAgentReadyHandler = "agent/ready-route.ts"
 const agentReadyRoute = "/_vitehub/ready"
+const generatedAgentWebhookQueue = "agent/webhook-queue.ts"
 const generatedAgentWebhookQueuePlugin = "agent/webhook-queue-plugin.ts"
 const webhookQueueStartDelayMs = 1000
 const generatedAgentProcessHosts = "agent/process-hosts.ts"
@@ -2412,89 +2414,30 @@ async function writeAgentWebhookRouteHandler(
   else {
     await Promise.all(processHostFiles.map(file => rm(file, { force: true })))
   }
+  const queuePath = join(root, generatedAgentWebhookQueue)
   const queuePluginPath = join(root, generatedAgentWebhookQueuePlugin)
   if (options.libsqlState || options.recoverySweep) {
     const persistent = !options.libsqlState?.ephemeralHosting
     const shutdown = persistent && options.shutdown !== false ? options.shutdown ?? {} : undefined
     const recoveryLeases = options.recoverySweep
-    const internalImport = JSON.stringify(agentRuntimeModule("server/internal"))
-    await writeFileIfChanged(queuePluginPath, [
-      `import { resumeWebhookQueues${options.libsqlState ? ", warmWebhookRoutes" : ""}${persistent ? "" : ", waitUntilFromContext"} } from ${JSON.stringify(`./${generatedAgentWebhookRouteHandler.split("/").at(-1)!.replace(/\.ts$/, "")}`)}`,
-      `import { ${shutdown ? "drainInlineChatInvocations, " : ""}${persistent ? "onAgentRoutesLoad, registerChannelTaskQueueStarter, " : ""}onShutdown } from ${internalImport}`,
-      `import { webhookQueueShutdown } from ${JSON.stringify(channelsRuntimeModule("server"))}`,
-      ...(recoveryLeases ? [`import { agentRecoveryLeases } from ${JSON.stringify(agentRuntimeModule("runtime/recovery-leases"))}`] : []),
-      "",
-      "export default function viteHubWebhookQueuePlugin(nitroApp) {",
-      "  let stop",
-      "  let stopping",
-      "  let closed = false",
-      "  let waitUntil",
-      "  let startTimer",
-      ...(persistent ? ["  let unregisterTaskQueueStarter"] : []),
-      "  function shutdownWebhookQueues() {",
-      "    closed = true",
-      "    clearTimeout(startTimer)",
-      ...(persistent ? ["    unregisterTaskQueueStarter?.()"] : []),
-      "    if (!stopping) stopping = stop?.()",
-      "    if (stopping) waitUntil?.(stopping)",
-      "    return stopping",
-      "  }",
-      "  function startWebhookQueues(recoverInterruptedBefore) {",
-      "    if (closed || stop || stopping) return",
-      `    stop = resumeWebhookQueues(waitUntil, recoverInterruptedBefore${recoveryLeases ? ", agentRecoveryLeases()" : ""})`,
-      "  }",
-      ...(persistent
-        ? [
-            "  const startedAt = performance.timeOrigin",
-            "  // Start one second after the server starts, so the Agent routes do not compile while the server answers its",
-            "  // first requests, or at once when a request loads them. Invocations that started before this process are",
-            "  // interrupted unless a queued delivery runs them again or a live run in another process holds their claim.",
-            "  // The warm-up builds registrations, secrets, and State before the first delivery needs them.",
-            "  // /_vitehub/ready starts it at once and answers 503 until it finishes.",
-            "  function startNow() {",
-            "    clearTimeout(startTimer)",
-            "    if (closed || stop) return",
-            ...(options.libsqlState ? ["    void warmWebhookRoutes()"] : []),
-            "    startWebhookQueues(startedAt)",
-            "  }",
-            "  if (!import.meta.prerender) {",
-            "    unregisterTaskQueueStarter = registerChannelTaskQueueStarter(startNow)",
-            `    startTimer = setTimeout(startNow, ${JSON.stringify(webhookQueueStartDelayMs)})`,
-            "    onAgentRoutesLoad(startNow)",
-            "  }",
-            ...(shutdown
-              ? [
-                  "  // Inline Chat invocations post a restart notice when the drain interrupts them, and the",
-                  "  // next process retries them once. The queue replays the deliveries that it aborts.",
-                  "  if (!import.meta.dev && !import.meta.prerender) {",
-                  ...(shutdown.drainMs !== undefined
-                    ? [`    if (typeof process === 'object' && process?.env && !process.env.VITEHUB_SHUTDOWN_DRAIN_MS) process.env.VITEHUB_SHUTDOWN_DRAIN_MS = ${JSON.stringify(String(shutdown.drainMs))}`]
-                    : []),
-                  "    onShutdown(nitroApp, 'agent.chat', ({ timeoutMs }) => drainInlineChatInvocations({ timeoutMs }))",
-                  "  }",
-                ]
-              : []),
-          ]
-        : [
-            `  const webhookRoutePattern = new RegExp(${JSON.stringify(routeRegexSource(options.webhookRoute))});`,
-            `  const webhookAliases = ${JSON.stringify(Object.fromEntries(Object.entries(options.webhookAliases || {}).map(([path, target]) => [normalizeNitroRoute(path).replace(/\/+$/, '') || '/', target])))};`,
-            "  nitroApp.hooks.hook('request', event => {",
-            "    const pathname = new URL(event?.path || '/', 'http://vitehub.local').pathname.replace(/\\/+$/, '') || '/';",
-            "    if (stop || !(webhookAliases[pathname] || webhookRoutePattern.test(pathname))) return;",
-            "    waitUntil ||= waitUntilFromContext(event)",
-            "    void warmWebhookRoutes()",
-            "    startWebhookQueues()",
-            "  })",
-          ]),
-      "  onShutdown(nitroApp, 'agent.webhook-queues', async () => {",
-      "    await shutdownWebhookQueues()",
-      "    await webhookQueueShutdown()",
-      "  })",
-      "}",
-      "",
-    ].join("\n"))
+    const queueExports = `resumeWebhookQueues${options.libsqlState ? ", warmWebhookRoutes" : ""}${persistent ? "" : ", waitUntilFromContext"}`
+    await writeFileIfChanged(queuePath, `export { ${queueExports} } from "./chat-webhook-route"\n`)
+    await writeFileIfChanged(queuePluginPath, webhookQueuePluginSource({
+      queueExports,
+      libsqlState: Boolean(options.libsqlState),
+      persistent,
+      recoveryLeases: recoveryLeases ? agentRuntimeModule("runtime/recovery-leases") : undefined,
+      shutdown,
+      startDelayMs: webhookQueueStartDelayMs,
+      webhook: persistent ? undefined : {
+        aliases: Object.fromEntries(Object.entries(options.webhookAliases || {}).map(([path, target]) => [normalizeNitroRoute(path).replace(/\/+$/, '') || '/', target])),
+        routePattern: routeRegexSource(options.webhookRoute),
+      },
+      imports: { channels: channelsRuntimeModule("server"), internal: agentRuntimeModule("server/internal") },
+    }))
   }
   else {
+    await rm(queuePath, { force: true })
     await rm(queuePluginPath, { force: true })
   }
 }
@@ -3323,6 +3266,7 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           generatedAgentNetlifyFunction,
           generatedAgentWebhookRouteHandler,
           generatedAgentDeclaredWebhookRouteHandler,
+          generatedAgentWebhookQueue,
           generatedAgentWebhookQueuePlugin,
         ].map(handler => join(root, handler).replace(/\\/g, "/")))
       }

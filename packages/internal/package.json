@@ -288,6 +288,11 @@
       "import": "./dist/runtime/vercel-hosted.js",
       "default": "./dist/runtime/vercel-hosted.js"
     },
+    "./runtime/oidc-exchange": {
+      "types": "./dist/runtime/oidc-exchange.d.ts",
+      "import": "./dist/runtime/oidc-exchange.js",
+      "default": "./dist/runtime/oidc-exchange.js"
+    },
     "./runtime/vercel-oidc": {
       "types": "./dist/runtime/vercel-oidc.d.ts",
       "import": "./dist/runtime/vercel-oidc.js",
@@ -588,7 +593,7 @@
   "scripts": {
     "build": "vp pack",
     "test": "vp run --cache -t @vite-hub/internal#build && vp run --cache -t @vite-hub/markdown-template#build && vp test --exclude test/vite-e2e-output.test.ts && vp test test/vite-e2e-output.test.ts && vp test --config vitest.workerd.config.ts",
-    "test:browser": "node --test test/page-pill-ring.browser.mjs",
+    "test:browser": "node --test test/page-pill-ring.browser.mjs test/page-pill-contrast.browser.mjs",
     "typecheck": "vp run --cache -t @vite-hub/internal#build && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.json && node ../../test/package-typecheck.mjs --noEmit -p ./tsconfig.browser.json"
   },
   "dependencies": {

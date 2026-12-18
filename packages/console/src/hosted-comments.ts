@@ -27,7 +27,7 @@ import {
 } from "./hosted-comments-session.ts"
 import { consoleMemberApps, memberAppColumns, memberPolicyFor, memberReaches, memberSectionMode, sectionModeIn } from "./member-apps.ts"
 import { consoleHandledOperation } from "./operation-registry.ts"
-import { consoleProjects } from "./projects.ts"
+import { consoleProjects, projectNotInTrash } from "./projects.ts"
 import { consoleSiteGrants, createConsoleSiteStore, siteMemberAccess, sitePassCookie, sitePassSetCookie } from "./site-access.ts"
 
 import type { Diagnostic } from "nostics"
@@ -126,7 +126,7 @@ const notFound = () => problem(404, consoleErrorDiagnostics.CONSOLE_HOSTED_COMME
 
 async function projectOf(db: ConsoleDatabase, id: string): Promise<HostedProject | undefined> {
   const [project] = await db.select({ id: consoleProjects.id, url: consoleProjects.url, teamId: consoleProjects.teamId })
-    .from(consoleProjects).where(eq(consoleProjects.id, id)).limit(1)
+    .from(consoleProjects).where(and(eq(consoleProjects.id, id), projectNotInTrash)).limit(1)
   return project
 }
 
@@ -458,7 +458,7 @@ function hostedNoticeSessions(db: ConsoleDatabase, projectId: string) {
     role: member.role,
     ...memberAppColumns,
   }).from(session)
-    .innerJoin(consoleProjects, eq(consoleProjects.id, session.projectId))
+    .innerJoin(consoleProjects, and(eq(consoleProjects.id, session.projectId), projectNotInTrash))
     .leftJoin(grant, and(eq(grant.id, session.grantId), eq(grant.projectId, session.projectId), eq(grant.kind, "comments"), isNull(grant.revokedAt)))
     .leftJoin(member, and(eq(member.organizationId, consoleProjects.teamId), eq(member.userId, accessUser), memberReaches(consoleProjects.id)))
     .leftJoin(user, eq(user.id, member.userId))

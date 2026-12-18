@@ -117,7 +117,7 @@ On a persistent server, ViteHub finishes Agent work on `SIGTERM` and `SIGINT`, t
 
 1. Runs every drain while HTTP stays up, so webhooks still reach durable queues:
    - `agent.webhook-queues` stops the webhook queues. Active deliveries and [early-answered](/docs/channels/webhooks#answer-slow-webhooks-early) admissions get the budget, and the next process replays what did not finish. A stopped delivery's Invocation stays `running` until the replay finishes it, or ends `failed` if the queue does not run it again.
-   - `agent.chat` waits for inline Chat Invocations. One that runs past the budget posts a restart notice with the `HOST_RESTARTED` error, and the next process retries each message once.
+   - `agent.chat` waits for inline Chat Invocations. One that runs past the budget posts a restart notice with the `HOST_RESTARTED` error, and the next process retries each message once. With [`sessionStorePath`](/docs/agents/agent-drivers#resume-threads-after-a-restart), a provider Driver continues the retry in the provider thread of the interrupted turn.
    - `agent.process-host` and `agent.process-hosts` close [process hosts](#recover-and-drain).
    - `agent.preparation` stops Workspace preparation, `agent.discord-gateway` the Discord Gateway, and `schedule` the Schedule Process Runtime.
 2. Lets the server close HTTP and waits up to 10 seconds for Nitro `close` hooks.

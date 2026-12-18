@@ -26,11 +26,14 @@
 @import "./registry/marker/marker.css";
 @import "./registry/tooltip/tooltip.css";
 @import "./registry/relative-time/relative-time.css";
+@import "./registry/sidebar/footer.css";
 @import "./registry/empty/empty.css";
 @import "./registry/filter-search/filter-search.css";
 @import "./registry/device-frame/device-frame.css";
+@import "./registry/browser-frame/browser-frame.css";
 @import "./registry/code-block/code-block.css";
 @import "./registry/code-view/code-view.css";
+@import "./registry/review-diff/review-diff.css";
 @import "./registry/file-tree/file-tree.css";
 @import "./registry/markdown/markdown.css";
 @import "./registry/markdown-editor/markdown-editor.css";
@@ -43,6 +46,9 @@
 @import "./registry/trace/trace.css";
 @import "./registry/trace-run/trace-run.css";
 @import "./registry/agent-session/agent-session.css";
+@import "./registry/document-header/document-header.css";
+@import "./registry/document-editor/document-editor.css";
+@import "./registry/workbench/workbench.css";
 @import "./styles/tokens.css";
 @import "./styles/comment-remove-badge.css";
 @import "./styles/primitive-rail-parts.css";

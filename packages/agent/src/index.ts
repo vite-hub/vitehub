@@ -5,6 +5,8 @@
  * `@vite-hub/agent` do not change. Those modules never import this file.
  */
 import "./channel-extensions.ts"
+import { invocationDiagnostics } from "./invocation-diagnostics.ts"
+import { abortable } from "@vite-hub/internal/abort"
 import { agentInvocationName } from "./internal/agent-invocation-name.ts"
 import { withForgeAccess } from "./internal/forge-access.ts"
 export type { AgentPresetConfig, AgentPresetOptions, ConfiguredAgentDefinition } from "./agent-presets.ts"
@@ -60,7 +62,7 @@ import { agentInspectedInvocationContextKey, agentInvocationCallbackContextValue
 import { agentInvocationCallerAbortSignal, copyAgentInvocationCallerAbortSignal, markAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { bindAgentRunEvents, type AgentRunEventPublisher } from "./run-events.ts"
 import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, resolveAgentInvocationsSetting, resolveFallbackAgentInvocations, type AgentInvocationsSetting } from "./invocations/app.ts"
-import { agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
+import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, sharedChatInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
 import { type Message } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
@@ -92,13 +94,9 @@ import { agentDiagnostics } from "./agent-diagnostics.ts"
 import { readProviderStatusError } from "./internal/provider-status-error.ts"
 import { isResponse } from "./internal/response.ts"
 import { cancellableAsyncIterableSource, createAgentUIMessageStreamResponse, finalizeUiMessageStreamOutput, isUIMessageStreamResponse, isUIMessageStreamResult, normalizeUiMessageStream, normalizeUIMessageStreamResponse, trackUIMessageStreamFinish, uiMessageStreamFromResponse, uiMessageTextDelta, withReadableStreamCleanup } from "./stream-output.ts"
-import {
-  applyAgentToolPolicies,
-  withAgentToolStepReporting,
-  withJsonCompatibleToolOutputs,
-} from "./tool-runtime.ts"
+import { prepareAgentTools } from "./tool-runtime.ts"
 import { inspectAgentTools } from "./tool-inspection.ts"
-import { withAgentToolJsonSchemas } from "./tool-schema.ts"
+import { withAgentToolJsonSchema } from "./tool-schema.ts"
 import {
   agentInvocationJournalContentTraceLogSymbol,
   agentInvocationTraceIdContextKey,
@@ -176,6 +174,7 @@ import type {
   WorkspaceName,
 } from "@vite-hub/workspace"
 import type { WorkflowClient, WorkflowDefinition } from "@vite-hub/workflow"
+import type { WorkflowDuration, WorkflowJson, WorkflowStep, WorkflowStepOptions, WorkflowWaitForEventOptions } from "@vite-hub/runtime/grammar"
 import type { TraceActivityContext, TraceEventLogEntry } from "@vite-hub/runtime"
 import {
   agentWorkflowNames,
@@ -243,7 +242,8 @@ import {
   type CheckedInvocationTools,
 } from "./invocation/run-options.ts"
 export type { ScheduleRunContextLike, RunAgentOptions, StreamAgentOptions } from "./invocation/run-options.ts"
-export { codexDriver, claudeCodeDriver, geminiDriver, antigravityDriver, opencodeDriver, cursorDriver, piDriver, kimiDriver, kiroDriver, fxDriver, museDriver, acpDriver } from "./definition/driver-factories.ts"
+export { codexDriver, claudeCodeDriver, geminiDriver, antigravityDriver, opencodeDriver, cursorDriver, piDriver, kimiDriver, kiroDriver, fxDriver, museDriver, acpDriver, fallbackDriver } from "./definition/driver-factories.ts"
+export type { FallbackDriverEvent, FallbackDriverOptions } from "./internal/provider-driver-runtime.ts"
 import {
   resolveCapabilityCliRunSurface,
   normalizeAgentChannels,
@@ -943,7 +943,16 @@ async function runAgentAsWorkflow<
   let workflowConfig = workflowRuntimeState.getWorkflowRuntimeConfig()
   let activateCloudflareWorkflow = false
   const netlify = agentTurnQueueHost() === "netlify"
-  if (netlify && (!hasAgentDefinition(agent) || !agent.invocations || agentInvocationsAreInstanceLocal(agent.invocations) || !readDiscoveredAgentName(agent) || !agentTurnQueueSend())) return undefined
+  if (netlify) {
+    if (!hasAgentDefinition(agent) || !agent.invocations || !readDiscoveredAgentName(agent) || !agentTurnQueueSend()) return undefined
+    try {
+      if (await agentInvocationsAreInstanceLocal(agent.invocations)) return undefined
+    }
+    catch (error) {
+      await recordPreparationFailure(error)
+      throw error
+    }
+  }
   if (!netlify && "discoveryDefault" in binding && workflowConfig === undefined) {
     if (input.context?.[requireAgentWorkflowContextKey] !== true || !cloudflareEnv) return undefined
     workflowConfig = { driver: "cloudflare" }
@@ -1092,7 +1101,14 @@ async function runAgentAsWorkflow<
     }
   }
   const turnStore = (netlify || workflowConfig && workflowConfig.driver === "vercel") && hasAgentDefinition(agent) && agentTurnQueueSend() ? agent.invocations : undefined
-  const sendTurn = turnStore && !agentInvocationsAreInstanceLocal(turnStore) ? agentTurnQueueSend() : undefined
+  let sendTurn: ReturnType<typeof agentTurnQueueSend>
+  try {
+    if (turnStore && !await agentInvocationsAreInstanceLocal(turnStore)) sendTurn = agentTurnQueueSend()
+  }
+  catch (error) {
+    await recordPreparationFailure(error)
+    throw error
+  }
   const queuedAgentName = turnStore ? readDiscoveredAgentName(agent) : undefined
   if (queuedAgentName && !sendTurn) warnAgentTurnOfOneInstanceStore(queuedAgentName)
   const queuedTurn = sendTurn && queuedAgentName ? { ...(netlify ? { host: "netlify" as const } : {}), agent: queuedAgentName, id: workflowRunId ?? crypto.randomUUID(), name: workflowName, payload } : undefined
@@ -1115,7 +1131,8 @@ async function runAgentAsWorkflow<
   try {
     replayJournal?.abortSignal.throwIfAborted()
     if (sendTurn && queuedTurn) {
-      const error = await sendAgentTurn(sendTurn, queuedTurn)
+      const idempotencyKey = await agentInvocationId(queuedTurn.id, queuedTurn.agent)
+      const error = await sendAgentTurn(sendTurn, queuedTurn, idempotencyKey)
       if (error) throw error
       workflowEvent.onDispatch()
       run = { driver: queuedTurn.host ?? "vercel", id: queuedTurn.id, metadata: { mode: "queue" }, payload, status: "queued" }
@@ -1135,9 +1152,11 @@ async function runAgentAsWorkflow<
     await activity?.update(status, error)
     const ambiguous = Boolean(replayJournal && (workflowConfig && workflowConfig.driver) === "vercel" && inputHandedOff)
       || isAmbiguousAgentWorkflowStartFailure(error)
-    const failedRunId = !options.fresh && context.run?.runId
-      ? context.run.runId
-      : workflowRunId || queuedTurn?.id || (ambiguous ? undefined : createTraceId())
+    const failedRunId = queuedTurn
+      ? queuedTurn.payload.run?.runId ?? queuedTurn.id
+      : !options.fresh && context.run?.runId
+        ? context.run.runId
+        : workflowRunId || (ambiguous ? undefined : createTraceId())
     if (hasAgentDefinition(agent) && failedRunId) {
       const recoveryAccepted = !ambiguous
         || !(workflowConfig && workflowConfig.driver === "cloudflare" && workflowRunId)
@@ -2273,9 +2292,8 @@ async function createAgentInvocationContext<
       }
     }
     const transformedTools = transformed.tools
-    const preparedTools = withAgentToolJsonSchemas(withJsonCompatibleToolOutputs(applyAgentToolPolicies(transformedTools) || {}))
-    const tools = Object.keys(transformedTools || {}).length
-      ? withAgentToolStepReporting(preparedTools, toolStepReporter)
+    const tools = transformedTools && Object.keys(transformedTools).length
+      ? prepareAgentTools(transformedTools, { normalizeSchema: withAgentToolJsonSchema, reportToolStep: toolStepReporter })
       : undefined
     const activeWorkspace = capabilities.workspace || workspace
     const sourceResolvedWorkspaceDefinition = invocationContext.get("workspace.sourceResolution.definition")
@@ -2296,69 +2314,71 @@ async function createAgentInvocationContext<
       ? await resolveWorkspaceInstructionBindings(activeWorkspaceDefinition, activeWorkspace as ReadonlyWorkspaceFacade | undefined)
       : undefined
 
-    const capabilityTelemetryMetadata = new Map<string, Record<string, AgentInspectionValue>>()
-    const addCapabilityTelemetryMetadata = (id: string, metadata: unknown) => {
-      if (!capabilityTelemetryMetadata.has(id)) capabilityTelemetryMetadata.set(id, {})
-      const safeMetadata = safeAgentTelemetryMetadata(metadata)
-      if (!safeMetadata) return
-      capabilityTelemetryMetadata.set(id, { ...capabilityTelemetryMetadata.get(id), ...safeMetadata })
+    if (capabilities.registries.telemetry.length || invocationJournal) {
+      const capabilityTelemetryMetadata = new Map<string, Record<string, AgentInspectionValue>>()
+      const addCapabilityTelemetryMetadata = (id: string, metadata: unknown) => {
+        if (!capabilityTelemetryMetadata.has(id)) capabilityTelemetryMetadata.set(id, {})
+        const safeMetadata = safeAgentTelemetryMetadata(metadata)
+        if (!safeMetadata) return
+        capabilityTelemetryMetadata.set(id, { ...capabilityTelemetryMetadata.get(id), ...safeMetadata })
+      }
+      for (const capability of resolvedCapabilityDefinitions) {
+        addCapabilityTelemetryMetadata(capability.id, capability.metadata)
+      }
+      for (const contribution of capabilities.registries.telemetryMetadata) {
+        addCapabilityTelemetryMetadata(contribution.capabilityId, contribution.metadata)
+      }
+      const settings = asAgentSettingsCarrier(definition)?.__vitehubAgentSettings
+      const configuredDriver = settings ? normalizeAgentDriver(settings) : undefined
+      const toolOwners = new Map(capabilities.driverContributions
+        .filter(contribution => contribution.kind === "Capability tools")
+        .flatMap(contribution => (contribution.names || []).map(name => [name, contribution.capabilityId] as const)))
+      const inspectedTools = inspectAgentTools(tools)?.map(tool => ({
+        ...tool,
+        ...(toolOwners.has(transformed.originalNames.get(tool.name) ?? tool.name) ? { capabilityId: toolOwners.get(transformed.originalNames.get(tool.name) ?? tool.name) } : {}),
+      }))
+      const workspaceRevision = activeWorkspace && driverKind !== "provider"
+        ? await observeAgentWorkspaceRevision(activeWorkspace)
+        : undefined
+      await setAgentTelemetryConfiguration(invocationContext, {
+        agent: {
+          ...(definition?.name ? { name: definition.name } : {}),
+          ...(definition?.version ? { version: definition.version } : {}),
+        },
+        capabilities: [...capabilityTelemetryMetadata.entries()]
+          .map(([id, metadata]) => {
+            const inspection = resolvedCapabilityDefinitions.find(capability => capability.id === id)?.inspection
+            return { id, ...(inspection ? { inspection } : {}), ...(Object.keys(metadata).length ? { metadata } : {}) }
+          })
+          .sort((left, right) => left.id.localeCompare(right.id)),
+        ...(definition?.channels
+          ? {
+              channels: Object.entries(definition.channels)
+                .map(([id, channel]) => ({ id, kind: channel.kind }))
+                .sort((left, right) => left.id.localeCompare(right.id)),
+            }
+          : {}),
+        driver: {
+          kind: driverKind,
+          ...(configuredDriver?.kind === "provider" ? { provider: configuredDriver.provider } : {}),
+        },
+        ...(instructions ? { instructions: [instructions] } : {}),
+        runtime: {
+          name: runtimeContext.runtime,
+        },
+        ...(inspectedTools ? { tools: inspectedTools } : {}),
+        ...(activeWorkspaceDefinition
+          ? {
+              workspace: {
+                mode: workspaceMode,
+                ...(activeWorkspaceDefinition.name ? { name: activeWorkspaceDefinition.name } : {}),
+                ...(workspaceRevision ? { ref: workspaceRevision.ref, revision: workspaceRevision.id } : {}),
+                ...(activeWorkspaceDefinition.sources ? { sources: agentTelemetryWorkspaceSources(activeWorkspaceDefinition.sources) } : {}),
+              },
+            }
+          : {}),
+      })
     }
-    for (const capability of resolvedCapabilityDefinitions) {
-      addCapabilityTelemetryMetadata(capability.id, capability.metadata)
-    }
-    for (const contribution of capabilities.registries.telemetryMetadata) {
-      addCapabilityTelemetryMetadata(contribution.capabilityId, contribution.metadata)
-    }
-    const settings = asAgentSettingsCarrier(definition)?.__vitehubAgentSettings
-    const configuredDriver = settings ? normalizeAgentDriver(settings) : undefined
-    const toolOwners = new Map(capabilities.driverContributions
-      .filter(contribution => contribution.kind === "Capability tools")
-      .flatMap(contribution => (contribution.names || []).map(name => [name, contribution.capabilityId] as const)))
-    const inspectedTools = inspectAgentTools(tools)?.map(tool => ({
-      ...tool,
-      ...(toolOwners.has(transformed.originalNames.get(tool.name) ?? tool.name) ? { capabilityId: toolOwners.get(transformed.originalNames.get(tool.name) ?? tool.name) } : {}),
-    }))
-    const workspaceRevision = (capabilities.registries.telemetry.length || invocationJournal) && activeWorkspace && driverKind !== "provider"
-      ? await observeAgentWorkspaceRevision(activeWorkspace)
-      : undefined
-    if (capabilities.registries.telemetry.length || invocationJournal) await setAgentTelemetryConfiguration(invocationContext, {
-      agent: {
-        ...(definition?.name ? { name: definition.name } : {}),
-        ...(definition?.version ? { version: definition.version } : {}),
-      },
-      capabilities: [...capabilityTelemetryMetadata.entries()]
-        .map(([id, metadata]) => {
-          const inspection = resolvedCapabilityDefinitions.find(capability => capability.id === id)?.inspection
-          return { id, ...(inspection ? { inspection } : {}), ...(Object.keys(metadata).length ? { metadata } : {}) }
-        })
-        .sort((left, right) => left.id.localeCompare(right.id)),
-      ...(definition?.channels
-        ? {
-            channels: Object.entries(definition.channels)
-              .map(([id, channel]) => ({ id, kind: channel.kind }))
-              .sort((left, right) => left.id.localeCompare(right.id)),
-          }
-        : {}),
-      driver: {
-        kind: driverKind,
-        ...(configuredDriver?.kind === "provider" ? { provider: configuredDriver.provider } : {}),
-      },
-      ...(instructions ? { instructions: [instructions] } : {}),
-      runtime: {
-        name: runtimeContext.runtime,
-      },
-      ...(inspectedTools ? { tools: inspectedTools } : {}),
-      ...(activeWorkspaceDefinition
-        ? {
-            workspace: {
-              mode: workspaceMode,
-              ...(activeWorkspaceDefinition.name ? { name: activeWorkspaceDefinition.name } : {}),
-              ...(workspaceRevision ? { ref: workspaceRevision.ref, revision: workspaceRevision.id } : {}),
-              ...(activeWorkspaceDefinition.sources ? { sources: agentTelemetryWorkspaceSources(activeWorkspaceDefinition.sources) } : {}),
-            },
-          }
-        : {}),
-    })
 
     telemetryScheduler = createAgentTelemetryScheduler(
       capabilities.registries.telemetry,
@@ -3704,7 +3724,8 @@ async function executeAgentInvocation<
   await loadAgentHost()
   context = withForgeAccess(agent.channels, context)
   const definition = hasAgentDefinition(agent) ? asAgentObjectKey(agent) : undefined
-  const exclusive = isExclusiveAgentRuntimeContext(context)
+  const sharedChat = Reflect.get(context, sharedChatInvocation) === true
+  const exclusive = sharedChat || isExclusiveAgentRuntimeContext(context)
   // SAFETY: Only the trusted Workflow worker installs this private claim token.
   const inheritedClaim = (context as AgentRuntimeContext & { [inheritedAgentInvocationClaim]?: string })[inheritedAgentInvocationClaim]
   // SAFETY: The webhook queue installs this private attempt metadata on its runtime context.
@@ -3731,7 +3752,7 @@ async function executeAgentInvocation<
         agentName: agentInvocationName(typedDefinition, context),
         cancellationDriver: invocationCancellationDriver(typedDefinition),
         executionMode: workflowAttempt ? "workflow" : "inline",
-        ...(workflowAttempt ? { driverAtMostOnce: true } : {}),
+        ...(workflowAttempt || sharedChat ? { driverAtMostOnce: true } : {}),
         ...(exclusive || inheritedClaim ? { enforcement: "strict" } : {}),
         ...(inheritedClaim ? { replaceClaimToken: inheritedClaim } : {}),
         ...(queuedAttempt ? { reopenFailed: queuedAttempt.reopenFailed, retryPending: queuedAttempt.retryPending } : {}),
@@ -3739,6 +3760,7 @@ async function executeAgentInvocation<
         ...(chatTurn ? { inlineChatTurn: chatTurn } : {}),
       })
       : undefined
+    if (sharedChat && invocationJournal?.reusedTerminal) throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
     if (workflowAttempt && invocationJournal?.reusedTerminal) {
       const record = await typedDefinition?.invocations?.getSummary(invocationJournal.id)
       if (record?.status === "completed") {
@@ -3747,7 +3769,8 @@ async function executeAgentInvocation<
       }
       throw Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id: invocationJournal.id }), { isRetryable: false as const })
     }
-    if (invocationJournal?.driverInterrupted && (invocationJournal.claimStatus === "owned" || !(exclusive || inheritedClaim)) && (Reflect.get(context, agentWorkflowLastAttemptContextKey) === true || (definition && baseAgentDriverKind in definition && definition[baseAgentDriverKind] !== "model") || !await invocationJournal.resumeInterruptedDriver())) {
+    if (invocationJournal?.driverInterrupted && (invocationJournal.claimStatus === "owned" || !(exclusive || inheritedClaim))
+      && (Reflect.get(context, agentWorkflowLastAttemptContextKey) === true || (definition && baseAgentDriverKind in definition && definition[baseAgentDriverKind] !== "model") || !await invocationJournal.resumeInterruptedDriver())) {
       const error = Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id: invocationJournal.id }), { isRetryable: false as const })
       await invocationJournal.finish("failed", error)
       throw error
@@ -4108,6 +4131,87 @@ export async function runAgent<
     await runtime?.flushWaitUntil().catch(() => {})
     return [agentRunError(error, invocationFailureWasCancelled(error, input.abortSignal)), undefined]
   }
+}
+
+export interface AgentStepOptions extends WorkflowStepOptions {
+  version?: string
+  delay?: WorkflowDuration
+  waitForEvent?: WorkflowWaitForEventOptions & { type: string }
+}
+
+type AgentStepResult<TOutput> = WorkflowJson<{ text: string | undefined, output: TOutput | undefined }>
+
+/** Checkpoints the child Agent's text and output in the parent Workflow. The host owns the checkpoint. */
+export function runAgentStep<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TOutput = unknown,
+  TData = unknown,
+>(
+  step: WorkflowStep,
+  name: string,
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
+  options?: AgentStepOptions & { waitForEvent?: undefined },
+): Promise<AgentStepResult<TOutput>>
+export function runAgentStep<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TOutput = unknown,
+  TData = unknown,
+>(
+  step: WorkflowStep,
+  name: string,
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
+  options?: AgentStepOptions,
+): Promise<AgentStepResult<TOutput> | null>
+export async function runAgentStep<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TOutput = unknown,
+  TData = unknown,
+>(
+  step: WorkflowStep,
+  name: string,
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
+  { delay, waitForEvent: wait, version, ...options }: AgentStepOptions = {},
+): Promise<WorkflowJson<{ text: string | undefined, output: TOutput | undefined }> | null> {
+  const child = agentInvocationName(agent, {})
+  if (!child && !version) throw invocationDiagnostics.AGENT_WORKFLOW_CHILD_UNNAMED()
+  const { abortSignal: callerSignal, ...payload } = input
+  // SAFETY: The JSON clone preserves the input fields and the caller's signal stays outside the clone.
+  let snapshot = cloneWorkflowJsonValue(payload) as typeof input
+  const waitForEvent = wait && { ...wait }
+  const identity = JSON.stringify([child, version, snapshot, delay, waitForEvent], (_key, value: unknown) =>
+    isRuntimeRecord(value) && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+      : value)
+  callerSignal?.throwIfAborted()
+  if (delay !== undefined) await abortable(callerSignal, "Agent delay cancelled.", () => step.sleep(`${name} delay`, delay))
+  if (waitForEvent) {
+    const event = await abortable(callerSignal, "Agent event wait cancelled.", () => step.waitForEvent(`${name} event`, waitForEvent))
+    callerSignal?.throwIfAborted()
+    if (!event) return null
+    snapshot = { ...snapshot, context: { ...snapshot.context, workflowEvent: event } }
+  }
+  callerSignal?.throwIfAborted()
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(identity))
+  callerSignal?.throwIfAborted()
+  const fingerprint = btoa(String.fromCharCode(...new Uint8Array(hash)))
+  const delivery = await step.do(`${name} delivery`, () => ({ fingerprint, key: crypto.randomUUID() }))
+  if (delivery.fingerprint !== fingerprint) throw invocationDiagnostics.AGENT_WORKFLOW_CHILD_CHANGED()
+  callerSignal?.throwIfAborted()
+  const checkpoint = await step.do(name, { ...options, retries: options.retries ?? { limit: 0 } }, async ({ signal }) => {
+    const abortSignal = callerSignal ? AbortSignal.any([signal, callerSignal]) : signal
+    const context = { ...snapshot.context, workflowIdempotencyKey: delivery.key }
+    const [error, result] = await runAgent<TRuntimeConfig, CALL_OPTIONS, TOutput, TData>(agent, { ...snapshot, context, abortSignal })
+    if (error) throw error
+    return { fingerprint, result: { text: result.text, output: result.output } }
+  })
+  if (checkpoint.fingerprint !== fingerprint) throw invocationDiagnostics.AGENT_WORKFLOW_CHILD_CHANGED()
+  return checkpoint.result
 }
 
 /**

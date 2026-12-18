@@ -76,6 +76,9 @@ export function sendError(error: unknown, driver: string): EmailError {
 
 const storedTtl = "1d"
 
+/** The template that `email.send({ template })` rendered a message from. The driver gets it as `context.meta.template`. */
+export const messageTemplates: WeakMap<EmailMessage, string> = new WeakMap()
+
 function toOutcome(driverName: string, result: EmailDriverResult): EmailResult<EmailSendResult> {
   const [failure, sent] = result
   if (failure) return [sendError(failure, driverName), undefined]
@@ -127,9 +130,10 @@ export function createEmailClient(options: EmailDefinition, testDriver?: () => E
     const stored = key !== undefined && !native.idempotencyKey && store !== undefined
     const outgoing = { ...message }
     if (stored) delete outgoing.idempotencyKey
+    const template = messageTemplates.get(message)
     const run = async () => {
       signal?.throwIfAborted()
-      return await driver.send(applyUnsubscribe(outgoing, driver.name), { attempt: 1, driver: driver.name, meta: {}, signal })
+      return await driver.send(applyUnsubscribe(outgoing, driver.name), { attempt: 1, driver: driver.name, meta: template === undefined ? {} : { template }, signal })
     }
     if (!stored) return await run()
     let failure: EmailProviderError | undefined
