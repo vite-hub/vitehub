@@ -25,6 +25,9 @@ const pages: Record<string, string> = {
   FileTree: "file-tree",
   DeviceFrame: "device-frame",
   DeviceFrameToolbar: "device-frame",
+  DocumentEditor: "document-editor",
+  DocumentHeader: "document-header",
+  DocumentHeaderRow: "document-header",
   Markdown: "markdown",
   MessageParts: "message-parts",
   MultiFileDiff: "diff",
@@ -122,6 +125,7 @@ const pages: Record<string, string> = {
   TraceIcon: "trace",
   TraceLine: "trace",
   TraceTitle: "trace",
+  Workbench: "workbench",
 };
 
 const workspacePages: Record<string, string> = {

@@ -12,12 +12,14 @@ import type { ConsoleTeamCaller } from "../server/utils/console.ts"
 vi.mock("vite-hub/database", () => ({ useDatabase: () => ({}) }))
 
 const secret = "s".repeat(64)
-const table = "CREATE TABLE `console_projects` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `url` text NOT NULL, `label` text, `key_sealed` text NOT NULL, `public_key` text NOT NULL, `created_by` text NOT NULL, `created_at` integer NOT NULL, UNIQUE (`team_id`, `url`))"
+const table = "CREATE TABLE `console_projects` (`id` text PRIMARY KEY NOT NULL, `team_id` text NOT NULL, `url` text NOT NULL, `label` text, `key_sealed` text NOT NULL, `public_key` text NOT NULL, `created_by` text NOT NULL, `created_at` integer NOT NULL, `archived_at` integer, `archived_by` text, UNIQUE (`team_id`, `url`))"
 
 async function database() {
   const client = createClient({ url: ":memory:" })
   await client.execute(table)
   await client.execute("CREATE TABLE `member` (`id` text PRIMARY KEY, `organization_id` text NOT NULL)")
+  await client.execute("CREATE TABLE `user` (`id` text PRIMARY KEY, `name` text NOT NULL)")
+  await client.execute("INSERT INTO `user` VALUES ('u', 'Ada')")
   await client.execute("CREATE TABLE `console_member_apps` (`member_id` text PRIMARY KEY, `project_ids` text NOT NULL, `project_sections` text, FOREIGN KEY (`member_id`) REFERENCES `member`(`id`) ON DELETE CASCADE)")
   return { client, db: drizzle({ client }) }
 }
@@ -54,7 +56,8 @@ describe("project store", () => {
     await expect(second.list()).resolves.toEqual([other])
     await expect(second.get(project!.id)).resolves.toBeUndefined()
     await expect(second.target(project!.id)).resolves.toBeUndefined()
-    await expect(second.remove(project!.id)).resolves.toBe(false)
+    await expect(second.archive(project!.id, "v")).resolves.toBeUndefined()
+    await expect(second.purge(project!.id)).resolves.toBe(false)
     await expect(first.list()).resolves.toEqual([project])
   })
 
@@ -81,7 +84,7 @@ describe("project store", () => {
     await expect(again.json()).resolves.toEqual({ project })
     const asApp = await linkProject(caller, { url: site.url })
     expect(asApp.status).toBe(409)
-    await expect(asApp.json()).resolves.toMatchObject({ code: "CONSOLE_PROJECT_EXISTS", message: expect.stringContaining(`Unlink project ${project!.id} first`) })
+    await expect(asApp.json()).resolves.toMatchObject({ code: "CONSOLE_PROJECT_EXISTS", message: expect.stringContaining(`Move project ${project!.id} to Trash and delete it forever there to link it as a ViteHub app.`) })
     expect((await linkProject({ ...caller, roles: ["member"] }, site)).status).toBe(403)
   })
 
@@ -115,7 +118,7 @@ describe("project store", () => {
     await expect(projects.list()).resolves.toHaveLength(1)
     const asSite = await linkProject(caller, { kind: "site", url: "https://app.example.com" })
     expect(asSite.status).toBe(409)
-    await expect(asSite.json()).resolves.toMatchObject({ code: "CONSOLE_PROJECT_EXISTS", message: expect.stringContaining(`Unlink project ${project.id} first`) })
+    await expect(asSite.json()).resolves.toMatchObject({ code: "CONSOLE_PROJECT_EXISTS", message: expect.stringContaining(`Move project ${project.id} to Trash and delete it forever there to register it as a site.`) })
   })
 
   it("returns a conflict when the Console cannot open the existing app's key", async () => {
@@ -144,13 +147,62 @@ describe("project store", () => {
     await expect(createConsoleProjectStore(db, "t".repeat(64), "team-1").target(project!.id)).resolves.toBeUndefined()
   })
 
-  it("unlinks a project", async () => {
+  it("keeps a project in Trash out of every read, and returns it with the same key after a restore", async () => {
     const { db } = await database()
     const store = createConsoleProjectStore(db, secret, "team-1")
     const project = await store.create({ createdBy: "u", url: "https://app.example.com" })
-    await expect(store.remove(project!.id)).resolves.toBe(true)
-    await expect(store.remove(project!.id)).resolves.toBe(false)
+    const key = (await store.target(project!.id))!.key
+    await expect(store.archive(project!.id, "u")).resolves.toEqual(project)
+    await expect(store.archive(project!.id, "u")).resolves.toBeUndefined()
     await expect(store.list()).resolves.toEqual([])
+    await expect(store.get(project!.id)).resolves.toBeUndefined()
+    await expect(store.target(project!.id)).resolves.toBeUndefined()
+    await expect(store.rename(project!.id, "Hidden")).resolves.toBeUndefined()
+    await expect(store.archived()).resolves.toEqual([{ ...project, archivedAt: expect.any(Number), archivedBy: { id: "u", name: "Ada" } }])
+    await expect(createConsoleProjectStore(db, secret, "team-2").archived()).resolves.toEqual([])
+    await expect(createConsoleProjectStore(db, secret, "team-2").restore(project!.id)).resolves.toBeUndefined()
+    await expect(store.restore(project!.id)).resolves.toEqual(project)
+    await expect(store.restore(project!.id)).resolves.toBeUndefined()
+    await expect(store.list()).resolves.toEqual([project])
+    await expect(store.archived()).resolves.toEqual([])
+    expect((await store.target(project!.id))!.key).toEqual(key)
+  })
+
+  it("deletes a project forever only from Trash", async () => {
+    const { client, db } = await database()
+    const store = createConsoleProjectStore(db, secret, "team-1")
+    const project = await store.create({ createdBy: "u", url: "https://app.example.com" })
+    await expect(store.purge(project!.id)).resolves.toBe(false)
+    await expect(store.list()).resolves.toEqual([project])
+    await store.archive(project!.id, "u")
+    await expect(store.purge(project!.id)).resolves.toBe(true)
+    await expect(store.purge(project!.id)).resolves.toBe(false)
+    await expect(store.archived()).resolves.toEqual([])
+    expect((await client.execute("SELECT id FROM console_projects")).rows).toEqual([])
+  })
+
+  it("refuses to link a URL that is in the Trash of the team, and links it again after a restore or a permanent deletion", async () => {
+    const { db } = await database()
+    const projects = createConsoleProjectStore(db, secret, "team-1")
+    const caller: ConsoleTeamCaller = { projects, roles: ["owner"], teamId: "team-1", user: { id: "u", name: "Ada" } }
+    const input = { url: "https://app.example.com" }
+    const { project } = await (await linkProject(caller, input)).json() as { project: { id: string } }
+    await projects.archive(project.id, "u")
+    for (const body of [input, { kind: "site", url: input.url }]) {
+      const refused = await linkProject(caller, body)
+      expect(refused.status).toBe(409)
+      await expect(refused.json()).resolves.toMatchObject({ code: "CONSOLE_PROJECT_IN_TRASH", fix: expect.stringContaining("Trash") })
+    }
+    expect((await linkProject({ ...caller, projects: createConsoleProjectStore(db, secret, "team-2"), teamId: "team-2" }, input)).status).toBe(201)
+    await projects.restore(project.id)
+    const again = await linkProject(caller, input)
+    expect(again.status).toBe(200)
+    await expect(again.json()).resolves.toMatchObject({ project: { id: project.id } })
+    await projects.archive(project.id, "u")
+    await projects.purge(project.id)
+    const fresh = await linkProject(caller, input)
+    expect(fresh.status).toBe(201)
+    await expect(fresh.json()).resolves.not.toMatchObject({ project: { id: project.id } })
   })
 
   it("renames a project of the team, and an empty label removes the label", async () => {

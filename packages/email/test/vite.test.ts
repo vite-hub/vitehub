@@ -970,7 +970,7 @@ describe("hubEmail", () => {
   })
 
   it("rejects unknown built-in driver names", () => {
-    expect(() => hubEmail({ driver: "postmark" as "resend" })).toThrow('"resend", "smtp", "cloudflare", "log", or the path of a driver module')
+    expect(() => hubEmail({ driver: "postmark" as "resend" })).toThrow('"resend", "posthog", "smtp", "cloudflare", "log", or the path of a driver module')
   })
 
   it("compiles a driver module with the app and passes it the resolved options", async () => {
@@ -1132,7 +1132,7 @@ describe("unknown Email drivers", () => {
     expect(() => hubEmail({ driver: "postmark" } as never)).toThrow(expect.objectContaining({
       code: "EMAIL_UNKNOWN_DRIVER",
       fix: expect.stringContaining("driver: 'log'"),
-      why: "The Email `driver` is \"postmark\". It must be \"resend\", \"smtp\", \"cloudflare\", \"log\", or the path of a driver module that starts with \"./\" or \"../\".",
+      why: "The Email `driver` is \"postmark\". It must be \"resend\", \"posthog\", \"smtp\", \"cloudflare\", \"log\", or the path of a driver module that starts with \"./\" or \"../\".",
     }))
   })
 })

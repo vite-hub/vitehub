@@ -10,6 +10,7 @@ import {
   ref,
   useModel,
   watch,
+  type ComputedRef,
   type SlotsType,
   type VNode,
 } from "vue";
@@ -46,6 +47,125 @@ export interface PrimitiveRailSlots {
 
 const RailDrawer = defineAsyncComponent(() => import("./primitive-rail-drawer.ts"));
 const hoverIntentDelay = 200;
+const railItem = ".vh-primitive-rail__item";
+
+export interface PrimitiveRailExpansionOptions {
+  /** CSS selector of one rail item. A click on an item closes the rail until the pointer leaves. */
+  item: string;
+  /** Return true while the rail must not expand, for example while it shows in a drawer. */
+  disabled?: () => boolean;
+}
+
+export interface PrimitiveRailExpansion {
+  /** True while the rail shows its labels over the page. */
+  expanded: ComputedRef<boolean>;
+  /** True after Escape or an open menu closed the rail. It clears when the pointer and the focus leave. */
+  dismissed: ComputedRef<boolean>;
+  /** Listeners for the element that holds the rail. */
+  events: {
+    onClick: (event: MouseEvent) => void;
+    onFocusin: (event: FocusEvent) => void;
+    onFocusout: (event: FocusEvent) => void;
+    onKeydown: (event: KeyboardEvent) => void;
+    onPointerdown: (event: Event) => void;
+    onPointerenter: (event: PointerEvent) => void;
+    onPointerleave: () => void;
+  };
+  /** Collapse the rail and forget the pointer and the focus, for example when the rail changes to a drawer. */
+  reset: () => void;
+}
+
+/**
+ * When a collapsed rail expands: the pointer stays on it for 200ms, or a key moves the focus into it.
+ * A selected item, Escape, and a menu that opens from the rail close it. `PrimitiveRail` uses it.
+ * A rail with its own markup, such as the Console sidebar, binds `events` to its root to behave the same way.
+ * Call it in `setup`.
+ */
+export function usePrimitiveRailExpansion(options: PrimitiveRailExpansionOptions): PrimitiveRailExpansion {
+  const hovered = ref(false);
+  const focused = ref(false);
+  const dismissed = ref(false);
+  const selected = ref<Element>();
+  const disabled = () => options.disabled?.() ?? false;
+  const expanded = computed(() => !disabled() && (hovered.value || focused.value) && !dismissed.value && !selected.value);
+  let intent: ReturnType<typeof setTimeout> | undefined;
+
+  const cancelIntent = () => {
+    clearTimeout(intent);
+    intent = undefined;
+  };
+  const release = () => {
+    if (!hovered.value && !focused.value) dismissed.value = false;
+  };
+
+  function onPointerenter(event: PointerEvent): void {
+    if (event.pointerType === "touch" || !globalThis.matchMedia?.("(hover: hover) and (pointer: fine)").matches) return;
+    cancelIntent();
+    intent = setTimeout(() => {
+      intent = undefined;
+      hovered.value = true;
+    }, hoverIntentDelay);
+  }
+
+  function onPointerleave(): void {
+    cancelIntent();
+    hovered.value = false;
+    selected.value = undefined;
+    release();
+  }
+
+  function onClick(event: MouseEvent): void {
+    const item = event.target instanceof Element ? event.target.closest(options.item) : null;
+    if (disabled() || !item || !(event.currentTarget instanceof Element) || !event.currentTarget.contains(item) || item.matches("[aria-haspopup]")) return;
+    cancelIntent();
+    selected.value = item;
+  }
+
+  function dismissForMenu(event: Event): void {
+    if (!(event.target instanceof Element) || !event.target.closest("[aria-haspopup]")) return;
+    cancelIntent();
+    dismissed.value = true;
+  }
+
+  function onFocusin(event: FocusEvent): void {
+    focused.value = event.target instanceof Element && event.target.matches(":focus-visible");
+    if (focused.value && event.target !== selected.value) selected.value = undefined;
+  }
+
+  function onFocusout(event: FocusEvent): void {
+    const rail = event.currentTarget;
+    if (rail instanceof Element && event.relatedTarget instanceof Node && rail.contains(event.relatedTarget)) return;
+    focused.value = false;
+    if (!hovered.value) selected.value = undefined;
+    release();
+  }
+
+  function onKeydown(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || !expanded.value) return;
+    cancelIntent();
+    dismissed.value = true;
+  }
+
+  function onMenuKeydown(event: KeyboardEvent): void {
+    if (["Enter", " ", "ArrowDown"].includes(event.key)) dismissForMenu(event);
+  }
+
+  onMounted(() => document.addEventListener("keydown", onKeydown));
+  onBeforeUnmount(() => {
+    cancelIntent();
+    document.removeEventListener("keydown", onKeydown);
+  });
+
+  return {
+    dismissed: computed(() => dismissed.value),
+    events: { onClick, onFocusin, onFocusout, onKeydown: onMenuKeydown, onPointerdown: dismissForMenu, onPointerenter, onPointerleave },
+    expanded,
+    reset() {
+      focused.value = false;
+      onPointerleave();
+    },
+  };
+}
 
 /**
  * The narrow icon rail that ViteHub docs and the Console show at the left edge.
@@ -74,90 +194,19 @@ export const PrimitiveRail = defineComponent({
   setup(props, { attrs, slots }) {
     const initialOpen = props.defaultOpen;
     const open = useModel(props, "open", { get: value => value ?? initialOpen });
-    const hovered = ref(false);
-    const focused = ref(false);
-    const dismissed = ref(false);
-    const selected = ref<Element>();
-    const root = ref<HTMLElement>();
-    const expanded = computed(() => props.drawer || ((hovered.value || focused.value) && !dismissed.value && !selected.value));
-    let intent: ReturnType<typeof setTimeout> | undefined;
+    const expansion = usePrimitiveRailExpansion({ item: railItem, disabled: () => props.drawer });
+    const expanded = computed(() => props.drawer || expansion.expanded.value);
 
-    const cancelIntent = () => {
-      clearTimeout(intent);
-      intent = undefined;
-    };
-    const release = () => {
-      if (!hovered.value && !focused.value) dismissed.value = false;
-    };
-
-    function onPointerenter(event: PointerEvent): void {
-      if (event.pointerType === "touch" || !globalThis.matchMedia?.("(hover: hover) and (pointer: fine)").matches) return;
-      cancelIntent();
-      intent = setTimeout(() => {
-        intent = undefined;
-        hovered.value = true;
-      }, hoverIntentDelay);
+    function closeDrawer(event: MouseEvent): void {
+      const item = event.target instanceof Element ? event.target.closest(railItem) : null;
+      if (item && !item.matches("[aria-haspopup]")) open.value = false;
     }
-
-    function onPointerleave(): void {
-      cancelIntent();
-      hovered.value = false;
-      selected.value = undefined;
-      release();
-    }
-
-    function onClick(event: MouseEvent): void {
-      const item = event.target instanceof Element ? event.target.closest(".vh-primitive-rail__item") : null;
-      if (!item || !root.value?.contains(item) || item.matches("[aria-haspopup]")) return;
-      if (props.drawer) {
-        open.value = false;
-        return;
-      }
-      cancelIntent();
-      selected.value = item;
-    }
-
-    function dismissForMenu(event: Event): void {
-      if (!(event.target instanceof Element) || !root.value?.contains(event.target) || !event.target.closest("[aria-haspopup]")) return;
-      cancelIntent();
-      dismissed.value = true;
-    }
-
-    function onFocusin(event: FocusEvent): void {
-      focused.value = event.target instanceof Element && event.target.matches(":focus-visible");
-      if (focused.value && event.target !== selected.value) selected.value = undefined;
-    }
-
-    function onFocusout(event: FocusEvent): void {
-      const rail = event.currentTarget;
-      if (rail instanceof Element && event.relatedTarget instanceof Node && rail.contains(event.relatedTarget)) return;
-      focused.value = false;
-      if (!hovered.value) selected.value = undefined;
-      release();
-    }
-
-    function onKeydown(event: KeyboardEvent): void {
-      if (props.drawer) return;
-      if (["Enter", " ", "ArrowDown"].includes(event.key)) dismissForMenu(event);
-      else if (event.key === "Escape" && expanded.value) {
-        cancelIntent();
-        dismissed.value = true;
-      }
-    }
-
-    onMounted(() => document.addEventListener("keydown", onKeydown));
-    onBeforeUnmount(() => {
-      cancelIntent();
-      document.removeEventListener("keydown", onKeydown);
-    });
 
     watch(() => props.drawer, drawer => {
-      focused.value = false;
-      onPointerleave();
+      expansion.reset();
       if (!drawer) open.value = false;
     });
 
-    const inlineEvents = { onFocusin, onFocusout, onPointerdown: dismissForMenu, onPointerenter, onPointerleave };
     function surface() {
       const slotProps = { expanded: expanded.value };
       return h("div", {
@@ -176,11 +225,9 @@ export const PrimitiveRail = defineComponent({
         "data-slot": "primitive-rail",
         "aria-label": props.label,
         class: "vh-primitive-rail",
-        "data-dismissed": dismissed.value ? "" : undefined,
+        "data-dismissed": expansion.dismissed.value ? "" : undefined,
         "data-expanded": expanded.value ? "" : undefined,
-        onClick,
-        ...(props.drawer ? {} : inlineEvents),
-        ref: root,
+        ...(props.drawer ? { onClick: closeDrawer } : expansion.events),
       }, attrs);
       if (!props.drawer) return h("nav", navigation, surface());
       return h(RailDrawer, {
