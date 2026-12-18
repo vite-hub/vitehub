@@ -297,6 +297,8 @@
     box-shadow: 0 12px 32px -8px color-mix(in oklab, black 22%, transparent), 0 2px 6px color-mix(in oklab, black 8%, transparent);
     display: flex;
     flex-direction: column;
+    height: var(--vh-workbench-window-height);
+    left: var(--vh-workbench-window-x);
     max-height: 100%;
     max-width: 100%;
     min-height: 12rem;
@@ -304,6 +306,9 @@
     overflow: hidden;
     position: absolute;
     resize: both;
+    top: var(--vh-workbench-window-y);
+    width: var(--vh-workbench-window-width);
+    z-index: var(--vh-workbench-window-z);
   }
 
   [data-slot="workbench-window-bar"] {

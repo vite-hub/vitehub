@@ -7,7 +7,7 @@
     "@comark/vue": "^0.10.0",
     "@vite-hub/docs": "^<version>",
     "comark": "^0.10.0",
-    "comark-ui": "^0.15.4 || ^0.16.0",
+    "comark-ui": "^0.15.4 || ^0.16.0 || ^0.17.0",
     "nuxt": "^5.0.0"
   }
 }
