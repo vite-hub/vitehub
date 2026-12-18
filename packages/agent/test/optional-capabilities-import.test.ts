@@ -24,6 +24,23 @@ it("imports general Capabilities without optional telemetry packages", async () 
   expect(stdout.trim()).toBe("capabilities imported")
 })
 
+it("imports Postgres State and creates a journal without loading SQLite drivers", async () => {
+  const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
+    import { registerHooks } from "node:module"
+    const blocked = new Set(["@vite-hub/internal/runtime/sqlite-wasm", "drizzle-orm/sqlite-core", "@vite-hub/web-container/env"])
+    registerHooks({ resolve(specifier, context, nextResolve) {
+      if (context.parentURL?.includes("/agent/dist/") && blocked.has(specifier)) {
+        throw new Error("Unexpected SQLite import: " + specifier)
+      }
+      return nextResolve(specifier, context)
+    } })
+    await import("./dist/state/postgres.js")
+    const { createDatabaseAgentInvocationStore } = await import("./dist/invocations/database.js")
+    console.log(typeof createDatabaseAgentInvocationStore().claim)
+  `], { cwd: new URL("..", import.meta.url) })
+  expect(stdout.trim()).toBe("function")
+})
+
 it("imports the Agent sandbox lookup without loading the TCP relay", async () => {
   const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
     import { registerHooks } from "node:module"
@@ -34,6 +51,5 @@ it("imports the Agent sandbox lookup without loading the TCP relay", async () =>
     const { activeProviderSandbox } = await import("@vite-hub/agent")
     console.log(typeof activeProviderSandbox)
   `], { cwd: new URL("..", import.meta.url) })
-
   expect(stdout.trim()).toBe("function")
 })
