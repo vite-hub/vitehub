@@ -311,11 +311,20 @@ onMounted(() => {
   if (floatable && stored.windows) windows.value = stored.windows;
   settle();
   placeSurfaces();
+  const measure = () => {
+    rootWidth.value = root.value?.clientWidth ?? 0;
+    rootHeight.value = root.value?.clientHeight ?? 0;
+  };
+  let measured = false;
   observer = new ResizeObserver(() => {
+    if (!measured) {
+      measured = true;
+      measure();
+      return;
+    }
     frame ||= requestAnimationFrame(() => {
       frame = 0;
-      rootWidth.value = root.value?.clientWidth ?? 0;
-      rootHeight.value = root.value?.clientHeight ?? 0;
+      measure();
     });
   });
   if (root.value) observer.observe(root.value);
@@ -482,7 +491,7 @@ function move(id: string, kind: string) {
               v-if="columnAvailable(column.tabs).length"
               data-slot="workbench-new-tab"
               data-motion="none"
-              label="Open in this column"
+              :label="`Open in column ${index + 1}`"
               :items="columnAvailable(column.tabs)"
               @select="putSurface($event, { kind: 'column', column: narrow ? undefined : index })"
             >
