@@ -85,7 +85,7 @@ export const realtimeErrorDiagnostics = /*#__PURE__*/ defineErrors({
       fix: "Make the page answer sooner, or pass a longer `timeout` to `room.request()`, such as `\"1m\"`.",
     },
     REALTIME_ROOM_UNREACHABLE: {
-      why: ({ operation, status }: { cause?: unknown, operation: "connections" | "notify" | "people" | "refresh", status?: number }) =>
+      why: ({ operation, status }: { cause?: unknown, operation: "close" | "connections" | "notify" | "people" | "refresh", status?: number }) =>
         `\`room.${operation}()\` could not reach the rooms${status === undefined ? "." : `: the Durable Object answered HTTP ${status}.`}`,
       fix: "Read `error.cause` for the network error. Check that the Worker binds `$DurableObject` and that the build enabled Realtime, then call again.",
     },
