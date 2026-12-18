@@ -1484,6 +1484,12 @@ export function terminalStatus(status: AgentInvocationRecordStatus): boolean {
   return status === "completed" || status === "failed" || status === "cancelled"
 }
 
+/** The final text of an Invocation. It is undefined when the journal does not keep `result.text`. */
+export function agentInvocationResultText(record: { observations: readonly { name: string, attributes?: Record<string, unknown> }[] }): string | undefined {
+  const finish = record.observations.findLast(observation => observation.name === "agent.invocation.finish")
+  return typeof finish?.attributes?.["result.text"] === "string" ? finish.attributes["result.text"] : undefined
+}
+
 function terminalObservation(observation: TraceEventLogEntry): boolean {
   return observation.name === "agent.invocation.finish"
     || observation.name === "agent.invocation.error"

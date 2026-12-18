@@ -6,7 +6,7 @@ navigation.group: Chat
 icon: i-ph-layout-light
 ---
 
-`AgentSession` gives a session a header, a centered timeline, a details card, and a resizable right panel. The layout follows [T3 Code](https://github.com/pingdotgg/t3code), under its MIT license. Your app owns session data and the content of each surface.
+`AgentSession` gives a session a header, a centered timeline, a details card, and a resizable right panel. The panel is a [Workbench](/docs/ui/workbench), which you can also use on its own. The layout follows [T3 Code](https://github.com/pingdotgg/t3code), under its MIT license. Your app owns session data and the content of each surface.
 
 ::example{name="AgentSessionExample" kit height=30 flush}
 ::

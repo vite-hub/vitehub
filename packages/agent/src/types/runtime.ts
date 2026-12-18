@@ -127,6 +127,7 @@ declare global {
 }
 
 export interface AgentInvocationContextValues extends ViteHubAgentInvocationContextValues {
+  workflowIdempotencyKey: string
   access: AgentAccessInvocationContextValue
   "agent.errorHook": boolean
   "agent.finishHook": boolean

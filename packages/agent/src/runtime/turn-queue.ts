@@ -5,27 +5,31 @@ import { loadAgent } from "../index.ts"
 import { runAgentInline } from "../internal/agent-run.ts"
 import { agentTurnQueueRetryLimit } from "../internal/turn-queue.ts"
 import { hasAgentDefinition } from "../invocation/workflow-binding.ts"
-import { terminalStatus } from "../invocations.ts"
+import { agentInvocationClaimState, agentInvocationId, terminalStatus } from "../invocations.ts"
 import { runAgentWorkflowDefinition } from "./workflow.ts"
 
 import type { AgentTurnQueueMessage } from "../internal/turn-queue.ts"
 
 /**
  * Runs one delivery of the Agent turn queue. The queue can deliver a message more than once, and the Invocation journal
- * holds the result of the turn. A delivery of a turn that already ended does nothing. A delivery is acknowledged when
- * the turn ended, also when it failed. A delivery that could not record an end throws an error that the queue retries.
+ * holds the result of the turn. A delivery of a turn that already ended does nothing. A delivery of a turn that another
+ * delivery still runs does not call the model: it throws at once an error that the queue retries. A delivery is
+ * acknowledged when the turn ended, also when it failed. A delivery that could not record an end throws an error that
+ * the queue retries.
  */
 export async function runQueuedAgentTurn(job: { attempts: number, payload: AgentTurnQueueMessage }): Promise<void> {
   const { agent: agentName, id, name, payload } = job.payload
   await loadAgentHost()
   const agent = await loadAgent(agentName)
+  const invocations = hasAgentDefinition(agent) ? agent.invocations : undefined
+  const runId = payload.run?.runId ?? id
+  const journalAgentName = payload.journalAgentName ?? payload.agentIdentity?.name
   const ended = async () => {
-    const record = hasAgentDefinition(agent)
-      ? await agent.invocations?.getByRunId(payload.run?.runId ?? id, payload.journalAgentName ?? payload.agentIdentity?.name)
-      : undefined
+    const record = await invocations?.getByRunId(runId, journalAgentName)
     return record !== undefined && terminalStatus(record.status)
   }
   if (await ended()) return
+  if (invocations && await agentInvocationClaimState(invocations, await agentInvocationId(runId, journalAgentName)) === "held") throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
   let cause: unknown
   try {
     await runAgentWorkflowDefinition(agent, { driver: "vercel", id, lastAttempt: job.attempts > agentTurnQueueRetryLimit, name, payload }, runAgentInline)

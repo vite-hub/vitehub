@@ -70,6 +70,8 @@ const knownRelativeStarExports: Record<string, readonly string[]> = {
     "./components/markdown.ts",
     "./components/message-parts.ts",
     "./components/agent-session.ts",
+    "./components/document-header.ts",
+    "./components/document-editor.ts",
     "./components/chat-session.ts",
     "./components/tool-list.ts",
     "./components/trace-run.ts",
