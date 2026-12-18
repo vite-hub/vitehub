@@ -22,6 +22,8 @@ interface ConsoleMediaQuery {
 
 const pinned = ref(readOpen())
 const drawer = ref(false)
+const secondary = ref(0)
+const besideSecondary = ref(false)
 
 const matchMedia: unknown = Reflect.get(globalThis, "matchMedia")
 // SAFETY: `matchMedia` is the browser function, which returns a MediaQueryList with these members.
@@ -32,16 +34,26 @@ media?.addEventListener("change", () => {
   drawer.value = false
 })
 
-/** The sidebar shows its labels: pinned open on a wide screen, or open as a drawer on a narrow one. */
-export const consoleSidebarOpen = computed(() => narrow.value ? drawer.value : pinned.value)
+/**
+ * The sidebar shows its labels: pinned open on a wide screen, or open as a drawer on a narrow one. Beside the sidebar of
+ * a page, it keeps the icon rail until the person opens it.
+ */
+export const consoleSidebarOpen = computed(() => narrow.value ? drawer.value : secondary.value ? besideSecondary.value : pinned.value)
 
 /** The sidebar covers the page instead of moving it, on a narrow screen. */
 export const consoleSidebarDrawer = computed(() => narrow.value)
 
-/** Open or close the sidebar. A wide screen keeps the choice for the next visit. */
+/**
+ * Open or close the sidebar. A wide screen keeps the choice for the next visit. Beside the sidebar of a page, the choice
+ * lasts until that sidebar leaves.
+ */
 export function setConsoleSidebarOpen(open: boolean): void {
   if (narrow.value) {
     drawer.value = open
+    return
+  }
+  if (secondary.value) {
+    besideSecondary.value = open
     return
   }
   pinned.value = open
@@ -50,6 +62,19 @@ export function setConsoleSidebarOpen(open: boolean): void {
   }
   catch {
     // Storage may be disabled or full; keep the sidebar preference in memory.
+  }
+}
+
+/**
+ * A page with its own sidebar calls it while that sidebar shows, so the two do not take the page together. The Console
+ * sidebar goes to its icon rail and the stored choice stays for the other pages. Call the returned function when the
+ * sidebar of the page leaves.
+ */
+export function holdConsoleSidebarRail(): () => void {
+  secondary.value++
+  return () => {
+    secondary.value--
+    if (!secondary.value) besideSecondary.value = false
   }
 }
 
