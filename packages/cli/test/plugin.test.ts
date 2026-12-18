@@ -1,10 +1,12 @@
 import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
+import { tarEntry, tarGzip } from "@vite-hub/internal/tar"
 import { describe, expect, it } from "vitest"
 
-import { definePlugin, pluginArchive, servePlugin } from "../../vite-hub/src/agent-plugins.ts"
+import { definePlugin, pluginArchive, pluginFiles, servePlugin } from "../../vite-hub/src/agent-plugins.ts"
 import { defineSkills } from "../../vite-hub/src/skills.ts"
+import { emitPlugin } from "../src/setup/plugin.ts"
 import { createProject, runSetup } from "./setup-helpers.ts"
 
 import type { PluginValidation } from "../src/setup/plugin.ts"
@@ -66,6 +68,16 @@ describe("vitehub plugin emit", () => {
 
     expect(emit.json.error.code).toBe("CLI_PLUGIN_OUT_NOT_EMPTY")
   })
+
+  it.each(["../../pwned", "/tmp/pwned", "a/../../pwned", "", "a\0b", "..\\pwned", "./plugin.json"])("writes nothing for the package path %j", async (path) => {
+    const cwd = await createProject()
+    const files = { ...pluginFiles(plugin, { origin: "https://app.example.com" }), [path]: new Uint8Array([1]) }
+    const validation = await emitPlugin(files, join(cwd, "a/b/out"))
+
+    expect(validation.valid).toBe(false)
+    expect(validation.reports).toContainEqual(expect.objectContaining({ code: "package.path-escapes-root", file: path }))
+    await expect(stat(join(cwd, "a"))).rejects.toMatchObject({ code: "ENOENT" })
+  })
 })
 
 describe("vitehub plugin validate", () => {
@@ -102,6 +114,25 @@ describe("vitehub plugin validate", () => {
       "plugin.json manifest.unknown-field",
       "skills/deploy/SKILL.md skills.skill-invalid",
     ])
+  })
+
+  it("reads links inside the root and reports dangling links", async () => {
+    const cwd = await createProject()
+    await writePackage(join(cwd, "pkg"), { "plugin.json": JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools" }) })
+    await symlink(join(cwd, "pkg"), join(cwd, "pkg/self"))
+    await symlink(join(cwd, "pkg/missing"), join(cwd, "pkg/dangling"))
+    const run = await runSetup<PluginValidation>(["plugin", "validate", "pkg", "--json"], cwd)
+
+    expect(run.json.reports.map(report => `${report.file} ${report.code}`)).toEqual(["dangling package.link-dangling"])
+  })
+
+  it("reports archive paths that leave the root", async () => {
+    const cwd = await createProject()
+    const manifest = new TextEncoder().encode(JSON.stringify({ $schema: "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json", name: "tools" }))
+    await writeFile(join(cwd, "pkg.tar.gz"), await tarGzip([tarEntry("plugin.json", manifest)!, { ...tarEntry("x", manifest)!, name: new TextEncoder().encode("/etc/passwd") }]))
+    const run = await runSetup<PluginValidation>(["plugin", "validate", "pkg.tar.gz", "--json"], cwd)
+
+    expect(run.json.reports.map(report => `${report.file} ${report.code}`)).toEqual(["/etc/passwd package.path-escapes-root"])
   })
 
   it("reports a missing plugin.json and a missing source", async () => {

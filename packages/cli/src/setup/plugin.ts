@@ -5,12 +5,12 @@
  * `@vite-hub/internal/agent-plugins`, and `emitPlugin` writes a valid one to a directory.
  */
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
-import { dirname, join, resolve, sep } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 
-import { parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp } from "@vite-hub/internal/agent-plugins/format"
+import { parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp, checkSkillFrontmatter, skillFrontmatterBlock } from "@vite-hub/internal/agent-plugins/format"
 import { isPlainRecord } from "@vite-hub/internal/object"
-import { isSafeRelativePath, readTarGzip } from "@vite-hub/internal/tar"
+import { archivePackagePaths, isSafeRelativePath, readTarGzip } from "@vite-hub/internal/tar"
 import { parse as parseYaml } from "yaml"
 
 import { cliErrorDiagnostics } from "../error-diagnostics.ts"
@@ -44,22 +44,24 @@ export interface PluginValidation {
 
 const decoder = new TextDecoder()
 const pngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
-const skillNamePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
 function skillProblem(folder: string, markdown: string): string | undefined {
-  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown)?.[1]
-  let fields: unknown
+  const block = skillFrontmatterBlock(markdown)
+  if (block === undefined) return "The file does not start with a `---` frontmatter block."
+  let frontmatter: unknown
   try {
-    fields = frontmatter === undefined ? undefined : parseYaml(frontmatter)
+    frontmatter = parseYaml(block)
   }
   catch {
     return "The frontmatter is not YAML."
   }
-  const { description, name } = isPlainRecord(fields) ? fields : {}
-  if (typeof name !== "string" || name.length > 64 || !skillNamePattern.test(name)) return "The frontmatter needs a `name` of lowercase letters, digits, and single hyphens, at most 64 characters."
-  if (name !== folder) return `The frontmatter \`name\` is ${JSON.stringify(name)}, but the folder is ${JSON.stringify(folder)}.`
-  if (typeof description !== "string" || !description.trim() || description.length > 1024) return "The frontmatter needs a `description` of 1 to 1024 characters."
-  return undefined
+  const checked = checkSkillFrontmatter(frontmatter, folder)
+  return "problem" in checked ? checked.problem : undefined
+}
+
+function isInside(root: string, path: string): boolean {
+  const rest = relative(root, path)
+  return !isAbsolute(rest) && rest !== ".." && !rest.startsWith(`..${sep}`)
 }
 
 /**
@@ -88,6 +90,9 @@ export function validatePluginPackage(input: PluginPackageFiles, extra: readonly
     else report(file, `${file === "mcp.json" ? "mcp" : "hooks"}.command-missing`, `The package has no file at ${JSON.stringify(value)}.`, path)
   }
 
+  for (const path of files.keys()) {
+    if (!isSafeRelativePath(path)) report(path, "package.path-escapes-root", "The path is not a relative path inside the plugin root. Clients reject it.")
+  }
   if (!files.has("plugin.json")) report("plugin.json", "manifest.missing", "The package has no plugin.json at its root.")
   const manifest = document("plugin", "plugin.json", parsePluginManifest)
   if (!manifest) return result
@@ -136,8 +141,12 @@ async function readPluginDirectory(directory: string): Promise<{ files: Map<stri
   const walk = async (relative: string): Promise<void> => {
     for (const name of (await readdir(join(root, relative))).sort()) {
       const path = relative ? `${relative}/${name}` : name
-      const resolved = await realpath(join(root, path))
-      if (!resolved.startsWith(`${root}${sep}`)) {
+      const resolved = await realpath(join(root, path)).catch(() => undefined)
+      if (resolved === undefined) {
+        reports.push({ code: "package.link-dangling", file: path, message: "The link points to nothing. Clients cannot read it.", path: [] })
+        continue
+      }
+      if (!isInside(root, resolved)) {
         reports.push({ code: "package.path-escapes-root", file: path, message: "The path resolves outside the plugin root. Clients deny access to it.", path: [] })
         continue
       }
@@ -154,14 +163,13 @@ async function readPluginDirectory(directory: string): Promise<{ files: Map<stri
 }
 
 async function readPluginArchive(archive: Uint8Array<ArrayBuffer>): Promise<{ files: Map<string, Uint8Array>, reports: PluginPackageReport[] }> {
-  const entries = (await readTarGzip(archive)).map(entry => ({ ...entry, path: entry.path.replace(/^(?:\.\/)+/, "") }))
-  const [first] = entries[0]?.path.split("/") ?? []
-  const wrapped = entries.length > 0 && entries.every(entry => entry.path.startsWith(`${first}/`))
+  const entries = await readTarGzip(archive)
+  const paths = archivePackagePaths(entries.map(entry => entry.path))
   const files = new Map<string, Uint8Array>()
   const reports: PluginPackageReport[] = []
-  for (const entry of entries) {
-    const path = wrapped ? entry.path.slice(first!.length + 1) : entry.path
-    if (isSafeRelativePath(path)) files.set(path, entry.bytes)
+  for (const [index, entry] of entries.entries()) {
+    const path = paths[index]
+    if (path !== undefined) files.set(path, entry.bytes)
     else reports.push({ code: "package.path-escapes-root", file: entry.path, message: "The archive path leaves the plugin root. Clients reject it.", path: [] })
   }
   return { files, reports }
@@ -207,7 +215,8 @@ export async function readPluginPackage(source: string, context: Pick<ViteHubCli
 
 /**
  * Validate a package and write it to `directory` when it is valid, with mode 755 for the files of `./` commands.
- * `directory` must be missing or empty. Returns the validation; nothing is written when it is not valid.
+ * `directory` must be missing or empty. Returns the validation; nothing is written when it is not valid, such as when a
+ * path is absolute or has a `..` segment and would leave `directory`.
  *
  * ```ts
  * await emitPlugin(pluginFiles(plugin, { origin: "https://app.example.com" }), "dist/plugin")
