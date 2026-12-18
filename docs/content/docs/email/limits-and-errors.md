@@ -94,7 +94,7 @@ The Vite plugin throws these while it reads the config or templates.
 
 ### EMAIL_UNKNOWN_DRIVER
 
-Set `driver` to `"resend"`, `"smtp"`, `"cloudflare"`, `"log"`, or the path of a [driver module](/docs/email/configure#configure-another-provider) that starts with `./` or `../`.
+Set `driver` to `"resend"`, `"posthog"`, `"smtp"`, `"cloudflare"`, `"log"`, or the path of a [driver module](/docs/email/configure#configure-another-provider) that starts with `./` or `../`.
 
 ### EMAIL_HOST_UNSUPPORTED
 

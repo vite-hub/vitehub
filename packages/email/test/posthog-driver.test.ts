@@ -1,0 +1,182 @@
+import { createHash } from "node:crypto"
+
+import { describe, expect, it, vi } from "vitest"
+
+import { createEmail } from "../src/client.ts"
+import posthog from "../src/drivers/posthog.ts"
+
+import type { EmailMessage } from "../src/types.ts"
+
+const message: EmailMessage = {
+  from: { email: "hello@example.com", name: "ViteHub" },
+  headers: { "X-Trace-Id": "trace-1" },
+  html: "<p>Hello</p>",
+  replyTo: "support@example.com",
+  subject: "Welcome",
+  tags: [{ name: "plan", value: "pro" }],
+  text: "Hello",
+  to: { email: "ada@example.com", name: "Ada" },
+}
+
+const context = { attempt: 1, driver: "posthog", meta: {} }
+const accepted = () => Response.json({ message_id: "01963d8a", replayed: false }, { status: 202 })
+
+function requestOf(fetchFake: { mock: { calls: unknown[][] } }, index = 0) {
+  const [url, init] = fetchFake.mock.calls[index] as [string, RequestInit]
+  return { body: typeof init.body === "string" ? JSON.parse(init.body) : init.body, headers: init.headers as Record<string, string>, method: init.method, url }
+}
+
+describe("PostHog Email driver", () => {
+  it("sends the message to the transactional email API and returns the message id", async () => {
+    const fetchFake = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => accepted())
+    const driver = posthog({ apiKey: "phs_test", endpoint: "https://eu.posthog.com/", fetch: fetchFake })
+
+    const [error, sent] = await driver.send({ ...message, idempotencyKey: "welcome-1" }, context)
+
+    expect(error).toBeUndefined()
+    expect(sent).toMatchObject({ driver: "posthog", id: "01963d8a" })
+    const request = requestOf(fetchFake)
+    expect(request.url).toBe("https://eu.posthog.com/api/messaging/send/email/")
+    expect(request.headers).toMatchObject({ "Idempotency-Key": "welcome-1", "authorization": "Bearer phs_test" })
+    expect(request.body).toEqual({
+      from: "\"ViteHub\" <hello@example.com>",
+      headers: { "X-Trace-Id": "trace-1" },
+      html: "<p>Hello</p>",
+      reply_to: ["support@example.com"],
+      subject: "Welcome",
+      tags: { plan: "pro" },
+      template_key: "email",
+      text: "Hello",
+      to: "ada@example.com",
+    })
+  })
+
+  it("names the email after the ViteHub template, and after the templateKey option without one", async () => {
+    const fetchFake = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => accepted())
+    const driver = posthog({ apiKey: "phs_test", fetch: fetchFake, templateKey: "app-email" })
+
+    await driver.send(message, { ...context, meta: { template: "monthly/recap" } })
+    await driver.send(message, context)
+
+    expect(requestOf(fetchFake, 0).body.template_key).toBe("monthly-recap")
+    expect(requestOf(fetchFake, 1).body.template_key).toBe("app-email")
+    expect(requestOf(fetchFake, 1).url).toBe("https://us.posthog.com/api/messaging/send/email/")
+  })
+
+  it("sends a delay as the time to send the message", async () => {
+    const fetchFake = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => accepted())
+    const before = Date.now()
+
+    await posthog({ apiKey: "phs_test", fetch: fetchFake }).send({ ...message, delay: "1h" }, context)
+
+    const scheduled = Date.parse(requestOf(fetchFake).body.scheduled_at)
+    expect(scheduled).toBeGreaterThanOrEqual(before + 3_600_000)
+    expect(scheduled).toBeLessThanOrEqual(Date.now() + 3_600_000)
+  })
+
+  it("uploads a file that PostHog does not have, then sends its hash", async () => {
+    const invoice = new Uint8Array([1, 2, 3])
+    const hashes = { invoice: createHash("sha256").update(invoice).digest("hex"), terms: createHash("sha256").update("terms").digest("hex") }
+    const fetchFake = vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
+      if (String(url).endsWith("/attachments/uploads/")) {
+        return Response.json({ files: [
+          { headers: { "x-amz-checksum-sha256": "abc" }, sha256: hashes.invoice, status: "upload", url: "https://files.example.com/invoice" },
+          { sha256: hashes.terms, status: "present" },
+        ] })
+      }
+      return String(url).startsWith("https://files.example.com/") ? new Response(null, { status: 200 }) : accepted()
+    })
+
+    const [error] = await posthog({ apiKey: "phs_test", fetch: fetchFake }).send({
+      ...message,
+      attachments: [
+        { content: invoice, contentType: "application/pdf", filename: "invoice.pdf" },
+        { cid: "terms", content: "terms", filename: "terms.txt" },
+      ],
+    }, context)
+
+    expect(error).toBeUndefined()
+    expect(fetchFake).toHaveBeenCalledTimes(3)
+    expect(requestOf(fetchFake, 0).body).toEqual({ files: [{ sha256: hashes.invoice, size: 3 }, { sha256: hashes.terms, size: 5 }] })
+    const upload = requestOf(fetchFake, 1)
+    expect(upload).toMatchObject({ body: invoice, headers: { "x-amz-checksum-sha256": "abc" }, method: "PUT", url: "https://files.example.com/invoice" })
+    expect(upload.headers).not.toHaveProperty("authorization")
+    expect(requestOf(fetchFake, 2).body.attachments).toEqual([
+      { content_type: "application/pdf", filename: "invoice.pdf", sha256: hashes.invoice },
+      { content_id: "terms", filename: "terms.txt", sha256: hashes.terms },
+    ])
+  })
+
+  it("sends nothing when the upload of a file fails", async () => {
+    const fetchFake = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "PUT") return new Response("<Error><Code>AccessDenied</Code></Error>", { status: 403 })
+      const { files } = JSON.parse(String(init?.body))
+      return Response.json({ files: [{ headers: {}, sha256: files[0].sha256, status: "upload", url: "https://files.example.com/invoice" }] })
+    })
+
+    const [error] = await posthog({ apiKey: "phs_test", fetch: fetchFake }).send({ ...message, attachments: [{ content: "invoice", filename: "invoice.txt" }] }, context)
+
+    expect(error).toMatchObject({ code: "NETWORK", retryable: true, status: 403 })
+    expect(fetchFake).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([
+    [401, "authentication_failed", "AUTH", false, undefined],
+    [403, "permission_denied", "AUTH", false, undefined],
+    [409, "idempotency_key_in_flight", "PROVIDER", true, undefined],
+    [422, "recipient_suppressed", "PROVIDER", false, undefined],
+    [429, "throttled", "RATE_LIMIT", true, undefined],
+    [429, "quota_limited", "RATE_LIMIT", false, "monthly"],
+    [503, "delivery_unavailable", "NETWORK", false, undefined],
+  ] as const)("maps HTTP %s %s to %s", async (status, code, expected, retryable, quota) => {
+    const driver = posthog({ apiKey: "phs_test", fetch: async () => Response.json({ attr: null, code, detail: "PostHog detail.", type: "validation_error" }, { status }) })
+
+    const [error] = await driver.send(message, context)
+
+    expect(error).toMatchObject({ code: expected, message: "PostHog detail.", quota, retryable, status })
+  })
+
+  it("makes a provider failure retryable only when the message has an idempotency key", async () => {
+    const driver = posthog({ apiKey: "phs_test", fetch: async () => Response.json({ code: "delivery_unavailable" }, { status: 503 }) })
+
+    const [error] = await driver.send({ ...message, idempotencyKey: "welcome-1" }, context)
+
+    expect(error).toMatchObject({ code: "NETWORK", retryable: true })
+  })
+
+  it("rejects an idempotency key with a delay, and more than one `to` recipient", async () => {
+    const fetchFake = vi.fn(async () => accepted())
+    const driver = posthog({ apiKey: "phs_test", fetch: fetchFake })
+
+    const [delayed] = await driver.send({ ...message, delay: "1h", idempotencyKey: "welcome-1" }, context)
+    const [many] = await driver.send({ ...message, to: ["ada@example.com", "grace@example.com"] }, context)
+
+    expect(delayed).toMatchObject({ code: "INVALID_OPTIONS" })
+    expect(many).toMatchObject({ code: "INVALID_OPTIONS" })
+    expect(fetchFake).not.toHaveBeenCalled()
+  })
+
+  it("returns a provider error when PostHog returns no message id", async () => {
+    const [error] = await posthog({ apiKey: "phs_test", fetch: async () => Response.json({}, { status: 202 }) }).send(message, context)
+
+    expect(error).toMatchObject({ code: "PROVIDER", message: "PostHog returned no message id." })
+  })
+
+  it("tells how to fix rejected credentials", async () => {
+    const driver = posthog({ apiKey: "phs_test", fetch: async () => Response.json({ code: "permission_denied" }, { status: 403 }) })
+
+    const [error] = await createEmail({ driver }).send(message)
+
+    expect(error?.code).toBe("EMAIL_AUTHENTICATION")
+    expect(error?.fix).toContain("Transactional email scope is Write")
+  })
+
+  it.each([
+    [{ apiKey: "" }, "apiKey is required."],
+    [{ apiKey: "phc_project_token" }, "apiKey must be a project secret API key that starts with 'phs_'."],
+    [{ apiKey: "phs_test", endpoint: "us.posthog.com" }, "endpoint must be a valid HTTP or HTTPS URL"],
+    [{ apiKey: "phs_test", templateKey: "password reset" }, "templateKey must have 1 to 256 letters, digits, `-`, or `_`."],
+  ])("rejects the options %o", (options, problem) => {
+    expect(() => posthog(options)).toThrow(problem)
+  })
+})
