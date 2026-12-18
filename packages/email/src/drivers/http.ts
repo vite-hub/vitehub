@@ -26,6 +26,8 @@ export interface HttpRequest {
   signal: AbortSignal | undefined
   /** `true` when a repeat of the request cannot send the message twice. */
   retryable: boolean
+  /** The time to wait for the response to start, in milliseconds. The default is `REQUEST_TIMEOUT_MS`. */
+  timeout?: number
   /** The error of a response whose status is not ok and whose body could not be read. */
   unreadable: (response: Response, cause: unknown) => EmailProviderError
 }
@@ -34,7 +36,7 @@ export type HttpResult =
   | [error: EmailProviderError, reply: undefined]
   | [error: undefined, reply: { response: Response, text: string }]
 
-export function cancelled(signal: AbortSignal | undefined, cause: unknown): boolean {
+function cancelled(signal: AbortSignal | undefined, cause: unknown): boolean {
   return signal?.aborted === true || (isRecord(cause) && cause.name === "AbortError")
 }
 
@@ -67,7 +69,7 @@ export function validateIdempotencyKey(driver: string, value: string | undefined
   }
 }
 
-export async function readResponseText(
+async function readResponseText(
   provider: HttpProvider,
   response: Response,
   signal: AbortSignal,
@@ -137,7 +139,7 @@ export async function requestText(provider: HttpProvider, request: HttpRequest):
   const timeout = setTimeout(() => {
     timedOut = true
     controller.abort()
-  }, REQUEST_TIMEOUT_MS)
+  }, request.timeout ?? REQUEST_TIMEOUT_MS)
   let response: Response
   try {
     response = await request.fetch(request.url, { ...request.init, signal: controller.signal })
