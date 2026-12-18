@@ -8,21 +8,21 @@ icon: i-lucide-cloud-cog
 
 ## What each driver can do
 
-Read `email.capabilities` in server code to see what the driver accepts. A send with an option that the driver lacks returns `EMAIL_OPERATION_UNSUPPORTED` with the reason, and sends nothing. `to`, `cc`, `bcc`, `replyTo`, `headers`, `attachments`, and `unsubscribe` work on every driver.
+Read `email.capabilities` in server code to see what the driver accepts. A send with an option that the driver lacks returns `EMAIL_OPERATION_UNSUPPORTED` with the reason, and sends nothing. `to`, `replyTo`, `headers`, `attachments`, and `unsubscribe` work on every driver. `cc` and `bcc` work on every driver with `multipleRecipients`.
 
-| Capability | Resend | SMTP | Cloudflare | Log |
-| --- | --- | --- | --- | --- |
-| `delay` | Yes. Resend sends the message later, up to 30 days. | No. SMTP sends at once. | No. The binding sends at once. | Yes. The log prints it and sends nothing. |
-| `idempotencyKey` | Yes. Resend keeps a key for 24 hours. | No. Add a Database to make it work. | No. Add a Database to make it work. | Yes. The log prints it and sends nothing. |
-| `metadata` | Yes. | No. SMTP has no field for it. | No. The binding has no field for it. | Yes. |
-| `multipleRecipients` | Yes. | Yes. | Yes. The structured builder sends all recipients in one call. | Yes. |
-| `tags` | Yes. | No. SMTP has no field for it. | No. The binding has no field for it. | Yes. |
+| Capability | Resend | PostHog | SMTP | Cloudflare | Log |
+| --- | --- | --- | --- | --- | --- |
+| `delay` | Yes. Resend sends the message later, up to 30 days. | Yes. PostHog Cloud sends the message later, up to 7 days. | No. SMTP sends at once. | No. The binding sends at once. | Yes. The log prints it and sends nothing. |
+| `idempotencyKey` | Yes. Resend keeps a key for 24 hours. | Yes. PostHog keeps a key for 7 days. | No. Add a Database to make it work. | No. Add a Database to make it work. | Yes. The log prints it and sends nothing. |
+| `metadata` | Yes. | No. PostHog has no metadata field. Use `tags`. | No. SMTP has no field for it. | No. The binding has no field for it. | Yes. |
+| `multipleRecipients` | Yes. | No. One `to` recipient only, with no `cc` or `bcc`. | Yes. | Yes. The structured builder sends all recipients in one call. | Yes. |
+| `tags` | Yes. | Yes. PostHog attaches them to email events. | No. SMTP has no field for it. | No. The binding has no field for it. | Yes. |
 
 With a [Database](/docs/database), `idempotencyKey` works on every driver. ViteHub runs the send through `withIdempotency()` and keeps the key for one day, so a repeat returns the first result and sends nothing. A failed send frees the key. Without a Database, `email.capabilities.idempotencyKey` is `false` for SMTP and Cloudflare.
 
 The Cloudflare driver sends with the structured builder of the `EMAIL` binding. It sends `to`, `cc`, and `bcc` in one call, and returns the message ID of Cloudflare. The binding takes one `replyTo` address, sets the `Message-ID` header itself, and accepts only `mailto:` addresses in `List-Unsubscribe`. ViteHub returns `EMAIL_INVALID_MESSAGE` for these instead of sending. A driver that you build with your own `EmailMessage` option sends raw MIME to one recipient, and `multipleRecipients` is `false` for it.
 
-`email.sendBatch()` sends up to 100 messages in one request on Resend. SMTP, Cloudflare, and Log send them one by one. A message with an attachment, a `delay`, or an `idempotencyKey` goes on its own on Resend. Resend rejects a message that has both `delay` and `idempotencyKey`, because each call sets a new send time.
+`email.sendBatch()` sends up to 100 messages in one request on Resend. On Resend, a message with an attachment, a `delay`, or an `idempotencyKey` sends on its own. PostHog, SMTP, Cloudflare, and Log send batch messages one by one. Resend and PostHog reject a message that has both `delay` and `idempotencyKey`, because each call sets a new send time.
 
 ## Provider behavior for Resend
 
@@ -157,7 +157,7 @@ pnpm vitehub email preview welcome --data '{"user":{"name":"Ada"}}'
 - Provider config needs Vite 8 or later. `createEmail()` clients do not need Vite.
 - Runtime support comes from the built-in or custom driver you pick. The `smtp` driver needs a Node host and the `nodemailer` package.
 
-Email owns the driver contract, the built-in Resend, SMTP, and Cloudflare Email transports, delivery, errors, Markdown templates, and test capture. To run work later or in steps, use Queue, Workflow, and Schedule.
+Email owns the driver contract, the built-in Resend, PostHog, SMTP, and Cloudflare Email transports, delivery, errors, Markdown templates, and test capture. To run work later or in steps, use Queue, Workflow, and Schedule.
 
 ## Related guides
 

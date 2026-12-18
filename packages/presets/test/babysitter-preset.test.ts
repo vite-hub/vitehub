@@ -107,7 +107,7 @@ afterEach(async () => {
 
 const testHostLogin = "repair-bot";
 
-async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; title?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; stack?: unknown; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; repositories?: BabysitterRepositories; localPaused?: () => boolean; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
+async function fixture(autoMerge = false, discovered = false, preset: { number?: number; resolveAfterPush?: string; operationInputs?: Record<string, unknown>[]; expectedOperationErrorAt?: number; operationCount?: number; inboxPath?: string; activityBarrier?: Promise<void>; verifyHostIdentity?: boolean; allowOperationAfterAdmission?: boolean; remoteSandbox?: boolean; sandboxCheckout?: boolean; sandbox?: boolean; actionsDenied?: boolean; admission?: () => Promise<Pick<BabysitterAdmissionResult, "accepting" | "hostOnly" | "reason" | "retryAt" | "detail">>; agentName?: string; result?: Record<string, unknown>; merge?: unknown; driver?: string; mergeableState?: string; title?: string; draft?: boolean; authorAssociation?: string; baseBranchHead?: string; base?: string; parents?: unknown[]; stack?: unknown; postPushGraceMs?: number; providerRetryDelayMs?: number; mentionAllowlist?: string[]; options?: Record<string, unknown>; driverEnv?: Record<string, string>; gitWorkspace?: boolean; placement?: BabysitterPlacement; workspaces?: PullRequestWorkspaces; providerResumes?: boolean; repositories?: BabysitterRepositories; localPaused?: () => boolean; hostCapacity?: Parameters<typeof createBabysitterRuntime>[0]["hostCapacity"]; concurrency?: number; workerCapacity?: AgentDriverCapacityOptions } = {}) {
   const number = preset.number ?? 12;
   const others = new Map<number, string>();
   const root = await mkdtemp(join(tmpdir(), "vitehub-babysitter-preset-"));
@@ -379,7 +379,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
     })] as never,
     options: { filter: { labels: { allow: ["repair"] } }, merge: (preset.merge ?? (autoMerge ? "auto" : false)) as false, ...(preset.driver ? { driver: preset.driver as "codex" } : {}), ...(preset.mentionAllowlist ? { mentionAllowlist: preset.mentionAllowlist } : {}), ...(placement ? { placement } : {}), ...(preset.verifyHostIdentity ? { status: { comment: false, checkRun: false } } : {}), ...preset.options },
     ...(preset.sandbox ? { sandbox: { runtime: "trusted-host" as const, requires: ["sh"], ...(preset.sandboxCheckout ? { checkout: { remote: "https://github.com/acme/other.git", ref: "main", sha: "d".repeat(40) } } : {}) } } : {}),
-    driver: codexDriver({ model: "regular-model", ...(preset.sandbox || preset.placement ? { providerSettings: { binaryPath: "/bin/true" } } : {}), ...(preset.workerCapacity ? { capacity: preset.workerCapacity } : {}), env: { GH_TOKEN: "must-not-leak", OPENAI_API_KEY: "provider-only", ...preset.driverEnv } }),
+    driver: codexDriver({ model: "regular-model", ...(preset.workspaces?.resumeThreads ? { sessionStorePath: join(root, "sessions.sqlite") } : {}), ...(preset.sandbox || preset.placement ? { providerSettings: { binaryPath: "/bin/true" } } : {}), ...(preset.workerCapacity ? { capacity: preset.workerCapacity } : {}), env: { GH_TOKEN: "must-not-leak", OPENAI_API_KEY: "provider-only", ...preset.driverEnv } }),
   }), "Preserve the documented API contract.");
   const runtime = createBabysitterRuntime({
     agent: discovered ? await loadAgent("babysitter", { babysitter: async () => ({ default: agent }) }) : agent,
@@ -416,7 +416,7 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
       : undefined);
     const developerInstructions = /-c "developer_instructions=((?:[^"\\]|\\.)*)"/.exec(launchArgs)?.[1];
     const launchedInstructions: string | undefined = developerInstructions === undefined ? undefined : JSON.parse(developerInstructions.replace(/\\(["\\$`])/g, "$1"));
-    return fixtureSession(options, async prompt => {
+    const session = fixtureSession(options, async prompt => {
       if (!mcp) throw new Error("Missing repair tools");
       const client = new Client({ name: "babysitter-test", version: "1" });
       await client.connect(
@@ -469,6 +469,9 @@ async function fixture(autoMerge = false, discovered = false, preset: { number?:
       disposition: "park",
       text: "Repair checked. Waiting for checks.",
     }));
+    return preset.workspaces?.resumeThreads
+      ? { ...session, cursor: "pr-cursor", resumed: preset.providerResumes && options.cursor === "pr-cursor" }
+      : session;
   });
   async function reconcile(expectedError?: string) {
     const tracked: Promise<unknown>[] = [];
@@ -3483,6 +3486,31 @@ describe("Babysitter preset runtime", () => {
       } finally { await f.runtime.inbox.close(); }
     });
 
+    const stackedChecksOnly = (f: Awaited<ReturnType<typeof stackChild>>) => {
+      const command = f.command.getMockImplementation()!;
+      f.command.mockImplementation(async (args, request) => (args.find(arg => arg.startsWith("repos/")) ?? "").includes(`/commits/${f.pr().head.sha}/check-runs`)
+        ? { stdout: JSON.stringify({ id: 1, name: "stacked / test", head_sha: f.pr().head.sha, status: "completed", conclusion: "success", app: { slug: "github-actions", id: 15368 } }), stderr: "" }
+        : command(args, request));
+    };
+
+    it("folds a child that passed only the checks merge.foldChecks names", async () => {
+      const f = await stackChild({ merge: { strategy: "direct", foldChecks: { "Acme/App": ["stacked / test"] } } });
+      stackedChecksOnly(f);
+      try {
+        await f.reconcile();
+        expect(mergeRequest(f)).toEqual(expect.arrayContaining(["repos/acme/app/pulls/12/merge-async", "merge_method=merge"]));
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("does not fold a child without the default branch's required checks unless merge.foldChecks names its checks", async () => {
+      const f = await stackChild();
+      stackedChecksOnly(f);
+      try {
+        await f.reconcile();
+        expect(mergeRequest(f)).toBeUndefined();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
     it("moves grandchildren onto the parent's branch before a fold deletes the child's branch", async () => {
       const f = await stackChild({ deleteBranchOnMerge: true });
       try {
@@ -5724,11 +5752,11 @@ describe("Babysitter preset runtime", () => {
     await f.runtime.inbox.close();
   });
 
-  it.each([true, false])("works in the PR's kept workspace and continues the provider thread after a push only with resumeThreads %s", async (resumeThreads) => {
+  it.each([[false, false], [true, false], [true, true]])("keeps the PR workspace after a push with resumeThreads %s and provider resume %s", async (resumeThreads, providerResumes) => {
     const root = await mkdtemp(join(tmpdir(), "vitehub-babysitter-kept-"));
     roots.push(root);
     const workspaces = createPullRequestWorkspaces({ root, resumeThreads });
-    const f = await fixture(false, false, { workspaces });
+    const f = await fixture(false, false, { workspaces, providerResumes });
     const work = join(root, "acme+app+12", "work");
     f.choose("pushRepair");
     await f.reconcile();
@@ -5751,6 +5779,10 @@ describe("Babysitter preset runtime", () => {
     expect(f.cwds).toEqual([work, work]);
     expect(f.passes[1]?.session === f.passes[0]?.session).toBe(resumeThreads);
     expect(f.passes[1]?.prompt.includes("<resumed-pass>")).toBe(resumeThreads);
+    expect(openSession.mock.lastCall?.[0].cursor).toBe(resumeThreads ? "pr-cursor" : undefined);
+    expect(f.passes[1]?.prompt.includes("<unchangedContext>")).toBe(resumeThreads && !providerResumes);
+    expect(f.passes[1]?.prompt.includes("<pullRequestChanges>")).toBe(resumeThreads);
+    expect(f.passes[1]?.prompt).toContain("<review><id>41</id>");
     await f.runtime.inbox.close();
   });
 

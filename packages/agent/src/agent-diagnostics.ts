@@ -2053,7 +2053,7 @@ const agentDiagnosticHandles = defineDiagnostics({
       fix: "Check that the Invocations store in `defineAgentInvocations({ store })` is reachable and answers in time. A retry helps when the store was only slow.",
     },
     AGENT_INVOCATION_STORE_UNCONFIRMED: {
-      why: ({ step }: { step: "confirm the accepted Workflow Invocation" | "confirm the Workflow Invocation dispatch" | "confirm the Workflow Invocation handoff" | "persist the claimed Invocation run metadata" | "persist the Invocation running state" | "persist the Workflow dispatch intent" | "record a step of the Workflow turn" | "transfer the Invocation execution claim" }) => `Could not ${step}.`,
+      why: ({ step }: { step: "confirm the accepted Workflow Invocation" | "confirm the Workflow Invocation dispatch" | "confirm the Workflow Invocation handoff" | "persist the claimed Invocation run metadata" | "persist the Invocation running state" | "persist the Workflow dispatch intent" | "record a step of the Workflow turn" | "record the end of the queued Workflow turn" | "transfer the Invocation execution claim" }) => `Could not ${step}.`,
       fix: "Check that the Invocations store of the Agent is reachable and can write, then retry the Invocation. Strict enforcement and Channel replay wait for the store to confirm each step.",
     },
     AGENT_INVOCATION_TOOL_NAME_TAKEN: {
