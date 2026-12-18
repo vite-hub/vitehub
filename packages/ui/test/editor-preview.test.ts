@@ -73,6 +73,12 @@ describe("EditorPreview", () => {
     expect(preview("pre").text()).toContain("More");
   });
 
+  it("starts from the default props when nothing is bound", async () => {
+    await mounted({ defaultHoveredPath: "1", defaultViewport: "mobile" });
+    expect(preview("[data-source-hovered]").text()).toBe("First paragraph.");
+    expect(preview("[data-slot=\"browser-frame\"]").html()).toContain("mobile");
+  });
+
   it("draws one window around both sides with windowUrl", async () => {
     await mounted({ windowUrl: "notes.example.com" });
     expect(wrapper.attributes("data-window")).toBe("");

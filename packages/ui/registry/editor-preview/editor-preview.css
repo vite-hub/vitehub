@@ -71,8 +71,8 @@
   }
   :is([data-slot="editor-preview-reveal"], [data-slot="editor-preview-edit"])::before { content: ""; inset: -0.625rem; position: absolute; }
   :is([data-slot="editor-preview-reveal"], [data-slot="editor-preview-edit"]) svg { flex: none; height: 0.875rem; width: 0.875rem; }
-  [data-slot="editor-preview-reveal"] { inset-inline-end: 0.5rem; padding: 0; width: 1.5rem; }
-  [data-slot="editor-preview-edit"] { translate: calc(-100% - 0.25rem) 0.25rem; }
+  [data-slot="editor-preview-reveal"] { inset-inline-end: 0.5rem; padding: 0; top: var(--vh-editor-preview-top); width: 1.5rem; }
+  [data-slot="editor-preview-edit"] { left: var(--vh-editor-preview-left); top: var(--vh-editor-preview-top); translate: calc(-100% - 0.25rem) 0.25rem; }
   @media (hover: hover) and (pointer: fine) {
     :is([data-slot="editor-preview-reveal"], [data-slot="editor-preview-edit"]):hover { background: var(--vh-bg-elevated); color: var(--vh-highlighted); }
   }

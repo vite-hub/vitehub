@@ -23,10 +23,10 @@ const blocks = computed(() =>
 </script>
 
 <template>
-  <div data-slot="example-editor-preview" style="display: flex; flex-direction: column; height: 32rem">
-    <EditorPreview v-model="markdown" style="flex: 1 1 0" url="example.com/blog/a-walk-to-the-lake" window-url="notes.example.com/a-walk-to-the-lake">
-      <article style="display: flex; flex-direction: column; gap: 0.75rem; padding: 1.5rem; font-size: 0.875rem">
-        <component :is="block.tag" v-for="(block, index) in blocks" :key="index" :data-source-path="index" style="margin: 0" tabindex="0">
+  <div data-slot="example-editor-preview">
+    <EditorPreview v-model="markdown" url="example.com/blog/a-walk-to-the-lake" window-url="notes.example.com/a-walk-to-the-lake">
+      <article>
+        <component :is="block.tag" v-for="(block, index) in blocks" :key="index" :data-source-path="index" tabindex="0">
           {{ block.text }}
         </component>
       </article>

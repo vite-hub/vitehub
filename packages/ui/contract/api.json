@@ -4078,9 +4078,33 @@
           "required": false
         },
         {
+          "name": "defaultActivePath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultHoveredPath",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultRulers",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
           "name": "defaultValue",
           "type": "string | undefined",
           "required": false
+        },
+        {
+          "name": "defaultViewport",
+          "type": "BrowserFrameViewport | undefined",
+          "required": false,
+          "values": [
+            "desktop",
+            "mobile"
+          ]
         },
         {
           "name": "editLabel",
@@ -4110,11 +4134,6 @@
           "required": false
         },
         {
-          "name": "plugins",
-          "type": "readonly ComarkPlugin<any, any>[] | undefined",
-          "required": false
-        },
-        {
           "name": "previewLabel",
           "type": "string | undefined",
           "required": false,
@@ -4129,8 +4148,7 @@
         {
           "name": "rulers",
           "type": "boolean | undefined",
-          "required": false,
-          "default": "false"
+          "required": false
         },
         {
           "name": "upload",
@@ -4149,8 +4167,7 @@
           "values": [
             "desktop",
             "mobile"
-          ],
-          "default": "\"desktop\""
+          ]
         },
         {
           "name": "windowUrl",

@@ -12,26 +12,21 @@ import { scrollWithin, sourceBlock, sourceElement, sourceLinkCss, sourceLinkKey,
 import type { EditorPreviewEmits, EditorPreviewExposed, EditorPreviewProps, EditorPreviewSlots } from "./types.ts";
 
 defineOptions({ name: "EditorPreview" });
-const props = defineProps({
-  defaultValue: String,
-  url: String,
-  windowUrl: String,
-  upload: [String, Function] as PropType<EditorPreviewProps["upload"]>,
-  accept: Function as PropType<EditorPreviewProps["accept"]>,
-  plugins: Array as PropType<EditorPreviewProps["plugins"]>,
-  extensions: Array as PropType<EditorPreviewProps["extensions"]>,
-  editorLabel: { default: "Editor", type: String },
-  previewLabel: { default: "Preview", type: String },
-  editLabel: { default: "Edit", type: String },
-  revealLabel: { default: "Show in preview", type: String },
+const props = withDefaults(defineProps<EditorPreviewProps>(), {
+  editorLabel: "Editor",
+  previewLabel: "Preview",
+  editLabel: "Edit",
+  revealLabel: "Show in preview",
 });
 const emit = defineEmits<EditorPreviewEmits>();
 defineSlots<EditorPreviewSlots>();
 const model = defineModel<string>();
 const hoveredPath = defineModel<string | undefined>("hoveredPath");
 const activePath = defineModel<string | undefined>("activePath");
-const viewport = defineModel<BrowserFrameViewport>("viewport", { default: "desktop" });
-const rulers = defineModel<boolean>("rulers", { default: false });
+const viewport = defineModel<BrowserFrameViewport | undefined>("viewport");
+const rulers = defineModel<boolean | undefined>("rulers", { default: undefined });
+if (hoveredPath.value === undefined) hoveredPath.value = props.defaultHoveredPath;
+if (activePath.value === undefined) activePath.value = props.defaultActivePath;
 
 const value = ref(model.value ?? props.defaultValue ?? "");
 watch(model, (next) => {
@@ -122,7 +117,7 @@ function place(pane: HTMLElement, element: HTMLElement) {
   const right = (outer ? outer.left + rect.right * scale : rect.right) - paneRect.left;
   return { top: `${Math.max(top, pane.scrollTop)}px`, left: `${right}px` };
 }
-const revealStyle = shallowRef<{ top: string }>();
+const revealAt = shallowRef<{ top: string }>();
 watch(hoveredPath, applyMarks, { flush: "post" });
 watch(activePath, (path) => {
   applyMarks();
@@ -131,12 +126,12 @@ watch(activePath, (path) => {
   const current = editor.value;
   const block = current && path ? sourceBlock(current.state.doc, path) : undefined;
   const dom = block && current?.view.nodeDOM(block.pos);
-  revealStyle.value = dom instanceof HTMLElement && editorPane.value ? { top: place(editorPane.value, dom).top } : undefined;
+  revealAt.value = dom instanceof HTMLElement && editorPane.value ? place(editorPane.value, dom) : undefined;
 }, { flush: "post" });
 
 const editTarget = shallowRef<HTMLElement>();
-const editStyle = shallowRef<{ top: string; left: string }>();
-const placeEdit = () => (editStyle.value = editTarget.value?.isConnected && previewPane.value ? place(previewPane.value, editTarget.value) : undefined);
+const editAt = shallowRef<{ top: string; left: string }>();
+const placeEdit = () => (editAt.value = editTarget.value?.isConnected && previewPane.value ? place(previewPane.value, editTarget.value) : undefined);
 const pathOf = (element: HTMLElement) =>
   element.dataset.sourcePath ?? (editor.value ? sourcePathOfText(editor.value.state.doc, element.dataset.sourceText || element.textContent) : undefined);
 let leaving: ReturnType<typeof setTimeout> | undefined;
@@ -228,15 +223,15 @@ defineExpose<EditorPreviewExposed>({ revealInPreview, focusInEditor });
         <section :aria-label="editorLabel" data-slot="editor-preview-editor">
           <div ref="editorPane" data-slot="editor-preview-editor-scroll" @focusin="syncActive" @focusout="onEditorFocusOut" @pointerleave="hover(undefined, 'editor')" @pointerover="onEditorOver">
             <slot name="editor" :connect="connect" :update="update" :value="value">
-              <MarkdownEditor v-slot="{ editor: current }" v-model="value" :accept="accept" :extensions="extensions" :plugins="plugins" :upload="upload" @error="emit('error', $event)">
+              <MarkdownEditor v-slot="{ editor: current }" v-model="value" :accept="accept" :extensions="extensions" :upload="upload" @error="emit('error', $event)">
                 <Connect :editor="current" />
               </MarkdownEditor>
             </slot>
             <button
-              v-if="revealStyle && activePath"
+              v-if="revealAt && activePath"
               :aria-label="revealLabel"
               data-slot="editor-preview-reveal"
-              :style="revealStyle"
+              :style="{ '--vh-editor-preview-top': revealAt.top }"
               :title="revealLabel"
               type="button"
               @click="revealInPreview(activePath)"
@@ -248,11 +243,11 @@ defineExpose<EditorPreviewExposed>({ revealInPreview, focusInEditor });
         </section>
         <section ref="previewPane" :aria-label="previewLabel" data-slot="editor-preview-preview">
           <slot name="preview" v-bind="render">
-            <BrowserFrame v-model:rulers="rulers" v-model:viewport="viewport" :url="url">
+            <BrowserFrame v-model:rulers="rulers" v-model:viewport="viewport" :default-rulers="defaultRulers" :default-viewport="defaultViewport" :url="url">
               <slot v-bind="render" />
             </BrowserFrame>
           </slot>
-          <button v-if="editStyle && hoveredPath" ref="editButton" data-slot="editor-preview-edit" :style="editStyle" type="button" @click="focusInEditor(hoveredPath)">
+          <button v-if="editAt && hoveredPath" ref="editButton" data-slot="editor-preview-edit" :style="{ '--vh-editor-preview-top': editAt.top, '--vh-editor-preview-left': editAt.left }" type="button" @click="focusInEditor(hoveredPath)">
             <PencilLine aria-hidden="true" :stroke-width="1.75" />
             <span>{{ editLabel }}</span>
           </button>

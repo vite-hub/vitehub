@@ -48,7 +48,7 @@ const markdown = ref("# Hello\n\nWrite here.");
 </template>
 ```
 
-`url` is the address of the preview. `window-url` draws one desktop window around both sides, with that address. `viewport`, `rulers`, `plugins`, `extensions`, `upload`, and `accept` go to the frame and the editor.
+`url` is the address of the preview. `window-url` draws one desktop window around both sides, with that address. `viewport`, `rulers`, `extensions`, `upload`, and `accept` go to the frame and the editor.
 
 ## Link the render to the source
 
@@ -99,7 +99,7 @@ const pair = useTemplateRef("pair");
 
 ## Replace a side
 
-`#preview` replaces the browser frame, and `#editor` replaces the Markdown editor. `#editor` receives `{ value, update, connect }`: call `update` with the new Markdown, and call `connect` with a Tiptap editor to keep the link.
+`#preview` replaces the browser frame, and `#editor` replaces the Markdown editor. `#editor` receives `{ value, update, connect }`: call `update` with the new Markdown, and call `connect` with a Tiptap editor to keep the link. Use it for a `MarkdownEditor` with parse `plugins`, with `connect` on the editor its default slot gives.
 
 ```vue
 <template>
@@ -131,12 +131,15 @@ Renders a `div` with `data-slot="editor-preview"`, and `data-window` when `windo
 | `modelValue` | `string` | | The Markdown, for `v-model`. |
 | `defaultValue` | `string` | | The first Markdown, when there is no `v-model`. |
 | `hoveredPath` | `string` | | The path of the hovered block, for `v-model:hovered-path`. |
+| `defaultHoveredPath` | `string` | | The hovered block at first, when there is no `v-model:hovered-path`. |
 | `activePath` | `string` | | The path of the block with the caret, for `v-model:active-path`. |
+| `defaultActivePath` | `string` | | The active block at first, when there is no `v-model:active-path`. |
 | `url` | `string` | | The address of the preview. |
 | `windowUrl` | `string` | | Draws one window around both sides, with this address. |
-| `viewport` | `"desktop" \| "mobile"` | `"desktop"` | The size of the preview, for `v-model:viewport`. |
-| `rulers` | `boolean` | `false` | Shows the rulers of the preview, for `v-model:rulers`. |
-| `plugins` | `ComarkPlugin[]` | | Comark plugins of the editor. |
+| `viewport` | `"desktop" \| "mobile"` | | The size of the preview, for `v-model:viewport`. |
+| `defaultViewport` | `"desktop" \| "mobile"` | `"desktop"` | The first size, when there is no `v-model:viewport`. |
+| `rulers` | `boolean` | | Shows the rulers of the preview, for `v-model:rulers`. |
+| `defaultRulers` | `boolean` | `false` | Shows the rulers at first, when there is no `v-model:rulers`. |
 | `extensions` | `Extensions` | | Tiptap extensions of the editor. |
 | `upload` | `string \| MarkdownEditorUpload` | | Where the editor uploads files. |
 | `accept` | `(file: File) => boolean` | | The files the editor takes. |
