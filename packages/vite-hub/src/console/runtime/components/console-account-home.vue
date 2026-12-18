@@ -117,7 +117,7 @@ function appActions(row: AppRow): ConsoleMenuItem[][] {
         ...(comments ? [{ icon: "i-lucide-message-square-plus", label: comments.open ? `Comment (${comments.open} open)` : "Comment", to: comments.url, target: "_blank" }] : []),
       ]
     : [];
-  return [[...open, copy], ...(manage.value ? [[{ icon: "i-lucide-pencil", label: "Rename app", onSelect: () => askRename(app) }], [{ icon: "i-lucide-unlink", label: "Unlink app", color: "error" as const, onSelect: () => askUnlink(app) }]] : [])];
+  return [[...open, copy], ...(manage.value ? [[{ icon: "i-lucide-pencil", label: "Rename app", onSelect: () => askRename(app) }], [{ icon: "i-lucide-trash-2", label: "Move to Trash", onSelect: () => askUnlink(app) }]] : [])];
 }
 
 const linked = computed(() => apps.value.length > 0);

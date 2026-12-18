@@ -320,6 +320,7 @@ export default defineConfig({
           "console-auth-detail.vue",
           "console-auth-action.vue",
           "console-account-team-settings.vue",
+          "console-account-trash.vue",
           "console-app-settings.vue",
           "console-settings.vue",
           "console-settings-card.vue",
