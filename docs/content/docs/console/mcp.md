@@ -156,7 +156,9 @@ With the account address, the agent works on the apps of one team, with your rol
 | `list_apps` | Lists the apps that your team linked and that you may reach. |
 | `link_app` | Links an app by its URL, and returns the `VITEHUB_CONSOLE_KEY_<NAME>` line to set on it. With `kind: "site"`, it registers a site for [Hosted Comments](/docs/comments/configure#add-hosted-comments) and returns the script tag to add to its pages. Only owners and admins of the team can link. |
 | `check_app` | Answers `linked: true` when the app takes its link's signed calls. |
-| `unlink_app` | Unlinks an app and permanently deletes its hosted comment threads and replies. Pass `deleteHostedComments: true` after the user confirms. Remove the link's variable from the app as well. |
+| `archive_app` | Moves an app to [Trash](/docs/console/account/trash). The app keeps its key and its hosted comments. Only owners and admins of the team can archive. |
+| `list_trash` | Lists the apps and teams in Trash, each with its kind, its id, who moved it to Trash, and when. |
+| `restore_from_trash` | Takes an app or a team out of Trash. No tool deletes an item forever: a signed-in person does that on the **Trash** page of the Console. |
 | `list_operations` | Lists the [operations](/docs/console/operations) of an app that you may call, each with its kind, description, and input JSON Schema. |
 | `read_operation` | Runs a read or dry run, such as `kv.list` or `content.publish` with `dryRun: true`. The app refuses a call that changes data. |
 | `run_operation` | Runs `comments.reply`, `comments.resolve`, or `content.save` without confirmation. |
@@ -175,7 +177,8 @@ The CLI covers these tasks, but a Console login and a direct app signing key giv
 | `list_apps` | `vitehub apps list` |
 | `link_app` | `vitehub apps link <url>` |
 | `check_app` | `vitehub apps check <id>` |
-| `unlink_app` | `vitehub apps unlink <id>` |
+| `archive_app` | `vitehub apps archive <id>` |
+| `list_trash`, `restore_from_trash` | [`vitehub trash`](/docs/console/account/trash) |
 | `list_api_keys`, `create_api_key`, `revoke_api_key` | [`vitehub keys`](/docs/console/account/keys) |
 | `list_mcp_connections`, `revoke_mcp_connection` | [`vitehub mcp-connections`](/docs/console/account/keys) |
 | `update_account` | [`vitehub account update <name>`](/docs/console/account/account) |
@@ -186,7 +189,7 @@ The `--url` commands above call the app directly. Give the CLI [its own app sign
 
 ### One list of account operations
 
-`whoami`, `list_teams`, `list_apps`, `link_app`, `check_app`, and `unlink_app` come from one list of Console account operations, such as `apps.list`. Their CLI commands come from the same list, so the two cannot drift. The Console runs each operation at `POST /api/operations/<name>` for a Console session or a CLI key. Send the input with `Content-Type: application/json`. Session requests must come from the Console's own origin. To select a team, use the operation's `team` input, not the `x-vitehub-team` header. A success answers `{ "ok": true, "output": ... }`. A refusal or an error answers `{ "ok": false, "failure": { "code", "why", "fix" } }` with an HTTP error status. These codes come from the route itself, before an operation runs:
+`whoami`, `list_teams`, `list_apps`, `link_app`, `check_app`, and `archive_app` come from one list of Console account operations, such as `apps.list`. Their CLI commands come from the same list, so the two cannot drift. The Console runs each operation at `POST /api/operations/<name>` for a Console session or a CLI key. Send the input with `Content-Type: application/json`. Session requests must come from the Console's own origin. To select a team, use the operation's `team` input, not the `x-vitehub-team` header. A success answers `{ "ok": true, "output": ... }`. A refusal or an error answers `{ "ok": false, "failure": { "code", "why", "fix" } }` with an HTTP error status. These codes come from the route itself, before an operation runs:
 
 | Code | When |
 | --- | --- |
@@ -198,7 +201,7 @@ The `--url` commands above call the app directly. Give the CLI [its own app sign
 
 Each account tool takes its name, title, description, input schema, and hints from its operation. A `write` operation that can overwrite data has `destructiveHint: true`. A `write` operation that only adds data, such as `link_app`, sets `additive: true` and has `destructiveHint: false`.
 
-Every surface refuses a destructive operation until its confirm key is `true`. For `apps.unlink`, the key is `deleteHostedComments`. The CLI sets it only when you confirm at the prompt or a script passes `--yes`. It has no flag for the key and refuses the key in `--input`.
+Every surface refuses a destructive operation until its confirm key is `true`. The CLI sets it only when you confirm at the prompt or a script passes `--yes`. It has no flag for the key and refuses the key in `--input`. `apps.archive` and `teams.archive` are of kind `write` and need no confirmation, because [Trash](/docs/console/account/trash) keeps the app or the team. `trash.purge` deletes forever, so it has no MCP tool and no CLI command, and the Console refuses it for an API key.
 
 The other tools are not in the list. `list_operations`, `read_operation`, `run_operation`, and `run_destructive_operation` send a call to an app operation by its name, with any input. The docs tools read vitehub.dev.
 
@@ -219,6 +222,7 @@ Each group has its own file in each folder, so a change to one group touches onl
 | `teams.ts` | `teams` | [Team operations](/docs/console/account/teams) |
 | `members.ts` | `members`, `invitations` | [Member and invitation operations](/docs/console/account/members) |
 | `apps.ts` | `apps` | [App operations](/docs/console/account/apps) |
+| `trash.ts` | `trash` | [Trash operations](/docs/console/account/trash) |
 | `keys.ts` | `keys`, `mcp-connections` | [API key and MCP connection operations](/docs/console/account/keys) |
 | `app-env.ts` | `app-env` | [App env operations](/docs/console/account/app-env) |
 | `access.ts` | `access` | [Site access and comments access operations](/docs/console/account/access) |
@@ -296,8 +300,7 @@ The account address asks for OAuth scopes only for tools that change teams or ke
 
 | Scope | Tools that need it |
 | --- | --- |
-| `teams:write` | Creating, updating, or leaving a team, managing members and invitations, and moving an app to another team |
-| `teams:delete` | Permanently deleting a team you own |
+| `teams:write` | Creating, updating, archiving, or leaving a team, managing members and invitations, moving an app to another team, and restoring a team from Trash |
 | `keys:write` | Creating and revoking an API key, and revoking an MCP connection |
 
 The consent screen lists the scopes that the agent asks for. A grant from before a scope existed lacks it, so the person approves the agent again before it can call those tools.
