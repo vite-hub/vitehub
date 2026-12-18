@@ -1,0 +1,344 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { installAgentRegistry } from "#vitehub/agent/registry"
+
+import { isNonRetryableQueueError } from "../../queue/src/internal/delivery-error.ts"
+import { setWorkflowRuntimeConfig } from "../../workflow/src/runtime/state.ts"
+import { defineAgent, defineCapability, startAgentInvocation } from "../src/index.ts"
+import { runAgentWithContext } from "../src/internal/agent-run.ts"
+import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
+import { agentTurnQueueRetryLimit } from "../src/internal/turn-queue.ts"
+import { setAgentWorkflowRuntimeLoaders } from "../src/internal/workflow-runtime-loaders.ts"
+import { runQueuedAgentTurn } from "../src/runtime/turn-queue.ts"
+import { createMemoryAgentInvocationStore, defineAgentInvocations } from "../src/server.ts"
+import type { AgentTurnQueueMessage } from "../src/internal/turn-queue.ts"
+import type { AgentInvocations, AgentInvocationStore } from "../src/server.ts"
+import type { AgentRuntimeContext } from "../src/index.ts"
+import type { AgentToolDefinition } from "../src/types.ts"
+
+const shortLeaseMs = 300
+const never = new Promise<never>(() => {})
+const workflowLoaders = {
+  state: () => import("../../workflow/src/runtime/state.ts"),
+  workflow: () => import("../../workflow/src/index.ts"),
+}
+let sent: Array<{ message: AgentTurnQueueMessage, options: { idempotencyKey: string } }> = []
+
+beforeEach(() => {
+  sent = []
+  setWorkflowRuntimeConfig({ driver: "vercel" })
+  setAgentWorkflowRuntimeLoaders({
+    ...workflowLoaders,
+    turnQueue: async (message, options) => {
+      sent.push({ message: JSON.parse(JSON.stringify(message)), options })
+      return [undefined, { status: "accepted" }]
+    },
+  })
+})
+
+afterEach(() => {
+  setWorkflowRuntimeConfig(undefined)
+  installAgentRegistry({ default: {}, metadata: {} })
+  setAgentWorkflowRuntimeLoaders({ state: () => import("@vite-hub/workflow/runtime/state"), workflow: () => import("@vite-hub/workflow") })
+})
+
+type ModelStep = string | { tool: string, id: string } | Error
+
+function scriptedModel(steps: ModelStep[]) {
+  const prompts: string[] = []
+  return {
+    prompts,
+    async doGenerate(options: { prompt: unknown }) {
+      prompts.push(JSON.stringify(options.prompt))
+      const step = steps[prompts.length - 1]
+      if (step === undefined) return await never
+      if (step instanceof Error) throw step
+      return {
+        content: typeof step === "string"
+          ? [{ text: step, type: "text" }]
+          : [{ input: "{}", toolCallId: step.id, toolName: step.tool, type: "tool-call" }],
+        finishReason: typeof step === "string" ? { raw: "stop", unified: "stop" } : { raw: "tool_calls", unified: "tool-calls" },
+        response: { id: `response-${prompts.length}`, modelId: "vitehub-queue-test", timestamp: new Date(0) },
+        usage: {
+          inputTokens: { cacheRead: 0, cacheWrite: 0, noCache: 1, total: 1 },
+          outputTokens: { reasoning: 0, text: 1, total: 1 },
+        },
+        warnings: [],
+      }
+    },
+    modelId: "vitehub-queue-test",
+    provider: "test",
+    specificationVersion: "v3",
+    supportedUrls: {},
+  }
+}
+
+function interruptibleStore(backing: AgentInvocationStore, leaseMs: number) {
+  const firstDelivery = new AsyncLocalStorage<true>()
+  let stopped = false
+  const frozen = () => stopped && firstDelivery.getStore() === true
+  const store: AgentInvocationStore = {
+    ...backing,
+    claim: (id, claimId, _leaseMs, options) => frozen() ? never : backing.claim(id, claimId, leaseMs, options),
+    get: (...args) => frozen() ? never : backing.get(...args),
+    getSummary: id => frozen() ? never : backing.getSummary(id),
+    release: (...args) => frozen() ? never : backing.release(...args),
+    update: (id, input, claimId) => frozen() ? never : backing.update(id, input, claimId),
+  }
+  return { store, runFirstDelivery: <T>(delivery: () => T) => firstDelivery.run(true, delivery), stop: () => { stopped = true } }
+}
+
+function hangsOnce(result: unknown = { ok: true }) {
+  let reach: () => void = () => {}
+  let release: () => void = () => {}
+  const reached = new Promise<void>(resolve => { reach = resolve })
+  const released = new Promise<unknown>(resolve => { release = () => resolve(result) })
+  const execute = vi.fn(async () => result)
+  execute.mockImplementationOnce(async () => {
+    reach()
+    return await released
+  })
+  return { execute, reached, release: () => release() }
+}
+
+function runtime(): AgentRuntimeContext {
+  return { memo: (_key, create) => create(), runtime: "unknown", waitUntil: promise => void Promise.resolve(promise).catch(() => {}) }
+}
+
+const leaseExpired = () => new Promise(resolve => setTimeout(resolve, shortLeaseMs * 2))
+
+function queuedTurn(options: { agentName?: string, invocations?: AgentInvocations | false, leaseMs?: number, steps: ModelStep[], stepLog?: boolean, store?: AgentInvocationStore, tools?: Record<string, Omit<AgentToolDefinition, "name">> }) {
+  const interruptible = interruptibleStore(options.store || createMemoryAgentInvocationStore(), options.leaseMs ?? shortLeaseMs)
+  const invocations = options.invocations === false ? undefined : options.invocations ?? defineAgentInvocations({ store: interruptible.store, stepLog: options.stepLog ?? true })
+  const model = scriptedModel(options.steps)
+  const agent = defineAgent({
+    capabilities: [defineCapability({
+      id: "queue-tools",
+      tools: Object.fromEntries(Object.entries(options.tools ?? {}).map(([name, tool]) => [name, { inputSchema: { properties: {}, type: "object" as const }, ...tool, name }])),
+    })],
+    driver: { model: model as never },
+    ...(invocations ? { invocations } : {}),
+  })
+  const agentName = options.agentName ?? "queued-turn"
+  markDiscoveredAgentName(agent, agentName)
+  installAgentRegistry({ default: { [agentName]: async () => ({ default: agent }) }, metadata: {} })
+  return {
+    ...interruptible,
+    agent,
+    deliver: (attempts = 1) => runQueuedAgentTurn({ attempts, payload: sent[0]!.message }),
+    model,
+    record: () => invocations!.getByRunId(sent[0]!.message.id, agentName),
+    start: () => startAgentInvocation(agent, runtime(), { prompt: "hello" }),
+  }
+}
+
+async function interruptFirstDelivery(options: Parameters<typeof queuedTurn>[0] & { reached: Promise<unknown> }) {
+  const turn = queuedTurn(options)
+  await turn.start()
+  void turn.runFirstDelivery(() => turn.deliver()).catch(() => {})
+  await options.reached
+  turn.stop()
+  await expect(turn.record()).resolves.toMatchObject({ status: "running" })
+  await leaseExpired()
+  return turn
+}
+
+it("sends the turn to the queue and runs it in the delivery", async () => {
+  const turn = queuedTurn({ steps: ["Done."] })
+
+  const invocation = await turn.start()
+
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatchObject({ message: { agent: "queued-turn", id: invocation.id, name: "queued-turn" }, options: { idempotencyKey: expect.any(String) } })
+  expect(turn.model.prompts).toHaveLength(0)
+  await expect(invocation.inspect()).resolves.toMatchObject({ invocation: { id: invocation.id, status: "pending" }, outcome: "available" })
+
+  await turn.deliver()
+
+  expect(turn.model.prompts).toHaveLength(1)
+  await expect(invocation.inspect()).resolves.toMatchObject({ invocation: { status: "completed" }, outcome: "available" })
+})
+
+it("returns a queued run from a run that does not wait", async () => {
+  const turn = queuedTurn({ steps: ["Done."] })
+
+  const run = await runAgentWithContext(turn.agent, { ...runtime(), run: { runId: "nightly-report" } }, { prompt: "hello" })
+
+  expect(run).toMatchObject({ driver: "vercel", id: "nightly-report", metadata: { mode: "queue" }, status: "queued" })
+  await turn.deliver()
+  await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
+it("deduplicates the same run ID separately for each Agent on the shared queue", async () => {
+  for (const agentName of ["reports", "alerts", "reports"]) {
+    const turn = queuedTurn({ agentName, steps: ["Done."] })
+    await runAgentWithContext(turn.agent, { ...runtime(), run: { runId: "nightly" } }, { prompt: "hello" })
+  }
+
+  expect(sent).toHaveLength(3)
+  const keys = sent.map(job => job.options.idempotencyKey)
+  expect(keys[0]).not.toBe(keys[1])
+  expect(keys[0]).toBe(keys[2])
+})
+
+it("continues from the step log when a new delivery follows a dead function", async () => {
+  const lookup = vi.fn(async () => ({ found: "order-42" }))
+  const charge = hangsOnce({ charged: true })
+  const turn = await interruptFirstDelivery({
+    reached: charge.reached,
+    steps: [{ id: "call-1", tool: "lookup" }, { id: "call-2", tool: "charge" }, "Done."],
+    tools: { charge: { execute: charge.execute, replay: "safe" }, lookup: { execute: lookup } },
+  })
+
+  await turn.deliver(2)
+
+  expect(lookup).toHaveBeenCalledOnce()
+  expect(charge.execute).toHaveBeenCalledTimes(2)
+  expect(turn.model.prompts).toHaveLength(3)
+  await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
+it("ends the turn as interrupted when the journal has no step log", async () => {
+  const lookup = hangsOnce()
+  const turn = await interruptFirstDelivery({
+    reached: lookup.reached,
+    stepLog: false,
+    steps: [{ id: "call-1", tool: "lookup" }, "Done."],
+    tools: { lookup: { execute: lookup.execute, replay: "safe" } },
+  })
+
+  await turn.deliver(2)
+
+  expect(lookup.execute).toHaveBeenCalledOnce()
+  await expect(turn.record()).resolves.toMatchObject({ error: { code: "AGENT_INVOCATION_DRIVER_INTERRUPTED" }, status: "failed" })
+})
+
+it("ends the turn as interrupted on the last delivery", async () => {
+  const lookup = hangsOnce()
+  const turn = await interruptFirstDelivery({
+    reached: lookup.reached,
+    steps: [{ id: "call-1", tool: "lookup" }, "Done."],
+    tools: { lookup: { execute: lookup.execute, replay: "safe" } },
+  })
+
+  await turn.deliver(agentTurnQueueRetryLimit + 1)
+
+  expect(lookup.execute).toHaveBeenCalledOnce()
+  expect(turn.model.prompts).toHaveLength(1)
+  await expect(turn.record()).resolves.toMatchObject({ error: { code: "AGENT_INVOCATION_DRIVER_INTERRUPTED" }, status: "failed" })
+})
+
+it("acknowledges the delivery of a turn that failed", async () => {
+  const turn = queuedTurn({ steps: [new Error("The model is down.")] })
+  await turn.start()
+
+  await turn.deliver()
+  await turn.deliver(2)
+
+  expect(turn.model.prompts).toHaveLength(1)
+  await expect(turn.record()).resolves.toMatchObject({ error: { message: expect.stringContaining("The model is down.") }, status: "failed" })
+})
+
+it("does not run a completed turn again on a second delivery", async () => {
+  const turn = queuedTurn({ steps: ["Done.", "Again."] })
+  await turn.start()
+
+  await turn.deliver()
+  await turn.deliver(2)
+
+  expect(turn.model.prompts).toHaveLength(1)
+  await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
+it("does not run a turn that was cancelled before its delivery", async () => {
+  const turn = queuedTurn({ steps: ["Done."] })
+  const invocation = await turn.start()
+
+  await expect(invocation.cancel()).resolves.toMatchObject({ outcome: "accepted" })
+  await turn.deliver()
+
+  expect(turn.model.prompts).toHaveLength(0)
+  await expect(invocation.inspect()).resolves.toMatchObject({ invocation: { status: "cancelled" }, outcome: "available" })
+})
+
+it("asks for a new delivery when the store cannot say whether the turn ended", async () => {
+  const backing = createMemoryAgentInvocationStore()
+  let down = false
+  const turn = queuedTurn({ steps: ["Done."], store: { ...backing, get: async (...args) => down ? Promise.reject(new Error("The store is down.")) : await backing.get(...args) } })
+  await turn.start()
+
+  down = true
+  await expect(turn.deliver()).rejects.toThrow()
+  expect(turn.model.prompts).toHaveLength(0)
+
+  down = false
+  await turn.deliver(2)
+  await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
+it("retries a successful turn until the store confirms completion", async () => {
+  const backing = createMemoryAgentInvocationStore()
+  let stale = true
+  const turn = queuedTurn({
+    steps: ["Done."],
+    store: {
+      ...backing,
+      async get(...args) {
+        const record = await backing.get(...args)
+        return stale && record?.status === "completed" ? { ...record, status: "running" as const } : record
+      },
+    },
+  })
+  await turn.start()
+
+  await expect(turn.deliver()).rejects.toThrow("record the end of the queued Workflow turn")
+  stale = false
+  await turn.deliver(2)
+
+  expect(turn.model.prompts).toHaveLength(1)
+  await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
+it("asks for a new delivery at once when another delivery still runs the turn", async () => {
+  const lookup = hangsOnce()
+  const turn = queuedTurn({ leaseMs: 3_600_000, steps: [{ id: "call-1", tool: "lookup" }, "Done."], tools: { lookup: { execute: lookup.execute, replay: "safe" } } })
+  await turn.start()
+  const first = turn.deliver()
+  await lookup.reached
+
+  const startedAt = performance.now()
+  const error = await turn.deliver(2).then(() => undefined, (reason: unknown) => reason)
+
+  expect(performance.now() - startedAt).toBeLessThan(1_000)
+  expect(error).toMatchObject({ code: "AGENT_INVOCATION_CLAIM_CONFLICT" })
+  expect(isNonRetryableQueueError(error)).toBe(false)
+  expect(turn.model.prompts).toHaveLength(1)
+  await expect(turn.record()).resolves.toMatchObject({ status: "running" })
+
+  lookup.release()
+  await first
+
+  expect(lookup.execute).toHaveBeenCalledOnce()
+  expect(turn.model.prompts).toHaveLength(2)
+  await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
+it("reports a refused queue message as a failed turn", async () => {
+  setAgentWorkflowRuntimeLoaders({ ...workflowLoaders, turnQueue: async () => [new Error("The queue refused the message.")] })
+  const turn = queuedTurn({ steps: ["Done."] })
+
+  await expect(turn.start()).rejects.toThrow("The queue refused the message.")
+  expect(turn.model.prompts).toHaveLength(0)
+})
+
+it.each([
+  ["the Agent has no Invocation store", false as const],
+  ["only one instance can read the Invocation store", defineAgentInvocations({ store: createMemoryAgentInvocationStore() })],
+])("keeps the turn in the dispatching function when %s", async (_case, invocations) => {
+  const turn = queuedTurn({ invocations, steps: ["Done."] })
+
+  const run = await runAgentWithContext(turn.agent, runtime(), { prompt: "hello" })
+
+  expect(sent).toHaveLength(0)
+  expect(run).toMatchObject({ driver: "vercel", metadata: { mode: "inline" } })
+})

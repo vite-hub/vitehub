@@ -664,7 +664,17 @@ An Agent turn on a Workflow runs its Driver at most once. When the process stops
 
 For the same reason, a Workflow attempt starts the Driver only after the journal writes `running`. When that write fails, the attempt fails before the Driver and the record stays `pending`, so the Workflow retry can start the Driver. When the Workflow has no retries left, the recovery Workflow records `failed`.
 
-On Vercel, Agents run through the inline Workflow adapter, because Vercel's deterministic native Workflow bundle cannot embed arbitrary handlers. An accepted run starts its journal in the Agent worker, with bounded recovery inside the active execution. Vercel has no lifecycle hook that guarantees recovery after the execution settles, so treat this journal as best-effort and Workflow inspection as the authority. A synchronous start rejection is still recorded as failed. Run inspection reports `mode: "inline"`.
+On Vercel, Agents do not run as native Workflow runs, because Vercel's deterministic native Workflow bundle cannot embed arbitrary handlers. A turn runs in one of two ways.
+
+**Queue.** When [Queue](/docs/queue/get-started) is on and all function instances share the Invocation store of the Agent, each Workflow turn travels as one message of a queue named `vitehub/agent-turns`. The build adds the queue and its consumer function. The function that accepts the turn sends the message and writes a `pending` record, and the consumer runs the turn. The run reports `mode: "queue"`.
+
+When the consumer function stops during a turn, Vercel delivers the message again, about one minute later. The new delivery continues the turn from its [step log](#continue-an-interrupted-workflow-turn) when the Agent sets `stepLog: true`. Without a step log, it ends the turn `failed` with `AGENT_INVOCATION_DRIVER_INTERRUPTED`. Vercel delivers a message at most four times, and the fourth delivery does not continue an interrupted turn: it ends the turn `failed`. A delivery of a turn that already ended does nothing. A delivery that arrives while another delivery still runs the turn fails at once with `AGENT_INVOCATION_CLAIM_CONFLICT` and does not call the model. Vercel delivers the message again two minutes later, and this delivery counts as one of the four.
+
+For a turn on the queue, `inspect()` and `cancel()` use the journal record, because no Workflow run exists. `inspect()` returns the status and the error of the turn, but not its output.
+
+D1, a Database store, remote libSQL, and a custom store are shared. A local SQLite file, which includes the default journal, and the memory store belong to one instance, so a turn with these stores does not use the queue.
+
+**Inline.** Without Queue, with a store of one instance, and for a turn of a [Channel replay](#choose-how-storage-failures-affect-a-run), the turn runs in the function that accepted it, and it stops when that function stops. An accepted run starts its journal in the Agent worker, with bounded recovery inside the active execution. Vercel has no lifecycle hook that guarantees recovery after the execution settles, so treat this journal as best-effort. A synchronous start rejection is still recorded as failed. Run inspection reports `mode: "inline"`.
 
 ### Continue an interrupted Workflow turn
 
@@ -846,6 +856,8 @@ Each instance has an owner label: `VITEHUB_INSTANCE_ID` when it is set, else `<h
 After recovery at start, the server sends each interrupted inline Chat turn again, once. A turn is interrupted when it started before the process and no live run holds the journal claim of its Invocation. A run renews its claim every 10 seconds, and a claim expires 30 seconds after its last renewal. Thus, when several processes share one journal and one Agent state, a process that starts does not run again a turn that another process still runs. When the journal has no record for the turn, or the journal check fails, the start time is the only test.
 
 A sweep also sends an inline Chat turn again, once, when it fails the Invocation of that turn. Thus, when an instance crashes and does not start again, another instance that shares the journal and the Agent state runs its Chat turns again. The sweep sends no turn again when a live run renews the claim, when the Invocation ended before the sweep, or when the instance cannot read the Chat record of the turn in its Agent state.
+
+If a server stops after it claims a retry but before it sends the message, another server can take over after 30 seconds. A server that starts before the claim expires checks again at expiry, even without a periodic sweep. The owner renews the claim while Chat accepts the retry. Once the retry starts, its record replaces the original.
 
 Across all instances, a turn is sent again one time only. The retry needs no new message from the user. With [`sessionStorePath`](/docs/agents/agent-drivers#resume-threads-after-a-restart), a provider Driver continues the retry in the provider thread of the interrupted turn, also after a crash. The session store is a local file, so a retry on another instance starts a new provider thread with the full history.
 

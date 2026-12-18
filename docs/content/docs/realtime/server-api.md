@@ -255,6 +255,11 @@ Realtime calls `verify(body, { fields })` each time it seeds a room from the
 stored document: when the room opens and after a re-seed. After you fix the
 stored document, `refresh()` re-seeds the room, so it can become writable.
 
+On a save, Realtime calls `toMarkdown(document, previous)` with the stored body
+as `previous`. A codec that writes the unchanged blocks as `previous` has them
+changes only the edited lines, and a save that gives back the stored body
+writes nothing. Comark UI's editor codec does this.
+
 Realtime also guards every save, with or without `verify()`:
 
 - It builds the ProseMirror document from the room with the schema of
