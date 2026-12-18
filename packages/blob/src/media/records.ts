@@ -7,6 +7,7 @@ import { blobErrorDiagnostics, blobErrors } from "../error-diagnostics.ts"
 import { readDerivedHeader } from "../internal/derived-header.ts"
 import { isReservedPath } from "../internal/pathname.ts"
 import { averageImageColor } from "./color.ts"
+import { defaultMediaScreens, isMediaScreens, screenVariants } from "./screens.ts"
 import { probeImage } from "./probe.ts"
 import { selectImageTransformer } from "./transformers.ts"
 import { isMediaCropName, isMediaFocalPoint, parseAspectRatio, resolveImageGeometry } from "./variant.ts"
@@ -51,7 +52,7 @@ export interface BlobMediaContext {
   driver: BlobDriverAdapter<unknown>
   images: ResolvedBlobImages | undefined
   normalizePathname(pathname: string): string
-  storage: Pick<BlobStorage, "copy" | "delete" | "list" | "put">
+  storage: Pick<BlobStorage, "copy" | "delete" | "list" | "put" | "serve">
   store: string
   url?: (pathname: string) => string | undefined | Promise<string | undefined>
 }
@@ -60,7 +61,7 @@ export interface BlobMediaContext {
 export interface MediaVariantPlan {
   fallbackOnPhotonRejection: boolean
   source: string
-  transform: NonNullable<BlobServeResponseOptions["transform"]>
+  transform?: NonNullable<BlobServeResponseOptions["transform"]>
 }
 
 export interface InternalBlobMedia extends BlobMedia {
@@ -150,6 +151,8 @@ export function sanitizeMediaRecord(value: unknown): MediaRecord | undefined {
   }
   if (isNumber(value.width)) record.width = value.width
   if (isNumber(value.height)) record.height = value.height
+  if (isMediaScreens(value.screens)) record.screens = value.screens
+  if (isNumber(value.quality) && Number.isInteger(value.quality) && value.quality >= 1 && value.quality <= 100) record.quality = value.quality
   const focal = sanitizeFocal(value.focal)
   const crops = sanitizeCrops(value.crops)
   if (focal) record.focal = focal
@@ -177,6 +180,8 @@ function assertUpdate(patch: MediaUpdate): void {
   for (const key of ["alt", "caption"] as const) {
     if (patch[key] !== undefined && patch[key] !== null && !isString(patch[key])) throw invalid(`Media ${key} must be a string or null.`)
   }
+  if (patch.screens != null && !isMediaScreens(patch.screens)) throw invalid("Use 1 to 8 named screens with distinct widths from 1 to 10000.")
+  if (patch.quality != null && (!isNumber(patch.quality) || !Number.isInteger(patch.quality) || patch.quality < 1 || patch.quality > 100)) throw invalid("Use a quality from 1 to 100.")
   assertFocal(patch.focal, "Media focal")
   if (patch.crops !== undefined) {
     if (!isRecord(patch.crops)) throw invalid("Media crops must be an object of named crops.")
@@ -189,9 +194,11 @@ function isFresh(record: MediaRecord, object: BlobObject): boolean {
   return Boolean(object.etag && record.etag === object.etag)
 }
 
-function editorialFields(record: MediaRecord | undefined): Pick<MediaRecord, "alt" | "caption" | "crops" | "focal"> {
+function editorialFields(record: MediaRecord | undefined): Pick<MediaRecord, "alt" | "caption" | "crops" | "focal" | "screens" | "quality"> {
   if (!record) return {}
   return {
+    ...(record.screens ? { screens: record.screens } : {}),
+    ...(record.quality ? { quality: record.quality } : {}),
     ...(record.alt !== undefined ? { alt: record.alt } : {}),
     ...(record.caption !== undefined ? { caption: record.caption } : {}),
     ...(record.crops ? { crops: record.crops } : {}),
@@ -253,9 +260,25 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     return value
   }
 
+  async function responsiveRecord(record: MediaRecord): Promise<MediaRecord> {
+    const result = { ...record }
+    delete result.quality
+    if (!transformableTypes.has(record.contentType)) return result
+    result.screens = { ...(record.screens ?? images?.screens ?? defaultMediaScreens) }
+    if (!images?.onUpload) return result
+    const transformer = await selectImageTransformer(images, "variant")
+    if (!transformer) return result
+    result.optimizedScreens = Object.keys(result.screens).filter(name =>
+      transformer.supportsInput?.(record.crops?.[name]?.replacement ?? record) !== false)
+    if (result.optimizedScreens.length && !transformer.losslessWebp) result.quality = record.quality ?? images.quality
+    return result
+  }
+
   async function withUrl(record: MediaRecord): Promise<MediaRecord> {
     const url = await context.url?.(record.pathname)
-    return url ? { ...record, url } : record
+    const result = await responsiveRecord(record)
+    if (url) result.url = url
+    return result
   }
 
   async function readJson(pathname: string, options?: BlobDriverReadOptions): Promise<unknown> {
@@ -303,7 +326,9 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
     const type = (contentType || probe?.contentType || "").split(";")[0]!.trim().toLowerCase()
     if (probe && images && (transformableTypes.has(type) || type === "image/gif")) {
       const transformer = await selectImageTransformer(images, "color").catch(() => undefined)
-      if (transformer) color = await averageImageColor(transformer, new Blob([bytes], { type }))
+      if (transformer && transformer.supportsInput?.({ ...probe, size: bytes.byteLength }) !== false) {
+        color = await averageImageColor(transformer, new Blob([bytes], { type }))
+      }
     }
     return { color, hash, probe }
   }
@@ -521,7 +546,21 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         await driver.delete([hashPath(previous.hash)])
       }
     }
+    await prepareScreens(record)
     return record
+  }
+
+  async function prepareScreens(record: MediaRecord): Promise<void> {
+    if (!images?.onUpload || !record.width || !transformableTypes.has(record.contentType)) return
+    const request = new Request("https://vitehub.invalid/", { method: "HEAD" })
+    try {
+      for (const { variant } of screenVariants(await responsiveRecord(record))) {
+        if (variant?.width) await context.storage.serve(request, record.pathname, { variant })
+      }
+    }
+    catch (error) {
+      logFailure({ field: "blob", fields: { op: "media-prepare", store, driver: driver.name }, message: "Blob image preparation failed", error }, () => console.error("[vitehub/blob] Image preparation failed", error))
+    }
   }
 
   const media: InternalBlobMedia = {
@@ -566,6 +605,9 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         if (value === null) delete next[key]
         else if (value !== undefined) next[key] = value
       }
+      if (patch.screens === null) delete next.screens
+      else if (patch.screens) next.screens = patch.screens
+      if (patch.quality === null) delete next.quality
       if (patch.focal === null) delete next.focal
       else if (patch.focal) next.focal = { x: patch.focal.x, y: patch.focal.y }
       let removed: MediaCropReplacement[] = []
@@ -575,9 +617,16 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         if (applied.crops) next.crops = applied.crops
         else delete next.crops
       }
+      if (patch.quality != null) {
+        if (!(await responsiveRecord(next)).quality) throw invalid("WebP quality requires blob.images.onUpload and a compatible encoder.")
+        next.quality = patch.quality
+      }
       await writeRecord(next)
       for (const replacement of removed) await removeReplacement(replacement)
-      if (patch.focal !== undefined || patch.crops !== undefined) await context.clearDerived(target)
+      if (patch.focal !== undefined || patch.crops !== undefined || patch.screens !== undefined || patch.quality !== undefined) {
+        await context.clearDerived(target)
+        await prepareScreens(next)
+      }
       return withUrl(next)
     }),
     replaceCrop: (pathname, name, body) => run(async () => {
@@ -592,6 +641,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
         next.crops![name] = crop
         await writeRecord(next)
         if (replacement) await removeReplacement(replacement)
+        if (Object.hasOwn(next.screens ?? images?.screens ?? defaultMediaScreens, name)) await prepareScreens(next)
         return withUrl(next)
       }
       const bytes = await toBytes(body)
@@ -604,6 +654,7 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       next.crops![name] = { ...existing, aspect: existing?.aspect ?? reducedAspect(probe.width, probe.height), replacement }
       await writeRecord(next)
       if (existing?.replacement && existing.replacement.pathname !== path) await removeReplacement(existing.replacement)
+      if (Object.hasOwn(next.screens ?? images?.screens ?? defaultMediaScreens, name)) await prepareScreens(next)
       return withUrl(next)
     }),
     list: (options = {}) => run(async () => {
@@ -708,27 +759,32 @@ export function createBlobMedia(context: BlobMediaContext): InternalBlobMedia {
       return entries
     }),
     async planVariant(pathname, variant) {
-      if (!images) return undefined
+      if (!images && !variant.crop) return undefined
       const object = await driver.head(pathname)
       const type = object?.contentType?.split(";")[0]!.trim().toLowerCase()
       if (!object || !type || !transformableTypes.has(type)) return undefined
-      const transformer = await selectImageTransformer(images, "variant")
-      if (!transformer) return undefined
-      const record = await load(pathname)
-      if (!record?.width || !record.height) return undefined
+      const transformer = images && await selectImageTransformer(images, "variant")
+      if (!transformer && !variant.crop) return undefined
+      const record = transformer ? await load(pathname) : await readRecord(pathname)
+      if (!record) return undefined
       const crop = variant.crop ? record.crops?.[variant.crop] : undefined
+      const replacement = crop?.replacement
+      if (replacement && variant.crop && replacement.pathname !== await cropPath(pathname, variant.crop, replacement.hash, probeFormat(replacement.contentType))) return undefined
+      const source = replacement ?? record
+      if (!images || !transformer || ((images.onUpload || replacement) && transformer.supportsInput?.(source) === false)) {
+        return replacement ? { fallbackOnPhotonRejection: false, source: replacement.pathname } : undefined
+      }
+      if (!source.width || !source.height) return undefined
       const aspect = crop ? parseAspectRatio(crop.aspect) : undefined
-      const replacement = crop?.replacement?.width && crop.replacement.height ? crop.replacement : undefined
-      const source = replacement ?? { height: record.height, pathname, width: record.width }
       const geometry = resolveImageGeometry({
         ...(aspect ? { aspect } : {}),
         ...(!replacement && (crop?.focal ?? record.focal) ? { focal: crop?.focal ?? record.focal } : {}),
         sizes: images.sizes,
-        source: { height: source.height!, width: source.width! },
+        source: { height: source.height, width: source.width },
         variant: aspect ? { ...variant, fit: "cover" } : variant,
       })
       const format = variant.format ?? "webp"
-      const quality = format === "png" ? undefined : variant.quality ?? images.quality
+      const quality = format === "png" || (format === "webp" && transformer.losslessWebp) ? undefined : variant.quality ?? images.quality
       const operation = { ...geometry, format, ...(quality === undefined ? {} : { quality }) }
       const region = geometry.extract ? `region=${geometry.extract.left},${geometry.extract.top},${geometry.extract.width}x${geometry.extract.height};` : ""
       const origin = crop ? `crop:${variant.crop}${replacement ? `:${replacement.hash.slice(0, 12)}` : ""}` : "original"

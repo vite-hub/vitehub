@@ -28,6 +28,12 @@ export interface MediaCrop {
  * same Blob Store, so it works on every driver, including drivers without custom metadata.
  */
 export interface MediaRecord {
+  /** Viewport widths in pixels, ordered by the renderer. The widest is the fallback. */
+  screens?: Record<string, number>
+  /** Screens whose source can be resized on this host. Absent when upload optimization is off. */
+  optimizedScreens?: string[]
+  /** Editable WebP quality. Absent with a lossless encoder or when optimization is off. */
+  quality?: number
   alt?: string
   caption?: string
   /** Average color as `#rrggbb`, for a placeholder background. Present when an image transformer was available. */
@@ -51,6 +57,10 @@ export interface MediaRecord {
 
 /** Fields that `media.update()` changes. `null` removes a field or a crop. */
 export interface MediaUpdate {
+  /** Replace the screen list or restore the project's widths with null. */
+  screens?: Record<string, number> | null
+  /** WebP quality for this image. Requires onUpload. */
+  quality?: number | null
   alt?: string | null
   caption?: string | null
   /** Each crop is merged by name. A replacement is kept unless the crop is removed. */
@@ -74,6 +84,10 @@ export interface MediaVariantEntry {
 export interface BlobImageTransformer {
   /** Stable name. It is part of variant cache keys, so a new transformer creates new variants. */
   readonly name: string
+  /** Whether WebP output always uses lossless compression. */
+  readonly losslessWebp?: boolean
+  /** Check known input limits before preparing a screen or computing a placeholder. */
+  supportsInput?(input: Pick<MediaRecord, "contentType" | "size" | "width" | "height">): boolean
   /** Applies `operation.extract`, then resizes to exactly `operation.width` × `operation.height`, then encodes. */
   transform(input: Blob, operation: BlobImageOperation): Promise<Blob>
 }
@@ -86,6 +100,10 @@ export type BlobImageTransformerName = "auto" | "cloudflare-images" | "passthrou
 
 /** `blob.images` options. Variants are on by default with the `auto` transformer. */
 export interface BlobImagesOptions {
+  /** Prepare responsive WebP files on media upload. Off by default. */
+  onUpload?: boolean
+  /** Named screen widths. Defaults to mobile, tablet and desktop. */
+  screens?: Record<string, number>
   /** Cloudflare Images binding name. Defaults to `IMAGES`. */
   binding?: string
   /**
