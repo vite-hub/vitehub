@@ -162,6 +162,34 @@ describe("CommentPanel inline", () => {
     expect(wrapper.findAll("[data-slot=comment-panel-item]").map(row => row.attributes("data-thread-id"))).toEqual(["thread-2", "thread-3"]);
   });
 
+  it("marks the rows as collapsed only when inline", async () => {
+    const { wrapper } = await panel({ inline: true });
+    expect(wrapper.findAll("[data-slot=comment-panel-item]").map(row => row.attributes("aria-expanded"))).toEqual(["false", "false", "false"]);
+    await wrapper.setProps({ inline: false });
+    expect(wrapper.findAll("[data-slot=comment-panel-item]").map(row => row.attributes("aria-expanded"))).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("closes the open thread when it goes away, and focuses the row that took its place", async () => {
+    const { comments, wrapper } = await panel({ inline: true });
+    await wrapper.get('[data-slot=comment-panel-item][data-thread-id="thread-2"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get("[data-slot=comment-thread]").element).toBe(document.activeElement);
+    await comments.delete({ threadId: "thread-2" });
+    await flushPromises();
+    expect(wrapper.find("[data-slot=comment-thread]").exists()).toBe(false);
+    expect(wrapper.emitted("update:thread")?.at(-1)).toEqual([null]);
+    expect(document.activeElement?.getAttribute("data-thread-id")).toBe("thread-3");
+  });
+
+  it("focuses the checked filter when closing a thread empties the list", async () => {
+    const { comments, wrapper } = await panel({ inline: true, status: "resolved", thread: "thread-1", "onUpdate:thread": (id: string | null) => wrapper.setProps({ thread: id }) });
+    expect(comments.threads.filter(item => item.status === "resolved")).toHaveLength(0);
+    await wrapper.get("[data-slot=comment-thread] [aria-label=Close]").trigger("click");
+    await flushPromises();
+    expect(wrapper.find("[data-slot=comment-panel-empty]").exists()).toBe(true);
+    expect(document.activeElement?.textContent).toMatch(/^Resolved/);
+  });
+
   it("opens the thread in place of the list without inline", async () => {
     const { wrapper } = await panel({ thread: "thread-1" });
     expect(wrapper.get("[data-slot=comment-panel]").attributes("data-view")).toBe("thread");

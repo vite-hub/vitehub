@@ -232,7 +232,7 @@ Without a layer, give it a `client` and `subject`, or a `comments` state.
 
 The panel keeps its own open thread. A click outside does not close it, because the panel stays on screen.
 
-With `inline`, a click on a row opens the thread in that row. The other rows stay in place, and Close shows the row again. Each list item has `data-thread-id`, also while its thread is open, so you can scroll to it. A thread that you resolve or reopen stays open in its row until you close it. `unnumbered` leaves out the number of each row.
+With `inline`, a click on a row opens the thread in that row. The other rows stay in place, and Close shows the row again. Each list item has `data-thread-id`, also while its thread is open, so you can scroll to it. A thread that you resolve or reopen stays open in its row until you close it, or until you pick a filter it does not match. A thread that leaves the state, because it was deleted or your source filter hid it, closes. While its reply box has text, a click on another row or a filter it does not match shakes the box instead. `unnumbered` leaves out the number of each row.
 
 To let a reader pick where comments come from, give `sources` a list of `{ id, label, icon }`. The panel shows one chip for each source after Open and Resolved, and `v-model:active-sources` holds the ids that are on. The panel does not know which thread belongs to a source, so filter the threads of the state you pass, and the counts with them:
 
@@ -523,7 +523,7 @@ Read more in the [`@vite-hub/comments` README](https://github.com/vite-hub/viteh
 - A pin is a button. Its label has the number, author, and start of the comment, such as "Comment 3 by Ana Ruiz: Make this bigger", and says when the thread is resolved. `aria-expanded` shows if its thread is open.
 - An open thread is a `dialog` named "Comment 3". Opening it moves focus into it. Closing it returns focus to its pin, unless the reader moved focus elsewhere.
 - The composer has a label. Its box is a `combobox`. While the mention menu is open, the box has `aria-expanded="true"`, `aria-controls`, and `aria-activedescendant`. The menu is a `listbox`. A menu with no one to show is a `status` with one line and no options, so the box keeps `aria-expanded="false"`.
-- In `CommentPanel`, threads are buttons in a list. Back moves focus to the thread that was open, and so does Close of an `inline` thread, or the first row when the thread no longer belongs to the list. The Open and Resolved filters have `aria-pressed`. Each source chip is a button with `aria-pressed`, in a group named "Sources".
+- In `CommentPanel`, threads are buttons in a list. Back moves focus to the thread that was open. With `inline`, each row has `aria-expanded="false"`, and closing a thread moves focus to its row, to the row that took its place when it no longer belongs to the list, or to the checked filter when the list is empty. The Open and Resolved filters have `aria-pressed`. Each source chip is a button with `aria-pressed`, in a group named "Sources".
 - Deleting the first message asks first, because it deletes the thread.
 - The toolbar is a `toolbar`. The comment button has `aria-pressed` and `aria-keyshortcuts="C"`.
 - The bar over selected text is a `group` named "Selected text". Its buttons have `aria-keyshortcuts`, `C` for Comment and `E` for Suggest.
