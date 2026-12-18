@@ -82,8 +82,8 @@ test("the pill controls, Shift+C, Copy prompt, and the All comments panel", { ti
   const page = await context.newPage()
   const errors = []
   page.on("pageerror", error => errors.push(error.message))
-  // Copy prompt starts in the menu; pin it to the bar, as a reviewer does from Customize pill.
-  await page.addInitScript(() => localStorage.setItem("controls-test-layout", JSON.stringify({ bar: { "comments.prompt": true } })))
+  const copyPromptPinnedOnBar = JSON.stringify({ bar: { "comments.prompt": true } })
+  await page.addInitScript(layout => localStorage.setItem("controls-test-layout", layout), copyPromptPinnedOnBar)
   await page.goto(`http://127.0.0.1:${port}/`)
   const tool = page.locator("vitehub-tool")
   const copyButton = tool.locator("[data-action='copy-page-prompt']")
