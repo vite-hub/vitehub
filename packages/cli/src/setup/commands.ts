@@ -14,6 +14,7 @@ import { deploymentsCommand, liveLabel, readSetupLive, STATUS_HOST_TIMEOUT_MS } 
 import { readSetupArgs, setupExitCodes, table, writeSetupError, writeSetupJson } from "./envelope.ts"
 import { initCommandDefinition, setupStack } from "./init.ts"
 import { linkSetupProject, readLinkHostOption, readSetupLinkState, SETUP_LINK_FILE, unlinkSetupProject } from "./link.ts"
+import { pluginCommand } from "./plugin.ts"
 import { readSetupProject } from "./project.ts"
 import { removeCommand } from "./remove.ts"
 import { setupStackLabels } from "./stack.ts"
@@ -262,4 +263,4 @@ const unlinkCommand: ViteHubCliCommand = {
 }
 
 /** The setup commands. They run before the CLI loads the project config. */
-export const setupCommands: readonly ViteHubCliCommand[] = [initCommandDefinition, addCommand, removeCommand, updateCommand, catalogCommand, statusCommand, linkCommand, unlinkCommand, deployCommand, deploymentsCommand, loginCommand, logoutCommand, ...consoleCommands]
+export const setupCommands: readonly ViteHubCliCommand[] = [initCommandDefinition, addCommand, removeCommand, updateCommand, catalogCommand, statusCommand, linkCommand, unlinkCommand, deployCommand, deploymentsCommand, pluginCommand, loginCommand, logoutCommand, ...consoleCommands]
