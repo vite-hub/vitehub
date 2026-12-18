@@ -341,10 +341,8 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   /** `eligible()` with the approval evidence that admits a PR through `lifecycle.approval`. */
   async function eligibleNow(repository: string, pr: Snapshot["pr"], readSnapshot: () => Snapshot | Promise<Snapshot | undefined>, signal?: AbortSignal): Promise<boolean> {
     if (pullRequestInbox.eligible(repository, pr)) return true;
-    if (!approvalAdmission) return false;
-    const snapshot = await readSnapshot();
-    if (!snapshot) return false;
-    return pullRequestInbox.eligible(repository, pr, snapshot, await verifiedWriters(snapshot, signal));
+    const snapshot = approvalAdmission ? await readSnapshot() : undefined;
+    return !!snapshot && pullRequestInbox.eligible(repository, pr, snapshot, await verifiedWriters(snapshot, signal));
   }
   const freshnessReader: BaseFreshnessReader = {
     rest: (path, signal, key) => readRest(path, key ? `.${key}[]` : ".[]", signal),
@@ -2585,9 +2583,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               const assertLeaseHeld = async <T extends Pick<Snapshot, "lease" | "leaseUntil">>(read: () => Promise<T | undefined>) => {
                 abortSignal.throwIfAborted();
                 const current = await read();
-                if (current?.lease !== inboxClaim.token || current.leaseUntil <= pullRequestInbox.now()) {
-                  throw new DOMException("Pull request lease lost.", "AbortError");
-                }
+                if (current?.lease !== inboxClaim.token || current.leaseUntil <= pullRequestInbox.now()) throw new DOMException("Pull request lease lost.", "AbortError");
                 return current;
               };
               const readSnapshotWithLease = () => assertLeaseHeld(() => pullRequestInbox.get(repository, number));
@@ -2696,8 +2692,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
               };
               const operationHost: Pick<GitHubHost, "forge"> = {
                 forge: async (input) => {
-                  if (readOperation.getStore()) await assertLeaseHeld(() => pullRequestInbox.claimState(repository, number));
-                  else await assertLease();
+                  await (readOperation.getStore() ? assertLeaseHeld(() => pullRequestInbox.claimState(repository, number)) : assertLease());
                   return await github.forge(input);
                 },
               };
