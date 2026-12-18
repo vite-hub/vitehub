@@ -32,6 +32,7 @@ const pages: Record<string, string> = {
   MessageParts: "message-parts",
   MultiFileDiff: "diff",
   PatchDiff: "diff",
+  ReviewDiff: "review-diff",
   ChatSession: "chat-session",
   AgentSession: "agent-session",
   AgentSessionDetailsRow: "agent-session",

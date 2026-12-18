@@ -23,7 +23,7 @@ import { cloneWithPropertyDescriptors, toReadableAsyncIterableStream } from "./i
 import { validateAgentOutput } from "./internal/agent-structured-output.ts"
 import { readDiscoveredAgentName } from "./internal/discovered-agent-name.ts"
 import { sendAgentTurn, warnAgentTurnOfOneInstanceStore } from "./internal/turn-queue.ts"
-import { agentTurnQueueSend, loadAgentWorkflowModule, loadAgentWorkflowRuntimeStateModule, loadInstalledAgentWorkflowRuntimeStateModule } from "./internal/workflow-runtime-loaders.ts"
+import { agentTurnQueueHost, agentTurnQueueSend, loadAgentWorkflowModule, loadAgentWorkflowRuntimeStateModule, loadInstalledAgentWorkflowRuntimeStateModule } from "./internal/workflow-runtime-loaders.ts"
 import { cloneWorkflowJsonValue, portableWorkflowCapabilityMask } from "./internal/workflow-portability.ts"
 import { agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowBinding } from "./internal/channel-delivery.ts"
 import {
@@ -945,12 +945,23 @@ async function runAgentAsWorkflow<
   if (!workflowRuntimeState) return undefined
   let workflowConfig = workflowRuntimeState.getWorkflowRuntimeConfig()
   let activateCloudflareWorkflow = false
-  if ("discoveryDefault" in binding && workflowConfig === undefined) {
+  const netlify = agentTurnQueueHost() === "netlify"
+  if (netlify) {
+    if (!hasAgentDefinition(agent) || !agent.invocations || !readDiscoveredAgentName(agent) || !agentTurnQueueSend()) return undefined
+    try {
+      if (await agentInvocationsAreInstanceLocal(agent.invocations)) return undefined
+    }
+    catch (error) {
+      await recordPreparationFailure(error)
+      throw error
+    }
+  }
+  if (!netlify && "discoveryDefault" in binding && workflowConfig === undefined) {
     if (input.context?.[requireAgentWorkflowContextKey] !== true || !cloudflareEnv) return undefined
     workflowConfig = { driver: "cloudflare" }
     activateCloudflareWorkflow = true
   }
-  if ("discoveryDefault" in binding && workflowConfig === false) return undefined
+  if (!netlify && "discoveryDefault" in binding && workflowConfig === false) return undefined
   if (input.context?.[requireAgentWorkflowContextKey] === true && workflowConfig && workflowConfig.driver === "cloudflare") {
     if (!cloudflareEnv) return undefined
     if (!exclusive) await activity?.update("queued")
@@ -1092,7 +1103,7 @@ async function runAgentAsWorkflow<
       return false
     }
   }
-  const turnStore = workflowConfig && workflowConfig.driver === "vercel" && hasAgentDefinition(agent) && agentTurnQueueSend() ? agent.invocations : undefined
+  const turnStore = (netlify || workflowConfig && workflowConfig.driver === "vercel") && hasAgentDefinition(agent) && agentTurnQueueSend() ? agent.invocations : undefined
   let sendTurn: ReturnType<typeof agentTurnQueueSend>
   try {
     if (turnStore && !await agentInvocationsAreInstanceLocal(turnStore)) sendTurn = agentTurnQueueSend()
@@ -1103,13 +1114,13 @@ async function runAgentAsWorkflow<
   }
   const queuedAgentName = turnStore ? readDiscoveredAgentName(agent) : undefined
   if (queuedAgentName && !sendTurn) warnAgentTurnOfOneInstanceStore(queuedAgentName)
-  const queuedTurn = sendTurn && queuedAgentName ? { agent: queuedAgentName, id: workflowRunId ?? crypto.randomUUID(), name: workflowName, payload } : undefined
+  const queuedTurn = sendTurn && queuedAgentName ? { ...(netlify ? { host: "netlify" as const } : {}), agent: queuedAgentName, id: workflowRunId ?? crypto.randomUUID(), name: workflowName, payload } : undefined
   let run: AgentWorkflowRun<AgentWorkflowOutput<TOutput>>
   if (replayJournal) {
     try {
       await replayJournal.watchCancellation(invocationCancellationDriver(agent))
       replayJournal.abortSignal.throwIfAborted()
-      if (!await replayJournal.prepareWorkflowDispatch({ name: workflowName, provider: (workflowConfig && workflowConfig.driver) || "unknown" })) {
+      if (!await replayJournal.prepareWorkflowDispatch({ name: workflowName, provider: queuedTurn?.host ?? ((workflowConfig && workflowConfig.driver) || "unknown") })) {
         throw agentDiagnostics.AGENT_INVOCATION_STORE_UNCONFIRMED({ step: "persist the Workflow dispatch intent" })
       }
       payload.invocationClaimToken = await replayJournal.handoffClaim({ workflowDispatch: true })
@@ -1127,7 +1138,7 @@ async function runAgentAsWorkflow<
       const error = await sendAgentTurn(sendTurn, queuedTurn, idempotencyKey)
       if (error) throw error
       workflowEvent.onDispatch()
-      run = { driver: "vercel", id: queuedTurn.id, metadata: { mode: "queue" }, payload, status: "queued" }
+      run = { driver: queuedTurn.host ?? "vercel", id: queuedTurn.id, metadata: { mode: "queue" }, payload, status: "queued" }
     }
     else {
       const [error, started] = await workflowRuntimeState.runWithWorkflowRuntimeEvent(workflowEvent, () => handle.start(

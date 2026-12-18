@@ -3,6 +3,7 @@
  * all function instances share the Invocation store of the Agent. A delivery runs the turn. When the function dies,
  * Vercel delivers the message again, and the new delivery continues the turn from its step log or ends it as interrupted.
  */
+import { seal, unseal } from "@vite-hub/env/server"
 import type { ResultError } from "@vite-hub/runtime"
 
 import type { AgentWorkflowInvocationPayload } from "../runtime/workflow.ts"
@@ -25,7 +26,7 @@ export const agentTurnQueueVisibilityTimeoutSeconds = 60
  */
 export const agentTurnQueueRetryDelaySeconds = 120
 
-/** Sends of one turn, the first one included. */
+/** Sends of each message, the first one included. */
 export const agentTurnQueueSendLimit = 3
 
 /** The wait before the second send. The wait before the third send is two times longer. */
@@ -34,23 +35,52 @@ export const agentTurnQueueResendDelayMs = 250
 export interface AgentTurnQueueMessage {
   /** The name of the Agent in the generated registry. */
   agent: string
+  host?: "netlify"
+  expiresRunId?: string
+  sealed?: string
   id: string
   /** The Workflow name of the Agent. */
   name: string
   payload: AgentWorkflowInvocationPayload
 }
 
+function turnPurpose(message: AgentTurnQueueMessage): string {
+  return JSON.stringify(["agent-turn", message.host ?? "vercel", message.agent, message.name, message.id])
+}
+
+export async function openAgentTurn(message: AgentTurnQueueMessage): Promise<AgentWorkflowInvocationPayload> {
+  if (!message.sealed) return message.payload
+  const [error, payload] = await unseal(turnPurpose(message), message.sealed)
+  if (error) throw error
+  // SAFETY: Only the sender with the same app secret and turn identity can seal this Workflow payload.
+  return payload as AgentWorkflowInvocationPayload
+}
+
 /** Sends one turn to the queue. It returns the `[error, result]` of `useQueue().send()`. */
-export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { idempotencyKey: string }) => Promise<readonly [error: ResultError | undefined, result?: unknown]>
+export type AgentTurnQueueSend = (message: AgentTurnQueueMessage, options: { idempotencyKey: string, delay?: "25h", retention?: "2d" }) => Promise<readonly [error: ResultError | undefined, result?: unknown]>
 
 /**
- * Sends one turn with an Agent-specific idempotency key. After an error it sends the turn again with the same key, so the
- * queue keeps one message when the first send did arrive. It stops after `agentTurnQueueSendLimit` sends, or at an
- * error with `retryable: false`. It returns the error of the last send.
+ * Schedules the expiry check before sending the turn. Each message has its own retry limit and keeps its
+ * idempotency key across attempts so the queue can discard duplicates.
  */
 export async function sendAgentTurn(send: AgentTurnQueueSend, message: AgentTurnQueueMessage, idempotencyKey: string): Promise<ResultError | undefined> {
+  const sealed = await seal(turnPurpose(message), JSON.parse(JSON.stringify(message.payload)))
+  const envelope = { ...message, payload: {}, sealed }
+  const expiryError = await sendWithRetry(send, {
+    agent: message.agent,
+    host: message.host,
+    expiresRunId: message.payload.run?.runId ?? message.id,
+    id: message.id,
+    name: message.name,
+    payload: { journalAgentName: message.payload.journalAgentName ?? message.payload.agentIdentity?.name },
+  }, { delay: "25h", idempotencyKey: `expire-${idempotencyKey}`, retention: "2d" })
+  if (expiryError) return expiryError
+  return sendWithRetry(send, envelope, { idempotencyKey })
+}
+
+async function sendWithRetry(send: AgentTurnQueueSend, ...args: Parameters<AgentTurnQueueSend>): Promise<ResultError | undefined> {
   for (let sends = 1; ; sends++) {
-    const [error] = await send(message, { idempotencyKey })
+    const [error] = await send(...args)
     if (!error || sends === agentTurnQueueSendLimit || error.retryable === false) return error
     await new Promise(resolve => setTimeout(resolve, sends * agentTurnQueueResendDelayMs))
   }
