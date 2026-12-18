@@ -160,7 +160,9 @@ describe("replayChannel()", () => {
     })
 
     label.mockClear()
+    const read = vi.spyOn(invocations, "getByRunId")
     const second = await replayChannel(agent, "mailbox", { query: { folder: "inbox" } })
+    expect(read).not.toHaveBeenCalled()
     expect(second).toMatchObject({ processed: 0, skipped: 4 })
     expect(second.items.every(item => item.reason === "existing")).toBe(true)
     expect(label).not.toHaveBeenCalled()
