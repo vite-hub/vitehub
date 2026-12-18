@@ -149,7 +149,7 @@ const room = connectRealtimeNotices('tabs', tab, { origin: 'https://app.example.
 room.onNotice(() => void loadOrders())
 ```
 
-`room.connections()` on the server counts the WebSockets open to a room now, these listeners included, while `people()` lists only those that share presence. On Cloudflare it also counts the sockets that stayed open while the Durable Object hibernated. With Redis or Postgres it counts this instance only.
+`room.connections()` on the server counts the WebSockets open to a room now, these listeners included, while `people()` lists only those that share presence. It counts a socket only if it sent a keepalive ping or a message in the last 45 seconds, so a connection that dropped without closing stops counting. On Cloudflare it also counts the sockets that stayed open while the Durable Object hibernated. With Redis or Postgres it counts this instance only.
 
 ### From another site
 

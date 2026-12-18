@@ -265,6 +265,62 @@ describe("rooms of a definition without a document", () => {
     expect(sockets.every(socket => socket.send.mock.calls.length === 0)).toBe(true)
   })
 
+  it("counts only the sockets seen in the last 45 seconds", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const server = createTestServer({ ...presenceDefinition(), awareness: false })
+      const live = await server.connect("alive?notices=1")
+      await server.connect("alive?notices=1")
+      await settle()
+      const hooks = (live.response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws
+      vi.setSystemTime(Date.now() + 30_000)
+      hooks.message(live.peer, { uint8Array: () => new TextEncoder().encode("ping") })
+      expect(await useRealtime("docs").room("alive").connections()).toEqual([undefined, 2])
+
+      vi.setSystemTime(Date.now() + 20_000)
+      expect(await useRealtime("docs").room("alive").connections()).toEqual([undefined, 1])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("counts only the Durable Object sockets whose keepalive the runtime answered in the last 45 seconds", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      const sql = new FakeSql()
+      const server = createTestServer({ ...presenceDefinition(), scope: "user" }, { durable: sql })
+      const topics = new Set([`vitehub:realtime:${JSON.stringify(["docs", "page", "user:ada"])}`])
+      const socket = (id: string, pinged: number | null) => {
+        let attachment: unknown = { i: id, t: topics }
+        return { pinged, deserializeAttachment: () => attachment, serializeAttachment: (value: unknown) => { attachment = value }, send: vi.fn() }
+      }
+      const now = Date.now()
+      const sockets = [socket("pinging", now - 10_000), socket("silent", now - 60_000), socket("new", null)]
+      const context = {
+        getWebSockets: () => sockets,
+        getWebSocketAutoResponseTimestamp: (ws: (typeof sockets)[number]) => ws.pinged === null ? null : new Date(ws.pinged),
+        storage: { sql: sql.carrier },
+      }
+      const fetch = (request: Request) => {
+        const inside = new Request(request.url, request) as Request & { runtime?: unknown }
+        inside.runtime = { cloudflare: { env: {}, context } }
+        return server.handler.fetch(inside)
+      }
+      const count = () => runWithActiveCloudflareEnv({ $DurableObject: { idFromName: (name: string) => name, get: () => ({ fetch }) } }, () => useRealtime("docs").room("page", { user: "ada" }).connections())
+
+      expect(await count()).toEqual([undefined, 2])
+      vi.setSystemTime(now + 40_000)
+      sockets[0]!.pinged = now + 30_000
+      expect(await count()).toEqual([undefined, 2])
+      vi.setSystemTime(now + 50_000)
+      expect(await count()).toEqual([undefined, 1])
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("delivers a list of user rooms in one Durable Object call and one scan of its sockets", async () => {
     const sql = new FakeSql()
     const server = createTestServer({ ...presenceDefinition(), scope: "user" }, { durable: sql })
