@@ -54,6 +54,7 @@ export function actionLocation(repository: string, check: GitHubEvidence): { run
 export async function hydrateFailedCiEvidence(inbox: PullRequestInbox, claim: Claim, readers: CiEvidenceReaders, now = Date.now()) {
   const { repository } = claim.snapshot, headSha = claim.snapshot.pr?.head?.sha
   const evidence: CiEvidence[] = [], seenJobs = new Set<number>()
+  const runJobs = new Map<number, ActionJob[]>()
   let remaining = 48_000
   for (const check of Object.values(claim.snapshot.checks)) {
     if (!headSha || check.head_sha !== headSha || !failed(check) || isBabysitterCheckRun(check)) continue
@@ -69,10 +70,14 @@ export async function hydrateFailedCiEvidence(inbox: PullRequestInbox, claim: Cl
     let metadata = parsedMetadata.success ? parsedMetadata.output : undefined
     if (!metadata || metadata.retryAt !== undefined && metadata.retryAt <= now) {
       try {
-        const jobs = location.jobId
-          ? await readers.readJson(`repos/${repository}/actions/jobs/${location.jobId}`, '.')
-          : await readers.readJson(`repos/${repository}/actions/runs/${location.runId}/jobs?filter=latest&per_page=100`, '.jobs[]')
-        const parsedJobs = jobs.map(job => v.parse(jobSchema, job))
+        let parsedJobs = location.jobId ? undefined : runJobs.get(location.runId)
+        if (!parsedJobs) {
+          const jobs = location.jobId
+            ? await readers.readJson(`repos/${repository}/actions/jobs/${location.jobId}`, '.')
+            : await readers.readJson(`repos/${repository}/actions/runs/${location.runId}/jobs?filter=latest&per_page=100`, '.jobs[]')
+          parsedJobs = jobs.map(job => v.parse(jobSchema, job))
+          if (!location.jobId) runJobs.set(location.runId, parsedJobs)
+        }
         metadata = { value: { jobs: parsedJobs }, fetchedAt: now }
         if (!parsedJobs.length || parsedJobs.some(job => job.status !== 'completed')) metadata.retryAt = now + 120_000
       } catch {
