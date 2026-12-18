@@ -326,11 +326,20 @@ onMounted(() => {
   if (floatable && stored.windows) windows.value = stored.windows;
   settle();
   placeSurfaces();
+  const measure = () => {
+    rootWidth.value = root.value?.clientWidth ?? 0;
+    rootHeight.value = root.value?.clientHeight ?? 0;
+  };
+  let measured = false;
   observer = new ResizeObserver(() => {
+    if (!measured) {
+      measured = true;
+      measure();
+      return;
+    }
     frame ||= requestAnimationFrame(() => {
       frame = 0;
-      rootWidth.value = root.value?.clientWidth ?? 0;
-      rootHeight.value = root.value?.clientHeight ?? 0;
+      measure();
     });
   });
   if (root.value) observer.observe(root.value);
