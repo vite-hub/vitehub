@@ -22,6 +22,7 @@ import { parseStandardSchema } from "@vite-hub/internal/http-request"
 import { streamAgentTrigger } from "../index.ts"
 import { chatMessageHookArgs, createChatMessageTriggerInput, resolveChatSessionBaseId, resolveChatSessionId } from "../chat-message-input.ts"
 import { createAgentInvocationContextStore } from "../invocation-context.ts"
+import { canonicalJson } from "../internal/canonical.ts"
 import { agentInvocationId, boundedIdentity, sharedChatInvocation } from "../invocations.ts"
 import { isResponseLike, isRuntimeRecord } from "../internal/runtime-type.ts"
 import { resolveAgentInvoker, withResolvedAgentInvokerInput } from "../invoker.ts"
@@ -581,7 +582,7 @@ export function createChannelChatRouteHandler(
           : {}),
       } as never, invoker) as AgentChatMessageTriggerInput, invoker)
       if (resumableClaim?.sharedId && triggerInput.run) {
-        const runId = await boundedIdentity(JSON.stringify([resumableClaim.sharedId, invoker.id, parsed.rawBody]))
+        const runId = await boundedIdentity(canonicalJson([resumableClaim.sharedId, invoker.id, JSON.parse(parsed.rawBody)]))
         triggerInput.run = { ...triggerInput.run, runId, annotations: { "vitehub.sharedChat": true, ...triggerInput.run.annotations } }
         Object.assign(context, { [sharedChatInvocation]: true })
       }
