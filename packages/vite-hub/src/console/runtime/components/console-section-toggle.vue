@@ -10,7 +10,7 @@ const dashboard = useConsoleDashboard();
 <template>
   <button
     type="button"
-    class="vitehub-section-toggle"
+    class="vitehub-section-toggle inline-flex"
     :aria-label="`${title}, open section navigation`"
     :aria-expanded="dashboard.sidebarOpen.value"
     @click="dashboard.toggleSidebar()"
@@ -25,7 +25,6 @@ const dashboard = useConsoleDashboard();
   align-items: center;
   border-radius: var(--radius);
   color: var(--foreground);
-  display: inline-flex;
   font-size: 0.875rem;
   font-weight: 600;
   gap: 0.375rem;
