@@ -1,6 +1,7 @@
 import { isRecord } from "@vite-hub/internal/object"
 import { aiGatewayLanguageModel, aiGatewayOpenAIChat, aiGatewayResponsesRoute, aiGatewayStructuredOutputs, aiGatewaySupports, resolveAiGatewayModelRoute } from "./definition.ts"
 import { gatewayDiagnostics } from "./diagnostics.ts"
+import { aiGatewayKeyCoolDownMs, coolDownAiGatewayKey } from "./key-pool.ts"
 
 import type { LanguageModelV4, LanguageModelV4CallOptions } from "@ai-sdk/provider"
 import type { AiGatewayLanguageModelRoute, AiGatewayModelRoute } from "./definition.ts"
@@ -137,9 +138,20 @@ async function createModel(name: string, modelId: string, api: AiGatewayModelApi
   }).languageModel(modelId)
 }
 
+function keyRestsUntil(error: unknown): number | undefined {
+  if (!isRecord(error) || (error.statusCode !== 401 && error.statusCode !== 403 && error.statusCode !== 429)) return
+  const retryAfter = isRecord(error.responseHeaders) ? error.responseHeaders["retry-after"] : undefined
+  const seconds = typeof retryAfter === "string" && retryAfter.trim() ? Number(retryAfter) : Number.NaN
+  const time = Number.isFinite(seconds) ? Date.now() + seconds * 1000 : typeof retryAfter === "string" ? Date.parse(retryAfter) : Number.NaN
+  return Number.isFinite(time) && time > Date.now() ? time : Date.now() + aiGatewayKeyCoolDownMs
+}
+
 /**
  * An AI SDK language model that sends its requests through the gateway. The gateway resolves its URL, key, and headers
  * for each request, from the values that you passed to the preset or from `process.env`.
+ *
+ * With a list of keys, each request uses the next key. When the provider rejects the key or rate limits it, the key
+ * rests and the request runs once more on the next key.
  *
  * @example
  * import { generateText } from 'ai'
@@ -170,10 +182,24 @@ export function languageModel<const TRoutes extends AiGatewayRoute, const TApis 
   const provider = packageOf(gateway, api)
   const structuredOutputs = Reflect.get(gateway, aiGatewayStructuredOutputs) === true
   const nativeChat = api === "chat" && provider === "@ai-sdk/openai"
-  const model = async ({ abortSignal, providerOptions }: LanguageModelV4CallOptions) => {
-    const resolved = await resolveAiGatewayModelRoute(gateway, route, abortSignal ? { abortSignal } : {})
+  async function call<T>({ abortSignal, providerOptions }: LanguageModelV4CallOptions, run: (model: LanguageModelV4) => PromiseLike<T>): Promise<T> {
     const fetch = nativeChat ? openAIChatFetch(providerOptions, options.fetch) : options.fetch
-    return await createModel(gateway.name, id, api, provider, resolved, fetch, structuredOutputs)
+    let rested: { error: unknown, key: string } | undefined
+    for (;;) {
+      const resolved = await resolveAiGatewayModelRoute(gateway, route, abortSignal ? { abortSignal } : {}, rested ? { avoidApiKey: rested.key } : {})
+      const key = resolved.keyLabel ? resolved.apiKey : undefined
+      if (rested && key === rested.key) throw rested.error
+      try {
+        return await run(await createModel(gateway.name, id, api, provider, resolved, fetch, structuredOutputs))
+      }
+      catch (error) {
+        const until = key ? keyRestsUntil(error) : undefined
+        if (!key || until === undefined) throw error
+        coolDownAiGatewayKey(gateway, key, until)
+        if (rested) throw error
+        rested = { error, key }
+      }
+    }
   }
   function request(callOptions: LanguageModelV4CallOptions): LanguageModelV4CallOptions {
     const format = callOptions.responseFormat
@@ -191,8 +217,8 @@ export function languageModel<const TRoutes extends AiGatewayRoute, const TApis 
     get supportedUrls() {
       return createModel(gateway.name, id, api, provider, { apiKey: "unused", auth: "bearer", baseURL: "https://gateway.invalid", headers: [] }, undefined, structuredOutputs).then(resolved => resolved.supportedUrls)
     },
-    doGenerate: async callOptions => await (await model(callOptions)).doGenerate(request(callOptions)),
-    doStream: async callOptions => await (await model(callOptions)).doStream(request(callOptions)),
+    doGenerate: async callOptions => await call(callOptions, model => model.doGenerate(request(callOptions))),
+    doStream: async callOptions => await call(callOptions, model => model.doStream(request(callOptions))),
   }
   const modelRoute: AiGatewayLanguageModelRoute = Object.freeze({ api, gateway: gateway.name, modelId: id })
   return Object.defineProperty(languageModel, aiGatewayLanguageModel, { value: modelRoute })
