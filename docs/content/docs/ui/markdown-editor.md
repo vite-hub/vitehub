@@ -61,7 +61,7 @@ Serve the Blob store (`blob.serve`) so each file has a URL. With `upload`, the e
 
 ## Comark blocks
 
-A block such as `::trail-card{variant="outline"}` shows as an editable block, with its name and props in a header. Pass `components` to give each block a label and typed props. A string prop with `options` becomes a select.
+A block such as `::trail-card{variant="outline"}` shows as an editable block, with its name and props in a header. Pass `components` to give each block a label and typed props. A string prop with `options` becomes a select. The editor reads `components` once, when it is created, and `editor` bypasses it, so set it on the editor you pass.
 
 ```vue
 <script setup lang="ts">
@@ -71,12 +71,10 @@ import { MarkdownEditor } from "vite-hub/ui/markdown-editor";
 const markdown = ref("");
 const components = {
   "trail-card": {
-    kind: "block",
     label: "Trail card",
-    description: "A card that links to a trail.",
     props: {
       variant: { type: "string", options: ["outline", "solid"] },
-      href: { type: "string" },
+      href: { type: "string", description: "The trail's page." },
     },
   },
 } as const;
@@ -113,7 +111,7 @@ The keyboard edits text and moves through the "/" menu. The bubble toolbar shows
 | `upload` | A Blob upload route, or `(file, progress) => Promise<url>` for other storage. `progress` takes 0 to 1. |
 | `accept` | Files to take. Images, video, and audio by default. |
 | `plugins` | The parse plugins the page renders with, so a document that needs them opens read-only. |
-| `components` | What each Comark block shows in its header: a label and its props as typed fields. `false` draws blocks as bare elements. |
+| `components` | What each Comark block shows in its header: a label and its props as typed fields. `false` draws blocks as bare elements. Read once, and not used with `editor`. |
 | `extensions` | More Tiptap extensions for the editor bound to `modelValue`. |
 
 `error` fires with `{ error, file }` when an upload fails. Its placeholder is gone by then. A string `upload` uses `blobUpload(route)`.

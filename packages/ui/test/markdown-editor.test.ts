@@ -368,9 +368,7 @@ it("labels a Comark block and types its props from the components prop", async (
     modelValue: "::trail-card{variant=\"outline\" href=\"/hike\"}\nA walk.\n::\n",
     components: {
       "trail-card": {
-        kind: "block",
         label: "Trail card",
-        description: "A card that links to a trail.",
         props: { variant: { type: "string", options: ["outline", "solid"] }, href: { type: "string" } },
       },
     },
