@@ -18,7 +18,7 @@ const pullStates: Record<TicketViewPullRequest["state"], string> = { open: "Open
 
 const titleId = useId();
 const states = computed(() => props.ticket?.states?.length ? props.ticket.states : props.ticket ? [props.ticket.state] : []);
-const pullName = ({ ref }: TicketViewPullRequest) => ref?.number && `${ref.repo.owner}/${ref.repo.name} #${ref.number}`;
+const pullName = ({ ref }: TicketViewPullRequest) => ref?.number && `${ref.repo.owner}/${ref.repo.name} #${ref.displayNumber ?? ref.number}`;
 
 function check(item: TicketViewChecklistItem, event: Event) {
   if (!(event.target instanceof HTMLInputElement)) return;

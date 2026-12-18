@@ -125,6 +125,11 @@ describe("PullRequestView", () => {
     expect(wrapper.get("h2").text()).toHaveLength(300);
   });
 
+  it("shows the display number of a forge such as Tangled", () => {
+    const wrapper = mount(PullRequestView, { props: { pull: { ref: { number: "at://did:plc:a/sh.tangled.repo.pull/3k", displayNumber: "12" }, title: "t", state: "open" } } });
+    expect(wrapper.get(slot("number")).text()).toBe("#12");
+  });
+
   it("names a draft and a check summary with no list", () => {
     const wrapper = mount(PullRequestView, { props: { pull: { ...pull, isDraft: true, checks: { state: "pending", url: "https://example.com/checks" } } } });
     expect(wrapper.get(slot("state")).text()).toBe("Draft");
