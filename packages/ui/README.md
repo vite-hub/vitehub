@@ -21,6 +21,21 @@ Import `Button` and `Icon` from `@vite-hub/ui`. Use the kit styles. Give an icon
 
 In Nuxt a button with `to` uses Nuxt Link. In Vue it uses an anchor unless you pass a router link to `createViteHubUI({ linkComponent })`. Use `Tooltip` for a hint on an existing control and `TabList` to select an item for an external panel.
 
+## Sidebar footer
+
+Import `SidebarFooter` from `@vite-hub/ui`. Put rows in the default slot, links and buttons in `#actions`, and the last action in `#trailing`. The last action sits at the far end of the row. The registry sidebar stacks the actions when it collapses to icons. In a custom sidebar, set `stacked` when you collapse it.
+
+```vue
+<SidebarFooter :stacked="collapsed">
+  <template #actions>
+    <a href="/settings">Settings</a>
+  </template>
+  <template #trailing>
+    <button type="button" aria-label="Add project" @click="addProject">+</button>
+  </template>
+</SidebarFooter>
+```
+
 ## Choose an entry point
 
 | Import                  | Use it for                                                                                | Application responsibility                                                                     |

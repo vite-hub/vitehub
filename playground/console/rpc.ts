@@ -143,8 +143,9 @@ export function consoleMockRPC(): Plugin {
           response.end(JSON.stringify({
             hasEmail: true,
             projects: [],
-            roles: [],
-            teams: [],
+            roles: ["owner"],
+            teamId: "studio",
+            teams: [{ id: "studio", name: "Studio", slug: "studio" }],
             user: { email: "ada@example.com", id: "playground", name: "Ada" },
           }))
           return
