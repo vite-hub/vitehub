@@ -131,7 +131,11 @@ export interface RealtimeEditor {
    */
   version?: string
   fromMarkdown(markdown: string): Promise<JSONContent> | JSONContent
-  toMarkdown(document: JSONContent): Promise<string> | string
+  /**
+   * Writes the document. On a save, `previous` is the stored body: a codec can use it to write the blocks an edit
+   * left alone as they were stored, so the save changes only the lines that were edited.
+   */
+  toMarkdown(document: JSONContent, previous?: string): Promise<string> | string
   /**
    * Checks a stored document when a room opens. Return `writable: false` when the codec
    * cannot edit it without loss: the room then opens read-only and never saves.
