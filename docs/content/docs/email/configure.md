@@ -47,7 +47,7 @@ export default defineConfig({
 
 | Option | Type | Default | Behavior |
 | --- | --- | --- | --- |
-| `driver` | `'resend' \| 'smtp' \| 'cloudflare' \| 'log' \| './path'` | Required | Picks a built-in Email driver, or a [driver module](#configure-another-provider) that starts with `./` or `../`. `log` prints each message and sends nothing. |
+| `driver` | `'resend' \| 'posthog' \| 'smtp' \| 'cloudflare' \| 'log' \| './path'` | Required | Picks a built-in Email driver, or a [driver module](#configure-another-provider) that starts with `./` or `../`. `log` prints each message and sends nothing. |
 | `options` | `EnvRuntimeConfigOptions` | `{}` | Plain non-secret values and `env()` declarations. The server reads `env()` sources on every send. Plain values and non-secret defaults go into the build output. A default on a secret is rejected. |
 | `development` | `{ driver, options? }` | Unset | In `vite dev`, send through this provider and keep the result in the [outbox](/docs/email/hosts#development-outbox). Replaces both `driver` and `options`. |
 | `remote` | `boolean` | `false` | `true` makes `vite dev` send real email through the provider. Without either option, a dev send stays in the [development outbox](/docs/email/hosts#development-outbox). Builds ignore it. |
@@ -64,7 +64,7 @@ No `email`, or `email: false`, keeps Email off.
 | `cloudflare` | `cloudflare` | `cloudflare`, with an `EMAIL` `send_email` Worker binding |
 | Every other host | `log`, in the [development outbox](/docs/email/hosts#development-outbox) | Fails with [`VITE_HUB_R0089`](/docs/development/diagnostics/vite_hub_r0089) |
 
-Only Cloudflare has an Email provider of its own. On other hosts, set `driver` before you build, such as `driver: 'resend'` or [`driver: 'smtp'`](#send-over-smtp). Set `driver: 'log'` to build an app that sends no email.
+Only Cloudflare has an Email provider of its own. On other hosts, set `driver` before you build, such as `driver: 'resend'`, [`driver: 'posthog'`](#send-with-posthog), or [`driver: 'smtp'`](#send-over-smtp). Set `driver: 'log'` to build an app that sends no email.
 
 ## Run without a provider
 
@@ -128,6 +128,68 @@ ViteHub reads `env()` options when the app reads `email.canSend` or sends, not w
 In `vite dev` with the capture-only [development outbox](/docs/email/hosts#development-outbox) (no `development` or `remote: true`), `email.canSend` is `true` for a provider driver even without its key. With `development` or `remote: true`, the outbox sends through the provider, so it still needs the provider options. In ViteHub test mode, the test mailbox captures messages instead, so `email.canSend` is `true` for a provider driver without a key.
 
 ViteHub writes the driver name, plain options, and `env()` declarations into a generated server-only module. A credential from an `env()` source without a default stays in the runtime environment.
+
+## Send with PostHog
+
+The `posthog` driver sends messages through the [PostHog transactional email API](https://posthog.com/docs/workflows/transactional-email-api). Before you configure it, set up a sender domain in PostHog and create a project secret API key that starts with `phs_`, with the **Transactional email** scope set to **Write**.
+
+::tabs{sync="framework"}
+:::tabs-item{label="Nuxt"}
+```ts [nuxt.config.ts]
+import { env } from 'vite-hub/env'
+
+export default defineNuxtConfig({
+  modules: ['vite-hub/nuxt'],
+  vitehub: {
+    email: {
+      driver: 'posthog',
+      options: {
+        apiKey: env({ secret: true, source: env.source('POSTHOG_SECRET_API_KEY') }),
+      },
+    },
+  },
+})
+```
+:::
+
+:::tabs-item{label="Vite"}
+```ts [vite.config.ts]
+import { vitehub } from 'vite-hub'
+import { env } from 'vite-hub/env'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [vitehub({
+    email: {
+      driver: 'posthog',
+      options: {
+        apiKey: env({ secret: true, source: env.source('POSTHOG_SECRET_API_KEY') }),
+      },
+    },
+  })],
+})
+```
+:::
+::
+
+| Option | Default | Behavior |
+| --- | --- | --- |
+| `apiKey` | Required | A project secret API key that starts with `phs_`, with the **Transactional email** scope set to **Write**. A `phc_` project token does not work. |
+| `endpoint` | `https://us.posthog.com` | Your PostHog host URL. Set `https://eu.posthog.com` for an EU project, or set the URL of your self-hosted instance. |
+| `templateKey` | `email` | The template key for messages without a ViteHub template. Uses 1 to 256 letters, digits, `-`, or `_`. |
+
+PostHog requires a template key on every send. For `email.send({ template })`, the driver sends the template name and replaces every character outside letters, digits, `-`, and `_` with `-` (for example, `billing/receipt` becomes `billing-receipt`). A message without a template uses `templateKey`.
+
+A successful send returns `driver: 'posthog'` and the PostHog message ID as `id`. PostHog queues the message, so the returned ID does not prove delivery. The driver uploads each attachment to PostHog before it sends the message. If an upload fails, the driver sends nothing.
+
+- Send each message to one `to` recipient. More recipients, and any `cc` or `bcc`, return `EMAIL_OPERATION_UNSUPPORTED`.
+- `tags` works. Passing `metadata` returns `EMAIL_OPERATION_UNSUPPORTED`.
+- `delay` works up to 7 days on PostHog Cloud.
+- `idempotencyKey` accepts 1 to 255 visible ASCII characters without spaces. PostHog keeps a key for 7 days.
+- Do not pass `delay` and `idempotencyKey` on the same message. The driver rejects that combination with `EMAIL_INVALID_MESSAGE`, because each call sets a new send time.
+- The driver sends no distinct ID, so PostHog links email events to the person by email address.
+- `email.sendBatch()` sends messages one by one.
+- A rejected API key returns `EMAIL_AUTHENTICATION`. A rate limit returns `EMAIL_RATE_LIMITED` with `retryable: true`. A project spend limit or attachment upload quota returns `EMAIL_RATE_LIMITED` with `retryable: false`.
 
 ## Send over SMTP
 
@@ -197,7 +259,7 @@ The `smtp` driver runs on Node hosts. Cloudflare Workers cannot open SMTP connec
 
 ## Configure another provider
 
-For a provider other than `resend`, `smtp`, or `cloudflare`, write a driver module and set `driver` to its path. The path is relative to the project root. The module default-exports a function that gets `email.options`, with each `env()` value read, and returns an `EmailDriver`. `email.send()`, Forms, and the Agent `email()` Capability then send through it.
+For a provider other than `resend`, `posthog`, `smtp`, or `cloudflare`, write a driver module and set `driver` to its path. The path is relative to the project root. The module default-exports a function that gets `email.options`, with each `env()` value read, and returns an `EmailDriver`. `email.send()`, Forms, and the Agent `email()` Capability then send through it.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}

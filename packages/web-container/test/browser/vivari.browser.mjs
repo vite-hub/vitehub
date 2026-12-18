@@ -1,8 +1,5 @@
 import assert from "node:assert/strict"
-import { readFile } from "node:fs/promises"
 import { createServer } from "node:http"
-import { createRequire } from "node:module"
-import { dirname, join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { gzipSync } from "node:zlib"
@@ -86,16 +83,9 @@ async function runnerBundle() {
   return new Map(chunks.map(chunk => [`/runner/${chunk.fileName}`, chunk.type === "chunk" ? chunk.code : chunk.source]))
 }
 
-async function originalVivariFile(name) {
-  const dist = join(dirname(createRequire(import.meta.url).resolve("@vivari/core/package.json")), "dist")
-  return (await readFile(join(dist, name), "utf8")).replaceAll("\"/assets/", "\"./")
-}
-
 async function assetFiles() {
   const { files } = await prepareVivariAssets({ networkPaths: ["/_gateway/"] })
   for (const file of files) {
-    const name = file.path.split("/").pop()
-    if (disabled === "live-bindings" && name.startsWith("process-worker-")) file.contents = await originalVivariFile(`assets/${name}`)
     if (disabled === "reload" && file.path.endsWith("/sw.js") && !file.path.includes("/assets/")) {
       file.contents = new TextDecoder().decode(file.contents).replace("function previewRedirect(event, url) {", "function previewRedirect(event, url) {\n  return null")
     }

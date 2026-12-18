@@ -1,3 +1,4 @@
+import { isMediaScreens } from "./media/screens.ts"
 import { defu } from "defu"
 import { basename, normalize } from "pathe"
 
@@ -481,8 +482,16 @@ function normalizeImagesOptions(value: unknown): ResolvedBlobModuleOptions["imag
   const invalid = (message: string) => blobErrorDiagnostics.BLOB_C0015({ message })
   if (!isPlainObject(value)) throw invalid("`blob.images` must be false or a plain object.")
   // SAFETY: `value` is a plain object, and each field below is checked before it is copied.
-  const { binding, maxPixels, quality, sizes, transformer } = value as BlobImagesOptions
+  const { binding, maxPixels, onUpload, screens, quality, sizes, transformer } = value as BlobImagesOptions
   const images: BlobImagesOptions = {}
+  if (onUpload !== undefined) {
+    if (typeof onUpload !== "boolean") throw invalid("blob.images.onUpload must be true or false.")
+    images.onUpload = onUpload
+  }
+  if (screens !== undefined) {
+    if (!isMediaScreens(screens)) throw invalid("blob.images.screens must have 1 to 8 named, distinct widths from 1 to 10000.")
+    images.screens = screens
+  }
   if (transformer !== undefined) {
     if (!imageTransformers.includes(transformer)) throw invalid(`\`blob.images.transformer\` must be one of ${imageTransformers.join(", ")}.`)
     images.transformer = transformer
