@@ -20,7 +20,7 @@ function isWindows(value: unknown): value is Record<string, WorkbenchWindow> {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   return Object.values(value).every((rect: unknown) =>
     !!rect && typeof rect === "object"
-    && ["x", "y", "width", "height"].every(key => typeof (rect as Record<string, unknown>)[key] === "number"));
+    && ["x", "y", "width", "height"].every(key => typeof Reflect.get(rect, key) === "number"));
 }
 
 function isWorkbenchLayout(value: unknown): value is StoredWorkbenchLayout {

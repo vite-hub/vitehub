@@ -196,6 +196,8 @@ function keepWindowSize(event: PointerEvent, id: string) {
   const rect = windows.value[id]!;
   if (el.offsetWidth !== rect.width || el.offsetHeight !== rect.height)
     windows.value = { ...windows.value, [id]: { ...placed(id), width: el.offsetWidth, height: el.offsetHeight } };
+  el.style.width = "";
+  el.style.height = "";
 }
 
 watch([panelOpen, width, tabs, active, windows], () => {
@@ -351,11 +353,11 @@ function closeWithMiddleClick(event: MouseEvent, id: string) {
       data-slot="workbench-window"
       :aria-label="surfaceById.get(id)!.label"
       :style="{
-        left: `${placed(id).x}px`,
-        top: `${placed(id).y}px`,
-        width: `${placed(id).width}px`,
-        height: `${placed(id).height}px`,
-        zIndex: 50 + stack.indexOf(id),
+        '--vh-workbench-window-x': `${placed(id).x}px`,
+        '--vh-workbench-window-y': `${placed(id).y}px`,
+        '--vh-workbench-window-width': `${placed(id).width}px`,
+        '--vh-workbench-window-height': `${placed(id).height}px`,
+        '--vh-workbench-window-z': 50 + stack.indexOf(id),
       }"
       @pointerdown.capture="raise(id)"
       @pointerup="keepWindowSize($event, id)"
