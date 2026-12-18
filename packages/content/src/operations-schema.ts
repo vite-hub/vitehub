@@ -63,7 +63,7 @@ export const schemaOperation = defineOperation({
       schema: collection.schema,
     }
     if (collection.titleField) result.titleField = collection.titleField
-    if (collection.kind === "documents" && Object.keys(collection.components).length) result.components = collection.components
+    if (Object.keys(collection.components).length) result.components = collection.components
     if (collection.kind === "documents" && collection.sort) result.sort = { ...collection.sort }
     if (collection.urlPattern) result.url = collection.urlPattern
     if (collection.locales) result.locales = [...collection.locales]

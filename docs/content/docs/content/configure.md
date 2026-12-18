@@ -311,6 +311,7 @@ ViteHub has no settings schema. These fields are an example. Define the ones you
 | `path` | `string` | Workspace path of one file, such as `settings.json`, `config/site.yaml`, or `pages/home.md`, without wildcards. The extension sets the [format](#data-files). |
 | `fields` | `Record<string, StandardSchema>` | One validator per field, as in `documents()`. |
 | `url` | `string \| ({ id, data }) => string \| null` | The document's public URL, such as `'/'`. Omit it for data without a page, such as settings. |
+| `components` | `Record<string, DocumentComponent>` | As in `documents()`, for a Markdown singleton such as a home page. |
 | `editing` | `{ lease?: boolean }` | As in `documents()`. |
 
 The id is the file name without extension: `settings.json` is `settings`. You rarely need it, because singleton methods work without an id.
