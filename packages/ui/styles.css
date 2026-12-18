@@ -44,6 +44,7 @@
 @import "./registry/trace-run/trace-run.css";
 @import "./registry/agent-session/agent-session.css";
 @import "./registry/document-header/document-header.css";
+@import "./registry/document-editor/document-editor.css";
 @import "./registry/workbench/workbench.css";
 @import "./styles/tokens.css";
 @import "./styles/comment-remove-badge.css";
