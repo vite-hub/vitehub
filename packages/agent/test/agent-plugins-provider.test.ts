@@ -8,6 +8,7 @@ import type { HarnessEvent, Session } from "ai-harnesses"
 const harness = vi.hoisted(() => ({
   turns: [] as Array<(mcp: { authorizationHeader: string, endpoint: string } | undefined) => Promise<HarnessEvent[]>>,
   prompts: [] as string[],
+  resumed: false,
 }))
 
 vi.mock("ai-harnesses", () => ({
@@ -21,7 +22,7 @@ vi.mock("ai-harnesses", () => ({
         capabilities: { steer: false },
         close,
         id: options.threadId,
-        resumed: false,
+        resumed: harness.resumed,
         async start(input) {
           harness.prompts.push(input.text)
           const events = await (harness.turns.shift() ?? (async () => [{ id: "answer", phase: "final", text: "Done.", type: "text" }]))(mcp)
@@ -53,6 +54,7 @@ let plugin: HookedPlugin | undefined
 beforeEach(() => {
   harness.turns.length = 0
   harness.prompts.length = 0
+  harness.resumed = false
 })
 
 afterEach(async () => {
@@ -63,9 +65,11 @@ afterEach(async () => {
 function providerAgent(root: string, driver: ReturnType<typeof codexDriver> | ReturnType<typeof claudeCodeDriver> = codexDriver({ model: "gpt-5.5" })) {
   const lookup = vi.fn(async ({ city }: { city: string }) => ({ celsius: 20, city }))
   const reports: AgentPluginReport[] = []
+  const closed: AgentPluginReport[] = []
   const agent = defineAgent({
     name: "hooked-provider",
     capabilities: [
+      defineCapability({ id: "closed-reports", close(context) { closed.push(...getPluginReports(context.input.get())) } }),
       agentPlugins({ dataDir: `${root}/../data`, plugins: { guard: root } }),
       defineCapability({
         id: "lookup",
@@ -76,7 +80,7 @@ function providerAgent(root: string, driver: ReturnType<typeof codexDriver> | Re
     driver,
     runtime: false,
   })
-  return { agent, lookup, reports }
+  return { agent, closed, lookup, reports }
 }
 
 const callLookupOverMcp = (seen: unknown[]) => async (mcp: { authorizationHeader: string, endpoint: string } | undefined): Promise<HarnessEvent[]> => {
@@ -102,6 +106,29 @@ it("runs SessionStart and UserPromptSubmit before Codex gets the prompt and send
   const [submitted] = await plugin.inputs("UserPromptSubmit")
   expect(submitted).toEqual({ cwd: expect.stringMatching(/^\//), hook_event_name: "UserPromptSubmit", prompt: "Plan my trip.", session_id: expect.any(String) })
   expect((await plugin.inputs("SessionStart"))[0]).toMatchObject({ cwd: submitted!.cwd, session_id: submitted!.session_id })
+})
+
+it("gives UserPromptSubmit the current submission, not the history, and skips SessionStart on a resumed session", async () => {
+  plugin = await hookedPlugin({ SessionStart: "", UserPromptSubmit: "" })
+  harness.resumed = true
+  const [error] = await runAgent(providerAgent(plugin.root).agent, {
+    messages: [
+      { id: "m1", parts: [{ text: "Plan my trip.", type: "text" }], role: "user" },
+      { id: "m2", parts: [{ text: "Where to?", type: "text" }], role: "user" },
+    ],
+  })
+  expect(error).toBeUndefined()
+  expect((await plugin.inputs("UserPromptSubmit")).map(input => input.prompt)).toEqual(["Where to?"])
+  expect(await plugin.inputs("SessionStart")).toEqual([])
+})
+
+it("records the reports of hook handlers that fail during the run when the Invocation ends", async () => {
+  plugin = await hookedPlugin({ Stop: fail })
+  const { agent, closed, reports } = providerAgent(plugin.root)
+  const [error] = await runAgent(agent, { prompt: "Fix it." })
+  expect(error).toBeUndefined()
+  expect(reports).toEqual([])
+  expect(closed).toEqual([expect.objectContaining({ path: expect.arrayContaining(["hooks", "Stop"]), plugin: "guard" })])
 })
 
 it("keeps a denied prompt from Codex and gives the reason to the caller", async () => {

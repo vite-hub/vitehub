@@ -1,10 +1,13 @@
-import { afterAll, afterEach, beforeAll, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { runAgent } from "../src/index.ts"
+import { runInAgentInvocationScope } from "../src/internal/invocation-scope.ts"
+import { openPluginHookTurn } from "../src/internal/plugin-hooks.ts"
 import { emulateModels } from "../src/test/emulate-models.ts"
 import { fail, hookedAgent, hookedPlugin } from "./support/plugin-hooks.ts"
 
 import type { EmulatedModels } from "../src/test/emulate-models.ts"
+import type { PluginHooks } from "../src/internal/plugin-hooks.ts"
 import type { HookedPlugin } from "./support/plugin-hooks.ts"
 
 let ai: EmulatedModels
@@ -55,4 +58,51 @@ it("does not run SessionStart for a session that has a model answer already", as
   expect(error).toBeUndefined()
   expect(await plugin.inputs("SessionStart")).toEqual([])
   expect(JSON.stringify(await ai.calls())).not.toContain("SESSION_MARKER_7")
+})
+
+it("runs neither SessionStart nor Stop for a child Invocation, such as a subagent", async () => {
+  plugin = await hookedPlugin({ SessionStart: `print({ additional_context: "SESSION_MARKER_7" })`, Stop: "", UserPromptSubmit: "" })
+  const parent = { agentName: "parent", trace: async () => {} }
+  const [error] = await runInAgentInvocationScope(parent, () => runAgent(hookedAgent(plugin!.root).agent, { prompt: "Hello there." }))
+  expect(error).toBeUndefined()
+  expect(await plugin.inputs("SessionStart")).toEqual([])
+  expect(await plugin.inputs("Stop")).toEqual([])
+  expect(await plugin.inputs("UserPromptSubmit")).toHaveLength(1)
+})
+
+describe("openPluginHookTurn", () => {
+  function fakeHooks(root = true, deny = false) {
+    const run = vi.fn(async (event: string) => {
+      if (event === "SessionStart") return { handlers: [], result: ["started"] }
+      if (event === "UserPromptSubmit") return { handlers: [], result: deny ? { decision: "deny", reasons: ["No."] } : { decision: "proceed", additionalContext: [] } }
+      return { handlers: [], result: { decision: "continue", reasons: ["Again."] } }
+    })
+    return { hooks: { close: async () => {}, report: vi.fn(), root, run } as unknown as PluginHooks, run }
+  }
+  const events = (run: ReturnType<typeof fakeHooks>["run"]) => run.mock.calls.map(([event]) => event)
+
+  it("does not run SessionStart for a session that the provider resumed", async () => {
+    const { hooks, run } = fakeHooks()
+    await expect(openPluginHookTurn(hooks, { cwd: "/w", newSession: true, sessionId: crypto.randomUUID() }).submit("Hi.", { resumed: true })).resolves.toEqual([])
+    expect(events(run)).toEqual(["UserPromptSubmit"])
+  })
+
+  it("runs SessionStart once for a session whose first prompt was denied, and gives its context to the next prompt", async () => {
+    const sessionId = crypto.randomUUID()
+    const denied = fakeHooks(true, true)
+    await expect(openPluginHookTurn(denied.hooks, { cwd: "/w", newSession: true, sessionId }).submit("Hi.")).rejects.toMatchObject({ code: "AGENT_PLUGIN_PROMPT_DENIED" })
+    const accepted = fakeHooks()
+    await expect(openPluginHookTurn(accepted.hooks, { cwd: "/w", newSession: true, sessionId }).submit("Hi again.")).resolves.toEqual(["started"])
+    const later = fakeHooks()
+    await expect(openPluginHookTurn(later.hooks, { cwd: "/w", newSession: true, sessionId }).submit("Third.")).resolves.toEqual([])
+    expect([events(denied.run), events(accepted.run), events(later.run)]).toEqual([["SessionStart", "UserPromptSubmit"], ["UserPromptSubmit"], ["UserPromptSubmit"]])
+  })
+
+  it("runs neither SessionStart nor Stop outside the root Invocation", async () => {
+    const { hooks, run } = fakeHooks(false)
+    const turn = openPluginHookTurn(hooks, { cwd: "/w", newSession: true, sessionId: crypto.randomUUID() })
+    await turn.submit("Hi.")
+    await expect(turn.stop()).resolves.toBeUndefined()
+    expect(events(run)).toEqual(["UserPromptSubmit"])
+  })
 })

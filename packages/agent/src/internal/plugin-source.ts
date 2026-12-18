@@ -20,7 +20,7 @@ import { normalizeWorkspaceSourceMetadata } from "@vite-hub/workspace/source-met
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { isWorkersRuntime } from "./workers-runtime.ts"
 
-import type { LoadedPlugin, PluginFileSystem } from "./plugin-loader.ts"
+import type { PluginFileSystem } from "./plugin-loader.ts"
 import type { WorkspaceSource, WorkspaceSourceInput } from "@vite-hub/workspace"
 
 export const pluginArchiveKind = "vitehub.agent-plugin-archive"
@@ -184,11 +184,4 @@ export async function openPluginSource(options: { agent: string, dataDir?: strin
   const root = join(base, `root@${digest}`)
   await materializePluginFiles(root, files)
   return { ...opened, root }
-}
-
-/** Create `PLUGIN_DATA` of a loaded plugin before a subprocess of the plugin starts, and return its path. */
-export async function ensurePluginData(plugin: Pick<LoadedPlugin, "data">): Promise<string> {
-  const { mkdir } = await import("node:fs/promises")
-  await mkdir(plugin.data, { recursive: true })
-  return plugin.data
 }

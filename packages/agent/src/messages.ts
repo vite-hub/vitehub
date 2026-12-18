@@ -457,6 +457,13 @@ export function getMessageText(message: Message): string {
     .join("")
 }
 
+/** The text of the current submission: `prompt`, else the text of the latest user message, else `""`. */
+export function getPromptText(context: { messages: readonly Message[], prompt?: string }): string {
+  if (context.prompt) return context.prompt
+  const latestUserMessage = [...context.messages].reverse().find(message => message.role === "user")
+  return latestUserMessage ? getMessageText(latestUserMessage) : ""
+}
+
 export function appendMessageText(message: Message, text: string): Message {
   if (!text) return message
   return {

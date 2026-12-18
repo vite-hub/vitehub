@@ -38,6 +38,13 @@ export interface PluginComponentSwitches {
   hooks?: boolean
 }
 
+/** Codex runs only the hooks of a native plugin. Claude Code loads every component type. */
+export interface PluginNativeComponents {
+  hooks: boolean
+  mcp: boolean
+  skills: boolean
+}
+
 export interface LoadedPluginSkill extends McpSkill {
   description: string
 }
@@ -47,7 +54,7 @@ export interface LoadedPlugin {
   key: string
   /** `PLUGIN_ROOT`: the absolute, link-resolved plugin root. */
   root: string
-  /** `PLUGIN_DATA`: the absolute data directory of the plugin. `ensurePluginData` creates it. */
+  /** `PLUGIN_DATA`: the absolute data directory of the plugin. The owner of a plugin process creates it. */
   data: string
   specVersion: AgentPluginsVersion
   manifest: PluginManifest
@@ -58,8 +65,8 @@ export interface LoadedPlugin {
   hooks: ParsedPluginHooks | undefined
   /** Whether the host can start the processes of stdio MCP servers and hook handlers. */
   processHost: boolean
-  /** Whether the provider harness loads the plugin itself, so ViteHub installs no Skills and connects no MCP server of it. */
-  native?: boolean
+  /** The component types that the provider harness loads itself, so ViteHub leaves them out. */
+  native?: PluginNativeComponents
   reports: PluginReport[]
 }
 
@@ -145,7 +152,8 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
   /** The files of one Skill folder. A path that resolves outside the plugin root is reported and left out. */
   async function skillFiles(skill: string): Promise<McpSkill["files"]> {
     const result: McpSkill["files"] = []
-    const visited = new Set<string>()
+    const top = await contained(`skills/${skill}`)
+    const visited = new Set<string>(top ? [top] : [])
     const walk = async (directory: string): Promise<void> => {
       for (const name of (await files.list(join(root, directory))).sort()) {
         const location = `${directory}/${name}`
