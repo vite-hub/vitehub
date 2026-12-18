@@ -80,14 +80,8 @@ import type { ContentSourceCommits, ContentSourceInput } from "./content-source.
 import type { ContentSearchSectionsOptions, ContentSourceSearchSection } from "./search-sections.ts"
 import type { ContentCollectionDefinition, ContentFields, DocumentsDefinition, SingletonDefinition } from "./documents.ts"
 import type { ContentPreview } from "./preview.ts"
-import type {
-  ContentPublishDueOptions,
-  ContentPublishDueResult,
-  ContentSchedule,
-  ContentScheduleOptions,
-  ContentSchedulesOptions,
-  ContentUnscheduleOptions,
-} from "./schedules.ts"
+import type { ContentPublishDueOptions, ContentPublishDueResult, ContentSchedule, ContentScheduleOptions, ContentSchedulesOptions, ContentUnscheduleOptions } from "./schedules.ts"
+import type { ContentPurgeTrashOptions, ContentTrashEntry } from "./trash.ts"
 import type { ContentPageMarkdown, ContentPageSummary, ContentPagesOptions } from "./mcp.ts"
 import type { ContentDocumentCopyRenderer, ContentRoutedPage, ContentSitemapEntry, ContentSitemapOptions, DefineContentSeoOptions } from "./sitemap.ts"
 import type { ContentCollectionsRuntime, ContentHistorySource } from "./collections-types.ts"
@@ -109,19 +103,9 @@ export { defineContentChangesHandler } from "./changes.ts"
 export type { ContentHandlerOptions, ContentReadAccess } from "./read-gate.ts"
 export { contentKeyVariable, contentPreviewCookieName, contentPreviewFrameParameter, contentPreviewPublishedParameter, contentRefTokenParameter, defineContentPreviewPlugin } from "./preview.ts"
 export type { ContentPreview, ContentPreviewCookie, ContentPreviewDocument, ContentPreviewEvent, ContentPreviewFrame, ContentPreviewFrameOptions, ContentPreviewHost, ContentPreviewHostLoader, ContentPreviewOptions, ContentPreviewPluginOptions, ContentPreviewToken } from "./preview.ts"
-export { contentScheduleOverdueMs, contentSchedulesRef } from "./defaults.ts"
-export type {
-  ContentDocumentSchedule,
-  ContentPublishDueOptions,
-  ContentPublishDueResult,
-  ContentSchedule,
-  ContentScheduledDocument,
-  ContentScheduleFailure,
-  ContentScheduleOptions,
-  ContentSchedulesOptions,
-  ContentScheduleStatus,
-  ContentUnscheduleOptions,
-} from "./schedules.ts"
+export { contentScheduleOverdueMs, contentSchedulesRef, contentTrashRef } from "./defaults.ts"
+export type { ContentPurgeTrashOptions, ContentTrashEntry } from "./trash.ts"
+export type { ContentDocumentSchedule, ContentPublishDueOptions, ContentPublishDueResult, ContentSchedule, ContentScheduledDocument, ContentScheduleFailure, ContentScheduleOptions, ContentSchedulesOptions, ContentScheduleStatus, ContentUnscheduleOptions } from "./schedules.ts"
 export type { ContentSourceInput, ContentSourceMarkdown, ContentSourceMarkdownPage, ContentSourceOptions, ContentSourceReader, ContentSourceSeo } from "./content-source.ts"
 export { registerContentKV } from "./kv.ts"
 export type { ContentKV } from "./kv.ts"
@@ -438,6 +422,16 @@ export interface ContentDocumentsRuntime<TCollections extends ContentCollections
    * runs every minute. Runs are safe to overlap: each publish checks the reviewed digests, and each schedule settles once.
    */
   publishDue(options?: ContentPublishDueOptions): Promise<ContentPublishDueResult>
+  /**
+   * Documents removed from the draft and not restored, in every collection, sorted by path. A record stays after the
+   * deletion is published. Throws `CONTENT_TRASH_UNSUPPORTED` on the GitHub store.
+   */
+  trash(): Promise<ContentTrashEntry[]>
+  /**
+   * Drop the trash records of documents removed longer ago than `olderThan`, such as `"30d"`, and return them. Their
+   * revisions keep the text. Call it from a Schedule Definition to empty the trash on a timer.
+   */
+  purgeTrash(options: ContentPurgeTrashOptions): Promise<ContentTrashEntry[]>
   /** Revisions that saved, removed, restored, or published one document, newest first. */
   revisions(collection: CollectionName<TCollections>, id: string, options?: ContentRevisionsOptions): Promise<ContentRevisionsResult>
   /** Revisions of a singleton defined with `singleton()`. */
@@ -1052,6 +1046,8 @@ export function defineContent<
     schedules: (schedulesOptions?: ContentSchedulesOptions) => requireDocuments().schedules(schedulesOptions),
     unschedule: (id: string, unscheduleOptions?: ContentUnscheduleOptions) => requireDocuments().unschedule(id, unscheduleOptions),
     publishDue: (dueOptions?: ContentPublishDueOptions) => requireDocuments().publishDue(dueOptions),
+    trash: () => requireDocuments().trash(),
+    purgeTrash: (purgeOptions: ContentPurgeTrashOptions) => requireDocuments().purgeTrash(purgeOptions),
     revisions: (collectionOrOptions?: string | ContentRevisionsOptions, id?: string | ContentRevisionsOptions, revisionOptions?: ContentRevisionsOptions) => {
       if (typeof collectionOrOptions !== "string") return requireDocuments().history(collectionOrOptions)
       return typeof id === "string" ? requireDocuments().revisions(collectionOrOptions, id, revisionOptions) : requireDocuments().revisions(collectionOrOptions, undefined, id)
