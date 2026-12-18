@@ -67,6 +67,7 @@ export const componentNames = [
   "FileView",
   "FileDiff",
   "FileTree",
+  "BrowserFrame",
   "DeviceFrame",
   "DeviceFrameToolbar",
   "Markdown",

@@ -117,6 +117,18 @@ describe("vitehub agent invocations with a deployed Console", () => {
     expect(host.calls.map(call => call.input)).toEqual([{ limit: 2 }])
   })
 
+  it("shows replay history in the Invocation detail", async () => {
+    const host = deployedConsole(() => ({
+      invocation: summary("ainv_1", "completed"),
+      observations: ["agent.replay.resumed", "agent.replay.blocked"].map((name, index) => ({
+        name, sequence: index + 1, timestamp: "2026-10-06T10:00:01.000Z", type: "lifecycle",
+      })),
+    }))
+    const result = await run(["get", "ainv_1", "--url", "https://agent.example.com"], host.fetch)
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toMatch(/agent.replay.resumed[\s\S]*agent.replay.blocked/)
+  })
+
   it("tails with the Console observation cursor and prints each observation once", async () => {
     const observation = (sequence: number, name: string) => ({ name, sequence, timestamp: `2026-10-06T10:00:0${sequence}.000Z`, type: "run" })
     const replies = [
