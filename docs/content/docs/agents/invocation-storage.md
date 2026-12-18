@@ -857,6 +857,8 @@ After recovery at start, the server sends each interrupted inline Chat turn agai
 
 A sweep also sends an inline Chat turn again, once, when it fails the Invocation of that turn. Thus, when an instance crashes and does not start again, another instance that shares the journal and the Agent state runs its Chat turns again. The sweep sends no turn again when a live run renews the claim, when the Invocation ended before the sweep, or when the instance cannot read the Chat record of the turn in its Agent state.
 
+If a server stops after it claims a retry but before it sends the message, another server can take over after 30 seconds. A server that starts before the claim expires checks again at expiry, even without a periodic sweep. The owner renews the claim while Chat accepts the retry. Once the retry starts, its record replaces the original.
+
 Across all instances, a turn is sent again one time only. The retry needs no new message from the user. With [`sessionStorePath`](/docs/agents/agent-drivers#resume-threads-after-a-restart), a provider Driver continues the retry in the provider thread of the interrupted turn, also after a crash. The session store is a local file, so a retry on another instance starts a new provider thread with the full history.
 
 ## Next steps
