@@ -131,7 +131,7 @@ ViteHub writes the driver name, plain options, and `env()` declarations into a g
 
 ## Send with PostHog
 
-The `posthog` driver sends each message with the [transactional email API of PostHog](https://posthog.com/docs/workflows/transactional-email-api). PostHog records the sends, opens, and clicks as events of the person with that email address. Set up a sender domain in PostHog first, then create a project secret API key with the **Transactional email** scope set to **Write**. The key starts with `phs_`.
+The `posthog` driver sends messages through the [PostHog transactional email API](https://posthog.com/docs/workflows/transactional-email-api). Before you configure it, set up a sender domain in PostHog and create a project secret API key that starts with `phs_`, with the **Transactional email** scope set to **Write**.
 
 ::tabs{sync="framework"}
 :::tabs-item{label="Nuxt"}
@@ -145,7 +145,6 @@ export default defineNuxtConfig({
       driver: 'posthog',
       options: {
         apiKey: env({ secret: true, source: env.source('POSTHOG_SECRET_API_KEY') }),
-        endpoint: 'https://eu.posthog.com',
       },
     },
   },
@@ -165,7 +164,6 @@ export default defineConfig({
       driver: 'posthog',
       options: {
         apiKey: env({ secret: true, source: env.source('POSTHOG_SECRET_API_KEY') }),
-        endpoint: 'https://eu.posthog.com',
       },
     },
   })],
@@ -176,18 +174,22 @@ export default defineConfig({
 
 | Option | Default | Behavior |
 | --- | --- | --- |
-| `apiKey` | Required | The project secret API key. A project token, which starts with `phc_`, does not work. |
-| `endpoint` | `https://us.posthog.com` | The PostHog host where you log in. Use `https://eu.posthog.com` for an EU project, or the URL of your own instance. |
-| `templateKey` | `email` | The template key of a message that you send without a template. Letters, digits, `-`, and `_`. |
+| `apiKey` | Required | A project secret API key that starts with `phs_`, with the **Transactional email** scope set to **Write**. A `phc_` project token does not work. |
+| `endpoint` | `https://us.posthog.com` | Your PostHog host URL. Set `https://eu.posthog.com` for an EU project, or set the URL of your self-hosted instance. |
+| `templateKey` | `email` | The template key for messages without a ViteHub template. Uses 1 to 256 letters, digits, `-`, or `_`. |
 
-PostHog groups its metrics by template key. For `email.send({ template })`, the driver sends the name of the template as the key, with `-` in place of each other character, so `billing/receipt` becomes `billing-receipt`. A message without a template gets `templateKey`.
+PostHog requires a template key on every send. For `email.send({ template })`, the driver sends the template name and replaces every character outside letters, digits, `-`, and `_` with `-` (for example, `billing/receipt` becomes `billing-receipt`). A message without a template uses `templateKey`.
 
-A successful result has `driver: 'posthog'` and the message ID of PostHog as `id`. PostHog queues the message, so the result does not tell you that it arrived. The driver uploads each attachment to PostHog before the send, and sends nothing when an upload fails.
+A successful send returns `driver: 'posthog'` and the PostHog message ID as `id`. PostHog queues the message, so the returned ID does not prove delivery. The driver uploads each attachment to PostHog before it sends the message. If an upload fails, the driver sends nothing.
 
-- PostHog sends a message to one `to` recipient. A message with more recipients, `cc` and `bcc` included, returns `EMAIL_OPERATION_UNSUPPORTED`.
-- `delay` works up to 7 days on PostHog Cloud, and not together with `idempotencyKey`.
-- The driver does not send a distinct ID, so PostHog links the events to the person by email address.
-- A rejected key is `EMAIL_AUTHENTICATION`. The rate limit and the spend limit of the project are `EMAIL_RATE_LIMITED`.
+- Send each message to one `to` recipient. More recipients, and any `cc` or `bcc`, return `EMAIL_OPERATION_UNSUPPORTED`.
+- `tags` works. Passing `metadata` returns `EMAIL_OPERATION_UNSUPPORTED`.
+- `delay` works up to 7 days on PostHog Cloud.
+- `idempotencyKey` accepts 1 to 255 visible ASCII characters without spaces. PostHog keeps a key for 7 days.
+- Do not pass `delay` and `idempotencyKey` on the same message. The driver rejects that combination with `EMAIL_INVALID_MESSAGE`, because each call sets a new send time.
+- The driver sends no distinct ID, so PostHog links email events to the person by email address.
+- `email.sendBatch()` sends messages one by one.
+- A rejected API key returns `EMAIL_AUTHENTICATION`. A rate limit returns `EMAIL_RATE_LIMITED` with `retryable: true`. A project spend limit or attachment upload quota returns `EMAIL_RATE_LIMITED` with `retryable: false`.
 
 ## Send over SMTP
 

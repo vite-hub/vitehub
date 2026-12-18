@@ -3,7 +3,7 @@ title: Email
 layout: landing
 landingTemplate: v2
 navigation.title: Overview
-description: Send email from your server through Resend or Cloudflare, and write messages as Markdown or Vue templates.
+description: Send email from your server through Resend, PostHog, SMTP, or Cloudflare, and write messages as Markdown or Vue templates.
 navigation.order: 1
 icon: i-lucide-mail
 ---
