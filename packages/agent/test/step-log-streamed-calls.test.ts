@@ -227,3 +227,28 @@ it("replays the final generated step after the AI SDK retried the provider", asy
   await expect(attempt({ model: retry, steps }).generate()).resolves.toMatchObject({ text: "Done." })
   expect(retry.prompts).toHaveLength(0)
 })
+
+it.each([["1", false], ["safe", false], ["never", true]])("treats a safe call that a %j start marker left interrupted as blocked: %s", async (marker, blocked) => {
+  const stepLog = createAgentStepLog("invocation-1", vi.fn(), async () => true)
+  expect(stepLog.resume([
+    { key: "begin", value: "1" },
+    { key: "model:0", value: JSON.stringify({ content: [], finishReason: { raw: "tool_calls", unified: "tool-calls" } }) },
+    { key: "tool-start:0:call-1", value: marker },
+  ])).toBe(true)
+  await stepLog.begin("definition")
+  await stepLog.middleware.wrapGenerate!({ doGenerate: vi.fn() } as never)
+  expect(stepLog.toolCall("call-1", true)?.blocked).toBe(blocked)
+  expect(stepLog.toolCall("call-1", false)?.blocked).toBe(true)
+})
+
+it("does not record a tool call repair before its streamed model step", async () => {
+  const steps = new Map<string, string>()
+  const stepLog = createAgentStepLog("invocation-1", vi.fn(), async (key, value) => {
+    steps.set(key, value)
+    return true
+  })
+  await stepLog.begin("definition")
+  await stepLog.middleware.wrapStream!({ doStream: async () => ({ stream: new ReadableStream() }) } as never)
+  await expect(stepLog.repair("call-1", async () => "repaired")).resolves.toBe("repaired")
+  expect([...steps.keys()]).toEqual(["begin"])
+})
