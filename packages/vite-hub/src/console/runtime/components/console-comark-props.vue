@@ -7,7 +7,7 @@ import ConsoleSelect from "./console-select.vue";
 import ConsoleSwitch from "./console-switch.vue";
 
 defineProps<{
-  entries: ReadonlyArray<{ description?: string, label: string, name: string, options?: string[], type: "boolean" | "file" | "image" | "json" | "number" | "string", value: unknown }>;
+  entries: ReadonlyArray<{ description?: string, label: string, name: string, options?: readonly string[], type: "boolean" | "file" | "image" | "json" | "number" | "string", value: unknown }>;
   label: string;
   picker: boolean;
 }>();
