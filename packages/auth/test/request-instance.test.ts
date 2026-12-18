@@ -1,8 +1,10 @@
+import { SecretEnv } from "@vite-hub/env"
 import { H3 } from "h3"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { defineAuth } from "../src/index.ts"
 import { authForRequest } from "../src/auth-instance.ts"
+import { mcpOAuth } from "../src/mcp.ts"
 import { createAuthAccessHandler, handleAuthRequest, requireAuth, resetAuth, setAuthRuntimeEnvResolver, useAuth, withAnonymousAuthorization, withAuth, withAuthorization } from "../src/internal/server.ts"
 import { requestEvent } from "./request-event.ts"
 import { returnHeaders } from "./session-result.ts"
@@ -235,5 +237,126 @@ describe("Auth request instances", () => {
 
     await app.fetch(request("https://app.example/private/data"))
     expect(provider.getSession).toHaveBeenCalledTimes(2)
+  })
+
+  it("reuses one instance for a callback that builds adapters, hooks, policy, and plugins from env and requestOrigin", async () => {
+    let members = "alice@example.com"
+    let secret = "first-secret-at-least-32-bytes-long"
+    const makeAdapter = () => () => ({ id: "drizzle" })
+    const makePlugin = (origin: string) => ({
+      endpoints: { check: () => origin },
+      id: "example-plugin",
+      options: { origin },
+    })
+    const definition = defineAuth(({ env, requestOrigin }) => ({
+      access: { policy: { allow: ({ user }) => String(env.members).includes(user.email) } },
+      appName: "ViteHub",
+      baseURL: requestOrigin,
+      database: makeAdapter() as never,
+      databaseHooks: { user: { create: { before: async user => (String(env.members).includes(user.email) ? { data: user } : false) } } },
+      plugins: [
+        ...mcpOAuth({ loginPage: "/oauth", resource: `${requestOrigin}/mcp` }),
+        makePlugin(requestOrigin) as never,
+      ],
+      secret: (env.secret as SecretEnv<string>).unseal(),
+    }))
+    setAuthRuntimeEnvResolver(() => ({
+      members,
+      secret: new SecretEnv(secret),
+    }), definition)
+
+    const guard = withAuth(() => "ok", definition)
+    await guard(request("https://app.example/one"))
+    await guard(request("https://app.example/two"))
+    expect(provider.betterAuth).toHaveBeenCalledOnce()
+
+    members = "bob@example.com"
+    await guard(request("https://app.example/three"))
+    expect(provider.betterAuth).toHaveBeenCalledTimes(2)
+
+    secret = "second-secret-at-least-32-bytes-long"
+    await guard(request("https://app.example/four"))
+    expect(provider.betterAuth).toHaveBeenCalledTimes(3)
+
+    setAuthRuntimeEnvResolver(undefined, definition)
+  })
+
+  it("does not share an instance when a callback wraps a per-request env binding in an adapter closure", async () => {
+    class D1Binding {}
+    const definition = defineAuth(({ env }) => ({
+      appName: "ViteHub",
+      database: (() => env.DB) as never,
+    }))
+    setAuthRuntimeEnvResolver(() => ({ DB: new D1Binding() }), definition)
+
+    const guard = withAuth(() => "ok", definition)
+    await guard(request("https://app.example/one"))
+    await guard(request("https://app.example/two"))
+    expect(provider.betterAuth).toHaveBeenCalledTimes(2)
+    setAuthRuntimeEnvResolver(undefined, definition)
+  })
+
+  it("skips async getter entries on null-prototype Server Env namespaces without invoking them", async () => {
+    const asyncGetter = vi.fn(() => {
+      throw new Error("async env provider must not be read synchronously")
+    })
+    const definition = defineAuth(({ env, requestOrigin }) => ({
+      appName: "ViteHub",
+      baseURL: requestOrigin,
+      database: (() => "adapter") as never,
+      secret: (env.secret as SecretEnv<string>).unseal(),
+    }))
+    setAuthRuntimeEnvResolver(() => {
+      const namespace = Object.create(null) as Record<string, unknown>
+      namespace.secret = new SecretEnv("namespace-secret-at-least-32-bytes")
+      Object.defineProperty(namespace, "asyncToken", { enumerable: true, get: asyncGetter })
+      return namespace
+    }, definition)
+
+    const guard = withAuth(() => "ok", definition)
+    await guard(request("https://app.example/one"))
+    await guard(request("https://app.example/two"))
+    expect(provider.betterAuth).toHaveBeenCalledOnce()
+    expect(asyncGetter).not.toHaveBeenCalled()
+    setAuthRuntimeEnvResolver(undefined, definition)
+  })
+
+  it("rebuilds when a callback switches closures or returns distinct bound functions", async () => {
+    let allow = true
+    const switched = defineAuth(() => ({
+      access: { policy: { allow: allow ? () => true : () => false } },
+      appName: "ViteHub",
+      database: "memory",
+    }))
+    const switchedGuard = withAuth(() => "ok", switched)
+    await switchedGuard(request("https://app.example/one"))
+    await switchedGuard(request("https://app.example/two"))
+    expect(provider.betterAuth).toHaveBeenCalledOnce()
+    allow = false
+    await switchedGuard(request("https://app.example/three"))
+    expect(provider.betterAuth).toHaveBeenCalledTimes(2)
+
+    provider.betterAuth.mockClear()
+    const base = function check(this: { ok: boolean }) { return this.ok }
+    const bound = defineAuth(() => ({
+      access: { policy: { allow: base.bind({ ok: true }) } },
+      appName: "ViteHub",
+      database: "memory",
+    }))
+    const boundGuard = withAuth(() => "ok", bound)
+    await boundGuard(request("https://app.example/one"))
+    await boundGuard(request("https://app.example/two"))
+    expect(provider.betterAuth).toHaveBeenCalledTimes(2)
+  })
+
+  it("reuses mcpOAuth() plugins for equal options and separates different resources", () => {
+    const first = mcpOAuth({ loginPage: "/oauth", resource: "https://one.example/mcp" })
+    const second = mcpOAuth({ loginPage: "/oauth", resource: "https://one.example/mcp" })
+    const third = mcpOAuth({ loginPage: "/oauth", resource: "https://two.example/mcp" })
+    expect(second).not.toBe(first)
+    expect(second[0]).toBe(first[0])
+    expect(second[1]).toBe(first[1])
+    expect(second[2]).toBe(first[2])
+    expect(third[1]).not.toBe(first[1])
   })
 })

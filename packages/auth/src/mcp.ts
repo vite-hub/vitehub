@@ -6,6 +6,7 @@ import { isRecord } from "@vite-hub/internal/object"
 import { clientRequestOrigin } from "./client-request.ts"
 import { mcpConsentClaim, mcpRegistrationPluginId } from "./mcp-config.ts"
 import { appAuth, baseScopes, pathOf, stateOf } from "./mcp-token.ts"
+import { optionsKey, registerOptionsKey } from "./options-key.ts"
 
 import type { BetterAuthPlugin } from "better-auth"
 import type { McpOAuthAuth } from "./mcp-token.ts"
@@ -104,6 +105,9 @@ function registrationLimits(options: McpOAuthOptions): BetterAuthPlugin {
   }
 }
 
+const maxMcpOAuthCache = 16
+const mcpOAuthCache = new Map<string, McpOAuthPlugins>()
+
 /**
  * The Better Auth plugins that let MCP clients sign in to an MCP server of the app with OAuth 2.1: `jwt()` signs the
  * access tokens for the resource, and `oauthProvider()` registers clients, shows the login and consent pages, and issues
@@ -125,8 +129,17 @@ function registrationLimits(options: McpOAuthOptions): BetterAuthPlugin {
  * ```
  */
 export function mcpOAuth(options: McpOAuthOptions): McpOAuthPlugins {
+  const cacheKey = optionsKey(options)
+  if (cacheKey !== undefined) {
+    const cached = mcpOAuthCache.get(cacheKey)
+    if (cached) {
+      mcpOAuthCache.delete(cacheKey)
+      mcpOAuthCache.set(cacheKey, cached)
+      return [...cached]
+    }
+  }
   const resources = typeof options.resource === "string" ? [options.resource] : [...options.resource]
-  return [
+  const plugins: McpOAuthPlugins = [
     jwt({ disableSettingJwtHeader: true, ...(options.issuer ? { jwt: { issuer: options.issuer.replace(/\/+$/, "") } } : {}) }),
     oauthProvider({
       allowDynamicClientRegistration: true,
@@ -156,6 +169,15 @@ export function mcpOAuth(options: McpOAuthOptions): McpOAuthPlugins {
     }),
     registrationLimits(options),
   ]
+  if (cacheKey !== undefined) {
+    registerOptionsKey(plugins[0], `mcp-oauth:jwt:${cacheKey}`)
+    registerOptionsKey(plugins[1], `mcp-oauth:provider:${cacheKey}`)
+    registerOptionsKey(plugins[2], `mcp-oauth:registration:${cacheKey}`)
+    if (mcpOAuthCache.size >= maxMcpOAuthCache) mcpOAuthCache.delete(mcpOAuthCache.keys().next().value!)
+    mcpOAuthCache.set(cacheKey, plugins)
+    return [...plugins]
+  }
+  return plugins
 }
 
 /** Options of {@link serveMcpOAuthDiscovery}. */

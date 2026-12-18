@@ -31,7 +31,7 @@ import { endpointRateLimitRules } from "./rate-limit-endpoints.ts"
 import { createSessionRefreshPlugin } from "./session-refresh.ts"
 import { authErrorDiagnostics } from "./error-diagnostics.ts"
 import { normalizeAuthBasePath } from "./shared.ts"
-import { optionsKey } from "./options-key.ts"
+import { callbackOptionsKey, envOptionsKey, optionsKey } from "./options-key.ts"
 import { authCloudflareEnv } from "./request.ts"
 import { validateAuthAccessPolicy, validateAuthAccessRouteRoles, validateAuthComponents } from "./definition.ts"
 import { createAccessPolicyPlugin } from "./access-policy.ts"
@@ -260,27 +260,39 @@ export function resolveAuthOptions(
   const clientUrlOrigin = client ? publicOrigin ?? new URL(client.url).origin : undefined
   const proxiedOrigin = client ? publicOrigin ?? forwardedRequestOrigin(client) : undefined
   const resolveAt = (origin: string | undefined) => {
+    let readRequest = false
     const context: AuthRuntimeContext = {
       env,
-      ...(request ? { request } : {}),
       requestOrigin: usesContext && origin ? origin : "http://localhost",
+    }
+    if (request) {
+      Object.defineProperty(context, "request", {
+        configurable: true,
+        enumerable: true,
+        get() {
+          readRequest = true
+          return request
+        },
+      })
     }
     // SAFETY: The callback returns AuthRuntimeOptions and the static branch is typed as AuthRuntimeOptions by AuthDefinition.
     const declared = (callback
       // SAFETY: `callback` is true only when definition.options is the AuthDefinitionResolver branch.
       ? (definition.options as AuthDefinitionResolver)(context)
       : definition.options) as AuthRuntimeOptions & Record<string, unknown>
-    return { declared, trusted: trustsProxyHeaders(declared) }
+    return { declared, readRequest, trusted: trustsProxyHeaders(declared) }
   }
   let resolved = resolveAt(clientUrlOrigin)
   if (request && callback && resolved.trusted && proxiedOrigin !== clientUrlOrigin) {
     const forwarded = resolveAt(proxiedOrigin)
-    resolved = forwarded.trusted ? forwarded : {
-      trusted: false,
+    const readRequest = resolved.readRequest || forwarded.readRequest
+    resolved = forwarded.trusted ? { ...forwarded, readRequest } : {
       declared: { ...resolved.declared, advanced: { ...resolved.declared.advanced, trustedProxyHeaders: false } },
+      readRequest,
+      trusted: false,
     }
   }
-  const { declared, trusted } = resolved
+  const { declared, readRequest, trusted } = resolved
   let requestRuntimeOptions = (callback ? declared : {}) as AuthRuntimeOptions & Record<string, unknown>
   if (client) {
     const requestOrigin = trusted && proxiedOrigin ? proxiedOrigin : client.url
@@ -311,6 +323,11 @@ export function resolveAuthOptions(
       const snapshot = resolveSnapshot()
       const database = authDatabaseName(snapshot.database)
       const keyed = database === undefined ? snapshot : { ...snapshot, database: undefined }
+      if (callback && !readRequest) {
+        const envKey = envOptionsKey(env)
+        const snapshotKey = callbackOptionsKey([keyed, database ?? null, resolveEnvironment()])
+        return envKey !== undefined && snapshotKey !== undefined ? `${envKey}|${snapshotKey}` : undefined
+      }
       return optionsKey([keyed, database ?? null, resolveEnvironment()])
     },
     requestRuntimeOptions,

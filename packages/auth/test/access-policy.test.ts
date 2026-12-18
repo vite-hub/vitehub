@@ -221,4 +221,31 @@ describe("access.policy", () => {
 
     expect(() => createAuth(definition)).toThrow(expect.objectContaining({ code: "AUTH_C0066" }))
   })
+
+  it("reuses the recheck cache across requests for a Definition callback that constructs policy and adapter per call", async () => {
+    const db: Record<string, MemoryRow[]> = { account: [], session: [], user: [], verification: [openSignUpRow()] }
+    let calls = 0
+    const definition = defineAuth(({ requestOrigin }) => ({
+      access: {
+        policy: {
+          allow: () => {
+            calls++
+            return true
+          },
+          recheck: "5m",
+        },
+      },
+      baseURL: requestOrigin,
+      database: memoryAdapter(db),
+      emailAndPassword: { enabled: true },
+      secret,
+    }))
+    const cookie = cookieHeader(await signUp(definition))
+    expect(calls).toBe(1)
+
+    for (let index = 0; index < 3; index++) {
+      expect(await (await getSession(definition, cookie)).json()).toMatchObject({ user: { email: "ada@example.com" } })
+    }
+    expect(calls).toBe(1)
+  })
 })
