@@ -16,7 +16,7 @@
 import { ForgeApiError, InsufficientScopeError, NotFoundError, RateLimitedError, TokenRevokedError, UnsupportedOperationError } from "forges"
 import type { Label, ThreadRef } from "forges"
 
-import { mapTasks } from "./github.ts"
+import { mapTasks } from "./checklist.ts"
 import type { Ticket, TicketChecklistItem, TicketEvent, TicketOptions, TicketPerson, TicketPriority, TicketProvider, TicketRef, TicketState, TicketStateType } from "./model.ts"
 
 const source = "airtable"
