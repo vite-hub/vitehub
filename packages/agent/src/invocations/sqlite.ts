@@ -1,6 +1,6 @@
 import { normalizeAgentInvocationListOptions } from "./list-options.ts"
 
-import { applyAgentInvocationStoreUpdate, markInstanceLocalAgentInvocationStore } from "../invocations.ts"
+import { applyAgentInvocationStoreUpdateWithBudget, markInstanceLocalAgentInvocationStore, serializedObservationsByteLength } from "../invocations.ts"
 import { countRetentionDue, createSizeRetentionCadence } from "./retention.ts"
 import { normalizeRetention } from "../internal/retention-policy.ts"
 import { searchableAgentInvocationText } from "./search.ts"
@@ -13,6 +13,7 @@ import type {
   AgentInvocationGetOptions,
   AgentInvocationListOptions,
   AgentInvocationListResult,
+  AgentInvocationObservationBudgetState,
   AgentInvocationPruneResult,
   AgentInvocationRecord,
   AgentInvocationSummary,
@@ -52,6 +53,8 @@ const incrementalVacuumPages = 1000
 const walSizeLimitBytes = 64 * 1024 * 1024
 const backfillPageSize = 100
 const observationInsertChunkSize = 200
+const maxCachedActiveInvocations = 64
+const maxCachedObservationBytes = 32 * 1024 * 1024
 const searchVersion = 3
 const terminalStatuses = ["completed", "failed", "cancelled"] as const
 
@@ -336,6 +339,14 @@ interface PendingUpdate {
   resolve: (record: AgentInvocationRecord | undefined) => void
 }
 
+interface CachedActiveInvocation {
+  maxPosition: number
+  observationBytes: number
+  rawRecord: string
+  rows: { observation: string, position: number }[]
+  id: string
+}
+
 const ownedClients = new WeakSet<Client>()
 
 function isLocalLibsqlStore({ client, url }: LibsqlAgentInvocationStoreOptions): boolean {
@@ -396,13 +407,18 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
   }
   const table = tableName(options.tablePrefix)
   const observationTable = `${table}_observations`
-  const insertObservationRows = (sequence: number, observations: readonly TraceEventLogEntry[]): InStatement[] => {
+  const insertObservationRows = (
+    sequence: number,
+    observations: readonly TraceEventLogEntry[],
+    serialized?: ReadonlyMap<TraceEventLogEntry, string>,
+    returningPosition = false,
+  ): InStatement[] => {
     const statements: InStatement[] = []
     for (let start = 0; start < observations.length; start += observationInsertChunkSize) {
       const chunk = observations.slice(start, start + observationInsertChunkSize)
       statements.push({
-        args: chunk.flatMap(observation => [sequence, stringify(observation)]),
-        sql: `INSERT INTO ${observationTable} (invocation_sequence, observation) VALUES ${chunk.map(() => "(?, ?)").join(", ")}`,
+        args: chunk.flatMap(observation => [sequence, serialized?.get(observation) ?? stringify(observation)]),
+        sql: `INSERT INTO ${observationTable} (invocation_sequence, observation) VALUES ${chunk.map(() => "(?, ?)").join(", ")}${returningPosition ? " RETURNING position" : ""}`,
       })
     }
     return statements
@@ -449,9 +465,34 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
     writes = result.then(() => undefined, () => undefined)
     return result
   }
+  const activeObservations = new Map<number, CachedActiveInvocation>()
+  let cachedObservationBytes = 0
+  const forgetActiveInvocation = (sequence: number) => {
+    const previous = activeObservations.get(sequence)
+    if (!previous) return
+    cachedObservationBytes -= previous.observationBytes
+    activeObservations.delete(sequence)
+  }
+  const rememberActiveInvocation = (sequence: number, entry: CachedActiveInvocation) => {
+    forgetActiveInvocation(sequence)
+    if (entry.observationBytes > maxCachedObservationBytes) return
+    activeObservations.set(sequence, entry)
+    cachedObservationBytes += entry.observationBytes
+    while (activeObservations.size > maxCachedActiveInvocations || cachedObservationBytes > maxCachedObservationBytes) {
+      const oldest = activeObservations.keys().next().value
+      if (oldest === undefined) break
+      forgetActiveInvocation(oldest)
+    }
+  }
+  const forgetActiveInvocationById = (id: string) => {
+    for (const [sequence, entry] of activeObservations) {
+      if (entry.id === id) forgetActiveInvocation(sequence)
+    }
+  }
   const pendingUpdates = new Map<string, Map<string | undefined, PendingUpdate[]>>()
   const applyUpdateBatch = async (id: string, claimId: string | undefined, inputs: AgentInvocationStoreUpdateInput[]): Promise<Array<AgentInvocationRecord | Error | undefined>> => {
     const client = await initialize()
+    const mayBecomeTerminal = inputs.some(input => input.status === "completed" || input.status === "failed" || input.status === "cancelled" || input.cancelRequestedAt !== undefined)
     return await retrySqliteBusy(async () => {
       await prepareWrite()
       const transaction = await client.transaction("write")
@@ -459,26 +500,55 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         if (synchronousNormal) await transaction.execute(walSizeLimit)
         const result = await transaction.execute({
           args: claimId === undefined ? [id] : [id, id, claimId],
-          sql: `SELECT sequence, search_version, record FROM ${table} WHERE id = ?${claimId === undefined
-            ? ""
-            : ` AND EXISTS (SELECT 1 FROM ${table}_claims WHERE id = ? AND claim_id = ?)`} LIMIT 1`,
+          sql: `SELECT sequence, search_version, record,
+            (SELECT count(*) FROM ${observationTable} WHERE invocation_sequence = ${table}.sequence) AS observation_count,
+            (SELECT COALESCE(max(position), 0) FROM ${observationTable} WHERE invocation_sequence = ${table}.sequence) AS observation_max_position
+            FROM ${table} WHERE id = ?${claimId === undefined
+              ? ""
+              : ` AND EXISTS (SELECT 1 FROM ${table}_claims WHERE id = ? AND claim_id = ?)`} LIMIT 1`,
         })
         const row = result.rows[0]
-        const stored = row ? deserialize(row.record, row.sequence) : undefined
-        if (!row || !stored) {
+        if (!row) {
           await transaction.commit()
           return inputs.map(() => undefined)
         }
         const sequence = numberValue(row.sequence)
-        const rows = observationRows((await transaction.execute({
-          args: [sequence],
-          sql: `SELECT position, observation FROM ${observationTable} WHERE invocation_sequence = ? ORDER BY position`,
-        })).rows)
-        const record = rows.length ? { ...stored, observations: [...stored.observations, ...rows.map(row => row.observation)] } : stored
+        const rawRecord = typeof row.record === "string" ? row.record : undefined
+        const obsCount = numberValue(row.observation_count)
+        const obsMaxPosition = numberValue(row.observation_max_position)
+        const cached = !mayBecomeTerminal ? activeObservations.get(sequence) : undefined
+        const cacheHit = cached !== undefined
+          && rawRecord !== undefined
+          && cached.rawRecord === rawRecord
+          && cached.rows.length === obsCount
+          && cached.maxPosition === obsMaxPosition
+        const stored = deserialize(row.record, row.sequence)
+        if (!stored) {
+          await transaction.commit()
+          return inputs.map(() => undefined)
+        }
+        const rows = cacheHit
+          ? cached.rows.map(item => ({ observation: parsedObservation(item.observation)!, position: item.position }))
+          : obsCount === 0
+            ? []
+            : observationRows((await transaction.execute({
+                args: [sequence],
+                sql: `SELECT position, observation FROM ${observationTable} WHERE invocation_sequence = ? ORDER BY position`,
+              })).rows)
+        const record = rows.length ? { ...stored, observations: [...stored.observations, ...rows.map(item => item.observation)] } : stored
+        const serializedAdded = new Map<TraceEventLogEntry, string>()
+        const budgetState: AgentInvocationObservationBudgetState = {
+          bytes: cacheHit
+            ? cached.observationBytes
+            : mayBecomeTerminal
+              ? undefined
+              : serializedObservationsByteLength(record.observations),
+          serialized: serializedAdded,
+        }
         let updated = record
         const results = inputs.map((input) => {
           try {
-            updated = applyAgentInvocationStoreUpdate(updated, input)
+            updated = applyAgentInvocationStoreUpdateWithBudget(updated, input, budgetState)
             return updated
           }
           catch (error) {
@@ -515,14 +585,41 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
         else if (rows.length) {
           await transaction.execute({ args: [sequence], sql: `DELETE FROM ${observationTable} WHERE invocation_sequence = ?` })
         }
-        const inserted = insertObservationRows(sequence, terminal ? [] : changes ? changes.added : updated.observations)
+        const addedObservations = terminal ? [] : changes ? changes.added : updated.observations
+        const canCacheAfterCommit = !terminal && changes !== undefined && budgetState.bytes !== undefined
+        const inserted = insertObservationRows(sequence, addedObservations, serializedAdded, canCacheAfterCommit)
+        const insertedPositions: number[] = []
         for (const statement of inserted) {
-          await transaction.execute(statement)
+          const insertedResult = await transaction.execute(statement)
+          if (canCacheAfterCommit) {
+            for (const insertedRow of insertedResult.rows) {
+              insertedPositions.push(numberValue(insertedRow.position))
+            }
+          }
         }
         if (terminal) {
           await prune(transaction)
         }
         await transaction.commit()
+        if (canCacheAfterCommit && insertedPositions.length === addedObservations.length) {
+          const removedSet = changes.removed.length ? new Set(changes.removed) : undefined
+          const previous = cacheHit ? cached.rows : rows.map(item => ({ observation: stringify(item.observation), position: item.position }))
+          const nextRows = removedSet ? previous.filter(item => !removedSet.has(item.position)) : previous.slice()
+          for (let index = 0; index < addedObservations.length; index++) {
+            const added = addedObservations[index]!
+            nextRows.push({ observation: serializedAdded.get(added) ?? stringify(added), position: insertedPositions[index]! })
+          }
+          rememberActiveInvocation(sequence, {
+            maxPosition: nextRows.length ? nextRows.at(-1)!.position : 0,
+            observationBytes: budgetState.bytes!,
+            rawRecord: serializedRow,
+            rows: nextRows,
+            id,
+          })
+        }
+        else {
+          forgetActiveInvocation(sequence)
+        }
         recordWrite(serializedRow.length + inserted.reduce((bytes, statement) => bytes + statementTextLength(statement), 0), terminal)
         return results
       }
@@ -1049,7 +1146,10 @@ function createSqliteJournalStore(options: LibsqlAgentInvocationStoreOptions, ba
             { args: [id, id], sql: `DELETE FROM ${table}_claims WHERE id = ? AND NOT EXISTS (SELECT 1 FROM ${table} WHERE id = ?)` },
             { args: [id], sql: `SELECT 1 FROM ${table} WHERE id = ? LIMIT 1` },
           ])
-          if (results[0]!.rowsAffected > 0) return "deleted"
+          if (results[0]!.rowsAffected > 0) {
+            forgetActiveInvocationById(id)
+            return "deleted"
+          }
           return results[2]!.rows.length ? "not-terminal" : "not-found"
         })
       })
