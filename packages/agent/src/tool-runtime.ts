@@ -365,9 +365,14 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
 /**
  * Run plugin `PreToolUse` before each call and `PostToolUse` after each completed call, both with one `tool_use_id`.
  * `before` throws to deny the call. A call that a tool policy stopped or held for approval, or that the turn aborted,
- * has no completed result, so it gets no `after`.
+ * has no completed result, so it gets no `after`. `withContext` puts the `PostToolUse` context in the output, for a
+ * Driver that cannot add it to the next step.
  */
-export function withPluginToolHooks<TTools extends AgentToolSet | undefined>(tools: TTools, hooks: Pick<PluginHookTurn, "afterTool" | "beforeTool"> | undefined): TTools {
+export function withPluginToolHooks<TTools extends AgentToolSet | undefined>(
+  tools: TTools,
+  hooks: Pick<PluginHookTurn, "afterTool" | "beforeTool"> | undefined,
+  withContext?: (output: unknown, context: string[]) => unknown,
+): TTools {
   if (!hooks || !tools) return tools
 
   // SAFETY: Every tool key and field is preserved; execute returns the output of the tool.
@@ -389,8 +394,8 @@ export function withPluginToolHooks<TTools extends AgentToolSet | undefined>(too
         if (!context?.abortSignal?.aborted && code !== "APPROVAL_REQUIRED" && code !== "CAPABILITY_DENIED") await hooks.afterTool({ ...call, error })
         throw error
       }
-      await hooks.afterTool({ ...call, output })
-      return output
+      const added = await hooks.afterTool({ ...call, output })
+      return withContext && added.length ? withContext(output, added) : output
     }
     approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
     return [name, copyToolWithOverrides(tool, { execute: wrappedExecute })]

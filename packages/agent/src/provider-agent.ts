@@ -12,6 +12,7 @@ import { protectGeneratedProviderGitFiles, unmergedProviderGitFiles } from "./in
 import { preparedProviderCheckoutHead } from "./internal/prepared-provider-checkout.ts"
 import { installCodexPlugins } from "./internal/codex-plugins.ts"
 import { getLoadedPlugins } from "./internal/plugin-loader.ts"
+import { getPluginHooks, openPluginHookTurn, pluginHookSessionId } from "./internal/plugin-hooks.ts"
 import { pluginDiagnostics } from "./plugin-diagnostics.ts"
 import { codexConfigArg, codexDeveloperInstructionsArg, codexDeveloperInstructionsMaxBytes, codexLaunchArgs, withCodexIsolation } from "./internal/codex-launch-args.ts"
 import { agentDriverGatewayReplacesHome, agentDriverSessionModel, materializeAgentDriverGatewayHome, resolveAgentDriverGateway, withAgentDriverGatewayEnvironment } from "./internal/agent-gateway.ts"
@@ -65,7 +66,7 @@ import { isAuxiliaryAgentAdapterContext, markAuxiliaryMessageChannelInstructionC
 import { attachmentStringBytes, currentInputAttachments, isArrayBufferValue, isAttachmentBlob, isAttachmentPart, isUint8ArrayValue, resolveAttachmentData } from "./messages.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 export { isArrayBufferValue, isBlobValue, isUint8ArrayValue } from "./messages.ts"
-import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget } from "./tool-runtime.ts"
+import { approveAgentToolRequest, executeApprovedAgentTool, withAgentToolExecutionBudget, withPluginToolHooks } from "./tool-runtime.ts"
 import { agentInvocationTraceIdContextKey, createAgentStreamEventTracer, rememberProviderUsage, traceAgentEvent, traceAgentInputAttachments } from "./trace.ts"
 import { attachmentFetchFailure, inputAttachmentEntry, retainedUserMessages, selectedOutAttachments } from "./internal/input-attachments.ts"
 import type { InputAttachmentOrigin, InputAttachmentsReport } from "./internal/input-attachments.ts"
@@ -1459,9 +1460,12 @@ async function validateToolInputUntilCanceled(tool: AgentToolDefinition, input: 
   }
 }
 
+function toolText(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value) ?? String(value)
+}
+
 function toolResult(value: unknown) {
-  const text = typeof value === "string" ? value : JSON.stringify(value) ?? String(value)
-  return { content: [{ text, type: "text" as const }] }
+  return { content: [{ text: toolText(value), type: "text" as const }] }
 }
 
 async function startToolServer(
@@ -2534,7 +2538,7 @@ async function* runProvider<
   let unregister: (() => void) | undefined
   try {
     const started = await startProviderDriver(state, { auxiliary, capabilityApprovalIds, capabilityApprovals, chatgptExpiry, context, emitToolEvent, emulated, keyAttempt, options, resumeInstructions: memoryResumeState?.instructions, sessionLog, threadId })
-    const { attachmentReport, attachments, gateway, prompt, resumed, session, turnInstructions } = started
+    const { attachmentReport, attachments, gateway, plugins, prompt, resumed, session, turnInstructions } = started
     const invocationId = ownedAgentInvocationControlId(context.runtime)
     let activeTurn: Turn | undefined
     let drainingSteering = false
@@ -2551,7 +2555,9 @@ async function* runProvider<
             const pending = new Promise<void>((resolve) => { finishSteering = resolve })
             pendingSteering.add(pending)
             try {
-              const result = await activeTurn.steer(text)
+              const reviewed = await plugins?.review(text) ?? { context: [] }
+              if ("denied" in reviewed) return { outcome: "unsupported", reason: reviewed.denied }
+              const result = await activeTurn.steer([text, ...reviewed.context].join("\n\n"))
               if (result !== "accepted") return result
               if (!acceptingSteering) return "unavailable"
               const id = crypto.randomUUID()
@@ -2576,14 +2582,15 @@ async function* runProvider<
         get support() { return { respond: true, steer: session.capabilities.steer && activeTurn !== undefined && acceptingSteering && !drainingSteering } },
       })
     }
-    const turn = await waitForProviderOperation(
-      session.start({ attachments, text: turnInstructions ? `${turnInstructions}\n\n${prompt}` : prompt }),
+    const startTurn = async (input: Parameters<Session["start"]>[0]) => activeTurn = await waitForProviderOperation(
+      session.start(input),
       effectiveSignal,
       lateTurn => finalizeDeferredRuntime(state, lateTurn),
       cleanup => deferRuntimeCleanup(state, cleanup),
       () => finalizeDeferredRuntime(state),
     )
-    activeTurn = turn
+    const promptContext = await plugins?.submit(prompt) ?? []
+    let turn = await startTurn({ attachments, text: [turnInstructions, prompt, ...promptContext].filter(Boolean).join("\n\n") })
     let rejectAbort: ((reason: unknown) => void) | undefined
     const aborted = new Promise<never>((_resolve, reject) => {
       rejectAbort = reject
@@ -2614,7 +2621,7 @@ async function* runProvider<
       run: context.runtime.run,
       runtime: context.runtime,
     }, attachmentReport), aborted])
-    const events = turn.events[Symbol.asyncIterator]()
+    let events = turn.events[Symbol.asyncIterator]()
     let nextEvent = events.next()
     for (;;) {
       if (pendingToolEvents.length) {
@@ -2704,9 +2711,18 @@ async function* runProvider<
         while (pendingToolEvents.length) yield pendingToolEvents.shift()!
       }
       if (chatgptExpiry && state.caught) throw state.caught
-      for (const event of normalized) yield event
+      const continuation = current.value.type === "terminal" && current.value.outcome === "completed" && !state.caught ? await plugins?.stop() : undefined
+      for (const event of normalized) {
+        if (!continuation || event.type !== "finish") yield event
+      }
       if (state.caught) throw state.caught
-      if (current.value.type === "terminal") break
+      if (continuation) {
+        turn = await startTurn({ text: continuation.join("\n\n") })
+        events = turn.events[Symbol.asyncIterator]()
+        acceptingSteering = true
+        drainingSteering = false
+      }
+      else if (current.value.type === "terminal") break
       nextEvent = events.next()
     }
   }
@@ -3009,7 +3025,18 @@ async function startProviderDriver<
     claudePluginArgs = staged.launchArgs
   }
   if (emulatedCodexHome) state.providerRuntimeEnvironment.CODEX_HOME = emulatedCodexHome
-  const providerAgentTools = withAgentToolExecutionBudget(context.tools ?? {}, context.executionBudget)
+  const hooks = auxiliary ? undefined : getPluginHooks(context.context)
+  const plugins = hooks && openPluginHookTurn(hooks, {
+    cwd: state.providerCwd,
+    newSession: !context.messages.some(message => message.role === "assistant"),
+    sessionId: pluginHookSessionId(context),
+    signal: effectiveSignal,
+  })
+  const providerAgentTools = withPluginToolHooks(
+    withAgentToolExecutionBudget(context.tools ?? {}, context.executionBudget),
+    plugins,
+    (output, added) => [toolText(output), ...added].join("\n\n"),
+  )
   const toolNames = Object.keys(providerAgentTools)
   const nativeUnattendedTools = options.provider === "codex" && options.permissions === "allow-edits-unattended" && toolNames.length > 0
   if (nativeUnattendedTools) {
@@ -3421,7 +3448,7 @@ async function startProviderDriver<
     await state.sessionStore.begin({ cursor: session.cursor, instructions: state.developerInstructionsDigest }, context.runtime.run.messageId)
     state.sessionBegun = true
   }
-  return { attachmentReport, attachments, gateway, prompt, resumed, session, turnInstructions }
+  return { attachmentReport, attachments, gateway, plugins, prompt, resumed, session, turnInstructions }
 }
 
 function shellArgTokens(input: string): string[] {
