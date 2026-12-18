@@ -175,6 +175,48 @@ export default defineNuxtModule({
 
 The tag is a claim from the page. Check it against the Forge before you act on it, for example by finding a deployment of that commit at the page's origin. In GitHub Actions on a `pull_request` event, `readForgeBuild` takes the head commit from the event payload, not `GITHUB_SHA`, which is the test merge commit.
 
+## Read the ticket of a pull request
+
+`@vite-hub/forge/tickets` reads the ticket that a pull request implements, with one shape for every tracker, so a page can show the ticket and its history without tracker code. `githubTickets()` is the adapter for GitHub Issues.
+
+```ts [server/api/pulls/[number]/ticket.get.ts]
+import { defineEventHandler, getRouterParam, HTTPError } from 'vite-hub/server'
+import { repoRef, useForge } from 'vite-hub/forge'
+import { githubTickets } from '@vite-hub/forge/tickets'
+
+export default defineEventHandler(async (event) => {
+  const [error, github] = await useForge().provider({ repository: 'acme/web' })
+  if (error) throw new HTTPError({ status: 502, message: error.why })
+
+  const tickets = githubTickets(github)
+  const [ref] = await tickets.forPullRequest({
+    forge: github.forge,
+    instance: github.instance,
+    repo: repoRef(github, 'acme/web'),
+    kind: 'pull_request',
+    number: getRouterParam(event, 'number'),
+  })
+  if (!ref) return { capabilities: tickets.capabilities }
+
+  const [ticket, events] = await Promise.all([tickets.get(ref), tickets.events(ref)])
+  return { ticket, events, capabilities: tickets.capabilities }
+})
+```
+
+| Call | Returns |
+| --- | --- |
+| `githubTickets(provider)` | A `TicketProvider` for GitHub Issues, from a `forges` provider. Its `source` is `"github"`, and the key of a ticket is `owner/name#number`. |
+| `tickets.get(ref)` | The `Ticket`, or `undefined` when the tracker has no such ticket or the credentials cannot see it. |
+| `tickets.events(ref)` | `TicketEvent[]`, oldest first: `opened`, `state`, `assignment`, `label`, `comment` or `other`, each with `at`, `actor` and a `summary`. |
+| `tickets.forPullRequest(pull)` | The `TicketRef` of each ticket that the pull request implements. On GitHub, the issues that the pull request closes. |
+| `tickets.setState(ref, state)` | Moves the ticket to one of `ticket.states`, by id. On GitHub, `open` reopens the issue and the other ids close it with that reason. |
+| `tickets.setChecklistItem(ref, item, done)` | Ticks or clears one item of `ticket.checklist`, by id. On GitHub, it edits the task list in the issue body. |
+| `tickets.capabilities` | `{ events, setState, setChecklistItem }`. A tracker without one of the writes has `false` and no method, so check it before you show the control. |
+
+A `Ticket` has `ref`, `sourceName`, `url`, `title`, `description` (Markdown), `state`, `states`, `assignees`, `priority`, `labels`, `checklist`, `pullRequests`, `createdAt` and `updatedAt`. A state has an `id`, a `name` and a `type`: `backlog`, `unstarted`, `started`, `completed` or `canceled`. Use `type` to style a state, because each tracker has its own names. On GitHub the states are `open`, `completed`, `not_planned` and `duplicate`, the checklist is the task list (`- [ ]`) of the issue body, which `description` also holds, and `priority` is absent.
+
+GitHub lists the pull requests that close an issue only with a token. With an anonymous provider, `pullRequests` is empty and `forPullRequest()` rejects. `events()` reads the issue and its timeline, and `get()` reads the issue and the pull requests that close it, so each call sends two requests. `setChecklistItem()` reads the body and writes it back, so an edit of the body between the two is lost.
+
 ## Public imports
 
 `useForge()` and `checkForge()` are the app API. The other exports are the building blocks that ViteHub packages use.
