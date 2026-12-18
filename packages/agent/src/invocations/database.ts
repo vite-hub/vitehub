@@ -5,6 +5,7 @@ import { PgAsyncDatabase } from "drizzle-orm/pg-core/async/db"
 import type { SQLiteAsyncRaw } from "drizzle-orm/sqlite-core"
 import { useDatabase } from "@vite-hub/database"
 import { trackD1Database } from "@vite-hub/database/runtime/request-stats"
+import { d1AgentInvocationRetention } from "./d1-retention.ts"
 import { lazyAgentInvocationStore } from "./lazy-store.ts"
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { cachedChatStreamSql, postgresChatStreamSql } from "../internal/chat-stream-sql.ts"
@@ -168,6 +169,7 @@ export function databaseChatStreamSql(name = "default"): ChatStreamSql {
  */
 export function createDatabaseAgentInvocationStore(options: DatabaseAgentInvocationStoreOptions = {}): AgentInvocationStore {
   const { database: name = "default", ...storeOptions } = options
+  d1AgentInvocationRetention(storeOptions)
   const adapters = new WeakMap<object, InvocationDatabase>()
   const runtime = (): RuntimeDatabase => runtimeDatabase(name)
   let sqlite: Required<Omit<AgentInvocationStore, "open">> | undefined
