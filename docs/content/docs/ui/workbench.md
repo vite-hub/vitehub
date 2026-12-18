@@ -84,7 +84,7 @@ The home surface can't close or leave while it is the only tab in the main area,
 
 `putSurface` puts a surface in a place, and `locateSurface` says where one is:
 
-```ts
+```ts fragment
 workbench.value?.putSurface("changes", { kind: "split" }); // a new column on the right
 workbench.value?.putSurface("changes", { kind: "column", column: 0 }); // a tab in the first column
 workbench.value?.putSurface("changes", { kind: "panel" });
