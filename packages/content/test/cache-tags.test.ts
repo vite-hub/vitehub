@@ -1,0 +1,128 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { z } from "zod"
+
+import { documents } from "../src/collections.ts"
+import { defineContent } from "../src/index.ts"
+import { historyWorkspace } from "./history-workspace.ts"
+
+const cleanup: Array<() => Promise<void> | void> = []
+
+afterEach(async () => {
+  for (const dispose of cleanup.splice(0).reverse()) await dispose()
+})
+
+const fields = { title: z.string().min(1) }
+const hello = { data: { title: "Hello" }, body: "# Hello\n" }
+
+async function setup(invalidate: (tags: string[]) => Promise<void> | void, workspace?: string) {
+  const name = workspace ?? await historyWorkspace(cleanup)
+  const content = defineContent({
+    workspace: name,
+    collections: { posts: documents({ path: "posts/**/*.md", fields }), pages: documents({ path: "pages/**/*.md", fields }) },
+    invalidate,
+    logger: false,
+  })
+  cleanup.push(() => content.dispose())
+  return { content, posts: content.collection("posts"), workspace: name }
+}
+
+describe("content.tags()", () => {
+  it("returns the collection tag, and the document tag with an id", async () => {
+    const { content } = await setup(() => {})
+    expect(content.tags("posts")).toEqual(["content:posts"])
+    expect(content.tags("posts", "a")).toEqual(["content:posts", "content:posts:a"])
+  })
+
+  it("encodes the id, so any id is one valid tag", async () => {
+    const { content } = await setup(() => {})
+    expect(content.tags("posts", "2026/a b:c")).toEqual(["content:posts", "content:posts:2026%2Fa%20b%3Ac"])
+  })
+})
+
+describe("invalidate", () => {
+  it("is called once after a publish, with the collection tag and one tag per document", async () => {
+    const invalidate = vi.fn()
+    const { content, posts } = await setup(invalidate)
+    const a = await posts.save("a", hello)
+    const b = await posts.save("b", hello)
+    const result = await content.publish({ expect: [{ collection: "posts", id: "a", digest: a.digest }, { collection: "posts", id: "b", digest: b.digest }] })
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(invalidate).toHaveBeenCalledWith(["content:posts", "content:posts:a", "content:posts:b"])
+    expect(result.cache).toEqual({ dropped: ["content:posts", "content:posts:a", "content:posts:b"], failed: [] })
+  })
+
+  it("drops both ids of a rename", async () => {
+    const invalidate = vi.fn()
+    const { content, posts } = await setup(invalidate)
+    const saved = await posts.save("hello", hello)
+    await content.publish({ expect: [{ collection: "posts", id: "hello", digest: saved.digest }] })
+    invalidate.mockClear()
+    await posts.rename("hello", "hi")
+    await content.publish({ expect: [{ collection: "posts", id: "hello", digest: null }, { collection: "posts", id: "hi", digest: saved.digest }] })
+    expect(invalidate).toHaveBeenCalledWith(["content:posts", "content:posts:hello", "content:posts:hi"])
+  })
+
+  it("drops the document tag of a published deletion", async () => {
+    const invalidate = vi.fn()
+    const { content, posts } = await setup(invalidate)
+    const saved = await posts.save("a", hello)
+    await content.publish({ expect: [{ collection: "posts", id: "a", digest: saved.digest }] })
+    invalidate.mockClear()
+    await posts.remove("a")
+    await content.publish({ expect: [{ collection: "posts", id: "a", digest: null }] })
+    expect(invalidate).toHaveBeenCalledWith(["content:posts", "content:posts:a"])
+  })
+
+  it("is not called when nothing was published", async () => {
+    const invalidate = vi.fn()
+    const { content } = await setup(invalidate)
+    expect(await content.publish()).toEqual({ revision: null, documents: [] })
+    expect(invalidate).not.toHaveBeenCalled()
+  })
+
+  it("retries once, then keeps the publish and reports the tags it did not drop", async () => {
+    const invalidate = vi.fn().mockRejectedValue(new Error("kv is down"))
+    const { content, posts } = await setup(invalidate)
+    const saved = await posts.save("a", hello)
+    const result = await content.publish({ expect: [{ collection: "posts", id: "a", digest: saved.digest }] })
+    expect(invalidate).toHaveBeenCalledTimes(2)
+    expect(result.revision).not.toBeNull()
+    expect(await posts.get("a")).toMatchObject({ id: "a" })
+    expect(result.cache).toMatchObject({ dropped: [], failed: ["content:posts", "content:posts:a"], warning: { code: "CONTENT_INVALIDATE_FAILED" } })
+  })
+
+  it("succeeds when the retry works", async () => {
+    const invalidate = vi.fn().mockRejectedValueOnce(new Error("blip")).mockResolvedValue(undefined)
+    const { content, posts } = await setup(invalidate)
+    const saved = await posts.save("a", hello)
+    const result = await content.publish({ expect: [{ collection: "posts", id: "a", digest: saved.digest }] })
+    expect(result.cache).toEqual({ dropped: ["content:posts", "content:posts:a"], failed: [] })
+  })
+
+  it("drops only the tags of the published document when the next read refreshes the other collections", async () => {
+    const invalidate = vi.fn()
+    const { content, posts } = await setup(invalidate)
+    await content.list("posts")
+    await content.list("pages")
+    const saved = await posts.save("a", hello)
+    await content.publish({ expect: [{ collection: "posts", id: "a", digest: saved.digest }] })
+    await content.list("posts")
+    await content.list("pages")
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(invalidate).toHaveBeenCalledWith(["content:posts", "content:posts:a"])
+  })
+
+  it("drops the tags of the changed document when another writer moves the published head", async () => {
+    const invalidate = vi.fn()
+    const first = await setup(invalidate)
+    await first.content.list("posts")
+    await first.content.list("pages")
+    const second = await setup(() => {}, first.workspace)
+    const saved = await second.posts.save("a", hello)
+    await second.content.publish({ expect: [{ collection: "posts", id: "a", digest: saved.digest }] })
+    await first.content.list("posts")
+    await first.content.list("pages")
+    expect(invalidate).toHaveBeenCalledTimes(1)
+    expect(invalidate).toHaveBeenCalledWith(["content:posts", "content:posts:a"])
+  })
+})

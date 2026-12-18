@@ -90,6 +90,26 @@ export default defineHandler(async (event) => {
   `defineCachedHandler()` keep their own auto-imports and have no `tags`, so
   import the ViteHub ones from `vite-hub/cache`.
 
+## Drop cached entries when Content is published
+
+Content can drop tagged entries when it publishes. Pass `invalidateTag` as the `invalidate` option of `defineContent()`, and tag the cached function with `content.tags()`:
+
+```ts [server/utils/post.ts]
+import { defineCachedFunction } from "vite-hub/cache"
+import content from "../content"
+
+export const getPost = defineCachedFunction(
+  (id: string) => content.collection("posts").get(id),
+  { maxAge: 3600, getKey: (id: string) => id, tags: (id: string) => content.tags("posts", id) },
+)
+```
+
+`content.tags("posts", id)` is the collection tag plus the tag of that document. A publish drops the collection tag and the tag of each published document, so the next call runs again. See [Drop cached pages on publish](/docs/cms/configure#drop-cached-pages-on-publish).
+
+- Cloudflare KV can take up to 60 seconds to show the new tag record, so a cached page can stay old that long after a publish.
+- Without the `cache` mount, tags live in one server instance's memory. A publish on one instance does not drop entries on another.
+- Pages that route rules cache with `isr`, `swr` or `prerender` are not dropped. Content only drops entries cached with `vite-hub/cache`.
+
 ## Serve the stored value when a call fails
 
 An exchange-rate API, a price feed, or a GitHub read can fail for a few

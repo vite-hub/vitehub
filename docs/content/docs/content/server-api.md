@@ -95,6 +95,22 @@ Comark Content owns the parsed document cache. ViteHub sends each cache call to 
 | `content.cache.keys(name?)`, `content.cache.clear(name?)` | Lists or clears entries of one instance or all. |
 | `content.cache.snapshot(name, options?)` | Refreshes one instance and builds a Comark cache artifact. |
 
+### Cache tags
+
+`content.tags(collection, id?)` returns the tags to put on a cached function or handler from `vite-hub/cache`: the collection tag, and the document tag when you pass `id`. Each part is encoded, so any id is a valid tag. Pair it with the [`invalidate` option](/docs/cms/configure#drop-cached-pages-on-publish).
+
+```ts [server/utils/post.ts]
+import { defineCachedFunction } from "vite-hub/cache"
+import content from "../content"
+
+export const getPost = defineCachedFunction(
+  (id: string) => content.collection("posts").get(id),
+  { maxAge: 3600, getKey: (id: string) => id, tags: (id: string) => content.tags("posts", id) },
+)
+```
+
+`content.tags("posts", "a b")` returns `["content:posts", "content:posts:a%20b"]`.
+
 ### Types
 
 `vite dev` types the `data` of `content.get()`, `content.list()`, and `content.query()` for you. When the server starts, and again after Content changes, ViteHub writes `.vitehub/types/content.d.ts` from the schema of each Source and collection. A collection uses its fields. Comark infers the schema of a Source from its documents.
@@ -342,7 +358,7 @@ export async function publishAll() {
 | `ifHead` | Expected `published` head revision id, or `null` before the first publish. A different head throws `WORKSPACE_CONFLICT` with `details.ref` set to `published`. Without it, a concurrent publish is retried on the new head. |
 | `message`, `metadata` | Revision message and JSON-safe metadata. |
 
-`publish()` returns `{ revision, documents }`. `documents` lists each change as `{ collection, id, change }` with `add`, `update`, or `delete`, and `locale` in a collection with locales. Without `expect`, a collection with locales publishes every locale. `revision` is `null` when nothing differed from the draft. Files outside the collection paths are not published.
+`publish()` returns `{ revision, documents }`. `documents` lists each change as `{ collection, id, change }` with `add`, `update`, or `delete`, and `locale` in a collection with locales. Without `expect`, a collection with locales publishes every locale. `revision` is `null` when nothing differed from the draft. Files outside the collection paths are not published. With the [`invalidate` option](/docs/cms/configure#drop-cached-pages-on-publish), the result also has `cache: { dropped, failed }`, the cache tags that the publish dropped and the ones it could not, plus a `warning` with the code `CONTENT_INVALIDATE_FAILED` when `failed` is not empty. `content.publish` in the Console, CLI and MCP reports "Dropped N cache tags" and lists them.
 
 ### Publish what was reviewed
 

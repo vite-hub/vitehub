@@ -320,6 +320,10 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass a glob such as `'posts/**/*.md'`, relative to the folder you run the command in, that matches at least one file. Quote it, so the shell does not expand it.",
       why: ({ pattern }: { pattern: string }) => `[vitehub] vitehub content infer found no file for ${JSON.stringify(pattern)}.`,
     },
+    CONTENT_INVALIDATE_FAILED: {
+      fix: "Check that the cache storage is reachable, then call `invalidateTag()` with the tags in `result.cache.failed`, or run `vitehub cache delete`. The documents are published.",
+      why: ({ tags }: { tags: readonly string[] }) => `[vitehub] Content published, but defineContent({ invalidate }) failed twice, so these cache tags are still cached: ${tags.join(", ")}.`,
+    },
     CONTENT_LIVE_DOCUMENT_HELD: {
       why: ({ holder }: { holder: string }) => `${holder} is editing this document alone. Live edits save once they stop or someone takes over.`,
       fix: "Wait until the person that the message names stops editing, or take over their edit lease. Then open the live document again.",

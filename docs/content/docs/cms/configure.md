@@ -163,6 +163,23 @@ It is a normal pull request: review it, wait for checks, and merge it any way. M
 - **A refused pull request leaves nothing behind.** If GitHub refuses to open it, Content deletes the publish branch and throws GitHub's reason.
 - **Publish branches.** Content never deletes a branch after it opens the pull request. Turn on "Automatically delete head branches" in the repository settings, or delete them yourself. `status()` finds pending documents from the `vitehub/publish/` branches and their open pull requests, not from commit messages, so a pull request with a rewritten commit still shows.
 
+## Drop cached pages on publish
+
+Pass `invalidate` to `defineContent()`, so a publish drops the cached functions and handlers that show the published documents. Use `invalidateTag` from `vite-hub/cache`.
+
+```ts [server/content.ts]
+import { invalidateTag } from "vite-hub/cache"
+
+export default defineContent({
+  collections: { posts },
+  invalidate: invalidateTag,
+})
+```
+
+After a publish commit, Content calls `invalidate` once with the collection tag and one tag per published document. A rename drops both ids, and a published deletion drops the document tag. A scheduled publish goes through `publish()`, so it drops tags too. If the call throws, Content tries once more. If it fails again, the publish stays a success, Content logs `CONTENT_INVALIDATE_FAILED`, and `result.cache.failed` lists the tags that are still cached. Put the tags on the cache with [`content.tags()`](/docs/content/server-api#cache-tags), and read the [limits](/docs/guides/cache-server-results#drop-cached-entries-when-content-is-published).
+
+With [pull request mode](#pull-request-mode), nothing is published until the merge. The tags drop when the instance sees the new `branch` head: the collection tag and the tag of each document the merge changed. The same happens on every other server instance, and when someone pushes to the branch outside `publish()`. A collection with no changed document drops nothing.
+
 ## Take over the Database
 
 To set the Database yourself, for example its connection URL or Cloudflare D1 options, add `server/databases/default.ts`. The store's tables then go to your Definition instead of the implicit `default` Database. It keeps `server/databases/default/migrations/`, so existing migrations still apply.
