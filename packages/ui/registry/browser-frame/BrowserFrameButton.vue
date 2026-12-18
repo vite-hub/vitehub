@@ -12,7 +12,7 @@ defineSlots<{ default?: () => unknown }>();
   <Tooltip :label="label">
     <TooltipTrigger>
       <template #render="{ props: part }">
-        <a v-if="href" v-bind="{ ...part, ...$attrs }" :aria-label="label" data-slot="browser-frame-button" :href="href" rel="noopener" target="_blank"><slot /></a>
+        <a v-if="href" v-bind="{ ...part, ...$attrs, type: undefined }" :aria-label="label" data-slot="browser-frame-button" :href="href" rel="noopener" target="_blank"><slot /></a>
         <button
           v-else
           v-bind="{ ...part, ...$attrs }"
