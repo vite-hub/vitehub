@@ -1091,8 +1091,15 @@ async function runAgentAsWorkflow<
       return false
     }
   }
-  const turnStore = !exclusive && workflowConfig && workflowConfig.driver === "vercel" && hasAgentDefinition(agent) && agentTurnQueueSend() ? agent.invocations : undefined
-  const sendTurn = turnStore && !agentInvocationsAreInstanceLocal(turnStore) ? agentTurnQueueSend() : undefined
+  const turnStore = workflowConfig && workflowConfig.driver === "vercel" && hasAgentDefinition(agent) && agentTurnQueueSend() ? agent.invocations : undefined
+  let sendTurn: ReturnType<typeof agentTurnQueueSend>
+  try {
+    if (turnStore && !await agentInvocationsAreInstanceLocal(turnStore)) sendTurn = agentTurnQueueSend()
+  }
+  catch (error) {
+    await recordPreparationFailure(error)
+    throw error
+  }
   const queuedAgentName = turnStore ? readDiscoveredAgentName(agent) : undefined
   if (queuedAgentName && !sendTurn) warnAgentTurnOfOneInstanceStore(queuedAgentName)
   const queuedTurn = sendTurn && queuedAgentName ? { agent: queuedAgentName, id: workflowRunId ?? crypto.randomUUID(), name: workflowName, payload } : undefined
@@ -3962,10 +3969,8 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
     },
     result: Promise.resolve(run),
   }
-  if (settled) {
-    controllerOptions.settled = settled
-    if (parentAbortSignal) controllerOptions.parentAbortSignal = parentAbortSignal
-  }
+  if (settled) controllerOptions.settled = settled
+  if ((settled || queuedTurnJournal) && parentAbortSignal) controllerOptions.parentAbortSignal = parentAbortSignal
   return createBackedAgentInvocationController(controllerOptions)
 }
 

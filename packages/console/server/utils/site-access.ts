@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm"
+import { and, eq } from "drizzle-orm"
 import { withAnonymousAuthorization } from "vite-hub/auth/server"
 import { useDatabase } from "vite-hub/database"
 
@@ -23,7 +23,7 @@ import {
 
 import { memberSectionMode } from "../../src/member-apps.ts"
 import { privateHttpProjectUrl } from "../../src/project-url.ts"
-import { consoleProjects } from "../../src/projects.ts"
+import { consoleProjects, projectNotInTrash } from "../../src/projects.ts"
 import { hostedCommentGuestRoles } from "../../src/hosted-comments.ts"
 import {
   createConsoleSiteStore,
@@ -199,7 +199,7 @@ async function intentVisit(request: Request, user: { id: string, name?: unknown,
   if (!user || intent.user !== user.id) return linkProblem(403, "Sign in to the Console as the member who started this, then start again from the Console.", headers)
   const db = useDatabase("default").db
   const [project] = visit.only === null || visit.only === intent.project
-    ? await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId, url: consoleProjects.url }).from(consoleProjects).where(eq(consoleProjects.id, intent.project)).limit(1)
+    ? await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId, url: consoleProjects.url }).from(consoleProjects).where(and(eq(consoleProjects.id, intent.project), projectNotInTrash)).limit(1)
     : []
   if (!project || project.url !== visit.app) return linkProblem(400, "This link from the Console is for another app. Start again from the Console.", headers)
   const person = await siteMember(db, project, user.id)
@@ -228,7 +228,7 @@ function previewConsolePath(target: SiteTokenTarget): string {
 async function previewVisit(user: { id: string, name?: unknown, email?: unknown, emailVerified?: unknown } | null, visit: { app: string, state: string, only: string | null, id: string, target: SiteTokenTarget }): Promise<Response> {
   if (!user) return seeOther(`/open?${new URLSearchParams({ project: visit.app, path: previewConsolePath(visit.target), ...(visit.only ? { app: visit.only } : {}) })}`)
   const db = useDatabase("default").db
-  const projects = (await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId }).from(consoleProjects).where(eq(consoleProjects.url, visit.app)).orderBy(consoleProjects.createdAt, consoleProjects.id))
+  const projects = (await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId }).from(consoleProjects).where(and(eq(consoleProjects.url, visit.app), projectNotInTrash)).orderBy(consoleProjects.createdAt, consoleProjects.id))
     .filter(project => !visit.only || project.id === visit.only)
   let unavailable: Response | undefined
   for (const project of projects) {
@@ -256,7 +256,7 @@ export const siteVisitRoute = withAnonymousAuthorization(() => true, async (requ
   if (intent !== null && preview) return previewVisit(authorization.user, { app, state, only, id: intent, target: preview })
   if (intent !== null) return intentVisit(request, authorization.user, { app, state, only, id: intent })
   const db = useDatabase("default").db
-  const projects = (await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId }).from(consoleProjects).where(eq(consoleProjects.url, app)))
+  const projects = (await db.select({ id: consoleProjects.id, teamId: consoleProjects.teamId }).from(consoleProjects).where(and(eq(consoleProjects.url, app), projectNotInTrash)))
     .filter(project => !only || project.id === only)
   const secure = isSecure(request)
   for (const project of projects) {
@@ -320,7 +320,7 @@ export async function openSiteLink(request: Request, kind: "invite" | "code" | "
   if (opened && handoff) {
     return seeOther(handoff, new Headers({ "set-cookie": sitePassSetCookie(opened.projectId, opened.pass, isSecure(request)) }))
   }
-  const [project] = opened ? await db.select().from(consoleProjects).where(eq(consoleProjects.id, opened.projectId)).limit(1) : []
+  const [project] = opened ? await db.select().from(consoleProjects).where(and(eq(consoleProjects.id, opened.projectId), projectNotInTrash)).limit(1) : []
   if (opened && project) {
     const destination = new URL(project.url)
     destination.searchParams.set("comment", "")

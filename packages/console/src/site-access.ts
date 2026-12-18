@@ -8,7 +8,7 @@ import { isSiteTokenKind, readSiteTokenTarget, signSiteToken, siteTokenUrl } fro
 
 import { isPasskeyEmail } from "./accounts.ts"
 import { consoleMemberApps, memberAppColumns, memberPolicyFor, memberReaches } from "./member-apps.ts"
-import { consoleProjects } from "./projects.ts"
+import { consoleProjects, projectNotInTrash } from "./projects.ts"
 
 import type { ConsoleSigningKey } from "@vite-hub/internal/console-signature"
 import type { SiteAccessPolicy, SiteCommentsAgent, SiteTokenKind, SiteTokenTarget } from "@vite-hub/internal/site-token"
@@ -373,7 +373,7 @@ export async function openConsoleSiteLink(db: ConsoleDatabase, input: { kind: Co
   const now = Date.now()
   const open = and(eq(consoleSiteLinks.kind, kind), eq(consoleSiteLinks.secretHash, await siteSecretHash(input.secret)), linkUnused(db), isNull(consoleSiteLinks.revokedAt), gt(consoleSiteLinks.expiresAt, now))
   const [found] = await db.select({ link: consoleSiteLinks, teamId: consoleProjects.teamId }).from(consoleSiteLinks)
-    .innerJoin(consoleProjects, eq(consoleProjects.id, consoleSiteLinks.projectId)).where(open).limit(1)
+    .innerJoin(consoleProjects, and(eq(consoleProjects.id, consoleSiteLinks.projectId), projectNotInTrash)).where(open).limit(1)
   if (!found) return undefined
   const { link, teamId } = found
   const person = kind === "code" && link.userId ? await siteMember(db, { id: link.projectId, teamId }, link.userId) : undefined
