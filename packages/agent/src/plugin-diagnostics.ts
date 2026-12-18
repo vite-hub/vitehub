@@ -24,10 +24,6 @@ export const pluginDiagnostics = /*#__PURE__*/ defineDiagnostics({
       why: ({ plugin, problem }: { plugin: string, problem: string }) => `[vitehub] Codex could not install plugin "${plugin}": ${problem}`,
       fix: "Check that the Codex CLI supports `codex plugin add` and that the plugin name in plugin.json is a valid Codex plugin name.",
     },
-    AGENT_PLUGIN_CODEX_NOT_LOADED: {
-      why: ({ plugin }: { plugin: string }) => `[vitehub] codexDriver({ plugins }) names plugin "${plugin}", but agentPlugins() did not load it for this Invocation.`,
-      fix: "Add the plugin under this key to `agentPlugins({ plugins })` of the same Agent, or remove the key from `codexDriver({ plugins })`.",
-    },
     AGENT_PLUGIN_DRIVER_UNKNOWN: {
       why: ({ driver, plugin }: { driver: string, plugin: string }) => `[vitehub] ${driver}({ plugins }) names plugin "${plugin}", but no agentPlugins() Capability of the Agent loaded a plugin with that key.`,
       fix: "Add the plugin to `agentPlugins({ plugins })` of the same Agent under that key, or remove the name from the `plugins` of the Driver.",

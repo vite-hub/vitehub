@@ -11,6 +11,7 @@ import { agentPlugins, getPluginReports } from "../src/capabilities.ts"
 import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
 import { setAgentTelemetryConfiguration } from "../src/internal/agent-telemetry.ts"
 import { createAgentEnvIdentity } from "../src/internal/env-identity.ts"
+import { pluginRemoteFetch } from "../src/internal/plugin-mcp.ts"
 import { createAgentInvocationContextStore } from "../src/invocation-context.ts"
 
 import type { ChildProcess } from "node:child_process"
@@ -22,9 +23,7 @@ const plugins = { core: "agent-plugins-conformance-core", recovery: "agent-plugi
 const httpServers = new Set(["http", "http-redirect"])
 const sseServers = new Set(["sse", "sse-header-precedence", "sse-redirect", "sse-endpoint-origin"])
 
-const notVerified: Record<string, string> = {
-  "mcp.stdio.env.configured-precedence": "The base environment is only PATH, HOME, LANG and TMPDIR, so USER and USERNAME have no inherited value for the configured value to override.",
-}
+const notVerified: Record<string, string> = {}
 
 let scratch: string
 let httpFixture: ChildProcess
@@ -121,5 +120,36 @@ describe("plugin MCP servers", () => {
     finally {
       await resolved.close()
     }
+  })
+})
+
+describe("pluginRemoteFetch", () => {
+  function served(status: number) {
+    const requests: Array<{ body: string | null, contentType: string | null, method: string, url: string }> = []
+    const fetch = vi.fn(async (input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) => {
+      const request = new Request(input, init)
+      requests.push({ body: init?.body === undefined ? null : String(init.body), contentType: request.headers.get("content-type"), method: request.method, url: request.url })
+      return requests.length === 1 ? new Response(null, { headers: { location: "/next" }, status }) : new Response("ok")
+    })
+    return { fetch: pluginRemoteFetch("https://mcp.example.com/mcp", {}, fetch as typeof globalThis.fetch), requests }
+  }
+  const post = { body: "{}", headers: { "content-type": "application/json" }, method: "POST" }
+
+  it.each([301, 302, 303])("follows a %i after a POST as a GET without a body", async (status) => {
+    const { fetch, requests } = served(status)
+    await expect((await fetch("https://mcp.example.com/mcp", post)).text()).resolves.toBe("ok")
+    expect(requests[1]).toEqual({ body: null, contentType: null, method: "GET", url: "https://mcp.example.com/next" })
+  })
+
+  it.each([307, 308])("follows a %i with the same method and body", async (status) => {
+    const { fetch, requests } = served(status)
+    await fetch("https://mcp.example.com/mcp", post)
+    expect(requests[1]).toEqual({ body: "{}", contentType: "application/json", method: "POST", url: "https://mcp.example.com/next" })
+  })
+
+  it.each([300, 304, 305])("returns a %i with a Location as the response", async (status) => {
+    const { fetch, requests } = served(status)
+    expect((await fetch("https://mcp.example.com/mcp", post)).status).toBe(status)
+    expect(requests).toHaveLength(1)
   })
 })

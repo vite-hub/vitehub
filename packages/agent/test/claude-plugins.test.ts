@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { agentPlugins } from "../src/capabilities.ts"
 import { resolveAgentCapabilities } from "../src/capability-runtime.ts"
-import { claudeCodeDriver } from "../src/index.ts"
+import { claudeCodeDriver, codexDriver } from "../src/index.ts"
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts"
 import { claudeBuiltinPlugins, stageClaudePlugins } from "../src/internal/claude-plugin.ts"
 import { getLoadedPlugins, loadPlugin } from "../src/internal/plugin-loader.ts"
@@ -126,6 +126,18 @@ describe("stageClaudePlugins()", () => {
     expect(JSON.parse(run.stdout)).toEqual({ cwd: join(root, "bin"), root, token: "t", secret: null, argv: [join(plugin.data, "db")] })
   })
 
+  it("gives a stdio MCP server its configured environment over the host one", async () => {
+    const envRoot = join(scratch, "env-plugin")
+    await write(join(envRoot, "plugin.json"), JSON.stringify({ $schema: schema("plugin"), name: "env-tools", version: "1.0.0" }))
+    await write(join(envRoot, "bin/env.mjs"), "process.stdout.write(JSON.stringify({home:process.env.HOME,lang:process.env.LANG,root:process.env.PLUGIN_ROOT}))")
+    await write(join(envRoot, "mcp.json"), JSON.stringify({ $schema: schema("mcp"), mcpServers: { env: { type: "stdio", command: "node", args: ["${PLUGIN_ROOT}/bin/env.mjs"], env: { HOME: "/configured", LANG: "C" } } } }))
+    const opened = await openPluginSource({ agent: "agent", dataDir: join(scratch, "data"), key: "env", source: resolvePluginSource("env", envRoot) })
+    await stageClaudePlugins([await loadPlugin({ ...opened, key: "env" })], join(scratch, "env-stage"))
+    const { mcpServers } = JSON.parse(await readFile(join(scratch, "env-stage/plugins/env/.claude-plugin/mcp.json"), "utf8"))
+    const run = spawnSync(mcpServers.env.command, mcpServers.env.args, { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: scratch, LANG: "en_US.UTF-8" } })
+    expect(JSON.parse(run.stdout)).toEqual({ home: "/configured", lang: "C", root: envRoot })
+  })
+
   it("generates native hook groups with a matcher only for tool events", () => {
     expect(Object.keys(hooks)).toEqual(["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"])
     expect(hooks.SessionStart![0]!.matcher).toBeUndefined()
@@ -174,6 +186,34 @@ describe("claudeCodeDriver({ plugins })", () => {
     expect(() => normalizeAgentDriver({ driver: { ...claudeCodeDriver(), kind: "provider", provider: "gemini", plugins: ["release"] } } as never)).toThrow()
   })
 
+  async function resolveWith(driver: unknown, components?: { mcp: false }) {
+    const name = `claude-plugins-${crypto.randomUUID()}`
+    const definition = defineWorkspace({ store: { driver: "memory" }, sources: {} })
+    registerWorkspace(name, definition)
+    const context = createAgentInvocationContextStore()
+    const host = { agentIdentity: createAgentEnvIdentity({ name: "agent" }), capabilities: {}, memo: vi.fn(), runtime: "unknown" as const, runtimeConfig: {}, waitUntil: vi.fn() }
+    const capability = agentPlugins({ dataDir: join(scratch, "capability"), plugins: { release: { components, source: root } } })
+    const resolved = await resolveAgentCapabilities({ capabilities: [capability] }, host, {}, useWorkspaceFacade(name, { mode: "write" }) as never, "write", {
+      context,
+      driver: normalizeAgentDriver({ driver } as never),
+      driverKind: "provider",
+      invocationKind: "run",
+      workspaceDefinition: { ...definition, name },
+    })
+    return { context, resolved }
+  }
+
+  it("leaves only the hooks of a native plugin to Codex, which does not load its Skills and MCP servers", async () => {
+    const { context, resolved } = await resolveWith(codexDriver({ isolated: true, plugins: ["release"] }), { mcp: false })
+    try {
+      expect(getLoadedPlugins(context)).toEqual([expect.objectContaining({ key: "release", native: { hooks: true, mcp: false, skills: false } })])
+      await expect(resolved.workspace!.fs.exists(".agents/skills/ship/SKILL.md")).resolves.toBe(true)
+    }
+    finally {
+      await resolved.close()
+    }
+  })
+
   it("leaves the Skills and MCP servers of a native plugin to Claude Code", async () => {
     const name = `claude-plugins-${crypto.randomUUID()}`
     const definition = defineWorkspace({ store: { driver: "memory" }, sources: {} })
@@ -189,7 +229,7 @@ describe("claudeCodeDriver({ plugins })", () => {
       workspaceDefinition: { ...definition, name },
     })
     try {
-      expect(getLoadedPlugins(context)).toEqual([expect.objectContaining({ key: "release", native: true })])
+      expect(getLoadedPlugins(context)).toEqual([expect.objectContaining({ key: "release", native: { hooks: true, mcp: true, skills: true } })])
       await expect(resolved.workspace!.fs.exists(".agents/skills/ship/SKILL.md")).resolves.toBe(false)
       expect(Object.keys(resolved.tools ?? {}).filter(tool => tool.startsWith("plugin_"))).toEqual([])
     }
