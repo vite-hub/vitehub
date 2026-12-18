@@ -3,6 +3,7 @@ import {
   Menu,
   MenuCheckboxItem,
   MenuContent,
+  MenuContextTrigger,
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
@@ -34,8 +35,9 @@ const props = withDefaults(
     size?: "sm" | "md";
     disabled?: boolean;
     modal?: boolean;
+    context?: boolean;
   }>(),
-  { items: () => [], content: () => ({}), ui: () => ({}), size: "md", disabled: false, modal: true },
+  { items: () => [], content: () => ({}), ui: () => ({}), size: "md", disabled: false, modal: true, context: false },
 );
 const emit = defineEmits<{ "update:open": [open: boolean] }>();
 const slots = useSlots();
@@ -175,11 +177,11 @@ function Entries() {
 
 <template>
   <Menu :open="open" :modal="modal ? 'pointer' : false" :container="container" @open-change="onOpenChange">
-    <MenuTrigger :disabled="disabled">
+    <component :is="context ? MenuContextTrigger : MenuTrigger" :disabled="disabled">
       <template #render="{ props: trigger }">
         <TriggerNode :trigger="trigger" />
       </template>
-    </MenuTrigger>
+    </component>
     <MenuContent
       :class="contentClass()"
       :side="content.side ?? 'bottom'"
