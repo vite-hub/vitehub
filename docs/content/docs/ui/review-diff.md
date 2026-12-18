@@ -87,6 +87,9 @@ To let a reader start a comment, bind `v-model:selected-lines` to a ref that sta
 
 ```vue
 <script setup lang="ts">
+import { ref } from "vue";
+import type { ReviewDiffSelectedLines } from "vite-hub/ui";
+
 const selected = ref<ReviewDiffSelectedLines>({});
 </script>
 
