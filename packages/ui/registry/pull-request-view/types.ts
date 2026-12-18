@@ -39,7 +39,7 @@ export interface PullRequestViewCheck {
 }
 
 export interface PullRequestViewThread {
-  ref: { number: string; repo?: { owner: string; name: string } };
+  ref: { number: string; displayNumber?: string; repo?: { owner: string; name: string } };
   title: string;
   state: PullRequestViewState;
   isDraft?: boolean;

@@ -83,6 +83,7 @@ const state = computed(() => {
   return states[props.pull.isDraft && props.pull.state === "open" ? "draft" : props.pull.state];
 });
 const repo = computed(() => props.pull?.ref.repo && `${props.pull.ref.repo.owner}/${props.pull.ref.repo.name}`);
+const number = computed(() => props.pull && (props.pull.ref.displayNumber ?? props.pull.ref.number));
 const files = computed(() => props.pull?.stats?.changedFileCount);
 
 const count = (total: number) => `${total} ${total === 1 ? "check" : "checks"}`;
@@ -154,9 +155,9 @@ const hiddenChecks = computed(() => (props.checks?.length ?? 0) - props.maxCheck
               :href="pull.url"
               target="_blank"
               rel="noopener"
-              :aria-label="`Open pull request #${pull.ref.number} in a new tab`"
-            >#{{ pull.ref.number }}<ExternalLink aria-hidden="true" /></a>
-            <span v-else data-slot="pull-request-view-number">#{{ pull.ref.number }}</span>
+              :aria-label="`Open pull request #${number} in a new tab`"
+            >#{{ number }}<ExternalLink aria-hidden="true" /></a>
+            <span v-else data-slot="pull-request-view-number">#{{ number }}</span>
             <span v-if="state" data-slot="pull-request-view-state">
               <Badge size="sm" :tone="state.tone"><template #icon><component :is="state.icon" aria-hidden="true" /></template>{{ state.label }}</Badge>
             </span>
@@ -208,7 +209,7 @@ const hiddenChecks = computed(() => (props.checks?.length ?? 0) - props.maxCheck
           </component>
           <div v-if="checks?.length" :id="checksId" data-slot="pull-request-view-checks-list" :hidden="!checksOpen">
             <ul v-if="checksOpen">
-              <li v-for="check in shownChecks" :key="check.name" data-slot="pull-request-view-check">
+              <li v-for="(check, index) in shownChecks" :key="`${index}:${check.name}`" data-slot="pull-request-view-check">
                 <component :is="checkStates[check.state].icon" data-slot="pull-request-view-check-icon" :data-check="check.state" aria-hidden="true" />
                 <a v-if="check.url" data-slot="pull-request-view-check-name" :href="check.url" target="_blank" rel="noopener">{{ check.name }}</a>
                 <span v-else data-slot="pull-request-view-check-name">{{ check.name }}</span>

@@ -30,7 +30,7 @@ export interface TicketViewChecklistItem {
 }
 
 export interface TicketViewPullRequest {
-  ref?: { number?: string; repo: { owner: string; name: string } };
+  ref?: { number?: string; displayNumber?: string; repo: { owner: string; name: string } };
   title: string;
   state: "open" | "closed" | "merged" | "unknown";
   url?: string;
