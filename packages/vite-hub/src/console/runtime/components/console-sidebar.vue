@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { useShortcut } from "@ui-sdk/vue/shortcuts";
+import { usePrimitiveRailExpansion, usePrimitiveRailLayout } from "@vite-hub/ui/primitive-rail";
 import { nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 
-import { closeConsoleSidebarDrawer, consoleSidebarDrawer, consoleSidebarOpen, toggleConsoleSidebar } from "../client/sidebar";
+import { closeConsoleSidebarDrawer, consoleSidebarDrawer, consoleSidebarLabels, consoleSidebarOpen, consoleSidebarPeek, setConsoleSidebarBeside, toggleConsoleSidebar } from "../client/sidebar";
 import ConsoleMark from "./console-mark.vue";
 import ConsoleSidebarItem from "./console-sidebar-item.vue";
 import ConsoleKbd from "./console-kbd.vue";
@@ -18,6 +19,12 @@ const emit = defineEmits<{ home: [event: MouseEvent], search: [] }>();
 const ready = ref(false);
 
 const surface = useTemplateRef<HTMLElement>("surface");
+
+const layout = usePrimitiveRailLayout();
+watch(() => layout?.sidebar.value ?? false, setConsoleSidebarBeside, { immediate: true });
+
+const peek = usePrimitiveRailExpansion({ item: ".vitehub-sidebar__item", disabled: () => consoleSidebarDrawer.value || consoleSidebarOpen.value });
+watch(peek.expanded, (expanded) => { consoleSidebarPeek.value = expanded; }, { immediate: true });
 
 useShortcut("[", toggleConsoleSidebar, { description: "Open or close the sidebar" });
 
@@ -36,7 +43,11 @@ onMounted(() => {
   requestAnimationFrame(() => { ready.value = true; });
   document.addEventListener("keydown", onKeydown);
 });
-onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
+onBeforeUnmount(() => {
+  document.removeEventListener("keydown", onKeydown);
+  consoleSidebarPeek.value = false;
+  setConsoleSidebarBeside(false);
+});
 </script>
 
 <template>
@@ -44,12 +55,20 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
     class="vitehub-sidebar"
     data-motion-panel
     :data-open="consoleSidebarOpen ? '' : undefined"
+    :data-expanded="consoleSidebarLabels ? '' : undefined"
     :data-drawer="consoleSidebarDrawer ? '' : undefined"
     :data-ready="ready ? '' : undefined"
   >
     <!-- A drawer covers the page. A click outside it closes it. -->
     <div v-if="consoleSidebarDrawer && consoleSidebarOpen" class="vitehub-sidebar__scrim" aria-hidden="true" @click="closeConsoleSidebarDrawer" />
-    <nav ref="surface" class="vitehub-sidebar__surface" aria-label="Console">
+    <nav
+      ref="surface"
+      class="vitehub-sidebar__surface"
+      aria-label="Console"
+      :data-motion-panel="consoleSidebarDrawer ? undefined : ''"
+      :data-open="consoleSidebarLabels ? '' : undefined"
+      v-bind="peek.events"
+    >
       <div class="vitehub-sidebar__top">
         <ConsoleSidebarItem class="vitehub-sidebar__brand" :label="homeLabel" :href="homeHref" @click="emit('home', $event)">
           <template #icon><ConsoleMark class="size-[1.125rem] text-highlighted!" /></template>
@@ -83,8 +102,9 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
 /*
  * Measures: the rail is 52px and the open sidebar 232px. Rows are 34px with a 9px inset, so an 18px icon sits in the
  * middle of the 52px rail, and it keeps the same place when the sidebar opens. Labels are clipped, not hidden, so the
- * width can change and nothing moves. The width follows a spring of the motion layer (`data-motion-panel`), and the
- * surface follows the width. A drawer covers the page, so it opens at once, as a dialog does.
+ * width can change and nothing moves. The sidebar and its surface are panels of the motion layer (`data-motion-panel`),
+ * so each width follows the same spring. The open sidebar moves the page. The icon rail under the pointer or the
+ * keyboard focus opens only its surface, over the page. A drawer covers the page, so it opens at once, as a dialog does.
  */
 .vitehub-sidebar {
   --vitehub-sidebar-rail: 3.25rem;
@@ -114,11 +134,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
   width: var(--vitehub-sidebar-rail);
 }
 
-.vitehub-sidebar:not([data-drawer]) .vitehub-sidebar__surface {
-  width: 100%;
-}
-
-.vitehub-sidebar[data-drawer][data-open] .vitehub-sidebar__surface {
+.vitehub-sidebar[data-expanded] .vitehub-sidebar__surface {
   width: var(--vitehub-sidebar-open);
 }
 
@@ -206,7 +222,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
   font-weight: 400;
 }
 
-.vitehub-sidebar:not([data-open]) :is(.vitehub-sidebar__label, .vitehub-sidebar__badge, .vitehub-sidebar__fade, .vitehub-sidebar__brand-text) {
+.vitehub-sidebar:not([data-expanded]) :is(.vitehub-sidebar__label, .vitehub-sidebar__badge, .vitehub-sidebar__fade, .vitehub-sidebar__brand-text) {
   opacity: 0;
 }
 
@@ -241,13 +257,13 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
 }
 
 /* Open, Search looks like a field. Collapsed, it is one more icon. */
-.vitehub-sidebar[data-open] .vitehub-sidebar__search {
+.vitehub-sidebar[data-expanded] .vitehub-sidebar__search {
   background: var(--background);
   box-shadow: inset 0 0 0 1px var(--border);
   color: var(--ui-text-dimmed);
 }
 
-.vitehub-sidebar[data-open] .vitehub-sidebar__search:hover {
+.vitehub-sidebar[data-expanded] .vitehub-sidebar__search:hover {
   box-shadow: inset 0 0 0 1px var(--ui-border-accented);
 }
 
@@ -311,11 +327,11 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown));
   width: 1.125rem;
 }
 
-.vitehub-sidebar:not([data-open]) .vitehub-sidebar__group-label {
+.vitehub-sidebar:not([data-expanded]) .vitehub-sidebar__group-label {
   color: transparent;
 }
 
-.vitehub-sidebar:not([data-open]) .vitehub-sidebar__group-label::after {
+.vitehub-sidebar:not([data-expanded]) .vitehub-sidebar__group-label::after {
   opacity: 1;
 }
 
