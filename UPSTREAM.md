@@ -41,6 +41,14 @@ The upstream issue or pull request is still open.
 | `packages/auth/src/web-container-cookies.ts` | `withWebContainerCookies` | Not reported. | The WebContainer preview proxy keeps `HttpOnly` `Set-Cookie` headers. Then Auth does not need to clear `HttpOnly`. |
 | `packages/realtime/src/vite.ts` | `hubRealtime.configureServer` | Not reported. | The WebContainer preview proxy omits `Sec-WebSocket-Protocol` when the browser requests no subprotocol. An empty value makes the WebSocket server reject the upgrade. |
 
+### Vivari
+
+| File | Symbol | Upstream | Remove when |
+| --- | --- | --- | --- |
+| `packages/web-container/src/vivari-patch.ts` | `liveBindingPatches` | Not reported yet. | Vivari's ESM loader gives an importer the live value of a binding. Then an import that is still `undefined` when its module links, as in an import cycle, does not need the retry with live bindings. |
+| `packages/web-container/src/vivari-patch.ts` | `processTagPatches` | Not reported yet. | `Object.prototype.toString.call(process)` is `[object process]` in Vivari, as in Node. |
+| `packages/web-container/src/vivari-patch.ts`, `packages/web-container/src/vivari.ts` | `cookiePatches`, `cookieShim` | Not reported yet. | A `document.cookie` write in a Vivari preview page reaches the cookie jar of the in-VM server, so the next request carries it, with its path, expiry, and deletion. |
+
 ### vercel/chat
 
 | File | Symbol | Upstream | Remove when |
@@ -112,6 +120,7 @@ The forges project moved from `danielroe/forges`. The old links redirect to the 
 | `packages/ui/src/nuxt.ts` | `inlineShikiWasm` | [nitro#5150](https://github.com/nitrojs/nitro/issues/5150) | Nitro stops Vite service environments from resolving the `unwasm` condition without unwasm. |
 | `packages/vite-hub/src/plugins.ts` | `deploymentNitroModule` (the `nitro.options.commands.deploy` assignment) | [nitro#5147](https://github.com/nitrojs/nitro/issues/5147) | `nitro deploy` works when a parent directory has a Wrangler config. |
 | `packages/daemon/src/vite.ts` | `finalizeDaemonWrangler` | Nitro merges inline migrations before migrations from the Wrangler file. | Nitro can append a generated migration after the existing history in the default and named environments. |
+| `packages/vite-hub/src/cloudflare-resources.ts` | `writeEachCronOnce` | Not reported. `writeWranglerConfig` merges the Nitro config and the project Wrangler config with `defu`, which joins the two `triggers.crons` arrays. | Nitro writes each cron of `triggers.crons` once when the Nitro config and the project Wrangler config list the same cron, in the default and named environments. |
 | `packages/console/vite.config.ts` | Node public asset `routeRules` | Nitro sets `Vary: Accept-Encoding` only if the request accepts a supported compression format. | Nitro sets `Vary: Accept-Encoding` for all representations of a precompressed asset, including identity and 304 responses. |
 
 ### drizzle-team/drizzle-orm

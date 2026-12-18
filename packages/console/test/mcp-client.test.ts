@@ -35,6 +35,9 @@ const migrations = resolve(import.meta.dirname, "../server/databases/default/mig
 
 let origin = ""
 let requireOAuth = false
+let authorizationScopes: string[] | undefined
+let resourceScopes: string[] | undefined
+const registrations: (string | undefined)[] = []
 let rotateRefreshTokens = false
 let keepRefreshTokens = false
 let keptAccessTokens = 0
@@ -97,7 +100,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   if (request.headers.host?.startsWith("localhost:")) otherOriginRequests++
   if (url.pathname === "/moved") return void response.writeHead(307, { location: `http://localhost:${url.port}/revoke` }).end()
   if (url.pathname === "/session-mcp") return handleSession(request, response)
-  if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) return json(response, 200, { authorization_servers: [origin], resource: `${origin}/mcp`, resource_name: "Fixture" })
+  if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) return json(response, 200, { authorization_servers: [origin], resource: `${origin}/mcp`, resource_name: "Fixture", scopes_supported: resourceScopes })
   if (url.pathname === "/.well-known/oauth-authorization-server") {
     return json(response, 200, {
       authorization_endpoint: `${origin}/authorize`,
@@ -106,13 +109,20 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
       registration_endpoint: `${origin}/register`,
       response_types_supported: ["code"],
       revocation_endpoint: `${origin}/moved`,
+      scopes_supported: authorizationScopes,
       token_endpoint: `${origin}/token`,
       token_endpoint_auth_methods_supported: ["none"],
+      userinfo_endpoint: authorizationScopes?.includes("openid") ? `${origin}/userinfo` : undefined,
     })
   }
   if (url.pathname === "/register") {
-    const registration: unknown = JSON.parse(await readBody(request))
-    return json(response, 201, { ...Object(registration), client_id: "client-1" })
+    const registration: { scope?: string } = JSON.parse(await readBody(request))
+    registrations.push(registration.scope)
+    return json(response, 201, { ...registration, client_id: `client-${registrations.length}` })
+  }
+  if (url.pathname === "/userinfo") {
+    const person = grants.get(request.headers.authorization?.replace(/^Bearer /, "") ?? "")
+    return person ? json(response, 200, { sub: "subject-1", name: person, email: "person@example.com" }) : json(response, 401, {})
   }
   if (url.pathname === "/token") {
     const form = new URLSearchParams(await readBody(request))
@@ -168,6 +178,9 @@ afterAll(() => new Promise<void>(done => http.close(() => done())))
 
 afterEach(async () => {
   requireOAuth = false
+  authorizationScopes = undefined
+  resourceScopes = undefined
+  registrations.length = 0
   rotateRefreshTokens = false
   keepRefreshTokens = false
   keptAccessTokens = 0
@@ -242,6 +255,7 @@ describe("Console MCP client", () => {
     expect(authorization.origin + authorization.pathname).toBe(`${origin}/authorize`)
     expect(authorization.searchParams.get("redirect_uri")).toBe(redirectUrl)
     expect(authorization.searchParams.get("code_challenge_method")).toBe("S256")
+    expect(authorization.searchParams.has("scope")).toBe(false)
     expect(Object(started.connection)).toMatchObject({ auth: "oauth", status: "authorizing" })
     grants.set("code-1", "Lucía")
     const state = authorization.searchParams.get("state")
@@ -251,6 +265,45 @@ describe("Console MCP client", () => {
     expect(finished).toMatchObject({ auth: "oauth", status: "connected" })
     const answer = valueOf(await call(scope, "mcp-client.call", { id: finished.id, tool: "whoami" }))
     expect(answer.result).toMatchObject({ content: [{ text: "Lucía", type: "text" }] })
+  })
+
+  it("requests the account name and email from the issuer when the MCP resource lists no scopes", async () => {
+    requireOAuth = true
+    authorizationScopes = ["openid", "profile", "email", "offline_access", "admin"]
+    const { db } = await database()
+    const scope = scopeOf(db)
+    const started = valueOf(await call(scope, "mcp-client.connect", { server: `${origin}/mcp` }))
+    const params = new URL(String(started.authorizationUrl)).searchParams
+    expect(params.get("scope")).toBe("openid profile email offline_access")
+    expect(registrations).toEqual([params.get("scope")])
+    grants.set("code-1", "Lucía")
+    const account = valueOf(await call(scope, "mcp-client.complete", { code: "code-1", state: params.get("state") }))
+    expect(account.identity).toEqual({ subject: "subject-1", name: "Lucía", email: "person@example.com" })
+  })
+
+  it("keeps the resource scopes and requests only the OpenID scopes the issuer supports", async () => {
+    requireOAuth = true
+    resourceScopes = ["tools:read", "openid"]
+    authorizationScopes = ["openid", "profile", "admin"]
+    const { db } = await database()
+    const scope = scopeOf(db)
+    const started = valueOf(await call(scope, "mcp-client.connect", { server: `${origin}/mcp` }))
+    expect(new URL(String(started.authorizationUrl)).searchParams.get("scope")).toBe("tools:read openid profile")
+    const next = valueOf(await call(scope, "mcp-client.reconnect", { id: Object(started.connection).id, prompt: "login" }))
+    expect(new URL(String(next.authorizationUrl)).searchParams.get("client_id")).toBe("client-1")
+    expect(registrations).toEqual(["tools:read openid profile"])
+  })
+
+  it("replaces a registration limited to offline access when signing in again", async () => {
+    requireOAuth = true
+    authorizationScopes = ["profile", "email", "offline_access"]
+    const { db } = await database()
+    const scope = scopeOf(db)
+    const started = valueOf(await call(scope, "mcp-client.connect", { server: `${origin}/mcp` }))
+    authorizationScopes = ["openid", "email", "offline_access"]
+    const next = valueOf(await call(scope, "mcp-client.reconnect", { id: Object(started.connection).id, prompt: "login" }))
+    expect(registrations).toEqual(["offline_access", "openid email offline_access"])
+    expect(new URL(String(next.authorizationUrl)).searchParams.get("client_id")).toBe("client-2")
   })
 
   describe("POST /api/mcp-client", () => {

@@ -50,6 +50,20 @@ describe("findMissingCloudflareResources", () => {
     await expect(assertCloudflareResources(dir, [], { realtime: true })).resolves.toBeUndefined()
   })
 
+  it("keeps one copy of each cron trigger in the default and the named environments", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "vitehub-cloudflare-resources-"))
+    roots.push(dir)
+    await writeFile(join(dir, "wrangler.json"), JSON.stringify({
+      triggers: { crons: ["0 * * * *", "*/5 * * * *", "0 * * * *"] },
+      env: { staging: { triggers: { crons: ["0 3 * * *", "0 3 * * *"] } } },
+    }))
+    await assertCloudflareResources(dir, [])
+    expect(JSON.parse(await readFile(join(dir, "wrangler.json"), "utf8"))).toEqual({
+      triggers: { crons: ["0 * * * *", "*/5 * * * *"] },
+      env: { staging: { triggers: { crons: ["0 3 * * *"] } } },
+    })
+  })
+
   it("skips the resources of a standalone Worker, which has its own Wrangler config", () => {
     expect(findMissingCloudflareResources({}, [{ definition: "cleanup", host: "cloudflare", kind: "cloudflare-cron", name: "0 3 * * *", owner: "schedule", standalone: true }])).toEqual([])
   })
@@ -88,7 +102,7 @@ const writeInvalidJson = (nitro: TestNitro) => {
   nitro.hooks.hook("compiled", async () => await writeFile(join(nitro.options.output.serverDir, "wrangler.json"), "{"))
 }
 
-async function build(modules: unknown[]): Promise<string> {
+async function build(modules: unknown[], files: Record<string, string> = {}): Promise<string> {
   const cache = resolve(import.meta.dirname, "../../../.cache")
   await mkdir(cache, { recursive: true })
   const root = await mkdtemp(join(cache, "cloudflare-resources-"))
@@ -97,6 +111,7 @@ async function build(modules: unknown[]): Promise<string> {
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "cloudflare-resources", private: true, type: "module" }))
   await mkdir(join(root, "server/schedules"), { recursive: true })
   await writeFile(join(root, "server/schedules/daily.ts"), "import { defineSchedule } from 'vite-hub/schedule'\nexport default defineSchedule({ cron: '0 9 * * 1-5', run() {} })\n")
+  for (const [file, contents] of Object.entries(files)) await writeFile(join(root, file), contents)
   const options = {
     agent: false, auth: false, blob: false, database: false, env: false, host: "cloudflare", kv: false, queue: false,
     rateLimit: false, realtime: false, sandbox: { tasks: false }, schedule: true, workflow: false, workspace: false,
@@ -112,6 +127,12 @@ describe("Cloudflare build", () => {
     const root = await build([])
     const wrangler = JSON.parse(await readFile(join(root, ".output/server/wrangler.json"), "utf8")) as { triggers?: { crons?: string[] } }
     expect(wrangler.triggers?.crons).toContain("0 9 * * MON,TUE,WED,THU,FRI")
+  }, 120_000)
+
+  it("writes a Schedule cron once when the project Wrangler config also lists it", async () => {
+    const root = await build([], { "wrangler.json": JSON.stringify({ triggers: { crons: ["0 9 * * MON,TUE,WED,THU,FRI", "30 2 * * *"] } }) })
+    const wrangler = JSON.parse(await readFile(join(root, ".output/server/wrangler.json"), "utf8")) as { triggers?: { crons?: string[] } }
+    expect(wrangler.triggers?.crons?.toSorted()).toEqual(["0 9 * * MON,TUE,WED,THU,FRI", "30 2 * * *"])
   }, 120_000)
 
   it.each([

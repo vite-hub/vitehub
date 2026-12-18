@@ -1,6 +1,7 @@
 export { probeImage } from "./media/probe.ts"
 export type { ImageProbe, ImageProbeFormat } from "./media/probe.ts"
-export { responsiveImage } from "./media/responsive.ts"
+export { defaultMediaScreens, isMediaScreens } from "./media/screens.ts"
+export { mediaPicture, responsiveImage } from "./media/responsive.ts"
 export type {
   ResponsiveImage,
   ResponsiveImageArtDirection,

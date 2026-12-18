@@ -21,7 +21,7 @@ import type { StreamEvent } from "../src/messages.ts"
 import type { UIMessage } from "ai"
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
-import { createTraceEventLog, getViteHubErrorShape } from "@vite-hub/runtime"
+import { createTraceEventLog, getViteHubErrorShape, ViteHubError } from "@vite-hub/runtime"
 import { traceEventsToOpenTelemetrySpans } from "@vite-hub/runtime/internal/trace"
 import { github } from "@vite-hub/workspace"
 import { createAgentEnvIdentity } from "../src/internal/env-identity.ts"
@@ -43,10 +43,10 @@ const openProviderSessionDatabase = vi.hoisted(() => vi.fn(async (path: string) 
       cursors.delete(threadId)
     }),
     get: vi.fn(async (threadId: string) => cursors.get(threadId)),
-    take: vi.fn(async (key: string) => {
-      const cursor = cursors.get(key)
-      cursors.delete(key)
-      return cursor
+    take: vi.fn(async (key: string, replacement: (cursor: unknown) => unknown) => {
+      const next = replacement(cursors.get(key))
+      if (next === undefined) cursors.delete(key)
+      else cursors.set(key, next)
     }),
     path,
     set: vi.fn(async (threadId: string, resumeCursor: unknown) => {
@@ -89,6 +89,7 @@ beforeEach(() => {
 })
 
 import { appendLatestFinalText } from "../src/agent-output.ts"
+import { interruptedChatRetrySuffix } from "../src/internal/chat-reply.ts"
 import { driverHarness } from "../src/internal/driver-harness.ts"
 import { isProviderHarness, providerHarnessProfiles } from "../src/internal/provider-profiles.ts"
 import { createProviderAgentAdapter, inspectAgentProvider, localWorkspaceHost } from "../src/provider-agent.ts"
@@ -1924,6 +1925,50 @@ describe("Provider Agent Driver", () => {
     })
   })
 
+  it.each(["crash", "restart"] as const)("continues a turn that a host %s interrupted in its own provider session", async (stop) => {
+    const threadId = `thread-interrupted-${stop}-${crypto.randomUUID()}`
+    const path = `.vitehub/${threadId}.sqlite`
+    const messages = [
+      { parts: [{ text: "previous question", type: "text" }], role: "user" },
+      { parts: [{ text: "previous answer", type: "text" }], role: "assistant" },
+      { parts: [{ text: "review the pull request", type: "text" }], role: "user" },
+    ]
+    const turn = (messageId: string, abortSignal?: AbortSignal) => {
+      const base = context(threadId, { input: { abortSignal, prompt: "hello" }, messages })
+      return { ...base, runtime: { ...base.runtime, run: { messageId, runId: `run-${messageId}`, threadId } } } as never
+    }
+    const interrupted = runtime(threadId, [], { afterEvents: () => new Promise(() => {}), resumeCursor: "interrupted-cursor" })
+    const controller = new AbortController()
+    const result = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(turn("42", controller.signal))
+    await vi.waitFor(() => expect(interrupted.start).toHaveBeenCalledOnce())
+    if (stop === "restart") {
+      const reason = new ViteHubError("HOST_RESTARTED", "The host restarted.")
+      controller.abort(reason)
+      await expect(result).rejects.toBe(reason)
+    }
+
+    const retried = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(turn(`42${interruptedChatRetrySuffix}`))
+
+    expect(retried.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "interrupted-cursor" }))
+    expect(retried.start).toHaveBeenCalledWith(expect.objectContaining({ text: "review the pull request" }))
+    const next = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(turn("43"))
+    expect(next.open).toHaveBeenCalledWith(expect.objectContaining({ cursor: "interrupted-cursor" }))
+  })
+
+  it("starts a new session when a new message follows an interrupted turn", async () => {
+    const threadId = `thread-interrupted-next-${crypto.randomUUID()}`
+    const path = `.vitehub/${threadId}.sqlite`
+    const interrupted = runtime(threadId, [], { afterEvents: () => new Promise(() => {}), resumeCursor: "interrupted-cursor" })
+    void createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context(threadId) as never)
+    await vi.waitFor(() => expect(interrupted.start).toHaveBeenCalledOnce())
+
+    const next = runtime(threadId, [{ type: "terminal", outcome: "completed" }])
+    await createProviderAgentAdapter({ provider: "codex", sessionStorePath: path }).generate(context(threadId) as never)
+    expect(next.open).toHaveBeenCalledWith(expect.not.objectContaining({ cursor: expect.anything() }))
+  })
+
   it("starts a new session when another provider started the durable one", async () => {
     const threadId = `thread-durable-switch-${crypto.randomUUID()}`
     const path = `.vitehub/${threadId}.sqlite`
@@ -1948,13 +1993,13 @@ describe("Provider Agent Driver", () => {
     const adapter = createProviderAgentAdapter({ provider: "codex", sessionStorePath: path })
     await adapter.generate(context(threadId) as never)
     const durableStore = await lastDurableProviderSessionStore()
-    const storedCursor = await durableStore.get(persistedThreadId)
+    const take = durableStore.take.getMockImplementation()!
     const initialGetCalls = durableStore.take.mock.calls.length
     let releaseConsume!: () => void
     const consumeBlocked = new Promise<void>(resolve => releaseConsume = resolve)
-    durableStore.take.mockImplementationOnce(async () => {
+    durableStore.take.mockImplementationOnce(async (key: string, replacement: (cursor: unknown) => unknown) => {
       await consumeBlocked
-      return storedCursor
+      await take(key, replacement)
     })
 
     const controller = new AbortController()
@@ -2857,8 +2902,9 @@ cli_auth_credentials_store = "keyring"
     const threadId = "thread-private-tmpdir"
     let environment: Record<string, string | undefined> | undefined
     runtime(threadId, [{ type: "terminal", outcome: "completed" }], {
-      onStartSession: async () => {
+      beforeEvent: async () => {
         environment = connectHarness.mock.lastCall?.[0].environment
+        await expect(access(join(dirname(environment!.TMPDIR!), "provider-events.ndjson"))).rejects.toMatchObject({ code: "ENOENT" })
         await mkdir(join(environment!.TMPDIR!, "node-compile-cache"), { recursive: true })
         await writeFile(join(environment!.TMPDIR!, "node-compile-cache", "entry"), "cache")
       },

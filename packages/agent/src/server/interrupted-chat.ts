@@ -11,8 +11,10 @@
  *   `AGENT_CHAT_RECOVERY_INDEX_CONFLICT`.
  * - A record is retried at most once. The retry message ID ends with the retry suffix. After a second restart, the
  *   thread gets the `exhausted` notice and no retry.
- * - A record is interrupted only when it started before this process and no live run holds its journal claim. When
- *   the journal check fails, the start time decides.
+ * - At start, a record is interrupted only when it started before this process and no live run holds its journal
+ *   claim. When the journal check fails, the start time decides.
+ * - A recovery sweep retries a record only when that sweep failed the Invocation of the record. A live run releases
+ *   its claim before it removes its record, so a free claim alone does not show an interrupted record.
  * - When the journal shows that the Invocation completed, the record gets no notice and no retry.
  * - The drain waits `timeoutMs` (default 0), interrupts the rest, then waits `settleMs` (default 15 seconds).
  *
@@ -75,7 +77,7 @@ export interface DrainInlineChatInvocationsResult {
 
 const inlineChatInvocations = new Set<InlineChatInvocation>()
 
-const interruptedChatRetryNote = "[Retry after interruption] A server restart interrupted the previous attempt at this request. Before creating branches, commits, pull requests, comments, or messages, check whether the previous attempt already did it and reuse its results."
+const interruptedChatRetryNote = "[Retry after interruption] A server restart interrupted the previous attempt at this request. Before creating branches, commits, pull requests, comments, or messages, check whether the previous attempt already did it and reuse its results. Files that the previous attempt changed can be missing."
 
 export function hostRestartedError(retry: "pending" | "exhausted"): ViteHubError<"HOST_RESTARTED", { retry: "pending" | "exhausted" }> {
   return new ViteHubError("HOST_RESTARTED", retry === "exhausted"
