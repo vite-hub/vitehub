@@ -8,6 +8,7 @@ import {
 import type { ExecutionBudget } from "@vite-hub/runtime"
 import { defineGrant, type Grant } from "@vite-hub/runtime/internal/grant"
 
+import { isAsyncIterable } from "./internal/stream-result.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 import { invocationDiagnostics } from "./invocation-diagnostics.ts"
 import type {
@@ -303,6 +304,13 @@ export function applyAgentToolPolicies<TTools extends Record<string, unknown>>(t
   return changed ? next as TTools : tools
 }
 
+async function finalToolOutput(value: unknown): Promise<unknown> {
+  if (!isAsyncIterable(value)) return value
+  let final: unknown
+  for await (const part of value) final = part
+  return final
+}
+
 export function withJsonCompatibleToolOutputs<TTools extends AgentToolSet>(tools: TTools): TTools {
   if (!tools || typeof tools !== "object") return tools
 
@@ -315,7 +323,7 @@ export function withJsonCompatibleToolOutputs<TTools extends AgentToolSet>(tools
     }
 
     const execute = tool.execute
-    const wrappedExecute = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await Reflect.apply(execute, tool, [input, ...args]))
+    const wrappedExecute = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await finalToolOutput(await Reflect.apply(execute, tool, [input, ...args])))
     approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
     next[name] = copyToolWithOverrides(tool, { execute: wrappedExecute })
     changed = true
@@ -399,10 +407,10 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
     const safe = tool.replay === "safe"
     const policyOwner = agentToolPolicyOwners.get(tool)
     const wrappedExecute = async (input: unknown, context?: AgentToolExecutionContext) => {
-      const call = context?.toolCallId ? log.toolCall(context.toolCallId) : undefined
+      const call = context?.toolCallId ? log.toolCall(context.toolCallId, safe) : undefined
       if (!call) return await execute.call(tool, input, context)
       if (call.replay) return call.replay()
-      if (call.interrupted && !safe) throw invocationDiagnostics.AGENT_TOOL_CALL_INTERRUPTED({ name })
+      if (call.blocked) throw invocationDiagnostics.AGENT_TOOL_CALL_INTERRUPTED({ name })
       let started = false
       const start = async () => {
         await call.start(!safe)
@@ -411,7 +419,7 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
       const loggedContext: LoggedToolExecutionContext = { ...context, [toolCallStartKey]: start }
       try {
         if (!policyOwner) await start()
-        const output: unknown = await execute.call(tool, input, policyOwner ? loggedContext : context)
+        const output = await finalToolOutput(await execute.call(tool, input, policyOwner ? loggedContext : context))
         await call.finish(output)
         return output
       }
@@ -576,7 +584,7 @@ export function prepareAgentTools<TTools extends AgentToolSet>(tools: TTools, op
 
     if (execute) {
       const innerExecute = execute
-      const jsonExecute: NonNullable<AgentToolDefinition["execute"]> = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await Reflect.apply(innerExecute, tool, [input, ...args]))
+      const jsonExecute: NonNullable<AgentToolDefinition["execute"]> = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await finalToolOutput(await Reflect.apply(innerExecute, tool, [input, ...args])))
       const finalExecute = options.reportToolStep && name !== "materialize_sources"
         ? wrapStepReportingExecute(name, tool, jsonExecute, options.reportToolStep)
         : jsonExecute
