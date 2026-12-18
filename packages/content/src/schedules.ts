@@ -178,6 +178,10 @@ function claimIsActive(stored: StoredSchedule, now: number): boolean {
   return Number.isFinite(started) && started > 0 ? now - started < contentScheduleClaimLeaseMs : true
 }
 
+function sameClaim(running: string | undefined, claim: string): boolean {
+  return running !== undefined && running.slice(running.indexOf(":") + 1) === claim.slice(claim.indexOf(":") + 1)
+}
+
 function withStatus(stored: StoredSchedule, now: number): ContentSchedule {
   const { running: _running, ...publicSchedule } = structuredClone(stored)
   return { ...publicSchedule, status: statusOf(stored, now) }
@@ -388,7 +392,7 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
         const renewed = `${Date.now()}:${previous.slice(previous.indexOf(":") + 1)}`
         void commit(({ entries }) => {
           const current = entries.get(stored.id)
-          if (!current || current.stored.running !== previous) return
+          if (!current || !sameClaim(current.stored.running, previous)) return
           return { put: { [path]: render({ ...current.stored, running: renewed }) }, message: `Renew schedule ${stored.id}`, metadata: { content: { action: "schedule-heartbeat", schedule: stored.id } } }
         }).then((ok) => {
           if (ok && publishing) {
@@ -404,7 +408,7 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
         try {
           published = await host.publish(stored, async () => {
             const current = (await read()).entries.get(stored.id)?.stored
-            return current?.running === claim
+            return sameClaim(current?.running, claim)
           })
         }
         catch (error) {
@@ -414,7 +418,7 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
             errors.push(error)
             await commit(({ entries }) => {
               const current = entries.get(stored.id)
-              if (!current || current.stored.running !== claim) return
+              if (!current || !sameClaim(current.stored.running, claim)) return
               const { running: _running, ...unclaimed } = current.stored
               return { put: { [path]: render(unclaimed) }, message: `Release schedule ${stored.id}`, metadata: { content: { action: "schedule-released", schedule: stored.id } } }
             })
@@ -424,7 +428,7 @@ export function createContentSchedules(host: ContentSchedulesHost): ContentSched
         const failed: StoredSchedule | undefined = failure ? (({ running: _running, ...publicSchedule }) => ({ ...publicSchedule, failure }))(stored) : undefined
         const settled = await commit(({ entries }) => {
           const current = entries.get(stored.id)
-          if (!current || current.stored.running !== claim) return
+          if (!current || !sameClaim(current.stored.running, claim)) return
           const documents = stored.expect.map(({ collection, id }) => ({ collection, id }))
           return failed
             ? { put: { [path]: render(failed) }, message: `Schedule ${stored.id} failed: ${failed.failure!.code}`, metadata: { content: { action: "schedule-failed", schedule: stored.id, documents } } }
