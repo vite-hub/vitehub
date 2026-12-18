@@ -152,6 +152,21 @@ function queuedTurn(options: { agentName?: string, content?: "content", invocati
   }
 }
 
+const storeOfOneInstance = () => defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
+
+async function warningsOfTwoTurns(name: string, invocations?: AgentInvocations): Promise<unknown[]> {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+  try {
+    const turn = queuedTurn({ agentName: name, invocations, steps: ["Done.", "Done."] })
+    await runAgentWithContext(turn.agent, runtime(), { prompt: "hello" })
+    await runAgentWithContext(turn.agent, runtime(), { prompt: "hello" })
+    return warn.mock.calls.map(([message]) => message)
+  }
+  finally {
+    warn.mockRestore()
+  }
+}
+
 async function interruptFirstDelivery(options: Parameters<typeof queuedTurn>[0] & { reached: Promise<unknown> }) {
   const turn = queuedTurn(options)
   await turn.start()
@@ -424,4 +439,24 @@ it.each([
 
   expect(sent).toHaveLength(0)
   expect(run).toMatchObject({ driver: "vercel", metadata: { mode: "inline" } })
+})
+
+it("warns one time for each Agent when a production function keeps the turn of a store of one instance", async () => {
+  vi.stubEnv("NODE_ENV", "production")
+
+  const warnings = [...await warningsOfTwoTurns("support", storeOfOneInstance()), ...await warningsOfTwoTurns("triage", storeOfOneInstance())]
+
+  expect(warnings).toEqual([
+    "[vitehub] Only one instance can read the Invocation store of the Agent \"support\", so its turn does not travel on the Agent turn queue. The turn runs in the function that accepted it, and it stops when that function stops. Use an Invocation store that all instances share.",
+    expect.stringContaining("the Agent \"triage\""),
+  ])
+})
+
+it.each([
+  ["the turn travels on the queue", "production", undefined],
+  ["the server runs in development", "development", storeOfOneInstance()],
+])("does not warn about an inline turn when %s", async (_case, mode, invocations) => {
+  vi.stubEnv("NODE_ENV", mode)
+
+  expect(await warningsOfTwoTurns(`quiet-in-${mode}`, invocations)).toEqual([])
 })
