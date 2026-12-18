@@ -93,7 +93,7 @@ function nameCell(event: Event): boolean {
 }
 
 useEventListener(root, "pointerdown", nameCell, { capture: true });
-useEventListener(root, "contextmenu", (event) => nameCell(event) || event.stopPropagation(), { capture: true });
+useEventListener(root, "contextmenu", (event) => nameCell(event) || event.stopImmediatePropagation(), { capture: true });
 
 function references(column?: Pick<ConsoleDatabaseColumn, "foreignKey">): string | undefined {
   return column?.foreignKey && `References ${column.foreignKey.table}.${column.foreignKey.column}`;

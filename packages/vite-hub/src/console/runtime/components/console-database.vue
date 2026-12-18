@@ -440,7 +440,7 @@ onBeforeUnmount(() => request?.abort());
           </template>
           <template v-else-if="database">
             <p v-if="!collapsed" class="vitehub-console__section-heading">Tables</p>
-            <p v-if="!collapsed && !shownTables.length" class="px-2 py-1.5 text-xs text-muted">No table matches “{{ tableFilter.trim() }}”.</p>
+            <p v-if="!collapsed && database.tables.length && !shownTables.length" class="px-2 py-1.5 text-xs text-muted">No table matches “{{ tableFilter.trim() }}”.</p>
             <ConsoleTooltip v-for="table in collapsed ? database.tables : shownTables" :key="table.name" :text="table.name" :disabled="!collapsed" side="right">
               <button
                 type="button"

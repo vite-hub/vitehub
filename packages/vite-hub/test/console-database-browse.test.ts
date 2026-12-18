@@ -146,6 +146,10 @@ it("opens the row menu on a row and leaves the browser menu elsewhere", async ()
   const onHeader = new MouseEvent("contextmenu", { bubbles: true, button: 2, cancelable: true })
   wrapper.get("th").element.dispatchEvent(onHeader)
   expect(onHeader.defaultPrevented).toBe(false)
+
+  const onBlank = new MouseEvent("contextmenu", { bubbles: true, button: 2, cancelable: true })
+  wrapper.get('[data-slot="database-grid"]').element.dispatchEvent(onBlank)
+  expect(onBlank.defaultPrevented).toBe(false)
 })
 
 it("drops the table filter when the next database has a short table list", async () => {
