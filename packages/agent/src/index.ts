@@ -3733,6 +3733,14 @@ async function executeAgentInvocation<
         ...(retryChannelItemFailure ? { retryPending: retryChannelItemFailure } : {}),
       })
       : undefined
+    if (workflowAttempt && invocationJournal?.reusedTerminal) {
+      const record = await typedDefinition?.invocations?.getSummary(invocationJournal.id)
+      if (record?.status === "completed") {
+        await activity?.update("completed")
+        return {}
+      }
+      throw Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id: invocationJournal.id }), { isRetryable: false as const })
+    }
     if (invocationJournal?.driverInterrupted && (invocationJournal.claimStatus === "owned" || !(exclusive || inheritedClaim))
       && (Reflect.get(context, agentWorkflowLastAttemptContextKey) === true || !await invocationJournal.resumeInterruptedDriver())) {
       const error = Object.assign(agentDiagnostics.AGENT_INVOCATION_DRIVER_INTERRUPTED({ id: invocationJournal.id }), { isRetryable: false as const })
@@ -4097,6 +4105,39 @@ export async function runAgent<
     await runtime?.flushWaitUntil().catch(() => {})
     return [agentRunError(error, invocationFailureWasCancelled(error, input.abortSignal)), undefined]
   }
+}
+
+/** The part of a Workflow `step` that `runAgentStep()` calls. Declared here so the root declarations do not import the optional `@vite-hub/workflow` peer. */
+export interface AgentWorkflowStep {
+  do: <T>(name: string, options: { retries: { limit: number } }, run: (context: { signal: AbortSignal }) => T | Promise<T>) => Promise<unknown>
+}
+
+/** The text and output that `runAgentStep()` stores in the parent Workflow. */
+export interface AgentStepResult<TOutput = unknown> {
+  output?: TOutput
+  text?: string
+}
+
+/** Checkpoints the child Agent's text and output in the parent Workflow. The host owns the checkpoint. */
+export async function runAgentStep<
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+  CALL_OPTIONS = unknown,
+  TOutput = unknown,
+  TData = unknown,
+>(
+  step: AgentWorkflowStep,
+  name: string,
+  agent: AgentInput<AgentRuntimeContext<TRuntimeConfig>, TOutput> & AgentDataCarrier<TData>,
+  input: AgentRunInput<CALL_OPTIONS, AgentRunInputContextValues, NoInfer<TData>>,
+): Promise<AgentStepResult<TOutput>> {
+  const stored = await step.do(name, { retries: { limit: 0 } }, async ({ signal }) => {
+    const abortSignal = input.abortSignal ? AbortSignal.any([signal, input.abortSignal]) : signal
+    const [error, result] = await runAgent<TRuntimeConfig, CALL_OPTIONS, TOutput, TData>(agent, { ...input, abortSignal })
+    if (error) throw error
+    return { text: result.text, output: result.output }
+  })
+  // SAFETY: the callback above returns this shape and the Workflow host gives its stored JSON back.
+  return stored as AgentStepResult<TOutput>
 }
 
 /**

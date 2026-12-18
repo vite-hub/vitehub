@@ -820,6 +820,18 @@
       "description": "A run and its steps as a trace, with each step's attributes in a code block."
     },
     {
+      "name": "document-header",
+      "type": "registry:component",
+      "title": "Document header",
+      "description": "A document title, actions and metadata, with secondary fields that expand on request."
+    },
+    {
+      "name": "workbench",
+      "type": "registry:component",
+      "title": "Workbench",
+      "description": "Main content beside a resizable panel with tabs that stay mounted while you switch between them."
+    },
+    {
       "name": "agent-session",
       "type": "registry:component",
       "title": "Agent session",

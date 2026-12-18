@@ -4,6 +4,7 @@ import type { RealtimeEditor } from "@vite-hub/realtime"
 
 import { contentEditorCodec, contentEditorRealtime, loadComarkEditor } from "./editor-codec.ts"
 
+export { componentDefaults, componentPropName, readComponentProp, writeComponentProp } from "comark-blocks"
 export type { EditorCodecOptions as ContentEditorOptions } from "comark-ui/editor"
 
 const comarkEditor = await loadComarkEditor()

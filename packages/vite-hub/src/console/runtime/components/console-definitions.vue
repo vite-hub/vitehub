@@ -289,10 +289,6 @@ onBeforeUnmount(() => request?.abort());
       :collapsed-size="4"
       :min-size="13"
       :max-size="26"
-      :menu="{
-        title: itemsTitle,
-        description: sectionDetails.description,
-      }"
       resizable
     >
       <template #header="{ collapsed }">
