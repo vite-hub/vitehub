@@ -261,6 +261,27 @@ describe("pull request checkout", () => {
     await expect(preparePullRequestCheckout(fixture.session, { ...plan!, headSha: fixture.headSha }, { env: fixture.env })).rejects.toThrow("does not match the expected SHA")
   })
 
+  it("checks out the head commit while the forge still serves the previous one at the pull ref", async () => {
+    const fixture = await githubFixture()
+    const seed = join(fixture.workspace, "..", "seed")
+    await git(seed, ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty", "-m", "pushed"])
+    const pushedSha = await git(seed, ["rev-parse", "HEAD"])
+    await git(seed, ["push", "-q", fixture.bare, "feature"])
+    expect(await git(fixture.bare, ["rev-parse", "refs/pull/42/head"])).toBe(fixture.headSha)
+
+    const plan = pullRequestCheckoutPlan({
+      get: () => ({
+        pullRequest: {
+          base: { ref: "main" },
+          head: { ref: "feature", repo: "vite-hub/vitehub", sha: pushedSha },
+          source: { mount: "vitehub", ref: "refs/pull/42/head", repo: "vite-hub/vitehub" },
+        },
+      }),
+    })
+    await expect(preparePullRequestCheckout(fixture.session, plan!, { env: fixture.env })).resolves.toBe(true)
+    expect(await git(join(fixture.workspace, "vitehub"), ["rev-parse", "HEAD"])).toBe(pushedSha)
+  })
+
   it("tracks the fork remote for default pushes while retaining origin fetches", async () => {
     const fixture = await githubFixture()
     const fork = join(fixture.workspace, "..", "remotes", "contributor", "vitehub.git")
@@ -269,7 +290,6 @@ describe("pull request checkout", () => {
     await preparePullRequestCheckout(fixture.session, {
       baseRef: "refs/heads/main",
       headBranch: "feature",
-      headRef: "refs/pull/42/head",
       headRepository: "contributor/vitehub",
       headSha: fixture.headSha,
       mount: "vitehub",
@@ -318,7 +338,6 @@ describe("pull request checkout", () => {
 
     await expect(preparePullRequestCheckout(fixture.session, {
       headBranch: "feature",
-      headRef: "refs/pull/42/head",
       ...(forked ? { headRepository } : {}),
       headSha: fixture.headSha,
       mount: "vitehub",
@@ -345,7 +364,6 @@ describe("pull request checkout", () => {
 
     await expect(preparePullRequestCheckout(fixture.session, {
       headBranch: "feature",
-      headRef: "refs/pull/42/head",
       headSha: fixture.headSha,
       mount: "vitehub",
       repository: "vite-hub/vitehub",
@@ -371,7 +389,6 @@ describe("pull request checkout", () => {
     const fixture = await githubFixture()
     const plan = {
       headBranch: "feature",
-      headRef: "refs/pull/42/head",
       headSha: fixture.headSha,
       mount: "vitehub",
       repository: "vite-hub/vitehub",
@@ -381,13 +398,23 @@ describe("pull request checkout", () => {
     await expect(preparePullRequestCheckout(fixture.session, plan, { env: fixture.env })).rejects.toThrow(message)
   })
 
-  it("rejects a fetched head that differs from the webhook SHA", async () => {
+  it("reports the checkout error on the first line after a successful fetch", async () => {
+    const fixture = await githubFixture()
+    const index = join(fixture.workspace, "index")
+    await writeFile(`${index}.lock`, "")
+    await expect(preparePullRequestCheckout(fixture.session, {
+      headSha: fixture.headSha,
+      mount: "vitehub",
+      repository: "vite-hub/vitehub",
+    }, { env: { ...fixture.env, GIT_INDEX_FILE: index } })).rejects.toThrow(/^[^\n]*index\.lock/)
+  })
+
+  it("rejects a webhook SHA that the repository does not have", async () => {
     const fixture = await githubFixture()
     await expect(preparePullRequestCheckout(fixture.session, {
-      headRef: "refs/pull/42/head",
       headSha: "b".repeat(40),
       mount: "vitehub",
       repository: "vite-hub/vitehub",
-    }, { env: fixture.env })).rejects.toThrow("fetched pull request head does not match the expected SHA")
+    }, { env: fixture.env })).rejects.toThrow("not our ref")
   })
 })

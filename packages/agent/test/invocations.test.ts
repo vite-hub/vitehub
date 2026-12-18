@@ -52,6 +52,21 @@ function inspectableToolCapability() {
 }
 
 describe("Agent Invocations", () => {
+  it("keeps local libSQL journals off the turn queue for both clients and URLs", () => {
+    const client = createClient({ url: ":memory:" })
+    try {
+      for (const options of [{ client }, { url: ":memory:" }, { url: "file:journal.db" }]) {
+        const journal = defineAgentInvocations({ store: createLibsqlAgentInvocationStore(options) })
+        expect(invocationModule.agentInvocationsAreInstanceLocal(journal)).toBe(true)
+      }
+      const remote = createLibsqlAgentInvocationStore({ url: "libsql://db.example.com" })
+      expect(invocationModule.agentInvocationsAreInstanceLocal(defineAgentInvocations({ store: remote }))).toBe(false)
+    }
+    finally {
+      client.close()
+    }
+  })
+
   it.each(["memory", "sqlite"] as const)("preserves and clears pending dispatch verification in the %s store", async backend => {
     const client = backend === "sqlite" ? createClient({ url: ":memory:" }) : undefined
     const store = client ? createLibsqlAgentInvocationStore({ client }) : createMemoryAgentInvocationStore()

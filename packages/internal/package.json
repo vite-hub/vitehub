@@ -288,6 +288,11 @@
       "import": "./dist/runtime/vercel-hosted.js",
       "default": "./dist/runtime/vercel-hosted.js"
     },
+    "./runtime/oidc-exchange": {
+      "types": "./dist/runtime/oidc-exchange.d.ts",
+      "import": "./dist/runtime/oidc-exchange.js",
+      "default": "./dist/runtime/oidc-exchange.js"
+    },
     "./runtime/vercel-oidc": {
       "types": "./dist/runtime/vercel-oidc.d.ts",
       "import": "./dist/runtime/vercel-oidc.js",

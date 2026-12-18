@@ -181,6 +181,7 @@ const facts = computed(() => [
           :disabled="!access.write"
           @update:model-value="setFocal"
         />
+        <video v-else-if="type === 'video' && url" :src="url" :aria-label="file.name" controls playsinline preload="metadata" class="max-h-64 w-full rounded-md" />
         <div v-else class="flex aspect-[4/3] flex-col items-center justify-center gap-2 rounded-md bg-elevated text-dimmed">
           <Icon :name="consoleMediaTypeIcons[type]" class="size-8" aria-hidden="true" />
           <span class="text-xs">{{ url ? consoleMediaFormat(file) : "Not served. Enable blob.serve to preview files." }}</span>
@@ -243,8 +244,7 @@ const facts = computed(() => [
       <ConsoleSection
         v-if="isImage && url && consoleMediaTransformable(file.contentType)"
         :level="3"
-        title="Crops"
-        description="Framing for other layouts. Upload a replacement when a phone needs a different image."
+        :title="file.screens ? 'Screen versions' : 'Crops'"
         class="p-4"
       >
         <ConsoleMediaCrops :client="client" :file="file" :served="served" :disabled="!access.write" @updated="emit('updated', $event)" />

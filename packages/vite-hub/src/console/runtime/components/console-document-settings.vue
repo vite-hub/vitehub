@@ -1,17 +1,13 @@
 <script setup lang="ts">
-import { Status } from "@vite-hub/ui";
 import { computed } from "vue";
-import { useRoute } from "vue-router";
 
-import { consoleDocumentStateColor, consoleDocumentStateLabel, consoleErrorMessage } from "../client/documents";
-import { resolveConsoleRouteName } from "../console-route";
+import { consoleErrorMessage } from "../client/documents";
 import { consoleEmptyDocs, consoleEmptyPrompt } from "../client/prompts/empty";
-import { consoleSectionRouteName } from "../sections";
 import ConsoleDocumentFields from "./console-document-fields.vue";
+import ConsoleDocumentSingletons from "./console-document-singletons.vue";
 import ConsolePageHeader from "./console-page-header.vue";
-import ConsoleRelativeTime from "./console-relative-time.vue";
 
-import type { ConsoleDocumentOverview, ConsoleDocumentState } from "../client/documents";
+import type { ConsoleDocumentOverview } from "../client/documents";
 import type { ConsoleDocumentCollection } from "../definitions";
 import ConsoleSection from "./console-section.vue";
 import ConsoleState from "./console-state.vue";
@@ -29,22 +25,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{ reload: [] }>();
 
-const route = useRoute();
 const firstLoad = computed(() => props.loading && !props.singletons.length);
-
-function stateOf(name: string): ConsoleDocumentState | undefined {
-  const states = props.overview?.collections.find(entry => entry.name === name)?.states;
-  if (!states) return undefined;
-  return (["deleted", "changed", "draft", "published"] as const).find(state => states[state] > 0);
-}
-
-function updatedAt(name: string): string | undefined {
-  return props.overview?.collections.find(entry => entry.name === name)?.changes[0]?.updatedAt ?? undefined;
-}
-
-function editorRoute(name: string) {
-  return { name: resolveConsoleRouteName(route.name, consoleSectionRouteName(props.section)), params: { collection: name, document: [] }, query: {} };
-}
 </script>
 
 <template>
@@ -74,35 +55,12 @@ function editorRoute(name: string) {
         <div v-for="index in 2" :key="index" data-slot="skeleton" aria-hidden="true" class="h-14" />
       </div>
       <ConsoleSection v-else title="Singletons" :count="singletons.length" description="Each is one document at a fixed path. It saves as a draft and publishes like any other document.">
-        <!-- The list does not clip its rows, so the focus ring around a row stays visible. The end rows take its corners. -->
-        <ul class="divide-y divide-default rounded-lg border border-default" aria-label="Settings">
-          <li v-for="singleton in singletons" :key="singleton.name" class="flex items-center first:*:rounded-t-md last:*:rounded-b-md hover:bg-elevated">
-            <RouterLink
-              :to="editorRoute(singleton.name)"
-              class="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2 pl-3"
-            >
-              <span class="grid min-w-0 flex-1">
-                <span class="truncate text-sm font-medium text-highlighted">{{ singleton.label }}</span>
-                <span class="truncate font-mono text-xs text-dimmed">{{ singleton.path }}</span>
-              </span>
-              <span v-if="!singleton.access.write" class="shrink-0 text-xs text-dimmed">Read-only</span>
-              <Status
-                v-if="stateOf(singleton.name)"
-                class="shrink-0"
-                :tone="consoleDocumentStateColor(stateOf(singleton.name)!)"
-                :label="consoleDocumentStateLabel(stateOf(singleton.name)!)"
-              />
-              <Status v-else-if="overview" class="shrink-0" tone="neutral" label="Not created" />
-              <span v-if="updatedAt(singleton.name)" class="hidden w-16 shrink-0 whitespace-nowrap text-right text-xs text-muted sm:inline">
-                <ConsoleRelativeTime :value="updatedAt(singleton.name)!" />
-              </span>
-            </RouterLink>
-            <span class="flex shrink-0 items-center gap-1 pr-3 pl-2">
-              <ConsoleDocumentFields :collection="singleton" />
-              <Icon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
-            </span>
-          </li>
-        </ul>
+        <ConsoleDocumentSingletons v-slot="{ singleton }" :singletons="singletons" :overview="overview" :section="section" aria-label="Settings">
+          <span class="flex shrink-0 items-center gap-1 pr-3">
+            <ConsoleDocumentFields :collection="singleton" />
+            <Icon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
+          </span>
+        </ConsoleDocumentSingletons>
       </ConsoleSection>
     </div>
   </div>

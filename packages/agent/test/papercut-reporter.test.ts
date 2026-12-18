@@ -97,3 +97,70 @@ it("bounds a stuck delivery and leaves it pending for replay", async () => {
   await reporter.stop()
   expect((await journal.get("run"))?.observations).toHaveLength(1)
 })
+
+it("gives timers a turn between the Invocations of a replay page", async () => {
+  const store = createMemoryAgentInvocationStore()
+  for (let index = 0; index < 20; index++) {
+    await store.create({ id: `run-${index}`, observations: [], status: "completed", createdAt: timestamp, updatedAt: timestamp, traceId: "trace" })
+  }
+  const journal = defineAgentInvocations({ content: "content", store })
+  let turn = 0
+  let counting = true
+  const count = () => {
+    turn++
+    if (counting) setImmediate(count)
+  }
+  setImmediate(count)
+  const turns: number[] = []
+  const get = journal.get.bind(journal)
+  vi.spyOn(journal, "get").mockImplementation((id, options) => {
+    turns.push(turn)
+    return get(id, options)
+  })
+  const replay = createPapercutReporter({ invocations: () => journal, send: async () => {}, intervalMs: 60_000 })
+  replay.start()
+  try {
+    await vi.waitFor(() => expect(turns).toHaveLength(20))
+    expect(new Set(turns).size).toBe(20)
+  }
+  finally {
+    counting = false
+    await replay.stop()
+  }
+})
+
+it("reads only changed Invocations and unsent reports after the first pass", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "agent-papercuts-"))
+  const client = createClient({ url: `file:${join(directory, "journal.sqlite")}` })
+  try {
+    const store = createLibsqlAgentInvocationStore({ client, maxAge: false, maxRecords: false })
+    for (const id of ["run", "quiet-1", "quiet-2"]) {
+      await store.create({ id, observations: [], status: "completed", createdAt: timestamp, updatedAt: timestamp, traceId: "trace" })
+    }
+    const journal = defineAgentInvocations({ content: "content", store })
+    const persist = createPapercutReporter({ invocations: () => journal, send: async () => { throw new Error("offline") } })
+    await expect(persist.report(delivery)).rejects.toThrow("offline")
+    await persist.stop()
+
+    const reads: string[] = []
+    const get = journal.get.bind(journal)
+    vi.spyOn(journal, "get").mockImplementation((id, options) => {
+      reads.push(id)
+      return get(id, options)
+    })
+    let offline = true
+    const send = vi.fn(async () => {
+      if (offline) throw new Error("still offline")
+    })
+    const replay = createPapercutReporter({ invocations: () => journal, send, intervalMs: 10 })
+    replay.start()
+    try {
+      await vi.waitFor(() => expect(send.mock.calls.length).toBeGreaterThanOrEqual(3))
+      expect(reads.filter(id => id !== "run").sort()).toEqual(["quiet-1", "quiet-2"])
+      offline = false
+      await vi.waitFor(async () => expect((await get("run"))?.observations.map(item => item.name)).toEqual(["agent.papercut.pending", "agent.papercut.delivered"]))
+    }
+    finally { await replay.stop() }
+  }
+  finally { client.close(); await rm(directory, { recursive: true, force: true }) }
+})

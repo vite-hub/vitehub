@@ -53,6 +53,13 @@ export function findMissingCloudflareResources(config: Record<string, unknown>, 
   })
 }
 
+function writeEachCronOnce(target: Record<string, unknown>): void {
+  const triggers = section(target, "triggers")
+  if (!Array.isArray(triggers.crons)) return
+  const crons = [...new Set(triggers.crons)]
+  if (crons.length !== triggers.crons.length) target.triggers = { ...triggers, crons }
+}
+
 const realtimeDurableObject: ViteHubResourceSummary = { binding: "$DurableObject", definition: "rooms", host: "cloudflare", kind: "cloudflare-durable-object", name: "$DurableObject", owner: "realtime" }
 
 function tagOf(entry: unknown): string | undefined {
@@ -203,6 +210,8 @@ async function applyCloudflareMigrationsLock(config: Record<string, unknown>, ro
  * is missing or when it creates a SQLite Durable Object class with key-value storage. It puts the migration of each new
  * ViteHub class last. With `rootDir`, it keeps the migration order of earlier builds in `vitehub.lock.json`: Wrangler applies
  * only the migrations after the last tag that the Worker applied, and the build cannot ask Cloudflare which tag that is.
+ * It keeps one copy of each cron trigger, in the default and the named environments, because Nitro appends the crons of
+ * the project Wrangler config to the crons that the build adds.
  * A Worker deployed without a binding fails only when code first reads it. A missing or invalid file lacks every resource.
  */
 export async function assertCloudflareResources(serverDir: string, plugins: readonly unknown[], options: { project?: Record<string, unknown>, realtime?: boolean, rootDir?: string } = {}): Promise<void> {
@@ -222,6 +231,8 @@ export async function assertCloudflareResources(serverDir: string, plugins: read
   const missing = findMissingCloudflareResources(config, resources)
   if (missing.length) throw viteHubErrorDiagnostics.VITE_HUB_CLOUDFLARE_RESOURCE_MISSING({ file, resources: missing.map(describe).join("; ") })
   const before = JSON.stringify(config)
+  writeEachCronOnce(config)
+  for (const name of Object.keys(section(config, "env"))) writeEachCronOnce(section(section(config, "env"), name))
   const rateLimit = resources.find(resource => resource.owner === "rate-limit" && resource.migration)
   if (rateLimit) {
     finalizeRateLimitTarget(config, config, rateLimit, entries(options.project?.migrations), file)
