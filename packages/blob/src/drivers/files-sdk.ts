@@ -2,9 +2,10 @@ import { toArray } from "@vite-hub/internal/arrays"
 import { unsupportedOperation } from "@vite-hub/runtime/capabilities"
 
 import { gcsCapabilities, minioCapabilities } from "../capabilities.ts"
-import { azureStoreCapabilities, azureUnsignedCapabilities, cloudflareHttpCapabilities, gcsUnsignedCapabilities } from "../internal/capability-variants.ts"
+import { azureStoreCapabilities, azureUnsignedCapabilities, cloudflareHttpCapabilities, gcsBindingCapabilities, gcsUnsignedCapabilities, gcsWorkloadIdentityCapabilities, s3BindingCapabilities, s3RoleCapabilities } from "../internal/capability-variants.ts"
 import { s3StoreCapabilities } from "../internal/driver-capabilities.ts"
 import { byteRangeBounds } from "../internal/byte-range.ts"
+import { KEYLESS_S3_MAX_EXPIRES_IN } from "../internal/keyless-store.ts"
 import { checkBlobReadSize, readBlobBytes } from "../internal/bounded-read.ts"
 import { createFilesSdkMultipart } from "./files-sdk-multipart.ts"
 import { downloadDisposition } from "../internal/active-content.ts"
@@ -57,9 +58,9 @@ function mapUploadResult(result: FileInfo, fallback: BlobPutOptions): BlobObject
 function filesSdkCapabilities(options: ResolvedBlobStoreConfig): BlobCapabilities {
   switch (options.driver) {
     case "azure": return azureStoreCapabilities(options)
-    case "gcs": return gcsCapabilities
+    case "gcs": return options.binding ? gcsBindingCapabilities : options.workloadIdentityProvider ? gcsWorkloadIdentityCapabilities : gcsCapabilities
     case "minio": return minioCapabilities
-    case "s3": return s3StoreCapabilities(options.endpoint)
+    case "s3": return options.binding ? s3BindingCapabilities : options.roleArn ? s3RoleCapabilities : s3StoreCapabilities(options.endpoint)
     default: return cloudflareHttpCapabilities
   }
 }
@@ -274,6 +275,9 @@ export function createFilesSdkDriver<TOptions extends ResolvedBlobStoreConfig>(
     },
     url: async pathname => await getUploadUrl(await files(), pathname),
     async sign(pathname, signOptions) {
+      if (options.driver === "s3" && options.roleArn && signOptions.expiresIn > KEYLESS_S3_MAX_EXPIRES_IN) {
+        throw unsupportedOperation("BLOB", capabilities, signOptions.method === "GET" ? "signGet" : "signPut", `Temporary AWS credentials sign a URL for at most ${KEYLESS_S3_MAX_EXPIRES_IN} seconds. Pass a smaller \`expiresIn\`.`)
+      }
       const client = await files()
       try {
         return await signRequest(client, capabilities, pathname, signOptions)

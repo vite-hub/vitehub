@@ -124,6 +124,14 @@ describe("contentRealtimeEditor", () => {
     }
   })
 
+  it("writes the blocks an edit left alone as they were stored", async () => {
+    const stored = "::logos{:color=\"true\"}\nSeen at\n::\n\n| Plan | Price |\n|---|--:|\n| Team | 20 |\n\nOld text.\n"
+    const edited = stored.replace("Old", "New")
+    const document = await editor.fromMarkdown(edited)
+    expect(await editor.toMarkdown(document)).not.toBe(edited)
+    expect(await editor.toMarkdown(document, stored)).toBe(edited)
+  })
+
   it("opens an empty body with one empty paragraph", async () => {
     expect(await editor.fromMarkdown("")).toMatchObject({ type: "doc", content: [{ type: "paragraph" }] })
   })
