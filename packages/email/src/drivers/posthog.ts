@@ -6,7 +6,7 @@
  */
 import { posthogCapabilities } from "../capabilities.ts"
 import { emailProviderError, isEmailProviderError } from "../provider.ts"
-import { isString, parseRecord, requestText } from "./http.ts"
+import { isString, parseRecord, REQUEST_TIMEOUT_MS, requestText } from "./http.ts"
 import { addresses, addressValue, applyUnsubscribe, formatAddress, requiredOption, validateAddresses, validateAttachments } from "./shared.ts"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 import { parseDelay } from "@vite-hub/runtime/duration"
@@ -38,6 +38,7 @@ interface Connection {
 const provider = { driver: "posthog", label: "PostHog" }
 const templateKeyPattern = /^[\w-]{1,256}$/
 const MAX_DELAY_MS = 7 * 24 * 60 * 60 * 1000
+const UPLOAD_BYTES_PER_SECOND = 64 * 1024
 
 function responseError(response: Response, body: Record<string, unknown>, retryable: boolean, cause: unknown = body): EmailProviderError {
   const { status } = response
@@ -51,11 +52,12 @@ function responseError(response: Response, body: Record<string, unknown>, retrya
         : status >= 500
           ? "NETWORK"
           : "PROVIDER"
-  return emailProviderError("posthog", code, isString(body.detail) ? body.detail : isString(body.code) ? body.code : `HTTP ${status}`, {
+  return emailProviderError("posthog", code, isString(body.detail) && body.detail.trim() ? body.detail : isString(body.code) && body.code.trim() ? body.code : `HTTP ${status}`, {
     cause,
     quota,
     retryable: (code === "RATE_LIMIT" && !quota)
       || body.code === "idempotency_key_in_flight"
+      || body.code === "delivery_unavailable"
       || ((code === "TIMEOUT" || code === "NETWORK") && retryable),
     status,
   })
@@ -118,6 +120,7 @@ async function uploadAttachments(connection: Connection, attachments: readonly E
       init: { body: file.bytes, headers: Object.fromEntries(headers), method: "PUT", redirect: "manual" },
       retryable: true,
       signal: context.signal,
+      timeout: REQUEST_TIMEOUT_MS + Math.ceil(file.bytes.byteLength / UPLOAD_BYTES_PER_SECOND) * 1000,
       unreadable: rejected,
       url: slot.url,
     })
@@ -159,8 +162,8 @@ function payload(message: EmailMessage, templateKey: string): Record<string, unk
   }
 }
 
-function readEndpoint(value = "https://us.posthog.com"): string {
-  const url = URL.canParse(value) ? new URL(value) : undefined
+function readEndpoint(value: unknown = "https://us.posthog.com"): string {
+  const url = isString(value) && URL.canParse(value) ? new URL(value) : undefined
   if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.search || url.hash) {
     throw emailProviderError("posthog", "NOT_CONFIGURED", "endpoint must be a valid HTTP or HTTPS URL, such as \"https://eu.posthog.com\".")
   }
