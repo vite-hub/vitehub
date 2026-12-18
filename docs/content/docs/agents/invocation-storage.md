@@ -674,7 +674,7 @@ For a turn on the queue, `inspect()` and `cancel()` use the journal record, beca
 
 D1, a Database store, remote libSQL, and a custom store are shared. A local SQLite file, which includes the default journal, and the memory store belong to one instance, so a turn with these stores does not use the queue.
 
-**Inline.** Without Queue, with a store of one instance, and for a turn of a [Channel replay](#choose-how-storage-failures-affect-a-run), the turn runs in the function that accepted it, and it stops when that function stops. An accepted run starts its journal in the Agent worker, with bounded recovery inside the active execution. Vercel has no lifecycle hook that guarantees recovery after the execution settles, so treat this journal as best-effort. A synchronous start rejection is still recorded as failed. Run inspection reports `mode: "inline"`.
+**Inline.** Without Queue, with a store of one instance, and for a turn of a [Channel replay](#choose-how-storage-failures-affect-a-run), the turn runs in the function that accepted it, and it stops when that function stops. An accepted run starts its journal in the Agent worker, with bounded recovery inside the active execution. Vercel has no lifecycle hook that guarantees recovery after the execution settles, so treat this journal as best-effort. A synchronous start rejection is still recorded as failed. Run inspection reports `mode: "inline"`. A production build without Queue reports the hint `VITE_HUB_AGENT_TURN_QUEUE_OFF` for each Agent, and with Queue, a production function warns one time for each Agent that has a store of one instance.
 
 ### Continue an interrupted Workflow turn
 
