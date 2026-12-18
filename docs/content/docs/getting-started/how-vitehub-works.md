@@ -28,6 +28,6 @@ Your routes call the named feature instead of generated provider files. Read [De
 
 An Agent runs a function, a model, or a coding tool, and an Invocation is one run of that Agent. Start with a local function Driver to test without an API key, then change the Driver in the Agent file to use a model.
 
-Agents do not inherit server access automatically. A [Capability](/docs/agents/capabilities) grants one selected operation, such as the [KV capability](/docs/kv/agent-capability), while your routes still call `kv` directly. Your server decides who can invoke an Agent and what resources it can reach. See [Invocations](/docs/agents/invocations) for run lifecycle details.
+Agents do not inherit server access automatically. A [Capability](/docs/agents/capabilities) grants one selected operation, such as the [KV capability](/docs/kv/agent-capability), while your routes still call `kv` directly. Grant only what the Agent needs. Your server decides who can invoke an Agent and what resources it can reach. See [Invocations](/docs/agents/invocations) for run lifecycle details.
 
 Each feature owns its tutorial, task guides, host notes, and API reference. Continue with [Build and deploy](/docs/getting-started/build-and-deploy), [Frameworks](/docs/frameworks), [Hosts](/docs/hosts), [Workspaces and Sources](/docs/workspace/concepts), [Invoker identity](/docs/agents/invokers), or [Runtime policy](/docs/agents/runtime-policy), or browse [Learn](/learn) and the [documentation catalog](/docs).
