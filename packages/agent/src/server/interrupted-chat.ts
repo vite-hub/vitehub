@@ -106,16 +106,17 @@ export async function updateInterruptedChatIndex(
     const [current] = acquired.values
     // SAFETY: This private index is written only with InterruptedChatRecord values below.
     const records = isRuntimeRecord(current) ? { ...current } as Record<string, InterruptedChatRecord> : {}
+    let committed: boolean
     try {
       await update(records)
+      committed = (await releaseLockWith(cache, acquired.lock, [Object.keys(records).length
+        ? { type: "set", key, value: records }
+        : { type: "delete", key }], [])).committed
     }
     catch (error) {
       await cache.releaseLock(acquired.lock).catch(() => undefined)
       throw error
     }
-    const { committed } = await releaseLockWith(cache, acquired.lock, [Object.keys(records).length
-      ? { type: "set", key, value: records }
-      : { type: "delete", key }], [])
     if (!committed) throw agentDiagnostics.AGENT_CHAT_RECOVERY_INDEX_CONFLICT({ step: "commit" })
     return
   }

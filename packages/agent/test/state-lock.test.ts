@@ -83,6 +83,18 @@ describe("atomic State cache lease mutations", () => {
     expect(lock).not.toBeNull()
   })
 
+  it("releases the recovery lock when the batched commit fails", async () => {
+    const namespace = createFakeCloudflareStateNamespace()
+    const actor = namespace.get(namespace.idFromName("default"))
+    const state = createCloudflareAgentState({ namespace })
+    await state.connect()
+    const failure = new Error("RPC disconnected")
+    vi.spyOn(actor, "releaseLockWith").mockImplementationOnce(() => { throw failure })
+    await expect(updateInterruptedChatIndex(state, "", () => {})).rejects.toBe(failure)
+    const lock = await state.acquireLock("vitehub:interrupted-chat:lock", 10_000)
+    expect(lock).not.toBeNull()
+  })
+
   it("falls back to old Cloudflare RPCs only when the batch method is missing", async () => {
     const namespace = createFakeCloudflareStateNamespace()
     const actor = namespace.get(namespace.idFromName("default"))
