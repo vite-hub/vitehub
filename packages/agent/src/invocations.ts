@@ -3,6 +3,7 @@ import { chatStreamSqlSource, registerChatStreamSql } from "./internal/chat-stre
 import { maxAgentInvocationListLimit as MAX_LIST_LIMIT, normalizeAgentInvocationListOptions } from "./invocations/list-options.ts"
 import { isRuntimeRecord, isUnbrandedValue } from "./internal/runtime-type.ts"
 import { searchableAgentInvocationText } from "./invocations/search.ts"
+import { arrayBufferByteLength, isAggregateErrorValue, isArray, isArrayBufferView, isDateValue, isInstance, isRegExpValue, normalizedTimestamp, regExpFlags, regExpLastIndex } from "./invocations/realm-values.ts"
 import { createTraceEventLog, normalizeRuntimeDiagnosticError, resolvePublicUrl } from "@vite-hub/runtime"
 import { consoleInvocationUrl } from "@vite-hub/runtime/internal/console"
 import { isTraceContentAttributeKey } from "@vite-hub/runtime/internal/trace"
@@ -674,116 +675,6 @@ function matchesInvocationSearch(record: AgentInvocationRecord, search: string |
 
 function boundedString(value: string | undefined): string | undefined {
   return value === undefined ? undefined : value.slice(0, MAX_METADATA_STRING_LENGTH)
-}
-
-function isDateValue(value: unknown): value is Date {
-  if (isUnbrandedValue(value)) return false
-  try {
-    Date.prototype.getTime.call(value)
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
-
-function arrayBufferByteLength(value: unknown): number | undefined {
-  if (isUnbrandedValue(value)) return undefined
-  try {
-    const length = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength")!.get!.call(value)
-    // SAFETY: The intrinsic byteLength getter returns a number for a branded ArrayBuffer.
-    return length as number
-  }
-  catch {
-    const SharedArrayBufferConstructor = globalThis.SharedArrayBuffer
-    if (typeof SharedArrayBufferConstructor === "function") {
-      try {
-        const length = Object.getOwnPropertyDescriptor(SharedArrayBufferConstructor.prototype, "byteLength")!.get!.call(value)
-        // SAFETY: The intrinsic byteLength getter returns a number for a branded SharedArrayBuffer.
-        return length as number
-      }
-      catch {
-        // Not an ArrayBuffer or SharedArrayBuffer.
-      }
-    }
-    return undefined
-  }
-}
-
-function isInstance<T>(value: unknown, constructor: Function & { prototype: T }): value is T {
-  try {
-    return value instanceof constructor
-  }
-  catch {
-    return false
-  }
-}
-
-function isArray(value: unknown): value is unknown[] {
-  try {
-    return Array.isArray(value)
-  }
-  catch {
-    return false
-  }
-}
-
-function isArrayBufferView(value: unknown): value is ArrayBufferView {
-  try {
-    return ArrayBuffer.isView(value)
-  }
-  catch {
-    return false
-  }
-}
-
-function isAggregateErrorValue(value: Error): value is AggregateError {
-  return isInstance(value, AggregateError) || isArray((value as Partial<AggregateError>).errors)
-}
-
-function isRegExpValue(value: unknown): value is RegExp {
-  if (isUnbrandedValue(value)) return false
-  try {
-    Object.getOwnPropertyDescriptor(RegExp.prototype, "source")!.get!.call(value)
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
-
-function regExpFlags(value: RegExp): string {
-  const flags = [
-    ["hasIndices", "d"],
-    ["global", "g"],
-    ["ignoreCase", "i"],
-    ["multiline", "m"],
-    ["dotAll", "s"],
-    ["unicode", "u"],
-    ["unicodeSets", "v"],
-    ["sticky", "y"],
-  ] as const
-  return flags.filter(([property]) => {
-    try {
-      return Object.getOwnPropertyDescriptor(RegExp.prototype, property)?.get?.call(value) === true
-    }
-    catch {
-      return false
-    }
-  }).map(([, flag]) => flag).join("")
-}
-
-function regExpLastIndex(value: RegExp): unknown {
-  return Object.getOwnPropertyDescriptor(value, "lastIndex")?.value
-}
-
-function normalizedTimestamp(value: Date | string): string {
-  const timestamp = isDateValue(value)
-    ? new Date(Date.prototype.getTime.call(value))
-    : new Date(value)
-  return Number.isFinite(timestamp.getTime()) ? timestamp.toISOString() : new Date().toISOString()
 }
 
 interface ObservationBudget {
