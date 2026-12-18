@@ -1068,10 +1068,7 @@ function boundedObservationValue(
       try { return (value as unknown as Record<string, unknown>)[key] }
       catch { budget.truncated = true; return undefined }
     }
-    const details: Array<[string, unknown]> = [
-      ["name", read("name")],
-      ["message", read("message")],
-    ]
+    const details: Array<[string, unknown]> = [["name", read("name")], ["message", read("message")]]
     if (isAggregateErrorValue(value)) details.push(["errors", read("errors")])
     if (Object.hasOwn(value, "cause")) details.push(["cause", read("cause")])
     try {
@@ -1821,10 +1818,7 @@ export function applyAgentInvocationStoreUpdateWithBudget(
             : [...record.observations.slice(0, insertAt), incoming, ...record.observations.slice(insertAt)]
         })()
       : (() => {
-          const outcomes = retainedPriorityOutcomes(
-            [...record.observations, incoming],
-            limits.maxCount,
-          )
+          const outcomes = retainedPriorityOutcomes([...record.observations, incoming], limits.maxCount)
           if (outcomes.length === 0) outcomes.push(record.observations.at(-1)!)
           const retainedOutcomeIdentities = new Set(outcomes.map(observationIdentity).filter(identity => identity !== undefined))
           const retained = record.observations.filter((observation) => {
@@ -2632,9 +2626,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
         ? createAgentStepLog(recordId, (key, value) => recordStep({ key, value }))
         : undefined
       const interruptedSteps = stepLog && bindOptions.inlineChatTurn?.steps
-      if (interruptedSteps && stepLog.resume(interruptedSteps)) {
-        for (const step of interruptedSteps) await recordStep(step)
-      }
+      if (interruptedSteps && stepLog.resume(interruptedSteps)) for (const step of interruptedSteps) await recordStep(step)
       const update = async (input: AgentInvocationStoreUpdateInput, force = false): Promise<boolean> => {
         let updated = false
         await write(async () => {
