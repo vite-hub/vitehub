@@ -919,6 +919,78 @@ describe("Provider Agent Driver", () => {
     }
   })
 
+  describe("fallback Drivers", () => {
+    beforeEach(() => {
+      providerRuntimes.length = 0
+      connectHarness.mockClear()
+    })
+    afterEach(() => {
+      providerRuntimes.length = 0
+    })
+    const failed = () => ({ type: "terminal", outcome: "failed", reason: "Every subscription is out of quota." })
+    const answered = () => [
+      { type: "text", id: "assistant_text:message-1:0", text: "ready", phase: "final", messageId: "message-1" },
+      { type: "terminal", outcome: "completed" },
+    ]
+    const launched = () => connectHarness.mock.calls.map(([options]) => options.provider)
+
+    it("runs the next Driver when the first one fails before any output", async () => {
+      const onFallback = vi.fn()
+      const adapter = createProviderAgentAdapter({ provider: "codex", model: "first-model", fallbacks: [{ provider: "claude-code", model: "next-model" }], onFallback })
+      runtime("fallback-next", [failed()])
+      runtime("fallback-next", answered())
+      const events = await collect(await adapter.stream!(context("fallback-next") as never)) as StreamEvent[]
+      expect(launched()).toEqual(["codex", "claude-code"])
+      expect(events.some(item => item.type === "text-delta")).toBe(true)
+      expect(events.some(item => item.type === "error")).toBe(false)
+      expect(onFallback).toHaveBeenCalledExactlyOnceWith({
+        error: expect.objectContaining({ message: expect.stringContaining("out of quota") }),
+        from: { kind: "codex", model: "first-model" },
+        to: { kind: "claude-code", model: "next-model" },
+      })
+
+      runtime("fallback-generate", [failed()])
+      runtime("fallback-generate", answered())
+      await expect(adapter.generate(context("fallback-generate") as never)).resolves.toMatchObject({ text: "ready" })
+    })
+
+    it("gives the next Driver the instructions of the first one unless it sets its own", async () => {
+      for (const [own, expected] of [[undefined, "first instructions"], ["own instructions", "own instructions"]] as const) {
+        const adapter = createProviderAgentAdapter({ provider: "claude-code", instructions: "first instructions", fallbacks: [{ provider: "codex", instructions: own }] })
+        runtime("fallback-instructions", [failed()])
+        runtime("fallback-instructions", answered())
+        await collect(await adapter.stream!(context("fallback-instructions") as never))
+        expect(launchedCodexDeveloperInstructions()).toBe(expected)
+      }
+    })
+
+    it("surfaces the error of the last Driver", async () => {
+      const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }] })
+      runtime("fallback-last", [failed()])
+      runtime("fallback-last", [{ type: "terminal", outcome: "failed", reason: "The last Driver failed." }])
+      await expect(collect(await adapter.stream!(context("fallback-last") as never))).rejects.toThrow("The last Driver failed.")
+      expect(launched()).toEqual(["codex", "claude-code"])
+    })
+
+    it("does not run the next Driver after text was produced", async () => {
+      const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }] })
+      runtime("fallback-output", [{ type: "text", id: "assistant_text:message-1:0", text: "partial", phase: "final", messageId: "message-1" }, failed()])
+      await expect(collect(await adapter.stream!(context("fallback-output") as never))).rejects.toThrow("out of quota")
+      expect(launched()).toEqual(["codex"])
+    })
+
+    it("does not run the next Driver when the caller aborted the Invocation", async () => {
+      const onFallback = vi.fn()
+      const adapter = createProviderAgentAdapter({ provider: "codex", fallbacks: [{ provider: "claude-code" }], onFallback })
+      const controller = new AbortController()
+      runtime("fallback-abort", [failed()], { beforeEvent: async () => controller.abort() })
+      const run = context("fallback-abort")
+      await expect(collect(await adapter.stream!({ ...run, input: { ...run.input, abortSignal: controller.signal } } as never))).rejects.toThrow()
+      expect(onFallback).not.toHaveBeenCalled()
+      expect(launched()).toEqual(["codex"])
+    })
+  })
+
   describe("gateway key list", () => {
     beforeEach(() => {
       providerRuntimes.length = 0

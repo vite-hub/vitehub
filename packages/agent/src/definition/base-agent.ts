@@ -220,7 +220,9 @@ export function defineBaseAgent<
     driverKind: driver.kind,
     hasWorkspace: false,
   })
-  if (driver.kind === "provider") assertProviderExecutionOptions(driver.provider, { ...driver, sandbox })
+  if (driver.kind === "provider") {
+    for (const each of [driver, ...driver.fallbacks ?? []]) assertProviderExecutionOptions(each.provider, { ...each, sandbox })
+  }
   if (sandbox !== undefined) validateAgentSandbox(sandbox, driver, { hasWorkspace: Boolean(workspace) })
   const modelGateway = driver.kind === "model" ? driver.gateway : undefined
   const inheritedModel: AgentModelResolver<TRuntimeConfig> | undefined = driver.kind === "model"
@@ -247,9 +249,11 @@ export function defineBaseAgent<
             cwd: driver.cwd,
             env: driver.env,
             execution: driver.execution,
+            fallbacks: driver.fallbacks,
             gateway: driver.gateway,
             instructions: driver.instructions,
             isolated: driver.isolated,
+            onFallback: driver.onFallback,
             launch: driver.launch,
             model: driver.model,
             permissions: driver.permissions,

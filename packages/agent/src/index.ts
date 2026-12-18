@@ -245,7 +245,8 @@ import {
   type CheckedInvocationTools,
 } from "./invocation/run-options.ts"
 export type { ScheduleRunContextLike, RunAgentOptions, StreamAgentOptions } from "./invocation/run-options.ts"
-export { codexDriver, claudeCodeDriver, geminiDriver, antigravityDriver, opencodeDriver, cursorDriver, piDriver, kimiDriver, kiroDriver, fxDriver, museDriver, acpDriver } from "./definition/driver-factories.ts"
+export { codexDriver, claudeCodeDriver, geminiDriver, antigravityDriver, opencodeDriver, cursorDriver, piDriver, kimiDriver, kiroDriver, fxDriver, museDriver, acpDriver, fallbackDriver } from "./definition/driver-factories.ts"
+export type { FallbackDriverEvent, FallbackDriverOptions } from "./internal/provider-driver-runtime.ts"
 import {
   resolveCapabilityCliRunSurface,
   normalizeAgentChannels,

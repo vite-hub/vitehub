@@ -2,7 +2,7 @@ import { runInNewContext } from "node:vm";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { claudeCodeDriver, codexDriver, defineAgent } from "../src/index.ts"
+import { claudeCodeDriver, codexDriver, defineAgent, fallbackDriver } from "../src/index.ts"
 import { createAgentInspectionMetadata, resolveAgentInspectionMetadata } from "../src/workspace-agent.ts"
 import { normalizeAgentDriver } from "../src/internal/agent-driver.ts";
 
@@ -13,6 +13,22 @@ describe("built-in Agent Driver selection", () => {
       launch: { command: "codex", onExit },
     });
     expect(() => defineAgent({ driver: codexDriver({ launch: { command: "codex", onExit: "invalid" } } as never) })).toThrow("driver.launch.onExit");
+  });
+
+  it("keeps the Drivers of fallbackDriver() in order behind the first one", () => {
+    const onFallback = vi.fn();
+    const driver = fallbackDriver([
+      codexDriver({ model: "first-model" }),
+      fallbackDriver([claudeCodeDriver({ model: "next-model" }), codexDriver({ model: "last-model" })]),
+    ], { onFallback });
+    expect(normalizeAgentDriver({ driver })).toMatchObject({
+      fallbacks: [{ model: "next-model", provider: "claude-code" }, { model: "last-model", provider: "codex" }],
+      model: "first-model",
+      onFallback,
+      provider: "codex",
+    });
+    expect(() => defineAgent({ driver: fallbackDriver([codexDriver(), claudeCodeDriver({ requirements: ["git; rm -rf /"] })]) })).toThrow("driver.requirements");
+    expect(() => defineAgent({ driver: fallbackDriver([codexDriver(), { model: "openai/gpt-6.3" } as never]) })).toThrow("provider Drivers only");
   });
 
   it("keeps and validates provider Driver requirements", () => {

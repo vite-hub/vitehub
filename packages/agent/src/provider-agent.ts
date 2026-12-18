@@ -1,5 +1,7 @@
 import { invariant } from "@vite-hub/internal/invariant"
 import { isChatGPTGateway } from "@vite-hub/gateways/internal"
+import { failOverDriver } from "./internal/driver-fallback.ts"
+import type { FallbackDriverOptions } from "./internal/provider-driver-runtime.ts"
 import { failOverGatewayKey } from "./internal/gateway-key-failover.ts"
 import type { GatewayKeyAttempt } from "./internal/gateway-key-failover.ts"
 import { chatgptCodexLaunchArgs, chatgptProviderError, chatgptTokenEnvironment, inspectChatGPTGateway } from "./internal/chatgpt-gateway.ts"
@@ -127,6 +129,8 @@ export interface ProviderAgentAdapterOptions<
   /** Provider process environment. Every resolved value is treated as a credential in persisted diagnostics. */
   env?: AgentProviderEnvironmentResolver<TRuntimeConfig>
   execution?: { attachments?: { maxBytes?: number } }
+  /** The Drivers that run, in order, when this one fails before any output or tool call. Each one runs in this Driver's Sandbox, and with its instructions unless it sets its own. */
+  fallbacks?: readonly ProviderAgentAdapterOptions<TRuntimeConfig, _CALL_OPTIONS>[]
   /** LLM proxy or gateway for model requests. It replaces `credentials`. */
   gateway?: AiGateway | ChatGPTGateway
   instructions?: AgentAdapterInstructions<TRuntimeConfig>
@@ -134,6 +138,8 @@ export interface ProviderAgentAdapterOptions<
   isolated?: boolean
   launch?: AgentProviderLaunchResolver<TRuntimeConfig>
   model?: string
+  /** Called each time a Driver fails and the next one in `fallbacks` runs. */
+  onFallback?: FallbackDriverOptions["onFallback"]
   permissions?: AgentProviderPermissions
   provider: ProviderHarness
   /** The ACP registry agent that the `acp` harness runs. */
@@ -3440,10 +3446,9 @@ async function generateProvider<CALL_OPTIONS, TRuntimeConfig extends AgentRuntim
   return { finishReason, text, usageRecord }
 }
 
-export function createProviderAgentAdapter<
-  CALL_OPTIONS = unknown,
-  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
->(configuredOptions: ProviderAgentAdapterOptions<TRuntimeConfig, CALL_OPTIONS>): AgentAdapter<CALL_OPTIONS, TRuntimeConfig> {
+function createProviderLaunch<CALL_OPTIONS, TRuntimeConfig extends AgentRuntimeConfig>(
+  configuredOptions: ProviderAgentAdapterOptions<TRuntimeConfig, CALL_OPTIONS>,
+) {
   assertProviderExecutionOptions(configuredOptions.provider, configuredOptions)
   const options = withoutReplacedCredentials(configuredOptions)
   const resumeCursors = new Map<string, ProviderResumeState>()
@@ -3489,6 +3494,32 @@ export function createProviderAgentAdapter<
       providerLaunchRetryDelaysMs,
     ))
   }
+  return { launch, options }
+}
+
+export function createProviderAgentAdapter<
+  CALL_OPTIONS = unknown,
+  TRuntimeConfig extends AgentRuntimeConfig = AgentRuntimeConfig,
+>(configuredOptions: ProviderAgentAdapterOptions<TRuntimeConfig, CALL_OPTIONS>): AgentAdapter<CALL_OPTIONS, TRuntimeConfig> {
+  const first = createProviderLaunch(configuredOptions)
+  const { options } = first
+  const drivers = [first, ...(configuredOptions.fallbacks ?? []).map(fallback => createProviderLaunch({
+    ...fallback,
+    instructions: fallback.instructions ?? configuredOptions.instructions,
+    sandbox: configuredOptions.sandbox,
+  }))]
+  const launch: typeof first.launch = drivers.length === 1
+    ? first.launch
+    : (context, reportSessionLog) => failOverDriver(
+        drivers,
+        driver => driver.launch(context, reportSessionLog),
+        context.input.abortSignal,
+        configuredOptions.onFallback && (({ error, from, to }) => configuredOptions.onFallback?.({
+          error,
+          from: { kind: from.options.provider, model: from.options.model },
+          to: { kind: to.options.provider, model: to.options.model },
+        })),
+      )
   return {
     async generate(context) {
       let sessionLog: string | undefined
