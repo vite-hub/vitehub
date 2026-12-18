@@ -4,8 +4,8 @@ import { createCommentsClient, type CommentThread as CommentThreadModel, type Co
 import { createMemoryTransport } from "@vite-hub/comments/testing";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defineComponent, h } from "vue";
-import { CommentPanel, type CommentSource } from "../src/index.ts";
+import { computed, defineComponent, h, shallowRef } from "vue";
+import { CommentPanel, type CommentSource, useComments } from "../src/index.ts";
 
 const ana: CommentUser = { id: "ana", name: "Ana Ruiz" };
 const pricing = { id: "/pricing", kind: "page" };
@@ -188,6 +188,44 @@ describe("CommentPanel inline", () => {
     await flushPromises();
     expect(wrapper.find("[data-slot=comment-panel-empty]").exists()).toBe(true);
     expect(document.activeElement?.textContent).toMatch(/^Resolved/);
+  });
+
+  it("keeps the unsent reply when the open thread gets its server id", async () => {
+    const list = shallowRef<CommentThreadModel[]>([{ ...thread(1), id: "local-1", requestId: "r1" }, thread(2)]);
+    const client = createCommentsClient({ transport: createMemoryTransport({ threads: [], user: ana, users: [ana] }), user: ana });
+    const Host = defineComponent({
+      setup() {
+        const state = useComments({ client, hotkey: false, subject: pricing });
+        return () => h(CommentPanel, { comments: { ...state, threads: list }, inline: true });
+      },
+    });
+    const wrapper = mount(Host, { attachTo: document.body, global });
+    mounted.push(wrapper);
+    await flushPromises();
+    await wrapper.get('[data-slot=comment-panel-item][data-thread-id="local-1"]').trigger("click");
+    await flushPromises();
+    const reply = () => wrapper.get("[data-slot=comment-thread] [data-variant=reply] textarea");
+    await reply().setValue("Not sent yet");
+    const before = reply().element;
+    list.value = [{ ...thread(1), requestId: "r1" }, thread(2)];
+    await flushPromises();
+    expect(reply().element).toBe(before);
+    expect((reply().element as HTMLTextAreaElement).value).toBe("Not sent yet");
+  });
+
+  it("keeps the source chips as they are while the open thread has an unsent reply", async () => {
+    const sources: CommentSource[] = [{ id: "github", label: "GitHub" }, { id: "drop", label: "Drop" }];
+    const { wrapper } = await panel({ inline: true, sources });
+    await wrapper.get('[data-slot=comment-panel-item][data-thread-id="thread-1"]').trigger("click");
+    await flushPromises();
+    await wrapper.get("[data-slot=comment-thread] [data-variant=reply] textarea").setValue("Not sent yet");
+    await flushPromises();
+    await wrapper.get("[data-slot=comment-panel-source]").trigger("click");
+    expect(wrapper.emitted("update:activeSources")).toBeUndefined();
+    await wrapper.get("[data-slot=comment-thread] [data-variant=reply] textarea").setValue("");
+    await flushPromises();
+    await wrapper.get("[data-slot=comment-panel-source]").trigger("click");
+    expect(wrapper.emitted("update:activeSources")).toEqual([[["drop"]]]);
   });
 
   it("opens the thread in place of the list without inline", async () => {

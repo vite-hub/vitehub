@@ -153,6 +153,7 @@ export const CommentPanel = defineComponent({
       emit("update:status", value);
     }
     function toggleSource(id: string) {
+      if (expandedHasDraft()) return;
       const next = (props.sources ?? []).map((source) => source.id).filter((item) => (item === id) !== activeSources.value.includes(item));
       localSources.value = next;
       emit("update:activeSources", next);
@@ -241,7 +242,7 @@ export const CommentPanel = defineComponent({
       return found.sort((a, b) => Number(a.label !== undefined) - Number(b.label !== undefined));
     });
     const row = (thread: CommentThreadModel) =>
-      h("li", { ...(props.inline ? { "data-thread-id": thread.id } : {}), key: thread.id }, [
+      h("li", { ...(props.inline ? { "data-thread-id": thread.id } : {}), key: commentThreadKey(thread) }, [
         pinned.value?.id === thread.id ? threadView(thread) : h(
           "button",
           {
