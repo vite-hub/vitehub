@@ -584,7 +584,7 @@ export function prepareAgentTools<TTools extends AgentToolSet>(tools: TTools, op
 
     if (execute) {
       const innerExecute = execute
-      const jsonExecute: NonNullable<AgentToolDefinition["execute"]> = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await Reflect.apply(innerExecute, tool, [input, ...args]))
+      const jsonExecute: NonNullable<AgentToolDefinition["execute"]> = async (input: unknown, ...args: unknown[]) => toJsonCompatibleValue(await finalToolOutput(await Reflect.apply(innerExecute, tool, [input, ...args])))
       const finalExecute = options.reportToolStep && name !== "materialize_sources"
         ? wrapStepReportingExecute(name, tool, jsonExecute, options.reportToolStep)
         : jsonExecute
