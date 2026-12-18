@@ -66,35 +66,15 @@ The matching options are `baseUrl`, `token`, and `webhookSecret`. Each takes a r
 
 ## Webhook setup
 
-Set `sync.repositories`, and the sync command creates or updates repository webhooks:
-
-```ts fragment
-channels: {
-  gitlab: gitlab({
-    sync: { repositories: ['platform/team/api'] },
-    pullRequest: { reconcile: { mentions: ['@review-bot'] } },
-  }),
-  codeberg: forgejo({
-    sync: { repositories: ['platform/api'] },
-    pullRequest: { reconcile: { comments: true } },
-  }),
-}
-```
-
-GitLab paths can include nested groups. Each Channel uses its `baseUrl`, `token`, and `webhookSecret` options, then Server Env. Sync needs a token and webhook secret:
+Add `sync: { repositories: ['platform/team/api'] }` (GitLab paths can include nested groups) or `sync: { repositories: ['platform/api'] }` on `gitlab()` or `forgejo()`, and the sync command creates or updates repository webhooks. Each Channel uses its `baseUrl`, `token`, and `webhookSecret` options, then Server Env. Sync needs a token and webhook secret:
 
 - GitLab: the `api` token scope and Maintainer access to each project.
 - Forgejo and Codeberg: the `write:repository` token scope and admin access to each repository.
 
-Deploy the webhook route first. Then run a dry run:
+Deploy the webhook route first, then preview and apply the plan:
 
 ```bash [Terminal]
 vitehub channels sync --stage <name> --url <https-origin> --channel <id>
-```
-
-Apply the plan after you check it:
-
-```bash [Terminal]
 vitehub channels sync --stage <name> --url <https-origin> --channel <id> --apply --confirm-origin <https-origin>
 ```
 

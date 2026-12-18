@@ -50,19 +50,3 @@ Your app controls who can open the chat and where messages are saved. Read [Hist
 Use [Observability](/docs/agents/observability) to see what an Agent did during a run, and [Evals](/docs/agents/evals) to check its answers over time. Add [Invocation storage](/docs/agents/invocation-storage) when you need to keep run records after a request ends.
 
 Already have a working Agent? Pick what you need from the sidebar. [Agent presets](/docs/presets/inheritance), [child invocations](/docs/agents/controlled-child-invocations), and [runtime policy](/docs/agents/runtime-policy) cover larger setups.
-
-## Next steps
-
-::card-group
-:::card{title="First Agent" icon="i-lucide-bot" to="/docs/getting-started/first-agent"}
-Run an Agent with no model and no API key.
-:::
-
-:::card{title="Agent Drivers" icon="i-lucide-cpu" to="/docs/agents/agent-drivers"}
-Compare models, coding CLIs, functions, typed questions, and external runs.
-:::
-
-:::card{title="Build a chat app" icon="i-lucide-messages-square" to="/docs/agents/build-a-chat-app"}
-Connect an Agent to a chat page with sign-in and saved chats.
-:::
-::

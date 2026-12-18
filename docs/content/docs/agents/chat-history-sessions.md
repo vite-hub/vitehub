@@ -38,8 +38,10 @@ export default defineAgent({
     chat({
       concurrency: 'queue',
       lockScope: 'thread',
+      timeZone: 'Europe/Stockholm',
       triggerHistory: {
         maxAgeMs: 30 * 60 * 1000,
+        maxImages: 3,
         maxMessages: 20,
         source: 'thread',
       },
@@ -106,21 +108,7 @@ that only looks similar, or a header later in the answer, stays.
 History messages keep their text. Codex and Claude Code Drivers also get the
 4 newest history photos again, because they read images. Other Drivers get no
 history photos, because ViteHub cannot tell whether their model reads images.
-Set `maxImages` to change the number, or `0` to send none:
-
-```ts [server/utils/meal-chat.ts]
-import { chat } from 'vite-hub/agent/capabilities'
-
-export const mealChat = chat({
-  timeZone: 'Europe/Stockholm',
-  triggerHistory: {
-    maxAgeMs: 30 * 60 * 1000,
-    maxImages: 3,
-    maxMessages: 20,
-    source: 'thread',
-  },
-})
-```
+Set `triggerHistory.maxImages` to change the number, or `0` to send none.
 
 - Only images sent within `maxAgeMs` of the current message count.
 - The current message and queued messages keep all their attachments.
@@ -177,10 +165,6 @@ export const supportChat = chat({
     metadataKey: 'sessionId',
     strategy: 'hybrid',
   },
-  triggerHistory: {
-    maxMessages: 20,
-    source: 'thread',
-  },
 })
 ```
 
@@ -231,13 +215,4 @@ startup cleanup, including rows that already expired, and ignores later
 transcript TTLs. Other cached state keeps its normal expiry. ViteHub cannot
 recover rows that it deleted before you enabled this option.
 
-## Inspect the result
-
-Send two messages in the same thread or session. Inspect the second
-Invocation with the [CLI](/docs/cli). Its input has the earlier
-messages in the window and the current message. Another thread or session
-starts with no history.
-
-## Next steps
-
-Use [Workspace context](/docs/agents/workspace-context) for project files and [Channels](/docs/channels/agent-channels) for message delivery. [Build a chat app](/docs/agents/build-a-chat-app) shows browser chat state with streaming. [Invocation storage](/docs/agents/invocation-storage) keeps run records apart from model history.
+See [Workspace context](/docs/agents/workspace-context) for project files, [Channels](/docs/channels/agent-channels) for message delivery, [Build a chat app](/docs/agents/build-a-chat-app) for browser chat streaming, and [Invocation storage](/docs/agents/invocation-storage) for run records.

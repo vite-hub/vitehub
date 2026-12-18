@@ -33,11 +33,6 @@ export default defineAgent({
 Input Capabilities run first, so `transcribe()` can replace audio with transcript text before `title()` reads it. Audio with authored text uses both in their prepared order.
 When the message has no semantic text, such as an attachment-only audio or image message, `title()` waits for the successful Agent reply and uses that text. When the reply is also empty or the invocation fails, it leaves the title unset.
 
-- Input Capabilities run first, so `transcribe()` can replace audio with text before.
-- Audio and typed text are both used, in prepared order.
-- With no meaningful text, such as only audio or an image, it waits for a successful reply and uses that.
-- If the reply is empty too, or the run fails, the title stays unset.
-
 Generator order:
 
 1. `execute`, when set.
@@ -85,9 +80,9 @@ On a provider-backed Agent (an external provider such as Codex), `title()` start
 
 - It gets the main Driver's model, credentials, environment, launch configuration, and permissions, with title instructions. It does not reuse the main credential profile.
 - A string `model` renames the provider model. A model object or resolver uses the AI SDK path.
-- `reasoningEffort` applies only to this run and needs an inherited Codex Driver.
+- `reasoningEffort` applies only to this run and needs an inherited Codex Driver; other Drivers fail with `AGENT_R0924`.
 
-Its usage is recorded as auxiliary usage on the run's usage record.
+Its usage is recorded as auxiliary usage on the run's usage record. Provider Drivers, including one in `title({ driver })`, need a Node.js host (Cloudflare Worker builds fail with `AGENT_B0019`).
 Generation times out after 20 seconds by default (`timeoutMs`). Finish hooks and cleanup can wait that long. Use `execute` to avoid a provider call.
 
 ## Inspect title generation
@@ -95,16 +90,6 @@ Generation times out after 20 seconds by default (`timeoutMs`). Finish hooks and
 In a run's **Capabilities** tab, **Title** shows the generation state, title and method, model, length limit, timeout, trigger, and delivery mode. A custom `id` keeps the view.
 
 Snapshots update during generation and stay after the run. Reading them generates nothing. The view follows configuration retention; `configuration: 'content'` keeps it apart from prompt and answer content.
-
-## Requirements
-
-- A text `prompt` or message input with at least one user message.
-- Meaningful text from the input or a successful reply.
-- A title `driver` must return text. `driver.ask` is not supported.
-- `reasoningEffort` needs an inherited Codex Driver; others fail with `AGENT_R0924`.
-- Provider Drivers, including one in `title({ driver })`, need a Node.js host. Cloudflare Worker builds fail with `AGENT_B0019`.
-
-Use `template`, `variables`, or `execute` to add product context.
 
 ## Security and approval
 
@@ -125,19 +110,12 @@ Use `template`, `variables`, or `execute` to add product context.
 | Provider-backed | Starts a title run through the inherited provider Driver unless `execute`, `driver`, or a non-string `model` overrides it. Decorates compatible output streams. |
 | Custom-run-backed | No Agent model, so set `execute`, `driver`, or `model`, else the heuristic is used. Decorates compatible output; `driver.run` controls the shape. |
 
-## Verify titles
-
-1. Run once and find a `data-title` part or `title` data event in the stream.
-2. In an `agent:finish` hook, check that `event.extensions.get('title')` returns `{ title }`.
-3. With `execute: () => ''`, check the title is `fallback`, not empty.
-4. Check the **Title** view in the Console.
-
 ## Options
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `channelDelivery` | `"once-per-thread" \| "always"` | `"once-per-thread"` | Send managed Chat SDK Channel titles once per thread or every run. |
-| `driver` | `AgentDriver` | none | Agent Driver used only for title generation. Must return text. |
+| `driver` | `AgentDriver` | none | Agent Driver used only for title generation. Must return text (`driver.ask` is not supported). |
 | `execute` | `(input) => string \| { title?: string }` | none | Custom title generator. `input.source` is `"input"` or `"response"`. |
 | `fallback` | `string` | `"Untitled"` | Used when there is no usable text, or an explicit `driver` fails. |
 | `id` | `string` | `"title"` | Capability id and finish extension key. |
@@ -151,10 +129,4 @@ Use `template`, `variables`, or `execute` to add product context.
 | `variables` | `Record<string, value \| function>` | none | Extra template variables. |
 | `when` | `(input) => boolean` | none | Decides whether generation runs. |
 
-## Related pages
-
-- [chat()](/docs/agents/capabilities/chat)
-- [progressSummary()](/docs/agents/capabilities/progress-summary)
-- [Agent Drivers](/docs/agents/agent-drivers)
-- [Channels](/docs/channels/agent-channels)
-- [Official Capabilities](/docs/agents/capabilities/official)
+See [`chat()`](/docs/agents/capabilities/chat), [`progressSummary()`](/docs/agents/capabilities/progress-summary), [Agent Drivers](/docs/agents/agent-drivers), [Channels](/docs/channels/agent-channels), and [Official Capabilities](/docs/agents/capabilities/official).

@@ -57,15 +57,6 @@ export default defineAgent({
 | Queued | Starts on the new head. Its prompt names the commit and the person who pushed it, and tells the Agent to check that the request still applies before it edits or pushes. | Is dropped and does not start. |
 | Running | Continues. | Is cancelled. |
 
-```ts fragment
-reconcile: {
-  concurrencyLimit: 1,
-  events: [],
-  headMoves: 'cancel',
-  mentions: ['@agent'],
-}
-```
-
 A `closed` event, including a merge, always drops the queued runs of the pull request and cancels its running runs. `reopened` lets new runs start again.
 
 - ViteHub ignores pushes from bot accounts, such as the Agent's own GitHub App, the same as for `synchronize` runs.
@@ -82,10 +73,6 @@ A `closed` event, including a merge, always drops the queued runs of the pull re
 | --- | --- |
 | `'report'` (default) | The Agent runs the local checks of the project before it pushes. Then it reports the hosted checks that are still pending and finishes. The run does not wait for CI. |
 | `'wait'` | The Agent waits for hosted CI after it pushes and fixes failures until all checks pass. The run stays open, and spends tokens and time, until CI finishes. Use it only when the Agent must see green checks before it finishes, and set a [deadline](#deadline) that covers your CI time. |
-
-```ts [server/agents/reviewer.ts] fragment
-github({ app: true, pullRequest: { ci: 'wait', reconcile: { mentions: ['@agent'] } } })
-```
 
 Reconcile does not start a run on a failed check. To fix CI failures, ask the Agent in a comment, or let a workflow post a comment on failure that `reconcile.comments` accepts. Mention triggers skip bot comments.
 
@@ -146,33 +133,10 @@ Git credentials come from `forgeGitCredentials()` and `forgeGitAuthHeader()` in 
 - An Agent with two `github()` Channels that set `app` gets no forge access.
 
 ```ts [server/agents/reviewer.ts] fragment
-import { codexDriver, defineAgent } from 'vite-hub/agent'
-import { github } from 'vite-hub/channels/adapters'
-
-export default defineAgent({
-  channels: {
-    github: github({
-      app: { token: async (_context, { repository }) => await vault.githubToken(repository) },
-      pullRequest: true,
-    }),
-  },
-  driver: codexDriver(),
-  workspace: { mode: 'write' },
+github({
+  app: { token: async (_context, { repository }) => await vault.githubToken(repository) },
+  pullRequest: true,
 })
 ```
 
-## Next steps
-
-::card-group
-:::card{title="Pull request triggers" icon="i-lucide-clipboard-check" to="/docs/agents/pull-request-triggers"}
-Run your own code on pull request comments and reviews, and publish Agent activity.
-:::
-
-:::card{title="Webhook routes" icon="i-lucide-webhook" to="/docs/channels/webhooks"}
-Verify signatures and answer slow webhooks early.
-:::
-
-:::card{title="Forge Channels" icon="i-lucide-git-pull-request" to="/docs/agents/forge-channels"}
-Connect the Agent to other Git forges.
-:::
-::
+See [Forge Channels](/docs/agents/forge-channels) for GitLab, Forgejo, and Codeberg.

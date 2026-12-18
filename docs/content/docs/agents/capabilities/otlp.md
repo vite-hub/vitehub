@@ -11,7 +11,7 @@ icon: i-lucide-activity
 
 ## Configure OTLP export
 
-Pass the receiver's base endpoint. ViteHub adds `/v1/logs` and `/v1/traces`.
+Pass an absolute `http:` or `https:` base endpoint. ViteHub appends `/v1/logs` and `/v1/traces`.
 
 ```ts [server/agents/support.ts]
 import { defineAgent } from 'vite-hub/agent'
@@ -89,11 +89,6 @@ They go in its configuration event entry, with no extra stream or receiver-speci
 
 Streamed command output is trace activity, not a log drain. Command start, output parts, and provider completion share a tool-call ID, so a session UI can group them without parsing terminal escape sequences.
 
-## Requirements
-
-- A full `http:` or `https:` base endpoint.
-- A receiver accepting OTLP/HTTP JSON at `/v1/traces`, and `/v1/logs` with `live`.
-
 ## Security and approval
 
 There is no model tool, so no approval step. By default, only metadata goes to the receiver, not content.
@@ -102,20 +97,7 @@ The configuration event is not a user message. The trace content policy controls
 
 Capability tool start, finish, and error events carry `capability.id`; unused Capabilities add none. Tool input and output need content export.
 
-Agent instructions are prompt content, left out by default. Turn them on for a trusted receiver:
-
-```ts
-import { otlp } from 'vite-hub/agent/capabilities'
-
-otlp({
-  endpoint: process.env.OTLP_ENDPOINT!,
-  content: {
-    inputs: true,
-    instructions: true,
-    outputs: true,
-  },
-})
-```
+Agent instructions are prompt content, left out by default. Turn them on for a trusted receiver with `content: { inputs: true, instructions: true, outputs: true }`.
 
 Secret-shaped metadata keys become `[redacted]`. Keep receiver credentials in `headers`; the endpoint and headers never appear in Agent metadata.
 
@@ -127,17 +109,11 @@ Secret-shaped metadata keys become `[redacted]`. Keep receiver credentials in `h
 | Provider-backed | Trace with normalized provider tool and command activity. |
 | Custom-run-backed | Trace recorded around `driver.run`. |
 
-## Verify OTLP export
-
-1. Run once against a local OpenTelemetry Collector with a debug exporter.
-2. One trace with a `vitehub.agent.configured` event reaches `/v1/traces`, and LogRecords reach `/v1/logs` with `live`.
-3. With the receiver stopped, output is unchanged and a local export error appears.
-
 ## Options
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `endpoint` | `string` | Required | Absolute base endpoint. `/v1/logs` and `/v1/traces` are appended. |
+| `endpoint` | `string` | Required | Absolute `http:` or `https:` base endpoint. `/v1/logs` and `/v1/traces` are appended. |
 | `headers` | `Record<string, string>` or resolver | None | Headers resolved per export. |
 | `resource` | OTLP resource attributes or resolver | Agent and runtime defaults | Additional resource attributes. |
 | `content.inputs` | `boolean` | `false` | Export user and tool input content. |
@@ -145,9 +121,4 @@ Secret-shaped metadata keys become `[redacted]`. Keep receiver credentials in `h
 | `content.outputs` | `boolean` | `false` | Export assistant, tool, and result output. |
 | `live` | `boolean` | `false` | Send Trace Events as correlated OTLP logs during the run. |
 
-## Related pages
-
-- [Agent invocations](/docs/agents/invocations)
-- [diagnostics()](/docs/agents/capabilities/diagnostics)
-- [Custom capabilities](/docs/agents/capabilities/custom)
-- [Official capabilities](/docs/agents/capabilities/official)
+See [Agent invocations](/docs/agents/invocations), [`diagnostics()`](/docs/agents/capabilities/diagnostics), [Custom capabilities](/docs/agents/capabilities/custom), and [Official capabilities](/docs/agents/capabilities/official).
