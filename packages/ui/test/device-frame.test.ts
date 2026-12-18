@@ -116,6 +116,8 @@ it("fits the page to the room once per frame, however often the room changes", a
   const wrapper = mount(DeviceFrame, { props: { defaultValue: { on: true } }, slots: { default: () => h("iframe", { title: "Page" }) } });
 
   resized([{ contentRect: { width: 800, height: 852 } }]);
+  await nextTick();
+  expect(frames).toHaveLength(0);
   resized([{ contentRect: { width: 800, height: 639 } }]);
   resized([{ contentRect: { width: 800, height: 426 } }]);
   await nextTick();
