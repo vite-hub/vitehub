@@ -47,6 +47,8 @@ export type * from "./components/motion.ts";
 export { Progress } from "./components/progress.ts";
 export type * from "./components/progress.ts";
 export * from "./components/relative-time.ts";
+export { default as SidebarFooter } from "../registry/sidebar/SidebarFooter.vue";
+export type { SidebarFooterProps, SidebarFooterSlots } from "../registry/sidebar/types.ts";
 export * from "./components/status.ts";
 export * from "./components/sync-status.ts";
 export * from "./components/trace.ts";

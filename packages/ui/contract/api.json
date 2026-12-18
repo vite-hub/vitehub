@@ -4867,6 +4867,11 @@
           "required": false
         },
         {
+          "name": "components",
+          "type": "false | Record<string, ComponentInfo> | undefined",
+          "required": false
+        },
+        {
           "name": "defaultValue",
           "type": "string | undefined",
           "required": false
@@ -4879,6 +4884,11 @@
         {
           "name": "extensions",
           "type": "AnyExtension[] | undefined",
+          "required": false
+        },
+        {
+          "name": "field",
+          "type": "((field: ComponentField) => VNodeChild) | undefined",
           "required": false
         },
         {
@@ -6546,6 +6556,41 @@
       "types": [
         "RollNumberProps",
         "RollNumberSlots"
+      ]
+    },
+    {
+      "name": "SidebarFooter",
+      "entries": [
+        "."
+      ],
+      "source": "registry/sidebar/SidebarFooter.vue",
+      "props": [
+        {
+          "name": "stacked",
+          "type": "boolean | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [
+        "actions",
+        "default",
+        "trailing"
+      ],
+      "dataSlots": [
+        "sidebar-footer",
+        "sidebar-footer-actions",
+        "sidebar-footer-trailing"
+      ],
+      "rootDataSlots": [
+        "sidebar-footer"
+      ],
+      "dataAttributes": [
+        "data-stacked"
+      ],
+      "types": [
+        "SidebarFooterProps",
+        "SidebarFooterSlots"
       ]
     },
     {
