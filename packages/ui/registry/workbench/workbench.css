@@ -171,8 +171,13 @@
   }
 
   [data-slot="workbench-column-header"] {
+    grid-column: var(--vh-workbench-column);
     grid-row: 1;
     min-width: 0;
+  }
+
+  [data-slot="workbench-columns"] > [data-column] {
+    grid-column: var(--vh-workbench-column);
   }
 
   [data-slot="workbench-panel-header"],
