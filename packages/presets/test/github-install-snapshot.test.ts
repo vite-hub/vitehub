@@ -65,6 +65,23 @@ describe("GitHub install snapshot", () => {
     await expect(lstat(snapshot.directory)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+  it("preserves directory modes in the snapshot", async () => {
+    const root = await checkoutFixture();
+    await mkdir(join(root, "private", "inner"), { recursive: true });
+    await writeFile(join(root, "private", "inner", "file.txt"), "kept\n");
+    await chmod(join(root, "private", "inner"), 0o700);
+    await chmod(join(root, "private"), 0o750);
+
+    const snapshot = await createGitHubInstallSnapshot(root);
+    try {
+      expect((await lstat(join(snapshot.directory, "private"))).mode & 0o7777).toBe(0o750);
+      expect((await lstat(join(snapshot.directory, "private", "inner"))).mode & 0o7777).toBe(0o700);
+      expect(await readFile(join(snapshot.directory, "private", "inner", "file.txt"), "utf8")).toBe("kept\n");
+    } finally {
+      await snapshot.close();
+    }
+  });
+
   it.each(["symlink", "file"] as const)("rejects a non-directory .yarn %s and cleans up the partial snapshot", async kind => {
     const root = await checkoutFixture();
     await writeFile(join(root, "package.json"), "{}\n");

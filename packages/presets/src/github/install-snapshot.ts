@@ -117,6 +117,7 @@ export async function createGitHubInstallSnapshot(target: string): Promise<GitHu
   const directory = await mkdtemp(join(checkout, ".git", "vitehub-dependency-snapshot-"));
   const identities = new Map<string, { dev: string; ino: string }>();
   const managedDirectories = new Set([""]);
+  const directoryModes = new Map<string, number>();
   try {
     const root = await lstat(checkout, { bigint: true });
     identities.set("", { dev: String(root.dev), ino: String(root.ino) });
@@ -135,20 +136,11 @@ export async function createGitHubInstallSnapshot(target: string): Promise<GitHu
           const sourcePath = join(sourceDirectory, entry.name);
           const destinationPath = join(destinationDirectory, entry.name);
           enqueue(async () => {
-            if (entry.isSymbolicLink()) {
-              if (child === ".yarn") throw presetsErrorDiagnostics.PRESETS_YARN_OUTPUT_INVALID();
-              await symlink(await readlink(sourcePath), destinationPath);
-              return;
-            }
-            if (entry.isFile()) {
-              if (child === ".yarn") throw presetsErrorDiagnostics.PRESETS_YARN_OUTPUT_INVALID();
-              await copyFile(sourcePath, destinationPath, constants.COPYFILE_FICLONE);
-              return;
-            }
             const info = await lstat(sourcePath, { bigint: true });
             if (child === ".yarn" && !info.isDirectory()) throw presetsErrorDiagnostics.PRESETS_YARN_OUTPUT_INVALID();
             if (info.isDirectory()) {
               identities.set(child, { dev: String(info.dev), ino: String(info.ino) });
+              directoryModes.set(destinationPath, Number(info.mode & 0o7777n));
               await mkdir(destinationPath);
               enqueue(() => copyDirectory(child));
               return;
@@ -167,6 +159,7 @@ export async function createGitHubInstallSnapshot(target: string): Promise<GitHu
       };
       enqueue(() => copyDirectory(""));
     });
+    for (const [path, mode] of [...directoryModes].sort((a, b) => b[0].length - a[0].length)) await chmod(path, mode);
     await chmod(directory, 0o700);
     return { checkout, directory, identities, managedDirectories, close: async () => await rm(directory, { recursive: true, force: true }) };
   } catch (error) {
