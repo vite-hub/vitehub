@@ -840,9 +840,9 @@ function prepareAiSdkTools(
     let hasOverrides = false
     const execute = typeof tool.execute === "function" ? tool.execute : undefined
     if (execute) {
-      overrides.execute = async (input, executionContext) => {
+      overrides.execute = async (input, ...args) => {
         try {
-          const output = await execute.call(tool, input, executionContext)
+          const output = await execute.call(tool, input, ...args)
           capture?.collect({ output, toolName: name, type: "tool-result" })
           return output
         }
