@@ -106,10 +106,30 @@ export default defineEventHandler(event =>
 
 - **Blob + Database store only.** The GitHub store has one repository for all content, so `tenants` with `repo` throws `CONTENT_TENANTS_STORE_UNSUPPORTED`.
 - **A tenant starts empty.** `seed` fills only the base content, the content without a tenant. A tenant gets no files from `seed` or from the base. Reading a tenant that has no saves adds no rows.
-- **Top-level calls use the base.** `content.collection()` and the other methods on `content` read and write the base content, also when `tenants` is set. `content.base` is the same runtime. A later release takes the tenant from the request.
+- **Top-level calls use the base.** With `tenants: true`, `content.collection()` and the other methods on `content` read and write the base content. `content.base` is the same runtime. Set `resolve` to take the tenant from the request instead.
 - **Tenant ids** are 1 to 63 lower-case letters, digits, dots, and dashes, as in `acme.example-1`. They start and end with a letter or digit and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
 
-`authorize` gets the `tenant` of the call, or `null` for the base. [Tenants](/docs/content/server-api#tenants) lists the runtime API.
+`authorize` and `authorizeDraftRender` get the `tenant` of the call, or `null` for the base. [Tenants](/docs/content/server-api#tenants) lists the runtime API.
+
+### The tenant of a request
+
+Set `tenants.resolve` to serve each site from its own tenant. It maps a request to a tenant id, or to `null` for the base content. Content reads no host, header, or path itself:
+
+```ts [server/content.ts] fragment
+export default defineContent({
+  tenants: {
+    resolve: ({ request }) => new URL(request.url).hostname.split('.')[0] ?? null,
+  },
+  collections: { posts },
+})
+```
+
+ViteHub runs every request of the app in the tenant that `resolve` returns, once per request. Inside a request, `content.collection()`, `content.get()`, `/api/content/**`, preview, and the other top-level calls use that tenant. Write `tenants` inline in `defineContent()`, so ViteHub sees it when it builds the app.
+
+- **Outside a request, top-level calls throw.** A Schedule, a Queue job, or a script has no tenant, so `content.collection()` throws `CONTENT_TENANT_REQUIRED` instead of reading the base. Use `content.tenant(id)` or `content.base` there, or wrap the call in `content.tenants.run(request, callback)`.
+- **Previews stay on their tenant.** A preview cookie, a preview frame, or a share link signed on one tenant gets 403 with `CONTENT_TENANT_MISMATCH` on another tenant or on the base content, and a base one on a tenant.
+- **An invalid id** from `resolve` answers 400 with `CONTENT_TENANT_ID_INVALID`.
+- **No live co-editing.** With `resolve`, editors take turns with edit leases. Realtime rooms are not split by tenant yet.
 
 ## GitHub store
 

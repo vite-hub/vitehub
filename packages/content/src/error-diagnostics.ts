@@ -526,6 +526,14 @@ export const contentErrorDiagnostics = /*#__PURE__*/ defineDiagnostics({
       fix: "Pass a tenant id of 1 to 63 lower-case letters, digits, dots, and dashes that starts and ends with a letter or digit, such as `acme` or `acme.example-1`.",
       why: ({ id }: { id: unknown }) => `[vitehub] Content tenant id ${typeof id === "string" ? JSON.stringify(id) : `of type ${typeof id}`} is not valid.`,
     },
+    CONTENT_TENANT_MISMATCH: {
+      fix: "Open the preview or the link again on the site of the tenant it is for. Each tenant signs its own preview grants, preview frames, and share links.",
+      why: ({ grant, request }: { grant: string | null, request: string | null }) => `[vitehub] A Content preview grant or link of ${grant === null ? "the base content" : `tenant ${JSON.stringify(grant)}`} was used on ${request === null ? "the base content" : `tenant ${JSON.stringify(request)}`}.`,
+    },
+    CONTENT_TENANT_REQUIRED: {
+      fix: "Call it inside a request, which `tenants.resolve` gives a tenant, or wrap it in `content.tenants.run(request, callback)`. Outside a request, such as in a Schedule or a Queue job, use `content.tenant(id)` or `content.base`.",
+      why: () => "[vitehub] A top-level Content document call ran outside a request, so Content has no tenant for it. With defineContent({ tenants: { resolve } }), top-level document calls use the tenant of the request.",
+    },
     CONTENT_WRITE_LEASE_INVALID: {
       fix: "Pass `lease: \"override\"` to write over the edit lease of another tab, or omit `lease`.",
       why: () => "[vitehub] Content write lease must be 'override' or omitted.",

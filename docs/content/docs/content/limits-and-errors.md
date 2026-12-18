@@ -64,7 +64,7 @@ icon: i-lucide-circle-alert
 - [Tenants](/docs/cms/configure#tenants) need the Blob + Database store. `tenants` with the GitHub store throws `CONTENT_TENANTS_STORE_UNSUPPORTED` when `defineContent()` runs.
 - Tenant ids are 1 to 63 lower-case letters, digits, dots, and dashes. They start and end with a letter or digit, and have no `..`. Other ids throw `CONTENT_TENANT_ID_INVALID`.
 - A runtime keeps up to 64 tenant runtimes and drops the least recently used one. A tenant runtime that your code still holds keeps reading and writing, but its `onChange` listeners no longer hear writes made through the runtime that replaced it.
-- A tenant has no live co-editing or previews yet. `content.publishDue()` publishes the schedules of the base content only. Call `content.tenant(id).publishDue()` for a tenant.
+- A tenant has no live co-editing yet: with `tenants.resolve`, `live` is off. A preview, a preview frame, or a share link works only on the tenant that signed it. `content.publishDue()` publishes the schedules of the base content only. Call `content.tenant(id).publishDue()` for a tenant.
 - `content.tenants.remove(id)` keeps the tenant's rows in `vitehub_content_sessions` until they expire.
 
 ## Errors
@@ -95,7 +95,9 @@ For stale draft digests or conflicts when you publish, see [Workspace conflicts]
 | `CONTENT_R0078` | GitHub refused to list, create, or update the preview comment. | Check that the token can write issues and pull requests of the repository. |
 | `CONTENT_R0079` | `content.sources.previewLinks()` ran without `defineContent({ previews: true })`. | Set `previews: true`, so the app serves `/pr/<number>/<path>`. |
 | `CONTENT_TENANTS_STORE_UNSUPPORTED` | `defineContent()` has `tenants` with the GitHub store. | Use the Blob + Database store, or remove `tenants`. See [Tenants](/docs/cms/configure#tenants). |
-| `CONTENT_TENANT_ID_INVALID` | `content.tenant()` or `content.tenants.remove()` got an id that is not 1 to 63 lower-case letters, digits, dots, and dashes. | Pass an id such as `acme` or `acme.example-1`. |
+| `CONTENT_TENANT_ID_INVALID` | `content.tenant()`, `content.tenants.remove()`, or `tenants.resolve` gave an id that is not 1 to 63 lower-case letters, digits, dots, and dashes. A request answers 400. | Pass an id such as `acme` or `acme.example-1`. |
+| `CONTENT_TENANT_MISMATCH` | A preview cookie, preview frame, or share link of one tenant, or of the base content, was used on another. A request answers 403. | Open the preview or the link again on the site of its tenant. |
+| `CONTENT_TENANT_REQUIRED` | With `tenants.resolve`, a top-level document call ran outside a request. | Use `content.tenant(id)` or `content.base`, or wrap the call in `content.tenants.run(request, callback)`. |
 | `CONTENT_UNDEFINED` | `vitehub content` found no default-exported `defineContent()` runtime. | Write `export default defineContent({ ... })` in `server/content.ts`. |
 | `CONTENT_PUBLISH_UNCONFIRMED` | `vitehub content publish` or `schedule` ran without an interactive terminal or `--yes`. | Pass `--yes`, or `--dry-run` to only list changes. |
 | `CONTENT_DEV_RUNTIME_UNAVAILABLE` | The Development Server does not run Nitro in the Vite process, as with Nuxt or plain Vite. | Run the commands against a Vite + Nitro app. |
