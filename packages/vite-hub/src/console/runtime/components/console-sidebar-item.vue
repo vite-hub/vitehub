@@ -8,6 +8,7 @@ import ConsoleTooltip from "./console-tooltip.vue";
 const props = defineProps<{
   label: string;
   icon?: string;
+  iconOnly?: boolean;
   current?: boolean;
   href?: string;
   badge?: number | string;
@@ -32,13 +33,15 @@ watch(() => props.current, reveal, { flush: "post" });
 </script>
 
 <template>
-  <ConsoleTooltip :text="label" :kbds="shortcut ? [...shortcut] : undefined" side="right" :side-offset="10" :disabled="consoleSidebarLabels">
+  <ConsoleTooltip :text="label" :kbds="shortcut ? [...shortcut] : undefined" :side="consoleSidebarLabels ? 'top' : 'right'" :side-offset="10" :disabled="consoleSidebarLabels && !iconOnly">
     <component
       :is="href ? 'a' : 'button'"
       ref="row"
       :type="href ? undefined : 'button'"
       :href="href"
       class="vitehub-sidebar__item"
+      :data-icon-only="iconOnly ? '' : undefined"
+      :aria-label="iconOnly ? label : undefined"
       data-touch-exact
       :aria-current="current ? 'page' : undefined"
       @click="$emit('click', $event)"
@@ -46,9 +49,11 @@ watch(() => props.current, reveal, { flush: "post" });
       <span class="vitehub-sidebar__icon" aria-hidden="true">
         <slot name="icon"><Icon v-if="icon" :name="icon" /></slot>
       </span>
-      <span class="vitehub-sidebar__label">{{ label }}</span>
-      <span v-if="badge !== undefined" class="vitehub-sidebar__badge">{{ badge }}<span v-if="badgeLabel" class="sr-only"> {{ badgeLabel }}</span></span>
-      <slot name="trailing" />
+      <template v-if="!iconOnly">
+        <span class="vitehub-sidebar__label">{{ label }}</span>
+        <span v-if="badge !== undefined" class="vitehub-sidebar__badge">{{ badge }}<span v-if="badgeLabel" class="sr-only"> {{ badgeLabel }}</span></span>
+        <slot name="trailing" />
+      </template>
     </component>
   </ConsoleTooltip>
 </template>

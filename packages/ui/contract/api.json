@@ -6441,6 +6441,41 @@
       ]
     },
     {
+      "name": "SidebarFooter",
+      "entries": [
+        "."
+      ],
+      "source": "registry/sidebar/SidebarFooter.vue",
+      "props": [
+        {
+          "name": "stacked",
+          "type": "boolean | undefined",
+          "required": false
+        }
+      ],
+      "events": [],
+      "slots": [
+        "actions",
+        "default",
+        "trailing"
+      ],
+      "dataSlots": [
+        "sidebar-footer",
+        "sidebar-footer-actions",
+        "sidebar-footer-trailing"
+      ],
+      "rootDataSlots": [
+        "sidebar-footer"
+      ],
+      "dataAttributes": [
+        "data-stacked"
+      ],
+      "types": [
+        "SidebarFooterProps",
+        "SidebarFooterSlots"
+      ]
+    },
+    {
       "name": "Status",
       "entries": [
         "."
