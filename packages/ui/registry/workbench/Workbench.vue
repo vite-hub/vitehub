@@ -222,7 +222,7 @@ onMounted(() => {
   width.value = stored.width ?? width.value;
   if (stored.tabs) {
     const kept = stored.tabs.filter(known);
-    if (kept.length) tabs.value = kept;
+    if (kept.length || !stored.tabs.length) tabs.value = kept;
   }
   if (known(stored.active)) localActive.value = stored.active ?? null;
   else if (stored.tabs) localActive.value = tabs.value[0] ?? null;

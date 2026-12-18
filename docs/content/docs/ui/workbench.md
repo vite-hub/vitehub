@@ -79,7 +79,7 @@ The content moves with the tab and is not mounted again, so a draft survives. Wi
 
 ## A launcher instead of the menu
 
-With a `launcher` slot, the + button opens a view inside the panel where people choose a surface, and closing the last tab returns to it. [Agent Session](/docs/ui/agent-session) uses this.
+With a `launcher` slot, the + button opens a view inside the panel where people choose a surface, and closing the last tab with `closeSurface` returns to it. [Agent Session](/docs/ui/agent-session) uses this.
 
 ## Accessibility
 
