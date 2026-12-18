@@ -11,11 +11,10 @@
  */
 import { join } from "node:path"
 
-import { parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp, resolveContainedPath } from "@vite-hub/internal/agent-plugins"
+import { checkSkillFrontmatter, parsePluginHooks, parsePluginJson, parsePluginManifest, parsePluginMcp, resolveContainedPath } from "@vite-hub/internal/agent-plugins"
 
 import { agentDiagnostics } from "../agent-diagnostics.ts"
 import { parseInstructionMarkdown } from "./instruction-markdown.ts"
-import { isRuntimeRecord } from "./runtime-type.ts"
 
 import type { McpSkill } from "./mcp-skills.ts"
 import type { AgentPluginsVersion, ParsedPluginHooks, ParsedPluginMcp, PluginManifest, PluginParseResult, PluginRealpath, PluginReport } from "@vite-hub/internal/agent-plugins"
@@ -81,21 +80,7 @@ export interface LoadPluginOptions {
 }
 
 const skillFilename = "SKILL.md"
-const skillNamePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const decoder = new TextDecoder()
-
-async function validateSkill(folder: string, markdown: string): Promise<{ description: string } | { problem: string }> {
-  const { frontmatter } = await parseInstructionMarkdown(markdown)
-  const { description, name } = isRuntimeRecord(frontmatter) ? frontmatter : {}
-  if (typeof name !== "string" || name.length > 64 || !skillNamePattern.test(name)) {
-    return { problem: "The frontmatter needs a `name` of lowercase letters, digits, and single hyphens, at most 64 characters." }
-  }
-  if (name !== folder) return { problem: `The frontmatter \`name\` is ${JSON.stringify(name)}, but the folder is ${JSON.stringify(folder)}.` }
-  if (typeof description !== "string" || !description.trim() || description.length > 1024) {
-    return { problem: "The frontmatter needs a `description` of 1 to 1024 characters." }
-  }
-  return { description }
-}
 
 /** Load the plugin at `options.root`. Throws an `AGENT_PLUGIN_*` diagnostic when the plugin is rejected. */
 export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlugin> {
@@ -186,7 +171,8 @@ export async function loadPlugin(options: LoadPluginOptions): Promise<LoadedPlug
         reports.push({ code: "skills.path-escapes-root", message: `"${main}" resolves outside the plugin root. The Skill is skipped.`, path: ["skills", name] })
         continue
       }
-      const result = await validateSkill(name, decoder.decode(await files.readFile(join(root, main))))
+      const { frontmatter } = await parseInstructionMarkdown(decoder.decode(await files.readFile(join(root, main))))
+      const result = checkSkillFrontmatter(frontmatter, name)
       if ("problem" in result) {
         reports.push({ code: "skills.skill-invalid", message: `${result.problem} The Skill is skipped.`, path: ["skills", name] })
         continue
