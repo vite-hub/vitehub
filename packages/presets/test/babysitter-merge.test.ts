@@ -368,6 +368,12 @@ describe("Babysitter stacked PR preservation", () => {
     expect(resolveBabysitterMerge({ strategy: "direct", foldStacks: false })).toMatchObject({ foldStacks: false });
     expect(() => resolveBabysitterMerge({ strategy: "direct", foldStacks: "yes" })).toThrow(expect.objectContaining({ code: "PRESETS_BABYSITTER_OPTION_INVALID" }));
   });
+
+  it("validates merge.foldChecks", () => {
+    expect(resolveBabysitterMerge({ strategy: "direct", foldChecks: { "Acme/App": ["stacked / ci"], "acme/other": [] } })).toMatchObject({ foldChecks: new Map([["acme/app", ["stacked / ci"]]]) });
+    expect(resolveBabysitterMerge("direct")).not.toHaveProperty("foldChecks");
+    expect(() => resolveBabysitterMerge({ strategy: "direct", foldChecks: { "acme/app": [""] } })).toThrow(expect.objectContaining({ code: "PRESETS_BABYSITTER_OPTION_INVALID" }));
+  });
 });
 
 describe("Babysitter approved-if-outside merge gate", () => {

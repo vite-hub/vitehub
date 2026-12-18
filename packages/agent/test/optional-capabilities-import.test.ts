@@ -40,3 +40,16 @@ it("imports Postgres State and creates a journal without loading SQLite drivers"
   `], { cwd: new URL("..", import.meta.url) })
   expect(stdout.trim()).toBe("function")
 })
+
+it("imports the Agent sandbox lookup without loading the TCP relay", async () => {
+  const { stdout } = await execFileAsync(process.execPath, ["--input-type=module", "--eval", `
+    import { registerHooks } from "node:module"
+    registerHooks({ resolve(specifier, context, nextResolve) {
+      if (specifier === "node:net") throw new Error("The sandbox relay loaded with the Agent")
+      return nextResolve(specifier, context)
+    } })
+    const { activeProviderSandbox } = await import("@vite-hub/agent")
+    console.log(typeof activeProviderSandbox)
+  `], { cwd: new URL("..", import.meta.url) })
+  expect(stdout.trim()).toBe("function")
+})

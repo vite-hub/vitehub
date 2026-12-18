@@ -88,7 +88,7 @@ describe("Console body editor menus", () => {
     }
   })
 
-  it("groups the slash menu and lists collection components last with their Markdown", () => {
+  it("groups the slash menu and lists components with their description or Markdown", () => {
     const groups = consoleSlashGroups([alert, badge])
     expect(groups.map(group => group[0])).toEqual([
       { label: "Basic blocks", type: "label" },
@@ -97,7 +97,7 @@ describe("Console body editor menus", () => {
     ])
     expect(groups[0]!.slice(1).map(item => item.label)).toEqual(["Text", "Heading 1", "Heading 2", "Heading 3", "Bulleted list", "Numbered list", "Quote", "Code", "Divider", "Table"])
     expect(groups[2]!.slice(1)).toEqual([
-      expect.objectContaining({ component: "alert", description: "::alert", keywords: expect.arrayContaining(["alert", "highlighted", "note"]), kind: "component" }),
+      expect.objectContaining({ component: "alert", description: "A highlighted note", keywords: expect.arrayContaining(["alert", "highlighted", "note"]), kind: "component" }),
       expect.objectContaining({ component: "badge", description: ":badge", kind: "component" }),
     ])
     expect(consoleSlashGroups([])).toHaveLength(2)

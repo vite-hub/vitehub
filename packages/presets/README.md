@@ -322,6 +322,9 @@ wait: a stacked PR whose parent merged into the default branch is retargeted to 
 default branch. With `merge: "direct"`, `repairStackChildren: true` (default `false`)
 repairs a child's checks, conflicts and feedback alongside its open parent, and the
 child waits for it once its reviewed head has nothing left to repair.
+`merge.foldChecks`, such as `{ "acme/app": ["stacked / ci"] }`, names the checks
+that let a child fold when its head has not run the default branch's required
+checks, for a repository that runs a shorter suite on stacked PRs.
 
 A regular pass retries a provider rate limit `providerRetries` times (default `3`).
 Then model dispatch waits for `providerCooldownMs` (five minutes by default),

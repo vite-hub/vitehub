@@ -3486,6 +3486,31 @@ describe("Babysitter preset runtime", () => {
       } finally { await f.runtime.inbox.close(); }
     });
 
+    const stackedChecksOnly = (f: Awaited<ReturnType<typeof stackChild>>) => {
+      const command = f.command.getMockImplementation()!;
+      f.command.mockImplementation(async (args, request) => (args.find(arg => arg.startsWith("repos/")) ?? "").includes(`/commits/${f.pr().head.sha}/check-runs`)
+        ? { stdout: JSON.stringify({ id: 1, name: "stacked / test", head_sha: f.pr().head.sha, status: "completed", conclusion: "success", app: { slug: "github-actions", id: 15368 } }), stderr: "" }
+        : command(args, request));
+    };
+
+    it("folds a child that passed only the checks merge.foldChecks names", async () => {
+      const f = await stackChild({ merge: { strategy: "direct", foldChecks: { "Acme/App": ["stacked / test"] } } });
+      stackedChecksOnly(f);
+      try {
+        await f.reconcile();
+        expect(mergeRequest(f)).toEqual(expect.arrayContaining(["repos/acme/app/pulls/12/merge-async", "merge_method=merge"]));
+      } finally { await f.runtime.inbox.close(); }
+    });
+
+    it("does not fold a child without the default branch's required checks unless merge.foldChecks names its checks", async () => {
+      const f = await stackChild();
+      stackedChecksOnly(f);
+      try {
+        await f.reconcile();
+        expect(mergeRequest(f)).toBeUndefined();
+      } finally { await f.runtime.inbox.close(); }
+    });
+
     it("moves grandchildren onto the parent's branch before a fold deletes the child's branch", async () => {
       const f = await stackChild({ deleteBranchOnMerge: true });
       try {

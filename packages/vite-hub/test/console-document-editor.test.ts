@@ -9,10 +9,12 @@ import { setConsoleProject } from "../src/console/runtime/client/project"
 import { ConsoleRequestError } from "../src/console/runtime/client/request"
 import { useConsoleToast } from "../src/console/runtime/client/toast"
 import ConsoleDocumentEditor from "../src/console/runtime/components/console-document-editor.vue"
+import ConsoleSeoPanel from "../src/console/runtime/components/console-seo-panel.vue"
 import ConsoleDocumentDiff from "../src/console/runtime/components/console-document-diff.vue"
 
 import type { ConsoleDocument, ConsoleDocumentCollection } from "../src/console/runtime/client/documents"
 import { ButtonStub } from "./console-button"
+import { documentStubs } from "./console-document-stubs"
 
 const claimLease = vi.hoisted(() => vi.fn(async () => true))
 const beforeRouteLeave = vi.hoisted(() => vi.fn<(guard: () => Promise<false | undefined>) => void>())
@@ -89,14 +91,13 @@ afterEach(() => {
 })
 
 const stubs = {
-  ConsolePageHeader: { template: "<header><slot name='right' /></header>" },
+  ...documentStubs,
   ConsoleAlert: { props: ["title", "description"], template: "<div>{{ title }}<slot name='description'>{{ description }}</slot><slot name='actions' /></div>" },
   Status: { props: ["label"], template: "<span><slot>{{ label }}</slot></span>" },
   StatusIndicator: { template: "<span />" },
   StatusLabel: { template: "<span><slot /></span>" },
   Button: ButtonStub,
   ConsoleDialog,
-  ConsoleTooltip: { template: "<slot />" },
   ConsoleMenu: true,
 }
 
@@ -117,6 +118,71 @@ async function mountEditor(published: () => Promise<ConsoleDocument | null>, ini
   return { wrapper, client }
 }
 
+describe("Document publishing", () => {
+  it("lets a writer save a draft without publishing permission", async () => {
+    const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async () => site) }
+    const writer = { ...collection, access: { ...collection.access, publish: false } }
+    const wrapper = shallowMount(ConsoleDocumentEditor, {
+      props: { changes: 0, client, collection: writer, documentId: "hello" },
+      global: { stubs },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    await wrapper.get("#field-title").setValue("A revised title")
+    expect(wrapper.get('[data-label="Save draft"]').attributes("disabled")).toBeUndefined()
+    expect(wrapper.find('[data-label="Publish"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="More publish options"]').exists()).toBe(false)
+  })
+
+  it("keeps Publish visible and disabled on an unchanged page", async () => {
+    const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async () => site) }
+    const wrapper = shallowMount(ConsoleDocumentEditor, {
+      props: { changes: 0, client, collection, documentId: "hello" },
+      global: { stubs: { ...stubs, ConsoleMenu: { inheritAttrs: false, template: "<slot />" } } },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+
+    expect(wrapper.get('[data-label="Publish"]').attributes("disabled")).toBeDefined()
+    expect(wrapper.get('[aria-label="More publish options"]').attributes("disabled")).toBeDefined()
+    await wrapper.get("#field-title").setValue("A revised title")
+    expect(wrapper.get('[data-label="Publish"]').attributes("disabled")).toBeUndefined()
+    expect(wrapper.get('[aria-label="More publish options"]').attributes("disabled")).toBeUndefined()
+  })
+})
+
+describe("Document SEO", () => {
+  it.each(["markdown", "yaml", "json"] as const)("edits %s page SEO in the main tabs and shares overrides and defaults with social previews", async (format) => {
+    setConsoleProject({ origin: "", base: "/p/1", app: { origin: "https://site.test", base: "" }, remote: true })
+    const properties = { title: { type: "string" }, seo: { type: "object", "x-vitehub-seo": {} } }
+    const path = format === "markdown" ? "index.md" : `index.${format}`
+    const page: ConsoleDocumentCollection = { ...collection, format, path, kind: "singleton", document: "index", url: "/", schema: { type: "object", properties } }
+    const client = { ...createConsoleDocumentsClient("", "content"), get: vi.fn(async () => ({ ...site, path, id: "index" })) }
+    const wrapper = shallowMount(ConsoleDocumentEditor, {
+      props: { changes: 0, client, collection: page, documentId: "index" },
+      global: { stubs: { ...stubs, ConsoleSeoPanel: false } },
+    })
+    wrappers.push(wrapper)
+    await flushPromises()
+    const tabs = wrapper.getComponent({ name: "ConsoleTabs" })
+    expect(tabs.props("items")).toEqual([{ value: "content", label: "Content" }, { value: "seo", label: "SEO" }])
+    expect(wrapper.find('[aria-label="Page SEO"]').exists()).toBe(false)
+    const preview = wrapper.getComponent({ name: "ConsoleSocialPreview" })
+    expect(preview.props("title")).toBe("Site version")
+    tabs.vm.$emit("update:modelValue", "seo")
+    await flushPromises()
+    const panel = wrapper.get('[aria-label="Page SEO"]').getComponent(ConsoleSeoPanel)
+    expect(panel.props()).toMatchObject({ embedded: true })
+    panel.vm.$emit("update:modelValue", { title: "Search title", canonical: "https://example.com/post", image: "/og.png" })
+    await flushPromises()
+    expect(preview.props()).toMatchObject({ title: "Search title", path: "https://example.com/post", host: "site.test", image: "https://site.test/og.png" })
+    expect(panel.props()).toMatchObject({ fallbacks: { title: "Site version" } })
+    panel.vm.$emit("update:modelValue", undefined)
+    await flushPromises()
+    expect(preview.props("title")).toBe("Site version")
+  })
+})
+
 describe("Remote draft preview", () => {
   it("keeps the editor open when the preview button opens a new tab", async () => {
     setConsoleProject({ origin: "https://site.test", base: "" })
@@ -132,7 +198,7 @@ describe("Remote draft preview", () => {
     await wrapper.get('[aria-label="Open the preview in a new tab"]').trigger("click")
 
     expect(client.openPreview).toHaveBeenCalledExactlyOnceWith("posts", "hello")
-    expect(wrapper.find('button[aria-label="Preview the page"]').exists()).toBe(true)
+    expect(wrapper.find('[data-slot="workbench"]').exists()).toBe(true)
   })
 })
 
@@ -831,7 +897,7 @@ describe("Local only edits on the third review", () => {
       await flushPromises()
 
       expect(wrapper.find("[data-slot=empty]").exists()).toBe(false)
-      expect(wrapper.getComponent({ name: "ConsoleSchemaForm" }).props("modelValue")).toEqual(privateEdit)
+      expect(wrapper.get("#field-title").element).toHaveProperty("value", privateEdit.title)
       expect(wrapper.getComponent({ name: "ConsoleMarkdownEditor" }).props("modelValue")).toBe("PRIVATE body")
       expect(wrapper.text()).toContain("The shared draft was deleted after your local edits started")
       expect(wrapper.findAllComponents(menu).some(item => JSON.stringify(item.props("items")).includes("Local only"))).toBe(true)
@@ -892,7 +958,7 @@ describe.each(["subtitle", "constructor", "toString", "valueOf"])("Field errors 
     }
     const wrapper = mount(ConsoleDocumentEditor, {
       props: { changes: 0, client, collection: named, documentId: "hello" },
-      global: { stubs: { ...stubs, ConsoleMarkdownEditor: true, RouterLink: true, ConsoleTooltip: { inheritAttrs: false, template: "<slot />" } } },
+      global: { stubs: { ...stubs, ConsoleMarkdownEditor: true } },
     })
     wrappers.push(wrapper)
     await flushPromises()

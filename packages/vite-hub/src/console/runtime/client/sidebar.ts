@@ -1,4 +1,4 @@
-import { computed, ref } from "vue"
+import { computed, ref, type ComputedRef, type Ref } from "vue"
 import type { ConsoleMenuItem } from "../components/console-overlay"
 
 /** The browser keeps the person's choice: `open` shows the labels, `closed` keeps the icon rail. */
@@ -22,6 +22,8 @@ interface ConsoleMediaQuery {
 
 const pinned = ref(readOpen())
 const drawer = ref(false)
+const beside = ref(false)
+const openBeside = ref(false)
 
 const matchMedia: unknown = Reflect.get(globalThis, "matchMedia")
 // SAFETY: `matchMedia` is the browser function, which returns a MediaQueryList with these members.
@@ -32,16 +34,32 @@ media?.addEventListener("change", () => {
   drawer.value = false
 })
 
-/** The sidebar shows its labels: pinned open on a wide screen, or open as a drawer on a narrow one. */
-export const consoleSidebarOpen = computed(() => narrow.value ? drawer.value : pinned.value)
+/**
+ * The sidebar is open: pinned open on a wide screen, or open as a drawer on a narrow one. Beside the sidebar of a page
+ * it keeps its icon rail until the person opens it.
+ */
+export const consoleSidebarOpen: ComputedRef<boolean> = computed(() => narrow.value ? drawer.value : beside.value ? openBeside.value : pinned.value)
+
+/** The pointer or the keyboard focus is on the icon rail, so it shows its labels over the page. */
+export const consoleSidebarPeek: Ref<boolean> = ref(false)
+
+/** The labels of the sidebar show, so a row needs no tooltip. */
+export const consoleSidebarLabels: ComputedRef<boolean> = computed(() => consoleSidebarOpen.value || consoleSidebarPeek.value)
 
 /** The sidebar covers the page instead of moving it, on a narrow screen. */
 export const consoleSidebarDrawer = computed(() => narrow.value)
 
-/** Open or close the sidebar. A wide screen keeps the choice for the next visit. */
+/**
+ * Open or close the sidebar. A wide screen keeps the choice for the next visit. Beside the sidebar of a page, the choice
+ * lasts until that sidebar leaves.
+ */
 export function setConsoleSidebarOpen(open: boolean): void {
   if (narrow.value) {
     drawer.value = open
+    return
+  }
+  if (beside.value) {
+    openBeside.value = open
     return
   }
   pinned.value = open
@@ -51,6 +69,15 @@ export function setConsoleSidebarOpen(open: boolean): void {
   catch {
     // Storage may be disabled or full; keep the sidebar preference in memory.
   }
+}
+
+/**
+ * A page shows its own sidebar, so the two do not take the page together: the Console sidebar goes to its icon rail.
+ * The stored choice stays for the pages that have no sidebar.
+ */
+export function setConsoleSidebarBeside(value: boolean): void {
+  beside.value = value
+  openBeside.value = false
 }
 
 export function toggleConsoleSidebar(): void {
