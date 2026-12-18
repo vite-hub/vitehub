@@ -60,13 +60,6 @@ A run without a request that names no Auth user, or names another kind such as a
 
 ## The invoker carries trusted caller data
 
-| Field | Meaning |
-| --- | --- |
-| `id` | Stable caller ID. |
-| `kind` | Caller type such as `authUser`, `chat`, or `anonymous`. |
-| `label` | Optional label shown in inspection. |
-| `meta` | App data for Capabilities and callbacks. |
-
-Do not put secrets or raw session payloads in `meta`.
+See [Invoker fields](/docs/agents/trusted-invokers#invoker-fields) for `id`, `kind`, `label`, `email`, and `meta`. Do not put secrets or raw session payloads in `meta`.
 
 Read [Auth](/docs/auth) to set up sessions and [Access](/docs/agents/capabilities/access) to allow or deny by invoker.

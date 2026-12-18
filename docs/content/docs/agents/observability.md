@@ -63,7 +63,7 @@ export default defineConfig({
 
 ViteHub then:
 
-- registers the evlog Nitro module in `vite dev` and `vite build`, with `evlog` as its options and `service` and `environment` as its `env`, in `vite dev` and `vite build`.
+- registers the evlog Nitro module in `vite dev` and `vite build`, with `evlog` as its options and `service` and `environment` as its `env`.
 - declares `posthog.apiKey` as Server Env `observability.posthog.apiKey` and reads it at startup, so the Console Env page shows it.
 - generates a Nitro plugin that installs one host instance, sets request IDs, connects the evlog drain and HTTP error hooks, and flushes on shutdown.
 - adds the observability Capability to every Agent, and with `papercuts`, the `report_papercut` tool.
@@ -107,14 +107,8 @@ Observability needs Nitro-hosted Agents. Netlify and Deno standalone Agent outpu
 
 A papercut is a short note an Agent files about friction it hits. Set `papercuts: true`, or `{ eventPrefix, uuidNamespace, intervalMs }`. It needs `agent` and `console`, because reports are journaled in the Console invocation store. The reporter starts only with an exporter.
 
-Reports need a stored invocation identity, so use a persistent Invocation store with content retention on. The reporter stores the cleaned report before sending, and marks it delivered only after the destination confirms. Failed reports replay after a restart, 100 invocations per page, skipping live ones.
-
-Delivery is at least once. A crash after the destination accepts but before the confirmation is stored can cause a retry, so the destination must deduplicate by the stable UUID. PostHog delivery needs a positive ingestion response and reuses the UUID and timestamp on retries. One reporter merges concurrent sends. Separate processes rely on destination deduplication.
+Reports need a persistent Invocation store with content retention on. As with [`createPapercutReporter()`](/docs/agents/capabilities/papercuts#durable-delivery), delivery is at least once with stable UUID deduplication; failed reports replay after a restart, 100 invocations per page, skipping live ones. PostHog delivery needs a positive ingestion response and reuses the UUID and timestamp on retries. One reporter merges concurrent sends; separate processes rely on destination deduplication.
 
 `eventPrefix` and `uuidNamespace` let existing consumers keep their event names and report identities across deployments, so do not change them. On shutdown the reporter waits up to ten seconds for active work, and does not mark a timed-out report as delivered. `status().papercuts` counts in-flight, delivered, and failed reports since start, and `known` and `repeats` for [repeated reports](/docs/agents/capabilities/papercuts#repeated-reports) in the last 7 days. Undelivered reports stay in the journal for replay.
 
 Links in events and reports use `vitehub({ publicUrl })`. Without it, events have no `session_url`. Quota checks, app routing, and deployment revision labels stay in your app configuration.
-
-## Check behavior
-
-Observability records what happened. Use [Test an Agent](/docs/agents/testing) for fixed contracts and [Evals](/docs/agents/evals) for model behavior. Set up [Invocation storage](/docs/agents/invocation-storage) when the Console or an exporter needs stored records.

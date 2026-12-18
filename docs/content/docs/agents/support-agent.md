@@ -100,10 +100,9 @@ authorization from message text.
 ::
 ```
 
-Instructions say how to behave and what evidence to use. File access goes in
-the Workspace, and tool schemas go in Capabilities. With the `::source` and
-`::capability` directives, `vitehub agent get` reports if the policy names
-every Source and Capability.
+With the `::source` and `::capability` directives, `vitehub agent get` reports
+whether the policy covers every configured Source and Capability. See
+[Cover configured primitives](/docs/agents/instructions#cover-configured-primitives).
 
 ## Pass trusted identity
 
@@ -137,10 +136,8 @@ search stays inside the granted Source.
 To test prompts without Channel writes, pass `dryRun: true` to the Invocation.
 Reads still run. Replies and other writes are recorded as skipped deliveries.
 
-## Read more
-
-- [Channels](/docs/channels/agent-channels): mentions, subscriptions, webhooks, and dry runs.
-- [Access](/docs/agents/capabilities/access): scope resolution and chat admission.
-- [Workspace context](/docs/agents/workspace-context): Sources, mounts, and provider workspaces.
-- [Instructions](/docs/agents/instructions): bindings and reusable policy.
-- [Observability](/docs/agents/observability): Console status and event delivery for a hosted Agent.
+See [Channels](/docs/channels/agent-channels),
+[Access](/docs/agents/capabilities/access),
+[Workspace context](/docs/agents/workspace-context),
+[Instructions](/docs/agents/instructions), and
+[Observability](/docs/agents/observability) for full options.
