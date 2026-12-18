@@ -410,6 +410,15 @@ describe("streaming NDJSON and parser edge cases", () => {
     })
   })
 
+  it("keeps a lone carriage return at the end of a diff", () => {
+    const diff = "--- a/app.ts\n+++ b/app.ts\n@@ -1 +1 @@\n-old\n+new\r"
+    const session = readAgentSession("codex", jsonl(
+      { type: "meta", kind: "codex", cwd: "/work", threadId: "t-cr" },
+      { type: "item.completed", threadId: "t-cr", turnId: "turn-1", itemId: "edit-1", payload: { itemType: "file_change", status: "completed", data: { diff } } },
+    ))
+    expect(session.steps).toMatchObject([{ kind: "change", output: { item: { changes: [{ path: "app.ts", diff: "@@ -1 +1 @@\n-old\n+new\r\n" }] } } }])
+  })
+
   it("parses JSON primitives and skips throwing on plain-text Codex tool outputs", () => {
     const session = readCodexSession(jsonl(
       { timestamp: "2026-11-01T10:00:00.000Z", type: "session_meta", payload: { id: "c-edge", cwd: "/work" } },

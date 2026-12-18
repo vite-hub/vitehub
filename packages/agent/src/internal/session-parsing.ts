@@ -318,7 +318,7 @@ export function unifiedDiffChanges(diff: string, fallbackPath: string | undefine
     if (cursor > length) return undefined
     const newline = diff.indexOf("\n", cursor)
     const end = newline === -1 ? length : newline
-    const lineEnd = end > cursor && diff.charCodeAt(end - 1) === 13 ? end - 1 : end
+    const lineEnd = newline !== -1 && end > cursor && diff.charCodeAt(end - 1) === 13 ? end - 1 : end
     const line = diff.slice(cursor, lineEnd)
     cursor = newline === -1 ? length + 1 : newline + 1
     return line
