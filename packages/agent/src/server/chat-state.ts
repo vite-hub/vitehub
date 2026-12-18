@@ -132,7 +132,7 @@ class ViteHubInMemoryChatStateAdapter implements StateAdapter {
     if (!held || held.token !== lock.token || isExpired(held.expiresAt)) return false
     for (const mutation of mutations) {
       if (mutation.type === "delete") this.cache.delete(mutation.key)
-      else this.cache.set(mutation.key, { value: mutation.value })
+      else this.cache.set(mutation.key, { value: mutation.value, expiresAt: mutation.ttlMs ? Date.now() + mutation.ttlMs : undefined })
     }
     return true
   }
