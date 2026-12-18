@@ -68,6 +68,8 @@ The registry ships the base items (button, icon, input, field, tooltip, skeleton
 
 | Family | Today | Redesigned | Breaks | Unit |
 | --- | --- | --- | --- | --- |
+| `DocumentHeader`, `DocumentHeaderRow` | Document title, actions and expandable metadata | `v-model:expanded`, `#title`, `#actions`, `#default`, `#more` | none | U8 |
+| `Workbench` | Main content and a resizable panel with tabs | `v-model:panel-open`, `v-model:surface`, `surfaces`, `#surface`, `#panel-controls`, `#launcher` | none | U8 |
 | `AgentSession`, `AgentSessionDetailsRow`, `AgentSessionDetailsSection`, `AgentSessionTimeline`, `AgentSessionWorkGroup` | `AgentSession`: `maximized`, `panelOpen`, `surface` with `update:*`, `defaultDetailsOpen` (default `true`), `defaultPanelOpen`, `defaultSurface`, `defaultWidth`; `AgentSessionDetailsRow`: `icon: string`, `tone: "default" \| "muted" \| ...` | `v-model:maximized`, `v-model:panel-open`, `v-model:surface`, each with `default<Key>`; `defaultDetailsClosed` (default `false`); `AgentSessionDetailsRow`: `#icon` slot, `tone` from the vocabulary | `defaultDetailsOpen` to `defaultDetailsClosed`, `icon` to `#icon`, `tone="default"` and `"muted"` to `"neutral"` | U8 |
 | `Trace`, `TraceCollapsible`, `TraceCollapsibleContent`, `TraceCollapsibleTrigger`, `TraceDescription`, `TraceIcon`, `TraceLine`, `TraceTitle`, `TraceRun` | `TraceCollapsible`: `open`, `defaultOpen`; `TraceLine`: `status`; `TraceRun`: `run`, `defaultOpen`, no `data-slot` | Same; `TraceRun` renders `data-slot="trace-run"`; exported types | none | U8 |
 | `AgentSessionTitle` | No separate title part | Heading with `data-slot="agent-session-title"` and a default slot | none | U8 |

@@ -3,6 +3,7 @@ import { useStorage } from "@vueuse/core";
 import { computed, onScopeDispose, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
+import { holdConsoleSidebarRail } from "../client/sidebar";
 import ConsoleDialog from "./console-dialog.vue";
 import { useConsoleDashboard } from "./console-dashboard";
 import ConsoleDashboardToggle from "./console-dashboard-toggle.vue";
@@ -12,7 +13,7 @@ import ConsoleDashboardToggle from "./console-dashboard-toggle.vue";
  * `minSize` and `maxSize` and that a double click on the handle resets to `defaultSize`, in the unit of the group. With
  * `collapsible`, dragging it narrow collapses it to `collapsedSize`. The size and the collapsed state stay in
  * `localStorage`. Below `lg` it opens as a sheet on the left with `v-model:open`, named by `menu`, and closes when the
- * route changes. The `header`, default, and `footer` slots get `collapsed` and `collapse`. `headerClass` and
+ * route changes. While it is mounted, the Console sidebar keeps its icon rail. The `header`, default, and `footer` slots get `collapsed` and `collapse`. `headerClass` and
  * `menuHeaderClass` replace the header classes, and `menuClass` and `menuBackdropClass` add classes to the sheet.
  */
 export interface ConsoleDashboardSidebarProps {
@@ -92,6 +93,7 @@ watch(isCollapsed, value => (dashboard.sidebarCollapsed.value = value), { immedi
 watch(() => route?.fullPath, () => {
   if (props.autoClose) open.value = false;
 });
+onScopeDispose(holdConsoleSidebarRail());
 onScopeDispose(dashboard.register({ toggle: () => (open.value = !open.value), collapse: value => (isCollapsed.value = value) }));
 
 function resize(clientX: number, startX: number, startWidth: number, rootFontSize: number) {
