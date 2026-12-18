@@ -8,6 +8,7 @@ import {
 import type { ExecutionBudget } from "@vite-hub/runtime"
 import { defineGrant, type Grant } from "@vite-hub/runtime/internal/grant"
 
+import type { PluginHookTurn } from "./internal/plugin-hooks.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 import { invocationDiagnostics } from "./invocation-diagnostics.ts"
 import type {
@@ -357,6 +358,41 @@ export function withAgentToolReplay<TTools extends AgentToolSet>(tools: TTools, 
       }
     }
     approvalPreservingExecutorOwners.set(wrappedExecute, policyOwner ?? null)
+    return [name, copyToolWithOverrides(tool, { execute: wrappedExecute })]
+  })) as TTools
+}
+
+/**
+ * Run plugin `PreToolUse` before each call and `PostToolUse` after each completed call, both with one `tool_use_id`.
+ * `before` throws to deny the call. A call that a tool policy stopped or held for approval, or that the turn aborted,
+ * has no completed result, so it gets no `after`.
+ */
+export function withPluginToolHooks<TTools extends AgentToolSet | undefined>(tools: TTools, hooks: Pick<PluginHookTurn, "afterTool" | "beforeTool"> | undefined): TTools {
+  if (!hooks || !tools) return tools
+
+  // SAFETY: Every tool key and field is preserved; execute returns the output of the tool.
+  return Object.fromEntries(Object.entries(tools).map(([name, tool]) => {
+    if (!tool || typeof tool !== "object" || typeof tool.execute !== "function") {
+      return [name, tool]
+    }
+
+    const execute = tool.execute
+    const wrappedExecute = async (input: unknown, context?: AgentToolExecutionContext) => {
+      const call = { context, id: context?.toolCallId || crypto.randomUUID(), input, name, tool }
+      await hooks.beforeTool(call)
+      let output: unknown
+      try {
+        output = await execute.call(tool, input, context)
+      }
+      catch (error) {
+        const code = error instanceof ViteHubError ? error.code : undefined
+        if (!context?.abortSignal?.aborted && code !== "APPROVAL_REQUIRED" && code !== "CAPABILITY_DENIED") await hooks.afterTool({ ...call, error })
+        throw error
+      }
+      await hooks.afterTool({ ...call, output })
+      return output
+    }
+    approvalPreservingExecutorOwners.set(wrappedExecute, agentToolPolicyOwners.get(tool) ?? null)
     return [name, copyToolWithOverrides(tool, { execute: wrappedExecute })]
   })) as TTools
 }

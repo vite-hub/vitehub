@@ -29,6 +29,9 @@ import { updateAgentTelemetryConfiguration } from "./internal/agent-telemetry.ts
 import { isAuxiliaryAgentAdapterContext } from "./internal/channels.ts"
 import { ownedAgentInvocationControlId } from "./internal/agent-invocation-response-owner.ts"
 import { openModelSteering, type ModelSteering } from "./internal/model-steering.ts"
+import { getPluginHooks, openPluginHookTurn, type PluginHookTurn } from "./internal/plugin-hooks.ts"
+import { continueAfterStop } from "./internal/plugin-stop.ts"
+import { agentInvocationControlId } from "./internal/agent-invocation-control.ts"
 import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
@@ -42,6 +45,7 @@ import {
   withAgentToolReplay,
   withAgentToolStepReporting,
   withJsonCompatibleToolOutputs,
+  withPluginToolHooks,
   toJsonCompatibleValue,
 } from "./tool-runtime.ts"
 import {
@@ -1302,12 +1306,22 @@ function outputMaxAttempts(output: AgentAdapterRunContext["output"]): number {
   return maxAttempts
 }
 
-function openAgentSteering(context: AgentAdapterRunContext): ModelSteering | undefined {
+function openAgentSteering(context: AgentAdapterRunContext): { plugins?: PluginHookTurn, steering?: ModelSteering } {
+  if (isAuxiliaryAgentAdapterContext(context)) return {}
   const invocationId = ownedAgentInvocationControlId(context.runtime)
-  if (!invocationId || isAuxiliaryAgentAdapterContext(context)) return
-  const steering = openModelSteering(invocationId)
+  const hooks = getPluginHooks(context.context)
+  if (!invocationId && !hooks) return {}
+  let plugins: PluginHookTurn | undefined
+  const steering = openModelSteering(invocationId, { review: hooks && (text => plugins!.review(text)) })
+  plugins = hooks && openPluginHookTurn(hooks, {
+    addContext: steering.inject,
+    cwd: context.workspace ? "/workspace" : process.cwd(),
+    newSession: !context.messages.some(message => message.role === "assistant"),
+    sessionId: context.context.get("chat.sessionId") ?? agentInvocationControlId(context.runtime) ?? crypto.randomUUID(),
+    signal: context.input.abortSignal,
+  })
   context.input.abortSignal?.addEventListener("abort", steering.close, { once: true })
-  return steering
+  return { plugins, steering }
 }
 
 function withEmulatedModelOverrides(settings: Record<string, unknown>, context: AgentModelResolverContext, emulatedModels: readonly unknown[]): Record<string, unknown> {
@@ -1412,7 +1426,7 @@ async function createAgent(
   options: AiSdkAdapterOptions,
   context: AgentAdapterRunContext,
   fallbackCapture?: ReturnType<typeof createWorkspaceFallbackEvidenceCapture>,
-  steering?: ModelSteering,
+  { plugins, steering }: ReturnType<typeof openAgentSteering> = {},
   stepLog?: AgentStepLog,
 ) {
   const aiSdk = await loadAiSdk()
@@ -1457,10 +1471,10 @@ async function createAgent(
     context.workspaceInstructionBindings,
   ) || undefined
   const adapterTools = await resolveTools(options, metadataContext, context.toolStepReporter)
-  const resolvedTools = withDefaultToolInputSchemas(withToolDiagnosticMessages(withWorkspaceFallbackToolEvidence((await applyCapabilityToolTransforms({
+  const resolvedTools = withDefaultToolInputSchemas(withToolDiagnosticMessages(withPluginToolHooks(withWorkspaceFallbackToolEvidence((await applyCapabilityToolTransforms({
     ...context.tools,
     ...adapterTools,
-  }, [])).tools, fallbackCapture)), jsonSchema)
+  }, [])).tools, fallbackCapture), plugins)), jsonSchema)
   const emulatorTools = languageModelRoute(model)?.gateway === emulatedGateway
     ? createEmulatorToolFilter(context, isModelEmulationRequested(modelContext) ? "switch" : "gateway")
     : undefined
@@ -1647,6 +1661,7 @@ async function createAgent(
         throw latestFailure.error
       }
     : undefined
+  await plugins?.submit(getPromptText(context))
 
   return {
     agent: new ToolLoopAgent({
@@ -1680,8 +1695,9 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       const fallbackCapture = fallback.enabled || Boolean(context.output)
         ? createWorkspaceFallbackEvidenceCapture(fallback.enabled ? fallback.maxToolResults : 8)
         : undefined
-      const steering = openAgentSteering(context)
-      const { agent, model, repairOutput, toolRepairUsageCaptures, tools } = await createAgent(options, context, fallbackCapture, steering, context.stepLog).catch((error: unknown) => {
+      const turn = openAgentSteering(context)
+      const { steering } = turn
+      const { agent, model, repairOutput, toolRepairUsageCaptures, tools } = await createAgent(options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
         steering?.close()
         throw error
       })
@@ -1766,7 +1782,10 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         }
       }
       try {
-        generated = await agent.generate(originalCallInput as never) as GenerateTextResult<ToolSet, never, never>
+        // SAFETY: each input is the call input that AI SDK built for this agent, and generate() resolves to the result of that call.
+        const generate = async (input: Record<string, unknown>) => await agent.generate(input as never) as GenerateTextResult<ToolSet, never, never>
+        generated = await generate(originalCallInput)
+        if (turn.plugins) generated = await continueAfterStop(turn.plugins, originalCallInput, generated, generate)
         originalGenerated = generated
       }
       catch (error) {
@@ -1847,8 +1866,9 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         ? createWorkspaceFallbackEvidenceCapture(fallback.maxToolResults)
         : undefined
       const callInput = await getCallInput(context, execution?.attachments) as Record<string, unknown>
-      const steering = openAgentSteering(context)
-      const { agent, model } = await createAgent(options, context, fallbackCapture, steering, context.stepLog).catch((error: unknown) => {
+      const turn = openAgentSteering(context)
+      const { steering } = turn
+      const { agent, model } = await createAgent(options, context, fallbackCapture, turn, context.stepLog).catch((error: unknown) => {
         steering?.close()
         throw error
       })
