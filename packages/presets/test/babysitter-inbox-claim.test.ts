@@ -1,9 +1,11 @@
 import { test } from 'vitest'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PullRequestInbox, type Claim } from '../src/babysitter/inbox/store.ts'
+import { createNodeSqliteInboxStorage } from '../src/babysitter/inbox/storage.ts'
 import { snapshotPullRequest, claimStopReason, createClaimStopCheck, claimStateOf } from '../src/babysitter/inbox/claim-state.ts'
 
 async function fixture(clock?: () => number) {
@@ -513,4 +515,188 @@ test('claimState from columns stops a pass exactly like the full snapshot', asyn
     assert.equal(await inbox.claimState(repository, 404), undefined)
     assert.equal(claimStopReason((await inbox.claim(1))[0]!, await inbox.claimState(repository, 404)), 'Pull request lease lost.')
   } finally { await inbox.close() }
+})
+
+test('claim prefilters recoveryOnly, onlyBlocked, and skipCandidate from columns without reading excluded snapshots', async () => {
+  let now = 1_000
+  const repository = 'vite-hub/vitehub'
+  const root = await mkdtemp(join(tmpdir(), 'inbox-claim-prefilter-'))
+  const path = join(root, 'inbox.sqlite')
+  const base = createNodeSqliteInboxStorage(path)
+  const statements: Array<[string, unknown[]]> = []
+  const track = <T extends { execute: (sql: string, args?: unknown[]) => Promise<unknown> }>(executor: T): T => ({
+    ...executor,
+    execute: async (sql: string, args: unknown[] = []) => {
+      statements.push([sql, args])
+      return await executor.execute(sql, args)
+    },
+  })
+  const storage = { ...track(base), transaction: <T>(run: Parameters<typeof base.transaction<T>>[0]) => base.transaction(tx => run(track(tx))) }
+  const inbox = new PullRequestInbox({ storage, repositories: [repository], clock: () => now, priorityLabels: ['Agent:Priority'], budgets: { noProgress: 1 } })
+  try {
+    const seedPr = (number: number, labels: unknown[] = []) => inbox.seed(repository, {
+      number, state: 'open', user: { login: 'onmax' }, labels,
+      head: { sha: `head-${number}`, ref: `fix-${number}`, repo: { full_name: repository } },
+      base: { sha: 'base', ref: 'main', repo: { full_name: repository } },
+      updated_at: '2026-10-01T00:00:00Z',
+    })
+    await seedPr(1)
+    await seedPr(2)
+    await seedPr(3)
+    await seedPr(4, [{ name: 'agent:priority' }])
+    await seedPr(5)
+
+    const [blockedClaim] = await inbox.claim(1, { only: s => s.number === 2 })
+    assert.equal(await inbox.finish(blockedClaim!, { text: 'no progress', retry: true, progress: { kind: 'no-progress' } }), true)
+    await inbox.ingest('blocked-retry', 'check_run', { repository: { full_name: repository }, action: 'completed',
+      check_run: { id: 20, name: 'ci', head_sha: 'head-2', status: 'completed', conclusion: 'failure', pull_requests: [{ number: 2 }] } })
+
+    const [recoveryClaim] = await inbox.claim(1, { only: s => s.number === 3 })
+    assert.equal(await inbox.finish(recoveryClaim!, { text: 'waiting', progress: { kind: 'no-progress' }, wait: { kind: 'checks', reason: 'checks', evidenceKey: 'k3' } }), true)
+    assert.equal(await inbox.wake((await inbox.get(repository, 3))!, 'ci-recovery:head-3', { recovery: true }), true)
+
+    const pr1 = (await inbox.get(repository, 1))!
+    const snapshotReads = () => statements.filter(([sql]) => sql.startsWith('SELECT value, summary FROM ')).map(([, args]) => Number(args[2]))
+
+    statements.length = 0
+    const recovery = await inbox.claim(5, { recoveryOnly: true, includeBlocked: true })
+    assert.deepEqual(recovery.map(claim => claim.snapshot.number), [3])
+    assert.deepEqual(snapshotReads(), [3])
+
+    statements.length = 0
+    assert.deepEqual(await inbox.claim(5, { recoveryOnly: true, includeBlocked: true }), [])
+    assert.deepEqual(snapshotReads(), [])
+
+    statements.length = 0
+    const blocked = await inbox.claim(5, { onlyBlocked: true })
+    assert.deepEqual(blocked.map(claim => claim.snapshot.number), [2])
+    assert.deepEqual(snapshotReads(), [2])
+
+    statements.length = 0
+    const stamped = `${pr1.generation}:${pr1.revision ?? 0}`
+    const normal = await inbox.claim(5, { skipCandidate: candidate => candidate.number === 1 && `${candidate.generation}:${candidate.revision}` === stamped })
+    assert.deepEqual(normal.map(claim => claim.snapshot.number), [4, 5])
+    assert.deepEqual(snapshotReads(), [4, 5])
+    const candidateQuery = statements.find(([sql]) => sql.includes('AS base_repository'))!
+    assert.equal(candidateQuery[0].includes('p.value'), false)
+    const db = new DatabaseSync(path, { readOnly: true })
+    try {
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${candidateQuery[0]}`).all(...(candidateQuery[1] as Array<string | number | null>)).map(row => String(row.detail)).join('\n')
+      assert.match(plan, /SEARCH c USING COVERING INDEX vitehub_babysitter_pull_requests_base/)
+    } finally { db.close() }
+
+    await inbox.ingest('pr1-pending', 'status', { repository: { full_name: repository }, sha: 'head-1', context: 'ci', state: 'pending' })
+    const resumed = await inbox.claim(5, { skipCandidate: candidate => candidate.number === 1 && `${candidate.generation}:${candidate.revision}` === stamped })
+    assert.deepEqual(resumed.map(claim => claim.snapshot.number), [1])
+  } finally {
+    await inbox.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('isClaimCurrent checks lease, generation, revision, and expiry from columns without reading snapshot JSON', async () => {
+  let now = 1_000
+  const repository = 'vite-hub/vitehub'
+  const base = createNodeSqliteInboxStorage(':memory:')
+  const statements: string[] = []
+  const track = <T extends { execute: (sql: string, args?: unknown[]) => Promise<unknown> }>(executor: T): T => ({
+    ...executor,
+    execute: async (sql: string, args?: unknown[]) => {
+      statements.push(sql)
+      return await executor.execute(sql, args)
+    },
+  })
+  const storage = { ...track(base), transaction: <T>(run: Parameters<typeof base.transaction<T>>[0]) => base.transaction(tx => run(track(tx))) }
+  const inbox = new PullRequestInbox({ storage, repositories: [repository], clock: () => now })
+  try {
+    await inbox.seed(repository, { number: 42, state: 'open', user: { login: 'onmax' }, head: { sha: 'head-42', ref: 'fix-42' }, base: { sha: 'base', ref: 'main' }, updated_at: '2026-10-01T00:00:00Z' })
+    const [claim] = await inbox.claim(1)
+    assert.ok(claim)
+
+    statements.length = 0
+    assert.equal(await inbox.isClaimCurrent(claim), true)
+    assert.equal(statements.some(sql => sql.includes('SELECT value')), false)
+
+    now = claim.snapshot.leaseUntil
+    assert.equal(await inbox.isClaimCurrent(claim), false)
+    now = 1_000
+    assert.equal(await inbox.isClaimCurrent(claim), true)
+
+    await inbox.ingest('pending-revision', 'status', { repository: { full_name: repository }, sha: 'head-42', context: 'deploy', state: 'pending' })
+    statements.length = 0
+    assert.equal(await inbox.isClaimCurrent(claim), false)
+    assert.equal(statements.some(sql => sql.includes('SELECT value')), false)
+  } finally { await inbox.close() }
+})
+
+test('schema v2 databases migrate to v3 and preserve priority, recovery, revision, and stack-parent behavior', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'inbox-v2-migrate-'))
+  const path = join(root, 'inbox.sqlite')
+  const repository = 'vite-hub/vitehub'
+  const snapshot = (number: number, patch: Record<string, unknown> = {}) => ({
+    repository, number, generation: 2, handled: 1, dirtyAt: 100 + number, nextAt: 0, status: 'ready',
+    lease: null, leaseUntil: 0, attempts: 0, hydrated: false, refresh: false, feedbackRefresh: false,
+    comments: {}, reviews: {}, reviewComments: {}, checks: {}, statuses: {}, threads: [], reasons: ['bootstrap'],
+    pr: { number, state: 'open', user: { login: 'onmax' }, head: { sha: `head-${number}`, ref: `fix-${number}`, repo: { full_name: repository } }, base: { sha: 'base', ref: 'main', repo: { full_name: repository } }, updated_at: '2026-10-01T00:00:00Z' },
+    ...patch,
+  })
+  const db = new DatabaseSync(path)
+  try {
+    db.exec(`
+      CREATE TABLE vitehub_babysitter_schema_version (version INTEGER PRIMARY KEY);
+      CREATE TABLE vitehub_babysitter_pull_requests (
+        scope TEXT NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL, status TEXT NOT NULL,
+        generation INTEGER NOT NULL, handled INTEGER NOT NULL, dirty_at INTEGER NOT NULL, next_at INTEGER NOT NULL, lease TEXT,
+        lease_until INTEGER NOT NULL, waiting INTEGER NOT NULL, progress_blocked INTEGER NOT NULL, state TEXT, head_sha TEXT,
+        head_ref TEXT, base_ref TEXT, wait_head TEXT, lease_heads TEXT, summary TEXT NOT NULL, value TEXT NOT NULL,
+        PRIMARY KEY(scope, repository, number)
+      );
+      CREATE INDEX vitehub_babysitter_pull_requests_head ON vitehub_babysitter_pull_requests(scope, repository, state, head_sha);
+      CREATE INDEX vitehub_babysitter_pull_requests_refs ON vitehub_babysitter_pull_requests(scope, repository, state, head_ref, base_ref);
+      CREATE INDEX vitehub_babysitter_pull_requests_queue ON vitehub_babysitter_pull_requests(scope, status, dirty_at);
+      CREATE TABLE vitehub_babysitter_deliveries (scope TEXT NOT NULL, id TEXT NOT NULL, event TEXT, received INTEGER NOT NULL, payload TEXT, result TEXT, PRIMARY KEY(scope, id));
+      CREATE INDEX vitehub_babysitter_deliveries_received ON vitehub_babysitter_deliveries(scope, received);
+      CREATE TABLE vitehub_babysitter_meta (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT, PRIMARY KEY(scope, key));
+      INSERT INTO vitehub_babysitter_schema_version (version) VALUES (2);
+    `)
+    const insert = db.prepare(`INSERT INTO vitehub_babysitter_pull_requests
+      (scope, repository, number, status, generation, handled, dirty_at, next_at, lease, lease_until, waiting, progress_blocked, state, head_sha, head_ref, base_ref, wait_head, lease_heads, summary, value)
+      VALUES ('', ?, ?, ?, ?, ?, ?, 0, NULL, 0, 0, 0, ?, ?, ?, ?, NULL, NULL, ?, ?)`)
+    const add = (row: ReturnType<typeof snapshot>, rawValue?: string) => {
+      const pr = row.pr as { state: string; head: { sha: string; ref: string }; base: { ref: string } }
+      const summary = JSON.stringify({ repository, number: row.number, head: pr.head.sha, mergeReady: false, generation: row.generation, handled: row.handled, status: row.status, reasons: row.reasons, dirty: row.generation > row.handled, attempts: 0, nextAt: 0 })
+      insert.run(repository, row.number, row.status, row.generation, row.handled, row.dirtyAt, pr.state, pr.head.sha, pr.head.ref, pr.base.ref, summary, rawValue ?? JSON.stringify(row))
+    }
+    add(snapshot(1, { revision: 4, pr: { number: 1, state: 'open', user: { login: 'onmax' }, head: { sha: 'head-1', ref: 'parent', repo: { full_name: repository } }, base: { sha: 'base', ref: 'main', repo: { full_name: repository } } } }))
+    add(snapshot(2, { pr: { number: 2, state: 'open', user: { login: 'onmax' }, head: { sha: 'head-2', ref: 'child', repo: { full_name: repository } }, base: { sha: 'base', ref: 'parent', repo: { full_name: repository } } } }))
+    add(snapshot(3, { revision: 7, pr: { number: 3, state: 'open', user: { login: 'onmax' }, labels: [{ name: 'Agent:Priority' }, 'Bug'], head: { sha: 'head-3', ref: 'fix-3', repo: { full_name: 'fork/vitehub' } }, base: { sha: 'base', ref: 'main', repo: { full_name: repository } } } }))
+    add(snapshot(4, { pr: { number: 4, state: 'open', user: { login: 'onmax' }, head: { sha: 'head-4', ref: 'fork-child', repo: { full_name: repository } }, base: { sha: 'base', ref: 'fix-3', repo: { full_name: repository } } } }))
+    add(snapshot(5, { recoveryHead: 'head-5' }))
+    add(snapshot(6, { status: 'terminal', generation: 1, handled: 1 }), '{not valid json')
+  } finally { db.close() }
+
+  const inbox = new PullRequestInbox({ path, repositories: [repository], priorityLabels: ['agent:priority'] })
+  try {
+    const summary = await inbox.summary()
+    assert.equal(summary.find(item => item.number === 2)?.stackBlocked, true)
+    assert.equal(summary.find(item => item.number === 4)?.stackBlocked, undefined)
+
+    const [recovery] = await inbox.claim(1, { recoveryOnly: true, includeBlocked: true })
+    assert.equal(recovery?.snapshot.number, 5)
+
+    const [priority] = await inbox.claim(1)
+    assert.equal(priority?.snapshot.number, 3)
+    assert.equal(priority?.snapshot.revision, 7)
+    assert.equal(await inbox.isClaimCurrent(priority!), true)
+
+    const remaining = await inbox.claim(5, { skipCandidate: candidate => candidate.number === 1 && candidate.revision === 4 })
+    assert.deepEqual(remaining.map(claim => claim.snapshot.number), [4])
+
+    const [parent] = await inbox.claim(1)
+    assert.equal(parent?.snapshot.number, 1)
+    assert.equal(await inbox.isClaimCurrent(parent!), true)
+  } finally {
+    await inbox.close()
+    await rm(root, { recursive: true, force: true })
+  }
 })

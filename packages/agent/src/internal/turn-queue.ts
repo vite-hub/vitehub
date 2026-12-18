@@ -55,3 +55,15 @@ export async function sendAgentTurn(send: AgentTurnQueueSend, message: AgentTurn
     await new Promise(resolve => setTimeout(resolve, sends * agentTurnQueueResendDelayMs))
   }
 }
+
+const agentsWarnedOfOneInstanceStore = new Set<string>()
+
+/**
+ * Warns one time for each Agent whose turn stays in a production function that has the Agent turn queue, because only
+ * one instance can read the Invocation store of the Agent. A development server does not warn.
+ */
+export function warnAgentTurnOfOneInstanceStore(agent: string): void {
+  if (process.env.NODE_ENV !== "production" || agentsWarnedOfOneInstanceStore.has(agent)) return
+  agentsWarnedOfOneInstanceStore.add(agent)
+  console.warn(`[vitehub] Only one instance can read the Invocation store of the Agent ${JSON.stringify(agent)}, so its turn does not travel on the Agent turn queue. The turn runs in the function that accepted it, and it stops when that function stops. Use an Invocation store that all instances share.`)
+}

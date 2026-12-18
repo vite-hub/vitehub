@@ -6,6 +6,7 @@ import { repoRef, type GitHubProvider } from '@vite-hub/forge'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import { presetsErrorDiagnostics } from '../../error-diagnostics.ts'
 
+/** Reads every page of a GitHub REST list endpoint, or `[resource]` when `projection` is `"."`. */
 export type ReadGitHubSnapshot = (path: string, projection?: string, signal?: AbortSignal) => Promise<unknown[]>
 export type ReadThreads = (repository: string, number: number, signal?: AbortSignal) => Promise<GitHubReviewThread[]>
 export type ReadGraphql = (query: string, variables: Record<string, string | number | null>) => Promise<unknown>
@@ -72,19 +73,11 @@ async function readThreadComments(request: ReadGraphql, id: string) {
 
 /** The check runs and commit statuses that GitHub reports for one commit now. */
 export async function readHeadChecks(read: ReadGitHubSnapshot, repository: string, head: string, signal?: AbortSignal): Promise<Required<Pick<SnapshotPatch, 'checks' | 'statuses'>>> {
-  const readAll = async (path: string, projection?: string) => {
-    const items: unknown[] = []
-    for (let page = 1; ; page++) {
-      const batch = await read(`${path}&page=${page}`, projection, signal)
-      signal?.throwIfAborted()
-      items.push(...batch)
-      if (batch.length < 100) return items
-    }
-  }
   const [checks, statuses] = await Promise.all([
-    readAll(`repos/${repository}/commits/${head}/check-runs?per_page=100`, '.check_runs[]'),
-    readAll(`repos/${repository}/commits/${head}/statuses?per_page=100`),
+    read(`repos/${repository}/commits/${head}/check-runs?per_page=100`, '.check_runs[]', signal),
+    read(`repos/${repository}/commits/${head}/statuses?per_page=100`, undefined, signal),
   ])
+  signal?.throwIfAborted()
   return {
     checks: Object.fromEntries(checks.map(parseEvidence).filter(c => !isBabysitterCheckRun(c)).map(c => [`check_run:${c.id}`, c])),
     statuses: Object.fromEntries(statuses.map(parseEvidence).reverse().map(s => [s.context, { ...s, sha: head }])),
@@ -100,22 +93,14 @@ export async function readSnapshot(read: ReadGitHubSnapshot, repository: string,
   const pr = parsePullRequest(raw)
   if (!pr.head?.sha) throw presetsErrorDiagnostics.PRESETS_BABYSITTER_GITHUB_HEAD_MISSING()
   if (pr.state !== 'open') return { pr }
-  const readAll = async (path: string, projection?: string) => {
-    const items: unknown[] = []
-    for (let page = 1; ; page++) {
-      const batch = await read(`${path}&page=${page}`, projection, signal)
-      signal?.throwIfAborted()
-      items.push(...batch)
-      if (batch.length < 100) return items
-    }
-  }
   const [comments, reviews, reviewComments, headChecks, threads] = await Promise.all([
-    readAll(`${prefix}/issues/${number}/comments?per_page=100`),
-    readAll(`${prefix}/pulls/${number}/reviews?per_page=100`),
-    readAll(`${prefix}/pulls/${number}/comments?per_page=100`),
+    read(`${prefix}/issues/${number}/comments?per_page=100`, undefined, signal),
+    read(`${prefix}/pulls/${number}/reviews?per_page=100`, undefined, signal),
+    read(`${prefix}/pulls/${number}/comments?per_page=100`, undefined, signal),
     readHeadChecks(read, repository, pr.head.sha, signal),
     readThreads?.(repository, number, signal),
   ])
+  signal?.throwIfAborted()
   const normalizedActivityAuthors = new Set(activityAuthors.map(author => author.trim().toLowerCase()))
   const snapshot = { pr, comments: index(comments.map(parseEvidence).filter(comment => !((normalizedActivityAuthors.has(String(comment.user?.login ?? comment.author?.login ?? '').trim().toLowerCase())) && String(comment.body ?? '').startsWith('<!-- vitehub-agent-activity:')))), reviews: index(reviews.map(parseEvidence)),
     reviewComments: index(reviewComments.map(parseEvidence)),
