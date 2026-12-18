@@ -10,7 +10,8 @@ import { ConsoleRequestError, requestConsole } from "../client/request";
 import { queryChoice, queryInteger, queryText, useConsoleQuery } from "../client/route-query";
 import { resolveConsoleRouteName } from "../console-route";
 import { rememberConsoleSection } from "../sections";
-import { consoleDatabaseNumericColumns, consoleDatabaseRequestQuery, consoleDatabaseRowFields, consoleSchemaLayout, consoleSchemaLines, consoleSchemaTableHeight, parseConsoleDatabase } from "./console-database-model";
+import { useConsoleToast } from "../client/toast";
+import { consoleDatabaseNumericColumns, consoleDatabaseRequestQuery, consoleDatabaseRowFields, consoleDatabaseRowJson, consoleSchemaLayout, consoleSchemaLines, consoleSchemaTableHeight, parseConsoleDatabase } from "./console-database-model";
 import ConsoleDatabaseGrid from "./console-database-grid.vue";
 import { subscribeConsoleNavigation } from "../client/sections";
 import ConsoleDatabaseEvents from "./console-database-events.vue";
@@ -26,6 +27,7 @@ import ConsoleTooltip from "./console-tooltip.vue";
 import ConsoleSectionToggle from "./console-section-toggle.vue";
 import ConsoleDashboardPanel from "./console-dashboard-panel.vue";
 import ConsoleDashboardSidebar from "./console-dashboard-sidebar.vue";
+import type { ConsoleMenuItem } from "./console-overlay";
 
 const props = defineProps<{
   agentsBase: string;
@@ -41,7 +43,10 @@ const route = useRoute();
 const router = useRouter();
 const dataRouteName = "vitehub-console-databases";
 const schemaRouteName = "vitehub-console-databases-schema";
+const toast = useConsoleToast();
 const sidebarOpen = ref(false);
+const tableFilter = ref("");
+const tableSearchFrom = 8;
 const eventsOpen = ref(false);
 const operations = ref<readonly string[]>([]);
 const { dir: direction, offset, q: filter, sort } = useConsoleQuery({
@@ -65,6 +70,7 @@ const openRowIndex = computed(() => {
 let request: AbortController | undefined;
 const { start: scheduleFilter, stop: cancelFilter } = useTimeoutFn(loadDatabase, 250, { immediate: false });
 const defaultSort = "__vitehub_default__";
+const serverSearchLimit = 512;
 
 const routeDatabase = computed(() =>
   Array.isArray(route.params.database) ? route.params.database[0] : route.params.database,
@@ -103,6 +109,12 @@ const rowOpen = computed({
     if (!open) openRow.value = undefined;
   },
 });
+const shownTables = computed(() => {
+  const tables = database.value?.tables ?? [];
+  const text = tableFilter.value.trim().toLowerCase();
+  if (tables.length < tableSearchFrom) return tables;
+  return tables.filter((table) => table.name.toLowerCase().includes(text));
+});
 const databaseItems = computed(() =>
   (database.value?.databases ?? []).map((name) => ({ label: name, value: name })),
 );
@@ -119,6 +131,10 @@ const pageEnd = computed(() =>
     ? Math.min(database.value.offset + database.value.rows.length, database.value.total)
     : 0,
 );
+const pageLabel = computed(() => {
+  const page = database.value;
+  return page && !stalePage.value ? `Page ${Math.floor(page.offset / page.limit) + 1} of ${Math.ceil(page.total / page.limit)}` : undefined;
+});
 const canGoBack = computed(() => (database.value?.offset ?? 0) > 0);
 const paged = computed(() => canGoBack.value || Boolean(database.value && database.value.total > database.value.limit));
 const stalePage = computed(() => Boolean(database.value && canGoBack.value && database.value.offset >= database.value.total));
@@ -229,15 +245,16 @@ async function loadDatabase(): Promise<void> {
   }
 }
 
-async function openTable(name: string, replace = false): Promise<void> {
+async function openTable(name: string, replace = false, q?: string): Promise<void> {
   eventsOpen.value = false;
   const databaseName = database.value?.database ?? routeDatabase.value;
   if (!databaseName) return;
   sidebarOpen.value = false;
-  if (props.view === "data" && routeDatabase.value === databaseName && routeTable.value === name) return;
+  if (props.view === "data" && routeDatabase.value === databaseName && routeTable.value === name && q === undefined) return;
   const location = {
     name: resolveConsoleRouteName(route.name, dataRouteName),
     params: routeParams(databaseName, name),
+    query: q === undefined ? undefined : { q },
   };
   await (replace ? router.replace(location) : router.push(location));
 }
@@ -275,6 +292,35 @@ async function openSchema(): Promise<void> {
 
 function selectRow(index: number): void {
   openRow.value = database.value?.rows[index];
+}
+
+async function copy(text: string, done: string): Promise<void> {
+  const copied = await navigator.clipboard?.writeText(text).then(() => true, () => false);
+  if (copied) toast.show({ title: done });
+  else toast.error("Couldn't copy. Try again.");
+}
+
+function filterBy(value: string): void {
+  filter.value = value;
+  offset.value = 0;
+}
+
+function cellMenu(index: number, key?: string): ConsoleMenuItem[] {
+  const row = database.value?.rows[index];
+  const table = selectedTable.value;
+  if (!row || !table) return [];
+  const column = table.columns.find((item) => item.key === key);
+  const cell = column && row[column.key];
+  const value = cell && cell.kind !== "null" && !cell.truncated && cell.value.trim() ? cell.value : undefined;
+  const searchable = value !== undefined && value.length <= serverSearchLimit ? value : undefined;
+  const reference = searchable === undefined ? undefined : column?.foreignKey;
+  return [
+    { label: "View row", icon: "i-lucide-panel-right-open", onSelect: () => selectRow(index) },
+    ...(value === undefined ? [] : [{ label: "Copy cell", icon: "i-lucide-copy", onSelect: () => void copy(value, "Cell copied") }]),
+    ...(Object.values(row).some((item) => item.truncated) ? [] : [{ label: "Copy row as JSON", icon: "i-lucide-braces", onSelect: () => void copy(consoleDatabaseRowJson(table, row), "Row copied") }]),
+    ...(searchable === undefined ? [] : [{ label: "Filter by this value", icon: "i-lucide-list-filter", onSelect: () => filterBy(searchable) }]),
+    ...(reference ? [{ label: `Open in ${reference.table}`, icon: "i-lucide-arrow-right", onSelect: () => void openTable(reference.table, false, searchable) }] : []),
+  ];
 }
 
 function setSort(value: unknown): void {
@@ -364,6 +410,16 @@ onBeforeUnmount(() => request?.abort());
             @update:model-value="openDatabase"
           />
         </div>
+        <div v-if="!collapsed && database && database.tables.length >= tableSearchFrom" class="px-2 pb-2">
+          <ConsoleInput
+            v-model="tableFilter"
+            class="w-full"
+            icon="i-lucide-search"
+            placeholder="Search tables…"
+            aria-label="Search tables"
+            @keydown.enter="shownTables[0] && openTable(shownTables[0].name)"
+          />
+        </div>
         <nav class="vitehub-console__section-nav" :class="{ 'is-collapsed': collapsed }" aria-label="Database tables">
           <!-- The views of the database come first, as the pages of a section do. They stay when the tables do not load. -->
           <ConsoleTooltip v-for="link in viewLinks" :key="link.label" :text="link.label" :disabled="!collapsed" side="right">
@@ -383,7 +439,8 @@ onBeforeUnmount(() => request?.abort());
           </template>
           <template v-else-if="database">
             <p v-if="!collapsed" class="vitehub-console__section-heading">Tables</p>
-            <ConsoleTooltip v-for="table in database.tables" :key="table.name" :text="table.name" :disabled="!collapsed" side="right">
+            <p v-if="!collapsed && database.tables.length && !shownTables.length" class="px-2 py-1.5 text-xs text-muted">No table matches “{{ tableFilter.trim() }}”.</p>
+            <ConsoleTooltip v-for="table in collapsed ? database.tables : shownTables" :key="table.name" :text="table.name" :disabled="!collapsed" side="right">
               <button
                 type="button"
                 class="vitehub-console__section-link"
@@ -477,13 +534,22 @@ onBeforeUnmount(() => request?.abort());
           :rows="tableRows"
           :selected="openRowIndex"
           :sort="sort"
+          :cell-menu="cellMenu"
           @select="selectRow"
           @sort="sortByColumn"
-        />
+        >
+          <template v-if="stalePage && database.total" #empty>
+            <Button data-variant="outline" data-size="sm" class="mt-3" @click="offset = 0">Go to the first page</Button>
+          </template>
+          <template v-else-if="database.search" #empty>
+            <Button data-variant="outline" data-size="sm" class="mt-3" @click="filterBy('')">Clear the filter</Button>
+          </template>
+        </ConsoleDatabaseGrid>
         <footer class="flex h-10 shrink-0 items-center gap-3 border-t border-default px-4 text-xs text-muted tabular-nums">
           <span v-if="database.total">{{ stalePage ? 0 : `${pageStart}–${pageEnd}` }} of {{ database.total }} {{ database.total === 1 ? "row" : "rows" }}</span>
           <span v-else>0 rows</span>
           <div v-if="paged" class="ml-auto flex items-center gap-0.5">
+            <span v-if="pageLabel" class="me-1.5">{{ pageLabel }}</span>
             <ConsoleTooltip text="Previous page">
               <Button aria-label="Previous page" data-variant="ghost" data-size="xs" data-square :disabled="!canGoBack || loading" @click="movePage(-1)"><Icon name="i-lucide-chevron-left" data-slot="leadingIcon" /></Button>
             </ConsoleTooltip>

@@ -120,6 +120,13 @@ function nudge(event: KeyboardEvent, edges: { x?: boolean; y?: boolean }) {
   setSize(clampSize(size.value.width + dx), clampSize(size.value.height + dy));
 }
 
+const ruled = computed(() => on.value
+  ? { width: size.value.width, height: size.value.height, scale: scale.value }
+  : { width: Math.round(room.value.width), height: Math.round(room.value.height), scale: 1 });
+const rulerStep = computed(() => (ruled.value.scale < 0.5 ? 500 : 100));
+const rulerBreakpoints = computed(() => breakpoints.value.filter((band) => band.width <= ruled.value.width));
+const rulerMarks = (length: number) => Array.from({ length: Math.floor(length / rulerStep.value) }, (_, index) => (index + 1) * rulerStep.value);
+
 const handles = [
   { edge: "x", edges: { x: true }, label: "Drag to change the width" },
   { edge: "y", edges: { y: true }, label: "Drag to change the height" },
@@ -131,7 +138,7 @@ defineExpose<DeviceFrameExposed>({ rotate, fit: () => update({ zoom: null }) });
 </script>
 
 <template>
-  <div data-slot="device-frame" :data-on="on ? '' : undefined" :data-dragging="held === null ? undefined : ''">
+  <div data-slot="device-frame" :data-on="on ? '' : undefined" :data-rulers="rulers ? '' : undefined" :data-dragging="held === null ? undefined : ''">
     <template v-if="on">
       <slot v-if="slots.toolbar" name="toolbar" />
       <DeviceFrameToolbar v-else />
@@ -142,6 +149,32 @@ defineExpose<DeviceFrameExposed>({ rotate, fit: () => update({ zoom: null }) });
           <slot />
         </div>
         <p v-if="on && held !== null" aria-live="polite" data-slot="device-frame-readout">{{ size.width }} × {{ size.height }}</p>
+        <template v-if="rulers">
+          <div
+            v-for="axis in (['x', 'y'] as const)"
+            :key="axis"
+            aria-hidden="true"
+            :data-axis="axis"
+            data-slot="device-frame-ruler"
+          >
+            <span
+              v-for="mark in rulerMarks(axis === 'x' ? ruled.width : ruled.height)"
+              :key="mark"
+              data-slot="device-frame-ruler-mark"
+              :style="{ '--vh-device-frame-ruler-at': `${mark * ruled.scale}px` }"
+            >{{ mark }}</span>
+            <template v-if="axis === 'x'">
+              <span
+                v-for="band in rulerBreakpoints"
+                :key="band.width"
+                :data-within="band === rulerBreakpoints.at(-1) ? '' : undefined"
+                data-slot="device-frame-ruler-breakpoint"
+                :style="{ '--vh-device-frame-ruler-at': `${band.width * ruled.scale}px` }"
+              />
+            </template>
+          </div>
+          <p data-slot="device-frame-ruler-readout">{{ ruled.width }} × {{ ruled.height }}</p>
+        </template>
         <template v-if="on">
           <div
             v-for="handle in handles"
