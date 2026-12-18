@@ -5584,7 +5584,9 @@
         }
       ],
       "events": [],
-      "slots": [],
+      "slots": [
+        "default"
+      ],
       "dataSlots": [
         "patch-diff"
       ],
@@ -5593,7 +5595,8 @@
       ],
       "dataAttributes": [],
       "types": [
-        "PatchDiffProps"
+        "PatchDiffProps",
+        "PatchDiffSlots"
       ]
     },
     {
@@ -5686,7 +5689,9 @@
         }
       ],
       "events": [],
-      "slots": [],
+      "slots": [
+        "default"
+      ],
       "dataSlots": [
         "pierre-diff"
       ],
@@ -5695,7 +5700,8 @@
       ],
       "dataAttributes": [],
       "types": [
-        "PierreDiffProps"
+        "PierreDiffProps",
+        "PierreDiffSlots"
       ]
     },
     {
@@ -6421,6 +6427,86 @@
       ],
       "types": [
         "RelativeTimeProps"
+      ]
+    },
+    {
+      "name": "ReviewDiff",
+      "entries": [
+        "."
+      ],
+      "source": "registry/review-diff/ReviewDiff.vue",
+      "props": [
+        {
+          "name": "annotations",
+          "type": "Record<string, DiffLineAnnotation<unknown>[]> | undefined",
+          "required": false
+        },
+        {
+          "name": "collapseAbove",
+          "type": "number | undefined",
+          "required": false,
+          "default": "400"
+        },
+        {
+          "name": "defaultSelectedLines",
+          "type": "ReviewDiffSelectedLines | undefined",
+          "required": false
+        },
+        {
+          "name": "files",
+          "type": "readonly ReviewDiffFile[]",
+          "required": true
+        },
+        {
+          "name": "groups",
+          "type": "readonly ReviewDiffGroup[] | undefined",
+          "required": false
+        },
+        {
+          "name": "noPatchLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"No diff to show for this file.\""
+        },
+        {
+          "name": "otherLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Other changes\""
+        },
+        {
+          "name": "selectedLines",
+          "type": "ReviewDiffSelectedLines | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "update:selectedLines",
+          "type": "[selectedLines: ReviewDiffSelectedLines]"
+        }
+      ],
+      "slots": [
+        "annotation",
+        "chevron",
+        "file-header",
+        "group-header"
+      ],
+      "dataSlots": [
+        "review-diff",
+        "review-diff-group",
+        "review-diff-group-header",
+        "review-diff-group-summary",
+        "review-diff-group-title"
+      ],
+      "rootDataSlots": [
+        "review-diff"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "ReviewDiffProps",
+        "ReviewDiffEmits",
+        "ReviewDiffSlots"
       ]
     },
     {
