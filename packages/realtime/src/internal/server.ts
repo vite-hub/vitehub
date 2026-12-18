@@ -1906,8 +1906,12 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
 
   const restoredPeerHandler = defineWebSocketHandler({
     message(peer, message: WebSocketMessage) {
+      peerSeen.set(peer.id, Date.now())
       const data = message.uint8Array()
       if (data[0] === messageRealtimeRequest && data.byteLength <= maxMessageBytes) settleRequest(peer, data)
+    },
+    close(peer) {
+      peerSeen.delete(peer.id)
     },
   })
 

@@ -319,6 +319,14 @@ describe("rooms of a definition without a document", () => {
       const hooks = ((await server.connect("page")).response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws
       hooks.message({ id: "silent", send: vi.fn() }, { uint8Array: () => new Uint8Array([0]) })
       expect(await count()).toEqual([undefined, 2])
+
+      vi.setSystemTime(now + 100_000)
+      expect(await count()).toEqual([undefined, 0])
+      const bare = new Request("https://example.com/_vitehub/realtime/docs/page") as Request & { runtime?: unknown }
+      bare.runtime = { cloudflare: { env: {}, context } }
+      const restored = ((await server.handler.fetch(bare)) as Response & { crossws: typeof hooks }).crossws
+      restored.message({ id: "silent", send: vi.fn() }, { uint8Array: () => new Uint8Array([0]) })
+      expect(await count()).toEqual([undefined, 1])
     }
     finally {
       vi.useRealTimers()
