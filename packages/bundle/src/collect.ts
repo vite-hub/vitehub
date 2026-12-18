@@ -70,36 +70,37 @@ function relativeTo(root: string, path: string): string {
 interface Edges {
   imports: Set<string>
   dynamicImports: Set<string>
-  complete: boolean
 }
 
 function createEdgeReader(ids: ReadonlyMap<string, string>, getModuleInfo: CollectOptions["getModuleInfo"]): (raw: string) => Edges {
-  const through = new Map<string, Edges>()
-  const visit = (raw: string, visiting: Set<string>): Edges => {
-    const cached = through.get(raw)
-    if (cached) return cached
-    const result: Edges = { imports: new Set(), dynamicImports: new Set(), complete: !visiting.has(raw) }
-    if (!result.complete) return result
-    visiting.add(raw)
-    const info = getModuleInfo(raw)
-    const add = (next: string, dynamic: boolean) => {
+  const infos = new Map<string, ModuleInfoLike | null | undefined>()
+  const infoOf = (raw: string) => {
+    if (!infos.has(raw)) infos.set(raw, getModuleInfo(raw))
+    return infos.get(raw)
+  }
+  return (root) => {
+    const result: Edges = { imports: new Set(), dynamicImports: new Set() }
+    const seen = { static: new Set<string>(), dynamic: new Set<string>() }
+    const pending: Array<{ raw: string, dynamic: boolean }> = [{ raw: root, dynamic: false }]
+    const follow = (next: string, dynamic: boolean) => {
       const id = ids.get(next)
       if (id) {
         (dynamic ? result.dynamicImports : result.imports).add(id)
         return
       }
-      const nested = visit(next, visiting)
-      result.complete &&= nested.complete
-      for (const found of nested.imports) (dynamic ? result.dynamicImports : result.imports).add(found)
-      for (const found of nested.dynamicImports) result.dynamicImports.add(found)
+      const reached = dynamic ? seen.dynamic : seen.static
+      if (reached.has(next)) return
+      reached.add(next)
+      pending.push({ raw: next, dynamic })
     }
-    for (const next of info?.importedIds ?? []) add(next, false)
-    for (const next of info?.dynamicallyImportedIds ?? []) add(next, true)
-    visiting.delete(raw)
-    if (result.complete) through.set(raw, result)
+    while (pending.length) {
+      const { raw, dynamic } = pending.pop()!
+      const info = infoOf(raw)
+      for (const next of info?.importedIds ?? []) follow(next, dynamic)
+      for (const next of info?.dynamicallyImportedIds ?? []) follow(next, true)
+    }
     return result
   }
-  return raw => visit(raw, new Set())
 }
 
 function staticChunkFiles(byFile: ReadonlyMap<string, OutputChunkLike>, pending: string[]): Set<string> {
