@@ -6,7 +6,7 @@
  */
 import { posthogCapabilities } from "../capabilities.ts"
 import { emailProviderError, isEmailProviderError } from "../provider.ts"
-import { isString, parseRecord, requestText, validateIdempotencyKey } from "./http.ts"
+import { isString, parseRecord, requestText } from "./http.ts"
 import { addresses, addressValue, applyUnsubscribe, formatAddress, requiredOption, validateAddresses, validateAttachments } from "./shared.ts"
 import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 import { parseDelay } from "@vite-hub/runtime/duration"
@@ -94,20 +94,28 @@ async function uploadAttachments(connection: Connection, attachments: readonly E
     const bytes = typeof attachment.content === "string" ? new TextEncoder().encode(attachment.content) : new Uint8Array(attachment.content)
     return { attachment, bytes, sha256: await sha256(bytes) }
   }))
+  const distinct = [...new Map(files.map(file => [file.sha256, file])).values()]
   const answer = await post(connection, "/api/messaging/attachments/uploads/", JSON.stringify({
-    files: files.map(file => ({ sha256: file.sha256, size: file.bytes.byteLength })),
+    files: distinct.map(file => ({ sha256: file.sha256, size: file.bytes.byteLength })),
   }), context, true)
   const slots = Array.isArray(answer.files) ? answer.files.filter(isRecord) : []
-  for (const file of files) {
+  for (const file of distinct) {
     const slot = slots.find(slot => slot.sha256 === file.sha256)
     if (slot?.status === "present") continue
     if (slot?.status !== "upload" || !isString(slot.url) || !isRecord(slot.headers)) {
       throw emailProviderError("posthog", "PROVIDER", "PostHog did not tell where to upload an attachment.", { retryable: true })
     }
-    const rejected = (response: Response, cause?: unknown) => emailProviderError("posthog", "NETWORK", `PostHog file storage answered HTTP ${response.status} to the upload of ${file.attachment.filename}. No email was sent.`, { cause, retryable: true, status: response.status })
+    const headers = Object.entries(slot.headers).filter((entry): entry is [string, string] => isString(entry[1]))
+    if (headers.length !== Object.keys(slot.headers).length || !(slot.url.startsWith("https://") || (slot.url.startsWith("http://") && connection.endpoint.startsWith("http://")))) {
+      throw emailProviderError("posthog", "PROVIDER", "PostHog gave an upload address that the driver does not use. No email was sent.")
+    }
+    const rejected = (response: Response, cause?: unknown) => {
+      const retryable = response.status === 408 || response.status === 429 || response.status >= 500
+      return emailProviderError("posthog", retryable ? "NETWORK" : "PROVIDER", `PostHog file storage answered HTTP ${response.status} to the upload of ${file.attachment.filename}. No email was sent.`, { cause, retryable, status: response.status })
+    }
     const [failure, reply] = await requestText(provider, {
       fetch: connection.fetch,
-      init: { body: file.bytes, headers: Object.fromEntries(Object.entries(slot.headers).map(([name, value]) => [name, String(value)])), method: "PUT", redirect: "manual" },
+      init: { body: file.bytes, headers: Object.fromEntries(headers), method: "PUT", redirect: "manual" },
       retryable: true,
       signal: context.signal,
       unreadable: rejected,
@@ -129,7 +137,7 @@ function payload(message: EmailMessage, templateKey: string): Record<string, unk
   const from = addresses(message.from)[0]
   if (!from) throw emailProviderError("posthog", "INVALID_OPTIONS", "from is required.")
   const to = addresses(message.to)
-  if (to.length !== 1 || message.cc !== undefined || message.bcc !== undefined) {
+  if (to.length !== 1 || [message.cc, message.bcc].some(list => list !== undefined && addresses(list).length > 0)) {
     throw emailProviderError("posthog", "INVALID_OPTIONS", "PostHog sends a message to one `to` recipient, without `cc` or `bcc`. Send one message for each recipient.")
   }
   const delay = message.delay === undefined ? undefined : parseDelay(message.delay, { option: "delay" })
@@ -139,7 +147,7 @@ function payload(message: EmailMessage, templateKey: string): Record<string, unk
   const replyTo = message.replyTo === undefined ? [] : addresses(message.replyTo).map(formatAddress)
   return {
     from: formatAddress(from),
-    ...(message.headers ? { headers: message.headers } : {}),
+    ...(message.headers && Object.keys(message.headers).length > 0 ? { headers: message.headers } : {}),
     ...(message.html !== undefined ? { html: message.html } : {}),
     ...(replyTo.length > 0 ? { reply_to: replyTo } : {}),
     ...(delay !== undefined ? { scheduled_at: new Date(Date.now() + delay).toISOString() } : {}),
@@ -182,9 +190,9 @@ export default function posthogEmailDriver(options: PosthogEmailDriverOptions): 
       try {
         const message = applyUnsubscribe(original, "posthog")
         validateAttachments("posthog", message)
-        const idempotencyKey = validateIdempotencyKey("posthog", message.idempotencyKey, 255)
-        if (idempotencyKey !== undefined && !/^[!-~]+$/.test(idempotencyKey)) {
-          throw emailProviderError("posthog", "INVALID_OPTIONS", "PostHog accepts an idempotencyKey of visible ASCII characters without spaces.")
+        const { idempotencyKey } = message
+        if (idempotencyKey !== undefined && !/^[!-~]{1,255}$/.test(idempotencyKey)) {
+          throw emailProviderError("posthog", "INVALID_OPTIONS", "PostHog accepts an idempotencyKey of 1 to 255 visible ASCII characters without spaces.")
         }
         if (idempotencyKey !== undefined && message.delay !== undefined) {
           throw emailProviderError("posthog", "INVALID_OPTIONS", "PostHog rejects a reused idempotencyKey when the request changes, and delay sets a new send time on each call. Send with idempotencyKey or with delay, not both.")

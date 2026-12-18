@@ -116,7 +116,7 @@ describe("PostHog Email driver", () => {
 
     const [error] = await posthog({ apiKey: "phs_test", fetch: fetchFake }).send({ ...message, attachments: [{ content: "invoice", filename: "invoice.txt" }] }, context)
 
-    expect(error).toMatchObject({ code: "NETWORK", retryable: true, status: 403 })
+    expect(error).toMatchObject({ code: "PROVIDER", retryable: false, status: 403 })
     expect(fetchFake).toHaveBeenCalledTimes(2)
   })
 
@@ -127,6 +127,7 @@ describe("PostHog Email driver", () => {
     [422, "recipient_suppressed", "PROVIDER", false, undefined],
     [429, "throttled", "RATE_LIMIT", true, undefined],
     [429, "quota_limited", "RATE_LIMIT", false, "monthly"],
+    [429, "upload_quota_exceeded", "RATE_LIMIT", false, "daily"],
     [503, "delivery_unavailable", "NETWORK", false, undefined],
   ] as const)("maps HTTP %s %s to %s", async (status, code, expected, retryable, quota) => {
     const driver = posthog({ apiKey: "phs_test", fetch: async () => Response.json({ attr: null, code, detail: "PostHog detail.", type: "validation_error" }, { status }) })
@@ -158,6 +159,7 @@ describe("PostHog Email driver", () => {
 
   it.each([
     [{ idempotencyKey: "order 42" }, "visible ASCII"],
+    [{ idempotencyKey: " order-42 " }, "visible ASCII"],
     [{ delay: "8d" }, "7 days"],
     [{ cc: "grace@example.com" }, "without `cc` or `bcc`"],
   ] as const)("rejects %o before it sends", async (fields, problem) => {
@@ -168,6 +170,26 @@ describe("PostHog Email driver", () => {
     expect(error).toMatchObject({ code: "INVALID_OPTIONS" })
     expect(error?.message).toContain(problem)
     expect(fetchFake).not.toHaveBeenCalled()
+  })
+
+  it("uploads two files with the same content one time, and does not upload over plain HTTP", async () => {
+    const fetchFake = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "PUT") return new Response(null, { status: 200 })
+      if (!String(url).endsWith("/attachments/uploads/")) return accepted()
+      const { files } = JSON.parse(String(init?.body))
+      return Response.json({ files: files.map((file: { sha256: string }) => ({ headers: {}, sha256: file.sha256, status: "upload", url: `${files.length === 1 ? "https" : "http"}://files.example.com/${file.sha256}` })) })
+    })
+    const driver = posthog({ apiKey: "phs_test", fetch: fetchFake })
+
+    const [error] = await driver.send({ ...message, attachments: [{ content: "same", filename: "a.txt" }, { content: "same", filename: "b.txt" }], cc: [], headers: {} }, context)
+    const [insecure] = await driver.send({ ...message, attachments: [{ content: "one", filename: "a.txt" }, { content: "two", filename: "b.txt" }] }, context)
+
+    expect(error).toBeUndefined()
+    expect(requestOf(fetchFake, 0).body.files).toHaveLength(1)
+    expect(requestOf(fetchFake, 2).body.attachments.map((file: { filename: string }) => file.filename)).toEqual(["a.txt", "b.txt"])
+    expect(requestOf(fetchFake, 2).body).not.toHaveProperty("headers")
+    expect(insecure).toMatchObject({ code: "PROVIDER" })
+    expect(fetchFake).toHaveBeenCalledTimes(4)
   })
 
   it("sends nothing when PostHog gives no place to upload a file", async () => {
