@@ -137,7 +137,7 @@ describe("githubTickets()", () => {
   it("does not read or write a pull request as a ticket", async () => {
     const { forge } = tracker()
     const tickets = githubTickets(withThreads(forge, {
-      get: (thread: ThreadRef, options?: { signal?: AbortSignal }) => forge.threads.get({ ...thread, kind: forge.store.repos.get("acme/app")!.threads.get(thread.number)!.thread.kind }, options),
+      get: (thread: ThreadRef, options?: { signal?: AbortSignal }) => forge.threads.get({ ...thread, kind: forge.store.repos.get("acme/app")!.threads.get(thread.number!)!.thread.kind }, options),
     }))
     const pull = { source: "github", key: "acme/app#14" }
     expect(await tickets.get(pull)).toBeUndefined()
@@ -154,9 +154,9 @@ describe("githubTickets()", () => {
         await new Promise(resolve => setTimeout(resolve, 10))
         return forge.threads.get(thread, options)
       },
-      closingPullRequests: async function* () {
-        yield* []
-        throw new ForgeApiError("GraphQL ClosingPullRequests failed: Could not resolve to an Issue.", 200, "")
+      closingPullRequests: () => {
+        const failure = () => Promise.reject(new ForgeApiError("GraphQL ClosingPullRequests failed: Could not resolve to an Issue.", 200, ""))
+        return { warnings: [], page: failure, [Symbol.asyncIterator]: () => ({ next: failure }) }
       },
     }))
     expect(await tickets.get({ source: "github", key: "acme/app#99" })).toBeUndefined()
@@ -164,7 +164,7 @@ describe("githubTickets()", () => {
 
   it("rejects a state that a GitHub issue does not have, before it sends anything", async () => {
     const { issue, tickets } = tracker()
-    await expect(tickets.setState(ref, "reopened")).rejects.toBeInstanceOf(TypeError)
+    await expect(tickets.setState(ref, "reopened")).rejects.toBeInstanceOf(NotFoundError)
     expect(issue.state).toBe("open")
   })
 
