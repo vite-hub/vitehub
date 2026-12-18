@@ -73,8 +73,8 @@ export interface RealtimeServerRoom<TSchema extends RealtimeSchema = RealtimeSch
   /**
    * Closes every WebSocket open to the room, such as when the person's access ended, with close code 4401. The
    * client may connect again, and its definition decides again whether to let it in. `options.users` closes the room
-   * of each person in the list, for a Definition with `scope: "user"`. With Redis or Postgres it closes the sockets of
-   * this instance only.
+   * of each person in the list, for a Definition with `scope: "user"`. On such a Definition, a room without a `user` and
+   * without `options.users` closes nothing. With Redis or Postgres it closes the sockets of this instance only.
    */
   close(options?: RealtimeRoomNotifyOptions): Promise<Result<{ closed: number }, RealtimeRoomErrorCode>>
 }

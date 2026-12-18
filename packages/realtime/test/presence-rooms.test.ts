@@ -285,7 +285,7 @@ describe("rooms of a definition without a document", () => {
     }
   })
 
-  it("counts only the Durable Object sockets whose keepalive the runtime answered in the last 45 seconds", async () => {
+  it("counts only the Durable Object sockets that pinged or sent a message in the last 45 seconds", async () => {
     vi.useFakeTimers({ toFake: ["Date"] })
     try {
       const sql = new FakeSql()
@@ -315,6 +315,10 @@ describe("rooms of a definition without a document", () => {
       expect(await count()).toEqual([undefined, 2])
       vi.setSystemTime(now + 50_000)
       expect(await count()).toEqual([undefined, 1])
+
+      const hooks = ((await server.connect("page")).response as Response & { crossws: { message(peer: object, message: { uint8Array(): Uint8Array }): void } }).crossws
+      hooks.message({ id: "silent", send: vi.fn() }, { uint8Array: () => new Uint8Array([0]) })
+      expect(await count()).toEqual([undefined, 2])
     }
     finally {
       vi.useRealTimers()

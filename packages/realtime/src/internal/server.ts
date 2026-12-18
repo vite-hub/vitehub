@@ -1728,12 +1728,13 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   localRefreshers().add(new WeakRef(refreshOpenRoom))
 
   const pendingRequests = new Map<string, { peer: string, settle: (result: RealtimeRoomRequestResult) => void }>()
-  const peerSeen = new WeakMap<WebSocketPeer, number>()
+  const peerSeen = new Map<string, number>()
 
   function durableSocketSeen(socket: DurableSocket, state: Record<string, unknown>, durable: DurableSockets, now: number): number {
     const pinged = durable.getWebSocketAutoResponseTimestamp?.(socket)?.getTime() ?? 0
     const counted = typeof state.s === "number" ? state.s : 0
-    if (pinged || counted) return Math.max(pinged, counted)
+    const messaged = typeof state.i === "string" ? peerSeen.get(state.i) ?? 0 : 0
+    if (pinged || counted || messaged) return Math.max(pinged, counted, messaged)
     socket.serializeAttachment?.({ ...state, s: now })
     return now
   }
@@ -1763,7 +1764,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       ? [...room.peers].map(peer => ({
           id: peer.id,
           send: (frame: Uint8Array) => peer.send(frame),
-          seen: () => peerSeen.get(peer) ?? 0,
+          seen: () => peerSeen.get(peer.id) ?? 0,
           close: (code: number, reason: string) => peer.close(code, reason),
         }))
       : []
@@ -2050,6 +2051,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
     const awarenessClient = clientId !== null && /^\d+$/.test(clientId) && Number.isSafeInteger(Number(clientId)) ? Number(clientId) : undefined
 
     function leave(peer: WebSocketPeer) {
+      peerSeen.delete(peer.id)
       settleRequestsOf(peer)
       if (terminalPeers.has(peer)) clearHeldUpdates(peer)
       else applyHeldUpdates(peer)
@@ -2171,7 +2173,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
           if (request.user) room.peerUsers.set(peer, request.user)
         }
         room.peers.add(peer)
-        peerSeen.set(peer, Date.now())
+        peerSeen.set(peer.id, Date.now())
         peer.subscribe(room.channel)
         if (awarenessClient !== undefined && room.awarenessOwners.claim(room.awareness, peer, awarenessClient, identity)) {
           publishClaim(awarenessClient)
@@ -2191,7 +2193,7 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
         if (clients.length) peer.send(encodeAwarenessState(room.awareness, clients))
       },
       message(peer, message: WebSocketMessage) {
-        if (peerSeen.has(peer)) peerSeen.set(peer, Date.now())
+        peerSeen.set(peer.id, Date.now())
         const data = message.uint8Array()
         if (data[0] === messageRealtimeRequest) {
           if (data.byteLength <= maxMessageBytes) settleRequest(peer, data)
