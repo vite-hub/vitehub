@@ -83,3 +83,30 @@ it("keeps a draft mounted and inert while the panel is collapsed", async () => {
   expect(wrapper.get('[role="tabpanel"]').element).toBe(draft);
   wrapper.unmount();
 });
+
+it("moves a tab into a window and back without remounting its content", async () => {
+  const wrapper = mountWorkbench({ defaultPanelOpen: true, defaultSurface: "browser", floatable: true, keepMounted: true, storageKey: "floats" });
+  await wrapper.get('[aria-label="Open tab"]').trigger("click");
+  await vi.waitFor(() => expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(2));
+  document.querySelectorAll<HTMLElement>('[role="menuitem"]')[0]!.click();
+  await nextTick();
+  const outline = [...wrapper.element.querySelectorAll("div")].findLast(el => el.textContent === "Outline tree")!;
+
+  await wrapper.get('[aria-label="Open Outline in a window"]').trigger("click");
+  const floated = wrapper.get('[data-slot="workbench-window"]');
+  expect(floated.attributes("aria-label")).toBe("Outline");
+  expect(floated.element.contains(outline)).toBe(true);
+  expect(wrapper.findAll('[role="tab"]').map(tab => tab.text())).toEqual(["Browser"]);
+  expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe("Browser");
+  expect(JSON.parse(localStorage.getItem("floats")!).windows.outline).toMatchObject({ y: 16 });
+
+  await wrapper.get('[aria-label="Open Browser in a window"]').trigger("click");
+  expect(wrapper.findAll('[data-slot="workbench-window"]')).toHaveLength(2);
+  expect(wrapper.attributes("data-panel-open")).toBeUndefined();
+
+  await wrapper.get('[aria-label="Dock Outline"]').trigger("click");
+  expect(wrapper.findAll('[data-slot="workbench-window"]')).toHaveLength(1);
+  expect(wrapper.get('[role="tab"][aria-selected="true"]').text()).toBe("Outline");
+  expect(wrapper.get('[data-slot="workbench-panel"]').element.contains(outline)).toBe(true);
+  expect(wrapper.attributes("data-panel-open")).toBe("");
+});

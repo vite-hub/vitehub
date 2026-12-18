@@ -6854,6 +6854,12 @@
           "default": "560"
         },
         {
+          "name": "floatable",
+          "type": "boolean | undefined",
+          "required": false,
+          "default": "false"
+        },
+        {
           "name": "floatingToggle",
           "type": "boolean | undefined",
           "required": false,
@@ -6936,17 +6942,25 @@
         "workbench-tab-button",
         "workbench-tab-close",
         "workbench-tab-icon",
-        "workbench-tabs"
+        "workbench-tabs",
+        "workbench-window",
+        "workbench-window-bar",
+        "workbench-window-body",
+        "workbench-window-grip"
       ],
       "rootDataSlots": [
         "workbench"
       ],
       "dataAttributes": [
+        "data-action",
         "data-active",
         "data-closable",
+        "data-docking",
         "data-motion",
+        "data-moving",
         "data-panel-open",
-        "data-resizing"
+        "data-resizing",
+        "data-window-body"
       ],
       "types": [
         "WorkbenchProps",
