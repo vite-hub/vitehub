@@ -37,7 +37,7 @@ import type { ViteHubCliContributor } from "@vite-hub/internal/cli"
 import type { ViteHubDefinitionSummary, ViteHubInspectionContributor } from "@vite-hub/internal/inspect"
 import type { OperationContributionEntry } from "@vite-hub/internal/operations"
 import { blobErrorDiagnostics } from "./error-diagnostics.ts"
-import { findMissingFilesSdkPeers } from "./internal/files-sdk-peers.ts"
+import { findMissingStorePeers } from "./internal/files-sdk-peers.ts"
 import type { Plugin, ResolvedConfig } from "vite"
 
 const operationsModule = ownModule(import.meta.url, "operations")
@@ -470,7 +470,7 @@ function assertDriverSdksInstalled(blob: BlobViteRuntimeConfig["blob"], nativeCl
   const skipDrivers = nativeR2
     ? ["cloudflare" as const]
     : []
-  const missing = findMissingFilesSdkPeers(stores.map(store => store.driver), undefined, skipDrivers)
+  const missing = findMissingStorePeers(stores, undefined, skipDrivers)
   if (!missing.length) return
   const lines = missing.map(({ driver, peers }) => `The "${driver}" blob driver requires ${peers.join(", ")}.`)
   const install = [...new Set(missing.flatMap(({ peers }) => peers))].join(" ")
