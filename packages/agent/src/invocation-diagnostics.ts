@@ -27,7 +27,7 @@ export const invocationDiagnostics = /*#__PURE__*/ defineDiagnostics({
     },
     AGENT_TOOL_CALL_INTERRUPTED: {
       why: ({ name }: { name: string }) => `[vitehub] The call of tool "${name}" was interrupted before it returned a result, and ViteHub did not run it again. The call can have finished, and it can still be in progress.`,
-      fix: "Check what the call did before you call the tool again with the same input. If a second run with the same input does no harm, set `replay: \"safe\"` on the tool, and a Workflow retry runs the call again.",
+      fix: "Check what the call did before you call the tool again with the same input. If a second run with the same input does no harm, set `replay: \"safe\"` on the tool, and a retry of the turn runs the call again.",
     },
     AGENT_WORKFLOW_CHILD_CHANGED: {
       why: "The child Agent or its input changed after this Workflow saved its checkpoint.",

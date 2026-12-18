@@ -3175,8 +3175,10 @@ describe("Babysitter preset runtime", () => {
       try {
         await reviewAndRetry(f);
         await f.runtime.inbox.ingest("closed", "pull_request", { repository: { full_name: "acme/app" }, action: "closed", pull_request: { ...f.pr(), state: "closed", merged_at: "2026-11-19T12:00:00Z", head: { ...f.pr().head, repo: { full_name: "contributor/app" } } } });
+        const snapshots = vi.spyOn(f.runtime.inbox, "get");
         const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11 * 60_000);
         try { await f.reconcile(); } finally { now.mockRestore(); }
+        expect(snapshots).not.toHaveBeenCalled();
         expect(refWrites(f).at(-1)).toEqual(["api", "-X", "DELETE", "repos/acme/app/git/refs/heads/preview/pr-12"]);
         expect(f.events).toHaveBeenCalledWith("babysitter.fork_head.deleted", expect.objectContaining({ branch: "preview/pr-12" }));
       } finally { await f.runtime.inbox.close(); }
@@ -5339,6 +5341,16 @@ describe("Babysitter preset runtime", () => {
     }, 60_000);
   });
 
+  it("denies CI reads after the repair pass loses its lease", async () => {
+    const f = await fixture(false, false, { mergeableState: "dirty", expectedOperationErrorAt: 0 });
+    f.choose("readBaseCheckEvidence");
+    f.onRepair(() => { vi.spyOn(f.runtime.inbox, "claimState").mockResolvedValueOnce(undefined); });
+    try {
+      await f.reconcile();
+      expect(JSON.stringify(f.operationResults[0])).toContain("Pull request lease lost");
+    } finally { await f.runtime.inbox.close(); }
+  });
+
   it.each([
     [false, "readBaseCheckEvidence"], [true, "readBaseCheckEvidence"],
     [false, "readBaseCheckLogs"], [true, "readBaseCheckLogs"],
@@ -5359,6 +5371,9 @@ describe("Babysitter preset runtime", () => {
         return { stdout: JSON.stringify({ id: 42, name: "CI", status: "completed", conclusion: "failure", head_sha: liveBase, head_branch: "main", html_url: "https://github.com/acme/app/actions/runs/42", run_attempt: 1, repository: { full_name: "acme/app" } }), stderr: "" };
       return await command(args, request);
     });
+    const snapshots = vi.spyOn(f.runtime.inbox, "get");
+    f.onRepair(() => { snapshots.mockClear(); });
+    f.beforeResult(() => { expect(snapshots).not.toHaveBeenCalled(); });
     f.choose(operation, operation === "readBaseCheckLogs" ? { runId: 42 } : {});
     try {
       await f.reconcile();

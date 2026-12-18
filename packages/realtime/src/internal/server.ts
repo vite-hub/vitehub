@@ -95,7 +95,7 @@ import { applicationRequestOrigin } from "@vite-hub/internal/runtime/request-ori
 import { requestLog } from "@vite-hub/internal/runtime/request-log"
 import { logRealtime, realtimeRoomFields, realtimeRoomLabel } from "../log.ts"
 import type { RealtimeLogFields } from "../log.ts"
-import { internalRefreshHeader, localPeopleReaders, localRefreshers, refreshLogFields } from "../room-calls.ts"
+import { internalRefreshHeader, localConnectionCounters, localPeopleReaders, localRefreshers, refreshLogFields } from "../room-calls.ts"
 
 export { isRealtimeAvailable } from "../availability.ts"
 export { blobDocument } from "../blob-document.ts"
@@ -1787,6 +1787,13 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
   }
   localRequesters().add(new WeakRef(requestRoom))
 
+  async function countRoom(definitionName: string, documentId: string, user: string | null | undefined, durable?: DurableSockets): Promise<number> {
+    const definition = await getDefinition(definitionName).catch(() => undefined)
+    if (!definition) return 0
+    return requestTargets(realtimeRoomKey(definitionName, documentId, roomScope(definition, user ?? null)), durable).length
+  }
+  localConnectionCounters().add(new WeakRef(countRoom))
+
   async function notifyRoom(definitionName: string, documentId: string, body: unknown, user: Parameters<LocalNotify>[3], durable?: DurableSockets): Promise<number> {
     const definition = await getDefinition(definitionName).catch(() => undefined)
     if (!definition) return 0
@@ -2289,6 +2296,9 @@ export function createRealtimeHandler(registry: RealtimeRegistry, options: Realt
       if (searchParams.has("notice")) {
         const recipient = user === undefined || typeof user === "string" || user === null || (Array.isArray(user) && user.every(value => typeof value === "string" || value === null)) ? user : []
         return { ok: true, delivered: await notifyRoom(definitionName, documentId, field("body"), recipient, isDurableSockets(context) ? context : undefined) }
+      }
+      if (searchParams.has("connections")) {
+        return { connections: await countRoom(definitionName, documentId, typeof user === "string" || user === null ? user : undefined, isDurableSockets(context) ? context : undefined) }
       }
       if (searchParams.has("people")) {
         return { people: await roomPeople(definitionName, documentId, typeof user === "string" || user === null ? user : undefined) }

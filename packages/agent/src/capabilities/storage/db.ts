@@ -126,6 +126,7 @@ function dbTools(mode: AgentCapabilityMode, schemaMode: AgentCapabilityMode, opt
         execute: async () => await readDatabaseSchema(database, databaseName),
         icon: "i-lucide-table-properties",
         name: "db_schema",
+        replay: "safe",
         title: "Read database schema",
       }),
     }

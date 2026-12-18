@@ -233,6 +233,32 @@ export function openPullRequestChecksSettled(pr: OpenPullRequest): boolean {
   return typeof state === 'string' && !runningRollup.has(state)
 }
 const changeDetectionInFlight = new WeakMap<PullRequestInbox, { signal?: AbortSignal }>()
+const detectConcurrency = 4
+const probeConcurrency = 3
+
+async function runBounded<T>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (!items.length) return
+  let next = 0
+  let failed: unknown
+  let hasFailed = false
+  const run = async () => {
+    while (!hasFailed) {
+      const index = next++
+      if (index >= items.length) return
+      const item = items[index]
+      if (item === undefined) return
+      try {
+        signal?.throwIfAborted()
+        await worker(item)
+      } catch (error) {
+        if (!hasFailed) { hasFailed = true; failed = error }
+        return
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, run))
+  if (hasFailed) throw failed
+}
 
 /**
  * Reads every open PR of each repository in one GraphQL query per 50 PRs, at most once a minute,
@@ -251,10 +277,10 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
   await inbox.setMeta('change-detect-next', now + Math.max(60_000, repositories.length * 1_500), signal)
   signal?.throwIfAborted()
   const tracked = await inbox.trackedStatuses()
-  for (const repository of repositories.map(r => r.toLowerCase())) {
+  await runBounded(repositories.map(r => r.toLowerCase()), detectConcurrency, async repository => {
     try {
     const [owner, name] = repository.split('/')
-    if (!owner || !name) continue
+    if (!owner || !name) return
     const statuses = tracked.get(repository)
     const open = new Map<number, OpenPullRequest>()
     const cursors = new Set<string>()
@@ -300,7 +326,7 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
       signal?.throwIfAborted()
       onError?.(repository, error)
     }
-  }
+  }, signal)
 
   } finally {
     if (changeDetectionInFlight.get(inbox) === run) changeDetectionInFlight.delete(inbox)
@@ -313,7 +339,6 @@ export async function detectChangedPullRequests(inbox: PullRequestInbox, graphql
  * lost, green PRs must not wait while the probes read PRs whose checks are still running. Older marks come before newer ones.
  */
 export async function probeChangedSnapshots(inbox: PullRequestInbox, read: ReadGitHubSnapshot, now: number = Date.now(), readThreads?: ReadThreads, activityAuthors: readonly string[] = [], limit = 3, settledLimit = 10, signal?: AbortSignal): Promise<number> {
-  let probed = 0
   const due: Array<{ key: string; repository: string; number: string; pending: PendingChange }> = []
   for (const [key, value] of await inbox.metaEntries('snapshot-changed:')) {
     signal?.throwIfAborted()
@@ -323,21 +348,27 @@ export async function probeChangedSnapshots(inbox: PullRequestInbox, read: ReadG
     if (pending.output.retryAt <= now) due.push({ key, repository, number, pending: pending.output })
   }
   due.sort((a, b) => Number(Boolean(b.pending.settled)) - Number(Boolean(a.pending.settled)) || (a.pending.markedAt ?? 0) - (b.pending.markedAt ?? 0))
+  const selected: Array<{ key: string; repository: string; number: string; pending: PendingChange; snapshot: Snapshot }> = []
   let settled = 0
-  for (const { key, repository, number, pending } of due) {
+  for (const item of due) {
     signal?.throwIfAborted()
-    if (pending.settled ? settled >= settledLimit : probed - settled >= limit) continue
-    const s = await inbox.get(repository, Number(number))
+    if (item.pending.settled ? settled >= settledLimit : selected.length - settled >= limit) continue
+    const snapshot = await inbox.get(item.repository, Number(item.number))
     signal?.throwIfAborted()
-    if (!s) { await inbox.deleteMeta(key, signal); continue }
+    if (!snapshot) { await inbox.deleteMeta(item.key, signal); continue }
+    if (snapshot.lease && item.pending.fingerprint !== 'closed') continue
+    selected.push({ ...item, snapshot })
+    if (item.pending.settled) settled++
+  }
+  let probed = 0
+  await runBounded(selected, probeConcurrency, async ({ key, repository, number, pending, snapshot }) => {
     await inbox.setMeta(key, { ...pending, retryAt: now + 2 * 60_000 } satisfies PendingChange, signal)
     probed++
-    if (pending.settled) settled++
-    await probeSnapshot(inbox, read, s, now, readThreads, activityAuthors, signal)
+    await probeSnapshot(inbox, read, snapshot, now, readThreads, activityAuthors, signal)
     signal?.throwIfAborted()
     await inbox.setMeta(`change-fingerprint:${repository}:${number}`, pending.fingerprint, signal)
     signal?.throwIfAborted()
     await inbox.deleteMeta(key, signal)
-  }
+  }, signal)
   return probed
 }

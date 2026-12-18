@@ -298,6 +298,12 @@
       "description": "Diffs and files with syntax highlighting: a patch, two files, a parsed diff, one file, a file with conflicts, and a list of files. The Pierre engine loads from @vite-hub/ui/diffs only when one renders."
     },
     {
+      "name": "review-diff",
+      "type": "registry:component",
+      "title": "Review diff",
+      "description": "A pull request diff reader: files and hunks in a reading order of groups, with collapsible files and comments on lines. Each hunk shows one time."
+    },
+    {
       "name": "file-tree",
       "type": "registry:component",
       "title": "File tree",
@@ -638,6 +644,12 @@
       "type": "registry:block",
       "title": "Code view example",
       "description": "A patch shown as a diff."
+    },
+    {
+      "name": "example-review-diff",
+      "type": "registry:block",
+      "title": "Review diff example",
+      "description": "A pull request diff in a reading order, with one comment on a line."
     },
     {
       "name": "example-file-tree",

@@ -366,6 +366,7 @@ function gmailTools(context: AgentCapabilityContext, name: string, enabled: Read
             inputSchema: gmailSearchInputSchema,
             metadata: metadata(ops.messagesList),
             name: "gmail_search",
+            replay: "safe",
           }),
         }
       : {}),
@@ -377,6 +378,7 @@ function gmailTools(context: AgentCapabilityContext, name: string, enabled: Read
             inputSchema: gmailReadInputSchema,
             metadata: metadata(ops.messagesGet),
             name: "gmail_read",
+            replay: "safe",
           }),
         }
       : {}),

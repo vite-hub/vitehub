@@ -114,7 +114,7 @@ async function installGeneratedHost(resume: () => () => Promise<void>) {
   if (typeof plugin.configResolved !== "function") throw new TypeError("Expected Agent configResolved hook.")
   await plugin.configResolved.call({} as never, { command: "build", root } as never)
   const source = await readFile(join(root, ".vitehub/agent/webhook-queue-plugin.ts"), "utf8")
-  const body = source.replace(/^import .*\n/gm, "").replaceAll("import.meta.prerender", "false").replaceAll("import.meta.dev", "false").replace("export default ", "return ")
+  const body = source.replace('import("./webhook-queue")', 'Promise.resolve({ resumeWebhookQueues, warmWebhookRoutes })').replace(/^import .*\n/gm, "").replaceAll("import.meta.prerender", "false").replaceAll("import.meta.dev", "false").replace("export default ", "return ")
   const delayedStart = vi.fn()
   const install = new Function("resumeWebhookQueues", "warmWebhookRoutes", "onAgentRoutesLoad", "registerChannelTaskQueueStarter", "setTimeout", "onShutdown", "drainInlineChatInvocations", "webhookQueueShutdown", body)(
     resume,
