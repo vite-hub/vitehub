@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createDriver } from "../src/drivers/fs.ts"
 import { createPhotonImageTransformer } from "../src/media/photon.ts"
+import { mediaPicture } from "../src/media/responsive.ts"
 import { jpegOrientation, probeImage } from "../src/media/probe.ts"
 import { resolveBlobImages, selectImageTransformer } from "../src/media/transformers.ts"
 import { setBlobPhotonLoader } from "../src/runtime/state.ts"
@@ -214,6 +215,44 @@ describe("photon transformer in Blob storage", () => {
 
     afterEach(() => {
       Reflect.deleteProperty(globalThis, Symbol.for("vitehub.blob.photon"))
+    })
+
+    it.each(["photon", "auto"] as const)("prepares lossless WebP screens without accepting quality edits with %s", async (transformer) => {
+      setBlobPhotonLoader(async () => photon)
+      const storage = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default", {
+        images: { onUpload: true, transformer, screens: { mobile: 16, desktop: 32 } },
+      })
+      const record = ok(await storage.media.put("cover.jpg", await fixture("orientation-6.jpg")))
+      expect(record.quality).toBeUndefined()
+      expect(mediaPicture(record, "/cover.jpg").img.src).toBe("/cover.jpg?w=32")
+      const variants = ok(await storage.media.variants(record.pathname))
+      expect(variants).toHaveLength(2)
+      expect(variants.every(entry => !entry.key?.includes("q="))).toBe(true)
+      await expect(storage.media.update(record.pathname, { quality: 40 })).rejects.toThrow("quality")
+      expect(ok(await storage.media.variants(record.pathname))).toEqual(variants)
+    })
+
+    it.each(["photon", "auto"] as const)("uses the selected AVIF original or replacement without transforming it with %s", async (transformer) => {
+      setBlobPhotonLoader(async () => photon)
+      const storage = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default", {
+        images: { onUpload: true, transformer, screens: { mobile: 16, desktop: 32 } },
+      })
+      const jpeg = await fixture("orientation-6.jpg")
+      const avif = await sharp(jpeg).avif().toBuffer()
+      const original = ok(await storage.media.put("cover.avif", avif))
+      expect(mediaPicture(original, "/cover.avif")).toMatchObject({ img: { src: "/cover.avif" }, sources: [] })
+      expect(ok(await storage.media.variants(original.pathname))).toEqual([])
+      const mixed = ok(await storage.media.replaceCrop(original.pathname, "mobile", jpeg))
+      expect(mediaPicture(mixed, "/cover.avif").sources[0]?.srcset).toContain("w=16")
+      ok(await storage.media.put("cover.jpg", jpeg))
+      const replacement = ok(await storage.media.replaceCrop("cover.jpg", "mobile", avif))
+      expect(mediaPicture(replacement, "/cover.jpg").sources[0]?.srcset).toBe("/cover.jpg?crop=mobile")
+      const manual = createBlobStorage(createDriver({ base: directory, driver: "fs" }), "default", { images: { transformer } })
+      for (const store of [storage, manual]) {
+        const response = await store.serve(new Request("https://example.test/cover.jpg?crop=mobile"), "cover.jpg", { variant: { crop: "mobile" } })
+        expect(response.headers.get("content-type")).toBe("image/avif")
+        expect(Buffer.from(await response.arrayBuffer())).toEqual(avif)
+      }
     })
 
     it("only loads Photon for variants, not for upload color analysis", async () => {

@@ -62,6 +62,8 @@ import { generatedAgentNameTypes, renderAgentNameTypes } from "./internal/agent-
 import { removeAgentEvaliteConfig, resolveAgentEvalOptions, writeAgentEvaliteConfig } from "./internal/evalite-config.ts"
 import { resolveProviderRuntimePackages } from "./internal/provider-runtime-packages.ts"
 import { isPortableAgentWorkflowCapability } from "./internal/final-channel-output.ts"
+import { agentTurnQueueName } from "./internal/turn-queue.ts"
+import { contributeAgentTurnQueue } from "./vite/turn-queue.ts"
 import { agentRouteUsesParam, defaultAgentChatRoute, normalizeAgentRoute } from "./internal/routes.ts"
 import { readColocatedAgentInstructions } from "./vite/colocated-agent-instructions.ts"
 import { readColocatedAgentSkills, resolveColocatedAgentSkillsRoot } from "./vite/colocated-agent-skills.ts"
@@ -120,6 +122,7 @@ interface AgentCliContributingPlugin {
     cli?: unknown
     daemons?: ContributionFactory
     operations?: OperationContributions
+    queues?: ContributionFactory
     providerOutput?: {
       prepareSources: (sources: { resolve: (path: string) => string }) => Promise<void>
     }
@@ -294,9 +297,13 @@ interface InternalAgentModuleOptions extends AgentOptions {
   workspaceDependencyRuntimeImports?: WorkspaceDependencyRuntimeImports
 }
 
-/** The Workflow modules that generated Agent code loads: the public root and the runtime state file. */
+/**
+ * The Workflow modules that generated Agent code loads: the public root and the runtime state file. `queue` is the
+ * Queue root. The host sets it when a Queue message must carry each Agent Workflow turn, which is the case on Vercel.
+ */
 export interface AgentWorkflowModules {
   index: string
+  queue?: string
   state: string
 }
 
@@ -640,6 +647,7 @@ function generatedAgentWorkflowRuntime(options: AgentGeneratedImportOptions) {
     setup: options.workflowModules === false ? ["vitehubSetAgentWorkflowRuntimeLoaders(false)", ""] : [
       "vitehubSetAgentWorkflowRuntimeLoaders({",
       `  state: () => import(${JSON.stringify(options.workflowModules.state)}),`,
+      ...(options.workflowModules.queue ? [`  turnQueue: async (message, options) => (await import(${JSON.stringify(options.workflowModules.queue)})).useQueue(${JSON.stringify(agentTurnQueueName)}).send(message, options),`] : []),
       `  workflow: () => import(${JSON.stringify(options.workflowModules.index)}),`,
       "})",
       "",
@@ -1625,7 +1633,7 @@ function generatedWebhookQueueResumeHelper(routeCapabilities: { requestOption: s
     `  const queueOpens = ${libsqlState ? "viteHubChatStateQueueOpens()" : "false"}`,
     "  if (!queueOpens && !recoverySweep) return async () => undefined",
     "  const discoveredJournalNames = Object.entries(agents).map(([name, agent]) => agent.name || name)",
-    `  const stops = Object.entries(webhookHandlers).flatMap(([name, handler]) => typeof handler.resume === 'function' ? [handler.resume({ agentIdentity: agentIdentities[name]${runtimeRouteOption}, ${routeCapabilities.requestOption}discoveredJournalNames, ${standaloneChannels ? "recoverSharedJournal: Object.hasOwn(standaloneChannelAgents, name), " : ""}recoverInterruptedBefore, recoverySweep: recoverySweep && { ...recoverySweep, withoutQueue: !queueOpens }, ${libsqlState ? "webhookState: queueOpens ? chatStateFromLibsql() : undefined, " : ""}waitUntil })] : [])`,
+    `  const stops = Object.entries(webhookHandlers).flatMap(([name, handler]) => typeof handler.resume === 'function' ? [handler.resume({ agentIdentity: agentIdentities[name]${runtimeRouteOption}, ${routeCapabilities.requestOption}discoveredJournalNames, ${standaloneChannels ? "recoverSharedJournal: Object.hasOwn(standaloneChannelAgents, name), " : ""}recoverOnRequest: recoverInterruptedBefore === undefined && !recoverySweep, recoverInterruptedBefore, recoverySweep: recoverySweep && { ...recoverySweep, withoutQueue: !queueOpens }, ${libsqlState ? "webhookState: queueOpens ? chatStateFromLibsql() : undefined, " : ""}waitUntil })] : [])`,
     "  return async () => await Promise.all(stops.map(stop => stop()))",
     "}",
     "",
@@ -3364,6 +3372,10 @@ export function hubAgent(options?: AgentOptions): AgentVitePlugin {
           await prepareRetainedAgentSources(sources, discoverProjectAgentDefinitions(resolved.root, serverDirs),
             discoverAgentChannelModules(serverDirs ?? [join(resolved.root, "server")]), namedChannelModuleResolver(resolved))
         },
+      },
+      async queues(context) {
+        const workflowModules = getWorkflowModules(agent, frameworkOptions)
+        return workflowModules && workflowModules.queue ? await contributeAgentTurnQueue(context.projectRoot, workflowModules.queue, agentRuntimeModule("server/internal")) : []
       },
       async daemons(context) {
         const channelRoot = frameworkOptions?.channelProjectRoot

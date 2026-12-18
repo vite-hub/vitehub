@@ -159,7 +159,7 @@ The arrow next to **Publish** opens **Schedule…**. It saves pending edits, the
 
 Saving after scheduling shows a reminder that the run will publish nothing. The **…** menu cancels or dismisses a schedule.
 
-The document list has a **Scheduled** tab while a document has a schedule. The Content dashboard lists all of them, soonest first, under **Scheduled**. The owner action `overview` returns them as `collections[].scheduled`.
+The document list has a **Scheduled** tab while a document has a schedule. **Overview** in Content lists all of them, soonest first, under **Scheduled**. The owner action `overview` returns them as `collections[].scheduled`.
 
 ## Limits
 
