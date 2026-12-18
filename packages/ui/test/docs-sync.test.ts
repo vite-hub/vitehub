@@ -25,6 +25,7 @@ const pages: Record<string, string> = {
   FileTree: "file-tree",
   DeviceFrame: "device-frame",
   DeviceFrameToolbar: "device-frame",
+  DocumentEditor: "document-editor",
   DocumentHeader: "document-header",
   DocumentHeaderRow: "document-header",
   Markdown: "markdown",

@@ -27,7 +27,7 @@ import {
   createGitHubPullRequestOperations,
 } from "../github/index.ts";
 import type { GitHubHost } from "../github/index.ts";
-import { PullRequestInbox, normalizePullRequest, type Claim, type Snapshot } from "./inbox/store.ts";
+import { PullRequestInbox, normalizePullRequest, type Claim, type ClaimCandidate, type Snapshot } from "./inbox/store.ts";
 import { matchesBabysitterPullRequestFilter } from "./pull-request-filter.ts";
 import { snapshotPrompt, snapshotTurn, assertPromptFits } from "./inbox/snapshot-prompt.ts";
 import { snapshotPullRequest, createClaimStopCheck, claimStopReason, claimStateOf } from "./inbox/claim-state.ts";
@@ -51,7 +51,7 @@ import { createGitHubRequiredCheckPolicyReader, evaluateGitHubRequiredChecks, ty
 import { approvalReviewers } from "./approval.ts";
 import { babysitterActivity, statusProjectionText } from "./inbox/status-delivery.ts";
 import { applyCounterpartOutcome, createCounterparts } from "./counterpart.ts";
-import { directMergeReadiness, feedbackFingerprints, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey } from "./merge.ts";
+import { directMergeReadiness, feedbackFingerprints, foldCheckPolicy, hasHumanComment, headChecksUnreported, isConventionalTitle, liveMergeReadiness, matchesMergeReviewEvidence, resolveBabysitterMerge, snapshotCheckEvidence, mergeReviewEvidenceKey } from "./merge.ts";
 import { checksDependencyEvidence, checksStillRunning, conflictOnlyBlockers, createCheckWait, dailyPassExemption, failedConclusions, failureKeys, hasPendingChecks, humanFeedbackExemption, latestCheckSignals, missingRequiredChecks, pushCause, severeReviewSettled, reviewCheckRunning, reviewPushBudgetSpent, reviewPushBudgetWork, wakeReasons, type BabysitterWaitPolicy } from "./wait.ts";
 import { dailyPassResumeAt, nextReviewPushBudget, repairPushAllowance, type ProgressOutcome } from "./inbox/budgets.ts";
 import { createForgeQuota, createProviderQuota, isProviderFailure, isProviderRateLimit } from "./provider-quota.ts";
@@ -1398,7 +1398,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const base = snapshot.pr?.base?.ref ?? "";
     const defaultBranch = snapshot.pr?.base?.repo?.default_branch;
     if (!fold || !defaultBranch) return await requiredChecks.read(snapshot.repository, base);
-    return { ...await requiredChecks.read(snapshot.repository, defaultBranch), branch: base };
+    return foldCheckPolicy({ ...await requiredChecks.read(snapshot.repository, defaultBranch), branch: base }, snapshot, merge);
   }
 
   async function requiredCheckEvaluation(snapshot: Snapshot, signal: AbortSignal = AbortSignal.timeout(120_000), fold = false) {
@@ -1731,7 +1731,7 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
   }
 
   const hostOnlyChecked = new Map<string, string>();
-  const hostOnlyStamp = (s: Snapshot) => `${s.generation}:${s.revision ?? 0}`;
+  const hostOnlyStamp = (s: Pick<Snapshot, "generation" | "revision">) => `${s.generation}:${s.revision ?? 0}`;
 
   /**
    * What the running reconcile waits on: its step, the PR of that step, and since when. The process host runs
@@ -1996,18 +1996,16 @@ export function createBabysitterRuntime(options: BabysitterRuntimeOptions): Baby
     const remainingCapacity = Math.max(0, (hostOnly ? claimLimit : Math.min(claimLimit, placementLimit)) - hostActive);
     step("claim");
     const jobs: Claim[] = [];
-    const skip = (snapshot: Snapshot) => !modelAdmission && hostOnlyChecked.get(`${snapshot.repository}#${snapshot.number}`) === hostOnlyStamp(snapshot);
+    const skipCandidate = (candidate: ClaimCandidate) => !modelAdmission && hostOnlyChecked.get(`${candidate.repository}#${candidate.number}`) === hostOnlyStamp(candidate);
     try {
       jobs.push(...await pullRequestInbox.claim(Math.min(5, remainingCapacity), {
-        only: snapshot => Boolean(snapshot.recoveryHead && snapshot.recoveryHead === snapshot.pr?.head?.sha),
-        includeBlocked: true, skip, signal,
+        recoveryOnly: true, includeBlocked: true, skipCandidate, signal,
       }));
       signal.throwIfAborted();
-      jobs.push(...await pullRequestInbox.claim(remainingCapacity - jobs.length, { skip, signal }));
+      jobs.push(...await pullRequestInbox.claim(remainingCapacity - jobs.length, { skipCandidate, signal }));
       signal.throwIfAborted();
       jobs.push(...await pullRequestInbox.claim(remainingCapacity - jobs.length, {
-        includeBlocked: true, skip, signal,
-        only: snapshot => snapshot.progressBudget?.exhausted === true && snapshot.progressBudget.head === snapshot.pr?.head?.sha,
+        onlyBlocked: true, skipCandidate, signal,
       }));
       signal.throwIfAborted();
     } catch (error) {

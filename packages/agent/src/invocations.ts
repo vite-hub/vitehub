@@ -434,7 +434,7 @@ interface BoundAgentInvocations extends AgentInvocations {
   ): Promise<AgentInvocationJournal<TRuntimeConfig>>
   [recoverInterruptedAgentInvocationsSymbol](options: Parameters<typeof failInterruptedAgentInvocations>[1]): Promise<number>
   [agentInvocationClaimStateSymbol](id: string): Promise<AgentInvocationClaimState>
-  readonly [instanceLocalSymbol]: boolean
+  readonly [instanceLocalSymbol]: Promise<boolean>
 }
 
 type AgentInvocationClaimState = "free" | "held" | "missing"
@@ -1484,6 +1484,12 @@ export function terminalStatus(status: AgentInvocationRecordStatus): boolean {
   return status === "completed" || status === "failed" || status === "cancelled"
 }
 
+/** The final text of an Invocation. It is undefined when the journal does not keep `result.text`. */
+export function agentInvocationResultText(record: { observations: readonly { name: string, attributes?: Record<string, unknown> }[] }): string | undefined {
+  const finish = record.observations.findLast(observation => observation.name === "agent.invocation.finish")
+  return typeof finish?.attributes?.["result.text"] === "string" ? finish.attributes["result.text"] : undefined
+}
+
 function terminalObservation(observation: TraceEventLogEntry): boolean {
   return observation.name === "agent.invocation.finish"
     || observation.name === "agent.invocation.error"
@@ -1858,13 +1864,13 @@ export function applyAgentInvocationStoreUpdate(
  * Marks a store whose records only one server instance can read, such as process memory or a local file. A turn that
  * another instance must continue or inspect cannot use such a store. A store without the mark counts as shared.
  */
-export function markInstanceLocalAgentInvocationStore<T extends AgentInvocationStore>(store: T): T {
-  return Object.defineProperty(store, instanceLocalSymbol, { value: true })
+export function markInstanceLocalAgentInvocationStore<T extends AgentInvocationStore>(store: T, local: () => boolean | Promise<boolean> = () => true): T {
+  return Object.defineProperty(store, instanceLocalSymbol, { get: local })
 }
 
 /** True when the store of the journal has the mark of {@link markInstanceLocalAgentInvocationStore}. */
-export function agentInvocationsAreInstanceLocal(invocations: AgentInvocations): boolean {
-  return Reflect.get(invocations, instanceLocalSymbol) === true
+export async function agentInvocationsAreInstanceLocal(invocations: AgentInvocations | AgentInvocationStore): Promise<boolean> {
+  return await Reflect.get(invocations, instanceLocalSymbol) === true
 }
 
 export function createMemoryAgentInvocationStore(): AgentInvocationStore & Required<Pick<AgentInvocationStore, "delete" | "getSteps" | "putStep">> {
@@ -2209,7 +2215,7 @@ export function defineAgentInvocations(options: AgentInvocationsOptions): AgentI
   const store = options.store
   const invocations: BoundAgentInvocations = {
     [agentInvocationsBrand]: true,
-    [instanceLocalSymbol]: Reflect.get(options.store, instanceLocalSymbol) === true,
+    get [instanceLocalSymbol]() { return agentInvocationsAreInstanceLocal(store) },
     get supportsDelete() { return typeof store.delete === "function" },
     async [recoverInterruptedAgentInvocationsSymbol](recoveryOptions) {
       if (openStore) await openStore()

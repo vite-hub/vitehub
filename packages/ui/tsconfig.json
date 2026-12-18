@@ -28,6 +28,7 @@
     "test/review-diff.test.ts",
     "test/agent-session.test.ts",
     "test/document-header.test.ts",
+    "test/document-editor.test.ts",
     "test/workbench.test.ts",
     "test/trace.test.ts"
   ]

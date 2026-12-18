@@ -1,6 +1,6 @@
 /**
  * How an Agent runs as a durable Workflow: the `agentWorkflow()` binding, the Workflow name and payload, the Agent
- * identity that a Workflow run keeps, and the Invocation snapshot of a Workflow run.
+ * identity that a Workflow run keeps, and the Invocation snapshot of a Workflow run or of a journal record.
  * A Workflow payload holds only portable values: messages and run ids that a Workflow can serialize.
  * `runAgentAsWorkflow()` and `getAgentWorkflowHandle()` stay in `index.ts`, because they call the Invocation engine.
  * The code that holds a Workflow handle also stays there. A `@vite-hub/workflow` type in this module adds an import of
@@ -16,6 +16,7 @@ import { bytesToBase64 } from "../internal/base64.ts"
 import { cloneWorkflowJsonValue } from "../internal/workflow-portability.ts"
 import { agentChannelDeliveryWorkflowContextKey, isAgentChannelDeliveryWorkflowBinding } from "../internal/channel-delivery.ts"
 import type { AgentInvocationSnapshot, AgentInvocationStatus } from "../agent-invocation.ts"
+import { agentInvocationResultText, type AgentInvocationRecord } from "../invocations.ts"
 import type { ParsedAgentMessageMetaState } from "../internal/message-meta.ts"
 import { retainedUserMessages } from "../internal/input-attachments.ts"
 import { type Message, materializeMessageAttachmentData, isAttachmentPart, isAttachmentBlob, isArrayBufferValue, isUint8ArrayValue } from "../messages.ts"
@@ -257,6 +258,29 @@ export function agentInvocationSnapshotFromWorkflow<TOutput>(
     id: run.id,
     ...(run.result !== undefined ? { output: run.result } : {}),
     status,
+  }
+}
+
+/**
+ * The snapshot of a turn that has a journal record and no Workflow run. The output has the final text and the
+ * structured output of the `agent.invocation.finish` observation, when the journal keeps them.
+ */
+export function agentInvocationSnapshotFromJournal(
+  id: string,
+  record: Pick<AgentInvocationRecord, "error" | "observations" | "status">,
+): AgentInvocationSnapshot<AgentRunResult> {
+  const snapshot = {
+    ...(record.error ? { error: record.error } : {}),
+    id,
+    status: record.status,
+  }
+  if (record.status !== "completed") return snapshot
+  const text = agentInvocationResultText(record)
+  const output = record.observations.findLast(observation => observation.name === "agent.invocation.finish")?.attributes?.["result.output"]
+  if (text === undefined && output === undefined) return snapshot
+  return {
+    ...snapshot,
+    output: { ...(output !== undefined ? { output } : {}), ...(text !== undefined ? { text } : {}) },
   }
 }
 

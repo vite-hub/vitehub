@@ -736,6 +736,12 @@
       ]
     },
     {
+      "name": "document-editor",
+      "type": "registry:component",
+      "title": "Document editor",
+      "description": "A document page: the document header with its title, actions and properties, a switch between the visual editor and the Markdown source, and your editor below."
+    },
+    {
       "name": "example-markdown",
       "type": "registry:block",
       "title": "Markdown example",

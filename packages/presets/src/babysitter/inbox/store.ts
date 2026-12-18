@@ -1,12 +1,13 @@
 import { invariant, invariantError } from '@vite-hub/internal/invariant'
 import { parseProviderBudget, parseProgressBudget, parseReviewPushBudget, nextReviewPushBudget, parseDailyPassBudget, nextDailyPassBudget, validateBudgets, requireEvidence, progressCooldownMs, type InboxBudgets, type ProgressBudget, type ProgressGrant, type ProgressOutcome, type ProviderBudget, type ProviderAttempt, type ProviderAttemptOutcome, type ReviewPushBudget, type DailyPassBudget, nextMinorReviewRound, type AutomatedReviewClass } from './budgets.ts'
 
+import { parseSummary } from './summary.ts'
 import { parseWait, type PullRequestWait } from './wait-state.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import * as v from 'valibot'
 import { isRuntimeNumber, isRuntimeString } from '../../internal/runtime-type.ts'
 import { isRuntimeRecord } from '../../internal/runtime-type.ts'
-import { createNodeSqliteInboxStorage, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage } from './storage.ts'
+import { createNodeSqliteInboxStorage, initPullRequestInboxSchema, type PullRequestInboxExecutor, type PullRequestInboxRow, type PullRequestInboxStorage, type PullRequestInboxTables } from './storage.ts'
 import type { AgentRunActivity } from '@vite-hub/agent'
 import { isBabysitterCheckRun } from '../check-run.ts'
 import type { ClaimState } from './claim-state.ts'
@@ -65,6 +66,7 @@ export interface GitHubInboxSummary {
   dailyPassBudget?: DailyPassBudget
   stackBlocked?: boolean; stackParent?: { number: number; state: string }
 }
+export type ClaimCandidate = { repository: string; number: number; generation: number; revision: number }
 export type Claim = {
   token: string; generation: number; snapshot: Snapshot; runId?: string; startedAt?: number; activity?: AgentRunActivity
   /** The pass's class of the automated review of the claimed head. `finish()` records it with `budgets.minorReviewRounds`. */
@@ -184,22 +186,6 @@ const databaseNow = "CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS IN
 const clockSampleIntervalMs = 30_000
 const ciEvidencePrefix = 'ci-evidence:v1:'
 const ciEvidenceAtPrefix = 'ci-evidence-at:v1:'
-const summarySchema = v.object({
-  repository: v.string(), number: v.number(), head: v.optional(v.string()), mergeReady: v.optional(v.boolean()), generation: v.number(), handled: v.number(),
-  status: v.picklist(['ready', 'working', 'waiting', 'terminal']), reasons: v.array(v.string()), wait: v.optional(v.unknown()),
-  dirty: v.boolean(), attempts: v.number(), nextAt: v.number(), lastResult: v.optional(v.string()), progressBudget: v.optional(v.unknown()), reviewPushBudget: v.optional(v.unknown()), dailyPassBudget: v.optional(v.unknown()),
-  stackBlocked: v.optional(v.boolean()), stackParent: v.optional(v.object({ number: v.number(), state: v.string() })),
-})
-function parseSummary(value: unknown): GitHubInboxSummary {
-  const { wait, progressBudget, reviewPushBudget, dailyPassBudget, ...summary } = v.parse(summarySchema, value)
-  const parsed: GitHubInboxSummary = summary
-  if (wait !== undefined) parsed.wait = parseWait(wait)
-  if (progressBudget !== undefined) parsed.progressBudget = parseProgressBudget(progressBudget)
-  if (reviewPushBudget !== undefined) parsed.reviewPushBudget = parseReviewPushBudget(reviewPushBudget)
-  if (dailyPassBudget !== undefined) parsed.dailyPassBudget = parseDailyPassBudget(dailyPassBudget)
-  return parsed
-}
-
 const passing = new Set(['success', 'neutral', 'skipped'])
 
 /**
@@ -258,7 +244,7 @@ export class PullRequestInbox {
   private ownsStorage: boolean
   private scope: string
   private ready?: Promise<void>
-  private tables: { pullRequests: string; deliveries: string; meta: string; schemaVersion: string }
+  private tables: PullRequestInboxTables
   private repositoryList: () => readonly string[]
   private clock: () => number
   private usesDatabaseClock: boolean
@@ -306,27 +292,7 @@ export class PullRequestInbox {
   async close(): Promise<void> { if (this.ownsStorage) await this.storage.close?.() }
   private readonly stored = new WeakMap<Snapshot, { value: string; summary: string }>()
   private async init(): Promise<void> {
-    this.ready ??= this.storage.transaction(async tx => {
-      const t = this.tables
-      await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.schemaVersion} (version INTEGER PRIMARY KEY)`)
-      const [row] = await tx.execute(`SELECT COALESCE(MAX(version), 0) AS version FROM ${t.schemaVersion}`)
-      const version = Number(row?.version ?? 0)
-      if (version >= 2) return
-      const columns = `scope TEXT NOT NULL, repository TEXT NOT NULL, number INTEGER NOT NULL, status TEXT NOT NULL,
-        generation INTEGER NOT NULL, handled INTEGER NOT NULL, dirty_at INTEGER NOT NULL, next_at INTEGER NOT NULL, lease TEXT,
-        lease_until INTEGER NOT NULL, waiting INTEGER NOT NULL, progress_blocked INTEGER NOT NULL, state TEXT, head_sha TEXT,
-        head_ref TEXT, base_ref TEXT, wait_head TEXT, lease_heads TEXT, summary TEXT NOT NULL, value TEXT NOT NULL,
-        PRIMARY KEY(scope, repository, number)`
-      await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.pullRequests} (${columns})`)
-      await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_head ON ${t.pullRequests}(scope, repository, state, head_sha)`)
-      await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_refs ON ${t.pullRequests}(scope, repository, state, head_ref, base_ref)`)
-      await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.pullRequests}_queue ON ${t.pullRequests}(scope, status, dirty_at)`)
-      await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.deliveries} (scope TEXT NOT NULL, id TEXT NOT NULL, event TEXT, received INTEGER NOT NULL,
-        payload TEXT, result TEXT, PRIMARY KEY(scope, id))`)
-      await tx.execute(`CREATE INDEX IF NOT EXISTS ${t.deliveries}_received ON ${t.deliveries}(scope, received)`)
-      await tx.execute(`CREATE TABLE IF NOT EXISTS ${t.meta} (scope TEXT NOT NULL, key TEXT NOT NULL, value TEXT, PRIMARY KEY(scope, key))`)
-      await tx.execute(`INSERT INTO ${t.schemaVersion} (version) VALUES (2)`)
-    }).catch((error: unknown) => {
+    this.ready ??= this.storage.transaction(tx => initPullRequestInboxSchema(tx, this.tables)).catch((error: unknown) => {
       this.ready = undefined
       throw error
     })
@@ -481,15 +447,20 @@ export class PullRequestInbox {
     const head = s.pr?.head?.sha
     const value = JSON.stringify(s), summary = JSON.stringify(summaryOf(s))
     const stored = this.stored.get(s)
-    const leaseHeads = s.lease ? [...new Set([...s.sourcePushHeads ?? [], ...s.prospectivePush?.token === s.lease ? s.prospectivePush.heads : []])] : undefined
-    if (stored?.value !== value || stored.summary !== summary) await tx.execute(`INSERT OR REPLACE INTO ${this.tables.pullRequests} (scope, repository, number, value, summary, status, generation, handled,
-      dirty_at, next_at, lease, lease_until, waiting, progress_blocked, state, head_sha, head_ref, base_ref, wait_head, lease_heads)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
-      this.scope, s.repository, s.number, value, summary, s.status, s.generation, s.handled,
-      s.dirtyAt, s.nextAt, s.lease, s.leaseUntil, s.wait ? 1 : 0, s.progressBudget?.exhausted && s.progressBudget.head === head ? 1 : 0,
-      s.pr?.state === undefined ? null : String(s.pr.state).toLowerCase(), head ?? null, s.pr?.head?.ref ?? null, s.pr?.base?.ref ?? null,
-      s.wait?.headSha ?? null, leaseHeads ? JSON.stringify(leaseHeads) : null,
-    ])
+    if (stored?.value !== value || stored.summary !== summary) {
+      const leaseHeads = s.lease ? [...new Set([...s.sourcePushHeads ?? [], ...s.prospectivePush?.token === s.lease ? s.prospectivePush.heads : []])] : undefined
+      const labels = s.pr?.labels?.length ? JSON.stringify(s.pr.labels.map(label => (typeof label === 'string' ? label : label.name).toLowerCase())) : null
+      await tx.execute(`INSERT OR REPLACE INTO ${this.tables.pullRequests} (scope, repository, number, value, summary, status, generation, handled,
+        dirty_at, next_at, lease, lease_until, waiting, progress_blocked, state, head_sha, head_ref, base_ref, wait_head, lease_heads,
+        revision, recovery_head, head_repo, base_repo, labels)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
+        this.scope, s.repository, s.number, value, summary, s.status, s.generation, s.handled,
+        s.dirtyAt, s.nextAt, s.lease, s.leaseUntil, s.wait ? 1 : 0, s.progressBudget?.exhausted && s.progressBudget.head === head ? 1 : 0,
+        s.pr?.state === undefined ? null : String(s.pr.state).toLowerCase(), head ?? null, s.pr?.head?.ref ?? null, s.pr?.base?.ref ?? null,
+        s.wait?.headSha ?? null, leaseHeads ? JSON.stringify(leaseHeads) : null,
+        s.revision ?? 0, s.recoveryHead ?? null, s.pr?.head?.repo?.full_name ?? null, s.pr?.base?.repo?.full_name ?? null, labels,
+      ])
+    }
     this.stored.set(s, { value, summary })
     if (s.pr?.state === 'closed') await this.retireFoldIn(tx, s.repository, s.number)
     if (this.activityAuthors.size && (s.status === 'terminal' || reopened || resumed || readySuperseded)) {
@@ -1213,8 +1184,8 @@ export class PullRequestInbox {
       return await finish(numbers.size ? undefined : 'no matching PR head')
     }, signal)
   }
-  /** Leases up to `limit` eligible PRs. `skip` leaves a candidate unclaimed for this call. */
-  async claim(limit: number, options: { only?: (snapshot: Snapshot) => boolean; skip?: (snapshot: Snapshot) => boolean; includeBlocked?: boolean; signal?: AbortSignal } = {}): Promise<Claim[]> {
+  /** Leases up to `limit` eligible PRs. `skip` and `skipCandidate` leave a candidate unclaimed for this call. */
+  async claim(limit: number, options: { only?: (snapshot: Snapshot) => boolean; skip?: (snapshot: Snapshot) => boolean; skipCandidate?: (candidate: ClaimCandidate) => boolean; includeBlocked?: boolean; onlyBlocked?: boolean; recoveryOnly?: boolean; signal?: AbortSignal } = {}): Promise<Claim[]> {
     if (!this.repositories.length || limit < 1) return []
     return await this.transaction(async tx => {
       options.signal?.throwIfAborted()
@@ -1222,24 +1193,26 @@ export class PullRequestInbox {
       const repositories = this.repositoryFilter('p.repository')
       const mainRepair = this.mainRepairBranchPrefix
       const priority = this.priorityLabels.map(() => '?').join(', ')
-      const candidates = await tx.execute(`SELECT p.repository AS repository, p.number AS number, p.base_ref AS base_ref, COALESCE(CASE WHEN json_valid(p.value) THEN json_extract(p.value, '$.pr.base.repo.full_name') END, p.repository) AS base_repository FROM ${t.pullRequests} p
+      const blockedFilter = options.onlyBlocked ? 'AND p.progress_blocked=1' : options.includeBlocked ? '' : 'AND p.progress_blocked=0'
+      const recoveryFilter = options.recoveryOnly ? "AND p.recovery_head IS NOT NULL AND p.recovery_head<>'' AND p.recovery_head=p.head_sha" : ''
+      const candidates = await tx.execute(`SELECT p.repository AS repository, p.number AS number, p.generation AS generation, p.revision AS revision, p.base_ref AS base_ref, COALESCE(p.base_repo, p.repository) AS base_repository FROM ${t.pullRequests} p
         WHERE p.scope=? AND ${repositories.sql} AND p.waiting=0 AND p.status<>'terminal' AND p.generation>p.handled AND p.next_at<=?
-          AND (p.lease IS NULL OR p.lease_until<=?) AND (p.progress_blocked=0 OR ?=1)
+          AND (p.lease IS NULL OR p.lease_until<=?) ${blockedFilter} ${recoveryFilter}
         ORDER BY ${mainRepair === undefined ? '' : 'substr(p.head_ref, 1, ?)=? DESC,'}${priority ? `
-          EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(p.value) THEN p.value END, '$.pr.labels') l
-            WHERE lower(CASE WHEN l.type='text' THEN l.value ELSE json_extract(l.value, '$.name') END) IN (${priority})) DESC,` : ''}
+          CASE WHEN p.labels IS NOT NULL AND json_valid(p.labels) AND EXISTS (SELECT 1 FROM json_each(p.labels) l WHERE l.value IN (${priority})) THEN 1 ELSE 0 END DESC,` : ''}
           EXISTS (SELECT 1 FROM ${t.meta} m WHERE m.scope=p.scope AND m.key='review-assessment:' || p.repository || '#' || p.number AND CASE WHEN json_valid(m.value) THEN json_extract(m.value, '$.head') END=p.head_sha) DESC,
           COALESCE(CASE WHEN json_valid(p.summary) THEN json_extract(p.summary, '$.mergeReady') END, 0) DESC,
           (SELECT COUNT(*) FROM ${t.pullRequests} c WHERE c.scope=p.scope AND c.repository=p.repository AND c.state='open' AND c.base_ref=p.head_ref) DESC,
-          p.dirty_at, p.number`, [this.scope, ...repositories.args, now, now, options.includeBlocked ? 1 : 0,
+          p.dirty_at, p.number`, [this.scope, ...repositories.args, now, now,
         ...mainRepair === undefined ? [] : [mainRepair.length, mainRepair], ...this.priorityLabels])
       for (const candidate of candidates) {
         options.signal?.throwIfAborted()
         if (claims.length >= limit) break
         const repository = stringValue(candidate.repository), number = Number(candidate.number)
+        if (options.skipCandidate?.({ repository, number, generation: Number(candidate.generation), revision: Number(candidate.revision) })) continue
         if (!this.claimStackChildren && candidate.base_ref !== null && candidate.base_ref !== undefined && (await tx.execute(`SELECT 1 FROM ${t.pullRequests}
           WHERE scope=? AND repository=? AND number<>? AND state='open' AND head_ref=?
-            AND CASE WHEN json_valid(value) THEN json_extract(value, '$.pr.head.repo.full_name') END = ? COLLATE NOCASE LIMIT 1`, [this.scope, repository, number, candidate.base_ref, candidate.base_repository])).length) continue
+            AND head_repo = ? COLLATE NOCASE LIMIT 1`, [this.scope, repository, number, candidate.base_ref, candidate.base_repository])).length) continue
         const s = await this.getRowIn(tx, candidate)
         options.signal?.throwIfAborted()
         if (!s) continue
@@ -1248,7 +1221,7 @@ export class PullRequestInbox {
         if (options.skip && options.skip(s)) continue
         s.lease = randomUUID(); s.leaseUntil = now + 2 * 60 * 60_000; s.status = 'working'; s.sourcePushHeads = []
         delete s.sourcePushOverflow
-        await this.put(tx, s); claims.push({ token: s.lease, generation: s.generation, snapshot: structuredClone(s) })
+        await this.put(tx, s); claims.push({ token: s.lease, generation: s.generation, snapshot: s })
       }
       options.signal?.throwIfAborted()
       return claims
@@ -1422,9 +1395,9 @@ export class PullRequestInbox {
   /** Checks the durable claim fence immediately before an irreversible provider action. */
   async isClaimCurrent(claim: Claim): Promise<boolean> {
     return await this.transaction(async tx => {
-      const s = await this.getIn(tx, claim.snapshot.repository, claim.snapshot.number)
-      return Boolean(s && s.lease === claim.token && s.generation === claim.generation &&
-        (s.revision ?? 0) === (claim.snapshot.revision ?? 0) && s.leaseUntil > this.clock())
+      const [row] = await tx.execute(`SELECT lease, generation, revision, lease_until FROM ${this.tables.pullRequests} WHERE scope=? AND repository=? AND number=?`, [this.scope, claim.snapshot.repository, claim.snapshot.number])
+      return Boolean(row && row.lease === claim.token && Number(row.generation) === claim.generation &&
+        Number(row.revision) === (claim.snapshot.revision ?? 0) && Number(row.lease_until) > this.clock())
     })
   }
   /**
@@ -1648,13 +1621,26 @@ export class PullRequestInbox {
       signal?.throwIfAborted()
     })
   }
+  async trackedStatuses(): Promise<Map<string, Map<number, string>>> {
+    const tracked = new Map<string, Map<number, string>>()
+    if (!this.repositories.length) return tracked
+    const repositories = this.repositoryFilter()
+    const rows = await this.read(`SELECT repository, number, status FROM ${this.tables.pullRequests} WHERE scope=? AND ${repositories.sql} ORDER BY repository, number`, [this.scope, ...repositories.args])
+    for (const row of rows) {
+      const repository = stringValue(row.repository)
+      const statuses = tracked.get(repository) ?? new Map<number, string>()
+      statuses.set(Number(row.number), stringValue(row.status))
+      tracked.set(repository, statuses)
+    }
+    return tracked
+  }
   async summary(): Promise<GitHubInboxSummary[]> {
     if (!this.repositories.length) return []
     const repositories = this.repositoryFilter()
     const rows = await this.read(`SELECT p.repository, p.number, p.summary, p.state, p.dirty_at, (SELECT parent.number FROM ${this.tables.pullRequests} parent
       WHERE parent.scope=p.scope AND parent.repository=p.repository AND parent.number<>p.number
         AND parent.state='open' AND parent.head_ref=p.base_ref
-        AND json_extract(CASE WHEN json_valid(parent.value) THEN parent.value ELSE '{}' END, '$.pr.head.repo.full_name') = COALESCE(json_extract(CASE WHEN json_valid(p.value) THEN p.value ELSE '{}' END, '$.pr.base.repo.full_name'), p.repository) COLLATE NOCASE ORDER BY +parent.number LIMIT 1) AS stack_parent
+        AND parent.head_repo = COALESCE(p.base_repo, p.repository) COLLATE NOCASE ORDER BY +parent.number LIMIT 1) AS stack_parent
       FROM ${this.tables.pullRequests} p WHERE p.scope=? AND p.${repositories.sql} ORDER BY p.repository, p.number`, [this.scope, ...repositories.args])
     return rows.flatMap(row => {
       const parsed = this.parseRow(row, parseSummary, 'summary')

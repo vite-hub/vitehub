@@ -3526,6 +3526,125 @@
       ]
     },
     {
+      "name": "DocumentEditor",
+      "entries": [
+        "."
+      ],
+      "source": "registry/document-editor/DocumentEditor.vue",
+      "props": [
+        {
+          "name": "defaultExpanded",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "defaultMode",
+          "type": "DocumentEditorMode | undefined",
+          "required": false,
+          "values": [
+            "rich",
+            "source"
+          ],
+          "default": "\"rich\""
+        },
+        {
+          "name": "defaultValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "expanded",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "mode",
+          "type": "DocumentEditorMode | undefined",
+          "required": false,
+          "values": [
+            "rich",
+            "source"
+          ]
+        },
+        {
+          "name": "modeLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Editor\""
+        },
+        {
+          "name": "modelValue",
+          "type": "string | undefined",
+          "required": false
+        },
+        {
+          "name": "richLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Visual\""
+        },
+        {
+          "name": "sourceLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Markdown\""
+        },
+        {
+          "name": "sourceToggle",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "title",
+          "type": "string | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "update:expanded",
+          "type": "[expanded: boolean]"
+        },
+        {
+          "name": "update:mode",
+          "type": "[mode: DocumentEditorMode]"
+        },
+        {
+          "name": "update:modelValue",
+          "type": "[value: string]"
+        }
+      ],
+      "slots": [
+        "actions",
+        "body",
+        "default",
+        "eyebrow",
+        "more",
+        "properties",
+        "source",
+        "title",
+        "toolbar"
+      ],
+      "dataSlots": [
+        "document-editor",
+        "document-editor-body",
+        "document-editor-mode",
+        "document-editor-source",
+        "document-editor-toolbar"
+      ],
+      "rootDataSlots": [
+        "document-editor"
+      ],
+      "dataAttributes": [
+        "data-mode"
+      ],
+      "types": [
+        "DocumentEditorProps",
+        "DocumentEditorEmits",
+        "DocumentEditorSlots"
+      ]
+    },
+    {
       "name": "DocumentHeader",
       "entries": [
         "."
@@ -5712,8 +5831,35 @@
         "./primitive-rail"
       ],
       "source": "src/components/primitive-rail-layout.ts",
-      "props": [],
-      "events": [],
+      "props": [
+        {
+          "name": "closeLabel",
+          "type": "string | undefined",
+          "required": false,
+          "default": "\"Close\""
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "drawer",
+          "type": "boolean | undefined",
+          "required": false
+        },
+        {
+          "name": "open",
+          "type": "boolean | undefined",
+          "required": false
+        }
+      ],
+      "events": [
+        {
+          "name": "update:open",
+          "type": "[open: boolean]"
+        }
+      ],
       "slots": [
         "default",
         "rail",
@@ -5722,15 +5868,44 @@
       "dataSlots": [
         "primitive-rail-layout",
         "primitive-rail-layout-content",
+        "primitive-rail-layout-scrim",
         "primitive-rail-layout-sidebar"
       ],
       "rootDataSlots": [
         "primitive-rail-layout"
       ],
-      "dataAttributes": [],
+      "dataAttributes": [
+        "data-drawer",
+        "data-open",
+        "data-sidebar"
+      ],
       "types": [
         "PrimitiveRailLayoutProps",
+        "PrimitiveRailLayoutEmits",
         "PrimitiveRailLayoutSlots"
+      ]
+    },
+    {
+      "name": "PrimitiveRailSidebar",
+      "entries": [
+        "./primitive-rail"
+      ],
+      "source": "src/components/primitive-rail-layout.ts",
+      "props": [],
+      "events": [],
+      "slots": [
+        "default"
+      ],
+      "dataSlots": [
+        "primitive-rail-sidebar"
+      ],
+      "rootDataSlots": [
+        "primitive-rail-sidebar"
+      ],
+      "dataAttributes": [],
+      "types": [
+        "PrimitiveRailSidebarProps",
+        "PrimitiveRailSidebarSlots"
       ]
     },
     {

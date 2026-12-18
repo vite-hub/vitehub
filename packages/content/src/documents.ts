@@ -3,6 +3,7 @@ import { withValibotJsonSchema } from "@vite-hub/internal/valibot"
 import { ViteHubError } from "@vite-hub/runtime"
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml"
 
+import { documentComponents } from "./document-components.ts"
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec"
@@ -157,8 +158,16 @@ export interface ContentEditingOptions {
   lease?: boolean
 }
 
-/** One Comark component that document bodies may use. */
+/** One Comark component that document bodies may use, including its Markdown template and slot mappings. */
 export interface DocumentComponent {
+  /** Starter Markdown inside the fence. */
+  template?: string
+  /** Named slots and the content each holds. */
+  slots?: Record<string, string>
+  /** Direct child blocks can repeat in the default slot. */
+  children?: Record<string, { required?: boolean }>
+  /** Direct Markdown children that fill named slots when the page renders. */
+  content?: Record<string, { from: "heading" | "paragraph" | "list" | "quote", index?: number, required?: boolean, unwrap?: boolean }>
   /** `block` wraps Markdown between `::alert` and `::`. `inline` sits inside text, as in `:badge[New]`. Defaults to `block`. */
   kind?: "block" | "inline"
   /** Name in insert menus. Defaults to the tag in sentence case, such as `Alert`. */
@@ -174,7 +183,7 @@ export interface DocumentComponent {
  * and `file` are strings too: editors pick them from the Media library, as for `image()` and `file()` fields.
  */
 export type DocumentComponentProp =
-  | { type: "string" | "number" | "boolean" | "json", default?: unknown }
+  | { type: "string" | "number" | "boolean" | "json", default?: unknown, description?: string, options?: readonly string[], format?: "url" | "id" | "reference" }
   | DocumentComponentMediaProp
 
 /**
@@ -198,6 +207,11 @@ export interface SingletonOptions<TFields extends ContentFields> {
   fields: TFields
   /** Display name, such as `Site settings`. Defaults to the collection name in title case. */
   label?: string
+  /**
+   * Comark components that a Markdown body may use, keyed by tag, such as `hero` for `::hero` on a page. Editors such
+   * as the Console offer them in their insert menu. Content still stores and returns the Markdown as written.
+   */
+  components?: Record<string, DocumentComponent>
   /**
    * The string field that names the document, such as for SEO fallbacks. Defaults like the `titleField` of
    * `documents()`. Lists and the dashboard name a singleton by its `label`.
@@ -253,6 +267,7 @@ export interface DocumentsDefinition<TFields extends ContentFields = ContentFiel
 /** A singleton definition created by `singleton()`: one document at a fixed path, such as site settings. */
 export interface SingletonDefinition<TFields extends ContentFields = ContentFields> extends CollectionDefinitionBase<TFields> {
   readonly kind: "singleton"
+  readonly components?: Readonly<Record<string, DocumentComponent>>
 }
 
 /** Any entry of `defineContent({ collections })`. */
@@ -321,7 +336,7 @@ export function documents<const TFields extends ContentFields>(options: Document
   }
   if (options.search) definition.search = [...options.search]
   if (sort) definition.sort = sort
-  if (options.components !== undefined) definition.components = documentComponents(display, options.components)
+  if (options.components !== undefined) definition.components = documentComponents("documents", display, options.components)
   if (options.url !== undefined) definition.url = options.url
   const markdown = markdownOption("documents", display, options.markdown, options.url)
   if (markdown) definition.markdown = markdown
@@ -399,62 +414,6 @@ function sortOption(path: string, value: unknown, fields: ContentFields): { fiel
   return { field, direction: direction ?? "asc" }
 }
 
-const componentTag = /^[a-z][a-z0-9-]*$/
-const componentPropTypes: ReadonlyArray<DocumentComponentProp["type"]> = ["string", "number", "boolean", "json", "image", "file"]
-
-function isComponentPropType(value: unknown): value is DocumentComponentProp["type"] {
-  return componentPropTypes.some(type => type === value)
-}
-
-function documentComponents(path: string, components: unknown): Record<string, DocumentComponent> {
-  const where = `documents(${JSON.stringify(path)}) components`
-  if (Object(components) !== components || Array.isArray(components)) throw contentErrorDiagnostics.CONTENT_DOCUMENTS_COMPONENTS_INVALID({ problem: `${where} must be a record of component definitions keyed by tag, such as { alert: {} }.` })
-  const result: Record<string, DocumentComponent> = {}
-  for (const [tag, value] of Object.entries(Object(components))) {
-    if (!componentTag.test(tag)) throw contentErrorDiagnostics.CONTENT_DOCUMENTS_COMPONENTS_INVALID({ problem: `${where}: ${JSON.stringify(tag)} must be a lowercase Comark tag, such as alert or call-out.` })
-    if (Object(value) !== value || Array.isArray(value)) throw contentErrorDiagnostics.CONTENT_DOCUMENTS_COMPONENTS_INVALID({ problem: `${where}.${tag} must be an object, such as { kind: 'block' }.` })
-    const kind: unknown = Reflect.get(Object(value), "kind")
-    if (kind !== undefined && kind !== "block" && kind !== "inline") throw contentErrorDiagnostics.CONTENT_DOCUMENTS_COMPONENTS_INVALID({ problem: `${where}.${tag}.kind must be 'block' or 'inline'.` })
-    const component: DocumentComponent = { kind: kind === "inline" ? "inline" : "block" }
-    for (const key of ["label", "description"] as const) {
-      const text: unknown = Reflect.get(Object(value), key)
-      if (text === undefined) continue
-      if (String(text) !== text) throw contentErrorDiagnostics.CONTENT_DOCUMENTS_COMPONENTS_INVALID({ problem: `${where}.${tag}.${key} must be a string.` })
-      component[key] = text
-    }
-    const props: unknown = Reflect.get(Object(value), "props")
-    if (props !== undefined) {
-      if (Object(props) !== props || Array.isArray(props)) throw contentErrorDiagnostics.CONTENT_DOCUMENTS_COMPONENTS_INVALID({ problem: `${where}.${tag}.props must be a record such as { type: { type: 'string' } }.` })
-      component.props = {}
-      for (const [name, prop] of Object.entries(Object(props))) {
-        const type: unknown = Reflect.get(Object(prop), "type")
-        if (!isComponentPropType(type)) throw contentErrorDiagnostics.CONTENT_DOCUMENTS_COMPONENTS_INVALID({ problem: `${where}.${tag}.props.${name}.type must be string, number, boolean, json, image, or file.` })
-        const fallback: unknown = Reflect.get(Object(prop), "default")
-        const store: unknown = Reflect.get(Object(prop), "store")
-        if (type === "image" || type === "file") {
-          const entry: DocumentComponentMediaProp = { type }
-          if (store !== undefined) {
-            if (String(store) !== store || !store) throw contentErrorDiagnostics.CONTENT_DOCUMENTS_COMPONENTS_INVALID({ problem: `${where}.${tag}.props.${name}.store must be a Blob Store name, such as 'media'.` })
-            entry.store = store
-          }
-          if (fallback !== undefined) {
-            if (String(fallback) !== fallback) throw contentErrorDiagnostics.CONTENT_DOCUMENTS_COMPONENTS_INVALID({ problem: `${where}.${tag}.props.${name}.default must be a string, such as a Blob pathname.` })
-            entry.default = fallback
-          }
-          component.props[name] = entry
-          continue
-        }
-        if (store !== undefined) throw contentErrorDiagnostics.CONTENT_DOCUMENTS_COMPONENTS_INVALID({ problem: `${where}.${tag}.props.${name}.store needs type 'image' or 'file'.` })
-        const entry: DocumentComponentProp = { type }
-        if (fallback !== undefined) entry.default = JSON.parse(JSON.stringify(fallback))
-        component.props[name] = entry
-      }
-    }
-    result[tag] = component
-  }
-  return result
-}
-
 /**
  * Define a singleton: one editable document at a fixed path, such as site settings. It has the same drafts, publishing,
  * history, and validation as a `documents()` collection, without a list.
@@ -480,6 +439,7 @@ export function singleton<const TFields extends ContentFields>(options: Singleto
     paths: [compiled.path],
     editing: editingOptions("singleton", options.path, options.editing),
   }
+  if (options.components !== undefined) definition.components = documentComponents("singleton", options.path, options.components)
   if (options.url !== undefined) definition.url = options.url
   const markdown = markdownOption("singleton", options.path, options.markdown, options.url)
   if (markdown) definition.markdown = markdown

@@ -91,6 +91,7 @@ describe("@vitehub registry", () => {
     expect(item("agent-session")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/markdown", "@vitehub/workbench"]);
     expect(item("agent-session")?.dependencies).toEqual(["@lucide/vue"]);
     expect(item("document-header")?.registryDependencies).toEqual(["@vitehub/core"]);
+    expect(item("document-editor")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/document-header"]);
     expect(item("workbench")?.registryDependencies).toEqual(["@vitehub/core", "@vitehub/dropdown-menu"]);
   });
 
@@ -159,6 +160,6 @@ import { ref } from "vue";
 
   it("inlines every item stylesheet that styles.css imports, and the core stylesheet is not one of them", () => {
     const imports = [...read("styles.css").matchAll(/^@import "\.\/registry\/([\w-]+)\/[\w-]+\.css";$/gm)].map(([, name]) => name);
-    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "inline-edit", "avatar-stack", "marker", "tooltip", "relative-time", "empty", "filter-search", "device-frame", "code-block", "code-view", "review-diff", "file-tree", "markdown", "markdown-editor", "comments", "chat", "message-parts", "chat-message", "chat-session", "tool-list", "trace", "trace-run", "agent-session", "document-header", "workbench"]);
+    expect(imports).toEqual(["status", "copy-button", "message", "bubble", "attachment", "prompt-input", "motion", "sync-status", "connection-status", "progress", "drop-field", "hold-to-delete", "inline-edit", "avatar-stack", "marker", "tooltip", "relative-time", "empty", "filter-search", "device-frame", "code-block", "code-view", "review-diff", "file-tree", "markdown", "markdown-editor", "comments", "chat", "message-parts", "chat-message", "chat-session", "tool-list", "trace", "trace-run", "agent-session", "document-header", "document-editor", "workbench"]);
   });
 });
