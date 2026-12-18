@@ -129,7 +129,7 @@ async function startProcess(files: Awaited<ReturnType<typeof sharedFiles>>, prom
       }), "telegram", { ...routeOptions, waitUntil: () => undefined })
       expect(response.status).toBe(200)
     },
-    boot({ recoverAtStartup = true, ...options }: { recoverySweep?: { leases: LeaseStore, intervalMs?: number, withoutQueue?: boolean }, discoveredJournalNames?: string[], recoverAtStartup?: boolean } = {}) {
+    boot({ recoverAtStartup = true, ...options }: { recoverOnRequest?: boolean, recoverySweep?: { leases: LeaseStore, intervalMs?: number, withoutQueue?: boolean }, discoveredJournalNames?: string[], recoverAtStartup?: boolean } = {}) {
       stops.push(handler.resume({ ...routeOptions, ...options, recoverInterruptedBefore: recoverAtStartup ? Date.now() : undefined }))
     },
   }
@@ -335,6 +335,95 @@ describe("recovery at boot on processes that share one journal and one State", (
     expect(await processes[1]!.store.getSummary(id)).toMatchObject({ status: "failed" })
   })
 
+  it("continues after the previous recovery worker failed the journal but never claimed Chat", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "abandoned")
+    const prompts: string[] = []
+    const worker = await startProcess(files, prompts)
+    const id = await agentInvocationId("abandoned", "support")
+    await worker.store.update(id, { status: "failed", error: { code: "AGENT_HOST_INTERRUPTED", message: "Worker stopped" }, timestamp: new Date().toISOString() })
+    worker.boot({ recoverAtStartup: false, recoverOnRequest: true })
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 3000 })
+  })
+
+  it("does not dispatch when another worker takes over after the notice", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "abandoned")
+    const worker = await startProcess(files, [])
+    const dispatch = vi.spyOn(Chat.prototype, "processMessage")
+    const commit = worker.state.mutateWithLock.bind(worker.state)
+    let replaced = false
+    const writes = vi.spyOn(worker.state, "mutateWithLock").mockImplementation(async (lock, mutations) => {
+      const committed = await commit(lock, mutations)
+      const records = await worker.state.get<Record<string, { recoveryToken?: string, recoveryNoticeId?: string }>>(indexKey)
+      if (!replaced && records?.abandoned?.recoveryNoticeId) {
+        replaced = true
+        records.abandoned.recoveryToken = "other-worker"
+        await worker.state.set(indexKey, records)
+      }
+      return committed
+    })
+    worker.boot()
+    await vi.waitFor(() => {
+      expect(replaced).toBe(true)
+      expect(writes.mock.calls.length).toBeGreaterThanOrEqual(5)
+    }, { timeout: 5000 })
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it("rechecks interrupted turns on a warm webhook after the grace period", async () => {
+    const files = await sharedFiles()
+    const prompts: string[] = []
+    const worker = await startProcess(files, prompts)
+    const listed = vi.spyOn(worker.store, "list")
+    worker.boot({ recoverAtStartup: false, recoverOnRequest: true })
+    await vi.waitFor(() => expect(listed).toHaveBeenCalled())
+    await writeInterruptedTurn(files, "abandoned", 3002, 789)
+    const now = Date.now()
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 31_000)
+    try {
+      await worker.say(2002, "another request")
+    } finally {
+      clock.mockRestore()
+    }
+    await vi.waitFor(() => expect(prompts.some(prompt => prompt.includes("[Retry after interruption]"))).toBe(true), { timeout: 5000 })
+  })
+
+  it("recovers other chats on request when one failed turn's summary is unavailable", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "unreadable", 3002, 789, { status: "failed" })
+    await writeInterruptedTurn(files, "stopped-turn")
+    const prompts: string[] = []
+    const worker = await startProcess(files, prompts)
+    const id = await agentInvocationId("unreadable", "support")
+    const getSummary = worker.store.getSummary
+    vi.spyOn(worker.store, "getSummary").mockImplementation(async (summaryId) => {
+      if (summaryId === id) throw new Error("journal unavailable")
+      return await getSummary(summaryId)
+    })
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined)
+    worker.boot({ recoverAtStartup: false, recoverOnRequest: true })
+
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 5000 })
+    expect(logged.mock.calls.some(([message]) => typeof message === "string" && message.includes("summary lookup failed"))).toBe(true)
+    await vi.waitFor(async () => expect(Object.keys(await worker.state.get<Record<string, unknown>>(indexKey) ?? {})).toEqual(["unreadable"]))
+  })
+
+  it("recovers an abandoned chat once on concurrent cold starts", async () => {
+    const files = await sharedFiles()
+    await writeInterruptedTurn(files, "stopped-turn")
+    await writeInterruptedTurn(files, "live-turn", 3002, 789, { claimLeaseMs: 60_000 })
+    await writeInterruptedTurn(files, "ended-turn", 3003, 790, { status: "failed" })
+    const prompts: string[] = []
+    const processes = await Promise.all([startProcess(files, prompts), startProcess(files, prompts)])
+    for (const instance of processes) instance.boot({ recoverAtStartup: false, recoverOnRequest: true })
+    await vi.waitFor(() => expect(prompts).toHaveLength(1), { timeout: 5000 })
+    const { state, store } = processes[0]!
+    await vi.waitFor(async () => expect(Object.keys(await state.get<Record<string, unknown>>(indexKey) ?? {}).sort()).toEqual(["ended-turn", "live-turn"]))
+    expect(await store.getSummary(await agentInvocationId("live-turn", "support"))).toMatchObject({ status: "running" })
+    expect(prompts).toHaveLength(1)
+  })
+
   it("sends a chat turn of a stopped process again once from the sweep of a live process", async () => {
     const files = await sharedFiles()
     await writeInterruptedTurn(files, "stopped-turn")
@@ -359,7 +448,7 @@ describe("recovery at boot on processes that share one journal and one State", (
     expect(prompts[0]).toContain("review the pull request")
     await vi.waitFor(async () => expect(await turnsLeft()).toEqual(["ended-turn", "live-turn"]), { timeout: 5_000 })
     await vi.waitFor(async () => expect((await store.list({ status: ["completed"] })).invocations).toHaveLength(1), { timeout: 5_000 })
-    expect(await store.getSummary(await agentInvocationId("stopped-turn", "support"))).toMatchObject({ status: "failed" })
+    expect(await store.getSummary(await agentInvocationId("stopped-turn", "support"))).toMatchObject({ status: "failed", error: { code: "AGENT_HOST_INTERRUPTED" } })
 
     await Promise.all(sweeps.map(sweep => sweep.tick()))
     await new Promise(resolve => setTimeout(resolve, 300))

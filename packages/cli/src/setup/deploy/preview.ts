@@ -31,33 +31,38 @@ function entries(config: Record<string, unknown>, path: readonly string[]) {
 }
 
 async function workerResources(outputDir: string, environment: string | undefined): Promise<PreviewResource[]> {
-  const { config, wranglerConfig } = await previewBindings(outputDir, environment)
+  const { config, previews, wranglerConfig } = await previewBindings(outputDir, environment)
   const resources: PreviewResource[] = []
   const productionEnv = isRecord(wranglerConfig.env) ? wranglerConfig.env.production : undefined
   const defaults = isRecord(productionEnv) ? [wranglerConfig, productionEnv] : [wranglerConfig]
+  const production = previews ? [...defaults, config] : defaults
+  const bound = previews ?? config
   for (const { path, identity, resource } of bindings) {
     const kind = kinds.get(path[0]!) ?? path[0]!
     const fields = typeof identity === "string" ? [identity] : identity
-    const production = defaults.flatMap(base => entries(base, path)).map(entry => optionalString(entry[resource[0]!])?.trim())
-    for (const entry of entries(config, path)) {
+    const targets = production.flatMap(base => entries(base, path)).map(entry => optionalString(entry[resource[0]!])?.trim())
+    for (const entry of entries(bound, path)) {
       const name = fields.map(field => optionalString(entry[field])).find(Boolean)
       if (!name) continue
       const key = `${kind}:${name}`
       const target = optionalString(entry[resource[0]!])?.trim()
-      if (defaults.includes(config) || (target && production.includes(target))) {
+      if (!previews && defaults.includes(config)) {
         resources.push({ resource: key, status: "shared", reason: "Worker versions use the deployment bindings. Wrangler preview fields do not apply." })
       }
-      else if (["d1", "kv", "r2", "queue"].includes(kind) && target && !isPlaceholderCloudflareId(target) && production.length && production.every(id => id && !isPlaceholderCloudflareId(id))) {
-        resources.push({ resource: key, status: "separate", reason: "The named environment uses a different target from the production bindings in this build." })
+      else if (target && targets.includes(target)) {
+        resources.push({ resource: key, status: "shared", reason: previews ? "The `previews` binding selects a production target." : "Worker versions use the deployment bindings. Wrangler preview fields do not apply." })
+      }
+      else if (["d1", "kv", "r2", "queue"].includes(kind) && target && !isPlaceholderCloudflareId(target) && targets.length && targets.every(id => id && !isPlaceholderCloudflareId(id))) {
+        resources.push({ resource: key, status: "separate", reason: previews ? "The `previews` binding uses a different target from the production bindings in this build." : "The named environment uses a different target from the production bindings in this build." })
       }
       else {
         resources.push({ resource: key, status: "unverified", reason: "The build cannot establish a separate production target." })
       }
     }
   }
-  for (const section of Object.keys(config)) {
+  for (const section of Object.keys(bound)) {
     if (knownSections.has(section)) continue
-    for (const entry of entries(config, [section])) {
+    for (const entry of entries(bound, [section])) {
       const name = optionalString(entry.binding)
       if (name) resources.push({ resource: `${section}:${name}`, status: "unverified", reason: "The build cannot establish a separate production target for this binding." })
     }

@@ -1,4 +1,6 @@
-import type { BlobDriver } from "../types.ts"
+import { isKeylessStore } from "./keyless-store.ts"
+
+import type { BlobDriver, ResolvedBlobStoreConfig } from "../types.ts"
 
 const s3Peers = ["@aws-sdk/client-s3", "@aws-sdk/lib-storage", "@aws-sdk/s3-presigned-post", "@aws-sdk/s3-request-presigner"] as const
 
@@ -30,6 +32,15 @@ export function findMissingFilesSdkPeers(
     if (peers.length) missing.push({ driver, peers })
   }
   return missing
+}
+
+/** The missing provider SDKs of the stores. A store without stored keys calls the provider over HTTP and needs none. */
+export function findMissingStorePeers(
+  stores: readonly ResolvedBlobStoreConfig[],
+  resolvePeer?: (id: string) => unknown,
+  skipDrivers?: Iterable<BlobDriver>,
+): Array<{ driver: BlobDriver, peers: string[] }> {
+  return findMissingFilesSdkPeers(stores.filter(store => !isKeylessStore(store)).map(store => store.driver), resolvePeer, skipDrivers)
 }
 
 function isInstalled(id: string, resolvePeer: (id: string) => unknown) {
