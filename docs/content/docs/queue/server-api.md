@@ -209,7 +209,7 @@ Vercel only. The app needs `host: 'vercel'`, Queue on, `@vercel/queue`, and a de
 
 | Option | Type | Description |
 | --- | --- | --- |
-| `idempotencyKey` | `string` | A send with the same key does not add a second job. |
+| `idempotencyKey` | `string` | A send with the same key does not add a second job. Defaults to the message `id`. |
 | `region` | `string` | Send region for this job. |
 | `retention` | `Duration` | How long Vercel keeps the job, such as `'1h'`. |
 

@@ -61,7 +61,7 @@ Cloudflare reads `limit` as the number of retries (see its [retry docs](https://
 An inline run executes `run` in the current process, kept alive after the response by the host's `waitUntil()` if it has one. Steps run in order and nothing saves their results. A finished inline run's result stays in memory for five minutes, up to 1,024 runs, and a restart loses it. If the request has no Cloudflare Workflow binding, the Workflow also runs inline.
 
 ::warning
-On Node or Docker, OpenWorkflow stores runs in Postgres or in `.vitehub/data/openworkflow.sqlite.db`, which is lost when a container filesystem is replaced. Read [Workflow hosts](/docs/workflow/hosts#set-up-each-host) before production.
+On Node or Docker, OpenWorkflow stores runs in Postgres or in `.vitehub/data/openworkflow.sqlite.db`, which is lost when a container filesystem is replaced. Only discovered Workflow files are durable. Read [Workflow hosts](/docs/workflow/hosts#set-up-each-host) before production.
 ::
 
 ## Build the checkout Workflow in ViteHub
@@ -107,7 +107,7 @@ export default defineWorkflow<Order>({
 })
 ```
 
-Start the run from a route with `useWorkflow('checkout').start(order, { id: \`checkout-${order.orderId}\` })`, so a double click does not start a second checkout and `get()` reads the run with the same id. See [Set the run id](/docs/workflow/server-api#set-the-run-id).
+Start the run from a route with ``useWorkflow('checkout').start(order, { id: `checkout-${order.orderId}` })``, so a double click does not start a second checkout and `get()` reads the run with the same id. See [Set the run id](/docs/workflow/server-api#set-the-run-id).
 
 ## Inspect the run
 
