@@ -1,12 +1,16 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import * as v from "valibot"
 import { installAgentRegistry } from "#vitehub/agent/registry"
 
 import { withRetryable } from "@vite-hub/runtime"
 
 import { queueErrorDiagnostics } from "../../queue/src/error-diagnostics.ts"
 import { isNonRetryableQueueError } from "../../queue/src/internal/delivery-error.ts"
+import { defineCollection } from "../../source/src/index.ts"
 import { setWorkflowRuntimeConfig } from "../../workflow/src/runtime/state.ts"
+import { channelMessageRunId, replayChannel } from "../src/channel-replay.ts"
+import { channelAdapter, defineChannelTrigger } from "../src/channels.ts"
 import { defineAgent, defineCapability, startAgentInvocation } from "../src/index.ts"
 import { runAgentWithContext } from "../src/internal/agent-run.ts"
 import { markDiscoveredAgentName } from "../src/internal/discovered-agent-name.ts"
@@ -152,6 +156,40 @@ function queuedTurn(options: { agentName?: string, content?: "content", invocati
   }
 }
 
+function replayedTurn(options: { invocations?: AgentInvocations, leaseMs?: number, name?: string, run?: () => unknown } = {}) {
+  const interruptible = interruptibleStore(createMemoryAgentInvocationStore(), options.leaseMs ?? shortLeaseMs)
+  const invocations = options.invocations ?? defineAgentInvocations({ store: interruptible.store })
+  const label = vi.fn()
+  const run = vi.fn(options.run ?? (() => "Filed."))
+  const mailbox = channelAdapter("mailbox", {
+    history: { collection: defineCollection(async () => [{ id: "m1" }], { route: false, cursor: item => item.id, cursorSchema: v.string() }), key: item => item.id },
+    message: { data: v.object({ id: v.string() }), methods: { label(context, name: string) { label(context.message.id, name) } } },
+    messages: false,
+    triggers: { received: defineChannelTrigger({ input: v.object({ id: v.string() }), invoke: (_context, email) => ({ input: { prompt: "hello" }, message: { id: email.id } }) }) },
+  })
+  const agent = defineAgent({
+    channels: { mailbox },
+    driver: { run },
+    hooks: {
+      async "agent:finish"(event) {
+        if (event.message?.channel === "mailbox" && event.text) await event.message.label(event.text)
+      },
+    },
+    invocations,
+  })
+  const name = options.name ?? "replayed-turn"
+  markDiscoveredAgentName(agent, name)
+  installAgentRegistry({ default: { [name]: async () => ({ default: agent }) }, metadata: {} })
+  return {
+    ...interruptible,
+    deliver: (attempts = 1) => runQueuedAgentTurn({ attempts, payload: sent[0]!.message }),
+    label,
+    record: () => invocations.getByRunId(channelMessageRunId("mailbox", "m1"), name),
+    replay: () => replayChannel(agent, "mailbox", { runtime: { ...runtime(), agentIdentity: { name } } }),
+    run,
+  }
+}
+
 const storeOfOneInstance = () => defineAgentInvocations({ store: createMemoryAgentInvocationStore() })
 
 async function warningsOfTwoTurns(name: string, invocations?: AgentInvocations): Promise<unknown[]> {
@@ -184,7 +222,7 @@ it("sends the turn to the queue and runs it in the delivery", async () => {
   const invocation = await turn.start()
 
   expect(sent).toHaveLength(1)
-  expect(sent[0]).toMatchObject({ message: { agent: "queued-turn", id: invocation.id, name: "queued-turn" }, options: { idempotencyKey: expect.any(String) } })
+  expect(sent[0]).toMatchObject({ message: { agent: "queued-turn", id: invocation.id, name: "queued-turn" }, options: { idempotencyKey: await agentInvocationId(invocation.id, "queued-turn") } })
   expect(turn.model.prompts).toHaveLength(0)
   await expect(invocation.inspect()).resolves.toMatchObject({ invocation: { id: invocation.id, status: "pending" }, outcome: "available" })
 
@@ -459,4 +497,154 @@ it.each([
   vi.stubEnv("NODE_ENV", mode)
 
   expect(await warningsOfTwoTurns(`quiet-in-${mode}`, invocations)).toEqual([])
+})
+
+it("sends the turn of a Channel replay to the queue and runs it in the delivery", async () => {
+  const turn = replayedTurn()
+
+  await expect(turn.replay()).resolves.toMatchObject({ failed: 0, items: [{ key: "m1", status: "started" }], processed: 1 })
+
+  expect(sent).toHaveLength(1)
+  expect(sent[0]!.message).toMatchObject({ agent: "replayed-turn", payload: { invocationClaimToken: expect.any(String), run: { channelId: "mailbox", runId: channelMessageRunId("mailbox", "m1") } } })
+  expect(turn.run).not.toHaveBeenCalled()
+  await expect(turn.record()).resolves.toMatchObject({ status: "pending" })
+  await expect(turn.replay()).resolves.toMatchObject({ processed: 0, skipped: 1 })
+
+  await turn.deliver()
+  await turn.deliver(2)
+
+  expect(sent).toHaveLength(1)
+  expect(turn.run).toHaveBeenCalledOnce()
+  expect(turn.label.mock.calls).toEqual([["m1", "Filed."]])
+  await expect(turn.record()).resolves.toMatchObject({ status: "completed", workflow: { id: sent[0]!.message.id, provider: "vercel" } })
+})
+
+it("asks for a new delivery at once when another delivery still runs the turn of a Channel replay", async () => {
+  const filing = hangsOnce("Filed.")
+  const turn = replayedTurn({ leaseMs: 3_600_000, run: filing.execute })
+  await turn.replay()
+  const first = turn.deliver()
+  await filing.reached
+
+  const error = await turn.deliver(2).then(() => undefined, (reason: unknown) => reason)
+
+  expect(error).toMatchObject({ code: "AGENT_INVOCATION_CLAIM_CONFLICT" })
+  expect(isNonRetryableQueueError(error)).toBe(false)
+  await expect(turn.record()).resolves.toMatchObject({ status: "running" })
+
+  filing.release()
+  await first
+
+  expect(filing.execute).toHaveBeenCalledOnce()
+  await expect(turn.record()).resolves.toMatchObject({ status: "completed" })
+})
+
+it("ends the turn of a Channel replay as interrupted when a new delivery follows a dead function", async () => {
+  const filing = hangsOnce("Filed.")
+  const turn = replayedTurn({ run: filing.execute })
+  await turn.replay()
+  void turn.runFirstDelivery(() => turn.deliver()).catch(() => {})
+  await filing.reached
+  turn.stop()
+  await leaseExpired()
+
+  await turn.deliver(2)
+
+  expect(filing.execute).toHaveBeenCalledOnce()
+  expect(turn.label).not.toHaveBeenCalled()
+  await expect(turn.record()).resolves.toMatchObject({ error: { code: "AGENT_INVOCATION_DRIVER_INTERRUPTED" }, status: "failed" })
+})
+
+it("ends the turn of a Channel replay as failed when no send reaches the queue, so a late message does not run it", async () => {
+  sendError = () => withRetryable(providerFailed(), false)
+  const turn = replayedTurn()
+
+  await expect(turn.replay()).resolves.toMatchObject({ failed: 1, processed: 0 })
+
+  await expect(turn.record()).resolves.toMatchObject({ status: "failed" })
+  await turn.deliver()
+  expect(turn.run).not.toHaveBeenCalled()
+})
+
+it.each([
+  ["only one instance can read the Invocation store", "replay-of-one-instance", () => {}, storeOfOneInstance],
+  ["the function has no Agent turn queue", "replay-without-queue", () => setAgentWorkflowRuntimeLoaders(workflowLoaders), () => undefined],
+])("keeps the turn of a Channel replay in the dispatching function when %s", async (_case, name, prepare, invocations) => {
+  prepare()
+  const turn = replayedTurn({ invocations: invocations(), name })
+
+  await expect(turn.replay()).resolves.toMatchObject({ failed: 0, processed: 1 })
+
+  expect(sent).toHaveLength(0)
+  await vi.waitFor(async () => expect(await turn.record()).toMatchObject({ status: "completed" }))
+  expect(turn.run).toHaveBeenCalledOnce()
+  expect(turn.label.mock.calls).toEqual([["m1", "Filed."]])
+})
+
+it("requires a confirmed end before acknowledging successful delivery", async () => {
+  const store = createMemoryAgentInvocationStore()
+  const turn = queuedTurn({ steps: ["Done."], store: {
+    ...store,
+    get: async (...args) => {
+      const record = await store.get(...args)
+      return record?.status === "completed" ? undefined : record
+    },
+  } })
+  await turn.start()
+  await expect(turn.deliver()).rejects.toMatchObject({ code: "AGENT_INVOCATION_STORE_UNCONFIRMED" })
+})
+
+it("keeps an in-memory default libSQL journal local", async () => {
+  const { createDefaultAgentInvocations } = await import("../src/invocations/default.ts")
+  const { agentInvocationsAreInstanceLocal } = await import("../src/invocations.ts")
+  const journal = createDefaultAgentInvocations({ databaseUrl: ":memory:", env: {} })
+  expect(await agentInvocationsAreInstanceLocal(journal)).toBe(true)
+})
+
+it("queues a Database turn only when the active libSQL client is shared", async () => {
+  const { createClient } = await import("@libsql/client")
+  const { drizzle } = await import("drizzle-orm/libsql")
+  const { installAgentInvocations, resolveAgentInvocationsSetting } = await import("../src/invocations/app.ts")
+  const local = createClient({ url: ":memory:" })
+  const shared = createClient({ url: "https://journal.example.com" })
+  const sqlite = drizzle({ client: local })
+  const db = { $client: local, all: sqlite.all.bind(sqlite), batch: sqlite.batch.bind(sqlite) }
+  vi.doMock("@vite-hub/database", () => ({ useDatabase: () => ({ db }) }))
+  installAgentInvocations({ database: () => import("../src/invocations/database.ts") })
+  try {
+    const invocations = resolveAgentInvocationsSetting("database")!
+    const turn = queuedTurn({ invocations, steps: ["Done."] })
+    const run = await runAgentWithContext(turn.agent, runtime(), { prompt: "hello" })
+    expect(run).toMatchObject({ metadata: { mode: "inline" } })
+    expect(sent).toHaveLength(0)
+
+    db.$client = shared
+    await runAgentWithContext(turn.agent, runtime(), { prompt: "again" })
+    expect(sent).toHaveLength(1)
+  }
+  finally {
+    installAgentInvocations({})
+    vi.doUnmock("@vite-hub/database")
+    local.close()
+    shared.close()
+  }
+})
+
+it("cancels a queued turn when its caller aborts", async () => {
+  const turn = queuedTurn({ steps: ["Done."] })
+  const caller = new AbortController()
+  const invocation = await startAgentInvocation(turn.agent, runtime(), { prompt: "hello", abortSignal: caller.signal })
+  caller.abort()
+  await vi.waitFor(async () => expect((await turn.record())?.cancelRequestedAt).toBeDefined())
+  await turn.deliver()
+  await expect(invocation.inspect()).resolves.toMatchObject({ invocation: { status: "cancelled" } })
+  expect(turn.model.prompts).toHaveLength(0)
+})
+
+it("does not start the Driver after losing the queue claim", async () => {
+  const turn = queuedTurn({ steps: ["Done."] })
+  await turn.start()
+  const signal = AbortSignal.abort()
+  await expect(runQueuedAgentTurn({ attempts: 1, payload: sent[0]!.message, signal })).rejects.toBe(signal.reason)
+  expect(turn.model.prompts).toHaveLength(0)
 })

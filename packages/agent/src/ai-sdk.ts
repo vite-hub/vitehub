@@ -12,6 +12,7 @@ import {
 import { loadAiSdk } from "./internal/ai-sdk-runtime.ts"
 import { markMessageChannelInstructionConsumer, resolveMessageChannelInstructions } from "./internal/channels.ts"
 import { agentInvocationCallbackContextValues } from "./invocation-context.ts"
+import { boundedIdentity } from "./invocations.ts"
 import { composeInstructionDocument } from "./instruction-composition.ts"
 import { agentOutputInstructions, agentOutputJsonSchema, nativeAgentOutputValidationFailure, normalizeNativeAgentOutputError, validateAgentOutput } from "./internal/agent-structured-output.ts"
 import { synthesizedAgentOutputSymbol } from "./internal/synthesized-agent-output.ts"
@@ -25,6 +26,7 @@ import { hasAgentTelemetryConfiguration, updateAgentTelemetryConfiguration } fro
 import { isAuxiliaryAgentAdapterContext } from "./internal/channels.ts"
 import { ownedAgentInvocationControlId } from "./internal/agent-invocation-response-owner.ts"
 import { openModelSteering, type ModelSteering } from "./internal/model-steering.ts"
+import { isRuntimeRecord } from "./internal/runtime-type.ts"
 import type { AgentStepLog } from "./internal/step-log.ts"
 import { chatContextModelText, isChatReplyPartType } from "./internal/chat-message-header.ts"
 import { inspectAgentTools } from "./tool-inspection.ts"
@@ -1378,6 +1380,12 @@ function createEmulatorToolFilter(context: AgentAdapterRunContext, source: Emula
   }
 }
 
+async function stepLogDefinition(model: unknown, tools: Record<string, unknown>): Promise<string> {
+  const identity = isRuntimeRecord(model) ? [model.provider, model.modelId] : model
+  const visibleTools = inspectAgentTools(tools)?.map(({ inputSchema, name }) => [name, inputSchema])
+  return await boundedIdentity(JSON.stringify([identity, visibleTools]))
+}
+
 async function createAgent(
   options: AiSdkAdapterOptions,
   context: AgentAdapterRunContext,
@@ -1441,7 +1449,7 @@ async function createAgent(
       }]))
     : undefined
   const modelTools = providerTools ? { ...resolvedTools, ...providerTools } : resolvedTools
-  const loggedSteps = stepLog && typeof aiSdk.wrapLanguageModel === "function" && await stepLog.begin() ? stepLog : undefined
+  const loggedSteps = stepLog && typeof aiSdk.wrapLanguageModel === "function" && await stepLog.begin(await stepLogDefinition(model, modelTools)) ? stepLog : undefined
   const toolSet = withAgentToolReplay(withAgentToolExecutionBudget(emulatorTools ? await emulatorTools.tools(modelTools) : modelTools, context.executionBudgetActive ? context.executionBudget : undefined), loggedSteps)
   if (!isAuxiliaryAgentAdapterContext(context) && hasAgentTelemetryConfiguration(context.context)) {
     const inspectedTools = inspectAgentTools(toolSet)
@@ -1737,7 +1745,6 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
       }
       try {
         generated = await agent.generate(originalCallInput as never) as GenerateTextResult<ToolSet, never, never>
-        await context.stepLog?.end()
         originalGenerated = generated
       }
       catch (error) {
@@ -1819,7 +1826,7 @@ export function createAiSdkAdapter(options: AiSdkAdapterOptions): AgentAdapter {
         : undefined
       const callInput = await getCallInput(context, execution?.attachments) as Record<string, unknown>
       const steering = openAgentSteering(context)
-      const { agent, model } = await createAgent(options, context, fallbackCapture, steering).catch((error: unknown) => {
+      const { agent, model } = await createAgent(options, context, fallbackCapture, steering, context.stepLog).catch((error: unknown) => {
         steering?.close()
         throw error
       })

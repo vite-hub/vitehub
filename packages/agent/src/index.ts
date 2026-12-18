@@ -34,6 +34,7 @@ import { agentInvocationInputSupport, sendAgentInvocationInput } from "./interna
 import { agentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
 import type { AgentInvocationCancellationDriver } from "./internal/invocation-cancellation.ts"
 import { withAgentInvocationResponseOwner } from "./internal/agent-invocation-response-owner.ts"
+import { inlineChatTurn, type InlineChatTurnContext } from "./internal/inline-chat-step-log.ts"
 import { channelItemRetryFailure, installAgentChannelItemReservation, type RetryableChannelItemContext } from "./internal/channel-item-reservation.ts"
 
 export { defineFinishEffect } from "./delivery-effects.ts"
@@ -61,7 +62,7 @@ import { agentInspectedInvocationContextKey, agentInvocationCallbackContextValue
 import { agentInvocationCallerAbortSignal, copyAgentInvocationCallerAbortSignal, markAgentInvocationCallerAbortSignal } from "./internal/invocation-input.ts"
 import { bindAgentRunEvents, type AgentRunEventPublisher } from "./run-events.ts"
 import { agentInvocationsDisabledKey, agentInvocationsFallbackKey, resolveAgentInvocationsSetting, resolveFallbackAgentInvocations, type AgentInvocationsSetting } from "./invocations/app.ts"
-import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
+import { agentInvocationId, agentInvocationsAreInstanceLocal, bindAgentInvocations, exclusiveAgentInvocation, sharedChatInvocation, inheritedAgentInvocationClaim, pendingAgentInvocationAnnotation, pendingAgentInvocationAnnotations, queuedAgentInvocation, type AgentInvocationJournal, type AgentInvocations, type AgentInvocationWorkflowBinding } from "./invocations.ts"
 import { type Message } from "./messages.ts"
 import {
   createFallbackAgentInvoker,
@@ -1087,8 +1088,15 @@ async function runAgentAsWorkflow<
       return false
     }
   }
-  const turnStore = !exclusive && workflowConfig && workflowConfig.driver === "vercel" && hasAgentDefinition(agent) && agentTurnQueueSend() ? agent.invocations : undefined
-  const sendTurn = turnStore && !agentInvocationsAreInstanceLocal(turnStore) ? agentTurnQueueSend() : undefined
+  const turnStore = workflowConfig && workflowConfig.driver === "vercel" && hasAgentDefinition(agent) && agentTurnQueueSend() ? agent.invocations : undefined
+  let sendTurn: ReturnType<typeof agentTurnQueueSend>
+  try {
+    if (turnStore && !await agentInvocationsAreInstanceLocal(turnStore)) sendTurn = agentTurnQueueSend()
+  }
+  catch (error) {
+    await recordPreparationFailure(error)
+    throw error
+  }
   const queuedAgentName = turnStore ? readDiscoveredAgentName(agent) : undefined
   if (queuedAgentName && !sendTurn) warnAgentTurnOfOneInstanceStore(queuedAgentName)
   const queuedTurn = sendTurn && queuedAgentName ? { agent: queuedAgentName, id: workflowRunId ?? crypto.randomUUID(), name: workflowName, payload } : undefined
@@ -3704,12 +3712,15 @@ async function executeAgentInvocation<
   await loadAgentHost()
   context = withForgeAccess(agent.channels, context)
   const definition = hasAgentDefinition(agent) ? asAgentObjectKey(agent) : undefined
-  const exclusive = isExclusiveAgentRuntimeContext(context)
+  const sharedChat = Reflect.get(context, sharedChatInvocation) === true
+  const exclusive = sharedChat || isExclusiveAgentRuntimeContext(context)
   // SAFETY: Only the trusted Workflow worker installs this private claim token.
   const inheritedClaim = (context as AgentRuntimeContext & { [inheritedAgentInvocationClaim]?: string })[inheritedAgentInvocationClaim]
   // SAFETY: The webhook queue installs this private attempt metadata on its runtime context.
   const queuedAttempt = (context as AgentRuntimeContext & { [queuedAgentInvocation]?: { reopenFailed: boolean, retryPending: boolean } })[queuedAgentInvocation]
   const retryChannelItemFailure = (context as RetryableChannelItemContext)[channelItemRetryFailure]
+  // SAFETY: Only the Chat route installs this private value, on the context of an inline turn.
+  const chatTurn = (context as InlineChatTurnContext)[inlineChatTurn]
   // SAFETY: Only the Agent Workflow handler installs this private boolean marker.
   const workflowAttempt = (context as AgentRuntimeContext & { [agentWorkflowExecutionContextKey]?: boolean })[agentWorkflowExecutionContextKey] === true
   // SAFETY: hasAgentDefinition validated the object before this internal contract assertion.
@@ -3729,13 +3740,15 @@ async function executeAgentInvocation<
         agentName: agentInvocationName(typedDefinition, context),
         cancellationDriver: invocationCancellationDriver(typedDefinition),
         executionMode: workflowAttempt ? "workflow" : "inline",
-        ...(workflowAttempt ? { driverAtMostOnce: true } : {}),
+        ...(workflowAttempt || sharedChat ? { driverAtMostOnce: true } : {}),
         ...(exclusive || inheritedClaim ? { enforcement: "strict" } : {}),
         ...(inheritedClaim ? { replaceClaimToken: inheritedClaim } : {}),
         ...(queuedAttempt ? { reopenFailed: queuedAttempt.reopenFailed, retryPending: queuedAttempt.retryPending } : {}),
         ...(retryChannelItemFailure ? { retryPending: retryChannelItemFailure } : {}),
+        ...(chatTurn ? { inlineChatTurn: chatTurn } : {}),
       })
       : undefined
+    if (sharedChat && invocationJournal?.reusedTerminal) throw agentDiagnostics.AGENT_INVOCATION_CLAIM_CONFLICT()
     if (workflowAttempt && invocationJournal?.reusedTerminal) {
       const record = await typedDefinition?.invocations?.getSummary(invocationJournal.id)
       if (record?.status === "completed") {
@@ -3959,10 +3972,8 @@ function createWorkflowAgentInvocationController<CALL_OPTIONS, TOutput>(
     },
     result: Promise.resolve(run),
   }
-  if (settled) {
-    controllerOptions.settled = settled
-    if (parentAbortSignal) controllerOptions.parentAbortSignal = parentAbortSignal
-  }
+  if (settled) controllerOptions.settled = settled
+  if ((settled || queuedTurnJournal) && parentAbortSignal) controllerOptions.parentAbortSignal = parentAbortSignal
   return createBackedAgentInvocationController(controllerOptions)
 }
 

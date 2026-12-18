@@ -521,6 +521,7 @@ export function forge(options: ForgeCapabilityOptions = {}): AgentCapabilityDefi
                   ? ({ input }) => (isRuntimeRecord(input) && input.event === "approve" ? "require-approval" : "allow")
                   : "allow"))
             : "allow",
+          ...(isWrite ? {} : { replay: "safe" as const }),
           execute: async (value, execution) => {
             const input = v.safeParse(schemas[operation], value)
             if (!input.success)

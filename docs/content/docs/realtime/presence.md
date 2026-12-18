@@ -140,6 +140,17 @@ room.onNotice(() => void loadOrders())
 - On Cloudflare the notice goes to the Durable Object that holds the rooms. With Redis or Postgres it also reaches browsers on the other instances.
 - A definition with `scope: "user"` needs `room(id, { user })`, as with requests. `notify(body, { users })` reaches several people at once.
 
+A program that only listens, such as a command-line tool, joins with `connectRealtimeNotices` from `@vite-hub/realtime/client/notices`. It opens no document and shares no presence. In Node it can sign in with a header, which a browser cannot send:
+
+```ts fragment
+import { connectRealtimeNotices } from '@vite-hub/realtime/client/notices'
+
+const room = connectRealtimeNotices('tabs', tab, { origin: 'https://app.example.com', headers: { authorization: `Bearer ${token}` } })
+room.onNotice(() => void loadOrders())
+```
+
+`room.connections()` on the server counts the WebSockets open to a room now, these listeners included, while `people()` lists only those that share presence. On Cloudflare it also counts the sockets that stayed open while the Durable Object hibernated. With Redis or Postgres it counts this instance only.
+
 ### From another site
 
 A script that other sites load from your app, such as a review toolbar, joins rooms on your app with `origin`. Its definition lets those pages in with `origins` and identifies people by a ticket the script got from your app, never by cookies:

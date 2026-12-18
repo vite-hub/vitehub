@@ -7,7 +7,7 @@ import { consoleBuiltinSectionIds, consolePrimitives, resolveConsoleSectionGroup
 
 const consoleRouteIds = [
   "agent", "api", "app-settings", "auth", "databases-schema", "env-values", "home", "invocation", "mcp-client",
-  "mcp-client-callback", "pending-section", "rpc", "settings", "team", "team-settings",
+  "mcp-client-callback", "pending-section", "rpc", "settings", "team", "team-settings", "trash",
 ]
 
 /**

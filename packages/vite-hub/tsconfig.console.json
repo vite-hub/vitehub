@@ -20,6 +20,7 @@
     "test/content-page-tool.test.ts",
     "test/page-content-tool.test.ts",
     "test/console-account-team-access.test.ts",
+    "test/console-account-trash.test.ts",
     "test/console-member-access.test.ts",
     "test/console-dialog.test.ts",
     "test/console-rail-shortcuts.test.ts",
