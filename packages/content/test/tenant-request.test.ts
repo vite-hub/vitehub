@@ -72,14 +72,13 @@ describe("the tenant of a request", { timeout: 30_000 }, () => {
     const title = async (tenant: string | null, cookie: string) => {
       const response = await handler.fetch(at(tenant, undefined, cookie))
       expect(response.status).toBe(200)
-      // SAFETY: the content handler answers a document read with { data } of the posts fields.
-      return (await response.json() as { data: { title: string } }).data.title
+      return await response.json()
     }
 
-    expect(await title("a", cookie)).toBe("Draft in a")
-    expect(await title("b", cookie)).toBe("In b")
-    expect(await title(null, cookie)).toBe("Base")
-    expect(await title("a", await previewCookie(content, null))).toBe("In a")
+    expect(await title("a", cookie)).toMatchObject({ data: { title: "Draft in a" } })
+    expect(await title("b", cookie)).toMatchObject({ data: { title: "In b" } })
+    expect(await title(null, cookie)).toMatchObject({ data: { title: "Base" } })
+    expect(await title("a", await previewCookie(content, null))).toMatchObject({ data: { title: "In a" } })
   })
 
   it("ignores a preview or link cookie of another tenant on a github() ref, but refuses a link of another tenant in the URL", async () => {
