@@ -1,65 +1,23 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import sqlite from "comark-content/database/sqlite-node"
 import sqlQuery from "comark-content/plugins/sql-query"
 import sqliteFullTextSearch from "comark-content/plugins/sqlite-full-text-search"
-import { kv } from "@vite-hub/kv"
-import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { github } from "@vite-hub/source"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
-import { createFakeGitHub, fakeSha } from "../../workspace/test/fake-github.ts"
-import { defineContent, registerContentKV } from "../src/index.ts"
+import { fakeSha } from "../../workspace/test/fake-github.ts"
+import { registerContentKV } from "../src/index.ts"
 import { MAX_SOURCE_VIEWS } from "../src/source-heads.ts"
+import { useGitHubSourceTest } from "./support/github.ts"
+import { brokenFrontmatter as broken, markdownPage as page, pageTitle as title } from "./support/temp.ts"
+import { createContent } from "./support/workspace.ts"
 
 import type { ContentPlugin } from "comark-content"
-import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 import type { ContentSourceView } from "../src/index.ts"
 
-const cleanup: Array<() => Promise<void> | void> = []
-let fake: FakeGitHub
-
-const page = (title: string) => `---\ntitle: ${title}\n---\nBody\n`
-const broken = "---\ntitle: [unclosed\n---\nBody\n"
-
-beforeEach(async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-at-"))
-  enableViteHubTestMode({ root })
-  cleanup.push(async () => {
-    await enableViteHubTestMode({ root }).reset()
-    Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
-    await rm(root, { recursive: true, force: true })
-  })
-  fake = createFakeGitHub({ owner: "acme", repo: "docs" })
-  vi.stubGlobal("fetch", vi.fn(fake.fetch))
-  vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token")
-  vi.stubEnv("FORGES_GITHUB_TOKEN", "")
-  vi.spyOn(console, "warn").mockImplementation(() => {})
-  registerContentKV(kv)
-  cleanup.push(() => registerContentKV(undefined))
-})
-
-afterEach(async () => {
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
-  vi.restoreAllMocks()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
+const { downloads, fake } = useGitHubSourceTest({ prefix: "vitehub-content-at-" })
 
 function server() {
-  const content = defineContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) }, logger: false })
-  cleanup.push(() => content.dispose())
-  return content
-}
-
-async function title(view: Pick<ContentSourceView, "get">, path: string) {
-  return (await view.get(path))?.data.title
-}
-
-function downloads() {
-  return fake.requests.filter(request => /\/tarball\/|\/tar\.gz\//.test(request.path)).length
+  return createContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) } })
 }
 
 describe("content.sources.at()", () => {
@@ -197,8 +155,7 @@ describe("content.sources.at()", () => {
 
   it("drops the SQL tables and search rows of a view that leaves the pool", async () => {
     const database = sqlite()
-    const content = defineContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) }, logger: false, plugins: [sqlQuery({ database }), sqliteFullTextSearch({ database })] })
-    cleanup.push(() => content.dispose())
+    const content = createContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main" }) }, plugins: [sqlQuery({ database }), sqliteFullTextSearch({ database })] })
     const tables = async () => (await database.all<{ name: string }>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '__search_r%'`)).length
     const sources = async () => (await database.all<{ source: string }>(`SELECT DISTINCT source FROM __fts_search`)).length
     for (let index = 0; index < MAX_SOURCE_VIEWS + 2; index++) {
@@ -236,10 +193,9 @@ describe("content.sources.at()", () => {
     let armed = false
     const opened = vi.fn()
     const disposed = vi.fn()
-    const content = defineContent({
+    const content = createContent({
       access: "public",
       sources: { docs: github({ repo: "acme/docs", ref: "main" }) },
-      logger: false,
       plugins: [sqlQuery({ database }), sqliteFullTextSearch({ database }), {
         name: "reopening-view",
         setup(context) {
@@ -257,7 +213,6 @@ describe("content.sources.at()", () => {
         },
       } satisfies ContentPlugin],
     })
-    cleanup.push(() => content.dispose())
     const view = await content.sources.at(sha, "docs")
     expect(await view.search("Guide")).not.toHaveLength(0)
     await view.list()
@@ -312,10 +267,9 @@ describe("content.sources.at()", () => {
     fake.commit("main", { "guide.md": page("Guide") })
     const sha = fake.commit("feat/dispose", { "guide.md": page("Preview") })
     const resources = new Set<object>()
-    const content = defineContent({
+    const content = createContent({
       access: "public",
       sources: { docs: github({ repo: "acme/docs", ref: "main" }) },
-      logger: false,
       plugins: [{
         name: "view-resources",
         setup(context) {
@@ -325,7 +279,6 @@ describe("content.sources.at()", () => {
         },
       } satisfies ContentPlugin],
     })
-    cleanup.push(() => content.dispose())
     const view = await content.sources.at(sha, "docs")
     expect(await title(view, "/guide")).toBe("Preview")
 
@@ -343,10 +296,9 @@ describe("content.sources.at()", () => {
     let release!: () => void
     const released = new Promise<void>((resolve) => { release = resolve })
     const disposed = vi.fn()
-    const content = defineContent({
+    const content = createContent({
       access: "public",
       sources: { docs: github({ repo: "acme/docs", ref: "main" }) },
-      logger: false,
       plugins: [{
         name: "running-view",
         setup(context) {
@@ -360,7 +312,6 @@ describe("content.sources.at()", () => {
         },
       } satisfies ContentPlugin],
     })
-    cleanup.push(() => content.dispose())
     const view = await content.sources.at(sha, "docs")
     const reading = title(view, "/guide")
     try {

@@ -6,13 +6,10 @@ import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
 import { documents, singleton } from "../src/collections.ts"
 import { defineContent } from "../src/index.ts"
 import { createContentConsoleActions } from "../src/runtime/console.ts"
-import { historyWorkspace } from "./history-workspace.ts"
+import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
-const cleanup: Array<() => Promise<void> | void> = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.restoreAllMocks()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
 const fields = { title: z.string() }
@@ -49,9 +46,8 @@ describe("documents({ path: [...] })", () => {
 
 describe("collections with several globs", () => {
   async function setup(path: string[], extra: Record<string, ReturnType<typeof documents>> = {}) {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({ workspace, collections: { pages: documents({ path, fields }), ...extra }, logger: false })
-    cleanup.push(() => content.dispose())
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({ workspace, collections: { pages: documents({ path, fields }), ...extra } })
     return { content, pages: content.collection("pages"), workspace }
   }
 
@@ -76,8 +72,8 @@ describe("collections with several globs", () => {
 
   it("checks every pair of globs for overlap between collections", () => {
     const overlap = (left: string[], right: string[]) => async () => {
-      const workspace = await historyWorkspace(cleanup)
-      return defineContent({ workspace, collections: { left: documents({ path: left, fields }), right: documents({ path: right, fields }) }, logger: false })
+      const workspace = await createHistoryWorkspace()
+      return createContent({ workspace, collections: { left: documents({ path: left, fields }), right: documents({ path: right, fields }) } })
     }
     return Promise.all([
       expect(overlap(["a/*.md", "b/*.md"], ["c/*.md", "b/x*.md"])()).rejects.toMatchObject({ message: expect.stringContaining("overlap") }),
@@ -87,7 +83,7 @@ describe("collections with several globs", () => {
 
   it("lists only the folders of the globs when it reads a revision", async () => {
     const listed: string[] = []
-    const workspace = await historyWorkspace(cleanup, {
+    const workspace = await createHistoryWorkspace({
       wrap(store) {
         const open = store.history.open.bind(store.history)
         store.history = {
@@ -99,8 +95,7 @@ describe("collections with several globs", () => {
         }
       },
     })
-    const content = defineContent({ workspace, collections: { pages: documents({ path: ["content/posts/**/*.md", "content/news/*.md"], fields }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const content = createContent({ workspace, collections: { pages: documents({ path: ["content/posts/**/*.md", "content/news/*.md"], fields }) } })
     await content.collection("pages").save("posts/a", { data: { title: "A" }, body: "" })
     await content.publish()
     await content.collection("pages").list()
@@ -111,14 +106,12 @@ describe("collections with several globs", () => {
 
 describe("Console collections with several globs", () => {
   it("send every glob", async () => {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({
       workspace,
       collections: { pages: documents({ path: ["docs/pages/**/*.md", "packages/*/docs/**/*.md"], fields }), notes: documents({ path: "notes/*.md", fields }) },
       authorize: () => true,
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     const collections = await createContentConsoleActions({ default: content }).collections({ user: { id: "ada" } } as never)
     expect(collections.find(entry => entry.name === "pages")).toMatchObject({ path: "docs/pages/**/*.md, packages/*/docs/**/*.md", paths: ["docs/pages/**/*.md", "packages/*/docs/**/*.md"] })
     expect(collections.find(entry => entry.name === "notes")).toMatchObject({ paths: ["notes/*.md"] })
@@ -127,16 +120,14 @@ describe("Console collections with several globs", () => {
 
 describe("content.resolve()", () => {
   async function setup() {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({
       workspace,
       collections: {
         posts: documents({ path: "blog/**/*.md", fields, url: "/blog/:id" }),
         pages: documents({ path: "pages/**/*.md", fields }),
       },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     const posts = content.collection("posts")
     const pages = content.collection("pages")
     for (const id of ["index", "about", "guides/index", "guides/start"]) await pages.save(id, { data: { title: id }, body: "" })
@@ -168,9 +159,8 @@ describe("content.resolve()", () => {
   })
 
   it("encodes reserved characters in default routes without merging distinct ids", async () => {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({ workspace, collections: { pages: documents({ path: "pages/**/*.md", fields }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({ workspace, collections: { pages: documents({ path: "pages/**/*.md", fields }) } })
     const routes = [
       ["what", "/what"],
       ["what?now", "/what%3Fnow"],
@@ -196,16 +186,14 @@ describe("content.resolve()", () => {
   })
 
   it("lets the first collection win when two give one path", async () => {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({
       workspace,
       collections: {
         first: documents({ path: "a/*.md", fields, url: () => "/same" }),
         second: documents({ path: "b/*.md", fields, url: () => "/same" }),
       },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     await content.collection("second").save("x", { data: { title: "X" }, body: "" })
     await content.collection("first").save("y", { data: { title: "Y" }, body: "" })
     await content.publish()
@@ -218,7 +206,7 @@ describe("content.resolve()", () => {
     { kind: "malformed", text: "---\ntitle: [unclosed\n---\n", ref: "published", readable: false },
     { kind: "malformed", text: "---\ntitle: [unclosed\n---\n", ref: "draft", readable: false },
   ] as const)("matches read eligibility for $kind files on $ref with a url function, including collisions", async ({ text, ref, readable }) => {
-    const workspace = await historyWorkspace(cleanup)
+    const workspace = await createHistoryWorkspace()
     await openWorkspaceFiles(workspace as never, { mode: "write" }).history.commit({
       ref,
       ifHead: null,
@@ -226,15 +214,13 @@ describe("content.resolve()", () => {
     })
     vi.spyOn(console, "warn").mockImplementation(() => undefined)
     const url = vi.fn(({ id }: { id: string }) => `/${id}`)
-    const content = defineContent({
+    const content = createContent({
       workspace,
       collections: {
         first: documents({ path: "a/*.md", fields, url }),
         second: documents({ path: "b/*.md", fields }),
       },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     const first = content.collection("first")
     expect((await first.list({ ref })).items.map(item => item.id)).toEqual(readable ? ["only", "same"] : [])
     if (readable) await expect(first.get("same", { ref })).resolves.toMatchObject({ issues: expect.any(Array) })
@@ -246,10 +232,9 @@ describe("content.resolve()", () => {
   })
 
   it("decodes the path and builds the routes once per revision", async () => {
-    const workspace = await historyWorkspace(cleanup)
+    const workspace = await createHistoryWorkspace()
     const url = vi.fn(({ id }: { id: string }) => `/cafe/${id}`)
-    const content = defineContent({ workspace, collections: { cafes: documents({ path: "cafes/*.md", fields, url }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const content = createContent({ workspace, collections: { cafes: documents({ path: "cafes/*.md", fields, url }) } })
     await content.collection("cafes").save("café", { data: { title: "Café" }, body: "" })
     await content.publish()
     const before = url.mock.calls.length
@@ -266,14 +251,12 @@ describe("content.resolve()", () => {
 
   it("skips a document whose url throws and warns once", async () => {
     let failing = false
-    const workspace = await historyWorkspace(cleanup)
+    const workspace = await createHistoryWorkspace()
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
-    const content = defineContent({
+    const content = createContent({
       workspace,
       collections: { pages: documents({ path: "pages/*.md", fields, url: ({ id }) => { if (failing && id === "broken") throw new Error("no url"); return `/${id}` } }) },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     for (const id of ["broken", "fine", "other"]) await content.collection("pages").save(id, { data: { title: id }, body: "" })
     await content.publish()
     failing = true
@@ -286,7 +269,7 @@ describe("content.resolve()", () => {
 
   async function counted(collections: () => Record<string, ReturnType<typeof documents>>, seed: (content: ReturnType<typeof defineContent>) => Promise<void>) {
     const reads: string[] = []
-    const workspace = await historyWorkspace(cleanup, {
+    const workspace = await createHistoryWorkspace({
       wrap(store) {
         const open = store.history.open.bind(store.history)
         store.history = {
@@ -304,8 +287,7 @@ describe("content.resolve()", () => {
     const writer = defineContent({ workspace, collections: collections(), logger: false })
     await seed(writer)
     writer.dispose()
-    const content = defineContent({ workspace, collections: collections(), logger: false })
-    cleanup.push(() => content.dispose())
+    const content = createContent({ workspace, collections: collections() })
     reads.length = 0
     return { content, reads }
   }
@@ -340,16 +322,14 @@ describe("content.resolve()", () => {
   })
 
   it("does not resolve a document whose url is null", async () => {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({
       workspace,
       collections: {
         posts: documents({ path: "posts/*.md", fields: { title: z.string(), slug: z.string().optional() }, url: "/p/:slug" }),
         pages: documents({ path: "pages/*.md", fields, url: ({ id }) => id === "hidden" ? null : `/${id}` }),
       },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     await content.collection("posts").save("draft", { data: { title: "No slug" }, body: "" })
     for (const id of ["hidden", "shown"]) await content.collection("pages").save(id, { data: { title: id }, body: "" })
     await content.publish()

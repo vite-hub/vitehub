@@ -5,31 +5,26 @@ import { afterEach, expect, it, vi } from "vitest"
 import { z } from "zod"
 
 import { documents } from "../src/collections.ts"
-import { contentPreviewCookieName, defineContent, defineContentPreviewPlugin } from "../src/index.ts"
+import { contentPreviewCookieName, defineContentPreviewPlugin } from "../src/index.ts"
 import { contentOperations, installContentRender } from "../src/operations.ts"
-import { historyWorkspace } from "./history-workspace.ts"
+import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
 import type { DefineContentOptions } from "../src/index.ts"
 
-const cleanup: Array<() => Promise<void> | void> = []
-
-afterEach(async () => {
+afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   Reflect.deleteProperty(globalThis, Symbol.for("vitehub.content.render"))
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
 })
 
 async function setup(options: Pick<DefineContentOptions, "authorize" | "authorizeDraftRender"> = { authorizeDraftRender: () => true }) {
-  const workspace = await historyWorkspace(cleanup)
-  const content = defineContent({
+  const workspace = await createHistoryWorkspace()
+  const content = createContent({
     workspace,
     authorize: () => true,
     collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string() } }) },
-    logger: false,
     ...options,
   })
-  cleanup.push(() => content.dispose())
   const posts = content.collection("posts")
   await posts.save("hello", { data: { title: "Published" }, body: "# Hello" })
   await content.publish()

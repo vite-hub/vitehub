@@ -1,7 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { format } from "node:util"
 import { memory, readArtifact } from "comark-content"
 import sqlite from "comark-content/database/sqlite-node"
 import sqlQuery from "comark-content/plugins/sql-query"
@@ -10,67 +7,23 @@ import schemaValidation from "comark-content/plugins/schema-validation"
 import headings from "comark/plugins/headings"
 import sqliteFullTextSearch from "comark-content/plugins/sqlite-full-text-search"
 import { kv } from "@vite-hub/kv"
-import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { github } from "@vite-hub/source"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
-import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { CommitMemory, parserHash } from "../src/commit-cache.ts"
 import { contentSource, defineContent, generateContentTypes, registerContentKV } from "../src/index.ts"
 import { hubContent } from "../src/vite.ts"
+import { useGitHubSourceTest } from "./support/github.ts"
+import { brokenFrontmatter as broken, createTempDir, markdownPage as page, pageTitle as title } from "./support/temp.ts"
+import { createContent } from "./support/workspace.ts"
 
-import type { MockInstance } from "vitest"
 import type { CacheArtifact, Manifest } from "comark-content"
-import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
 
-const cleanup: Array<() => Promise<void> | void> = []
-let fake: FakeGitHub
-let warn: MockInstance<typeof console.warn>
-
-const page = (title: string, body = "Body\n") => `---\ntitle: ${title}\n---\n${body}`
-const broken = "---\ntitle: [unclosed\n---\nBody\n"
-
-beforeEach(async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-head-"))
-  enableViteHubTestMode({ root })
-  cleanup.push(async () => {
-    await enableViteHubTestMode({ root }).reset()
-    Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
-    await rm(root, { recursive: true, force: true })
-  })
-  fake = createFakeGitHub({ owner: "acme", repo: "docs" })
-  vi.stubGlobal("fetch", vi.fn(fake.fetch))
-  vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token")
-  vi.stubEnv("FORGES_GITHUB_TOKEN", "")
-  warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-  registerContentKV(kv)
-  cleanup.push(() => registerContentKV(undefined))
-})
-
-afterEach(async () => {
-  vi.useRealTimers()
-  vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
-  warn.mockRestore()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
+const env = useGitHubSourceTest({ prefix: "vitehub-content-head-" })
+const { downloads, fake, warned } = env
 
 function server(options: Parameters<typeof defineContent>[0] = {}) {
-  const content = defineContent({ access: "public", sources: { docs: contentSource(github({ repo: "acme/docs", ref: "main" }), { url: "/:id" }) }, logger: false, ...options })
-  cleanup.push(() => content.dispose())
-  return content
-}
-
-async function title(content: ReturnType<typeof server>, path: string) {
-  return (await content.get(path))?.data.title
-}
-
-function downloads() {
-  return fake.requests.filter(request => /\/tarball\/|\/tar\.gz\//.test(request.path)).length
-}
-
-function warned(code: string) {
-  return warn.mock.calls.map(args => format(...args)).filter(message => message.includes(code))
+  return createContent({ access: "public", sources: { docs: contentSource(github({ repo: "acme/docs", ref: "main" }), { url: "/:id" }) }, ...options })
 }
 
 describe("content.sources", () => {
@@ -350,7 +303,7 @@ describe("content.sources", () => {
     vi.advanceTimersByTime(5_500)
     expect(await title(content, "/guide")).toBe("Guide")
     expect(warned("CONTENT_R0022")).toEqual([expect.stringContaining("KV is down")])
-    const [, , cause] = warn.mock.calls.find(([, message]) => String(message).includes("CONTENT_R0022")) ?? []
+    const [, , cause] = env.warn.mock.calls.find(([, message]) => String(message).includes("CONTENT_R0022")) ?? []
     expect(cause).toBeInstanceOf(Error)
     expect(cause).toMatchObject({ message: "KV is down" })
     expect(fake.head("main")).not.toBe(first)
@@ -559,11 +512,9 @@ describe("commit cache", () => {
   it("keeps the Source prefix and schema in the cached commit", async () => {
     fake.commit("main", { "guide.md": page("Guide") })
     const docs = () => contentSource(github({ repo: "acme/docs", ref: "main" }), { prefix: "/docs" })
-    const content = defineContent({ access: "public", sources: { docs: docs() }, logger: false })
-    cleanup.push(() => content.dispose())
+    const content = createContent({ access: "public", sources: { docs: docs() } })
     expect((await content.get("/docs/guide"))?.data.title).toBe("Guide")
-    const cold = defineContent({ access: "public", sources: { docs: docs() }, logger: false })
-    cleanup.push(() => cold.dispose())
+    const cold = createContent({ access: "public", sources: { docs: docs() } })
     expect((await cold.get("/docs/guide"))?.data.title).toBe("Guide")
     expect((await cold.sources.head("docs")).cache).toMatchObject({ hits: { kv: 1 }, misses: 0 })
   })
@@ -651,10 +602,7 @@ describe("commit cache", () => {
 
 describe("hubContent() and KV", () => {
   async function transform(plugins: string[], command: "build" | "serve" = "serve") {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-content-head-vite-"))
-    cleanup.push(() => rm(root, { recursive: true, force: true }))
-    await mkdir(join(root, "server"))
-    await writeFile(join(root, "server/content.ts"), "export default {}\n")
+    const root = await createTempDir("vitehub-content-head-vite-", { "server/content.ts": "export default {}\n" })
     const plugin = hubContent()
     const configResolved = plugin.configResolved as (config: unknown) => void
     configResolved({ root, plugins: plugins.map(name => ({ name })), resolve: { alias: [] } })

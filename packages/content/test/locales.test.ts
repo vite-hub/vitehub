@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
 import { openWorkspaceFiles } from "@vite-hub/workspace/internal/files"
@@ -6,42 +6,24 @@ import { lineageDigest, staleDerivedFiles } from "@vite-hub/workspace/lineage"
 
 import { documents } from "../src/collections.ts"
 import { contentHead } from "../src/head.ts"
-import { defineContent } from "../src/index.ts"
 import { contentPreviewDraftTag } from "../src/preview.ts"
-import { historyWorkspace } from "./history-workspace.ts"
+import { rejection } from "./support/temp.ts"
+import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
 import type { DefineContentSeoOptions } from "../src/sitemap.ts"
-
-const cleanup: Array<() => Promise<void> | void> = []
-
-afterEach(async () => {
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
 
 const fields = { title: z.string().min(1) }
 
 async function setup(options: { url?: string, seo?: DefineContentSeoOptions } = {}) {
-  const workspace = await historyWorkspace(cleanup)
-  const content = defineContent({
+  const workspace = await createHistoryWorkspace()
+  const content = createContent({
     workspace,
     collections: {
       docs: documents({ path: "docs/{locale}/**/*.md", locales: ["en", "es"], fields, ...(options.url ? { url: options.url } : {}) }),
     },
     ...(options.seo ? { seo: options.seo } : {}),
-    logger: false,
   })
-  cleanup.push(() => content.dispose())
   return { content, docs: content.collection("docs"), workspace }
-}
-
-async function rejection(promise: Promise<unknown>): Promise<any> {
-  try {
-    await promise
-  }
-  catch (error) {
-    return error
-  }
-  throw new Error("Expected the promise to reject.")
 }
 
 async function draftBytes(workspace: string, path: string): Promise<Uint8Array> {
@@ -292,8 +274,8 @@ describe("documents() with locales", () => {
   })
 
   it("prefixes translations when a URL field name starts with locale", async () => {
-    const content = defineContent({
-      workspace: await historyWorkspace(cleanup),
+    const content = createContent({
+      workspace: await createHistoryWorkspace(),
       collections: {
         docs: documents({
           path: "docs/{locale}/*.md",
@@ -303,9 +285,7 @@ describe("documents() with locales", () => {
         }),
       },
       seo: { site: "https://example.com", sitemap: true },
-      logger: false,
     })
-    cleanup.push(() => content.dispose())
     const docs = content.collection("docs")
     await docs.save("guide", { data: { title: "Guide", localeSlug: "manual" } })
     expect(await docs.get("guide", { ref: "draft", locale: "es" })).toMatchObject({ url: "/es/docs/manual/guide", fallback: true })
@@ -321,9 +301,8 @@ describe("documents() with locales", () => {
   })
 
   it("leaves a collection without locales as it was", async () => {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({ workspace, collections: { posts: documents({ path: "posts/*.md", fields }) } })
     const posts = content.collection("posts")
     const saved = await posts.save("hello", { data: { title: "Hello" } })
     expect(saved).not.toHaveProperty("locale")
@@ -334,10 +313,9 @@ describe("documents() with locales", () => {
   })
 
   it("reads a locale field in the url of a collection without locales", async () => {
-    const workspace = await historyWorkspace(cleanup)
+    const workspace = await createHistoryWorkspace()
     const posts = documents({ path: "posts/*.md", url: "/:locale/blog/:id", fields: { title: z.string(), locale: z.string() } })
-    const content = defineContent({ workspace, collections: { posts }, logger: false })
-    cleanup.push(() => content.dispose())
+    const content = createContent({ workspace, collections: { posts } })
     await content.collection("posts").save("hello", { data: { title: "Hola", locale: "es" } })
     await content.publish({ collection: "posts" })
     expect(await content.resolve("/es/blog/hello")).toEqual({ collection: "posts", id: "hello" })

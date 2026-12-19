@@ -1,55 +1,18 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
-import { kv } from "@vite-hub/kv"
-import { enableViteHubTestMode } from "@vite-hub/runtime/internal/test-mode-setup"
 import { github } from "@vite-hub/source"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 
-import { createFakeGitHub } from "../../workspace/test/fake-github.ts"
 import { documents, singleton } from "../src/collections.ts"
-import { defineContent, registerContentKV } from "../src/index.ts"
-import { historyWorkspace } from "./history-workspace.ts"
+import { useGitHubSourceTest } from "./support/github.ts"
+import { markdownPage as page } from "./support/temp.ts"
+import { createContent, createHistoryWorkspace } from "./support/workspace.ts"
 
-import type { MockInstance } from "vitest"
-import type { FakeGitHub } from "../../workspace/test/fake-github.ts"
+const { fake, warned } = useGitHubSourceTest({ prefix: "vitehub-content-history-" })
 
-const cleanup: Array<() => Promise<void> | void> = []
-let fake: FakeGitHub
-let warn: MockInstance<typeof console.warn>
-
-const page = (title: string) => `---\ntitle: ${title}\n---\nBody\n`
 const at = (day: number) => `2026-10-${String(day).padStart(2, "0")}T08:00:00.000Z`
 
-beforeEach(async () => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-content-history-"))
-  enableViteHubTestMode({ root })
-  cleanup.push(async () => {
-    await enableViteHubTestMode({ root }).reset()
-    Reflect.deleteProperty(globalThis, Symbol.for("vitehub.test"))
-    await rm(root, { recursive: true, force: true })
-  })
-  fake = createFakeGitHub({ owner: "acme", repo: "docs" })
-  vi.stubGlobal("fetch", vi.fn(fake.fetch))
-  vi.stubEnv("VITEHUB_GITHUB_TOKEN", "token")
-  vi.stubEnv("FORGES_GITHUB_TOKEN", "")
-  warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-  registerContentKV(kv)
-  cleanup.push(() => registerContentKV(undefined))
-})
-
-afterEach(async () => {
-  vi.unstubAllGlobals()
-  vi.unstubAllEnvs()
-  warn.mockRestore()
-  for (const dispose of cleanup.splice(0).reverse()) await dispose()
-})
-
 function server() {
-  const content = defineContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main", root: "content" }) }, logger: false })
-  cleanup.push(() => content.dispose())
-  return content
+  return createContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main", root: "content" }) } })
 }
 
 const commitLists = () => fake.requests.filter(request => request.path === "/repos/acme/docs/commits")
@@ -103,11 +66,9 @@ describe("content.history() for github() Sources", () => {
   it("keeps the cache of another Source root apart", async () => {
     fake.commit("main", { "en/guide.md": page("Guide"), "es/guide.md": page("Guía") }, { message: "Add both" })
     fake.commit("main", { "es/guide.md": page("Guía v2") }, { message: "Edit the Spanish guide" })
-    const english = defineContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main", root: "en" }) }, logger: false })
-    cleanup.push(() => english.dispose())
+    const english = createContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main", root: "en" }) } })
     expect((await english.history("/guide"))!.entries.map(entry => entry.message)).toEqual(["Add both"])
-    const spanish = defineContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main", root: "es" }) }, logger: false })
-    cleanup.push(() => spanish.dispose())
+    const spanish = createContent({ access: "public", sources: { docs: github({ repo: "acme/docs", ref: "main", root: "es" }) } })
     expect((await spanish.history("/guide"))!.entries.map(entry => entry.message)).toEqual(["Edit the Spanish guide", "Add both"])
   })
 
@@ -148,16 +109,15 @@ describe("content.history() for github() Sources", () => {
     expect(await content.history("/guide")).toEqual({ entries: [] })
     await content.history("/guide")
     expect(commitLists()).toHaveLength(0)
-    const warnings = warn.mock.calls.map(([message]) => String(message)).filter(message => message.includes("CONTENT_R0040"))
+    const warnings = warned("CONTENT_R0040")
     expect(warnings).toEqual([expect.stringContaining(`content.history() returned no entries for Content source "docs"`)])
   })
 })
 
 describe("content.history() for collections", () => {
   it("lists published revisions only", async () => {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({ workspace, collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string() } }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({ workspace, collections: { posts: documents({ path: "posts/**/*.md", fields: { title: z.string() } }) } })
     const posts = content.collection("posts")
 
     await posts.save("hello", { data: { title: "Hello" }, body: "One\n" })
@@ -175,18 +135,16 @@ describe("content.history() for collections", () => {
     expect(next!.entries).toEqual([expect.objectContaining({ id: first.revision!.id })])
   })
   it("lists the history of a singleton page", async () => {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({ workspace, collections: { home: singleton({ path: "home.md", url: "/", fields: { title: z.string() } }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({ workspace, collections: { home: singleton({ path: "home.md", url: "/", fields: { title: z.string() } }) } })
     await content.collection("home").save({ data: { title: "Home" }, body: "Hi\n" })
     const published = await content.publish({ collection: "home", message: "Ship home" })
     expect(await content.history("/")).toEqual({ entries: [expect.objectContaining({ id: published.revision!.id, message: "Ship home" })] })
   })
 
   it("lists the source locale history of a page that falls back to it", async () => {
-    const workspace = await historyWorkspace(cleanup)
-    const content = defineContent({ workspace, collections: { docs: documents({ path: "docs/{locale}/**/*.md", locales: ["en", "es"], fields: { title: z.string() } }) }, logger: false })
-    cleanup.push(() => content.dispose())
+    const workspace = await createHistoryWorkspace()
+    const content = createContent({ workspace, collections: { docs: documents({ path: "docs/{locale}/**/*.md", locales: ["en", "es"], fields: { title: z.string() } }) } })
     await content.collection("docs").save("guide", { data: { title: "Guide" }, body: "One\n" })
     const published = await content.publish({ collection: "docs", ids: ["guide"], message: "Ship guide" })
     const english = await content.history("/guide")
