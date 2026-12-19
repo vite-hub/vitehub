@@ -148,7 +148,7 @@ async function tempRoot(prefix: string) {
   return root
 }
 
-function githubWebhookAgent(run: () => unknown, prompt = "preserve execution") {
+function githubWebhookAgent(run: (...args: never[]) => unknown, prompt = "preserve execution") {
   return defineAgent({
     channels: {
       github: github({
@@ -4857,11 +4857,17 @@ describe("server helpers", () => {
             resolve: admitChat,
           },
         }),
-        telegramChat(adapter, {
+        defineChatCapability({
           identity: ({ adapter, author }) => `${adapter}:${author.userId}`,
+          platforms: {
+            telegram: () => adapter as never,
+          },
           transcripts: {
             maxPerUser: 50,
             retention: "30d",
+          },
+          webhooks: {
+            telegram: {},
           },
         }),
       ],
