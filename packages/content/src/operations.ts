@@ -9,13 +9,14 @@ import { compileDocumentsPath, parseDocumentFile, renderDocumentFile } from "./d
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { dispatchContentRender } from "./preview.ts"
 import { contentWriteRequestBytes } from "./results.ts"
+import { rebaseOperation, revertOperation } from "./operations-overrides.ts"
 import { renameOperation } from "./operations-rename.ts"
 import { contentMissingReferences, contentReferenceFields, contentUsedIn, documentReferences } from "./reference.ts"
 import { redactRenameRevision } from "./renames.ts"
 import { schemaOperation } from "./operations-schema.ts"
 import { siteOrigin } from "./sitemap.ts"
 import { contentSourceHeadsRuntime } from "./source-heads.ts"
-import { attempt, contentModuleKey, contentRuntime, digest, documentId, errorCode, expectation, guard, invalid, leaseOption, limit, metadata, notFound, optionalText, readableCollections, readableRename, ref, selected, statusesOf, text, withStatus, write } from "./operation-helpers.ts"
+import { attempt, contentModuleKey, contentRuntime, digest, documentId, errorCode, expectation, guard, invalid, leaseOption, limit, metadata, notFound, optionalText, readableCollections, readableRename, ref, saveResult, selected, statusesOf, text, withStatus, write } from "./operation-helpers.ts"
 import { titleOf } from "./title-case.ts"
 
 import type { AnyOperation } from "@vite-hub/internal/operations"
@@ -203,6 +204,8 @@ const list = defineOperation({
           updatedAt: item.updatedAt,
         }
         if (selectedRef === "draft" && status?.issues) entry.issues = status.issues
+        if (status?.origin) entry.origin = status.origin
+        if (status?.base?.changed) entry.baseChanged = true
         if (item.url !== undefined) entry.url = item.url
         return entry
       }),
@@ -562,12 +565,6 @@ const save = defineOperation({
   report: () => "Saved the document to the draft.",
 })
 
-function saveResult(document: { collection: string, digest: string, id: string, issues?: ContentFieldIssue[] | undefined, path: string, revision: string }): ContentDevSaveResult {
-  const result: ContentDevSaveResult = { collection: document.collection, digest: document.digest, id: document.id, path: document.path, revision: document.revision }
-  if (document.issues?.length) result.issues = document.issues
-  return result
-}
-
 const remove = defineOperation({
   cli: { command: ["content", "delete"], positional: ["collection", "id"] },
   description: "Delete one document from the draft, pinned to the draft digest that you read. The next publish deletes it from the site. Fails while someone else holds the edit lease.",
@@ -591,10 +588,11 @@ const remove = defineOperation({
     const options: ContentWriteOptions = { ifDigest: input.ifDigest, metadata: metadata(ctx), ...leaseOption(input.lease, ctx) }
     if (input.message !== undefined) options.message = input.message
     await collection.remove(id, options)
+    if (collection.kind === "documents" && (await collection.status(id))?.hidden) return { collection: collection.name, hidden: true, id }
     return { collection: collection.name, id }
   }),
   section: "content",
-  report: () => "Deleted the document from the draft.",
+  report: output => output.hidden ? "Hidden for this tenant on the draft. The next publish hides the base document from its site." : "Deleted the document from the draft.",
 })
 
 const restore = defineOperation({
@@ -916,4 +914,4 @@ const check = defineOperation({
 })
 
 /** The Content operations. The Console, `vitehub content`, and agents call them. `content.can()` is the policy. */
-export const contentOperations: readonly AnyOperation[] = [collections, schemaOperation, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, renameOperation, restore, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check, snapshot]
+export const contentOperations: readonly AnyOperation[] = [collections, schemaOperation, list, resolveDocument, show, status, diff, share, render, revisions, save, remove, renameOperation, restore, revertOperation, rebaseOperation, publish, schedule, unschedule, schedules, sitemap, previews, head, advance, pin, unpin, check, snapshot]

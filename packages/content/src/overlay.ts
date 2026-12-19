@@ -40,6 +40,8 @@ export interface ContentBaseRevision {
 /** Reads the base content for tenant runtimes. Undefined before the base publishes. */
 export interface ContentBaseReader {
   published(): Promise<ContentBaseRevision | undefined>
+  /** The base documents at one revision of the base content, for a tenant's merged revision read by its key. */
+  revision(id: string): Promise<ContentBaseRevision>
   /** The text that a base document had when its digest was `digest`, from the published history of the base. */
   text(path: string, digest: string): Promise<string | undefined>
 }

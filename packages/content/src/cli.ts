@@ -11,12 +11,14 @@ import { isRecordOrFunction as isRecord } from "@vite-hub/internal/object"
 
 import { contentErrorDiagnostics } from "./error-diagnostics.ts"
 import { contentPreviewComment, postContentPreviewComment } from "./preview-comment.ts"
+import { booleanOptions, contentCommands, optionHelp, optionUsage, valueOptions } from "./cli-commands.ts"
 import { renderContentSitemap } from "./sitemap.ts"
 
 import type { ViteHubCliConsoleRoute, ViteHubCliContext, ViteHubCliContributor, ViteHubCliStreams } from "@vite-hub/internal/cli"
 import type { Failure } from "@vite-hub/internal/operations"
 import type { JsonSchema } from "comark-content"
 import type { ContentCheckResult } from "./check.ts"
+import type { ContentCliCommand } from "./cli-commands.ts"
 import type { ContentDocumentStatus, ContentRef } from "./collections-types.ts"
 import type { ContentFieldIssue } from "./documents.ts"
 import type { ContentSchedule, ContentScheduleStatus } from "./schedules.ts"
@@ -28,6 +30,7 @@ import type {
   ContentDevListResult,
   ContentDevPreviewsResult,
   ContentDevPublishResult,
+  ContentDevRebaseResult,
   ContentDevRemoveResult,
   ContentDevRenameResult,
   ContentDevRevisionsResult,
@@ -52,23 +55,6 @@ export interface ContentCliOptions {
    */
   editor?: (file: string) => Promise<void>
   fetch?: typeof fetch
-}
-
-type ContentCliOption =
-  | "at" | "collection" | "cursor" | "dir" | "dry-run" | "file" | "id" | "if-digest" | "ignore" | "limit" | "max-age" | "media"
-  | "message" | "override-lease" | "page-url" | "post" | "pr" | "publish" | "ref" | "revision" | "schema" | "search" | "sha" | "site"
-  | "status" | "title-template" | "xml" | "yes"
-
-type ContentCliCommandName =
-  | "collections" | "list" | "get" | "status" | "diff" | "share" | "revisions" | "edit" | "delete" | "rename" | "restore"
-  | "publish" | "schedule" | "scheduled" | "unschedule" | "sitemap" | "schema" | "previews" | "head" | "advance" | "pin" | "unpin"
-  | "check" | "infer" | "import" | "export" | "load"
-
-interface ContentCliCommand {
-  description: string
-  name: ContentCliCommandName
-  options: readonly ContentCliOption[]
-  positionals: readonly string[]
 }
 
 interface ParsedContentArgs {
@@ -130,101 +116,6 @@ const contentDevTargetErrors = {
   missingValue: usageError,
   unknownOption: usageError,
 }
-
-const contentCommands: readonly ContentCliCommand[] = [
-  { description: "List collections and singletons with their fields and document counts.", name: "collections", options: [], positionals: [] },
-  { description: "Show a collection's fields, paths, format, URL pattern, and Comark components with their props. --json also prints the JSON Schema.", name: "schema", options: [], positionals: ["collection"] },
-  { description: "List the documents of a collection with their state, title, and field issues. Reads the draft unless --ref published.", name: "list", options: ["ref", "search", "limit", "cursor"], positionals: ["collection"] },
-  { description: "Print the stored file of one document, frontmatter included, and its field issues. Omit the id for a singleton.", name: "get", options: ["ref"], positionals: ["collection", "id?"] },
-  { description: "Show whether each document is draft, published, changed, or deleted, with field issues and schedules.", name: "status", options: [], positionals: ["collection?", "id?"] },
-  { description: "Print a unified diff of one document from published to draft, frontmatter included. Omit the id for a singleton.", name: "diff", options: [], positionals: ["collection", "id?"] },
-  { description: "Print a token-free link to the draft of one document. It opens the draft on the page of the document for a person who is signed in to the Console. The person who opens it must have draft read access. Omit the id for a singleton.", name: "share", options: [], positionals: ["collection", "id?"] },
-  { description: "List the revisions that saved, removed, restored, or published one document, newest first.", name: "revisions", options: ["ref", "limit", "cursor"], positionals: ["collection", "id?"] },
-  { description: "Edit the draft of one document in $EDITOR, or save it from --file. Fails while someone else holds the edit lease, unless --override-lease.", name: "edit", options: ["file", "if-digest", "message", "override-lease"], positionals: ["collection", "id?"] },
-  { description: "Delete one document from the draft. The next publish deletes it from the site. Asks for confirmation unless --yes. Fails while someone else holds the edit lease, unless --override-lease.", name: "delete", options: ["message", "override-lease", "yes"], positionals: ["collection", "id?"] },
-  { description: "Move one document and its translations to a new id on the draft, pinned to the draft you read. The site keeps the old URL until the next publish. Fails when the new id exists or a schedule for the old id is pending.", name: "rename", options: ["message", "override-lease"], positionals: ["collection", "id", "to"] },
-  { description: "Save the version of one document from an earlier revision as its draft. Publishes nothing. Fails while someone else holds the edit lease, unless --override-lease.", name: "restore", options: ["revision", "message", "override-lease"], positionals: ["collection", "id?"] },
-  { description: "Publish the listed draft documents in one revision, pinned to the digests shown. Asks for confirmation unless --yes. A draft saved after the list fails the publish.", name: "publish", options: ["collection", "id", "message", "dry-run", "yes"], positionals: [] },
-  { description: "Publish the listed source-locale drafts at a later time, pinned to the digests shown. A Schedule Definition that calls content.publishDue() runs it.", name: "schedule", options: ["at", "collection", "id", "message", "dry-run", "yes"], positionals: [] },
-  { description: "List pending, overdue, and failed schedules, earliest first.", name: "scheduled", options: ["status"], positionals: ["collection?", "id?"] },
-  { description: "Cancel a pending schedule, or dismiss a failed one.", name: "unschedule", options: [], positionals: ["schedule"] },
-  { description: "Print the sitemap URLs of published documents of collections, and documents of Sources, with a url.", name: "sitemap", options: ["site", "xml"], positionals: [] },
-  { description: "Print the Markdown comment with the /pr/<number> preview link of each page that a pull request adds or changes, signed when the pull request is private. --post creates or updates that one comment on GitHub with VITEHUB_GITHUB_TOKEN.", name: "previews", options: ["pr", "post", "site", "max-age"], positionals: ["action"] },
-  { description: "Show the commit that each github() Source serves, the rejected commit, the last webhook delivery, and what holds the head back.", name: "head", options: [], positionals: ["source?"] },
-  { description: "Move the head of a github() Source to the latest commit of its branch when every document parses and `content check` finds no error. Exits 1 when the head is held back.", name: "advance", options: [], positionals: ["source?"] },
-  { description: "Serve one full commit SHA of a github() Source until unpin, for example to roll back. The commit must parse and pass the check.", name: "pin", options: [], positionals: ["sha", "source?"] },
-  { description: "Remove the pin of a github() Source and move its head to the latest valid commit of its branch.", name: "unpin", options: [], positionals: ["source?"] },
-  { description: "Check documents for frontmatter that does not match the schema, links to missing pages or headings, and title and description rules. Without a Source name it also checks each document of each collection on --ref (default published) against its fields, and warns about references with no target. With --dir it checks a folder without a running app. Exits 1 on errors.", name: "check", options: ["ref", "sha", "dir", "page-url", "schema", "site", "ignore", "title-template"], positionals: ["source?"] },
-  { description: "Read the frontmatter of existing files and print the documents() call that describes them, with each field's type and whether it is optional. --json also lists the files that disagree on a type. It writes no file and needs no running app.", name: "infer", options: [], positionals: ["pattern"] },
-  { description: "Save each Markdown, JSON, or YAML file of a folder as a draft of a collection. The id is the file path below the folder, without the extension. A file with field issues is still saved. A file that the draft already holds is skipped. Exits 1 when a write fails.", name: "import", options: ["dry-run", "publish", "message", "override-lease"], positionals: ["collection", "dir"] },
-  { description: "Export one published revision and its referenced Blob files to a new archive.", name: "export", options: ["media"], positionals: ["file"] },
-  { description: "Check an archive against this app. Pass --yes to copy missing files and publish missing documents.", name: "load", options: ["media", "yes"], positionals: ["file"] },
-]
-
-const optionUsage: Record<ContentCliOption, string> = {
-  "at": "--at <time>",
-  "collection": "[--collection <name>]",
-  "cursor": "[--cursor <cursor>]",
-  "dir": "[--dir <folder>]",
-  "dry-run": "[--dry-run]",
-  "file": "[--file <path>|-]",
-  "id": "[--id <id>...]",
-  "if-digest": "[--if-digest <digest>]",
-  "media": "[--media <store:path>...]",
-  "ignore": "[--ignore <path>...]",
-  "limit": "[--limit <n>]",
-  "max-age": "[--max-age <seconds>]",
-  "message": "[--message <text>]",
-  "override-lease": "[--override-lease]",
-  "page-url": "[--page-url <pattern>]",
-  "post": "[--post]",
-  "pr": "--pr <number>",
-  "publish": "[--publish]",
-  "ref": "[--ref draft|published]",
-  "revision": "--revision <id>",
-  "schema": "[--schema <file>]",
-  "search": "[--search <text>]",
-  "sha": "[--sha <sha>]",
-  "site": "[--site <url>]",
-  "status": "[--status pending|overdue|failed]",
-  "title-template": "[--title-template <pattern>]",
-  "xml": "[--xml]",
-  "yes": "[--yes]",
-}
-
-const optionHelp: Record<ContentCliOption, string> = {
-  "at": "  --at <time>          When to publish: an ISO timestamp with a time zone, such as 2026-10-20T09:00:00+02:00.",
-  "collection": "  --collection <name>  Select one collection. Omit it to select every collection.",
-  "cursor": "  --cursor <cursor>    Continue after this cursor. The command prints the next cursor.",
-  "dir": "  --dir <folder>       Check this folder of the working tree as one Source, without a running app. For CI.",
-  "dry-run": "  --dry-run            List the changes, with each draft digest and field issue count, and change nothing.",
-  "file": "  --file <path>        Save this file as the draft instead of opening an editor. `-` reads standard input.",
-  "id": "  --id <id>            Select only this document of --collection. Repeatable.",
-  "if-digest": "  --if-digest <digest> Save only if the draft still has this digest, as `get --json` prints it.",
-  "media": "  --media <store:path> Allow a referenced Blob file or folder (trailing /), such as default:covers/. Repeatable.",
-  "ignore": "  --ignore <path>      With --dir: a link target that another route serves, such as /docs/*/diagnostics/**. Repeatable.",
-  "limit": "  --limit <n>          Show at most n entries. Defaults to 20 for revisions and 50 for list. Maximum 100.",
-  "max-age": "  --max-age <seconds>  How long signed links work: 3600 (one hour) by default, 86400 at most.",
-  "message": "  --message <text>     Revision message.",
-  "override-lease": "  --override-lease     Write even while another session holds the edit lease of the document.",
-  "page-url": "  --page-url <pattern> With --dir: the page URL of each document, such as /blog/:id. Defaults to the document path.",
-  "post": "  --post               Create or update the comment on GitHub with VITEHUB_GITHUB_TOKEN instead of printing it.",
-  "pr": "  --pr <number>        The pull request of the github() Source that previews read.",
-  "publish": "  --publish            Publish the imported drafts in one revision after the import.",
-  "ref": "  --ref <ref>          `draft` or `published`. Defaults to `draft`, and to `published` for check. For revisions, `draft` lists saves and `published` publishes.",
-  "revision": "  --revision <id>      The revision to restore from, as `vitehub content revisions` lists it.",
-  "schema": "  --schema <file>      With --dir: a JSON Schema file that the frontmatter must match.",
-  "search": "  --search <text>      Only documents whose search fields contain the text.",
-  "sha": "  --sha <sha>          Check this full commit SHA of a github() Source, or of the collections on the GitHub store when the app has no github() Source.",
-  "site": "  --site <url>         Public origin of the URLs. Defaults to defineContent({ seo: { site } }).",
-  "status": "  --status <status>    Only pending, overdue, or failed schedules.",
-  "title-template": "  --title-template <p> With --dir: the <title> pattern of the site, such as \"%s · ViteHub\", for the title length rule.",
-  "xml": "  --xml                Print the sitemap XML that /sitemap.xml serves.",
-  "yes": "  --yes, -y            Do it without asking for confirmation.",
-}
-
-const booleanOptions = Object.entries({ "dry-run": "dryRun", "override-lease": "overrideLease", "post": "post", "publish": "publish", "xml": "xml", "yes": "yes" } as const)
-const valueOptions = ["at", "collection", "cursor", "dir", "file", "id", "if-digest", "ignore", "limit", "max-age", "media", "message", "page-url", "pr", "ref", "revision", "schema", "search", "sha", "site", "status", "title-template"] as const
 
 function commandUsage(command: ContentCliCommand): string {
   const positionals = command.positionals.map(name => name.endsWith("?") ? ` [${name.slice(0, -1)}]` : ` <${name}>`).join("")
@@ -441,8 +332,10 @@ function writeCollections(result: ContentDevCollectionsResult, context: ContentC
   context.stdout.write(`${lines.join("\n")}\n`)
 }
 
-function statusNotes(status: Pick<ContentDocumentStatus, "issues" | "schedule" | "translations">): string {
-  const notes: string[] = []
+function statusNotes(status: Pick<ContentDocumentStatus, "issues" | "origin" | "hidden" | "schedule" | "translations"> & { baseChanged?: boolean }): string {
+  const notes: string[] = status.origin ? [status.origin] : []
+  if (status.hidden) notes.push("hidden")
+  if (status.baseChanged) notes.push("base changed")
   if (status.issues) notes.push(plural(status.issues, "issue"))
   for (const [locale, state] of Object.entries(status.translations ?? {})) {
     if (state !== "current") notes.push(`${locale} ${state}`)
@@ -477,7 +370,7 @@ function writeStatus(result: ContentDevStatusResult, context: ContentCliContext)
   const stateOf = (document: ContentDocumentStatus) => document.renamedFrom === undefined ? document.state : "rename"
   const width = Math.max(...documents.map(document => stateOf(document).length))
   if (documents.length) context.stdout.write(`${documents.map((document) => {
-    const notes = statusNotes(document)
+    const notes = statusNotes({ ...document, baseChanged: document.base?.changed === true })
     const from = document.renamedFrom === undefined ? "" : `${document.collection}/${document.renamedFrom} to `
     return `${stateOf(document).padEnd(width)}  ${from}${document.collection}/${document.id}${notes ? `  (${notes})` : ""}`
   }).join("\n")}\n`)
@@ -491,7 +384,8 @@ function writeList(result: ContentDevListResult, context: ContentCliContext): vo
     const id = Math.max(...result.items.map(item => item.id.length))
     context.stdout.write(`${result.items.map((item) => {
       const title = item.title === item.id ? "" : `  ${item.title}`
-      return `${item.state.padEnd(state)}  ${item.id.padEnd(id)}${title}${item.issues ? `  (${plural(item.issues, "issue")})` : ""}`.trimEnd()
+      const notes = statusNotes(item)
+      return `${item.state.padEnd(state)}  ${item.id.padEnd(id)}${title}${notes ? `  (${notes})` : ""}`.trimEnd()
     }).join("\n")}\n`)
   }
   if (result.cursor) context.stderr.write(`${result.total} documents. Next page: --cursor ${result.cursor}\n`)
@@ -809,9 +703,11 @@ interface ContentDevResults {
   pin: ContentSourceHead
   previews: ContentDevPreviewsResult
   publish: ContentDevPublishResult
+  rebase: ContentDevRebaseResult
   remove: ContentDevRemoveResult
   rename: ContentDevRenameResult
   restore: ContentDevSaveResult
+  revert: ContentDevSaveResult
   revisions: ContentDevRevisionsResult
   save: ContentDevSaveResult
   schema: ContentDevSchemaResult
@@ -998,7 +894,8 @@ async function runRemove(parsed: ParsedContentArgs, context: ContentCliContext, 
   const shown = await call("show", target)
   if (shown.failure) return writeFailure(parsed, context, shown.failure)
   const document = `${shown.result.collection}/${shown.result.id}`
-  if (!parsed.yes && !parsed.json) context.stderr.write(`Delete ${document} from the draft. The next publish deletes it from the site.\n`)
+  const hides = shown.result.status?.origin === "base" || shown.result.status?.origin === "override"
+  if (!parsed.yes && !parsed.json) context.stderr.write(hides ? `Hide ${document} for this tenant on the draft. The next publish hides it from the site.\n` : `Delete ${document} from the draft. The next publish deletes it from the site.\n`)
   const declined = await confirmWrite(parsed, context, options, "Delete")
   if (declined !== undefined) return declined
   const removed = await call("remove", {
@@ -1009,7 +906,31 @@ async function runRemove(parsed: ParsedContentArgs, context: ContentCliContext, 
   })
   if (removed.failure) return writeSaveFailure(parsed, context, removed.failure, document, undefined, "Run the command again.")
   if (parsed.json) context.stdout.write(`${JSON.stringify(removed.result, null, 2)}\n`)
-  else context.stdout.write(`Deleted ${document} from the draft. Publish to delete it from the site.\n`)
+  else context.stdout.write(removed.result.hidden ? `Hid ${document} for this tenant on the draft. Publish to hide it from the site.\n` : `Deleted ${document} from the draft. Publish to delete it from the site.\n`)
+  return 0
+}
+
+async function runOverride(operation: "rebase" | "revert", parsed: ParsedContentArgs, context: ContentCliContext, call: ContentDevCall): Promise<number> {
+  const shown = await call("status", { collection: parsed.collection, id: parsed.id })
+  if (shown.failure) return writeFailure(parsed, context, shown.failure)
+  const [status] = shown.result.documents
+  const document = `${parsed.collection}/${parsed.id}`
+  const done = await call(operation, {
+    collection: parsed.collection,
+    id: parsed.id,
+    ifDigest: status?.draft ?? null,
+    ...(parsed.message === undefined ? {} : { message: parsed.message }),
+    ...(parsed.overrideLease ? { lease: "override" } : {}),
+  })
+  if (done.failure) return writeSaveFailure(parsed, context, done.failure, document, undefined, "Run the command again.")
+  const result = done.result
+  if (parsed.json) context.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+  if ("conflicts" in result) {
+    const parts = result.conflicts.map(conflict => "field" in conflict ? conflict.field : "body")
+    if (!parsed.json) context.stderr.write(`The base and this tenant both changed ${document} in: ${parts.join(", ")}. Nothing was saved. Edit the draft, or revert it to the base document.\n`)
+    return 1
+  }
+  if (!parsed.json) context.stdout.write(`${operation === "rebase" ? "Merged the base changes into" : "Reverted"} ${document}${operation === "rebase" ? "" : " to the base document"} on the draft as ${shortDigest(result.digest)}. Publish to put it on the site.\n`)
   return 0
 }
 
@@ -1164,6 +1085,9 @@ async function runContentCommand(command: ContentCliCommand, args: string[], con
       return await runRename(parsed, context, call)
     case "restore":
       return await runRestore(parsed, context, call)
+    case "rebase":
+    case "revert":
+      return await runOverride(command.name, parsed, context, call)
     case "advance":
     case "pin":
     case "unpin":

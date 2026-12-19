@@ -10,12 +10,16 @@ import type { ContentCollectionsOptions } from "./collections-types.ts"
 
 /**
  * The seed files that later deploys update: those of collections with `tenants: "override"`. A changed file reaches
- * `published` while the newest published revision that touched its path is a seed, so an editor's change or deletion
- * stays. The draft takes it where it still matches published. The draft commits first, so a start that stops between
- * the two commits finishes on the next one.
+ * `published`, and a file gone from the seed leaves it, while the newest published revision that touched its path is a
+ * seed, so an editor's change or deletion stays. The draft takes the change where it still matches published. The draft
+ * commits first, so a start that stops between the two commits finishes on the next one.
  */
 export interface SeedUpdates {
+  /** The folders that hold documents; `match` picks the seed files among them. */
+  folders(): string[]
   match(path: string): boolean
+  /** Runs the published commit as a publish, the only write that may delete a published document. */
+  publishing<T>(commit: () => Promise<T>): Promise<T>
   updated(paths: string[]): Promise<unknown>
 }
 
@@ -88,26 +92,36 @@ async function updateSeed(retained: WorkspaceRetainedHistory, files: Readonly<Re
     const [view, draftView] = await Promise.all([retained.open(published.id), draft && retained.open(draft.id)])
     const put: Record<string, string> = {}
     const drafted: Record<string, string> = {}
-    for (const [path, text] of Object.entries(files)) {
+    const removed: string[] = []
+    const undrafted: string[] = []
+    const listed = (await Promise.all(updates.folders().map(folder => view.list(folder, { recursive: true })))).flat()
+    const gone = new Set(listed.flatMap(entry => entry.type === "file" && updates.match(entry.path) && !Object.hasOwn(files, entry.path) ? [entry.path] : []))
+    for (const [path, text] of [...Object.entries(files), ...[...gone].map(path => [path, null] as const)]) {
       if (!updates.match(path)) continue
       const current = await textAt(view, path)
       if (current === text) continue
       const [last] = (await retained.list({ ref: "published", path, limit: 1 })).revisions
       if (last && Reflect.get(Object(last.metadata?.content), "action") !== "seed") continue
+      const unchanged = draftView && await textAt(draftView, path) === current
+      if (text === null) {
+        removed.push(path)
+        if (unchanged) undrafted.push(path)
+        continue
+      }
       put[path] = text
-      if (draftView && await textAt(draftView, path) === current) drafted[path] = text
+      if (unchanged) drafted[path] = text
     }
-    if (!Object.keys(put).length) return
+    if (!Object.keys(put).length && !removed.length) return
     const message = "Update Content documents from seed"
     try {
-      if (draft && Object.keys(drafted).length) await retained.commit({ ref: "draft", ifHead: draft.id, changes: { put: drafted }, message, metadata: { content: { action: "seed" }, lease: "override" } })
-      await retained.commit({ ref: "published", ifHead: published.id, changes: { put }, message, metadata: { content: { action: "seed" } } })
+      if (draft && (Object.keys(drafted).length || undrafted.length)) await retained.commit({ ref: "draft", ifHead: draft.id, changes: { put: drafted, delete: undrafted }, message, metadata: { content: { action: "seed" }, lease: "override" } })
+      await updates.publishing(() => retained.commit({ ref: "published", ifHead: published.id, changes: { put, delete: removed }, message, metadata: { content: { action: "seed" } } }))
     }
     catch (error) {
       if (!isWorkspaceConflict(error) || attempt >= 8) throw error
       continue
     }
-    await updates.updated(Object.keys(put))
+    await updates.updated([...Object.keys(put), ...removed])
     return
   }
 }
