@@ -1,12 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 
 import { collectViteHubDefinitionInspectors } from "@vite-hub/internal/inspect"
 import { nitro as nitroPlugin } from "nitro/vite"
 import { resolveConfig } from "vite"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { collectWorkspaceContributions } from "../src/build/contributions.ts"
 import { createWorkspaceRegistryContents, createWorkspaceVirtualRegistryContents, discoverViteWorkspaceDefinitions } from "../src/build/discovery.ts"
@@ -16,16 +15,11 @@ import { createWorkspaceNitroConfig, hubWorkspace } from "../src/vite.ts"
 import type { CollectedWorkspaceContribution, WorkspaceContributingPlugin } from "../src/vite.ts"
 import type { Nitro } from "nitro/types"
 import type { Plugin } from "vite"
+import { tempDir } from "./support/temp.ts"
 
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(path => rm(path, { force: true, recursive: true })))
-})
 
 async function createRoot() {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-workspace-contributions-"))
-  tempDirs.push(root)
+  const root = await tempDir("vitehub-workspace-contributions-")
   await mkdir(join(root, "server", "workspaces"), { recursive: true })
   await writeFile(join(root, "server", "workspaces", "docs.ts"), "export default {}\n", "utf8")
   await mkdir(join(root, "node_modules", "content-owner"), { recursive: true })

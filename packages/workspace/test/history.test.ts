@@ -1,6 +1,5 @@
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { homedir } from "node:os"
 import { runInNewContext } from "node:vm"
 import { createClient } from "@libsql/client"
 import { drizzle as drizzleLibsql } from "drizzle-orm/libsql"
@@ -25,6 +24,7 @@ import { createWorkspaceSourceResolutionFacade } from "../src/sources/resolution
 import { createWorkspaceSourceView } from "../src/sources/view.ts"
 import { sha256 } from "../src/core/path.ts"
 import type { SqliteHistoryDatabase } from "../src/storage/history-index-sqlite.ts"
+import { homeTempBase, tempDir } from "./support/temp.ts"
 
 const cleanup: Array<() => Promise<void> | void> = []
 const migration = await readFile(new URL("fixtures/history.sql", import.meta.url), "utf8")
@@ -36,9 +36,7 @@ afterEach(async () => {
 })
 
 async function setup(driver: "libsql" | "d1" | "d1-http", workspace = "drop-1", recordQueries = false) {
-  await mkdir(join(homedir(), ".cache/fleet/tmp"), { recursive: true })
-  const root = await mkdtemp(join(homedir(), ".cache/fleet/tmp/workspace-history-"))
-  cleanup.push(() => rm(root, { recursive: true, force: true }))
+  const root = await tempDir("workspace-history-", homeTempBase)
   const queries: string[] = []
   const logger = recordQueries ? { logQuery(query: string) { queries.push(query) } } : undefined
   let database: SqliteHistoryDatabase

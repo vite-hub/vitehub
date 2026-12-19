@@ -1,18 +1,13 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 import { runInNewContext } from "node:vm"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { copyJsonFileMetadata } from "../src/core/file-metadata.ts"
 import { createWorkspaceSourceView } from "../src/sources/view.ts"
 import { createWorkspace } from "../src/core/workspace.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
-
-const roots: string[] = []
-afterEach(async () => { await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true }))) })
+import { tempDir } from "./support/temp.ts"
 
 const cycle: Record<string, unknown> = {}
 cycle.self = cycle
@@ -20,8 +15,7 @@ const invalid = [1n, cycle, { nested: undefined }, NaN, Infinity, -0, new Date()
 
 describe("portable file metadata", () => {
   it.each(["local", "memory"])("rejects invalid Source ownership in %s writes without replacing the file", async (provider) => {
-    const root = await mkdtemp(join(tmpdir(), "workspace-metadata-"))
-    roots.push(root)
+    const root = await tempDir("workspace-metadata-")
     const store = provider === "local" ? createLocalWorkspaceStore(root) : createMemoryWorkspaceStore()
     await store.writeFile("file", { path: "file", content: "original", metadata: { source: "original" } })
     for (const source of [123, null, false, {}, []]) {
@@ -35,8 +29,7 @@ describe("portable file metadata", () => {
   })
 
   it.each(["local", "memory"])("rejects lossy %s metadata without replacing content or attributes", async (provider) => {
-    const root = await mkdtemp(join(tmpdir(), "workspace-metadata-"))
-    roots.push(root)
+    const root = await tempDir("workspace-metadata-")
     const store = provider === "local" ? createLocalWorkspaceStore(root) : createMemoryWorkspaceStore()
     await store.writeFile("file", { path: "file", content: "original", metadata: { owner: "original" } })
     for (const value of invalid) {
@@ -53,8 +46,7 @@ describe("portable file metadata", () => {
   })
 
   it("rejects streamed metadata before consuming the stream", async () => {
-    const root = await mkdtemp(join(tmpdir(), "workspace-metadata-"))
-    roots.push(root)
+    const root = await tempDir("workspace-metadata-")
     const store = createLocalWorkspaceStore(root)
     const consumed = vi.fn()
     async function* content() { consumed(); yield new TextEncoder().encode("replacement") }
@@ -64,8 +56,7 @@ describe("portable file metadata", () => {
   })
 
   it("preserves nested values after restart and accepts repeated noncyclic references", async () => {
-    const root = await mkdtemp(join(tmpdir(), "workspace-metadata-"))
-    roots.push(root)
+    const root = await tempDir("workspace-metadata-")
     const shared = { values: [null, true, 12, "text"] }
     const metadata = { first: shared, second: shared }
     await createLocalWorkspaceStore(root).writeFile("file", { path: "file", content: "content", metadata })
@@ -118,20 +109,17 @@ it("copies descriptor values without reading proxy properties", () => {
 })
 
 it.each(["memory", "local", "stream"])("persists validated proxy metadata through %s writes", async (provider) => {
-  const root = await mkdtemp(join(tmpdir(), "vitehub-proxy-metadata-"))
-  try {
-    const store = provider === "memory" ? createMemoryWorkspaceStore() : createLocalWorkspaceStore(root)
-    const get = vi.fn(() => 123)
-    const metadata = new Proxy({ source: "docs", nested: { label: "original" } }, { get })
-    if (provider === "stream") {
-      await store.writeFileStream!("file.txt", { path: "file.txt", metadata, content: new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("content")); controller.close() } }) })
-    }
-    else await store.writeFile("file.txt", { path: "file.txt", content: "content", metadata })
-    const reader = provider === "memory" ? store : createLocalWorkspaceStore(root)
-    await expect(reader.readFile("file.txt")).resolves.toMatchObject({ metadata: { source: "docs", nested: { label: "original" } } })
-    expect(get).not.toHaveBeenCalled()
+  const root = await tempDir("vitehub-proxy-metadata-")
+  const store = provider === "memory" ? createMemoryWorkspaceStore() : createLocalWorkspaceStore(root)
+  const get = vi.fn(() => 123)
+  const metadata = new Proxy({ source: "docs", nested: { label: "original" } }, { get })
+  if (provider === "stream") {
+    await store.writeFileStream!("file.txt", { path: "file.txt", metadata, content: new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("content")); controller.close() } }) })
   }
-  finally { await rm(root, { recursive: true, force: true }) }
+  else await store.writeFile("file.txt", { path: "file.txt", content: "content", metadata })
+  const reader = provider === "memory" ? store : createLocalWorkspaceStore(root)
+  await expect(reader.readFile("file.txt")).resolves.toMatchObject({ metadata: { source: "docs", nested: { label: "original" } } })
+  expect(get).not.toHaveBeenCalled()
 })
 
 it("dispatches plain metadata to the Store from the public write boundary", async () => {

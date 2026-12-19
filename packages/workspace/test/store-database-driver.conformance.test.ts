@@ -1,5 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { createClient } from "@libsql/client"
@@ -13,6 +12,7 @@ import { blobDatabaseStoreCapabilities } from "../src/core/capabilities.ts"
 import { installHostedDatabaseWorkspaceStore } from "../src/hosted-database.ts"
 import { setWorkspaceHostedStoreLoader } from "../src/runtime/hosted-store-loader.ts"
 import { defineStoreConformance } from "./store-conformance.ts"
+import { tempDir } from "./support/temp.ts"
 
 const sharedDatabasesKey = Symbol.for("vitehub.database.runtime")
 
@@ -37,8 +37,7 @@ defineStoreConformance({
   title: "store: { driver: \"database\" } Workspace Store conformance on sqlite",
   capabilities: blobDatabaseStoreCapabilities,
   create: async () => {
-    const root = await mkdtemp(join(tmpdir(), "vitehub-store-database-driver-"))
-    cleanup.push(() => rm(root, { force: true, recursive: true }))
+    const root = await tempDir("vitehub-store-database-driver-")
     const client = createClient({ url: `file:${join(root, "history.sqlite")}` })
     cleanup.push(() => client.close())
     const database = drizzle({ client })

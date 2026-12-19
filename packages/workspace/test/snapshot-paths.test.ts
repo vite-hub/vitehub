@@ -1,23 +1,15 @@
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 import { createMemoryWorkspaceStore } from "../src/storage/memory.ts"
 import { createSnapshotFromEntries, diffSnapshots } from "../src/storage/utils.ts"
-
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map(path => rm(path, { recursive: true, force: true })))
-})
+import { tempDir } from "./support/temp.ts"
 
 describe.each(["memory", "local"] as const)("%s Workspace snapshot paths", (provider) => {
   it.each(["__proto__", "constructor", "toString"])("preserves %s through added, modified, and removed diffs", async (path) => {
-    const root = provider === "local" ? await mkdtemp(join(tmpdir(), "vitehub-snapshot-paths-")) : undefined
-    if (root) tempDirs.push(root)
+    const root = provider === "local" ? await tempDir("vitehub-snapshot-paths-") : undefined
     const store = root ? createLocalWorkspaceStore(join(root, "files")) : createMemoryWorkspaceStore()
     const empty = { ...await store.snapshot(), entries: {} }
 

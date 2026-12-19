@@ -1,19 +1,13 @@
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { lstat, mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
+import { tempDir } from "./support/temp.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
-})
 
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "workspace-local-paths-"))
-  roots.push(root)
+  const root = await tempDir("workspace-local-paths-")
   const workspace = join(root, "workspace")
   const outside = join(root, "outside")
   await mkdir(workspace)

@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { sql } from "drizzle-orm"
@@ -13,6 +11,7 @@ import { createDriver } from "../../blob/src/drivers/fs.ts"
 import { createBlobDatabaseWorkspaceStore } from "../src/blob-database.ts"
 import { blobDatabaseStoreCapabilities } from "../src/core/capabilities.ts"
 import { defineStoreConformance } from "./store-conformance.ts"
+import { tempDir } from "./support/temp.ts"
 
 const url = process.env.VITEHUB_TEST_POSTGRES_URL
 const cleanup: Array<() => Promise<void> | void> = []
@@ -43,8 +42,7 @@ async function createStore() {
   cleanup.push(() => client.end())
   const database = drizzle({ client })
   for (const statement of migration) await database.execute(sql.raw(statement))
-  const root = await mkdtemp(join(tmpdir(), "vitehub-store-blob-database-pg-"))
-  cleanup.push(() => rm(root, { force: true, recursive: true }))
+  const root = await tempDir("vitehub-store-blob-database-pg-")
   return createBlobDatabaseWorkspaceStore({ blob: createBlobStorage(createDriver({ driver: "fs", base: join(root, "objects") })), database, workspace: "conformance" })
 }
 

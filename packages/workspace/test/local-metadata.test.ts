@@ -1,23 +1,17 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { afterEach, expect, it } from "vitest"
+import { expect, it } from "vitest"
 
 import { syncWorkspaceDefinition } from "../src/lifecycle.ts"
 import { materializeWorkspaceSources } from "../src/sources/materialization.ts"
 import { createLocalWorkspaceStore } from "../src/storage/local.ts"
 
 import type { WorkspaceDefinition, WorkspaceSource } from "../src/core/types.ts"
+import { tempDir } from "./support/temp.ts"
 
-const roots: string[] = []
-
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
-})
 
 async function fixture() {
-  const directory = await mkdtemp(join(tmpdir(), "workspace-local-metadata-"))
-  roots.push(directory)
+  const directory = await tempDir("workspace-local-metadata-")
   const root = join(directory, "workspace")
   const metadataPath = join(root, ".vitehub", "metadata.json")
   await mkdir(join(root, ".vitehub"), { recursive: true })
@@ -26,8 +20,7 @@ async function fixture() {
 }
 
 it("keeps metadata inside the root", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "workspace-local-metadata-"))
-  roots.push(directory)
+  const directory = await tempDir("workspace-local-metadata-")
   const root = join(directory, "workspace")
   const store = createLocalWorkspaceStore(root)
   await store.setMeta!("ready", "saved")
