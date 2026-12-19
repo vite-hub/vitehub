@@ -31,6 +31,7 @@ export type { AiGatewayHarness, AiGatewayHarnessRoute, AiGatewayHarnessRoutes } 
 export { alibaba, anthropic, cliproxy, cloudflare, cloudflareAccess, deepseek, defineAiGateway, emulate, google, litellm, minimax, moonshot, ollama, openai, openrouter, typesafe, vercel, zai } from "./presets.ts"
 export type {
   AiAskGatewayOptions,
+  AiGatewayBindingOptions,
   AiGatewayPresetOptions,
   AiHostedGatewayOptions,
   AiModelGateway,

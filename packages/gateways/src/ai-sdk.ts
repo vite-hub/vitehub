@@ -1,5 +1,6 @@
 import { isRecord } from "@vite-hub/internal/object"
-import { aiGatewayLanguageModel, aiGatewayOpenAIChat, aiGatewayResponsesRoute, aiGatewayStructuredOutputs, aiGatewaySupports, resolveAiGatewayModelRoute } from "./definition.ts"
+import { getActiveCloudflareEnv } from "@vite-hub/internal/runtime/cloudflare-env-lookup"
+import { aiGatewayBinding, aiGatewayLanguageModel, aiGatewayOpenAIChat, aiGatewayResponsesRoute, aiGatewayStructuredOutputs, aiGatewaySupports, resolveAiGatewayModelRoute } from "./definition.ts"
 import { gatewayDiagnostics } from "./diagnostics.ts"
 import { aiGatewayKeyCoolDownMs, coolDownAiGatewayKey } from "./key-pool.ts"
 
@@ -23,7 +24,7 @@ export type AiGatewayModelApi<TRoutes extends AiGatewayRoute = AiGatewayRoute> =
 export interface AiGatewayLanguageModelOptions<TApi extends AiGatewayModelApi = AiGatewayModelApi> {
   /** The model API to call. Default: `chat` when the gateway has an `openai-compatible` URL, else `messages`, else `responses`. */
   api?: TApi
-  /** Custom fetch implementation for model requests. Default: `globalThis.fetch`. */
+  /** Custom fetch implementation for model requests. Default: `globalThis.fetch`. A gateway with `binding` rejects it. */
   fetch?: typeof globalThis.fetch
 }
 
@@ -96,6 +97,18 @@ function withSchema(prompt: LanguageModelV4CallOptions["prompt"], schema: NonNul
       : [...message.content, { text: instruction, type: "text" as const }]
     return { ...message, content }
   })
+}
+
+function bindingFetch(gateway: string, binding: string): typeof globalThis.fetch {
+  const target = getActiveCloudflareEnv()?.[binding]
+  const fetch: unknown = isRecord(target) ? target.fetch : undefined
+  if (typeof fetch !== "function") throw gatewayDiagnostics.GATEWAYS_BINDING_MISSING({ binding, gateway })
+  return async (input, init) => {
+    const headers = new Headers(init?.headers)
+    headers.delete("authorization")
+    headers.delete("x-api-key")
+    return await Reflect.apply(fetch, target, [input, { ...init, headers }])
+  }
 }
 
 async function createModel(name: string, modelId: string, api: AiGatewayModelApi, provider: ModelPackage, route: AiGatewayModelRoute, fetch?: typeof globalThis.fetch, structuredOutputs = false): Promise<LanguageModelV4> {
@@ -178,12 +191,15 @@ export function languageModel<const TRoutes extends AiGatewayRoute, const TApis 
   if (!aiGatewaySupports(gateway, route)) {
     throw gatewayDiagnostics.GATEWAYS_R0004({ message: `[vitehub] Gateway "${gateway.name}" does not serve the "${api}" model API. Set baseURL["${route}"] or choose another api.` })
   }
+  const binding: unknown = Reflect.get(gateway, aiGatewayBinding)
+  if (binding !== undefined && options.fetch) throw gatewayDiagnostics.GATEWAYS_R0001({ message: `[vitehub] Gateway "${gateway.name}" sends requests through its Cloudflare binding. Remove fetch from languageModel().` })
   const id = modelId.trim()
   const provider = packageOf(gateway, api)
   const structuredOutputs = Reflect.get(gateway, aiGatewayStructuredOutputs) === true
   const nativeChat = api === "chat" && provider === "@ai-sdk/openai"
   async function call<T>({ abortSignal, providerOptions }: LanguageModelV4CallOptions, run: (model: LanguageModelV4) => PromiseLike<T>): Promise<T> {
-    const fetch = nativeChat ? openAIChatFetch(providerOptions, options.fetch) : options.fetch
+    const transport = typeof binding === "string" ? bindingFetch(gateway.name, binding) : options.fetch
+    const fetch = nativeChat ? openAIChatFetch(providerOptions, transport) : transport
     let rested: { error: unknown, key: string } | undefined
     for (;;) {
       const resolved = await resolveAiGatewayModelRoute(gateway, route, abortSignal ? { abortSignal } : {}, rested ? { avoidApiKey: rested.key } : {})
